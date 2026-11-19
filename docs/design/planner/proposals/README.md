@@ -20,5 +20,6 @@ extensions. A design document is not a promise of downstream runtime support.
 - [Cost terms from calibration](cost-terms-from-calibration.md)
 - [DataFusion query-time engine](datafusion-query-engine.md)
   - [Agent orchestration plan](datafusion-query-engine-orchestration.md)
+- [Reusing DataFusion operator implementations](datafusion-operator-mapping.md)
 
 - [Joint planning implementation plan](joint-planning-implementation-plan.md)
