@@ -10,11 +10,11 @@
 use asap_types::summary_type::ExactKind;
 
 /// The format version byte of an exact state.
-pub const EXACT_STATE_FORMAT_V1: u8 = 1;
+const EXACT_STATE_FORMAT_V1: u8 = 1;
 
 /// The kind byte of `kind`: 0 `Sum`, 1 `Count`, 2 `Min`, 3 `Max`; `None`
-/// for a kind a collector does not build (the order-sensitive ones).
-pub fn exact_kind_byte(kind: ExactKind) -> Option<u8> {
+/// for any other kind.
+fn exact_kind_byte(kind: ExactKind) -> Option<u8> {
     match kind {
         ExactKind::Sum => Some(0),
         ExactKind::Count => Some(1),

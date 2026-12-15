@@ -6,6 +6,8 @@
 //! - [`state_sequence`]: the sequence frame in front of a state's bytes.
 //! - [`exact_state`]: the `[version][kind]` header of an exact
 //!   accumulator's state.
+//! - [`view_match`]: the key a receiver matches a view state to an
+//!   installed view by.
 //! - [`views_file`]: `collector-views.json`, the collector sub-DAG of an
 //!   installed plan.
 //! - [`capabilities`]: what `asap-collector --print-capabilities` prints.
@@ -20,8 +22,5 @@ pub mod exact_state;
 pub mod metadata;
 pub mod prometheus_labels;
 pub mod state_sequence;
+pub mod view_match;
 pub mod views_file;
-
-pub use capabilities::CollectorCapabilities;
-pub use state_sequence::StateSequence;
-pub use views_file::CollectorViewsFile;
