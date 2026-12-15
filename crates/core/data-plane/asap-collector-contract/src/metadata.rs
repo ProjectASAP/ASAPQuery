@@ -1,0 +1,35 @@
+//! How a collector view state is marked in OTLP: its view identity and
+//! producer are the Metric's metadata, its bytes a data point attribute.
+
+/// Metric metadata: `PhysicalASAPDAG::plan_id()` of the installed plan
+/// (string).
+pub const PLAN_ID: &str = "asap.plan_id";
+/// Metric metadata: the view's node id in that plan (int).
+pub const NODE_ID: &str = "asap.node_id";
+/// Metric metadata: the planner's `ViewStateKey` of the view, as JSON
+/// (string).
+pub const VIEW_STATE_KEY: &str = "asap.view_state_key";
+/// Metric metadata: the producer epoch, the sending collector instance's
+/// random start id, as decimal text (string). The rest of a state's
+/// state sequence is in the frame around its bytes ([`crate::StateSequence::frame`]).
+pub const PRODUCER_EPOCH: &str = "asap.producer_epoch";
+/// Data point attribute: the state's bytes behind its sequence frame.
+pub const ENVELOPE_ATTRIBUTE: &str = "sketch.envelope";
+/// A view's metric is named `<source metric>.asap_view.<node id>`
+/// ([`view_metric_name`]); names containing it are reserved.
+pub const VIEW_NAME_INFIX: &str = ".asap_view.";
+
+/// The metric name of view `node_id`'s states over `source_metric`.
+pub fn view_metric_name(source_metric: &str, node_id: u64) -> String {
+    format!("{source_metric}{VIEW_NAME_INFIX}{node_id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_metric_name_is_source_infix_node() {
+        assert_eq!(view_metric_name("data", 7), "data.asap_view.7");
+    }
+}

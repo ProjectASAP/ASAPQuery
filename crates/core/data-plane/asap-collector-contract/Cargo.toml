@@ -1,0 +1,15 @@
+[package]
+name = "asap-collector-contract"
+version = "0.1.0"
+edition = "2021"
+description = "The wire contract between the ASAP collector and the backend that ingests its view states."
+license = "MIT"
+
+[dependencies]
+# The rev `asap-precompute-rs` pins; a dependent must pin the same rev, so
+# the planner types it passes in and out are one crate.
+asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "a569a23a5a303c0fb1c165a863e3dc4dd92a15e3", package = "asap-types" }
+serde = { version = "1", features = ["derive"] }
+# `executor`'s capabilities: the planner's `DeploymentCapabilities` serde
+# with the collector's sketch entries in front.
+serde_json = "1"
