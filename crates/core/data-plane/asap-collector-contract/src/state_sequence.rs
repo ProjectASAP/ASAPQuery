@@ -2,16 +2,16 @@
 //! its place in it in front of the state's bytes.
 
 /// A collector view state's place in its state sequence: the records one collector
-/// instance (`producer_epoch`) sends for one (view, series, window), numbered
+/// instance (`collector_instance_id`) sends for one (view, series, window), numbered
 /// from 0. Record 0 is a full state (the samples folded into the window when
 /// it was sent); record `n ≥ 1` is a delta on record `n − 1` (the state of the
-/// samples folded since). The epoch is the metric's
-/// [`crate::metadata::PRODUCER_EPOCH`] metadata; the sequence is in the
+/// samples folded since). The instance id is the metric's
+/// [`crate::metadata::COLLECTOR_INSTANCE_ID`] metadata; the sequence is in the
 /// sequence frame around the state's bytes ([`StateSequence::frame`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct StateSequence {
     /// The collector instance: a random number drawn at start.
-    pub producer_epoch: u64,
+    pub collector_instance_id: u64,
     /// 0 for a full; a delta's base is `sequence − 1`.
     pub sequence: u64,
 }
@@ -30,7 +30,7 @@ impl StateSequence {
     }
 
     /// `state_bytes` behind this record's sequence frame, the bytes of its
-    /// `sketch.envelope`:
+    /// `asap.state`:
     ///
     /// ```text
     /// [ 0xA1 | flags:u8 (bit 0: delta) | sequence:uleb128
@@ -38,7 +38,7 @@ impl StateSequence {
     /// ```
     ///
     /// A full is 3 bytes longer than its state bytes (`A1 00 00`); a delta
-    /// below sequence 128 is 4 longer. The epoch is not in the frame: it is
+    /// below sequence 128 is 4 longer. The instance id is not in the frame: it is
     /// the metric's, shared by all of its points.
     pub fn frame(&self, state_bytes: &[u8]) -> Vec<u8> {
         let mut framed = Vec::with_capacity(state_bytes.len() + 2 + 2 * 10);
@@ -138,7 +138,7 @@ mod tests {
     fn sequence_frames_are_these_bytes_and_round_trip() {
         let state = b"ASAPv1\x01rest";
         let state_sequence = |sequence| StateSequence {
-            producer_epoch: 7,
+            collector_instance_id: 7,
             sequence,
         };
         let cases: [(u64, &[u8]); 3] = [

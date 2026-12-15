@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use serde::{Deserialize, Serialize};
 
 /// `collector-views.json`.
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct CollectorViewsFile {
     /// The planner's `INSTALLABLE_PLAN_WIRE_VERSION` `dag` was written with.
-    pub planner_wire_version: u32,
+    pub installable_plan_wire_version: u32,
     /// `PhysicalASAPDAG::plan_id()` of the installed plan (not of `dag`).
     pub plan_id: String,
     /// Per metric a `Scan` of the plan reads: whether the backend still
@@ -21,14 +21,12 @@ pub struct CollectorViewsFile {
     /// samples of the metrics marked `false`.
     pub backend_reads_raw: BTreeMap<String, bool>,
     /// The collector's declared `window_close_delay_ms`
-    /// ([`crate::CollectorCapabilities`]), copied for the data plane's idle
-    /// close; the collector does not read it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_close_delay_ms: Option<u64>,
-    /// The collector views: the sub-DAG's outputs, whose states leave the
-    /// collector.
-    pub outputs: Vec<PhysicalASAPNodeId>,
-    /// The collector sub-DAG, nodes and edges as in the installed plan;
-    /// `roots = outputs`.
+    /// ([`crate::CollectorCapabilities`]): the longest time after a
+    /// window's end before the collector emits it. A receiver waits at
+    /// least this long after a window's end before it closes a window the
+    /// collector builds; the collector does not read it.
+    pub window_close_delay_ms: u64,
+    /// The collector sub-DAG, nodes and edges as in the installed plan. Its
+    /// `roots` are the collector views, whose states leave the collector.
     pub dag: PhysicalASAPDAG,
 }
