@@ -276,13 +276,17 @@ fn an_operator_line_moves_the_cut_up() {
 }
 
 /// The written file reads back equal, and its sub-DAG is valid on its own:
-/// its materialized views have the installed plan's view state keys.
+/// its materialized views have the installed plan's view state keys. It
+/// carries the collector's declared window close delay.
 #[test]
 fn the_file_reads_back_and_its_views_keep_their_keys() {
     let plan = plan(&["quantile_over_time(0.99, data[5m])"], false);
-    let (file, _) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
+    let mut declared = capabilities();
+    declared["window_close_delay_ms"] = json!(2500);
+    let (file, _) = collector_sub_dag(&plan, &parse(&declared)).unwrap();
     let text = serde_json::to_string(&file).unwrap();
     let read: common::CollectorViewsFile = serde_json::from_str(&text).unwrap();
+    assert_eq!(read.window_close_delay_ms, 2500);
     // Equal as written (the nodes' in-memory provenance is not in the file).
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
     let installed = plan.materialized_views().unwrap();

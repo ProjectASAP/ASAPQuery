@@ -194,6 +194,9 @@ enum PrecomputeJob {
         states: Vec<Staged>,
         samples: u64,
     },
+    /// A collector view's window a broken lineage made incomplete: marked,
+    /// with the windows built from it, so no query answers from them.
+    Incomplete { window: ClosedWindow },
     /// A collector view's window, with the states staged for it.
     Collector {
         window: ClosedWindow,
@@ -1283,14 +1286,16 @@ fn serve_ingest(
         }
         // The collector states this pass took: their windows close below.
         let mut collector_late: BTreeMap<ClosedWindow, Vec<Staged>> = BTreeMap::new();
+        let mut collector_incomplete = Vec::new();
         let mut collector_committed = Vec::new();
         for (states, reply, committed) in collector_requests.drain(..) {
-            let (report, late) =
+            let request =
                 staging.stage(states, &mut ingestion, shared.clock.read(), &shared.metrics);
-            let _ = reply.send(report);
-            for (window, states) in late {
+            let _ = reply.send(request.report);
+            for (window, states) in request.late {
                 collector_late.entry(window).or_default().extend(states);
             }
+            collector_incomplete.extend(request.incomplete);
             collector_committed.push(committed);
         }
         // The barriers first, so a window one of them closes is not
@@ -1384,6 +1389,11 @@ fn serve_ingest(
                 samples: 0,
             };
             if jobs.send(job).is_err() {
+                break 'serve;
+            }
+        }
+        for window in collector_incomplete {
+            if jobs.send(PrecomputeJob::Incomplete { window }).is_err() {
                 break 'serve;
             }
         }
@@ -1859,6 +1869,8 @@ fn serve_precompute(
     // closed so far (jobs come in the order windows close).
     let mut closed_through: Vec<Option<i64>> = vec![None; precompute.groups().len()];
     let mut closed = false;
+    // Collector view windows to mark incomplete in this pass.
+    let mut incomplete: Vec<ClosedWindow> = Vec::new();
     while !(closed && tasks.is_empty()) {
         let Ok(event) = inbox.recv() else {
             break;
@@ -1912,6 +1924,7 @@ fn serve_precompute(
                     pending.states.extend(states);
                     pending.samples += samples;
                 }
+                PoolEvent::Job(PrecomputeJob::Incomplete { window }) => incomplete.push(window),
                 PoolEvent::Job(PrecomputeJob::Barrier { barrier_ms, reply }) => {
                     tasks.barrier(barrier_ms, reply)
                 }
@@ -1971,6 +1984,10 @@ fn serve_precompute(
             );
             committed = true;
             slots.release();
+        }
+        for window in incomplete.drain(..) {
+            precompute.mark_incomplete(window, &mut views);
+            committed = true;
         }
         let ready: Vec<ClosedWindow> = late
             .keys()

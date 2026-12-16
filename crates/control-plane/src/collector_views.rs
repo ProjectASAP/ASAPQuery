@@ -388,6 +388,7 @@ pub fn collector_sub_dag(
         planner_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
         plan_id: dag.plan_id(),
         backend_reads_raw,
+        window_close_delay_ms: capabilities.window_close_delay_ms,
         outputs,
         dag: sub_dag,
     };

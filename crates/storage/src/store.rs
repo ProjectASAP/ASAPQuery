@@ -1439,6 +1439,10 @@ pub struct ViewStore {
     /// Where the producer's stream starts, when declared: no view has data
     /// before it, so a view with no window yet reads as empty there.
     stream_start_ms: Option<i64>,
+    /// The windows marked incomplete ([`Self::mark_incomplete`]), by view
+    /// and end, while within their view's retention: a read of a range
+    /// holding one fails as a read of a missing window does.
+    incomplete: BTreeSet<(PhysicalASAPNodeId, i64)>,
     /// How many windows late samples revised ([`Self::merge_late`]).
     revision: u64,
     /// Each revision of the newest [`REVISIONS_KEPT`]: the end of the
@@ -1529,6 +1533,23 @@ impl ViewStore {
             }
             kept
         });
+        if !self.incomplete.is_empty() {
+            let view = view.node_id;
+            self.incomplete
+                .retain(|&(marked, end)| marked != view || end > oldest_kept_end);
+        }
+    }
+
+    /// Marks `view`'s window ending `end_ms` incomplete, stored or not: a
+    /// collector view window some of whose states were lost, or a window
+    /// built from one. A read of a range holding it fails, as a read of a
+    /// missing window does, so no query answers from it; a result cached
+    /// from it is stale. The mark goes when the window leaves the view's
+    /// retention.
+    pub fn mark_incomplete(&mut self, view: PhysicalASAPNodeId, end_ms: i64) {
+        if self.incomplete.insert((view, end_ms)) {
+            self.revised(end_ms);
+        }
     }
 
     /// Adds `view`'s window covering `time_range_ms` already written at
@@ -1963,6 +1984,20 @@ impl ViewStore {
         }
         if covered_to != end {
             return Err(missing());
+        }
+        let after_start = start.saturating_add(1);
+        if let Some((_, incomplete)) = (after_start <= end)
+            .then(|| {
+                self.incomplete
+                    .range((view.node_id, after_start)..=(view.node_id, end))
+                    .next()
+            })
+            .flatten()
+        {
+            return Err(Error::Invalid(format!(
+                "materialized view {}: its window ending {incomplete} is incomplete (a collector state was lost), so ({requested_start}, {end}] cannot be read whole",
+                view.node_id
+            )));
         }
         // Cold windows are decoded as the stream is pulled, so a run holds
         // one decoded window at a time beyond what the cache keeps.
@@ -2983,6 +3018,57 @@ mod tests {
             };
             assert!(views.read(&view, &request, context.clone()).is_err());
         }
+    }
+
+    /// A window marked incomplete (a collector state of it was lost) fails
+    /// every read of a range holding it, stored or not, as a missing window
+    /// does; ranges beside it read. The mark goes once the window leaves
+    /// the view's retention.
+    #[test]
+    fn a_range_holding_an_incomplete_window_is_not_read() {
+        let view: MaterializedView = serde_json::from_value(serde_json::json!({
+            "node_id": 1,
+            "refresh": "on_first_read",
+            "plan_id": "test-plan",
+            "view_state_key": {"definition_id": "test-view", "window": null,
+                "logical_properties": {"parameters": null}},
+            "coverage": {"definition_id": "test-view", "selection": []},
+            "inputs": {"materialized_views": []},
+            "retention_ms": 30,
+        }))
+        .unwrap();
+        let mut views = ViewStore::default().with_stream_start(Some(0));
+        for end in [10, 20, 30] {
+            views.append(&view, (end - 10, end), Vec::new()).unwrap();
+        }
+        let revision = views.revision();
+        views.mark_incomplete(1, 20);
+        assert!(views.changed_since(revision, 20));
+        let context = RunContext::new(
+            asap_executor::runtime::Scope::Query {
+                evaluation_time_ms: 30,
+            },
+            asap_executor::runtime::Limits::default(),
+        )
+        .unwrap();
+        let schema = schema();
+        let read = |views: &ViewStore, range| {
+            let request = MaterializedViewRequest {
+                time_range_ms: range,
+                schema: &schema,
+            };
+            views.read(&view, &request, context.clone()).is_ok()
+        };
+        assert!(!read(&views, (10, 20)));
+        assert!(!read(&views, (0, 30)));
+        assert!(read(&views, (0, 10)));
+        assert!(read(&views, (20, 30)));
+        assert!(read(&views, (20, 20)));
+        // Two windows on, the window ending 20 is past retention.
+        for end in [40, 50] {
+            views.append(&view, (end - 10, end), Vec::new()).unwrap();
+        }
+        assert!(views.incomplete.is_empty());
     }
 
     /// When the watermark jumps past a view's retention, its windows that

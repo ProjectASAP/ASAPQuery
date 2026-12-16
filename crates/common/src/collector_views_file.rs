@@ -21,6 +21,11 @@ pub struct CollectorViewsFile {
     /// reads its raw samples (a `Scan` of it feeds a node off the
     /// collector, or runs at query time).
     pub backend_reads_raw: BTreeMap<String, bool>,
+    /// The collector's declared `window_close_delay_ms` (its capabilities),
+    /// copied: the longest time after a window's end before it emits the
+    /// window. The data plane closes a stopped collector's windows on its
+    /// clock after it plus a skew allowance.
+    pub window_close_delay_ms: u64,
     /// The collector views: the sub-DAG's outputs whose states the backend
     /// ingests.
     pub outputs: Vec<PhysicalASAPNodeId>,

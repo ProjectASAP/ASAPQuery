@@ -1685,6 +1685,21 @@ impl Precompute {
         found
     }
 
+    /// Marks the collector view window `window` incomplete in `views`, and
+    /// the window of each group reading its views, transitively, that
+    /// covers it: a query reading any of them is not answered from the
+    /// plan (§8).
+    pub(crate) fn mark_incomplete(&self, window: ClosedWindow, views: &mut Arc<ViewStore>) {
+        let store = Arc::make_mut(views);
+        for group in self.readers_of(window.group) {
+            let run = &self.runs[group];
+            let end = run.window_end(window.end_ms);
+            for view in &run.views {
+                store.mark_incomplete(view.node_id, end);
+            }
+        }
+    }
+
     /// Takes the late samples `raw_data` of the committed `window` into it,
     /// and the change into the committed windows of the groups reading its
     /// views, transitively ([`Self::late_ready`] must hold), in plan order

@@ -211,11 +211,34 @@ fn text(key: &str, value: &str) -> KeyValue {
     }
 }
 
-/// One state: `job`'s state `asapv1` of the window ending at `end_ms`.
+/// One state: `job`'s state `asapv1` of the window ending at `end_ms`,
+/// record `sequence` of its lineage from collector instance `epoch`: a
+/// full when 0, else a delta on the record before.
 struct State {
     job: &'static str,
     end_ms: i64,
     asapv1: Vec<u8>,
+    epoch: u64,
+    sequence: u64,
+}
+
+/// The `asap.sequence`, `asap.state_kind` and (deltas) `asap.base_sequence`
+/// attributes of record `sequence`.
+fn lineage_attributes(sequence: u64) -> Vec<KeyValue> {
+    let int = |key: &str, value: u64| KeyValue {
+        key: key.into(),
+        value: Some(AnyValue {
+            value: Some(any_value::Value::IntValue(value as i64)),
+        }),
+    };
+    match sequence {
+        0 => vec![int("asap.sequence", 0), text("asap.state_kind", "full")],
+        n => vec![
+            int("asap.sequence", n),
+            text("asap.state_kind", "delta"),
+            int("asap.base_sequence", n - 1),
+        ],
+    }
 }
 
 /// The OTLP body of `states` of view `node` of `plan`, with the view
@@ -228,43 +251,61 @@ fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) ->
         .find(|view| view.node_id == node)
         .unwrap();
     let key = serde_json::to_value(view.view_state_key()).unwrap();
-    let metadata = vec![
-        text("asap.plan_id", view.plan_id()),
-        KeyValue {
-            key: "asap.node_id".into(),
-            value: Some(AnyValue {
-                value: Some(any_value::Value::IntValue(node as i64)),
-            }),
-        },
-        text("asap.view_state_key", &key.to_string()),
-    ];
-    let data_points = states
-        .iter()
-        .map(|state| SummaryDataPoint {
-            attributes: vec![
-                text("job", state.job),
+    // One metric per collector instance: the epoch is metric metadata.
+    let mut epochs: Vec<u64> = Vec::new();
+    for state in states {
+        if !epochs.contains(&state.epoch) {
+            epochs.push(state.epoch);
+        }
+    }
+    let metrics = epochs
+        .into_iter()
+        .map(|epoch| {
+            let metadata = vec![
+                text("asap.plan_id", view.plan_id()),
                 KeyValue {
-                    key: "sketch.envelope".into(),
+                    key: "asap.node_id".into(),
                     value: Some(AnyValue {
-                        value: Some(any_value::Value::BytesValue(state.asapv1.clone())),
+                        value: Some(any_value::Value::IntValue(node as i64)),
                     }),
                 },
-            ],
-            start_time_unix_nano: ((state.end_ms - width_ms) * 1_000_000) as u64,
-            time_unix_nano: (state.end_ms * 1_000_000) as u64,
-            count: 1,
-            ..Default::default()
+                text("asap.view_state_key", &key.to_string()),
+                text("asap.producer_epoch", &epoch.to_string()),
+            ];
+            let data_points = states
+                .iter()
+                .filter(|state| state.epoch == epoch)
+                .map(|state| SummaryDataPoint {
+                    attributes: [
+                        text("job", state.job),
+                        KeyValue {
+                            key: "sketch.envelope".into(),
+                            value: Some(AnyValue {
+                                value: Some(any_value::Value::BytesValue(state.asapv1.clone())),
+                            }),
+                        },
+                    ]
+                    .into_iter()
+                    .chain(lineage_attributes(state.sequence))
+                    .collect(),
+                    start_time_unix_nano: ((state.end_ms - width_ms) * 1_000_000) as u64,
+                    time_unix_nano: (state.end_ms * 1_000_000) as u64,
+                    count: 1,
+                    ..Default::default()
+                })
+                .collect();
+            Metric {
+                name: format!("data.asap_view.{node}"),
+                metadata,
+                data: Some(Data::Summary(Summary { data_points })),
+                ..Default::default()
+            }
         })
         .collect();
     let request = ExportMetricsServiceRequest {
         resource_metrics: vec![ResourceMetrics {
             scope_metrics: vec![ScopeMetrics {
-                metrics: vec![Metric {
-                    name: format!("data.asap_view.{node}"),
-                    metadata,
-                    data: Some(Data::Summary(Summary { data_points })),
-                    ..Default::default()
-                }],
+                metrics,
                 ..Default::default()
             }],
             ..Default::default()
@@ -325,6 +366,8 @@ fn states(alpha: f64, width_ms: i64, time_ms: i64) -> Vec<State> {
                 job,
                 end_ms,
                 asapv1: sketch_state(alpha, &samples(job, end_ms - width_ms, end_ms)),
+                epoch: 1,
+                sequence: 0,
             });
             end_ms += width_ms;
         }
@@ -476,11 +519,12 @@ async fn a_view_reading_a_collector_view_is_built_from_its_states() {
     assert_eq!(answer, expected);
 }
 
-/// A window's two partial states (a collector restarted inside it) are
-/// merged into the window's state: it answers as the state of all its
-/// samples does. A repeat of either partial, before or after the merge,
-/// and after the window committed, is a duplicate; a state of a window
-/// past its view's retention is dropped as late.
+/// A window's two partial states (a collector restarted inside it: each
+/// instance's full, of its own epoch) are merged into the window's state:
+/// it answers as the state of all its samples does. A repeat of either
+/// partial, before or after the merge, and after the window committed, is
+/// a duplicate; a state of a window past its view's retention is dropped
+/// as late.
 #[tokio::test(flavor = "multi_thread")]
 async fn partials_merge_repeats_are_duplicates_late_states_drop() {
     let (plan, node, width_ms, alpha) = plan();
@@ -502,21 +546,29 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         job: "a",
         end_ms: time_ms,
         asapv1: sketch_state(alpha, second),
+        epoch: 2,
+        sequence: 0,
     };
     let first_again = State {
         job: "a",
         end_ms: time_ms,
         asapv1: all[newest].asapv1.clone(),
+        epoch: 1,
+        sequence: 0,
     };
     all.push(State {
         job: "a",
         end_ms: time_ms,
         asapv1: all[newest].asapv1.clone(),
+        epoch: 1,
+        sequence: 0,
     });
     let second_again = State {
         job: "a",
         end_ms: time_ms,
         asapv1: second.asapv1.clone(),
+        epoch: 2,
+        sequence: 0,
     };
     all.push(second);
     all.push(first_again);
@@ -543,6 +595,8 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         job: "b",
         end_ms: time_ms - 3_600_000,
         asapv1: sketch_state(alpha, &[(time_ms, 1.0)]),
+        epoch: 1,
+        sequence: 0,
     };
     assert_eq!(
         post(
@@ -653,10 +707,10 @@ async fn a_window_whose_first_states_come_after_a_later_windows_is_stored() {
 }
 
 /// A collector that got late samples of a window it already emitted sends
-/// a correction: a state of the late samples alone, for the same series
-/// and window. It is a new state (other bytes), so it merges into the
-/// committed window, which then answers as if every sample had come on
-/// time; the correction sent again is a duplicate.
+/// a correction: a delta of the late samples alone, the next record of the
+/// series' lineage in that window. It merges into the committed window,
+/// which then answers as if every sample had come on time; the correction
+/// sent again is a duplicate.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_correction_state_merges_into_its_emitted_window() {
     let (plan, node, width_ms, alpha) = plan();
@@ -677,6 +731,8 @@ async fn a_correction_state_merges_into_its_emitted_window() {
         job: "a",
         end_ms: time_ms,
         asapv1: sketch_state(alpha, late),
+        epoch: 1,
+        sequence: 1,
     };
     assert_eq!(
         post(&app, body(&plan, node, width_ms, &[correction()])).await,
@@ -770,6 +826,8 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
         job: "a",
         end_ms,
         asapv1,
+        epoch: 1,
+        sequence: 0,
     };
     let good = sketch_state(alpha, &[(time_ms, 1.0)]);
     let rejected = |reason: &str| {
@@ -935,4 +993,260 @@ fn a_collector_views_file_of_another_plan_is_refused() {
         format!("{refused:#}").contains("another plan"),
         "{refused:#}"
     );
+}
+
+// Sequence numbers and delta transmission
+// (docs/design/collector-sketch-ingest.md, §8).
+
+/// `job`'s record `sequence` of epoch `epoch` in the window ending
+/// `end_ms`, the DDSketch of `samples`.
+fn record(
+    alpha: f64,
+    job: &'static str,
+    end_ms: i64,
+    samples: &[(i64, f64)],
+    epoch: u64,
+    sequence: u64,
+) -> State {
+    State {
+        job,
+        end_ms,
+        asapv1: sketch_state(alpha, samples),
+        epoch,
+        sequence,
+    }
+}
+
+/// `samples` in three non-empty parts, in order.
+fn thirds(samples: &[(i64, f64)]) -> [&[(i64, f64)]; 3] {
+    let n = samples.len();
+    [
+        &samples[..n / 3],
+        &samples[n / 3..2 * n / 3],
+        &samples[2 * n / 3..],
+    ]
+}
+
+/// `asap_collector_states_total` of `node` and `outcome`.
+fn outcome_line(node: usize, outcome: &str) -> String {
+    format!("asap_collector_states_total{{view=\"{node}\",outcome=\"{outcome}\"}}")
+}
+
+/// Two corrections of one window with equal bytes (two late samples of
+/// equal value) are two records, sequences 1 and 2: both merge, and the
+/// window answers as the one full of all its samples does.
+#[tokio::test(flavor = "multi_thread")]
+async fn corrections_with_equal_bytes_both_merge() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let late = [(time_ms - 1, 1.0e6)];
+    let whole = samples("a", time_ms - width_ms, time_ms);
+
+    // One full holding every sample, the late ones included.
+    let (one_app, _) = collector_data_plane(&plan, node);
+    let mut all = states(alpha, width_ms, time_ms);
+    let newest = all
+        .iter()
+        .position(|s| s.job == "a" && s.end_ms == time_ms)
+        .unwrap();
+    let with_late: Vec<(i64, f64)> = whole.iter().chain(&late).chain(&late).copied().collect();
+    all[newest].asapv1 = sketch_state(alpha, &with_late);
+    assert_eq!(post(&one_app, body(&plan, node, width_ms, &all)).await, 0);
+    let (status, _, expected) =
+        common::get(&one_app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{expected}");
+
+    // The on-time full, then the two corrections in two requests.
+    let (app, state) = collector_data_plane(&plan, node);
+    let emitted = states(alpha, width_ms, time_ms);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
+    for sequence in [1, 2] {
+        let correction = record(alpha, "a", time_ms, &late, 1, sequence);
+        assert_eq!(
+            post(&app, body(&plan, node, width_ms, &[correction])).await,
+            0
+        );
+    }
+    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 2.0);
+    assert_eq!(metric(&state, &outcome_line(node, "duplicate")), 0.0);
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
+/// A collector emits an open window as a full of its first samples and
+/// deltas of the next ones (and the close): the window answers after the
+/// first record, from the samples so far, and after the last as the
+/// window's samples all at once do (DDSketch deltas are bucket-count
+/// increments, so the merged state is the at-close state).
+#[tokio::test(flavor = "multi_thread")]
+async fn open_window_deltas_answer_and_end_at_the_close_answer() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+
+    let (app, state) = collector_data_plane(&plan, node);
+    let whole = samples("a", time_ms - width_ms, time_ms);
+    assert!(whole.len() >= 3, "a window of at least three samples");
+    let parts = thirds(&whole);
+    let mut first = states(alpha, width_ms, time_ms);
+    let newest = first
+        .iter()
+        .position(|s| s.job == "a" && s.end_ms == time_ms)
+        .unwrap();
+    first[newest] = record(alpha, "a", time_ms, parts[0], 1, 0);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &first)).await, 0);
+    let (status, _, partial) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "the open window answers: {partial}");
+    for (sequence, part) in parts.iter().enumerate().skip(1) {
+        let delta = record(alpha, "a", time_ms, part, 1, sequence as u64);
+        assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
+    }
+    assert_eq!(
+        metric(&state, &outcome_line(node, "late_merged")),
+        (parts.len() - 1) as f64
+    );
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
+/// A delta whose base never came (sequence 2 after 0) is not applied: the
+/// window is incomplete, and a query reading it is not answered from the
+/// plan, nor after a later full of another epoch; a query that does not
+/// read it still answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gap_leaves_the_window_unanswered() {
+    let (plan, node, width_ms, alpha) = plan();
+    assert!(width_ms <= 10_000, "the newest window is within 10 s");
+    let time_ms = query_time_ms();
+    let (app, state) = collector_data_plane(&plan, node);
+    // Windows through 10 s before the newest too, for the earlier query.
+    let earlier_ms = time_ms - 10_000;
+    let mut emitted = states(alpha, width_ms, earlier_ms);
+    emitted.extend(
+        states(alpha, width_ms, time_ms)
+            .into_iter()
+            .filter(|s| s.end_ms > earlier_ms),
+    );
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
+    let late = [(time_ms - 1, 1.0)];
+    let after_gap = record(alpha, "a", time_ms, &late, 1, 2);
+    assert_eq!(
+        post(&app, body(&plan, node, width_ms, &[after_gap])).await,
+        0
+    );
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
+    let newest = common::instant_uri(QUERY, time_ms / 1000);
+    common::barrier(&app, 0).await;
+    let (status, _, body_text) = common::get(&app, &newest).await;
+    assert_ne!(status, StatusCode::OK, "{body_text}");
+    let other_epoch = record(alpha, "a", time_ms, &late, 2, 0);
+    assert_eq!(
+        post(&app, body(&plan, node, width_ms, &[other_epoch])).await,
+        0
+    );
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 2.0);
+    let (status, _, _) = common::get(&app, &newest).await;
+    assert_ne!(status, StatusCode::OK);
+    let (status, _, earlier) =
+        common::get(&app, &common::instant_uri(QUERY, earlier_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{earlier}");
+}
+
+/// A restarted collector (a new epoch) starts each window it emits with a
+/// full: it merges with the previous instance's records of the window,
+/// and its deltas apply onto it, so the window answers as all its samples
+/// do. A new epoch's delta whose full was lost is never applied to the
+/// previous instance's state: the window is incomplete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_collector_resynchronizes_with_a_full() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+    let whole = samples("a", time_ms - width_ms, time_ms);
+    assert!(whole.len() >= 3, "a window of at least three samples");
+    let parts = thirds(&whole);
+    let before_restart = || {
+        let mut emitted = states(alpha, width_ms, time_ms);
+        let newest = emitted
+            .iter()
+            .position(|s| s.job == "a" && s.end_ms == time_ms)
+            .unwrap();
+        emitted[newest] = record(alpha, "a", time_ms, parts[0], 1, 0);
+        emitted
+    };
+
+    let (app, state) = collector_data_plane(&plan, node);
+    assert_eq!(
+        post(&app, body(&plan, node, width_ms, &before_restart())).await,
+        0
+    );
+    let restarted = [
+        record(alpha, "a", time_ms, parts[1], 2, 0),
+        record(alpha, "a", time_ms, parts[2], 2, 1),
+    ];
+    assert_eq!(post(&app, body(&plan, node, width_ms, &restarted)).await, 0);
+    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 2.0);
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+
+    // The restarted instance's full is lost: its delta has no base.
+    let (app, state) = collector_data_plane(&plan, node);
+    assert_eq!(
+        post(&app, body(&plan, node, width_ms, &before_restart())).await,
+        0
+    );
+    let delta = record(alpha, "a", time_ms, parts[2], 2, 1);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
+    common::barrier(&app, 0).await;
+    let (status, _, _) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+/// The collector-views file carries the collector's declared close delay
+/// (here 1 s): a stopped collector's windows close on the clock 1 s plus
+/// the 2 s skew allowance after their end, not after the default 8 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
+    let (plan, node, width_ms, alpha) = plan();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../control-plane/tests/data/collector-capabilities.json");
+    let mut capabilities: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    capabilities["window_close_delay_ms"] = 1_000.into();
+    let capabilities = CollectorCapabilities::from_json(&capabilities.to_string()).unwrap();
+    let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
+    let file: ::common::CollectorViewsFile =
+        serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    assert_eq!(file.window_close_delay_ms, 1_000);
+
+    let stopped_at = query_time_ms() - 30_000;
+    let at = stopped_at + 30_000;
+    let expected = built_here_without(&plan, at, (stopped_at, at)).await;
+    let clock = precompute::ingestion::WallClock::manual(stopped_at + 500);
+    let options = EngineOptions {
+        precompute_mode: PrecomputeMode::Push,
+        collector: CollectorViewOptions::from(&file),
+        clock: clock.clone(),
+        ..no_forward(0)
+    };
+    let (app, _state) = data_plane(&plan, options);
+    let states: Vec<State> = states(alpha, width_ms, at)
+        .into_iter()
+        .filter(|s| s.end_ms <= stopped_at)
+        .collect();
+    assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
+    let (status, _, _) = common::get(&app, &common::instant_uri(QUERY, at / 1000)).await;
+    assert_ne!(status, StatusCode::OK, "the stop's windows are still open");
+    // 3 s past the stop's last window end: closed with the declared delay
+    // (the default 8 s would keep it open).
+    clock.set(stopped_at + 500 + 30_000 + 3_000);
+    common::barrier(&app, 0).await;
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, at / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
 }
