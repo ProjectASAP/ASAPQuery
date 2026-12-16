@@ -7,10 +7,11 @@
 //! - [`exact_state`]: the `[version][kind]` header of an exact
 //!   accumulator's state.
 //! - [`view_match`]: the key a receiver matches a view state to an
-//!   installed view by.
+//!   installed view by, and the rule that no two views of a plan share one.
 //! - [`views_file`]: `collector-views.json`, the collector sub-DAG of an
-//!   installed plan.
-//! - [`capabilities`]: what `asap-collector --print-capabilities` prints.
+//!   installed plan, and its views by match key.
+//! - [`capabilities`]: what `asap-collector --print-capabilities` prints,
+//!   and the checks a reader of it applies.
 //! - [`prometheus_labels`]: a series' Prometheus labels from its OTLP
 //!   attributes, with the golden table both sides test.
 //!

@@ -76,21 +76,46 @@ impl PartialEq for ViewMatchKey {
     }
 }
 
-/// The first two views, by node id, whose match keys are equal, or `None`
-/// when every match key differs. A receiver could not tell the states of
-/// two such views apart, so a plan that has them is refused.
-pub fn first_shared_match_key(
-    views: &[(ViewMatchKey, PhysicalASAPNodeId)],
-) -> Option<(PhysicalASAPNodeId, PhysicalASAPNodeId)> {
-    let mut by_id: Vec<&(ViewMatchKey, PhysicalASAPNodeId)> = views.iter().collect();
-    by_id.sort_by_key(|&&(_, id)| id);
-    by_id.iter().enumerate().find_map(|(at, (key, id))| {
-        by_id[..at]
-            .iter()
-            .find(|(earlier, _)| earlier == key)
-            .map(|&&(_, earlier)| (earlier, *id))
-    })
+/// `views` sorted by node id, or the first two of them, by node id, whose
+/// match keys are equal. A receiver could not tell the states of two such
+/// views apart, so a plan that has them is refused.
+pub fn distinct_match_keys(
+    mut views: Vec<(ViewMatchKey, PhysicalASAPNodeId)>,
+) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, SharedMatchKey> {
+    views.sort_by_key(|&(_, id)| id);
+    for (at, (key, id)) in views.iter().enumerate() {
+        if let Some((_, earlier)) = views[..at].iter().find(|(earlier, _)| earlier == key) {
+            return Err(SharedMatchKey {
+                first: *earlier,
+                second: *id,
+            });
+        }
+    }
+    Ok(views)
 }
+
+/// Two views of one match key, which [`distinct_match_keys`] refuses: bad
+/// input, a plan whose view states a receiver could not tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedMatchKey {
+    /// The lower node id of the two.
+    pub first: PhysicalASAPNodeId,
+    /// The higher node id of the two.
+    pub second: PhysicalASAPNodeId,
+}
+
+impl std::fmt::Display for SharedMatchKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "collector views {} and {} have one view state key and selection: \
+             their states could not be told apart",
+            self.first, self.second
+        )
+    }
+}
+
+impl std::error::Error for SharedMatchKey {}
 
 #[cfg(test)]
 mod tests {
@@ -117,19 +142,31 @@ mod tests {
         assert_eq!(r1.view_state_key, key.view_state_key);
     }
 
-    /// Two views of one match key are found, the lower node id first; views
-    /// that differ by their selection are not.
+    /// Views that differ by their selection come back sorted by node id;
+    /// two views of one match key are refused, the lower node id first.
     #[test]
-    fn first_shared_match_key_names_the_two_views_of_one_key() {
+    fn distinct_match_keys_refuses_two_views_of_one_key() {
         let r0 = ViewMatchKey::from_metadata_texts(KEY, REGION_R0).unwrap();
         let r1 = ViewMatchKey::from_metadata_texts(KEY, &REGION_R0.replace("r0", "r1")).unwrap();
+        let ids: Vec<PhysicalASAPNodeId> =
+            distinct_match_keys(vec![(r1.clone(), 3), (r0.clone(), 1)])
+                .unwrap()
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect();
+        assert_eq!(ids, [1, 3]);
+        let shared = distinct_match_keys(vec![(r0.clone(), 5), (r1, 3), (r0, 1)]).unwrap_err();
         assert_eq!(
-            first_shared_match_key(&[(r0.clone(), 1), (r1.clone(), 3)]),
-            None
+            shared,
+            SharedMatchKey {
+                first: 1,
+                second: 5
+            }
         );
         assert_eq!(
-            first_shared_match_key(&[(r0.clone(), 5), (r1, 3), (r0, 1)]),
-            Some((1, 5))
+            shared.to_string(),
+            "collector views 1 and 5 have one view state key and selection: \
+             their states could not be told apart"
         );
     }
 

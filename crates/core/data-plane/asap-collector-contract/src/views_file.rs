@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
+use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use serde::{Deserialize, Serialize};
+
+use crate::view_match::{distinct_match_keys, ViewMatchKey};
 
 /// `collector-views.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,4 +38,23 @@ pub struct CollectorViewsFile {
     /// The collector sub-DAG, nodes and edges as in the installed plan. Its
     /// `roots` are the collector views, whose states leave the collector.
     pub dag: PhysicalASAPDAG,
+}
+
+impl CollectorViewsFile {
+    /// Each materialized view of `dag` with its match key, sorted by node
+    /// id. Errs when `dag` is not a valid installable DAG, or when two
+    /// views share a match key ([`distinct_match_keys`]).
+    pub fn views_by_match_key(&self) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, String> {
+        let views = self
+            .dag
+            .materialized_views()
+            .map_err(|error| error.to_string())?;
+        distinct_match_keys(
+            views
+                .iter()
+                .map(|view| (ViewMatchKey::of_view(view), view.node_id))
+                .collect(),
+        )
+        .map_err(|shared| shared.to_string())
+    }
 }
