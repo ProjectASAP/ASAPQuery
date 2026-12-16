@@ -94,8 +94,9 @@ pub struct CompiledQueries {
     shared: BTreeSet<PhysicalASAPNodeId>,
     results: QueryTimeResults<Unanswered>,
     limits: Limits,
-    /// The query roots whose runs read raw data through a `Scan` (rather
-    /// than only materialized views).
+    /// The query roots and shared nodes whose runs read raw data through a
+    /// `Scan` (rather than only materialized views): their outputs at a
+    /// time past the watermark are not final.
     reads_raw_data: BTreeSet<PhysicalASAPNodeId>,
     /// Final answers of the query roots by evaluation time; `None`: off.
     result_cache: Option<ResultCache>,
@@ -118,17 +119,18 @@ impl CompiledQueries {
     ) -> anyhow::Result<Self> {
         let dag = &plan.dag;
         let view_ids: HashSet<PhysicalASAPNodeId> = views.iter().map(|v| v.node_id).collect();
-        let reads_raw_data = dag
-            .roots
-            .iter()
-            .copied()
-            .filter(|&root| scans_below(dag, root, &view_ids))
-            .collect();
         let shared = if share_one_evaluation {
             shared_nodes(dag, &view_ids)?
         } else {
             BTreeSet::new()
         };
+        let reads_raw_data = dag
+            .roots
+            .iter()
+            .chain(&shared)
+            .copied()
+            .filter(|&node| scans_below(dag, node, &view_ids))
+            .collect();
         let mut slots: Vec<MaterializedView> = views.to_vec();
         if !shared.is_empty() {
             let plan_id = dag.plan_id();
@@ -316,6 +318,7 @@ impl CompiledQueries {
                 node,
                 time_ms,
                 snapshot.watermark_ms,
+                self.reads_raw_data.contains(&node),
                 &snapshot.views,
                 || self.run(node, time_ms, snapshot),
             )

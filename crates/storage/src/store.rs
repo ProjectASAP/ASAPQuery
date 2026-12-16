@@ -2105,13 +2105,17 @@ type QueryTimeEntries<E> = BTreeMap<(i64, PhysicalASAPNodeId), (u64, QueryTimeEn
 /// workers write it during their runs, so unlike the ingestion-time views
 /// it is not a published snapshot. A missing result is computed by the
 /// first run that needs it while the others wait for it (single flight);
-/// a failure reaches the runs that waited and is not kept. Only a result
-/// at a time the watermark has passed is kept (its inputs are complete);
-/// one at a later time is computed by each run that needs it. A result is
-/// kept while `T` is within `retention_ms` of the watermark, and the
-/// oldest are dropped while more than `max_bytes` are held. A result read
-/// from views late samples revised since ([`ViewStore::changed_since`]) is
-/// computed again.
+/// a failure reaches the runs that waited and is not kept. A result of a
+/// node that reads raw data is kept only at a time the watermark has
+/// passed (its inputs are complete); one at a later time is computed by
+/// each run that needs it. A result of a node that reads only views is
+/// kept at any time: it was computed, so every view window it read was
+/// stored, and a window never changes but by a revision (as a root's final
+/// answer in the result cache). A result is kept while `T` is within
+/// `retention_ms` of the watermark or of the newest time just kept,
+/// whichever is later, and the oldest are dropped while more than
+/// `max_bytes` are held. A result read from views revised since
+/// ([`ViewStore::changed_since`]) is computed again.
 pub struct QueryTimeResults<E> {
     entries: Mutex<QueryTimeEntries<E>>,
     retention_ms: i64,
@@ -2134,17 +2138,19 @@ impl<E: Clone> QueryTimeResults<E> {
     }
 
     /// `node`'s output at `time_ms`, as of `views`: stored, or computed now
-    /// by `compute` (once, however many runs ask at once, when `time_ms` is
-    /// at or before `watermark_ms`; by each run otherwise).
+    /// by `compute` (once, however many runs ask at once, when `node` reads
+    /// only views, `reads_raw_data` false, or `time_ms` is at or before
+    /// `watermark_ms`; by each run otherwise).
     pub fn get_or_compute(
         &self,
         node: PhysicalASAPNodeId,
         time_ms: i64,
         watermark_ms: Option<i64>,
+        reads_raw_data: bool,
         views: &ViewStore,
         compute: impl FnOnce() -> Result<Vec<Batch>, E>,
     ) -> Result<Arc<Vec<Batch>>, E> {
-        if watermark_ms.is_none_or(|watermark| time_ms > watermark) {
+        if reads_raw_data && watermark_ms.is_none_or(|watermark| time_ms > watermark) {
             self.computes.fetch_add(1, Ordering::Relaxed);
             return compute().map(Arc::new);
         }
@@ -2205,8 +2211,12 @@ impl<E: Clone> QueryTimeResults<E> {
         if result.is_err() && held {
             entries.remove(&(time_ms, node));
         }
-        if let Some(watermark_ms) = watermark_ms {
-            self.drop_old(&mut entries, watermark_ms);
+        // Retention counts back from the watermark or from the time just
+        // kept, a time whose inputs were complete: never from a client's
+        // time no stored window reaches (its run failed).
+        let kept_ms = (held && result.is_ok()).then_some(time_ms);
+        if let Some(horizon_ms) = watermark_ms.max(kept_ms) {
+            self.drop_old(&mut entries, horizon_ms);
         }
         result
     }
@@ -3186,38 +3196,75 @@ mod tests {
         let ok = || Ok::<_, ()>(Vec::new());
         let watermark = Some(1_000);
         results
-            .get_or_compute(7, 1_000, watermark, &ViewStore::default(), ok)
+            .get_or_compute(7, 1_000, watermark, true, &ViewStore::default(), ok)
             .unwrap();
         results
-            .get_or_compute(7, 1_000, watermark, &ViewStore::default(), ok)
+            .get_or_compute(7, 1_000, watermark, true, &ViewStore::default(), ok)
             .unwrap();
         assert_eq!((results.computes(), results.hits()), (1, 1));
         // Past the watermark (a client's far-future time): not kept.
         results
-            .get_or_compute(7, 99_000, watermark, &ViewStore::default(), ok)
+            .get_or_compute(7, 99_000, watermark, true, &ViewStore::default(), ok)
             .unwrap();
         results
-            .get_or_compute(7, 99_000, watermark, &ViewStore::default(), ok)
+            .get_or_compute(7, 99_000, watermark, true, &ViewStore::default(), ok)
             .unwrap();
         assert_eq!((results.computes(), results.len()), (3, 1));
         assert!(results
-            .get_or_compute(8, 1_000, watermark, &ViewStore::default(), || Err(()))
+            .get_or_compute(8, 1_000, watermark, true, &ViewStore::default(), || Err(()))
             .is_err());
         assert_eq!(results.len(), 1);
         results
-            .get_or_compute(8, 1_000, watermark, &ViewStore::default(), ok)
+            .get_or_compute(8, 1_000, watermark, true, &ViewStore::default(), ok)
             .unwrap();
         assert_eq!(results.len(), 2);
         // Retention counts back from the watermark, not from client times.
         results
-            .get_or_compute(7, 11_000, Some(11_000), &ViewStore::default(), ok)
+            .get_or_compute(7, 11_000, Some(11_000), true, &ViewStore::default(), ok)
             .unwrap();
         assert_eq!(results.len(), 3);
         results
-            .get_or_compute(7, 11_001, Some(11_001), &ViewStore::default(), ok)
+            .get_or_compute(7, 11_001, Some(11_001), true, &ViewStore::default(), ok)
             .unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results.bytes(), 0);
+    }
+
+    /// A query-time result of a node that reads only views (a merge of
+    /// collector view windows, with no raw data and so no watermark) is
+    /// computed once and then read, past the watermark too; a failed run (a
+    /// client's time no stored window reaches) is not kept and does not
+    /// move the retention; retention counts back from the newest time kept.
+    #[test]
+    fn query_time_results_of_a_node_reading_only_views_need_no_watermark() {
+        let results = QueryTimeResults::<()>::new(10_000, usize::MAX);
+        let views = ViewStore::default();
+        let ok = || Ok::<_, ()>(Vec::new());
+        for _ in 0..2 {
+            results
+                .get_or_compute(7, 1_000, None, false, &views, ok)
+                .unwrap();
+        }
+        assert_eq!((results.computes(), results.hits()), (1, 1));
+        for _ in 0..2 {
+            results
+                .get_or_compute(7, 5_000, Some(2_000), false, &views, ok)
+                .unwrap();
+        }
+        assert_eq!(
+            (results.computes(), results.hits(), results.len()),
+            (2, 2, 2)
+        );
+        // A far-future time whose run fails evicts nothing.
+        assert!(results
+            .get_or_compute(7, 99_000, None, false, &views, || Err(()))
+            .is_err());
+        assert_eq!(results.len(), 2);
+        // A newer time kept: results more than the retention behind it go.
+        results
+            .get_or_compute(7, 11_001, None, false, &views, ok)
+            .unwrap();
+        assert_eq!(results.len(), 2);
     }
 
     /// Runs waiting for a result being computed get its value, or its
@@ -3231,7 +3278,7 @@ mod tests {
             let computer = {
                 let results = results.clone();
                 std::thread::spawn(move || {
-                    results.get_or_compute(1, 0, Some(0), &ViewStore::default(), || {
+                    results.get_or_compute(1, 0, Some(0), true, &ViewStore::default(), || {
                         started.send(()).unwrap();
                         released.recv().unwrap();
                         if fails {
@@ -3246,7 +3293,7 @@ mod tests {
             let waiter = {
                 let results = results.clone();
                 std::thread::spawn(move || {
-                    results.get_or_compute(1, 0, Some(0), &ViewStore::default(), || {
+                    results.get_or_compute(1, 0, Some(0), true, &ViewStore::default(), || {
                         panic!("the waiter computed")
                     })
                 })

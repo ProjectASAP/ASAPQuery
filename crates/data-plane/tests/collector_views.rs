@@ -55,9 +55,30 @@ fn plan() -> (InstallablePlan, usize, i64, f64) {
 /// The plan of [`QUERY`] for `inputs`, with its DDSketch chain's node id,
 /// width and α.
 fn plan_for(inputs: &control_plane::DeploymentInputs) -> (InstallablePlan, usize, i64, f64) {
+    plan_of(&[QUERY], inputs)
+}
+
+/// The plan of `queries` (each asked as [`QUERY`] is) for `inputs`, with
+/// its DDSketch chain's node id, width and α.
+fn plan_of(
+    queries: &[&str],
+    inputs: &control_plane::DeploymentInputs,
+) -> (InstallablePlan, usize, i64, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workloads/sketch-plan-quantile-single.json");
-    let workload = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut workload: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let repeating = &mut workload["query_workload"]["repeating_queries"];
+    let asked = repeating[0].clone();
+    *repeating = queries
+        .iter()
+        .map(|query| {
+            let mut asked = asked.clone();
+            asked["query"] = (*query).into();
+            asked
+        })
+        .collect();
+    let workload = serde_json::from_value(workload).unwrap();
     let plan = plan_workload(&workload, inputs).unwrap().0;
     let chain = plan
         .dag
@@ -358,6 +379,65 @@ async fn collector_states_answer_as_the_view_built_here() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(state.engine.stats().samples_unrouted, 1);
+}
+
+/// Two queries reading one merge of a collector view's windows share it:
+/// with no raw data, so no watermark, the merge at an evaluation time is
+/// still computed once and read by the other query, as it is over windows
+/// built here, and both answer as over windows built here.
+#[tokio::test(flavor = "multi_thread")]
+async fn queries_sharing_a_merge_of_collector_windows_compute_it_once() {
+    const MEDIAN: &str = "quantile_over_time(0.5, data[5m])";
+    let (plan, node, width_ms, alpha) =
+        plan_of(&[QUERY, MEDIAN], &common::inputs_without_levels(false));
+    let time_ms = query_time_ms();
+    let (app, state) = collector_data_plane(&plan, node);
+    let shared = state.engine.shared_nodes() as u64;
+    assert!(
+        shared > 0,
+        "the plan shares no query-time OneEvaluation node"
+    );
+    let states = states(alpha, width_ms, time_ms);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
+    let committed =
+        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+    wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
+
+    let (reference_app, _reference) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let timeseries = JOBS
+        .iter()
+        .map(|job| TimeSeries {
+            labels: vec![
+                Label {
+                    name: "__name__".into(),
+                    value: "data".into(),
+                },
+                Label {
+                    name: "job".into(),
+                    value: (*job).into(),
+                },
+            ],
+            samples: samples(job, time_ms - RANGE_MS, time_ms)
+                .into_iter()
+                .map(|(timestamp, value)| Sample { timestamp, value })
+                .collect(),
+        })
+        .collect();
+    common::remote_write(&reference_app, timeseries).await;
+    common::barrier(&reference_app, time_ms).await;
+
+    for query in [QUERY, MEDIAN] {
+        let uri = common::instant_uri(query, time_ms / 1000);
+        let (status, _, answer) = common::get(&app, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer, common::get(&reference_app, &uri).await.2, "{query}");
+    }
+    let results = state.engine.query_time_results();
+    assert_eq!(
+        (results.computes(), results.hits()),
+        (shared, shared),
+        "the second query recomputed the shared merge"
+    );
 }
 
 /// A view built here from a collector view (a wider level of the window
