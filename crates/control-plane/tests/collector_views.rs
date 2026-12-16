@@ -124,26 +124,71 @@ fn a_leaf_sketch_chain_is_the_collector_view() {
     }
 }
 
-/// With an exact view over the same metric (not in the capabilities), the
-/// quantile's chain is still the one collector view, and `data` is still
-/// read raw by the backend.
+/// `sum_over_time` is an exact `Sum` chain. The planner's capabilities
+/// list no exact family: each is supported unless an exclusion rules it
+/// out, and the collector's exclude only the counter states. So the chain
+/// is the collector view, and the backend no longer reads `data` raw.
 #[test]
-fn a_metric_another_view_reads_stays_raw() {
+fn a_leaf_exact_chain_is_the_collector_view() {
+    let plan = plan(&["sum_over_time(data[1m])"], false);
+    let (file, _) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
+    let chain = chain(&plan);
+    let summary_type = serde_json::to_value(
+        &plan
+            .dag
+            .nodes
+            .iter()
+            .find(|node| node.id == chain)
+            .unwrap()
+            .payload,
+    )
+    .unwrap()["ASAP"]["SummaryTumblingWindowChain"]["summary_type"]
+        .clone();
+    assert_eq!(summary_type, json!({"ExactAggregate": ["Sum", "Sum"]}));
+    assert_eq!(file.outputs, [chain]);
+    assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
+}
+
+/// `sum`, `count`, `avg`, `min` and `max` over time, and a quantile, over
+/// one metric: every chain (`avg` reads the `Sum` and `Count` ones) is a
+/// collector view, and `data` is no longer read raw.
+#[test]
+fn exact_and_sketch_views_of_one_metric_all_go_to_the_collector() {
     let plan = plan(
         &[
-            "quantile_over_time(0.99, data[5m])",
-            "sum_over_time(data[5m])",
+            "quantile_over_time(0.99, data[1m])",
+            "sum_over_time(data[1m])",
+            "count_over_time(data[1m])",
+            "avg_over_time(data[1m])",
+            "min_over_time(data[1m])",
+            "max_over_time(data[1m])",
         ],
         false,
     );
     let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
-    let chains = nodes_of(&plan, "SummaryTumblingWindowChain");
-    assert_eq!(chains.len(), 2);
-    assert_eq!(file.outputs.len(), 1);
-    let exact = chains.iter().find(|c| !file.outputs.contains(c)).unwrap();
+    let mut chains = nodes_of(&plan, "SummaryTumblingWindowChain");
+    chains.sort();
+    assert_eq!(chains.len(), 5, "DDSketch, Sum, Count, Min, Max");
+    let mut outputs = file.outputs.clone();
+    outputs.sort();
+    assert_eq!(outputs, chains, "{reasons:?}");
+    assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
+}
+
+/// An exact family an exclusion of the capabilities rules out stays in
+/// the backend, with the exclusion as the reason, and its metric is read
+/// raw.
+#[test]
+fn an_excluded_exact_family_stays_in_the_backend() {
+    let plan = plan(&["sum_over_time(data[1m])"], false);
+    let mut no_sum = capabilities();
+    no_sum["executor"]["excluded_candidates"] = json!([{"summary_family": {"exact": "Sum"}}]);
+    let (file, reasons) = collector_sub_dag(&plan, &parse(&no_sum)).unwrap();
+    assert!(file.outputs.is_empty());
     assert!(matches!(
-        reason(&reasons, *exact),
-        Some(NotOnCollector::NotInCapabilities(what)) if what.contains("ExactAggregate")
+        reason(&reasons, chain(&plan)),
+        Some(NotOnCollector::NotInCapabilities(what))
+            if what.contains("ExactAggregate") && what.contains("excluded_candidates[0]")
     ));
     assert_eq!(file.backend_reads_raw, [("data".to_string(), true)].into());
 }
@@ -305,7 +350,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 #[test]
 fn unknown_capabilities_are_refused() {
     let mut newer = capabilities();
-    newer["capabilities_version"] = json!(2);
+    newer["capabilities_version"] = json!(3);
     assert!(CollectorCapabilities::from_json(&newer.to_string()).is_err());
     let mut unknown = capabilities();
     unknown["operators"][0]["reductions_typo"] = json!([]);

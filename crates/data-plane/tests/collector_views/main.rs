@@ -8,9 +8,13 @@
 //! summary point, with the view identity and producer epoch in the
 //! metric's metadata and the state as `asap_sketchlib`'s ASAPv1 bytes of a
 //! `DdSketch` fed the samples of one series and window, as the collector's
-//! processor builds it, behind its lineage frame.
+//! processor builds it, behind its lineage frame. The views of exact
+//! accumulators, whose states are fixed-width records, are tested in
+//! [`exact`] with the same harness.
 
+#[path = "../common/mod.rs"]
 mod common;
+mod exact;
 
 use std::collections::BTreeSet;
 use std::path::Path;

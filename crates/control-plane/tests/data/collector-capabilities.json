@@ -1,4 +1,4 @@
-{"capabilities_version": 1,
+{"capabilities_version": 2,
  "executor": {
    "supported_summaries": [
      {"summary": {"summary_type": "DDSketch", "readouts": []},               "input": "value", "parameters": {"alpha": {"gt": 0, "lt": 1}}},

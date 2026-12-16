@@ -6,8 +6,10 @@
 //!
 //! 1. [`CollectorViews::check`], on the HTTP thread: finds the view by
 //!    `(plan_id, node_id)`, checks its key, metric name and window, interns
-//!    the series as a raw sample's, and decodes the ASAPv1 bytes into the
-//!    view's kernel. A state failing a check is rejected with a reason.
+//!    the series as a raw sample's, and decodes the state bytes into the
+//!    view's kernel: a sketch's ASAPv1 bytes, or an exact accumulator's
+//!    record in the executor's view layout ([`StateDecoder`]). A state
+//!    failing a check is rejected with a reason.
 //! 2. [`Staging::stage`], on the ingest coordinator: each record is
 //!    checked against its `(view, series, window)` lineages (§8): a full
 //!    of a new producer epoch starts a lineage, a delta onto its lineage's
@@ -35,12 +37,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asap_executor::arrow::buffer::{Buffer, ScalarBuffer};
 use asap_executor::planner::ir::schema::{FieldDataType, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{ASAPOp, Operator};
 use asap_executor::planner::plan::materialized_view::ViewStateKey;
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::summary_kernels::factory::create_planner_accumulator;
-use asap_executor::values::{Batch, SchemaRef, Value};
+use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
 use common::{StateKind, ViewStateBatch, MAX_TIME_MS};
 use internal_metrics::Metrics;
@@ -284,13 +288,45 @@ struct CollectorView {
     /// The metric its `Scan` reads: its rows' `__name__`.
     source_metric: String,
     width_ms: i64,
-    decoder: Asapv1Decoder,
+    decoder: StateDecoder,
     /// Its rows' schema, and where the window end, the series identity
     /// and the state are.
     schema: SchemaRef,
     window_end_column: Option<usize>,
     identity_column: usize,
     state_column: usize,
+}
+
+/// How a collector view's state bytes are read into its kernel.
+enum StateDecoder {
+    /// A sketch: `asap_sketchlib`'s ASAPv1 bytes.
+    Asapv1(Asapv1Decoder),
+    /// An exact accumulator (`Sum`, `Count`, `Min`, `Max`) of this family:
+    /// its one record in the executor's view layout
+    /// (`StateColumn::view_bytes`), the bytes this data plane stores the
+    /// state as.
+    ViewLayout(FieldDataType),
+}
+
+impl StateDecoder {
+    /// The state `bytes` encode; `None` when they are not one state of the
+    /// view's kernel (another sketch, a record of another size, a presence
+    /// word other than 0 or 1).
+    fn decode(&self, bytes: &[u8]) -> Option<Arc<dyn AggregateCore>> {
+        match self {
+            Self::Asapv1(decoder) => decoder.decode(bytes),
+            Self::ViewLayout(family) => {
+                let end = u32::try_from(bytes.len()).ok()?;
+                let column = StateColumn::from_views(
+                    family.clone(),
+                    Buffer::from(bytes.to_vec()),
+                    ScalarBuffer::from(vec![0, end]),
+                )
+                .ok()?;
+                (column.len() == 1).then(|| column.state(0))
+            }
+        }
+    }
 }
 
 /// The installed plan's collector views: what checks a state and turns
@@ -312,7 +348,8 @@ const LOG_INTERVAL: Duration = Duration::from_secs(60);
 impl CollectorViews {
     /// The collector views of `dag`: the views of `ingestion`'s collector
     /// view groups (one view each, in `precompute`'s groups). Errs for a
-    /// view that builds no sketch with an ASAPv1 encoding, that does not
+    /// view that builds neither an exact accumulator nor a sketch with an
+    /// ASAPv1 encoding, that does not
     /// read exactly one metric, or whose rows hold more than a window end,
     /// a series identity and a state.
     pub fn new(
@@ -351,8 +388,21 @@ impl CollectorViews {
                 create_planner_accumulator(summary_type, node.parameters.as_ref(), input)
                     .map_err(fail)?
                     .snapshot_accumulator();
-            let decoder = Asapv1Decoder::of_state(&*template)
-                .ok_or_else(|| fail("its state has no ASAPv1 encoding".into()))?;
+            let decoder = match summary_type {
+                // An order-sensitive state (a counter's, an instant
+                // rate's) is not merged from collector partials.
+                FieldDataType::ExactAggregate(
+                    ExactKind::Sum | ExactKind::Count | ExactKind::Min | ExactKind::Max,
+                    _,
+                ) => StateDecoder::ViewLayout(summary_type.clone()),
+                FieldDataType::ExactAggregate(kind, _) => {
+                    return Err(fail(format!("its {kind:?} state depends on sample order")))
+                }
+                _ => StateDecoder::Asapv1(
+                    Asapv1Decoder::of_state(&*template)
+                        .ok_or_else(|| fail("its state has no ASAPv1 encoding".into()))?,
+                ),
+            };
             let metrics = index.metrics_below(&[id], &BTreeSet::new());
             let [source_metric] = <[String; 1]>::try_from(metrics.into_iter().collect::<Vec<_>>())
                 .map_err(|metrics| fail(format!("reads metrics {metrics:?}, not one")))?;
@@ -488,7 +538,7 @@ impl CollectorViews {
                     }
                     let Some(state) = view.decoder.decode(&record.asapv1) else {
                         reject(reject::DECODE, 1, &|| {
-                            "the bytes are not a state of the view's sketch".into()
+                            "the bytes are not a state of the view's summary".into()
                         });
                         continue;
                     };
@@ -1398,5 +1448,58 @@ mod tests {
             (default.idle_close_ms, default.reorder_wait_ms),
             (8_000, 8_000)
         );
+    }
+
+    /// An exact collector view (`sum_over_time`'s `Sum` chain) is
+    /// installed; its states are decoded from the executor's view layout
+    /// (sum, compensation, seen as little-endian words), merge by addition,
+    /// and commit as the same record. Bytes of another size are no state.
+    #[test]
+    fn an_exact_collector_view_decodes_its_view_layout_records() {
+        let plan = one_query_plan("sum_over_time(data[1m])", false);
+        let views = plan.materialized_views().unwrap();
+        let chain = views[0].node_id;
+        let options = CollectorViewOptions {
+            plan_id: None,
+            views: BTreeSet::from([chain]),
+            ..CollectorViewOptions::default()
+        };
+        let (ingestion, precompute) = Ingestion::new(
+            &plan.dag,
+            &views,
+            plan.ingestion_refresh_groups().unwrap(),
+            IngestionOptions::default(),
+            asap_executor::runtime::Limits { max_bytes: 1 << 30 },
+            &options,
+        )
+        .unwrap();
+        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0).unwrap();
+        let view = &collector.views[&chain];
+        let sum = |value: f64| -> Vec<u8> {
+            [value.to_bits(), 0, 1]
+                .iter()
+                .flat_map(|w: &u64| w.to_le_bytes())
+                .collect()
+        };
+        let first = view.decoder.decode(&sum(7.5)).expect("a Sum record");
+        let second = view.decoder.decode(&sum(2.5)).expect("a Sum record");
+        assert!(view.decoder.decode(&sum(1.0)[..16]).is_none());
+        assert!(view.decoder.decode(&[1, 2, 3]).is_none());
+        let merged: Arc<dyn AggregateCore> = Arc::from(first.merge_with(&*second).unwrap());
+        let staged = vec![Staged {
+            series: intern_pairs(&[("__name__", "data"), ("job", "exact-unit")]),
+            state: merged,
+            lineages: Vec::new(),
+        }];
+        let window = ClosedWindow {
+            group: view.group,
+            end_ms: 100 * view.width_ms,
+        };
+        let Computed::Ran(mut ran) = collector.rows(window, staged).unwrap() else {
+            unreachable!("a collector window is run");
+        };
+        let batch = ran.remove(0).1.remove(0);
+        let states = batch.state_column(view.state_column).unwrap();
+        assert_eq!(states.view_bytes(0).unwrap().as_ref(), sum(10.0).as_slice());
     }
 }

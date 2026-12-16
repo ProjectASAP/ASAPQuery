@@ -20,18 +20,22 @@ use asap_planner::{
     DeploymentCapabilities, ExecutionTiming, InstallablePlan, InstallablePlanError,
     PhysicalASAPDAG, PhysicalASAPNodeId, SupportedSummary, INSTALLABLE_PLAN_WIRE_VERSION,
 };
+use asap_types::deployment_capabilities::CandidateDescription;
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::kind::OperatorKind;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
+use asap_types::stages::PhysicalProperties;
 use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 use common::CollectorViewsFile;
 use serde::Deserialize;
 
-/// The `capabilities_version` this control plane reads.
-const CAPABILITIES_VERSION: u32 = 1;
+/// The `capabilities_version` this control plane reads. Version 2 reads
+/// `executor` with the planner's semantics in full, exact accumulators
+/// included; version 1 meant sketches only, with the same JSON.
+const CAPABILITIES_VERSION: u32 = 2;
 
 /// What `asap_sketches --print-capabilities` prints: what the collector can
 /// run, in the planner's vocabulary, each capability stated once.
@@ -56,7 +60,7 @@ pub struct CollectorExecutor {
     pub supported_summaries: Vec<CollectorSummary>,
     /// Every other field, with the planner's serde (unknown fields
     /// refused); its own `supported_summaries` is `None`. The rule reads
-    /// none of them yet.
+    /// the exclusions they expand into for exact accumulator builds.
     pub rest: DeploymentCapabilities,
 }
 
@@ -502,8 +506,10 @@ impl<'a> Index<'a> {
 }
 
 /// Rule (a): `node`'s operator is listed, with its arguments within that
-/// entry's limits and `predicate_ops`, and any summary it builds or reads
-/// within `executor.supported_summaries`. `Err` names what is not.
+/// entry's limits and `predicate_ops`, any sketch it builds or reads
+/// within `executor.supported_summaries`, and any exact accumulator it
+/// builds not excluded by `executor` ([`within_exact`]). `Err` names what
+/// is not.
 fn within_capabilities(
     node: &PhysicalASAPDAGNode,
     index: &Index,
@@ -608,8 +614,12 @@ fn within_summaries(
     node: &PhysicalASAPDAGNode,
     capabilities: &CollectorCapabilities,
 ) -> Result<(), String> {
-    let FieldDataType::Sketch(algorithm) = summary_type else {
-        return Err(format!("summary {summary_type:?}"));
+    let algorithm = match summary_type {
+        FieldDataType::Sketch(algorithm) => algorithm,
+        FieldDataType::ExactAggregate(..) => {
+            return within_exact(summary_type, input, node, capabilities)
+        }
+        _ => return Err(format!("summary {summary_type:?}")),
     };
     let entry = summary_entry(*algorithm, capabilities)?;
     let input_kind = match (&input.item, &input.weight) {
@@ -638,6 +648,52 @@ fn within_summaries(
         }
     }
     Ok(())
+}
+
+/// An exact accumulator build (`Sum`, `Count`, `Min`, ...) within the
+/// capabilities. The planner's `DeploymentCapabilities` lists no exact
+/// family: every one is supported unless an exclusion its fields expand
+/// into rules it out (`counter_semantics` rules out the counter states,
+/// `state_not_mergeable_across_windows` a family's chains, and
+/// `excluded_candidates` anything). So the build is within them when none
+/// of those exclusions matches the node, and it reads each sample's value,
+/// the one input the collector folds into an exact state.
+fn within_exact(
+    summary_type: &FieldDataType,
+    input: &SummaryUpdate,
+    node: &PhysicalASAPDAGNode,
+    capabilities: &CollectorCapabilities,
+) -> Result<(), String> {
+    let reads_sample_value = matches!(
+        input,
+        SummaryUpdate {
+            item: None,
+            weight: SummaryInputExpr::Column(ColumnRef::SampleValue),
+        }
+    );
+    if !reads_sample_value {
+        return Err(format!("input {input:?} of {summary_type:?}"));
+    }
+    let candidate = CandidateDescription {
+        operator: &node.payload,
+        parameters: node.parameters.as_ref(),
+        physical_properties: PhysicalProperties::new(node.output_state.timing, node.lifetime)
+            .map_err(|e| e.to_string())?,
+        read_summary_type: None,
+    };
+    match capabilities
+        .executor
+        .rest
+        .exclusions()
+        .into_iter()
+        .find(|excluded| excluded.exclusion.matches(&candidate))
+    {
+        Some(excluded) => Err(format!(
+            "summary {summary_type:?}, excluded by {}",
+            excluded.source
+        )),
+        None => Ok(()),
+    }
 }
 
 /// A predicate the collector evaluates: a conjunction of comparisons of a
