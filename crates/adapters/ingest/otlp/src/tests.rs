@@ -684,6 +684,65 @@ fn a_decoder_interns_each_series_once() {
     assert_eq!(decoder.builder.series.len(), 5);
 }
 
+/// Points with the same encoded attributes are one series per resource
+/// and metric: across requests, with the metrics in another order and
+/// interleaved with other resources, the same attributes under the same
+/// resource and metric take the same series, built once; under another
+/// metric (a prefix of the name included) or resource, another series.
+#[test]
+fn equal_attributes_are_one_series_per_resource_and_metric() {
+    let points = |values: &[&str]| -> Vec<NumberDataPoint> {
+        values
+            .iter()
+            .map(|value| {
+                number_point(
+                    vec![text("a", value)],
+                    NANOS,
+                    number_data_point::Value::AsDouble(1.0),
+                )
+            })
+            .collect()
+    };
+    let request = |metrics: &[&str], jobs: &[&str]| {
+        let mut request = ExportMetricsServiceRequest::default();
+        for job in jobs {
+            let one = request_with(
+                vec![text("service.name", job)],
+                metrics
+                    .iter()
+                    .map(|name| gauge(name, points(&["1", "2"])))
+                    .collect(),
+            );
+            request.resource_metrics.extend(one.resource_metrics);
+        }
+        encode(&request)
+    };
+    let mut decoder = Decoder::new(Labeled::default());
+    let mut decode = |body: Vec<u8>| -> Vec<Labels> {
+        let decoded = decoder
+            .decode(&body, None, &LabelOptions::default(), &LIMITS)
+            .unwrap();
+        decoded
+            .samples
+            .iter()
+            .map(|(series, _, _)| decoder.builder.series[*series].clone())
+            .collect()
+    };
+    let first = decode(request(&["g", "gg"], &["x", "y"]));
+    // Every point is its own series: 2 resources x 2 metrics x 2 attributes.
+    let distinct: std::collections::BTreeSet<&Labels> = first.iter().collect();
+    assert_eq!(distinct.len(), 8);
+    // Again, metrics and resources in another order: the same series, and
+    // no series built again.
+    let again = decode(request(&["gg", "g"], &["y", "x"]));
+    let mut expected = first.clone();
+    expected.sort();
+    let mut got = again.clone();
+    got.sort();
+    assert_eq!(got, expected);
+    assert_eq!(decoder.builder.series.len(), 8);
+}
+
 /// Attributes interleaved with a point's other fields decode as the same
 /// attributes written together.
 #[test]

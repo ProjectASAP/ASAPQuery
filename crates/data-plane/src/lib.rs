@@ -488,7 +488,7 @@ async fn write_victoriametrics(State(state): State<Arc<DataPlane>>, body: Bytes)
 async fn write_otlp(
     State(state): State<Arc<DataPlane>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Response {
     let header_text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let encoding = otlp::Encoding::of_content_type(header_text(header::CONTENT_TYPE));
@@ -506,9 +506,17 @@ async fn write_otlp(
             "OTLP/JSON is not supported: send application/x-protobuf",
         );
     }
+    let mut buffer = BodyBuffer::take();
+    let length = header_text(header::CONTENT_LENGTH).and_then(|length| length.parse().ok());
+    if let Err((status, message)) = buffer
+        .read(body, length, state.limits.max_compressed_bytes)
+        .await
+    {
+        return (status, message).into_response();
+    }
     let timer = internal_metrics::Timer::start();
     let decoded = match remote_write::decode_otlp_samples(
-        &body,
+        &buffer.bytes,
         header_text(header::CONTENT_ENCODING),
         &state.otlp_label_options,
         &state.limits,
@@ -516,6 +524,7 @@ async fn write_otlp(
         Ok(decoded) => decoded,
         Err(error) => return failed(StatusCode::BAD_REQUEST, &error.to_string()),
     };
+    drop(buffer);
     let metrics = state.engine.metrics();
     metrics.otlp_decode.record(timer);
     let mut rejected_points = decoded.rejected_points;
@@ -569,6 +578,81 @@ async fn write_otlp(
         .otlp_rejected_points
         .fetch_add(decoded.rejected_points, Ordering::Relaxed);
     ([(header::CONTENT_TYPE, encoding.content_type())], reply).into_response()
+}
+
+/// A request body read into a buffer kept between requests: each body is
+/// copied once into memory already resident, rather than collected into a
+/// new allocation whose pages fault in on every request (about a tenth of
+/// the OTLP threads' CPU at 100k samples/s). Dropping it returns the
+/// buffer, unless it grew past what a decoder keeps.
+struct BodyBuffer {
+    bytes: Vec<u8>,
+}
+
+impl BodyBuffer {
+    /// The most buffers kept, about as many as requests in flight.
+    const KEPT: usize = 16;
+
+    fn pool() -> &'static std::sync::Mutex<Vec<Vec<u8>>> {
+        static POOL: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+        &POOL
+    }
+
+    fn take() -> Self {
+        let bytes = Self::pool()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_default();
+        Self { bytes }
+    }
+
+    /// Reads `body` (of `length` bytes, when the request says) into the
+    /// buffer: 413 past `max_bytes`, as the body limit of the other write
+    /// routes answers, and 400 when the body cannot be read.
+    async fn read(
+        &mut self,
+        mut body: axum::body::Body,
+        length: Option<usize>,
+        max_bytes: usize,
+    ) -> Result<(), (StatusCode, &'static str)> {
+        use http_body_util::BodyExt;
+        // The texts axum's body extractor answers with.
+        const TOO_LARGE: (StatusCode, &str) = (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Failed to buffer the request body: length limit exceeded",
+        );
+        self.bytes.clear();
+        if let Some(length) = length {
+            if length > max_bytes {
+                return Err(TOO_LARGE);
+            }
+            self.bytes.reserve(length);
+        }
+        while let Some(frame) = body.frame().await {
+            let frame = frame
+                .map_err(|_| (StatusCode::BAD_REQUEST, "Failed to buffer the request body"))?;
+            if let Ok(data) = frame.into_data() {
+                if self.bytes.len() + data.len() > max_bytes {
+                    return Err(TOO_LARGE);
+                }
+                self.bytes.extend_from_slice(&data);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BodyBuffer {
+    fn drop(&mut self) {
+        if self.bytes.capacity() > prometheus_remote_write::KEPT_DECOMPRESSED_BYTES {
+            return;
+        }
+        let mut pool = Self::pool().lock().unwrap_or_else(|e| e.into_inner());
+        if pool.len() < Self::KEPT {
+            pool.push(std::mem::take(&mut self.bytes));
+        }
+    }
 }
 
 /// Hands decoded samples to the engine: `None` once it has them, or the

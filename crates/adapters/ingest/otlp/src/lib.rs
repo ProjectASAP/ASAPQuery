@@ -176,6 +176,10 @@ impl<S> Decoded<S> {
 pub struct Decoder<B: SampleBuilder> {
     decompressed: Vec<u8>,
     series: SeriesCache<B::Series>,
+    /// Each resource's labels and metric name (with its suffix) seen, as
+    /// bytes, by a number: a point's cache key is that number and its
+    /// encoded attributes, so a point copies and compares only those.
+    metric_ids: HashMap<Box<[u8]>, u32>,
     builder: B,
     /// Where a point's cache key is built, kept between points.
     key_buffer: Vec<u8>,
@@ -186,6 +190,7 @@ impl<B: SampleBuilder> Decoder<B> {
         Self {
             decompressed: Vec::new(),
             series: SeriesCache::new(),
+            metric_ids: HashMap::new(),
             builder,
             key_buffer: Vec::new(),
         }
@@ -207,18 +212,24 @@ impl<B: SampleBuilder> Decoder<B> {
         let Self {
             decompressed,
             series,
+            metric_ids,
             builder,
             key_buffer,
         } = self;
+        let caches = Caches {
+            series,
+            metric_ids,
+            key_buffer,
+        };
         let decoded = if gzip {
             gunzip(body, limits.max_decompressed_bytes, decompressed)
-                .and_then(|request| walk(request, series, builder, key_buffer, options, limits))
+                .and_then(|request| walk(request, caches, builder, options, limits))
         } else if body.len() > limits.max_decompressed_bytes {
             Err(OtlpError::DecompressedTooLarge(
                 limits.max_decompressed_bytes,
             ))
         } else {
-            walk(body, series, builder, key_buffer, options, limits)
+            walk(body, caches, builder, options, limits)
         };
         // An unusually large request's buffer is not kept, whether or not it
         // decoded, as the Remote Write decoder does.
@@ -229,19 +240,27 @@ impl<B: SampleBuilder> Decoder<B> {
     }
 }
 
+/// A decoder's series cache, its metric numbers and its key buffer
+/// ([`Decoder`]), lent to a walk.
+struct Caches<'a, S: Copy> {
+    series: &'a mut SeriesCache<S>,
+    metric_ids: &'a mut HashMap<Box<[u8]>, u32>,
+    key_buffer: &'a mut Vec<u8>,
+}
+
 /// The samples of the uncompressed request `request` ([`Decoder::decode`]).
 fn walk<B: SampleBuilder>(
     request: &[u8],
-    series: &mut SeriesCache<B::Series>,
+    caches: Caches<'_, B::Series>,
     builder: &mut B,
-    key_buffer: &mut Vec<u8>,
     options: &LabelOptions,
     limits: &Limits,
 ) -> Result<Decoded<B::Sample>, OtlpError> {
     let mut walk = Walk {
-        series,
+        series: caches.series,
+        metric_ids: caches.metric_ids,
         builder,
-        key_buffer,
+        key_buffer: caches.key_buffer,
         options,
         max_points: limits.max_points,
         point_limit: limits.max_points,
@@ -381,6 +400,7 @@ const TEMPORALITY_DELTA: u64 = 1;
 /// One request's walk.
 struct Walk<'a, B: SampleBuilder> {
     series: &'a mut SeriesCache<B::Series>,
+    metric_ids: &'a mut HashMap<Box<[u8]>, u32>,
     builder: &'a mut B,
     key_buffer: &'a mut Vec<u8>,
     options: &'a LabelOptions,
@@ -489,6 +509,15 @@ impl<B: SampleBuilder> Walk<'_, B> {
             }
             temporality == TEMPORALITY_DELTA
         };
+        // The number of each sample's metric (with its suffix), found once
+        // per metric, not per point.
+        let metric_ids = match kind {
+            PointKind::Number => [self.metric_id(resource, name, ""), 0],
+            _ => [
+                self.metric_id(resource, name, "_sum"),
+                self.metric_id(resource, name, "_count"),
+            ],
+        };
         let mut previous = None;
         let mut reader = Reader::new(data);
         while let Some((field, value)) = reader.field()? {
@@ -498,10 +527,27 @@ impl<B: SampleBuilder> Walk<'_, B> {
             if delta_sum {
                 self.decoded.rejected_points += 1;
             } else {
-                self.point(resource, name, kind, point, &mut previous)?;
+                self.point(resource, name, kind, metric_ids, point, &mut previous)?;
             }
         }
         Ok(())
+    }
+
+    /// The number of `resource`'s labels with metric `name` and `suffix`,
+    /// given on first sight.
+    fn metric_id(&mut self, resource: &ResourceLabels, name: &str, suffix: &str) -> u32 {
+        let key = &mut *self.key_buffer;
+        key.clear();
+        key.extend_from_slice(&resource.key_prefix);
+        key.extend_from_slice(&((name.len() + suffix.len()) as u32).to_le_bytes());
+        key.extend_from_slice(name.as_bytes());
+        key.extend_from_slice(suffix.as_bytes());
+        if let Some(&id) = self.metric_ids.get(&key[..]) {
+            return id;
+        }
+        let id = u32::try_from(self.metric_ids.len()).expect("fewer than 2^32 metrics");
+        self.metric_ids.insert(key[..].into(), id);
+        id
     }
 
     /// An encoded data point of `kind` of metric `name`. `previous` is the
@@ -512,6 +558,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
         resource: &ResourceLabels,
         name: &str,
         kind: PointKind,
+        metric_ids: [u32; 2],
         point: &'p [u8],
         previous: &mut Option<PreviousPoint<'p, B::Series>>,
     ) -> Result<(), OtlpError> {
@@ -602,7 +649,10 @@ impl<B: SampleBuilder> Walk<'_, B> {
             let series = match known {
                 Some(series) => series,
                 None => {
-                    let Some(series) = self.series(resource, name, suffix, attributes)? else {
+                    let metric_id = metric_ids[index];
+                    let Some(series) =
+                        self.series(resource, name, suffix, metric_id, attributes)?
+                    else {
                         // A sketch payload point.
                         return Ok(());
                     };
@@ -622,24 +672,24 @@ impl<B: SampleBuilder> Walk<'_, B> {
         Ok(())
     }
 
-    /// The series of a point of metric `name` (with `suffix`) and the
-    /// encoded `attributes` (`KeyValue` fields), from the cache or
-    /// translated and interned; `None` for a point that carries a sketch
-    /// payload.
+    /// The series of a point of metric `name` (with `suffix`, numbered
+    /// `metric_id` with `resource`: [`Self::metric_id`]) and the encoded
+    /// `attributes` (`KeyValue` fields), from the cache or translated and
+    /// interned; `None` for a point that carries a sketch payload. The
+    /// cache key is the metric number and the attributes' bytes; labels
+    /// are built only for a series not cached yet.
     #[inline]
     fn series(
         &mut self,
         resource: &ResourceLabels,
         name: &str,
         suffix: &str,
+        metric_id: u32,
         attributes: &[u8],
     ) -> Result<Option<B::Series>, OtlpError> {
         let key = &mut *self.key_buffer;
         key.clear();
-        key.extend_from_slice(&resource.key_prefix);
-        key.extend_from_slice(&((name.len() + suffix.len()) as u32).to_le_bytes());
-        key.extend_from_slice(name.as_bytes());
-        key.extend_from_slice(suffix.as_bytes());
+        key.extend_from_slice(&metric_id.to_le_bytes());
         key.extend_from_slice(attributes);
         if let Some(series) = self.series.get(key) {
             return Ok(Some(series));
