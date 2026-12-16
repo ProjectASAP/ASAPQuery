@@ -194,7 +194,7 @@ enum PrecomputeJob {
         states: Vec<Staged>,
         samples: u64,
     },
-    /// A collector view's window a broken lineage made incomplete: marked,
+    /// A collector view's window a broken state sequence made incomplete: marked,
     /// with the windows built from it, so no query answers from them.
     Incomplete { window: ClosedWindow },
     /// A collector view's window, with the states staged for it.
@@ -251,8 +251,11 @@ struct Shared {
     precompute_gate: Mutex<()>,
     metrics: Arc<Metrics>,
     clock: WallClock,
-    /// For tests ([`PrecomputeOptions::routing_delay_after_flush_ms`]).
-    routing_delay_after_flush: std::time::Duration,
+    /// For tests: how long the coordinator waits, in ms, after every shard
+    /// answered a flush, before it closes windows and publishes the routing
+    /// ([`InstalledPrecompute::set_routing_delay_after_flush`]).
+    #[cfg(feature = "test-hooks")]
+    routing_delay_after_flush_ms: AtomicU64,
     /// Raw samples sent to the `raw-compress` thread and not yet encoded:
     /// past [`RAW_COMPRESS_QUEUE_SAMPLES`], shards encode their panes
     /// themselves, so a thread that falls behind bounds the panes waiting
@@ -292,9 +295,6 @@ pub struct PrecomputeOptions {
     pub check_task_inputs: bool,
     /// For tests: how long every shard but the first waits per batch.
     pub shard_delay_ms: u64,
-    /// For tests: how long the coordinator waits, after every shard
-    /// answered a flush, before it closes windows and publishes the routing.
-    pub routing_delay_after_flush_ms: u64,
     /// How the views of a closed window are built.
     pub precompute_mode: PrecomputeMode,
     /// Push mode: how each shard coalesces samples into morsels.
@@ -439,6 +439,18 @@ pub struct InstalledPrecompute {
 }
 
 impl InstalledPrecompute {
+    /// For tests: makes the ingest coordinator wait `delay`, after every
+    /// shard answered a flush, before it closes windows and publishes the
+    /// routing. Only with the `test-hooks` feature, so production has no
+    /// such wait.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_routing_delay_after_flush(&self, delay: std::time::Duration) {
+        let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+        self.shared
+            .routing_delay_after_flush_ms
+            .store(delay_ms, Ordering::Relaxed);
+    }
+
     /// Starts the threads that run `ingestion` and `precompute`, compiled
     /// from the installed plan; they publish what query runs read to
     /// `published`. With `persisted`, the views stored in its files are
@@ -556,9 +568,8 @@ impl InstalledPrecompute {
             metrics,
             clock: options.clock.clone(),
             raw_compress_queued: AtomicUsize::new(0),
-            routing_delay_after_flush: std::time::Duration::from_millis(
-                options.routing_delay_after_flush_ms,
-            ),
+            #[cfg(feature = "test-hooks")]
+            routing_delay_after_flush_ms: AtomicU64::new(0),
         });
         let (commands, command_receiver) = channel();
         let (jobs, job_receiver) = sync_channel(options.max_precompute_backlog.max(1));
@@ -1275,8 +1286,12 @@ fn serve_ingest(
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break 'serve,
                 }
             }
-            if !shared.routing_delay_after_flush.is_zero() {
-                std::thread::sleep(shared.routing_delay_after_flush);
+            #[cfg(feature = "test-hooks")]
+            {
+                let delay_ms = shared.routing_delay_after_flush_ms.load(Ordering::Relaxed);
+                if delay_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                }
             }
             ingestion.advance_clock(flush_sent.wall_ms);
             if arrived {
@@ -1353,8 +1368,9 @@ fn serve_ingest(
             collector_states.insert(window, states);
         }
         // States of windows skipped as past their view's retention.
+        let closed_through = ingestion.refreshed_through();
         for group in (0..pushed.len()).filter(|&g| ingestion.is_collector(g)) {
-            if let Some(through) = ingestion.closed_through(group) {
+            if let Some(through) = closed_through[group] {
                 let expired = staging.drop_through(group, through);
                 if expired > 0 {
                     let view = collector.view_of_group(group);
@@ -2094,9 +2110,8 @@ fn merge_late(
         states,
         samples,
     } = pending;
-    // A collector view's late states are its rows' change; its window
-    // closed without states (they came after a later window's) is stored
-    // with them.
+    // A collector view's late states are its rows' change; a window of it
+    // not stored (one before the group's first) is stored with them.
     let rows = if states.is_empty() {
         Ok(Vec::new())
     } else {
@@ -2787,7 +2802,6 @@ mod tests {
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             shard_delay_ms: 0,
-            routing_delay_after_flush_ms: 0,
             precompute_mode: PrecomputeMode::Window,
             push_batching: crate::push::MorselBatching::default(),
             precompute_memory_budget_bytes: None,

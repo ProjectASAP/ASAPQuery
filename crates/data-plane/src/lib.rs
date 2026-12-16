@@ -534,7 +534,7 @@ async fn write_otlp(
     // whole, and its states are then duplicates, which are ignored; the
     // other way round, a request refused for its states would ingest its
     // samples twice.
-    if !decoded.view_states.is_empty() {
+    if !decoded.view_states.views.is_empty() {
         match state
             .engine
             .ingest_collector_states(decoded.view_states)

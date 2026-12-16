@@ -238,9 +238,9 @@ type Pane = Vec<Arc<Chunk>>;
 
 /// How many samples of each series a compressed block takes at least: its
 /// panes are consecutive closed panes, enough of them for this many samples
-/// per series (an XOR chunk of a few samples costs its header and slack per
-/// sample).
-pub const COMPRESSED_SAMPLES_PER_SERIES: usize = 120;
+/// per series (Prometheus' samples-per-chunk target; an XOR chunk of a few
+/// samples costs its header and slack per sample).
+const COMPRESSED_SAMPLES_PER_SERIES: usize = 120;
 
 /// Consecutive closed panes' samples kept only for windows computed again
 /// from raw samples (late samples of an order-sensitive view): one XOR chunk
@@ -393,7 +393,7 @@ pub struct CompressedPanes {
 struct MetricPanes {
     /// Panes by end.
     panes: BTreeMap<i64, Pane>,
-    /// Closed panes kept compressed ([`RawData::compress_through`]), as
+    /// Closed panes kept compressed ([`RawData::panes_to_compress`]), as
     /// blocks by their last pane end; no columnar pane ends within a
     /// block's span.
     compressed: BTreeMap<i64, Arc<CompressedBlock>>,
@@ -642,14 +642,6 @@ impl RawData {
             metric.unsealed = metric.unsealed.split_off(&oldest_kept_ms.saturating_add(1));
             metric.unsorted = metric.unsorted.split_off(&oldest_kept_ms.saturating_add(1));
             metric.evicted_through_ms = metric.evicted_through_ms.max(Some(oldest_kept_ms));
-        }
-    }
-
-    /// Compresses `metric`'s panes ending at or before `through_ms`, here
-    /// and now: [`Self::panes_to_compress`], encoded and installed.
-    pub fn compress_through(&mut self, metric: &str, through_ms: i64) {
-        if let Some(panes) = self.panes_to_compress(metric, through_ms) {
-            self.install_compressed(panes.encode());
         }
     }
 
@@ -2511,11 +2503,6 @@ mod tests {
         assert!(panes[&25_000].len() > 1);
     }
 
-    /// Eviction drops the panes ending at or before the cutoff, keeps the
-    /// pane the cutoff falls in, and no read returns a sample at or
-    /// before the cutoff: a read of a range starting before it fails (its
-    /// window would be partial), a read of every sample returns the kept
-    /// ones.
     /// Panes kept compressed read back as the columnar panes did, row for
     /// row, take fewer bytes, and a late sample of a compressed pane joins
     /// it in time order.
@@ -2883,6 +2870,11 @@ mod tests {
         assert_eq!((emptied.len(), emptied.bytes()), (0, 0));
     }
 
+    /// Eviction drops the panes ending at or before the cutoff, keeps the
+    /// pane the cutoff falls in, and no read returns a sample at or
+    /// before the cutoff: a read of a range starting before it fails (its
+    /// window would be partial), a read of every sample returns the kept
+    /// ones.
     #[test]
     fn evicts_whole_panes() {
         let schema = schema();
@@ -2917,8 +2909,6 @@ mod tests {
         assert!(raw.read("m_store_test", &request, None, None).is_err());
     }
 
-    /// A view read returns exactly the stored windows that tile the
-    /// requested range, and fails when they do not.
     /// A window missing behind the newest (a collector view's whose first
     /// states came late) is inserted in order, so a range across it tiles
     /// again; one overlapping a stored window, or past the view's retention
@@ -2962,6 +2952,8 @@ mod tests {
         assert_eq!(views.rows()[&1].len(), 3);
     }
 
+    /// A view read returns exactly the stored windows that tile the
+    /// requested range, and fails when they do not.
     #[test]
     fn view_reads_select_the_windows_tiling_the_range() {
         let view: MaterializedView = serde_json::from_value(serde_json::json!({

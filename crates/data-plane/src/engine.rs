@@ -55,10 +55,6 @@ pub struct EngineOptions {
     /// running each batch, so the first runs ahead of the others.
     #[doc(hidden)]
     pub shard_delay_ms: u64,
-    /// For tests: how long the ingest coordinator waits, after every shard
-    /// answered a flush, before it closes windows and publishes the routing.
-    #[doc(hidden)]
-    pub routing_delay_after_flush_ms: u64,
     /// Persist threads, each writing the view files of every
     /// `persist_threads`-th refresh group.
     pub persist_threads: usize,
@@ -174,7 +170,6 @@ impl Default for EngineOptions {
             ingest_threads: std::thread::available_parallelism()
                 .map_or(1, |cores| (usize::from(cores) / 4).max(1)),
             shard_delay_ms: 0,
-            routing_delay_after_flush_ms: 0,
             precompute_threads: std::thread::available_parallelism()
                 .map_or(1, |cores| (usize::from(cores) / 4).clamp(1, 4)),
             slow_refreshes: Vec::new(),
@@ -221,6 +216,14 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
+    /// For tests: makes the ingest coordinator wait `delay`, after every
+    /// shard answered a flush, before it closes windows and publishes the
+    /// routing ([`precompute::engine::InstalledPrecompute::set_routing_delay_after_flush`]).
+    #[cfg(feature = "test-hooks")]
+    pub fn set_routing_delay_after_flush(&self, delay: std::time::Duration) {
+        self.precompute.set_routing_delay_after_flush(delay);
+    }
+
     /// Starts the engine for the plan file `plan_json`, read, checked and
     /// compiled once, and returns the plan's queries. Fails if the plan is
     /// invalid or the data plane cannot execute it.
@@ -387,7 +390,6 @@ impl EngineOptions {
             slow_refreshes: self.slow_refreshes.clone(),
             check_task_inputs: self.check_task_inputs,
             shard_delay_ms: self.shard_delay_ms,
-            routing_delay_after_flush_ms: self.routing_delay_after_flush_ms,
             precompute_mode: self.precompute_mode,
             push_batching: self.push_batching,
             precompute_memory_budget_bytes: self.precompute_memory_budget_bytes,

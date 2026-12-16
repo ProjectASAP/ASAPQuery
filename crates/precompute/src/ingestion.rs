@@ -26,6 +26,10 @@
 //! Raw samples are kept while a window still to be closed or a query-time
 //! `Scan` (back to its `retention_ms`) reads them.
 //!
+//! A sample in a closed window still within its views' retention is merged
+//! into the committed window. For an order-sensitive group, the window is
+//! computed again from raw samples kept compressed for that retention.
+//!
 //! A view a collector builds ([`CollectorViewOptions`]) is a refresh group
 //! of its own that no run computes: its windows close through the newest
 //! one a collector request staged states of, when that request ends, and
@@ -125,15 +129,16 @@ impl Default for IngestionOptions {
     }
 }
 
-/// Counters of what happened to samples (each counted once) and to the
-/// refresh windows of each group (each counted once).
+/// Counters of what happened to samples and to each group's refresh
+/// windows. A late sample is counted once per group window it is routed to.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct IngestionStats {
     /// Samples stored as raw data.
     pub samples_accepted: u64,
     /// Samples with nowhere to go: older than every window still to be
     /// refreshed and every query-time `Scan`'s retention, and in no
-    /// committed window still within its views' retention.
+    /// committed window still within its views' retention; or routed to a
+    /// committed window whose merge changed nothing or failed.
     pub samples_dropped_late: u64,
     /// Samples more than `max_future_ms` ahead of the wall clock.
     pub samples_dropped_future: u64,
@@ -187,6 +192,15 @@ pub(crate) struct ClosedWindow {
     pub end_ms: i64,
 }
 
+/// The newest window a collector view's group staged states for, and when
+/// they arrived: its windows close through `newest_end_ms`, and on the
+/// clock from `at` while no state arrives.
+#[derive(Debug, Clone, Copy)]
+struct CollectorArrival {
+    newest_end_ms: i64,
+    at: ClockReading,
+}
+
 /// One refresh group, compiled once: what its ingestion runs execute.
 struct RefreshGroupRun {
     /// The group's views, with `retention_ms` extended by
@@ -228,13 +242,9 @@ struct RefreshGroup {
     refreshed_through: Option<i64>,
     /// A collector view's group: its windows close as states arrive.
     collector: bool,
-    /// A collector view's group: the end of the newest window states were
-    /// staged for; its windows close through it.
-    collector_arrived_through: Option<i64>,
-    /// A collector view's group: when its newest states arrived (with the
-    /// end of their newest window, capped at that wall-clock time), for
-    /// closing its windows on the clock while none arrive.
-    collector_arrived: Option<(i64, ClockReading)>,
+    /// A collector view's group: its newest staged window and when its
+    /// states arrived.
+    collector_arrived: Option<CollectorArrival>,
     /// A collector view's group: the end its windows close through on the
     /// clock ([`Ingestion::advance_idle`]); it never goes back.
     collector_idle_through: Option<i64>,
@@ -287,11 +297,9 @@ pub(crate) struct Ingestion {
     /// raw data, so they keep none.
     push_groups: Vec<bool>,
     /// How long after a collector view's window end, with no state
-    /// arriving, it closes on the clock ([`CollectorViewOptions`]).
-    collector_idle_close_ms: i64,
-    /// How long a collector state is held for its base
-    /// ([`CollectorViewOptions::reorder_wait_ms`]).
-    collector_reorder_wait_ms: i64,
+    /// arriving, it closes on the clock, and how long a collector state is
+    /// held for its base ([`CollectorViewOptions::close_wait_ms`]).
+    collector_close_wait_ms: i64,
     pub stats: IngestionStats,
 }
 
@@ -436,7 +444,6 @@ impl Ingestion {
                 retention_ms,
                 refreshed_through: None,
                 collector: from_collector,
-                collector_arrived_through: None,
                 collector_arrived: None,
                 collector_idle_through: None,
                 collector_start: None,
@@ -494,8 +501,7 @@ impl Ingestion {
             arrived: None,
             idle_watermark_ms: None,
             push_groups: Vec::new(),
-            collector_idle_close_ms: millis(collector.idle_close_ms),
-            collector_reorder_wait_ms: millis(collector.reorder_wait_ms),
+            collector_close_wait_ms: millis(collector.close_wait_ms),
             stats: IngestionStats::default(),
         };
         // Each view's readers: the groups whose runs read it.
@@ -701,11 +707,14 @@ impl Ingestion {
     /// state's window end and when it arrived, less the collector's close
     /// delay and skew allowance. `None` before its first states.
     fn collector_idle_at(&self, group: &RefreshGroup, now_monotonic_ms: i64) -> Option<i64> {
-        let (end, arrived) = group.collector_arrived?;
+        let CollectorArrival {
+            newest_end_ms: end,
+            at: arrived,
+        } = group.collector_arrived?;
         Some(
             end.min(arrived.wall_ms)
                 .saturating_add(now_monotonic_ms.saturating_sub(arrived.monotonic_ms))
-                .saturating_sub(self.collector_idle_close_ms),
+                .saturating_sub(self.collector_close_wait_ms),
         )
     }
 
@@ -741,16 +750,11 @@ impl Ingestion {
     /// to be closed read it), unless a push group scans it: push shards
     /// drop the samples of sealed windows themselves.
     pub fn routing(&self) -> Routing {
-        let kept_after_ms = self.kept_after_ms();
+        let kept = self.kept_windows();
         let cutoffs: HashMap<String, Option<i64>> = self
             .scanned_metrics
             .iter()
-            .map(|metric| {
-                (
-                    metric.clone(),
-                    self.oldest_kept_ms(metric, &kept_after_ms, true),
-                )
-            })
+            .map(|metric| (metric.clone(), self.oldest_kept_ms(metric, &kept, true)))
             .collect();
         // Behind this, a metric's samples are only for windows computed
         // again: they are kept compressed.
@@ -758,7 +762,7 @@ impl Ingestion {
             .scanned_metrics
             .iter()
             .filter_map(|metric| {
-                let through = self.oldest_kept_ms(metric, &kept_after_ms, false)?;
+                let through = self.oldest_kept_ms(metric, &kept, false)?;
                 (cutoffs[metric].is_none_or(|cutoff| cutoff < through))
                     .then(|| (metric.clone(), through))
             })
@@ -809,14 +813,14 @@ impl Ingestion {
                                 width_ms: g.width_ms,
                                 phase_ms: g.phase_ms,
                                 through_ms: g.refreshed_through?,
-                                kept_after_ms: kept_after_ms[index]?,
+                                kept_after_ms: kept.after_ms(index)?,
                             })
                         })
                         .collect();
                     (metric.clone(), groups)
                 })
                 .collect(),
-            kept_after_ms,
+            kept,
         }
     }
 
@@ -825,8 +829,8 @@ impl Ingestion {
     /// their windows ending after their longest retention back from its
     /// newest closed one, and the groups reading them (transitively) keep
     /// theirs, which the change reaches though the group's own window is
-    /// gone. `None` before the group's first window.
-    pub(crate) fn kept_after_ms(&self) -> Vec<Option<i64>> {
+    /// gone.
+    pub(crate) fn kept_windows(&self) -> KeptWindows {
         let mut kept: Vec<Option<i64>> = self
             .groups
             .iter()
@@ -840,7 +844,7 @@ impl Ingestion {
                 }
             }
         }
-        kept
+        KeptWindows { after_ms: kept }
     }
 
     /// Takes in what a shard routed: each metric's first sample starts
@@ -929,14 +933,9 @@ impl Ingestion {
     /// evaluations up to the newest sample). `None` while all are kept.
     /// With `for_recompute`, a group whose windows are computed again from
     /// late samples needs those of every window it, or a group reading it,
-    /// keeps (`kept_after_ms`, [`Self::kept_after_ms`]); without, only
+    /// keeps (`kept`, [`Self::kept_windows`]); without, only
     /// those of its windows still to close, as any group.
-    fn oldest_kept_ms(
-        &self,
-        metric: &str,
-        kept_after_ms: &[Option<i64>],
-        for_recompute: bool,
-    ) -> Option<i64> {
+    fn oldest_kept_ms(&self, metric: &str, kept: &KeptWindows, for_recompute: bool) -> Option<i64> {
         let mut cutoff: Option<i64> = None;
         let mut lower = |bound: Option<i64>| {
             cutoff = Some(match (cutoff, bound) {
@@ -956,7 +955,7 @@ impl Ingestion {
             let needed_after = if group.recomputes && for_recompute {
                 group
                     .refreshed_through
-                    .and(kept_after_ms[index])
+                    .and(kept.after_ms(index))
                     .map(|kept_after| kept_after.saturating_sub(group.width_ms))
             } else {
                 group.refreshed_through
@@ -1031,25 +1030,19 @@ impl Ingestion {
     /// and on the clock from then while no state arrives.
     pub(crate) fn collector_arrived(&mut self, group: usize, end_ms: i64, now: ClockReading) {
         let group = &mut self.groups[group];
-        group.collector_arrived_through = group.collector_arrived_through.max(Some(end_ms));
-        let newest = group.collector_arrived_through.expect("set above");
-        group.collector_arrived = Some((newest, now));
-    }
-
-    /// How many refresh groups there are.
-    pub(crate) fn group_count(&self) -> usize {
-        self.groups.len()
+        let newest_end_ms = group
+            .collector_arrived
+            .map_or(end_ms, |arrival| arrival.newest_end_ms.max(end_ms));
+        group.collector_arrived = Some(CollectorArrival {
+            newest_end_ms,
+            at: now,
+        });
     }
 
     /// How long a collector state that came before its base is held for
-    /// it ([`CollectorViewOptions::reorder_wait_ms`]).
-    pub(crate) fn collector_reorder_wait_ms(&self) -> i64 {
-        self.collector_reorder_wait_ms
-    }
-
-    /// End of group `group`'s newest window closed or skipped.
-    pub(crate) fn closed_through(&self, group: usize) -> Option<i64> {
-        self.groups[group].refreshed_through
+    /// it ([`CollectorViewOptions::close_wait_ms`]).
+    pub(crate) fn collector_close_wait_ms(&self) -> i64 {
+        self.collector_close_wait_ms
     }
 
     /// Closes every window the watermark has passed, and every collector
@@ -1063,7 +1056,8 @@ impl Ingestion {
             .map(|group| {
                 if group.collector {
                     group
-                        .collector_arrived_through
+                        .collector_arrived
+                        .map(|arrival| arrival.newest_end_ms)
                         .max(group.collector_idle_through)
                 } else {
                     watermark
@@ -1187,9 +1181,36 @@ pub(crate) struct Routing {
     /// windows closed: a sample in one of their closed windows still kept
     /// is merged into it ([`Precompute::merge_late`]).
     committed: HashMap<String, Vec<CommittedWindows>>,
-    /// Per group, a closed window ending after this changes a stored
-    /// window ([`Ingestion::kept_after_ms`]).
-    kept_after_ms: Vec<Option<i64>>,
+    /// Which closed windows still change a stored window.
+    kept: KeptWindows,
+}
+
+/// Per group, the closed windows still kept: a late change to one still
+/// changes a stored window ([`Ingestion::kept_windows`]). The one rule the
+/// routing of late samples and the staging of late collector states use.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeptWindows {
+    /// Per group, its windows ending after this are kept; `None` before
+    /// the group's first window, when none has expired.
+    after_ms: Vec<Option<i64>>,
+}
+
+impl KeptWindows {
+    /// Whether group `group`'s window ending `end_ms` is kept: it ends
+    /// after the group's kept end, or the group has no window yet.
+    pub(crate) fn keeps(&self, group: usize, end_ms: i64) -> bool {
+        self.after_ms
+            .get(group)
+            .copied()
+            .flatten()
+            .is_none_or(|after| end_ms > after)
+    }
+
+    /// Group `group`'s windows ending after this are kept; `None` before
+    /// its first window.
+    pub(crate) fn after_ms(&self, group: usize) -> Option<i64> {
+        self.after_ms.get(group).copied().flatten()
+    }
 }
 
 /// How one metric's samples are routed, looked up once per batch.
@@ -1212,7 +1233,7 @@ struct CommittedWindows {
     /// Its windows ending at or before this are closed.
     through_ms: i64,
     /// A closed window ending after this changes a stored window
-    /// ([`Ingestion::kept_after_ms`]).
+    /// ([`Ingestion::kept_windows`]).
     kept_after_ms: i64,
 }
 
@@ -1327,11 +1348,7 @@ impl Routing {
     /// Whether late samples of `window`, closed, still change a stored
     /// window, so they are merged.
     pub(crate) fn keeps(&self, window: ClosedWindow) -> bool {
-        self.kept_after_ms
-            .get(window.group)
-            .copied()
-            .flatten()
-            .is_some_and(|kept_after| window.end_ms > kept_after)
+        self.kept.keeps(window.group, window.end_ms)
     }
 
     /// Seals and evicts `raw_data` as the ingestion stands: compacts the
@@ -1770,8 +1787,8 @@ impl Precompute {
     /// takes no change: it reads the changed window when it closes. A
     /// collector view's group runs nothing: its change is `late_rows`, the
     /// rows of its late states. With `insert`, a window not stored is
-    /// stored with the change (a collector view's whose first states came
-    /// after a later window's, and the windows read from it). Returns
+    /// stored with the change (a collector view's window not stored, such
+    /// as one before its group's first, and the windows read from it). Returns
     /// each changed window, to write again; a view whose window is no
     /// longer stored takes no change (a merged change still reaches its
     /// readers).

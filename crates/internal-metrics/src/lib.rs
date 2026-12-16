@@ -360,7 +360,7 @@ impl CollectorStateMetrics {
             .iter()
             .map(|(view, counts)| (view.map_or("unknown".into(), |id| id.to_string()), counts))
             .collect();
-        let _ = writeln!(out, "# HELP asap_collector_states_total Collector view states by outcome: staged, duplicate (equal to one staged), merged (into the one staged), late_merged (into their closed window, or stored with it), late_dropped (their window past retention), expired (staged for a window skipped as past retention).\n# TYPE asap_collector_states_total counter");
+        let _ = writeln!(out, "# HELP asap_collector_states_total Collector view states by outcome: staged, duplicate (its (epoch, sequence) already applied or held), merged (into the one staged), late_merged (into their closed window), late_dropped (their window past retention), held (waiting for its base), incomplete (base never came, or window incomplete), expired (staged for a window skipped as past retention).\n# TYPE asap_collector_states_total counter");
         for (view, counts) in &views {
             for (outcome, count) in &counts.outcomes {
                 let _ = writeln!(
@@ -375,7 +375,7 @@ impl CollectorStateMetrics {
                 let _ = writeln!(out, "asap_collector_states_rejected_total{{view=\"{view}\",reason=\"{reason}\"}} {count}");
             }
         }
-        let _ = writeln!(out, "# HELP asap_collector_states_windows_total Collector view windows at commit: committed, or empty (no state, not stored).\n# TYPE asap_collector_states_windows_total counter");
+        let _ = writeln!(out, "# HELP asap_collector_states_windows_total Collector view windows at commit: committed, or empty (no state; stored empty).\n# TYPE asap_collector_states_windows_total counter");
         for (view, counts) in &views {
             for (outcome, count) in &counts.windows {
                 let _ = writeln!(out, "asap_collector_states_windows_total{{view=\"{view}\",outcome=\"{outcome}\"}} {count}");

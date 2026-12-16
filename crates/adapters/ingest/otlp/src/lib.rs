@@ -61,17 +61,17 @@
 //! (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`) carries collector
 //! view states, not samples (docs/design/collector-sketch-ingest.md, §4):
 //! each data point is one series' state in the window `(start_time_unix_nano,
-//! time_unix_nano]`, its ASAPv1 bytes in the `sketch.envelope` attribute and
-//! behind its lineage frame (its sequence, and full or delta: §8,
-//! [`common::unframe_lineage`]; the sending collector's
-//! `asap.producer_epoch` is metric metadata), and its sample count in
-//! `count`. Resource,
+//! time_unix_nano]`, its state bytes (ASAPv1 for a sketch, a framed record
+//! for an exact accumulator) in the `sketch.envelope` attribute behind its
+//! sequence frame (its sequence, and full or delta: §8,
+//! [`common::unframe_sequence`]; the sending collector's
+//! `asap.producer_epoch` is metric metadata). Resource,
 //! scope and the other point attributes give the series' labels as for a
 //! sample, `__name__` being the metric's name before `.asap_view.`. They are
 //! decoded into [`Decoded::view_states`]; the state bytes are not read. A
 //! request whose view identity or producer epoch is missing in part or does
 //! not parse, whose view metric is not named
-//! `<source metric>.asap_view.<node_id>`, with a state point whose lineage
+//! `<source metric>.asap_view.<node_id>`, with a state point whose sequence
 //! frame is missing (a bare ASAPv1 state), of another version, or
 //! disagrees with itself (a full is sequence 0, a delta's base is its
 //! sequence less one), is refused ([`OtlpError::ViewIdentity`]). A
@@ -96,7 +96,7 @@ use common::view_identity::{
     ENVELOPE_ATTRIBUTE, NAME_INFIX, NODE_ID, PLAN_ID, PRODUCER_EPOCH, VIEW_STATE_KEY,
 };
 use common::{
-    unframe_lineage, CollectorSeriesStates, CollectorViewStates, LabelSet, ViewStateBatch,
+    unframe_sequence, CollectorSeriesStates, CollectorViewStates, LabelSet, ViewStateBatch,
     ViewStateKey, ViewStateRecord,
 };
 use prometheus_remote_write::series_cache::SeriesCache;
@@ -833,7 +833,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
         point: &[u8],
     ) -> Result<(), OtlpError> {
         let (attributes_field, flags_field) = kind.attributes_and_flags_fields();
-        let (mut start_nanos, mut time_nanos, mut count, mut flags) = (0u64, 0u64, 0u64, 0u64);
+        let (mut start_nanos, mut time_nanos, mut flags) = (0u64, 0u64, 0u64);
         let mut envelope = None;
         let mut pairs = Vec::new();
         let mut reader = Reader::new(point);
@@ -855,13 +855,11 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 }
                 (2, Value::Fixed64(found)) => start_nanos = found,
                 (3, Value::Fixed64(found)) => time_nanos = found,
-                (4, Value::Fixed64(found)) if kind != PointKind::Number => count = found,
                 (field, Value::Varint(found)) if field == flags_field => flags = found,
                 _ => {}
             }
         }
-        // A view's window with no recorded value holds no state: nothing to
-        // stage (its window stays unstored unless another state comes).
+        // A point with no recorded value carries no state: nothing to stage.
         if flags & FLAG_NO_RECORDED_VALUE != 0 {
             return Ok(());
         }
@@ -871,8 +869,8 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 reason: format!("a point has no {ENVELOPE_ATTRIBUTE} bytes"),
             });
         };
-        let (sequence, kind, asapv1) =
-            unframe_lineage(envelope).map_err(|reason| OtlpError::ViewIdentity {
+        let (sequence, kind, state_bytes) =
+            unframe_sequence(envelope).map_err(|reason| OtlpError::ViewIdentity {
                 metric: name.to_string(),
                 reason: format!("{ENVELOPE_ATTRIBUTE}: {reason}"),
             })?;
@@ -898,8 +896,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
         series[index].records.push(ViewStateRecord {
             window_start_ms: (start_nanos / 1_000_000) as i64,
             window_end_ms: (time_nanos / 1_000_000) as i64,
-            asapv1: asapv1.to_vec(),
-            sample_count: count,
+            state_bytes: state_bytes.to_vec(),
             sequence,
             kind,
         });

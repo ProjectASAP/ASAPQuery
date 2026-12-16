@@ -966,9 +966,9 @@ fn view_metadata(node: i64, key: &str) -> Vec<KeyValue> {
 
 /// A state point of the window ending at `WINDOW_END_MS`, as the collector
 /// exports one: the series' attributes and `sketch.envelope`, the state
-/// `asapv1` behind a full's lineage frame (sequence 0).
-fn state_point(attributes: Vec<KeyValue>, asapv1: &[u8], count: u64) -> SummaryDataPoint {
-    framed_point(attributes, &common::frame_lineage(0, asapv1), count)
+/// `state_bytes` behind a full's sequence frame (sequence 0).
+fn state_point(attributes: Vec<KeyValue>, state_bytes: &[u8], count: u64) -> SummaryDataPoint {
+    framed_point(attributes, &common::frame_sequence(0, state_bytes), count)
 }
 
 /// [`state_point`] with `envelope` as the `sketch.envelope` bytes as is.
@@ -1061,8 +1061,7 @@ fn a_view_metrics_points_are_states_labeled_as_raw_samples() {
                     records: vec![ViewStateRecord {
                         window_start_ms: WINDOW_END_MS as i64 - 5_000,
                         window_end_ms: WINDOW_END_MS as i64,
-                        asapv1: vec![1, 2, 3],
-                        sample_count: 50,
+                        state_bytes: vec![1, 2, 3],
                         sequence: 0,
                         kind: StateKind::Full,
                     }],
@@ -1105,7 +1104,7 @@ fn states_group_by_view_then_series() {
                 view.node_id,
                 view.series
                     .iter()
-                    .map(|s| s.records.iter().map(|r| r.asapv1.clone()).collect())
+                    .map(|s| s.records.iter().map(|r| r.state_bytes.clone()).collect())
                     .collect(),
             )
         })
@@ -1153,19 +1152,19 @@ fn a_bad_view_identity_refuses_the_request() {
     assert!(refused(view_metric("data", 1, no_epoch, point())).contains("asap.producer_epoch"));
 }
 
-/// A state point's lineage frame: a delta carries its sequence and base,
+/// A state point's sequence frame: a delta carries its sequence and base,
 /// the state's bytes are those behind the frame, and the frame is no label.
-/// A bare ASAPv1 state (a collector from before the frame), another frame
-/// version and a frame that disagrees with itself refuse the request.
+/// A bare ASAPv1 state, which has no sequence frame, another frame version
+/// and a frame that disagrees with itself refuse the request.
 #[test]
-fn lineage_frames_are_decoded_and_checked() {
+fn sequence_frames_are_decoded_and_checked() {
     let with_envelope = |envelope: Vec<u8>| {
         let point = framed_point(vec![text("region", "a")], &envelope, 1);
         view_metric("data", 1, view_metadata(1, VIEW_KEY), vec![point])
     };
-    let asapv1 = b"ASAPv1\x01state".to_vec();
+    let state_bytes = b"ASAPv1\x01state".to_vec();
     let views = decoded(&encode(&request(vec![with_envelope(
-        common::frame_lineage(3, &asapv1),
+        common::frame_sequence(3, &state_bytes),
     )])))
     .unwrap()
     .view_states
@@ -1177,13 +1176,13 @@ fn lineage_frames_are_decoded_and_checked() {
         (record.sequence, record.kind),
         (3, StateKind::Delta { base_sequence: 2 })
     );
-    assert_eq!(record.asapv1, asapv1);
+    assert_eq!(record.state_bytes, state_bytes);
     assert!(series.labels.keys().all(|name| !name.starts_with("asap")));
     let refused = |metric: Metric| match decoded(&encode(&request(vec![metric]))) {
         Err(OtlpError::ViewIdentity { reason, .. }) => reason,
         other => panic!("not refused: {other:?}"),
     };
-    assert!(refused(with_envelope(asapv1.clone())).contains("without a lineage frame"));
+    assert!(refused(with_envelope(state_bytes.clone())).contains("without a sequence frame"));
     assert!(refused(with_envelope(vec![0xA2, 0, 0])).contains("version 2"));
     assert!(refused(with_envelope(vec![0xA1, 0x01, 0x03, 0x01])).contains("base 1"));
     assert!(refused(with_envelope(vec![0xA1, 0x00, 0x02])).contains("a full has sequence 2"));
@@ -1251,7 +1250,7 @@ fn states_whose_values_hold_separators_are_different_series() {
         want.insert("__name__".into(), "data".into());
         want.insert("job".into(), "api-gateway".into());
         assert_eq!(series.labels, want);
-        assert_eq!(series.records[0].asapv1, [i as u8]);
+        assert_eq!(series.records[0].state_bytes, [i as u8]);
     }
 }
 
@@ -1311,7 +1310,7 @@ fn an_envelope_point_without_a_view_is_rejected_alone() {
     assert_eq!(decoded.samples[0].value, 1.5);
     assert_eq!(decoded.rejected_points(), 2);
     assert_eq!(decoded.sketch_points_without_view, 2);
-    assert!(decoded.view_states.is_empty());
+    assert!(decoded.view_states.views.is_empty());
     assert!(decoded
         .rejection_message()
         .unwrap()

@@ -8,7 +8,7 @@
 //! summary point, with the view identity and producer epoch in the
 //! metric's metadata and the state as `asap_sketchlib`'s ASAPv1 bytes of a
 //! `DdSketch` fed the samples of one series and window, as the collector's
-//! processor builds it, behind its lineage frame. The views of exact
+//! processor builds it, behind its sequence frame. The views of exact
 //! accumulators, whose states are fixed-width records, are tested in
 //! [`exact`] with the same harness.
 
@@ -190,7 +190,7 @@ fn collector_data_plane_on(
 /// The default collector's close delay plus the skew allowance (8 s): how
 /// long a record waits for its base before its window is incomplete.
 fn reorder_wait_ms() -> i64 {
-    CollectorViewOptions::default().reorder_wait_ms as i64
+    CollectorViewOptions::default().close_wait_ms as i64
 }
 
 /// One second's samples of each job in `(from_ms, to_ms]`.
@@ -256,7 +256,7 @@ fn text(key: &str, value: &str) -> KeyValue {
 }
 
 /// One state: `job`'s state `asapv1` of the window ending at `end_ms`,
-/// record `sequence` of its lineage from collector instance `epoch`: a
+/// record `sequence` of its state sequence from collector instance `epoch`: a
 /// full when 0, else a delta on the record before.
 struct State {
     job: &'static str,
@@ -306,10 +306,9 @@ fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) ->
                         KeyValue {
                             key: "sketch.envelope".into(),
                             value: Some(AnyValue {
-                                value: Some(any_value::Value::BytesValue(::common::frame_lineage(
-                                    state.sequence,
-                                    &state.asapv1,
-                                ))),
+                                value: Some(any_value::Value::BytesValue(
+                                    ::common::frame_sequence(state.sequence, &state.asapv1),
+                                )),
                             }),
                         },
                     ]
@@ -735,7 +734,7 @@ async fn a_window_whose_first_states_come_after_a_later_windows_is_stored() {
 
 /// A collector that got late samples of a window it already emitted sends
 /// a correction: a delta of the late samples alone, the next record of the
-/// series' lineage in that window. It merges into the committed window,
+/// series' state sequence in that window. It merges into the committed window,
 /// which then answers as if every sample had come on time; the correction
 /// sent again is a duplicate.
 #[tokio::test(flavor = "multi_thread")]

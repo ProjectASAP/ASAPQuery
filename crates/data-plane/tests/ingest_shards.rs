@@ -774,12 +774,14 @@ async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
 async fn a_sample_routed_while_its_window_closes_is_not_lost() {
     let options = EngineOptions {
         ingest_threads: 1,
-        routing_delay_after_flush_ms: 1_000,
         ..common::no_forward_options()
     };
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
+    state
+        .engine
+        .set_routing_delay_after_flush(std::time::Duration::from_secs(1));
     let app = router(state.clone());
     // Every sample at 1..=30 s but series 5's at 25 s: (20, 30] is open.
     write_seconds(&app, 0..64, 1..=24).await;

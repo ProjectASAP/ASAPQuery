@@ -1001,6 +1001,7 @@ dependencies = [
  "clickhouse_http",
  "common",
  "control_plane",
+ "data_plane",
  "elastic_http",
  "flate2",
  "form_urlencoded",

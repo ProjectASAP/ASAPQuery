@@ -1,11 +1,11 @@
 //! Collector views of exact accumulators (`sum`, `count`, `avg`, `min` and
 //! `max_over_time`): their states arrive over OTLP as the executor's view
 //! layout of each state (`StateColumn::view_bytes`, the fixed-width record
-//! this data plane stores the state as) behind the collector's lineage
-//! frame, are checked, staged, deduplicated by lineage and merged,
+//! this data plane stores the state as) behind the collector's sequence
+//! frame, are checked, staged, deduplicated by state sequence and merged,
 //! committed when their request ends, and answer every query as the views
 //! the data plane builds from the same samples do. A correction of a
-//! committed window (a delta of its lineage) merges into it; its repeat is
+//! committed window (a delta of its state sequence) merges into it; its repeat is
 //! a duplicate, and a later correction with the same bytes is not.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -335,7 +335,7 @@ async fn exact_partials_and_corrections_merge_and_repeats_are_duplicates() {
 
 /// Two corrections of one window with the same bytes (two late samples of
 /// equal value, each sent alone: two `Count` 1 records, two `Sum`s of the
-/// same value) are two records of their lineage, sequences 1 and 2: both
+/// same value) are two records of their state sequence, sequences 1 and 2: both
 /// merge, so the window counts both samples. Telling a repeat by its bytes
 /// would drop the second.
 #[tokio::test(flavor = "multi_thread")]
