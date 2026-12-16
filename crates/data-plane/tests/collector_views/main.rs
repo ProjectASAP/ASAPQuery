@@ -841,9 +841,9 @@ async fn windows_of_a_stopped_collector_close_by_the_clock() {
 }
 
 /// States failing a check are rejected with their reason and reported as
-/// rejected points: another plan's, an unknown view's, another key's (θ),
-/// a window not on the view's grid, and bytes that are not the view's
-/// sketch. A window with no state is counted `empty` (and stored empty:
+/// rejected points: a view state key no installed view has (another θ, or
+/// a view the plan no longer has), a window not on the view's grid, and
+/// bytes that are not the view's sketch. A window with no state is counted `empty` (and stored empty:
 /// [`a_feed_gap_is_stored_empty_and_answered`]).
 #[tokio::test(flavor = "multi_thread")]
 async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
@@ -866,12 +866,12 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
     };
 
     let good_body = || body(&plan, node, width_ms, &[one(time_ms, good.clone())]);
-    let other_plan = edited(good_body(), |metric| {
-        metric.metadata[0] = text("asap.plan_id", "another plan");
-    });
-    assert_eq!(post(&app, other_plan).await, 1);
-    assert_eq!(rejected("other_plan"), 1.0);
-
+    let unknown_view = || {
+        metric(
+            &state,
+            "asap_collector_states_rejected_total{view=\"unknown\",reason=\"unknown_view\"}",
+        )
+    };
     let view = plan.materialized_views().unwrap().remove(0);
     let mut key = serde_json::to_value(view.view_state_key()).unwrap();
     key["logical_properties"]["parameters"]["DDSketch"]["alpha"] = (alpha / 2.0).into();
@@ -879,7 +879,7 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
         metric.metadata[2] = text("asap.view_state_key", &key.to_string());
     });
     assert_eq!(post(&app, other_key).await, 1);
-    assert_eq!(rejected("key_mismatch"), 1.0);
+    assert_eq!(unknown_view(), 1.0);
 
     let other_name = edited(good_body(), |metric| {
         metric.name = format!("other.asap_view.{node}")
@@ -907,22 +907,6 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
     );
     assert_eq!(rejected("decode"), 1.0);
 
-    let unknown = node + 1000;
-    let unknown_view = edited(good_body(), |metric| {
-        metric.name = format!("data.asap_view.{unknown}");
-        metric.metadata[1].value = Some(AnyValue {
-            value: Some(any_value::Value::IntValue(unknown as i64)),
-        });
-    });
-    assert_eq!(post(&app, unknown_view).await, 1);
-    assert_eq!(
-        metric(
-            &state,
-            "asap_collector_states_rejected_total{view=\"unknown\",reason=\"unknown_view\"}"
-        ),
-        1.0
-    );
-
     // Two windows apart: the one between them has no state.
     let first = time_ms - 2 * width_ms;
     let states = [one(first, good.clone()), one(time_ms, good)];
@@ -933,6 +917,37 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
         1.0,
     )
     .await;
+}
+
+/// A collector still on an earlier plan (another plan id, the view at
+/// another node id) sends the states of a view the installed plan still
+/// has (the same view state key): they are matched by the key and answer
+/// as the view built here does, so reinstalling a plan keeps the views it
+/// keeps fed.
+#[tokio::test(flavor = "multi_thread")]
+async fn states_of_an_unchanged_view_from_an_earlier_plan_are_ingested() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+
+    let (app, state) = collector_data_plane(&plan, node);
+    let states = states(alpha, width_ms, time_ms);
+    let earlier = node + 1000;
+    let from_earlier_plan = edited(body(&plan, node, width_ms, &states), |metric| {
+        metric.name = format!("data.asap_view.{earlier}");
+        metric.metadata[0] = text("asap.plan_id", "an earlier plan");
+        metric.metadata[1].value = Some(AnyValue {
+            value: Some(any_value::Value::IntValue(earlier as i64)),
+        });
+    });
+    assert_eq!(post(&app, from_earlier_plan).await, 0);
+    let windows = (RANGE_MS / width_ms) as f64;
+    let committed =
+        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+    wait_for(&state, &committed, windows).await;
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
 }
 
 /// `body` with its one metric changed by `edit`.

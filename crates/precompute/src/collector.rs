@@ -4,8 +4,10 @@
 //!
 //! A state goes through three steps:
 //!
-//! 1. [`CollectorViews::check`], on the HTTP thread: finds the view by
-//!    `(plan_id, node_id)`, checks its key, metric name and window, interns
+//! 1. [`CollectorViews::check`], on the HTTP thread: finds the view by its
+//!    view state key (stable across plans: a collector still on an earlier
+//!    plan feeds the views the installed plan kept; the state's plan id and
+//!    node id are not matched), checks its metric name and window, interns
 //!    the series as a raw sample's, and decodes the state bytes into the
 //!    view's kernel: a sketch's ASAPv1 bytes, or an exact accumulator's
 //!    record in the executor's view layout ([`StateDecoder`]). A state
@@ -117,12 +119,8 @@ impl From<&common::CollectorViewsFile> for CollectorViewOptions {
 /// Why a state was rejected, as `asap_collector_states_rejected_total`'s
 /// `reason`.
 pub mod reject {
-    /// Another plan's view.
-    pub const OTHER_PLAN: &str = "other_plan";
-    /// No collector view of the installed plan has this node id.
+    /// No collector view of the installed plan has this view state key.
     pub const UNKNOWN_VIEW: &str = "unknown_view";
-    /// The view's state key differs from the installed view's.
-    pub const KEY_MISMATCH: &str = "key_mismatch";
     /// The series' metric (`__name__`) is not the one the view's `Scan`
     /// reads.
     pub const NAME: &str = "name";
@@ -369,9 +367,10 @@ impl StateDecoder {
 /// The installed plan's collector views: what checks a state and turns
 /// staged states into a window's rows.
 pub(crate) struct CollectorViews {
-    /// `PhysicalASAPDAG::plan_id()` of the installed plan.
-    plan_id: String,
     views: HashMap<PhysicalASAPNodeId, CollectorView>,
+    /// Each collector view's node id, by its view state key: how a state
+    /// finds its view.
+    view_of_key: HashMap<ViewStateKey, PhysicalASAPNodeId>,
     /// Each collector view's group's view.
     view_of_group: HashMap<usize, PhysicalASAPNodeId>,
     max_future_ms: i64,
@@ -492,7 +491,10 @@ impl CollectorViews {
             );
         }
         Ok(Self {
-            plan_id: dag.plan_id(),
+            view_of_key: installed
+                .iter()
+                .map(|(&id, view)| (view.key.clone(), id))
+                .collect(),
             view_of_group: installed
                 .iter()
                 .map(|(&id, view)| (view.group, id))
@@ -515,46 +517,32 @@ impl CollectorViews {
         let mut report = CollectorStateIngestReport::default();
         let mut arrived = Vec::new();
         for states in batch.views {
-            let node_id = states.node_id;
+            // The installed view of the state's key; `None` (counted and
+            // logged as one view) when the installed plan has none.
+            let installed = self.view_of_key.get(&states.key).copied();
             let epoch = states.producer_epoch;
             let mut reject = |reason: &'static str, count: u64, detail: &dyn Fn() -> String| {
                 if count == 0 {
                     return;
                 }
                 *report.rejected.entry(reason).or_default() += count;
-                // A view the installed plan has not is counted and logged
-                // as one, whatever node id it names.
-                let view = self.views.contains_key(&node_id).then_some(node_id);
-                metrics.collector_states.rejected(view, reason, count);
-                self.log_rejection(view, reason, detail);
+                metrics.collector_states.rejected(installed, reason, count);
+                self.log_rejection(installed, reason, detail);
             };
             let count = |series: &[common::CollectorSeriesStates]| -> u64 {
                 series.iter().map(|s| s.records.len() as u64).sum()
             };
-            let view = match self.views.get(&node_id) {
-                _ if states.plan_id != self.plan_id => {
-                    reject(reject::OTHER_PLAN, count(&states.series), &|| {
-                        format!("plan {} is not the installed plan", states.plan_id)
-                    });
-                    continue;
-                }
-                None => {
-                    reject(reject::UNKNOWN_VIEW, count(&states.series), &|| {
-                        "no collector view of the installed plan has this node id".into()
-                    });
-                    continue;
-                }
-                Some(view) if view.key != states.key => {
-                    reject(reject::KEY_MISMATCH, count(&states.series), &|| {
-                        format!(
-                            "view state key {:?} differs from the installed view's",
-                            states.key
-                        )
-                    });
-                    continue;
-                }
-                Some(view) => view,
+            let Some(node_id) = installed else {
+                reject(reject::UNKNOWN_VIEW, count(&states.series), &|| {
+                    format!(
+                        "no collector view of the installed plan has view state key {:?} \
+                         (sent as node {} of plan {})",
+                        states.key, states.node_id, states.plan_id
+                    )
+                });
+                continue;
             };
+            let view = &self.views[&node_id];
             for series in states.series {
                 if series.labels.get("__name__") != Some(&view.source_metric) {
                     reject(reject::NAME, series.records.len() as u64, &|| {
@@ -696,9 +684,10 @@ pub(crate) struct Staged {
 pub(crate) struct Staging {
     /// By `(group, window end)`, then by series id.
     windows: BTreeMap<(usize, i64), BTreeMap<u32, Staged>>,
-    /// Per committed window still kept, by `(group, window end)`, each
-    /// series' lineages.
-    committed: BTreeMap<(usize, i64), HashMap<u32, Vec<Lineage>>>,
+    /// Per committed window still kept, by `(group, window end)`, its
+    /// series' lineages: `(series id, lineage)` sorted by series id, a
+    /// series with several epochs in adjacent entries (24 bytes a lineage).
+    committed: BTreeMap<(usize, i64), Vec<(u32, Lineage)>>,
     /// The windows a broken lineage made incomplete, while kept: their
     /// records are no longer applied.
     incomplete: BTreeSet<(usize, i64)>,
@@ -707,6 +696,18 @@ pub(crate) struct Staging {
     /// window incomplete once the reorder wait passes
     /// ([`Self::expire_held`]).
     held: BTreeMap<HeldKey, BTreeMap<u64, Held>>,
+}
+
+/// Where `series`' lineages are in a committed window's sorted `lineages`.
+fn series_range(lineages: &[(u32, Lineage)], series: u32) -> std::ops::Range<usize> {
+    let start = lineages.partition_point(|&(id, _)| id < series);
+    start..start + lineages[start..].partition_point(|&(id, _)| id == series)
+}
+
+/// Sets `series`' lineages in a committed window's sorted `lineages`.
+fn set_lineages(lineages: &mut Vec<(u32, Lineage)>, series: u32, of_series: &[Lineage]) {
+    let range = series_range(lineages, series);
+    lineages.splice(range, of_series.iter().map(|&lineage| (series, lineage)));
 }
 
 /// What [`Staging::stage`] did with a request's states.
@@ -828,10 +829,12 @@ impl Staging {
         }
         let series = arrived.series.id;
         let mut lineages_after = if closed {
-            self.committed
-                .get(&key)
-                .and_then(|lineages| lineages.get(&series))
-                .cloned()
+            self.committed.get(&key).map(|lineages| {
+                lineages[series_range(lineages, series)]
+                    .iter()
+                    .map(|&(_, lineage)| lineage)
+                    .collect()
+            })
         } else {
             self.windows
                 .get(&key)
@@ -869,10 +872,11 @@ impl Staging {
             Applies::Merged if closed => {
                 // A window closed without states (its first come after a
                 // later window's) is stored with them.
-                self.committed
-                    .entry(key)
-                    .or_default()
-                    .insert(series, lineages_after);
+                set_lineages(
+                    self.committed.entry(key).or_default(),
+                    series,
+                    &lineages_after,
+                );
                 report.late_merged += 1;
                 metrics
                     .collector_states
@@ -996,16 +1000,27 @@ impl Staging {
             .map(|series| series.into_values().collect())
             .unwrap_or_default();
         if !staged.is_empty() {
-            let lineages = self.committed.entry(key).or_default();
-            for state in &staged {
-                // Kept for the view's retention: exact capacity.
-                match lineages.entry(state.series.id) {
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(state.lineages.clone());
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut entry) => {
-                        entry.get_mut().extend(&state.lineages)
-                    }
+            // Kept for the view's retention: exact capacity. `staged` is
+            // in series order, so the new window's list is sorted as built.
+            let lineages = self.committed.entry(key).or_insert_with(|| {
+                Vec::with_capacity(staged.iter().map(|state| state.lineages.len()).sum())
+            });
+            if lineages.is_empty() {
+                lineages.extend(staged.iter().flat_map(|state| {
+                    state
+                        .lineages
+                        .iter()
+                        .map(|&lineage| (state.series.id, lineage))
+                }));
+            } else {
+                for state in &staged {
+                    let range = series_range(lineages, state.series.id);
+                    let mut of_series: Vec<Lineage> = lineages[range]
+                        .iter()
+                        .map(|&(_, lineage)| lineage)
+                        .collect();
+                    of_series.extend(&state.lineages);
+                    set_lineages(lineages, state.series.id, &of_series);
                 }
             }
         }
@@ -1185,6 +1200,33 @@ mod tests {
     /// A record of the one series' lineage of epoch `epoch` in the window
     /// ending `end_ms` of group `group`: sequence `sequence`, a full when 0,
     /// else a delta on the record before.
+    /// A committed window's lineages stay sorted by series, each series'
+    /// lineages adjacent, as series and epochs are added and replaced.
+    #[test]
+    fn committed_lineages_stay_sorted_by_series() {
+        let lineage = |epoch, last_sequence| Lineage {
+            epoch,
+            last_sequence,
+        };
+        let mut lineages = vec![(3, lineage(1, 0)), (7, lineage(1, 2))];
+        set_lineages(&mut lineages, 5, &[lineage(1, 0)]);
+        set_lineages(&mut lineages, 3, &[lineage(1, 1), lineage(2, 0)]);
+        set_lineages(&mut lineages, 9, &[lineage(2, 0)]);
+        assert_eq!(
+            lineages,
+            vec![
+                (3, lineage(1, 1)),
+                (3, lineage(2, 0)),
+                (5, lineage(1, 0)),
+                (7, lineage(1, 2)),
+                (9, lineage(2, 0)),
+            ]
+        );
+        assert_eq!(series_range(&lineages, 3), 0..2);
+        assert_eq!(series_range(&lineages, 4), 2..2);
+        assert_eq!(series_range(&lineages, 9), 4..5);
+    }
+
     fn record(group: usize, end_ms: i64, epoch: u64, sequence: u64) -> ArrivedState {
         ArrivedState {
             group,
@@ -1396,8 +1438,11 @@ mod tests {
         );
         assert!(staging.held.is_empty());
         assert_eq!(
-            staging.committed[&(0, first)].values().next().unwrap(),
-            &vec![
+            staging.committed[&(0, first)]
+                .iter()
+                .map(|&(_, lineage)| lineage)
+                .collect::<Vec<_>>(),
+            vec![
                 Lineage {
                     epoch: 1,
                     last_sequence: 3
