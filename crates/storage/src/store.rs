@@ -40,7 +40,7 @@ use asap_executor::arrow::array::{
 };
 use asap_executor::arrow::datatypes::UInt32Type;
 use asap_executor::planner::ir::operator::Source;
-use asap_executor::planner::ir::schema::{DataType, FieldDataType, PROMQL_SERIES_IDENTITY};
+use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::plan::materialized_view::MaterializedView;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::{OutputStream, RunContext};
@@ -957,9 +957,10 @@ impl RawReads {
     }
 }
 
-/// What one column of a time series table holds.
+/// What one column of a time series table holds: the rule a raw-data read
+/// fills its columns by, and a collector view its rows' columns by.
 #[derive(Debug, Clone, PartialEq)]
-enum ColumnKind {
+pub enum ColumnKind {
     Time,
     Value,
     /// The canonical JSON of every label, `__name__` included.
@@ -968,30 +969,36 @@ enum ColumnKind {
     Label(String),
 }
 
-/// What each column of `request`'s schema holds.
+/// What column `index` of `schema` holds, by the column's name and type
+/// alone: the time index, the sample value (`value`, `Float64`), the
+/// series identity, or a label (any other `Utf8` column); `None` for any
+/// other column (a summary state, for example).
+pub fn column_kind(schema: &Schema, index: usize) -> Option<ColumnKind> {
+    let field = &schema.fields[index];
+    if Some(index) == schema.time_index {
+        Some(ColumnKind::Time)
+    } else if field.name == PROMQL_SERIES_IDENTITY {
+        Some(ColumnKind::SeriesIdentity)
+    } else if field.name == "value" && field.dtype == FieldDataType::Plain(DataType::Float64) {
+        Some(ColumnKind::Value)
+    } else if field.dtype == FieldDataType::Plain(DataType::Utf8) {
+        Some(ColumnKind::Label(field.name.clone()))
+    } else {
+        None
+    }
+}
+
+/// What each column of `request`'s schema holds ([`column_kind`]).
 fn column_kinds(metric: &str, request: &RawDataRequest) -> Result<Vec<ColumnKind>, Error> {
-    request
-        .schema
-        .fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            if Some(index) == request.schema.time_index {
-                Ok(ColumnKind::Time)
-            } else if field.name == PROMQL_SERIES_IDENTITY {
-                Ok(ColumnKind::SeriesIdentity)
-            } else if field.name == "value"
-                && field.dtype == FieldDataType::Plain(DataType::Float64)
-            {
-                Ok(ColumnKind::Value)
-            } else if field.dtype == FieldDataType::Plain(DataType::Utf8) {
-                Ok(ColumnKind::Label(field.name.clone()))
-            } else {
-                Err(Error::Invalid(format!(
+    (0..request.schema.fields.len())
+        .map(|index| {
+            column_kind(request.schema, index).ok_or_else(|| {
+                let field = &request.schema.fields[index];
+                Error::Invalid(format!(
                     "time series {metric} has no column {} of type {:?}",
                     field.name, field.dtype
-                )))
-            }
+                ))
+            })
         })
         .collect()
 }
@@ -2331,7 +2338,7 @@ pub fn scanned_metrics<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asap_executor::planner::ir::schema::{Field, Schema};
+    use asap_executor::planner::ir::schema::Field;
     use asap_executor::values::Value;
 
     use crate::series_ids::intern_pairs;
