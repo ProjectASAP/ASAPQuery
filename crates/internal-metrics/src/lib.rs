@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// CPU time this thread has used, in nanoseconds.
@@ -283,6 +284,126 @@ impl PushMetrics {
     }
 }
 
+/// Upper bounds of the collector state arrival delay histogram's buckets,
+/// in seconds: states usually come within a second of their window's
+/// end; later ones merge into a committed window.
+const ARRIVAL_DELAY_BUCKETS_S: [f64; 9] = [0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 30.0, 60.0];
+
+/// One collector view's states and windows.
+#[derive(Default)]
+struct CollectorViewCounts {
+    /// States by outcome: `staged`, `duplicate`, `merged`, `late_merged`,
+    /// `late_dropped`, `expired`.
+    outcomes: BTreeMap<&'static str, u64>,
+    /// States rejected, by reason.
+    rejected: BTreeMap<&'static str, u64>,
+    /// Windows by outcome: `committed`, `empty` (no state at commit).
+    windows: BTreeMap<&'static str, u64>,
+    /// From each decoded state's window end to its arrival, not cumulative
+    /// per bucket; the last bucket is beyond every bound.
+    delay_buckets: [u64; ARRIVAL_DELAY_BUCKETS_S.len() + 1],
+    delay_sum_ms: u64,
+}
+
+/// What happened to collector view states, per view (by node id; `None`:
+/// a view the installed plan has not, counted as `view="unknown"`);
+/// rendered only once a state has arrived.
+#[derive(Default)]
+pub struct CollectorStateMetrics {
+    views: Mutex<BTreeMap<Option<usize>, CollectorViewCounts>>,
+}
+
+impl CollectorStateMetrics {
+    fn with(&self, view: Option<usize>, update: impl FnOnce(&mut CollectorViewCounts)) {
+        let mut views = self.views.lock().unwrap_or_else(|e| e.into_inner());
+        update(views.entry(view).or_default());
+    }
+
+    /// `count` states of `view` with `outcome`.
+    pub fn outcome(&self, view: usize, outcome: &'static str, count: u64) {
+        self.with(Some(view), |v| {
+            *v.outcomes.entry(outcome).or_default() += count
+        });
+    }
+
+    /// `count` states of `view` rejected for `reason`.
+    pub fn rejected(&self, view: Option<usize>, reason: &'static str, count: u64) {
+        self.with(view, |v| *v.rejected.entry(reason).or_default() += count);
+    }
+
+    /// A window of `view` with `outcome`.
+    pub fn window(&self, view: usize, outcome: &'static str) {
+        self.with(Some(view), |v| *v.windows.entry(outcome).or_default() += 1);
+    }
+
+    /// A state of `view` arrived `delay_ms` after its window's end.
+    pub fn arrived(&self, view: usize, delay_ms: i64) {
+        let seconds = delay_ms as f64 / 1e3;
+        let bucket = ARRIVAL_DELAY_BUCKETS_S
+            .iter()
+            .position(|bound| seconds <= *bound)
+            .unwrap_or(ARRIVAL_DELAY_BUCKETS_S.len());
+        self.with(Some(view), |v| {
+            v.delay_buckets[bucket] += 1;
+            v.delay_sum_ms += delay_ms.max(0) as u64;
+        });
+    }
+
+    /// The `asap_collector_states_*` series in the Prometheus text format;
+    /// nothing before a state arrived.
+    pub fn render(&self, out: &mut String) {
+        let views = self.views.lock().unwrap_or_else(|e| e.into_inner());
+        if views.is_empty() {
+            return;
+        }
+        let views: Vec<(String, &CollectorViewCounts)> = views
+            .iter()
+            .map(|(view, counts)| (view.map_or("unknown".into(), |id| id.to_string()), counts))
+            .collect();
+        let _ = writeln!(out, "# HELP asap_collector_states_total Collector view states by outcome: staged, duplicate (equal to one staged), merged (into the one staged), late_merged (into their closed window, or stored with it), late_dropped (their window past retention), expired (staged for a window skipped as past retention).\n# TYPE asap_collector_states_total counter");
+        for (view, counts) in &views {
+            for (outcome, count) in &counts.outcomes {
+                let _ = writeln!(
+                    out,
+                    "asap_collector_states_total{{view=\"{view}\",outcome=\"{outcome}\"}} {count}"
+                );
+            }
+        }
+        let _ = writeln!(out, "# HELP asap_collector_states_rejected_total Collector view states rejected, by reason.\n# TYPE asap_collector_states_rejected_total counter");
+        for (view, counts) in &views {
+            for (reason, count) in &counts.rejected {
+                let _ = writeln!(out, "asap_collector_states_rejected_total{{view=\"{view}\",reason=\"{reason}\"}} {count}");
+            }
+        }
+        let _ = writeln!(out, "# HELP asap_collector_states_windows_total Collector view windows at commit: committed, or empty (no state, not stored).\n# TYPE asap_collector_states_windows_total counter");
+        for (view, counts) in &views {
+            for (outcome, count) in &counts.windows {
+                let _ = writeln!(out, "asap_collector_states_windows_total{{view=\"{view}\",outcome=\"{outcome}\"}} {count}");
+            }
+        }
+        let name = "asap_collector_states_arrival_delay_seconds";
+        let _ = writeln!(out, "# HELP {name} From a collector state's window end to its arrival.\n# TYPE {name} histogram");
+        for (view, counts) in &views {
+            let mut cumulative = 0;
+            for (bound, bucket) in ARRIVAL_DELAY_BUCKETS_S.iter().zip(&counts.delay_buckets) {
+                cumulative += bucket;
+                let _ = writeln!(
+                    out,
+                    "{name}_bucket{{view=\"{view}\",le=\"{bound}\"}} {cumulative}"
+                );
+            }
+            let count: u64 = counts.delay_buckets.iter().sum();
+            let _ = writeln!(out, "{name}_bucket{{view=\"{view}\",le=\"+Inf\"}} {count}");
+            let _ = writeln!(
+                out,
+                "{name}_sum{{view=\"{view}\"}} {}",
+                counts.delay_sum_ms as f64 / 1e3
+            );
+            let _ = writeln!(out, "{name}_count{{view=\"{view}\"}} {count}");
+        }
+    }
+}
+
 /// Every measurement the engine's threads record.
 pub struct Metrics {
     /// Push precompute's measurements (push mode only).
@@ -324,6 +445,8 @@ pub struct Metrics {
     pub view_file_bytes: AtomicU64,
     /// View segments whose pages were advised cold.
     pub view_segments_marked_cold: AtomicU64,
+    /// Collector view states, per view.
+    pub collector_states: CollectorStateMetrics,
 }
 
 impl Metrics {
@@ -363,6 +486,7 @@ impl Metrics {
             view_persist_over_bound: AtomicU64::new(0),
             view_file_bytes: AtomicU64::new(0),
             view_segments_marked_cold: AtomicU64::new(0),
+            collector_states: CollectorStateMetrics::default(),
         }
     }
 }

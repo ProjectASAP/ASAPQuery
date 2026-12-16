@@ -783,11 +783,10 @@ impl WindowLocation {
         Ok(Bytes::Owned(bytes))
     }
 
-    /// The fragment's rows as one batch of `schema`, and the bytes its
-    /// state columns hold: they are rebuilt in the view layout, which
-    /// [`Batch::memory_bytes`] counts as held outside the run, so a cache
-    /// holding the batch charges them itself.
-    pub fn read(&self, schema: &SchemaRef, how: ViewRead) -> Result<(Batch, usize), Error> {
+    /// The fragment's rows as one batch of `schema`. Its state columns are
+    /// rebuilt in the view layout, which [`Batch::memory_bytes`] counts as
+    /// held outside the run and [`Batch::stored_bytes`] counts in full.
+    pub fn read(&self, schema: &SchemaRef, how: ViewRead) -> Result<Batch, Error> {
         let grids: Vec<Option<Arc<HydraCms>>> = if self.grids.1 == 0 {
             Vec::new()
         } else {
@@ -1166,6 +1165,53 @@ fn view_column_of(views: Vec<Cow<'_, [u8]>>) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((offsets, states))
 }
 
+/// `batch` with each state column of a family with a view layout
+/// (DDSketch, KLL, Count-Min, exact records) in that layout, in one buffer
+/// per column, as a window read back from its fragment holds it; other
+/// columns as they are. A window built from states decoded one by one (a
+/// collector view's) is so held as a computed window seals its states,
+/// and charged alike ([`Batch::stored_bytes`]).
+pub fn with_view_layout_states(batch: Batch) -> Result<Batch, Error> {
+    let schema = batch.schema().clone();
+    let rows = batch.num_rows();
+    let sources: Vec<RowSource<'_>> = (0..rows).map(|row| (&batch, row)).collect();
+    let columns = schema
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let Some(states) = batch.state_column(index) else {
+                return Ok(BatchColumn::Plain(batch.column(index).clone()));
+            };
+            let indices = batch
+                .column(index)
+                .as_any()
+                .downcast_ref::<UInt32Array>()
+                .ok_or_else(|| Error::Invalid("state indices are not u32".into()))?;
+            let Some((offsets, views)) =
+                view_bytes(&field.dtype, &sources, index).and_then(view_column_of)
+            else {
+                return Ok(BatchColumn::States {
+                    indices: indices.clone(),
+                    states: states.clone(),
+                });
+            };
+            let offsets =
+                ScalarBuffer::<u32>::new(buffer(&offsets, 0, offsets.len())?, 0, rows + 1);
+            let views = buffer(&views, 0, views.len())?;
+            Ok(BatchColumn::States {
+                indices: UInt32Array::from_iter_values(0..rows as u32),
+                states: Arc::new(StateColumn::from_views(
+                    field.dtype.clone(),
+                    views,
+                    offsets,
+                )?),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Batch::try_from_columns(schema, columns)
+}
+
 /// A little-endian `u64` at `at` of `bytes`.
 fn word(bytes: &[u8], at: usize) -> Result<u64, Error> {
     Ok(u64::from_le_bytes(
@@ -1289,15 +1335,13 @@ fn descriptor(bytes: &[u8], column: usize) -> Result<Descriptor, Error> {
     })
 }
 
-/// The columnar fragment `bytes` as one batch of `schema`, and the bytes
-/// its state columns hold.
+/// The columnar fragment `bytes` as one batch of `schema`.
 fn decode_fragment(
     bytes: &[u8],
     schema: &SchemaRef,
     segment: &Segment,
     grids: &[Option<Arc<HydraCms>>],
-) -> Result<(Batch, usize), Error> {
-    let mut state_bytes = 0;
+) -> Result<Batch, Error> {
     let header = word(bytes, 0)?;
     let rows = (header & 0xffff_ffff) as usize;
     let columns = (header >> 32) as usize;
@@ -1414,7 +1458,6 @@ fn decode_fragment(
                 let (states, offsets) =
                     decode_states(compact, &bytes[data.0..data.0 + data.1], rows)
                         .ok_or_else(damaged)?;
-                state_bytes += states.len() * 8 + offsets.len() * 4;
                 let column = StateColumn::from_views(
                     field.dtype.clone(),
                     Buffer::from(states),
@@ -1430,7 +1473,6 @@ fn decode_fragment(
                 if data.1 != (rows + 1) * 4 {
                     return Err(damaged());
                 }
-                state_bytes += data.1 + valid.1;
                 let offsets = ScalarBuffer::<u32>::new(buffer(bytes, data.0, data.1)?, 0, rows + 1);
                 let states = buffer(bytes, valid.0, valid.1)?;
                 let column = StateColumn::from_views(field.dtype.clone(), states, offsets)?;
@@ -1502,7 +1544,7 @@ fn decode_fragment(
         }
         out.push(BatchColumn::Plain(array));
     }
-    Ok((Batch::try_from_columns(schema.clone(), out)?, state_bytes))
+    Batch::try_from_columns(schema.clone(), out)
 }
 
 /// `rows` of one column `field` built by the executor: its array, and its

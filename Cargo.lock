@@ -2775,6 +2775,7 @@ dependencies = [
 name = "otlp"
 version = "0.1.0"
 dependencies = [
+ "common",
  "flate2",
  "opentelemetry-proto",
  "prometheus_remote_write",
@@ -2956,6 +2957,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asap-executor",
+ "asap_sketchlib",
  "clap",
  "common",
  "control_plane",

@@ -133,7 +133,7 @@ fn main() {
             }
             let started = Instant::now();
             for location in &locations {
-                std::hint::black_box(location.read(&schema, how).unwrap().0);
+                std::hint::black_box(location.read(&schema, how).unwrap());
             }
             let ns = started.elapsed().as_nanos() as f64;
             println!(

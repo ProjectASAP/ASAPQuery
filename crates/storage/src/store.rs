@@ -1303,18 +1303,17 @@ impl WindowSlot {
                     std::thread::sleep(tier.decode_delay);
                 }
                 let timer = Timer::start();
-                let (batch, state_bytes) =
-                    location.read(&self.schema, tier.read).map_err(|error| {
-                        Error::Invalid(format!(
-                            "materialized view {} window ending {}: {error}",
-                            self.key.view, self.key.end_ms
-                        ))
-                    })?;
+                let batch = location.read(&self.schema, tier.read).map_err(|error| {
+                    Error::Invalid(format!(
+                        "materialized view {} window ending {}: {error}",
+                        self.key.view, self.key.end_ms
+                    ))
+                })?;
                 tier.decode.record(timer);
                 tier.cold_reads.fetch_add(1, Ordering::Relaxed);
                 tier.cold_read_bytes
                     .fetch_add(location.read_bytes(), Ordering::Relaxed);
-                let bytes = (window_batch_bytes(&batch) + state_bytes) as u64;
+                let bytes = window_batch_bytes(&batch) as u64;
                 Ok((Arc::new(vec![batch]), bytes))
             })
     }
@@ -2018,12 +2017,12 @@ fn merged_rows<'a>(batches: impl Iterator<Item = &'a Batch>) -> Result<Vec<Vec<V
 }
 
 /// A window batch's bytes apart from its shared texts: its own buffers and
-/// states ([`Batch::memory_bytes`]) less each text column's values array,
+/// every state column in full ([`Batch::stored_bytes`], view-layout columns
+/// held outside any run included) less each text column's values array,
 /// which is shared and counted once by its owner: the view's
 /// [`SharedTexts`] for a window as appended, its segment's dictionary for
 /// a window read back from its file. A window's cache charge both when
-/// appended and when read back (plus, read back, its mapped state columns:
-/// [`WindowLocation::read`]).
+/// appended and when read back.
 fn window_batch_bytes(batch: &Batch) -> usize {
     let shared: usize = (0..batch.schema().fields.len())
         .filter(|&index| batch.state_column(index).is_none())
@@ -2035,7 +2034,7 @@ fn window_batch_bytes(batch: &Batch) -> usize {
                 .map(|dictionary| dictionary.values().get_array_memory_size())
         })
         .sum();
-    batch.memory_bytes().saturating_sub(shared)
+    batch.stored_bytes().saturating_sub(shared)
 }
 
 /// The newest published snapshot of the store, which every query run reads.

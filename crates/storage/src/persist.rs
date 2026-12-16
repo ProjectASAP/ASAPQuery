@@ -851,6 +851,30 @@ pub(crate) fn encode_state(state: &dyn AggregateCore, grids: &mut Grids) -> Opti
     }
 }
 
+/// Rebuilds sketch states of one kernel from ASAPv1 bytes, as the view
+/// files rebuild a stored state: for states built elsewhere (a collector's)
+/// into the kernel the executor builds for their view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asapv1Decoder(SketchKernel);
+
+impl Asapv1Decoder {
+    /// The decoder of `template`'s kernel (an empty state the executor
+    /// built); `None` for a state not stored as ASAPv1 bytes (an exact
+    /// state, a Hydra-Count-Min group).
+    pub fn of_state(template: &dyn AggregateCore) -> Option<Self> {
+        match encode_state(template, &mut Grids::default())? {
+            StoredValue::Sketch { kernel, .. } => Some(Self(kernel)),
+            _ => None,
+        }
+    }
+
+    /// The state `asapv1` encodes; `None` when the bytes are not this
+    /// kernel's.
+    pub fn decode(&self, asapv1: &[u8]) -> Option<Arc<dyn AggregateCore>> {
+        decode_sketch(self.0, asapv1)
+    }
+}
+
 /// The kernel state `kernel` rebuilds from `asapv1`.
 pub(crate) fn decode_sketch(kernel: SketchKernel, asapv1: &[u8]) -> Option<Arc<dyn AggregateCore>> {
     Some(match kernel {
@@ -1438,13 +1462,13 @@ mod tests {
                 !location.is_sealed(),
                 "{what}: the newest segment is active"
             );
-            let active = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+            let active = location.read(batch.schema(), ViewRead::Mmap).unwrap();
             assert_same_rows(&batch, &active, &format!("{what}, active segment"));
             files.seal(0).unwrap();
             assert!(location.is_sealed(), "{what}");
-            let mapped = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+            let mapped = location.read(batch.schema(), ViewRead::Mmap).unwrap();
             assert_same_rows(&batch, &mapped, &format!("{what}, mapped"));
-            let pread = location.read(batch.schema(), ViewRead::Pread).unwrap().0;
+            let pread = location.read(batch.schema(), ViewRead::Pread).unwrap();
             assert_same_rows(&batch, &pread, &format!("{what}, pread"));
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1465,11 +1489,11 @@ mod tests {
             .unwrap();
         let location = location_of(&written, 1);
         for how in [ViewRead::Pread, ViewRead::Mmap] {
-            assert_eq!(location.read(empty.schema(), how).unwrap().0.num_rows(), 0);
+            assert_eq!(location.read(empty.schema(), how).unwrap().num_rows(), 0);
         }
         files.seal(0).unwrap();
         for how in [ViewRead::Pread, ViewRead::Mmap] {
-            assert_eq!(location.read(empty.schema(), how).unwrap().0.num_rows(), 0);
+            assert_eq!(location.read(empty.schema(), how).unwrap().num_rows(), 0);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1498,9 +1522,7 @@ mod tests {
         drop(file);
         for (i, batch) in batches.iter().enumerate() {
             let view = i as PhysicalASAPNodeId + 1;
-            let read = location_of(&written, view)
-                .read(batch.schema(), ViewRead::Mmap)
-                .map(|(batch, _)| batch);
+            let read = location_of(&written, view).read(batch.schema(), ViewRead::Mmap);
             if view == 2 {
                 assert!(read.is_err(), "a damaged fragment must not decode");
             } else {
@@ -1511,11 +1533,11 @@ mod tests {
     }
 
     /// A cold read rebuilds a KLL column (no compact form) in the mapped
-    /// layout in buffers of its own and reports their bytes, which the
-    /// batch's own memory count leaves out; every window of a segment
+    /// layout in buffers of its own, which the batch's stored bytes count
+    /// and its run memory count leaves out; every window of a segment
     /// shares one dictionary of texts; `ViewRead::Pread` reads the same rows.
     #[test]
-    fn cold_reads_report_state_bytes_and_share_one_dictionary() {
+    fn cold_reads_count_state_bytes_and_share_one_dictionary() {
         let dir = segment_dir("cold-read");
         let (_, a, b) = states().remove(1);
         let (a, b): (Arc<dyn AggregateCore>, Arc<dyn AggregateCore>) = (Arc::from(a), Arc::from(b));
@@ -1546,10 +1568,9 @@ mod tests {
             .unwrap();
         files.seal(0).unwrap();
         let (l1, l2) = (location_of(&w1, 1), location_of(&w2, 1));
-        let (r1, state_bytes) = l1.read(first.schema(), ViewRead::Mmap).unwrap();
-        let (r2, _) = l2.read(second.schema(), ViewRead::Mmap).unwrap();
+        let r1 = l1.read(first.schema(), ViewRead::Mmap).unwrap();
+        let r2 = l2.read(second.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&first, &r1, "mapped");
-        assert_eq!(state_bytes, held);
         // The column reports the bytes its views span, but a run reading
         // it is charged none of them: they are the store's.
         assert_eq!(r1.state_column(4).unwrap().state_memory_bytes(), held);
@@ -1566,11 +1587,11 @@ mod tests {
             Arc::ptr_eq(identity(&r1).values(), identity(&r2).values()),
             "one dictionary per segment"
         );
-        let (copied, copied_state_bytes) = l1.read(first.schema(), ViewRead::Pread).unwrap();
+        let copied = l1.read(first.schema(), ViewRead::Pread).unwrap();
         assert_same_rows(&first, &copied, "pread");
-        // The rebuilt states' bytes, which the batch does not count, are
-        // reported for the window's charge, mapped or copied alike.
-        assert_eq!(copied_state_bytes, state_bytes);
+        // The window's charge counts the rebuilt states, mapped or copied
+        // alike.
+        assert_eq!(copied.stored_bytes(), r1.stored_bytes());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1658,7 +1679,7 @@ mod tests {
         // fixed.)
         assert!(l2.len() > l1.len());
         for (location, batch, what) in [(&l1, &labeled, "labels"), (&l2, &other, "other")] {
-            let active = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+            let active = location.read(batch.schema(), ViewRead::Mmap).unwrap();
             assert_same_rows(batch, &active, &format!("{what}, active segment"));
         }
         // A later window with series new to the active segment: the label
@@ -1669,14 +1690,14 @@ mod tests {
             .unwrap();
         let l3 = location_of(&later_written, 1);
         assert!(!l3.is_sealed());
-        let read = l3.read(later.schema(), ViewRead::Mmap).unwrap().0;
+        let read = l3.read(later.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&later, &read, "labels, extended values");
-        let read = l1.read(labeled.schema(), ViewRead::Mmap).unwrap().0;
+        let read = l1.read(labeled.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&labeled, &read, "labels, first window after the extension");
         files.seal(0).unwrap();
         for how in [ViewRead::Mmap, ViewRead::Pread] {
             for (location, batch, what) in [(&l1, &labeled, "labels"), (&l2, &other, "other")] {
-                let read = location.read(batch.schema(), how).unwrap().0;
+                let read = location.read(batch.schema(), how).unwrap();
                 assert_same_rows(batch, &read, &format!("{what}, sealed, {how:?}"));
             }
         }
@@ -1706,7 +1727,7 @@ mod tests {
             .unwrap();
         for (id, batch, what) in [(1, &labeled, "labels"), (2, &other, "other")] {
             let location = &index[&id][0].1;
-            let read = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+            let read = location.read(batch.schema(), ViewRead::Mmap).unwrap();
             assert_same_rows(batch, &read, &format!("{what}, indexed at startup"));
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1769,9 +1790,9 @@ mod tests {
             .unwrap();
         files.seal(0).unwrap();
         let location = location_of(&written, 1);
-        let before = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+        let before = location.read(batch.schema(), ViewRead::Mmap).unwrap();
         std::fs::remove_file(location.segment_path()).unwrap();
-        let after = location.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+        let after = location.read(batch.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&before, &after, "after unlink");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1862,7 +1883,7 @@ mod tests {
         assert!(!oldest_short.segment_path().exists());
         assert!(oldest_long.segment_path().exists());
         assert!(files.bytes() < bytes_before);
-        let read = oldest_long.read(batch.schema(), ViewRead::Mmap).unwrap().0;
+        let read = oldest_long.read(batch.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&batch, &read, "the long-retention view's oldest window");
         let left: Vec<PathBuf> = segment_files(&dir);
         assert_eq!(left.len(), 5, "short: (60, 80]; long: four segments");
@@ -1906,7 +1927,7 @@ mod tests {
         files.seal(0).unwrap();
         assert!(locations[4].is_cold(), "sealing (60, 80] cools (40, 60]");
         assert!(!locations[6].is_cold());
-        let (read, _) = locations[0].read(batch.schema(), ViewRead::Mmap).unwrap();
+        let read = locations[0].read(batch.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&batch, &read, "a cold segment");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1967,8 +1988,7 @@ mod tests {
             &index[&1][0]
                 .1
                 .read(second.schema(), ViewRead::Mmap)
-                .unwrap()
-                .0,
+                .unwrap(),
             "revision 1",
         );
 
@@ -2039,7 +2059,7 @@ mod tests {
         for (_, location) in &index[&1] {
             assert_same_rows(
                 &batch,
-                &location.read(batch.schema(), ViewRead::Mmap).unwrap().0,
+                &location.read(batch.schema(), ViewRead::Mmap).unwrap(),
                 "after the cut",
             );
         }
@@ -2084,7 +2104,7 @@ mod tests {
         for (_, location) in &recovered[&1] {
             assert_same_rows(
                 &batch,
-                &location.read(batch.schema(), ViewRead::Mmap).unwrap().0,
+                &location.read(batch.schema(), ViewRead::Mmap).unwrap(),
                 "recovered",
             );
         }
