@@ -228,6 +228,30 @@ async fn a_step_reaching_evicted_samples_is_refused() {
     );
 }
 
+/// A late sample merged into a committed window makes the cached answers
+/// that read the window stale: the next request computes them again and
+/// answers what a data plane that got the sample on time answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_merge_drops_the_cached_answers_reading_its_window() {
+    let all: Vec<i64> = (1..=60).map(|s| s * 1000).collect();
+    let (app, _) = data_plane(views_plan_json(), true);
+    write(&app, "data", &all, 60_000).await;
+    let on_time = get(&app, range_uri(VIEWS_QUERY, 30, 60, 10)).await;
+
+    let (app, state) = data_plane(views_plan_json(), true);
+    let without_25s: Vec<i64> = all.iter().copied().filter(|&t| t != 25_000).collect();
+    write(&app, "data", &without_25s, 60_000).await;
+    let before = get(&app, range_uri(VIEWS_QUERY, 30, 60, 10)).await;
+    assert_ne!(before, on_time);
+    assert_eq!(get(&app, range_uri(VIEWS_QUERY, 30, 60, 10)).await, before);
+    assert_eq!(step_runs(&state), 4, "the repeat came from the cache");
+    // The window (20, 30] is closed: the samples at 25 s merge into it.
+    write(&app, "data", &[25_000], 60_000).await;
+    let after = get(&app, range_uri(VIEWS_QUERY, 30, 60, 10)).await;
+    assert_eq!(after, on_time);
+    assert!(step_runs(&state) > 4, "the stale steps ran again");
+}
+
 /// A sample at or before the watermark already published comes too late:
 /// answers at times the watermark has passed are final (kept in the result
 /// cache), so it is dropped and counted rather than changing what a data

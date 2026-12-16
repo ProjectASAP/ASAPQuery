@@ -400,10 +400,11 @@ In push mode:
 
 - A sample for a window that is still open on its shard (within the
   allowed lateness) is pushed into that window's instance.
-- A sample for a window already sealed does not change the stored window,
-  as today. It is still appended to the raw data if a query-time `Scan`
-  reads its metric. `asap_samples_total{outcome="late_for_views"}` counts
-  it.
+- A sample for a window already sealed is merged into the committed
+  window while it is within retention, as on the window path (late
+  samples, `docs/design/repo-layout.md`). It is still appended to the raw
+  data if a query-time `Scan` reads its metric.
+  `asap_samples_total{outcome="merged_late"}` counts it.
 - Counter states see each series' samples in arrival order. A series is
   on one shard, and each shard's queue is FIFO. This is the same order as
   the chunks the window path reads.
@@ -441,7 +442,7 @@ In push mode:
   New gauges and counters: `asap_precompute_state_bytes{group,shard}`,
   `asap_precompute_open_instances{shard}`,
   `asap_window_commit_lag_seconds` (from window end to commit: the newest
-  window's lag), and `asap_samples_total{outcome="late_for_views"}`.
+  window's lag), and `asap_samples_total{outcome="merged_late"}`.
 - **Failures.**
   - When an instance fails (an operator error, or a memory reservation
     that cannot be met, see D8), its shard sends `Err`. The window is
@@ -1081,7 +1082,7 @@ path of the same build.
 | T10 | Seal is exact under shard skew: each instance gets exactly the samples admitted before the flush that seals it. | `shard_delay_ms` slowing all shards but the first, 8 shards; samples stamped up to 1 s ahead of the clock (the demo design's two race tests, run in push mode). | No late drops, and every window equals the 1-shard result. | Fails: no push mode. The window-path versions pass. |
 | T11 | Idle shards seal empty and hold nothing back. | One series, K = 8. A selective plan whose series all hash to two shards. | Every window commits when the barrier passes it. Each shard sends one partial per window; idle shards send empty ones. | Fails: no push mode. |
 | T12 | Pushed pipelines do not buffer raw samples. | The dashboard plan, raw data not kept, 10k series at 1 sample/s, W = 15 s, K = 4. `/metrics` is sampled before each close. With a query-time `Scan`, raw data is kept. | `asap_raw_data_bytes` stays below one request's samples, not rate × W × 20 B (3 MB per metric here), and `asap_precompute_state_bytes` is reported. With a `Scan`, raw bytes follow its lookback only. | Fails: raw panes grow until the window closes. |
-| T13 | Late and out-of-order samples count in the same windows as the window path. | 5 s allowed lateness; samples 4 s late (window still open) and 20 s late (window sealed); counters included; K = 4; raw kept and not kept. | Stored windows equal the window path. The 20 s-late samples are counted as `late_for_views` and are read by query-time `Scan`s when raw is kept. | Fails: no push mode; the counter is new. |
+| T13 | Late and out-of-order samples count in the same windows as the window path. | 5 s allowed lateness; samples 4 s late (window still open) and 20 s late (window sealed); counters included; K = 4; raw kept and not kept. | Stored windows equal the window path. The 20 s-late samples are merged into their sealed window, counted as `merged_late`, and are read by query-time `Scan`s when raw is kept. | Fails: no push mode; the counter is new. |
 | T14 | Backpressure goes from the commit backlog to the shard queues to 503, and loses nothing. | A gated combine, `--max-precompute-backlog 2`, a small `--max-queued-samples`, K = 4. | 503 once full. After the gate opens, every window commits and the answers equal an ungated run. | Fails: no push mode. |
 | T15 | A memory reservation waits while older windows are open, and fails the window only when nothing else is open. | A precompute budget that fits one open window; lateness so that two windows overlap; then a single window over budget. | The first case delays ingest (queue then 503) with no failed window. The second fails that window only, and later windows commit. | Fails: no reservation exists. |
 | T16 | Seal work is chunked, so ingest keeps running during a large seal. | 100k series, one 1 s DDSketch view, K = 2; requests sent continuously across window ends. | The longest gap between two ingested requests on a shard during a seal stays below the chunk bound times a small factor (the bound is set by E5). | Fails: no push mode. |

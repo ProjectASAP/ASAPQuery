@@ -26,6 +26,8 @@ enum PersistJob {
         views: Vec<(PhysicalASAPNodeId, Vec<Batch>)>,
         /// Each view's stored window, told where it was written.
         slots: Vec<Option<Arc<WindowSlot>>>,
+        /// The window's revision ([`ViewFiles::append`]).
+        revision: u64,
         bytes: u64,
     },
     /// Done once every window queued to this thread before is written.
@@ -139,15 +141,17 @@ impl PersistPool {
         })
     }
 
-    /// Queues a refreshed window for its group's persist thread, waiting
-    /// while the queue holds more than `max_bytes` (the wait is exported;
-    /// a window larger than the bound is still queued into an empty queue).
+    /// Queues a refreshed window of `revision` (0, or how many times late
+    /// samples revised it) for its group's persist thread, waiting while
+    /// the queue holds more than `max_bytes` (the wait is exported; a
+    /// window larger than the bound is still queued into an empty queue).
     pub fn queue(
         &self,
         group: usize,
         range_ms: (i64, i64),
         views: Vec<(PhysicalASAPNodeId, Vec<Batch>)>,
         slots: Vec<Option<Arc<WindowSlot>>>,
+        revision: u64,
     ) {
         let bytes: u64 = views
             .iter()
@@ -173,6 +177,7 @@ impl PersistPool {
             range_ms,
             views,
             slots,
+            revision,
             bytes,
         };
         if self.shards[group % self.shards.len()].send(job).is_err() {
@@ -232,6 +237,7 @@ fn serve_persist(
                 range_ms,
                 views,
                 slots,
+                revision,
                 bytes,
             } => {
                 // A slow disk, for tests.
@@ -245,7 +251,7 @@ fn serve_persist(
                     .collect();
                 let skipped = (views.len() - records.len()) as u64;
                 let files_before = files.bytes();
-                let locations = match files.append(group, range_ms, &records) {
+                let locations = match files.append(group, range_ms, &records, revision) {
                     Ok(written) => {
                         metrics
                             .view_persisted_bytes

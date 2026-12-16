@@ -149,7 +149,7 @@ fn sealed_windows_read_back(how: ViewRead) {
             .unwrap();
         let slot = views.slot(VIEW, range.1).unwrap();
         let batches = views.rows()[&VIEW].last().unwrap().1.clone();
-        let written = files.append(0, range, &[(VIEW, &batches)]).unwrap();
+        let written = files.append(0, range, &[(VIEW, &batches)], 0).unwrap();
         slot.stored(written.locations[0].1.clone());
     }
     files.seal(0).unwrap();
@@ -217,11 +217,12 @@ fn active_windows_read_back_while_the_dictionary_grows() {
             .unwrap();
         let slot = views.slot(VIEW, range.1).unwrap();
         let batches = views.rows()[&VIEW].last().unwrap().1.clone();
-        let written = files.append(0, range, &[(VIEW, &batches)]).unwrap();
+        let written = files.append(0, range, &[(VIEW, &batches)], 0).unwrap();
         slot.stored(written.locations[0].1.clone());
         tier.cache.remove(WindowKey {
             view: VIEW,
             end_ms: range.1,
+            revision: 0,
         });
         let (heap, added) = held_by(&views, || {
             views.rows();

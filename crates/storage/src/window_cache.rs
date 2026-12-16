@@ -16,11 +16,14 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::values::Batch;
 use asap_executor::Error;
 
-/// One view's window, by the end of its range.
+/// One view's window, by the end of its range and its revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowKey {
     pub view: PhysicalASAPNodeId,
     pub end_ms: i64,
+    /// The window's revision: a window revised by late samples is another
+    /// entry, so a decode of the old rows never stands for the new.
+    pub revision: u64,
 }
 
 /// What the cache holds and has done.
@@ -318,7 +321,11 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn key(end_ms: i64) -> WindowKey {
-        WindowKey { view: 1, end_ms }
+        WindowKey {
+            view: 1,
+            end_ms,
+            revision: 0,
+        }
     }
 
     fn batches() -> Arc<Vec<Batch>> {

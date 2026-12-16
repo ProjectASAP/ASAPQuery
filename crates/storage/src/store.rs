@@ -29,7 +29,7 @@
 //! published ([`PublishedStore`]; raw data by the ingest coordinator), so
 //! a run never sees a change and never blocks one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -45,7 +45,7 @@ use asap_executor::planner::plan::materialized_view::MaterializedView;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::{OutputStream, RunContext};
 use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest};
-use asap_executor::values::{Batch, BatchColumn, SchemaRef};
+use asap_executor::values::{Batch, BatchColumn, SchemaRef, Value};
 use asap_executor::Error;
 use futures::{stream, StreamExt};
 use internal_metrics::{PhaseStats, Timer};
@@ -85,7 +85,7 @@ struct Chunk {
 impl Chunk {
     /// `rows` (series, time, value), in order; `None` when there is none.
     fn new(rows: impl Iterator<Item = (&'static Series, i64, f64)>) -> Option<Self> {
-        let mut code_of: HashMap<u32, u32> = HashMap::new();
+        let mut code_of: ahash::HashMap<u32, u32> = ahash::HashMap::default();
         let mut series: Vec<&'static Series> = Vec::new();
         let (mut times, mut values, mut codes) = (Vec::new(), Vec::new(), Vec::new());
         for (row_series, time, value) in rows {
@@ -130,14 +130,14 @@ impl Chunk {
         })
     }
 
+    /// Bytes of its samples. The series identity column a read builds
+    /// later ([`Self::identities`]) is a read cache and not counted: a
+    /// chunk's bytes are fixed when it is made, so the raw data can keep
+    /// their running total.
     fn bytes(&self) -> usize {
         self.time.get_array_memory_size()
             + self.value.get_array_memory_size()
             + self.codes.get_array_memory_size()
-            + self
-                .identities
-                .get()
-                .map_or(0, |identities| identities.get_array_memory_size())
             + self.series.len() * std::mem::size_of::<&Series>()
     }
 
@@ -236,14 +236,189 @@ impl Chunk {
 /// The samples of one pane `(end - width, end]` of a metric, as chunks.
 type Pane = Vec<Arc<Chunk>>;
 
+/// How many samples of each series a compressed block takes at least: its
+/// panes are consecutive closed panes, enough of them for this many samples
+/// per series (an XOR chunk of a few samples costs its header and slack per
+/// sample).
+pub const COMPRESSED_SAMPLES_PER_SERIES: usize = 120;
+
+/// Consecutive closed panes' samples kept only for windows computed again
+/// from raw samples (late samples of an order-sensitive view): one XOR chunk
+/// per series over all its panes ([`crate::xor_chunk`]), decoded when read.
+/// No columnar pane ends within its span (its first to its last pane end).
+#[derive(Debug)]
+struct CompressedBlock {
+    /// Its panes' ends, oldest first.
+    pane_ends: Vec<i64>,
+    series: Vec<(&'static Series, Vec<u8>)>,
+    samples: usize,
+    bytes: usize,
+}
+
+impl CompressedBlock {
+    /// The rows of `panes` (consecutive, oldest first), per series in time
+    /// order.
+    fn new(panes: &[(i64, Pane)]) -> Self {
+        type SeriesSamples = (&'static Series, Vec<(i64, f64)>);
+        let mut by_series: ahash::HashMap<u32, SeriesSamples> = ahash::HashMap::default();
+        let mut samples = 0;
+        for (series, time, value) in panes
+            .iter()
+            .flat_map(|(_, pane)| pane)
+            .flat_map(|chunk| chunk.rows())
+        {
+            by_series
+                .entry(series.id)
+                .or_insert_with(|| (series, Vec::new()))
+                .1
+                .push((time, value));
+            samples += 1;
+        }
+        let mut by_series: Vec<SeriesSamples> = by_series.into_values().collect();
+        by_series.sort_unstable_by_key(|(series, _)| series.id);
+        let series: Vec<(&'static Series, Vec<u8>)> = by_series
+            .into_iter()
+            .map(|(series, mut rows)| {
+                rows.sort_by_key(|row| row.0);
+                (series, crate::xor_chunk::encode(&rows))
+            })
+            .collect();
+        let pane_ends: Vec<i64> = panes.iter().map(|(end, _)| *end).collect();
+        let bytes = series
+            .iter()
+            .map(|(_, chunk)| chunk.capacity() + std::mem::size_of::<(&Series, Vec<u8>)>())
+            .sum::<usize>()
+            + pane_ends.capacity() * std::mem::size_of::<i64>();
+        Self {
+            pane_ends,
+            series,
+            samples,
+            bytes,
+        }
+    }
+
+    fn first_end(&self) -> i64 {
+        self.pane_ends[0]
+    }
+
+    /// Its rows in time order (equal times by series).
+    fn rows(&self) -> Vec<(&'static Series, i64, f64)> {
+        let mut rows: Vec<(&'static Series, i64, f64)> = self
+            .series
+            .iter()
+            .flat_map(|(series, chunk)| {
+                crate::xor_chunk::decode(chunk)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |(time, value)| (*series, time, value))
+            })
+            .collect();
+        rows.sort_by_key(|row| row.1);
+        rows
+    }
+
+    /// Its rows as one chunk in time order.
+    fn chunk(&self) -> Option<Arc<Chunk>> {
+        Chunk::new(self.rows().into_iter()).map(Arc::new)
+    }
+
+    /// Its panes, columnar again: one chunk each, in time order.
+    fn panes(&self, pane_width_ms: i64) -> Vec<(i64, Pane)> {
+        let mut by_pane: BTreeMap<i64, Vec<(&'static Series, i64, f64)>> = BTreeMap::new();
+        for row in self.rows() {
+            by_pane
+                .entry(window_end(row.1, pane_width_ms))
+                .or_default()
+                .push(row);
+        }
+        by_pane
+            .into_iter()
+            .filter_map(|(end, rows)| Some((end, vec![Arc::new(Chunk::new(rows.into_iter())?)])))
+            .collect()
+    }
+}
+
+/// A metric's closed panes to compress off the ingest thread
+/// ([`RawData::panes_to_compress`]): [`Self::encode`] them anywhere, then
+/// [`RawData::install_compressed`] the result into the raw data they came
+/// from.
+#[derive(Debug)]
+pub struct PanesToCompress {
+    metric: String,
+    /// Each block's panes, as they were taken.
+    blocks: Vec<Vec<(i64, Pane)>>,
+}
+
+impl PanesToCompress {
+    /// Samples taken, over every block.
+    pub fn samples(&self) -> usize {
+        self.blocks
+            .iter()
+            .flatten()
+            .map(|(_, pane)| pane_totals(pane).0)
+            .sum()
+    }
+
+    pub fn encode(self) -> CompressedPanes {
+        let through_ms = self
+            .blocks
+            .iter()
+            .flatten()
+            .map(|(end, _)| *end)
+            .max()
+            .expect("panes to compress");
+        CompressedPanes {
+            metric: self.metric,
+            through_ms,
+            blocks: self
+                .blocks
+                .into_iter()
+                .map(|panes| (CompressedBlock::new(&panes), panes))
+                .collect(),
+        }
+    }
+}
+
+/// Encoded [`PanesToCompress`], each block with the panes it was made from.
+#[derive(Debug)]
+pub struct CompressedPanes {
+    metric: String,
+    /// The newest pane end taken.
+    through_ms: i64,
+    blocks: Vec<(CompressedBlock, Vec<(i64, Pane)>)>,
+}
+
 /// One metric's samples.
 #[derive(Debug, Clone, Default)]
 struct MetricPanes {
     /// Panes by end.
     panes: BTreeMap<i64, Pane>,
+    /// Closed panes kept compressed ([`RawData::compress_through`]), as
+    /// blocks by their last pane end; no columnar pane ends within a
+    /// block's span.
+    compressed: BTreeMap<i64, Arc<CompressedBlock>>,
+    /// Panes in `compressed`.
+    compressed_panes: usize,
+    /// The newest pane end of each batch of its panes being compressed
+    /// ([`PanesToCompress`]): only panes newer than every batch in flight
+    /// are taken.
+    compressing_through_ms: BTreeSet<i64>,
     /// Samples at or before this are evicted: a read never returns them,
     /// though the oldest pane kept may still hold some.
     evicted_through_ms: Option<i64>,
+    /// Every pane ending at or before this is compacted
+    /// ([`RawData::seal_through`]), but those in `unsealed`: a seal starts
+    /// after it.
+    sealed_through_ms: Option<i64>,
+    /// Panes ending at or before `sealed_through_ms` that a late sample
+    /// gave another chunk: the next seal compacts them.
+    unsealed: BTreeSet<i64>,
+    /// Panes whose chunks are not in time order with each other (a
+    /// request older than the pane's newest sample added one), each with
+    /// its chunks merged in time order, built by the first read of the
+    /// pane as it stands and shared by later reads (and by clones); an
+    /// append replaces it. Sealing compacts such a pane in time order.
+    unsorted: BTreeMap<i64, Arc<std::sync::OnceLock<Option<Arc<Chunk>>>>>,
 }
 
 /// The raw samples of each metric the plan scans, columnar, by pane: the
@@ -253,6 +428,39 @@ struct MetricPanes {
 pub struct RawData {
     pane_width_ms: i64,
     by_metric: HashMap<String, MetricPanes>,
+    /// Samples held, kept as panes are added, compacted, compressed and
+    /// evicted, so reading it walks no pane.
+    samples: usize,
+    /// Bytes of the samples held, kept the same way.
+    bytes: usize,
+}
+
+/// Compacts `pane` into one chunk, in time order when `unsorted` (equal
+/// times in chunk order); returns its bytes before and after.
+fn compact(pane: &mut Pane, unsorted: bool) -> (usize, usize) {
+    let (_, bytes) = pane_totals(pane);
+    *pane = merged(pane, unsorted).into_iter().collect();
+    (bytes, pane_totals(pane).1)
+}
+
+/// `pane`'s rows as one chunk, in time order when `unsorted`.
+fn merged(pane: &Pane, unsorted: bool) -> Option<Arc<Chunk>> {
+    let rows = pane.iter().flat_map(|chunk| chunk.rows());
+    let compacted = if unsorted {
+        let mut rows: Vec<(&'static Series, i64, f64)> = rows.collect();
+        rows.sort_by_key(|row| row.1);
+        Chunk::new(rows.into_iter())
+    } else {
+        Chunk::new(rows)
+    };
+    compacted.map(Arc::new)
+}
+
+/// Samples and bytes of `pane`'s chunks.
+fn pane_totals(pane: &Pane) -> (usize, usize) {
+    pane.iter().fold((0, 0), |(samples, bytes), chunk| {
+        (samples + chunk.len(), bytes + chunk.bytes())
+    })
 }
 
 impl RawData {
@@ -269,7 +477,14 @@ impl RawData {
                 .into_iter()
                 .map(|metric| (metric.clone(), MetricPanes::default()))
                 .collect(),
+            samples: 0,
+            bytes: 0,
         }
+    }
+
+    /// The same metrics, in the same panes, with no sample.
+    pub fn emptied(&self) -> Self {
+        Self::for_metrics(self.by_metric.keys(), self.pane_width_ms)
     }
 
     /// Whether some `Scan` reads `metric`.
@@ -278,40 +493,131 @@ impl RawData {
     }
 
     /// Appends `samples`, in order, as one chunk per metric and pane;
-    /// samples of a metric no `Scan` reads are not stored.
+    /// samples of a metric no `Scan` reads are not stored. A pane's rows
+    /// stay in time order (runs read a series' samples in time order): rows
+    /// older than the pane's newest, or out of order among themselves (a
+    /// late sample), make the pane one chunk sorted by time, equal times in
+    /// arrival order.
     pub fn append(&mut self, samples: &[RawSample]) {
-        let mut by_pane: BTreeMap<(&str, i64), Vec<&RawSample>> = BTreeMap::new();
+        // Grouped by the interned metric ([`Series::metric_key`]), not by
+        // comparing names; a request's samples mostly run in one group.
+        type Group<'a> = ((usize, i64), &'a str, Vec<&'a RawSample>);
+        let mut groups: Vec<Group> = Vec::new();
+        let mut group_of: ahash::HashMap<(usize, i64), usize> = ahash::HashMap::default();
+        let mut last: Option<usize> = None;
         for sample in samples {
-            let pane_end = window_end(sample.timestamp_ms, self.pane_width_ms);
-            by_pane
-                .entry((&sample.labels.metric, pane_end))
-                .or_default()
-                .push(sample);
+            let key = (
+                sample.labels.metric_key(),
+                window_end(sample.timestamp_ms, self.pane_width_ms),
+            );
+            let index = match last {
+                Some(index) if groups[index].0 == key => index,
+                _ => *group_of.entry(key).or_insert_with(|| {
+                    groups.push((key, &sample.labels.metric, Vec::new()));
+                    groups.len() - 1
+                }),
+            };
+            groups[index].2.push(sample);
+            last = Some(index);
         }
-        for ((metric, pane_end), rows) in by_pane {
+        for ((_, pane_end), metric, rows) in groups {
             let Some(metric) = self.by_metric.get_mut(metric) else {
                 continue;
             };
-            let chunk = Chunk::new(rows.iter().map(|s| (s.labels, s.timestamp_ms, s.value)));
-            metric
-                .panes
-                .entry(pane_end)
-                .or_default()
-                .extend(chunk.map(Arc::new));
+            // A late sample within a compressed block: its panes are
+            // columnar again.
+            let block = metric
+                .compressed
+                .range(pane_end..)
+                .next()
+                .filter(|(_, block)| block.first_end() <= pane_end)
+                .map(|(&last, _)| last);
+            if let Some(block) = block.and_then(|last| metric.compressed.remove(&last)) {
+                self.samples -= block.samples;
+                self.bytes -= block.bytes;
+                metric.compressed_panes -= block.pane_ends.len();
+                for (end, pane) in block.panes(self.pane_width_ms) {
+                    let (samples, bytes) = pane_totals(&pane);
+                    self.samples += samples;
+                    self.bytes += bytes;
+                    metric.panes.insert(end, pane);
+                }
+            }
+            let pane = metric.panes.entry(pane_end).or_default();
+            // Rows out of order among themselves are sorted (equal times in
+            // arrival order); rows older than the pane's newest make the
+            // pane unsorted: its chunks are merged in time order when read
+            // or sealed, not here per request.
+            let sorted = rows
+                .windows(2)
+                .all(|pair| pair[0].timestamp_ms <= pair[1].timestamp_ms);
+            let chunk = if sorted {
+                Chunk::new(rows.iter().map(|s| (s.labels, s.timestamp_ms, s.value)))
+            } else {
+                let mut rows: Vec<(&'static Series, i64, f64)> = rows
+                    .iter()
+                    .map(|s| (s.labels, s.timestamp_ms, s.value))
+                    .collect();
+                rows.sort_by_key(|row| row.1);
+                Chunk::new(rows.into_iter())
+            };
+            let Some(chunk) = chunk else { continue };
+            if metric.unsorted.contains_key(&pane_end)
+                || pane
+                    .last()
+                    .is_some_and(|last| last.time_bounds_ms.1 > chunk.time_bounds_ms.0)
+            {
+                metric.unsorted.insert(pane_end, Arc::default());
+            }
+            self.samples += chunk.len();
+            self.bytes += chunk.bytes();
+            pane.push(Arc::new(chunk));
+            if pane.len() > 1 && metric.sealed_through_ms.is_some_and(|s| pane_end <= s) {
+                metric.unsealed.insert(pane_end);
+            }
         }
     }
 
     /// Compacts each pane ending at or before `watermark_ms` into one chunk:
     /// no more samples are expected for it (a late one adds a chunk, which
-    /// the next call compacts).
+    /// the next call compacts). Only the panes after the last call's
+    /// watermark, and those late samples changed since, are visited.
     pub fn seal_through(&mut self, watermark_ms: i64) {
         for metric in self.by_metric.values_mut() {
-            for (_, pane) in metric.panes.range_mut(..=watermark_ms) {
+            let newer = metric.unsealed.split_off(&watermark_ms.saturating_add(1));
+            let late = std::mem::replace(&mut metric.unsealed, newer);
+            let unsorted = &mut metric.unsorted;
+            let mut changed = |end: i64, pane: &mut Pane| {
                 if pane.len() > 1 {
-                    let compacted = Chunk::new(pane.iter().flat_map(|chunk| chunk.rows()));
-                    *pane = compacted.map(Arc::new).into_iter().collect();
+                    let (before, after) = match unsorted.remove(&end) {
+                        // A read merged it already.
+                        Some(once) if once.get().is_some_and(Option::is_some) => {
+                            let (_, before) = pane_totals(pane);
+                            *pane = once.get().cloned().flatten().into_iter().collect();
+                            (before, pane_totals(pane).1)
+                        }
+                        unsorted => compact(pane, unsorted.is_some()),
+                    };
+                    self.bytes = self.bytes - before + after;
+                }
+            };
+            for end in late {
+                if let Some(pane) = metric.panes.get_mut(&end) {
+                    changed(end, pane);
                 }
             }
+            let start = match metric.sealed_through_ms {
+                Some(sealed) if sealed >= watermark_ms => continue,
+                Some(sealed) => Bound::Excluded(sealed),
+                None => Bound::Unbounded,
+            };
+            for (&end, pane) in metric
+                .panes
+                .range_mut((start, Bound::Included(watermark_ms)))
+            {
+                changed(end, pane);
+            }
+            metric.sealed_through_ms = Some(watermark_ms);
         }
     }
 
@@ -319,11 +625,130 @@ impl RawData {
     /// returns them, and the panes ending at or before it are dropped.
     pub fn evict_through(&mut self, metric: &str, oldest_kept_ms: i64) {
         if let Some(metric) = self.by_metric.get_mut(metric) {
-            metric.panes = metric.panes.split_off(&oldest_kept_ms.saturating_add(1));
+            let kept = metric.panes.split_off(&oldest_kept_ms.saturating_add(1));
+            for pane in std::mem::replace(&mut metric.panes, kept).values() {
+                let (samples, bytes) = pane_totals(pane);
+                self.samples -= samples;
+                self.bytes -= bytes;
+            }
+            let kept = metric
+                .compressed
+                .split_off(&oldest_kept_ms.saturating_add(1));
+            for block in std::mem::replace(&mut metric.compressed, kept).values() {
+                self.samples -= block.samples;
+                self.bytes -= block.bytes;
+                metric.compressed_panes -= block.pane_ends.len();
+            }
+            metric.unsealed = metric.unsealed.split_off(&oldest_kept_ms.saturating_add(1));
+            metric.unsorted = metric.unsorted.split_off(&oldest_kept_ms.saturating_add(1));
             metric.evicted_through_ms = metric.evicted_through_ms.max(Some(oldest_kept_ms));
         }
     }
 
+    /// Compresses `metric`'s panes ending at or before `through_ms`, here
+    /// and now: [`Self::panes_to_compress`], encoded and installed.
+    pub fn compress_through(&mut self, metric: &str, through_ms: i64) {
+        if let Some(panes) = self.panes_to_compress(metric, through_ms) {
+            self.install_compressed(panes.encode());
+        }
+    }
+
+    /// `metric`'s columnar panes ending at or before `through_ms`, in
+    /// blocks of consecutive panes of [`COMPRESSED_SAMPLES_PER_SERIES`]
+    /// samples per series at least ([`CompressedBlock`]): only windows
+    /// computed again from raw samples read them, and reads decode them.
+    /// The newest panes that do not fill a block yet stay columnar.
+    /// `None` when there is no block. Panes taken and not yet installed
+    /// are not taken again, so several batches can be in flight. Compressed panes leave the columnar ones, so only panes
+    /// not compressed yet (newly closed, or made columnar again by a late
+    /// sample) are visited.
+    pub fn panes_to_compress(&mut self, metric: &str, through_ms: i64) -> Option<PanesToCompress> {
+        self.panes_to_compress_in_blocks_of(metric, through_ms, COMPRESSED_SAMPLES_PER_SERIES)
+    }
+
+    fn panes_to_compress_in_blocks_of(
+        &mut self,
+        metric: &str,
+        through_ms: i64,
+        samples_per_series: usize,
+    ) -> Option<PanesToCompress> {
+        let name = metric;
+        let metric = self.by_metric.get_mut(metric)?;
+        let after = metric
+            .compressing_through_ms
+            .last()
+            .map_or(Bound::Unbounded, |&end| Bound::Excluded(end));
+        if metric
+            .panes
+            .range((after, Bound::Unbounded))
+            .next()
+            .is_none_or(|(&end, _)| end > through_ms)
+        {
+            return None;
+        }
+        let mut blocks = Vec::new();
+        let mut block: Vec<(i64, Pane)> = Vec::new();
+        let (mut samples, mut needed) = (0, 0);
+        for (&end, pane) in metric.panes.range((after, Bound::Included(through_ms))) {
+            // Not sealed in time order yet: compressed once it is.
+            if metric.unsorted.contains_key(&end) {
+                break;
+            }
+            if block.is_empty() {
+                let series = pane.iter().map(|chunk| chunk.series.len()).max();
+                needed = samples_per_series * series.unwrap_or(1);
+            }
+            samples += pane_totals(pane).0;
+            block.push((end, pane.clone()));
+            if samples >= needed {
+                blocks.push(std::mem::take(&mut block));
+                samples = 0;
+            }
+        }
+        let last = blocks.last()?.last()?.0;
+        metric.compressing_through_ms.insert(last);
+        Some(PanesToCompress {
+            metric: name.to_string(),
+            blocks,
+        })
+    }
+
+    /// Installs compressed panes ([`Self::panes_to_compress`]): each block
+    /// whose panes are still as they were taken, with no other columnar
+    /// pane within its span, replaces them; a block whose panes a late
+    /// sample or an eviction changed since is dropped, and its panes are
+    /// taken again later.
+    pub fn install_compressed(&mut self, compressed: CompressedPanes) {
+        let Some(metric) = self.by_metric.get_mut(&compressed.metric) else {
+            return;
+        };
+        metric.compressing_through_ms.remove(&compressed.through_ms);
+        for (block, sources) in compressed.blocks {
+            let span = block.first_end()..=*block.pane_ends.last().expect("a block has panes");
+            let unchanged = metric.panes.range(span.clone()).count() == sources.len()
+                && sources.iter().all(|(end, taken)| {
+                    metric.panes.get(end).is_some_and(|pane| {
+                        pane.len() == taken.len()
+                            && pane.iter().zip(taken).all(|(a, b)| Arc::ptr_eq(a, b))
+                    })
+                });
+            if !unchanged {
+                continue;
+            }
+            for (end, _) in &sources {
+                let pane = metric.panes.remove(end).expect("checked above");
+                let (samples, bytes) = pane_totals(&pane);
+                self.samples -= samples;
+                self.bytes -= bytes;
+            }
+            self.samples += block.samples;
+            self.bytes += block.bytes;
+            metric.compressed_panes += block.pane_ends.len();
+            metric.compressed.insert(*span.end(), Arc::new(block));
+        }
+    }
+
+    #[cfg(test)]
     fn chunks(&self) -> impl Iterator<Item = &Arc<Chunk>> {
         self.by_metric
             .values()
@@ -333,12 +758,15 @@ impl RawData {
 
     /// Panes held, over every metric.
     pub fn panes(&self) -> usize {
-        self.by_metric.values().map(|m| m.panes.len()).sum()
+        self.by_metric
+            .values()
+            .map(|m| m.panes.len() + m.compressed_panes)
+            .sum()
     }
 
     /// Samples held, over every metric.
     pub fn len(&self) -> usize {
-        self.chunks().map(|chunk| chunk.len()).sum()
+        self.samples
     }
 
     pub fn is_empty(&self) -> bool {
@@ -347,7 +775,7 @@ impl RawData {
 
     /// Bytes of the samples held.
     pub fn bytes(&self) -> usize {
-        self.chunks().map(|chunk| chunk.bytes()).sum()
+        self.bytes
     }
 
     /// `metric`'s samples in `time_range_ms` (`(start, end]`, every sample
@@ -380,17 +808,38 @@ impl RawData {
         }
         // Pane `(e - w, e]` overlaps `(start, end]` when
         // `start < e < end + w`.
-        let panes = metric_data.panes.range((
+        let range = (
             Bound::Excluded(start),
             Bound::Excluded(end.saturating_add(self.pane_width_ms)),
-        ));
+        );
+        // Compressed blocks overlapping the range are decoded for this read
+        // only: those whose last pane is after `start` and whose first is
+        // before `end + w`.
+        let decoded: Vec<Arc<Chunk>> = metric_data
+            .compressed
+            .range((Bound::Excluded(start), Bound::Unbounded))
+            .take_while(|(_, block)| block.first_end() < end.saturating_add(self.pane_width_ms))
+            .filter_map(|(_, block)| block.chunk())
+            .collect();
+        // An unsorted pane's chunks are merged in time order for this read.
+        let mut chunks: Vec<(Arc<Chunk>, bool)> = Vec::new();
+        for (end, pane) in metric_data.panes.range(range) {
+            if let Some(merged_once) = metric_data.unsorted.get(end) {
+                let chunk = merged_once.get_or_init(|| merged(pane, true));
+                chunks.extend(chunk.iter().map(|chunk| (chunk.clone(), true)));
+            } else {
+                chunks.extend(pane.iter().map(|chunk| (chunk.clone(), true)));
+            }
+        }
+        chunks.extend(decoded.into_iter().map(|chunk| (chunk, false)));
         let mut batches = Vec::new();
-        for stored in panes.flat_map(|(_, pane)| pane) {
+        for (stored, cached) in &chunks {
+            let (stored, cached) = (stored, *cached);
             let Some(chunk) = stored.in_range((start, end)) else {
                 continue;
             };
             let Some(chunk) = (match partition {
-                Some(partition) if Arc::ptr_eq(stored, &chunk) => partition.chunk(stored),
+                Some(partition) if cached && Arc::ptr_eq(stored, &chunk) => partition.chunk(stored),
                 Some(partition) => chunk.in_partition(partition.partition),
                 None => Some(chunk),
             }) else {
@@ -404,7 +853,7 @@ impl RawData {
                 Batch::try_from_columns(request.schema.clone(), columns)
             };
             let batch = match reads {
-                Some(reads) if Arc::ptr_eq(stored, &chunk) => {
+                Some(reads) if cached && Arc::ptr_eq(stored, &chunk) => {
                     reads.get_or_convert(stored, request.schema, convert)?
                 }
                 _ => convert()?,
@@ -991,7 +1440,18 @@ pub struct ViewStore {
     /// Where the producer's stream starts, when declared: no view has data
     /// before it, so a view with no window yet reads as empty there.
     stream_start_ms: Option<i64>,
+    /// How many windows late samples revised ([`Self::merge_late`]).
+    revision: u64,
+    /// Each revision of the newest [`REVISIONS_KEPT`]: the end of the
+    /// window it changed, oldest first. A result cached from this store
+    /// names the revision it read; it is stale once a window it read
+    /// changed after that ([`Self::changed_since`]).
+    revisions: Arc<VecDeque<(u64, i64)>>,
 }
+
+/// How many revisions [`ViewStore`] remembers the window of: a result
+/// cached before the oldest of them is taken as stale.
+const REVISIONS_KEPT: usize = 4096;
 
 impl ViewStore {
     /// Declares where the producer's stream starts (see `stream_start_ms`).
@@ -1086,6 +1546,7 @@ impl ViewStore {
             key: WindowKey {
                 view: view.node_id,
                 end_ms: time_range_ms.1,
+                revision: location.revision(),
             },
             schema,
             bytes: 0,
@@ -1158,10 +1619,26 @@ impl ViewStore {
             .unwrap_or_else(|| {
                 Arc::new(asap_executor::planner::ir::schema::Schema::new(Vec::new()))
             });
+        let slot = self.committed_slot(view.node_id, time_range_ms.1, 0, schema, batches)?;
+        self.push(view, time_range_ms, slot);
+        Ok(())
+    }
+
+    /// A committed window's slot of `view` ending `end_ms`, at `revision`:
+    /// its batches (keyed into the view's shared texts) in memory until
+    /// written.
+    fn committed_slot(
+        &mut self,
+        view: PhysicalASAPNodeId,
+        end_ms: i64,
+        revision: u64,
+        schema: SchemaRef,
+        batches: Vec<Batch>,
+    ) -> Result<WindowSlot, Error> {
         let batches = batches
             .into_iter()
             .enumerate()
-            .map(|(part, batch)| self.share_texts(view.node_id, part, batch))
+            .map(|(part, batch)| self.share_texts(view, part, batch))
             .collect::<Result<Vec<_>, Error>>()?;
         let bytes = batches.iter().map(window_batch_bytes).sum::<usize>() as u64;
         let batches = Arc::new(batches);
@@ -1172,18 +1649,167 @@ impl ViewStore {
             }
             None => SlotState::Pinned(batches),
         };
-        let slot = WindowSlot {
+        Ok(WindowSlot {
             key: WindowKey {
-                view: view.node_id,
-                end_ms: time_range_ms.1,
+                view,
+                end_ms,
+                revision,
             },
             schema,
             bytes,
             state: Mutex::new((state, false)),
             tier: self.tier.clone(),
+        })
+    }
+
+    /// The revision of `view`'s stored window ending `end_ms` (0 until late
+    /// samples revise it); `None` when it is not stored.
+    pub fn window_revision(&self, view: PhysicalASAPNodeId, end_ms: i64) -> Option<u64> {
+        self.slot(view, end_ms).map(|slot| slot.key.revision)
+    }
+
+    /// Merges `late`, the rows of `view`'s window ending `end_ms` computed
+    /// from late samples alone, into the stored window: a row whose plain
+    /// columns equal a stored row's merges its states into that row's
+    /// (each kernel's `merge_with`), any other row is added. The window is
+    /// replaced by the merged rows at `revision` (in memory until written
+    /// again, as a committed window), and a result cached from an earlier
+    /// revision that read it is stale ([`Self::changed_since`]). Returns
+    /// the merged rows, to write. A window not stored is stored with
+    /// `late`'s rows alone when `insert` is set ([`Self::replace_window`]);
+    /// otherwise (past the view's retention, skipped or failed) `late` is
+    /// lost and the result is `None`. `late` holds at least one batch.
+    pub fn merge_late(
+        &mut self,
+        view: &MaterializedView,
+        time_range_ms: (i64, i64),
+        revision: u64,
+        late: Vec<Batch>,
+        insert: bool,
+    ) -> Result<Option<Vec<Batch>>, Error> {
+        let end_ms = time_range_ms.1;
+        let schema = late
+            .first()
+            .ok_or_else(|| Error::Invalid("no late rows to merge".into()))?
+            .schema()
+            .clone();
+        let Some(old) = self.slot(view.node_id, end_ms) else {
+            if !insert {
+                return Ok(None);
+            }
+            let rows = merged_rows(late.iter())?;
+            let batches = vec![Batch::try_new(schema, rows)?];
+            return self.replace_window(view, time_range_ms, revision, batches, true);
         };
-        self.push(view, time_range_ms, slot);
-        Ok(())
+        let view = view.node_id;
+        let stored = old.batches()?;
+        let rows = merged_rows(stored.iter().chain(&late))?;
+        let merged = if rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![Batch::try_new(schema.clone(), rows)?]
+        };
+        let slot = Arc::new(self.committed_slot(view, end_ms, revision, schema, merged.clone())?);
+        let rows = self.by_view.get_mut(&view).expect("the window is stored");
+        let at = rows.partition_point(|window| window.time_range_ms.1 < end_ms);
+        rows[at].slot = slot;
+        old.left_store();
+        self.revised(end_ms);
+        Ok(Some(merged))
+    }
+
+    /// Replaces `view`'s window covering `time_range_ms` by `batches` (its
+    /// rows computed again) at `revision`, or, when it is not stored and
+    /// `insert` is set, stores it behind the newest window: the window of
+    /// a collector view whose first states came after a later window's.
+    /// A result cached from an earlier revision that read it is stale.
+    /// Returns the stored rows, to write; `None` when the window is not
+    /// stored and is not inserted (not `insert`, past the view's
+    /// retention of its newest window, or overlapping a stored one).
+    pub fn replace_window(
+        &mut self,
+        view: &MaterializedView,
+        time_range_ms: (i64, i64),
+        revision: u64,
+        batches: Vec<Batch>,
+        insert: bool,
+    ) -> Result<Option<Vec<Batch>>, Error> {
+        let (start, end) = time_range_ms;
+        let rows = self.by_view.entry(view.node_id).or_default();
+        let at = rows.partition_point(|window| window.time_range_ms.1 < end);
+        let stored = rows
+            .get(at)
+            .is_some_and(|window| window.time_range_ms == time_range_ms);
+        if !stored {
+            let newest = rows.last().map(|window| window.time_range_ms.1);
+            let fits = start < end
+                && at
+                    .checked_sub(1)
+                    .is_none_or(|before| rows[before].time_range_ms.1 <= start)
+                && rows
+                    .get(at)
+                    .is_none_or(|after| end <= after.time_range_ms.0)
+                && newest.is_none_or(|newest| end > oldest_kept_end(view, newest));
+            if !insert || !fits {
+                return Ok(None);
+            }
+        }
+        let schema = batches
+            .first()
+            .map(|batch| batch.schema().clone())
+            .unwrap_or_else(|| {
+                Arc::new(asap_executor::planner::ir::schema::Schema::new(Vec::new()))
+            });
+        let slot =
+            Arc::new(self.committed_slot(view.node_id, end, revision, schema, batches.clone())?);
+        let rows = self.by_view.get_mut(&view.node_id).expect("entered above");
+        if stored {
+            let old = std::mem::replace(&mut rows[at].slot, slot);
+            old.left_store();
+        } else {
+            rows.insert(
+                at,
+                ViewWindow {
+                    time_range_ms,
+                    slot,
+                },
+            );
+            let first = self.first_start.entry(view.node_id).or_insert(start);
+            *first = (*first).min(start);
+        }
+        self.revised(end);
+        Ok(Some(batches))
+    }
+
+    /// Notes a revision of a window ending `end_ms`.
+    fn revised(&mut self, end_ms: i64) {
+        self.revision += 1;
+        let revisions = Arc::make_mut(&mut self.revisions);
+        if revisions.len() == REVISIONS_KEPT {
+            revisions.pop_front();
+        }
+        revisions.push_back((self.revision, end_ms));
+    }
+
+    /// How many windows late samples revised so far.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether a window ending at or before `time_ms` was revised after
+    /// `revision` (true when that is older than the revisions remembered):
+    /// a result at `time_ms` computed from `revision` may then be stale.
+    pub fn changed_since(&self, revision: u64, time_ms: i64) -> bool {
+        if revision >= self.revision {
+            return false;
+        }
+        match self.revisions.front() {
+            Some(&(oldest, _)) if oldest <= revision + 1 => self
+                .revisions
+                .iter()
+                .any(|&(changed, end)| changed > revision && end <= time_ms),
+            _ => true,
+        }
     }
 
     /// `batch`, part `part` of its window, with each text column keyed into
@@ -1359,6 +1985,38 @@ impl ViewStore {
     }
 }
 
+/// The rows of `batches`, one per distinct value of their plain columns:
+/// rows with equal plain columns are one row whose states are merged.
+fn merged_rows<'a>(batches: impl Iterator<Item = &'a Batch>) -> Result<Vec<Vec<Value>>, Error> {
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut row_of: HashMap<Vec<u8>, usize> = HashMap::new();
+    for batch in batches {
+        for row in batch.to_rows() {
+            let mut key = Vec::new();
+            for value in row.iter().filter(|v| !matches!(v, Value::Summary { .. })) {
+                key.extend(value.key()?);
+            }
+            let Some(&at) = row_of.get(&key) else {
+                row_of.insert(key, rows.len());
+                rows.push(row);
+                continue;
+            };
+            for (stored, late) in rows[at].iter_mut().zip(row) {
+                if let (Value::Summary { state, .. }, Value::Summary { state: other, .. }) =
+                    (stored, late)
+                {
+                    *state = Arc::from(
+                        state
+                            .merge_with(&*other)
+                            .map_err(|e| Error::Invalid(format!("merging a late state: {e}")))?,
+                    );
+                }
+            }
+        }
+    }
+    Ok(rows)
+}
+
 /// A window batch's bytes apart from its shared texts: its own buffers and
 /// states ([`Batch::memory_bytes`]) less each text column's values array,
 /// which is shared and counted once by its owner: the view's
@@ -1438,6 +2096,10 @@ enum ResultState<E> {
 /// One query-time result and the condition its waiters wait on.
 type QueryTimeEntry<E> = Arc<(Mutex<ResultState<E>>, Condvar)>;
 
+/// The query-time results by `(T, node)`, each with the revision of the
+/// views it was computed from.
+type QueryTimeEntries<E> = BTreeMap<(i64, PhysicalASAPNodeId), (u64, QueryTimeEntry<E>)>;
+
 /// The materialized view store's query-time partition: the output of each
 /// query-time `OneEvaluation` node at one evaluation time `T`, shared by
 /// every query run at `T` that reads it, keyed by `(T, node)`. Query
@@ -1448,9 +2110,11 @@ type QueryTimeEntry<E> = Arc<(Mutex<ResultState<E>>, Condvar)>;
 /// at a time the watermark has passed is kept (its inputs are complete);
 /// one at a later time is computed by each run that needs it. A result is
 /// kept while `T` is within `retention_ms` of the watermark, and the
-/// oldest are dropped while more than `max_bytes` are held.
+/// oldest are dropped while more than `max_bytes` are held. A result read
+/// from views late samples revised since ([`ViewStore::changed_since`]) is
+/// computed again.
 pub struct QueryTimeResults<E> {
-    entries: Mutex<BTreeMap<(i64, PhysicalASAPNodeId), QueryTimeEntry<E>>>,
+    entries: Mutex<QueryTimeEntries<E>>,
     retention_ms: i64,
     max_bytes: usize,
     bytes: AtomicU64,
@@ -1470,14 +2134,15 @@ impl<E: Clone> QueryTimeResults<E> {
         }
     }
 
-    /// `node`'s output at `time_ms`: stored, or computed now by `compute`
-    /// (once, however many runs ask at once, when `time_ms` is at or
-    /// before `watermark_ms`; by each run otherwise).
+    /// `node`'s output at `time_ms`, as of `views`: stored, or computed now
+    /// by `compute` (once, however many runs ask at once, when `time_ms` is
+    /// at or before `watermark_ms`; by each run otherwise).
     pub fn get_or_compute(
         &self,
         node: PhysicalASAPNodeId,
         time_ms: i64,
         watermark_ms: Option<i64>,
+        views: &ViewStore,
         compute: impl FnOnce() -> Result<Vec<Batch>, E>,
     ) -> Result<Arc<Vec<Batch>>, E> {
         if watermark_ms.is_none_or(|watermark| time_ms > watermark) {
@@ -1487,11 +2152,20 @@ impl<E: Clone> QueryTimeResults<E> {
         let (entry, computer) = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             match entries.get(&(time_ms, node)) {
-                Some(entry) => (entry.clone(), false),
-                None => {
+                Some((revision, entry)) if !views.changed_since(*revision, time_ms) => {
+                    (entry.clone(), false)
+                }
+                stale => {
+                    if let Some((_, stale)) = stale {
+                        let bytes = match &*stale.0.lock().unwrap_or_else(|e| e.into_inner()) {
+                            ResultState::Done(_, bytes) => *bytes,
+                            _ => 0,
+                        };
+                        self.bytes.fetch_sub(bytes as u64, Ordering::Relaxed);
+                    }
                     let entry: QueryTimeEntry<E> =
                         Arc::new((Mutex::new(ResultState::Computing), Condvar::new()));
-                    entries.insert((time_ms, node), entry.clone());
+                    entries.insert((time_ms, node), (views.revision(), entry.clone()));
                     (entry, true)
                 }
             }
@@ -1514,7 +2188,7 @@ impl<E: Clone> QueryTimeResults<E> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let held = entries
             .get(&(time_ms, node))
-            .is_some_and(|held| Arc::ptr_eq(held, &entry));
+            .is_some_and(|(_, held)| Arc::ptr_eq(held, &entry));
         {
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             *state = match &result {
@@ -1541,11 +2215,7 @@ impl<E: Clone> QueryTimeResults<E> {
     /// Drops the results more than the retention behind `watermark_ms`,
     /// then the oldest while more than `max_bytes` are held; never one
     /// being computed (its computer finds it gone and does not count it).
-    fn drop_old(
-        &self,
-        entries: &mut BTreeMap<(i64, PhysicalASAPNodeId), QueryTimeEntry<E>>,
-        watermark_ms: i64,
-    ) {
+    fn drop_old(&self, entries: &mut QueryTimeEntries<E>, watermark_ms: i64) {
         let oldest_kept_ms = watermark_ms.saturating_sub(self.retention_ms);
         let keys: Vec<(i64, PhysicalASAPNodeId)> = entries.keys().copied().collect();
         for key in keys {
@@ -1555,7 +2225,7 @@ impl<E: Clone> QueryTimeResults<E> {
                 break;
             }
             let bytes = {
-                let Ok(state) = entries[&key].0.try_lock() else {
+                let Ok(state) = entries[&key].1 .0.try_lock() else {
                     continue;
                 };
                 match &*state {
@@ -1769,7 +2439,20 @@ mod tests {
                 }
             }
             let converted: usize = shared.shards.iter().map(|s| s.lock().unwrap().len()).sum();
-            assert_eq!(converted, raw.chunks().count(), "each chunk converted once");
+            // An unsorted pane is read as one chunk, its chunks merged.
+            let metric = &raw.by_metric["m_store_test"];
+            let read_chunks: usize = metric
+                .panes
+                .iter()
+                .map(|(end, pane)| {
+                    if metric.unsorted.contains_key(end) {
+                        1
+                    } else {
+                        pane.len()
+                    }
+                })
+                .sum();
+            assert_eq!(converted, read_chunks, "each chunk converted once");
         }
         // A closed pane is compacted into one chunk; the open ones are not.
         let panes = &raw.by_metric["m_store_test"].panes;
@@ -1782,6 +2465,373 @@ mod tests {
     /// before the cutoff: a read of a range starting before it fails (its
     /// window would be partial), a read of every sample returns the kept
     /// ones.
+    /// Panes kept compressed read back as the columnar panes did, row for
+    /// row, take fewer bytes, and a late sample of a compressed pane joins
+    /// it in time order.
+    #[test]
+    fn compressed_panes_read_as_the_columnar_ones() {
+        let schema = schema();
+        let mut columnar = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        for request in samples() {
+            columnar.append(&request);
+        }
+        let mut compressed = columnar.clone();
+        // A block per pane.
+        compress_in_blocks_of(&mut compressed, 20_000, 1);
+        let read = |raw: &RawData| sorted(read_rows(raw, &schema, Some((0, 30_000)), None));
+        assert_eq!(read(&compressed), read(&columnar));
+        assert!(compressed.bytes() < columnar.bytes());
+        assert_eq!(compressed.len(), columnar.len());
+        let late = RawSample {
+            timestamp_ms: 7_350,
+            value: 99.0,
+            ..samples()[0][0].clone()
+        };
+        columnar.append(std::slice::from_ref(&late));
+        compressed.append(std::slice::from_ref(&late));
+        assert_eq!(read(&compressed), read(&columnar));
+    }
+
+    /// Requests out of time order (concurrent senders) each add a chunk of
+    /// their own rather than rebuilding the pane: reads return exactly the
+    /// rows, in the order, one pane sorted by time (equal times in arrival
+    /// order) returns, before and after sealing, and after a late request
+    /// into a sealed pane; sealing leaves one chunk per pane.
+    #[test]
+    fn out_of_order_requests_read_as_one_sorted_pane() {
+        let schema = schema();
+        let mut requests = samples();
+        // Each pair of requests arrives swapped.
+        for pair in requests.chunks_mut(2) {
+            pair.reverse();
+        }
+        let late = vec![
+            RawSample {
+                timestamp_ms: 9_100,
+                value: 42.0,
+                ..requests[0][0].clone()
+            },
+            RawSample {
+                timestamp_ms: 6_000,
+                value: 43.0,
+                ..requests[0][1].clone()
+            },
+        ];
+        let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        for request in &requests {
+            let before: Vec<Arc<Chunk>> = raw.chunks().cloned().collect();
+            raw.append(request);
+            // No pane is rebuilt: every chunk held before is still held.
+            let after: Vec<Arc<Chunk>> = raw.chunks().cloned().collect();
+            assert!(before
+                .iter()
+                .all(|chunk| after.iter().any(|kept| Arc::ptr_eq(chunk, kept))));
+        }
+        // What the pane held when each request rebuilt it: every row so
+        // far, stably sorted by time.
+        let sorted_pane = |requests: &[Vec<RawSample>]| {
+            let mut all: Vec<RawSample> = requests.iter().flatten().cloned().collect();
+            all.sort_by_key(|sample| sample.timestamp_ms);
+            let mut reference = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+            reference.append(&all);
+            reference
+        };
+        let ranges = [
+            None,
+            Some((5_000, 10_000)),
+            Some((2_100, 27_001)),
+            Some((25_000, 40_000)),
+        ];
+        let same = |raw: &RawData, reference: &RawData, step: &str| {
+            for range in ranges {
+                let in_order = |raw: &RawData| -> Vec<String> {
+                    read_rows(raw, &schema, range, None)
+                        .iter()
+                        .map(|row| format!("{row:?}"))
+                        .collect()
+                };
+                assert_eq!(
+                    in_order(raw),
+                    in_order(reference),
+                    "{step}, range {range:?}"
+                );
+            }
+            assert_eq!((raw.len(), raw.bytes()), walked_totals(raw), "{step}");
+        };
+        same(&raw, &sorted_pane(&requests), "unsealed");
+        raw.seal_through(20_000);
+        let panes = &raw.by_metric["m_store_test"].panes;
+        assert!(panes.range(..=20_000).all(|(_, pane)| pane.len() == 1));
+        same(&raw, &sorted_pane(&requests), "sealed");
+        raw.append(&late);
+        requests.push(late);
+        same(
+            &raw,
+            &sorted_pane(&requests),
+            "a late request into sealed panes",
+        );
+        raw.seal_through(20_000);
+        same(&raw, &sorted_pane(&requests), "sealed again");
+    }
+
+    /// Compresses the test metric's panes through `through_ms`, here and
+    /// now, in blocks of `samples_per_series`.
+    fn compress_in_blocks_of(raw: &mut RawData, through_ms: i64, samples_per_series: usize) {
+        if let Some(panes) =
+            raw.panes_to_compress_in_blocks_of("m_store_test", through_ms, samples_per_series)
+        {
+            raw.install_compressed(panes.encode());
+        }
+    }
+
+    /// Several batches of one metric can be in flight: a second take gets
+    /// only panes newer than the first; installed in either order, reads
+    /// equal the columnar ones, and a block a late sample changed while in
+    /// flight is taken again once the newest batch is installed.
+    #[test]
+    fn batches_in_flight_install_in_any_order() {
+        let schema = schema();
+        let mut columnar = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        for request in samples() {
+            columnar.append(&request);
+        }
+        columnar.seal_through(30_000);
+        let mut raw = columnar.clone();
+        let first = raw
+            .panes_to_compress_in_blocks_of("m_store_test", 15_000, 7)
+            .expect("panes through 15 s");
+        assert!(raw
+            .panes_to_compress_in_blocks_of("m_store_test", 15_000, 7)
+            .is_none());
+        let second = raw
+            .panes_to_compress_in_blocks_of("m_store_test", 25_000, 7)
+            .expect("panes after 15 s");
+        assert!(second.samples() > 0 && first.samples() > 0);
+        // A late sample changes a pane of the first batch while in flight.
+        let late = RawSample {
+            timestamp_ms: 7_400,
+            value: 5.0,
+            ..samples()[0][0].clone()
+        };
+        for raw in [&mut raw, &mut columnar] {
+            raw.append(std::slice::from_ref(&late));
+            raw.seal_through(30_000);
+        }
+        raw.install_compressed(second.encode());
+        raw.install_compressed(first.encode());
+        let read = |raw: &RawData| sorted(read_rows(raw, &schema, Some((0, 30_000)), None));
+        assert_eq!(read(&raw), read(&columnar));
+        assert_eq!(walked_totals(&raw), (raw.len(), raw.bytes()));
+        assert!(raw.by_metric["m_store_test"].panes.contains_key(&10_000));
+        compress_in_blocks_of(&mut raw, 25_000, 7);
+        assert!(!raw.by_metric["m_store_test"].panes.contains_key(&10_000));
+        assert_eq!(read(&raw), read(&columnar));
+    }
+
+    /// The samples and panes held, by walking every pane.
+    fn walked_panes(raw: &RawData) -> usize {
+        raw.by_metric
+            .values()
+            .map(|metric| {
+                metric.panes.len()
+                    + metric
+                        .compressed
+                        .values()
+                        .map(|block| block.pane_ends.len())
+                        .sum::<usize>()
+            })
+            .sum()
+    }
+
+    /// Panes compressed several to a block read back as the columnar ones,
+    /// row for row, over ranges inside, across and outside blocks: after
+    /// compressing, after late samples in a block's first, middle and last
+    /// pane, after compressing
+    /// again, and after evicting part of a block. A block taken off the
+    /// thread is installed only if a late sample changed none of its panes.
+    #[test]
+    fn multi_pane_blocks_read_as_the_columnar_ones() {
+        let schema = schema();
+        let mut columnar = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        for request in samples() {
+            columnar.append(&request);
+        }
+        columnar.seal_through(30_000);
+        let mut compressed = columnar.clone();
+        let ranges = [
+            None,
+            Some((0, 30_000)),
+            Some((4_000, 12_000)),
+            Some((9_999, 10_001)),
+            Some((10_000, 20_000)),
+            Some((14_500, 26_000)),
+        ];
+        let same = |columnar: &RawData, compressed: &RawData, step: &str| {
+            for range in ranges {
+                let read = |raw: &RawData| sorted(read_rows(raw, &schema, range, None));
+                assert_eq!(read(compressed), read(columnar), "{step}, range {range:?}");
+            }
+            assert_eq!(
+                (compressed.len(), compressed.bytes(), compressed.panes()),
+                {
+                    let (samples, bytes) = walked_totals(compressed);
+                    (samples, bytes, walked_panes(compressed))
+                },
+                "{step}"
+            );
+            assert_eq!(compressed.len(), columnar.len(), "{step}");
+            assert_eq!(compressed.panes(), columnar.panes(), "{step}");
+        };
+        // About 7 samples per series per pane: two panes to a block.
+        compress_in_blocks_of(&mut compressed, 25_000, 14);
+        let blocks = &compressed.by_metric["m_store_test"].compressed;
+        assert!(blocks.len() >= 2);
+        assert!(blocks.values().all(|block| block.pane_ends.len() == 2));
+        assert!(compressed.bytes() < columnar.bytes());
+        same(&columnar, &compressed, "compressed");
+        let late = |timestamp_ms: i64, value: f64| RawSample {
+            timestamp_ms,
+            value,
+            ..samples()[1][2].clone()
+        };
+        let firsts: Vec<i64> = blocks.values().map(|block| block.first_end()).collect();
+        let lasts: Vec<i64> = blocks.keys().copied().collect();
+        for (step, sample) in [
+            (
+                "a late sample in a block's first pane",
+                late(firsts[0] - 1, 1.5),
+            ),
+            (
+                "a late sample in a block's last pane",
+                late(lasts[1] - 4_000, 2.5),
+            ),
+            ("a late sample at a block's boundary", late(lasts[0], 3.5)),
+            (
+                "another late sample in a block",
+                late(firsts[1] - 2_500, 4.5),
+            ),
+        ] {
+            for raw in [&mut columnar, &mut compressed] {
+                raw.append(std::slice::from_ref(&sample));
+                raw.seal_through(30_000);
+            }
+            same(&columnar, &compressed, step);
+            compress_in_blocks_of(&mut compressed, 25_000, 14);
+            same(&columnar, &compressed, &format!("{step}, compressed again"));
+        }
+        // Taken off the thread, then a late sample: that block stays
+        // columnar; the next take compresses it.
+        let job = compressed
+            .panes_to_compress_in_blocks_of("m_store_test", 30_000, 7)
+            .expect("panes to compress");
+        assert!(compressed
+            .panes_to_compress_in_blocks_of("m_store_test", 30_000, 7)
+            .is_none());
+        let sample = late(26_000, 5.5);
+        for raw in [&mut columnar, &mut compressed] {
+            raw.append(std::slice::from_ref(&sample));
+        }
+        compressed.install_compressed(job.encode());
+        same(
+            &columnar,
+            &compressed,
+            "a block changed while it was encoded",
+        );
+        assert!(compressed.by_metric["m_store_test"]
+            .panes
+            .contains_key(&30_000));
+        compressed.seal_through(30_000);
+        columnar.seal_through(30_000);
+        compress_in_blocks_of(&mut compressed, 30_000, 7);
+        assert!(!compressed.by_metric["m_store_test"]
+            .panes
+            .contains_key(&30_000));
+        same(&columnar, &compressed, "compressed after the change");
+        // Evicting through the middle of a block keeps the block; reads
+        // return no evicted sample.
+        let cut = firsts[1];
+        for raw in [&mut columnar, &mut compressed] {
+            raw.evict_through("m_store_test", cut);
+        }
+        for range in [None, Some((cut, 30_000))] {
+            let read = |raw: &RawData| sorted(read_rows(raw, &schema, range, None));
+            assert_eq!(
+                read(&compressed),
+                read(&columnar),
+                "evicted, range {range:?}"
+            );
+        }
+        assert_eq!(
+            walked_totals(&compressed),
+            (compressed.len(), compressed.bytes())
+        );
+    }
+
+    /// The samples and bytes held, by walking every pane.
+    fn walked_totals(raw: &RawData) -> (usize, usize) {
+        let columnar = raw.chunks().fold((0, 0), |(samples, bytes), chunk| {
+            (samples + chunk.len(), bytes + chunk.bytes())
+        });
+        raw.by_metric
+            .values()
+            .flat_map(|metric| metric.compressed.values())
+            .fold(columnar, |(samples, bytes), pane| {
+                (samples + pane.samples, bytes + pane.bytes)
+            })
+    }
+
+    /// The running sample and byte totals equal a walk over every pane
+    /// after each step of appends in and out of order, late samples of a
+    /// sealed and of a compressed pane, sealing, compressing and evicting.
+    #[test]
+    fn running_totals_equal_a_walk_over_the_panes() {
+        let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        let check = |raw: &RawData, step: &str| {
+            assert_eq!((raw.len(), raw.bytes()), walked_totals(raw), "after {step}");
+        };
+        let late = |timestamp_ms: i64| RawSample {
+            timestamp_ms,
+            value: 7.0,
+            ..samples()[0][0].clone()
+        };
+        for request in samples() {
+            raw.append(&request);
+            check(&raw, "an append");
+        }
+        raw.seal_through(15_000);
+        check(&raw, "sealing");
+        // In order within its sealed pane: a second chunk, then compacted.
+        raw.append(&[late(14_999)]);
+        check(&raw, "a late sample after a sealed pane's newest");
+        // Older than its sealed pane's newest: the pane is sorted again.
+        raw.append(&[late(11_000)]);
+        check(&raw, "a late sample within a sealed pane");
+        raw.append(&[late(9_999)]);
+        check(&raw, "a late sample after another sealed pane's newest");
+        assert_eq!(raw.by_metric["m_store_test"].panes[&10_000].len(), 2);
+        raw.seal_through(20_000);
+        check(&raw, "sealing again");
+        // Sealing visits only the panes after its last watermark and the
+        // sealed ones late samples changed: every pane sealed is one chunk.
+        let panes = &raw.by_metric["m_store_test"].panes;
+        assert!(panes.range(..=20_000).all(|(_, pane)| pane.len() == 1));
+        assert!(panes[&25_000].len() > 1);
+        compress_in_blocks_of(&mut raw, 15_000, 14);
+        check(&raw, "compressing");
+        raw.append(&[late(7_350)]);
+        check(&raw, "a late sample of a compressed pane");
+        compress_in_blocks_of(&mut raw, 20_000, 14);
+        check(&raw, "compressing again");
+        raw.evict_through("m_store_test", 9_000);
+        check(&raw, "evicting compressed panes");
+        raw.evict_through("m_store_test", 22_000);
+        check(&raw, "evicting columnar panes");
+        assert!(!raw.is_empty());
+        let emptied = raw.emptied();
+        check(&emptied, "emptying");
+        assert_eq!((emptied.len(), emptied.bytes()), (0, 0));
+    }
+
     #[test]
     fn evicts_whole_panes() {
         let schema = schema();
@@ -1818,6 +2868,49 @@ mod tests {
 
     /// A view read returns exactly the stored windows that tile the
     /// requested range, and fails when they do not.
+    /// A window missing behind the newest (a collector view's whose first
+    /// states came late) is inserted in order, so a range across it tiles
+    /// again; one overlapping a stored window, or past the view's retention
+    /// of its newest, is not; without `insert`, nothing missing is stored.
+    #[test]
+    fn a_missing_window_is_inserted_behind_the_newest() {
+        let view: MaterializedView = serde_json::from_value(serde_json::json!({
+            "node_id": 1,
+            "refresh": "on_first_read",
+            "plan_id": "test-plan",
+            "view_state_key": {"definition_id": "test-view", "window": null,
+                "logical_properties": {"parameters": null}},
+            "coverage": {"definition_id": "test-view", "selection": []},
+            "inputs": {"materialized_views": []},
+            "retention_ms": 100,
+        }))
+        .unwrap();
+        let mut views = ViewStore::default();
+        for end in [110, 130] {
+            views.append(&view, (end - 10, end), Vec::new()).unwrap();
+        }
+        assert!(views
+            .replace_window(&view, (110, 120), 0, Vec::new(), false)
+            .unwrap()
+            .is_none());
+        let revision = views.revision();
+        assert!(views
+            .replace_window(&view, (110, 120), 0, Vec::new(), true)
+            .unwrap()
+            .is_some());
+        assert!(views.changed_since(revision, 120));
+        let ends: Vec<i64> = views.rows()[&1].iter().map(|(range, _)| range.1).collect();
+        assert_eq!(ends, [110, 120, 130]);
+        // Overlapping (115, 125], and (20, 30], past retention (130 − 100).
+        for range in [(115, 125), (20, 30)] {
+            assert!(views
+                .replace_window(&view, range, 0, Vec::new(), true)
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(views.rows()[&1].len(), 3);
+    }
+
     #[test]
     fn view_reads_select_the_windows_tiling_the_range() {
         let view: MaterializedView = serde_json::from_value(serde_json::json!({
@@ -2093,23 +3186,37 @@ mod tests {
         let results = QueryTimeResults::<()>::new(10_000, usize::MAX);
         let ok = || Ok::<_, ()>(Vec::new());
         let watermark = Some(1_000);
-        results.get_or_compute(7, 1_000, watermark, ok).unwrap();
-        results.get_or_compute(7, 1_000, watermark, ok).unwrap();
+        results
+            .get_or_compute(7, 1_000, watermark, &ViewStore::default(), ok)
+            .unwrap();
+        results
+            .get_or_compute(7, 1_000, watermark, &ViewStore::default(), ok)
+            .unwrap();
         assert_eq!((results.computes(), results.hits()), (1, 1));
         // Past the watermark (a client's far-future time): not kept.
-        results.get_or_compute(7, 99_000, watermark, ok).unwrap();
-        results.get_or_compute(7, 99_000, watermark, ok).unwrap();
+        results
+            .get_or_compute(7, 99_000, watermark, &ViewStore::default(), ok)
+            .unwrap();
+        results
+            .get_or_compute(7, 99_000, watermark, &ViewStore::default(), ok)
+            .unwrap();
         assert_eq!((results.computes(), results.len()), (3, 1));
         assert!(results
-            .get_or_compute(8, 1_000, watermark, || Err(()))
+            .get_or_compute(8, 1_000, watermark, &ViewStore::default(), || Err(()))
             .is_err());
         assert_eq!(results.len(), 1);
-        results.get_or_compute(8, 1_000, watermark, ok).unwrap();
+        results
+            .get_or_compute(8, 1_000, watermark, &ViewStore::default(), ok)
+            .unwrap();
         assert_eq!(results.len(), 2);
         // Retention counts back from the watermark, not from client times.
-        results.get_or_compute(7, 11_000, Some(11_000), ok).unwrap();
+        results
+            .get_or_compute(7, 11_000, Some(11_000), &ViewStore::default(), ok)
+            .unwrap();
         assert_eq!(results.len(), 3);
-        results.get_or_compute(7, 11_001, Some(11_001), ok).unwrap();
+        results
+            .get_or_compute(7, 11_001, Some(11_001), &ViewStore::default(), ok)
+            .unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results.bytes(), 0);
     }
@@ -2125,7 +3232,7 @@ mod tests {
             let computer = {
                 let results = results.clone();
                 std::thread::spawn(move || {
-                    results.get_or_compute(1, 0, Some(0), || {
+                    results.get_or_compute(1, 0, Some(0), &ViewStore::default(), || {
                         started.send(()).unwrap();
                         released.recv().unwrap();
                         if fails {
@@ -2140,7 +3247,9 @@ mod tests {
             let waiter = {
                 let results = results.clone();
                 std::thread::spawn(move || {
-                    results.get_or_compute(1, 0, Some(0), || panic!("the waiter computed"))
+                    results.get_or_compute(1, 0, Some(0), &ViewStore::default(), || {
+                        panic!("the waiter computed")
+                    })
                 })
             };
             // Let the waiter block on the entry before the result is set.

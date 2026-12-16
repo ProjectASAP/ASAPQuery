@@ -74,7 +74,7 @@ impl InstalledQueries {
         time_ms: i64,
     ) -> Result<Answer, Unanswered> {
         let root = self.root(source)?;
-        if let Some(answer) = self.compiled.cached(root, time_ms) {
+        if let Some(answer) = self.compiled.cached(root, time_ms, &self.snapshot()) {
             return Ok(answer);
         }
         let started = std::time::Instant::now();
@@ -100,14 +100,14 @@ impl InstalledQueries {
         let root = self.root(source)?;
         let started = std::time::Instant::now();
         let metrics = self.compiled.metrics_index(query);
-        // The steps the result cache answers; only the others run.
-        let cached: Vec<(i64, Option<Answer>)> = times_ms
-            .map(|time_ms| (time_ms, self.compiled.cached(root, time_ms)))
-            .collect();
-        let from_cache = cached.iter().filter(|(_, hit)| hit.is_some()).count();
         // Every step reads the same snapshot, so the raw data they share is
         // converted once ([`storage::store::RawReads`]).
         let snapshot = self.snapshot();
+        // The steps the result cache answers; only the others run.
+        let cached: Vec<(i64, Option<Answer>)> = times_ms
+            .map(|time_ms| (time_ms, self.compiled.cached(root, time_ms, &snapshot)))
+            .collect();
+        let from_cache = cached.iter().filter(|(_, hit)| hit.is_some()).count();
         // At most one step per query worker in flight, so a long range neither
         // floods the workers' queue nor starves instant queries; the client
         // going away drops the rest unrun. Every step runs even when one fails:

@@ -38,16 +38,19 @@ use std::sync::Arc;
 
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::operator::Source;
+use asap_executor::planner::ir::schema::FieldDataType;
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
 };
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
 use futures::executor::block_on;
 use storage::store::{
-    millis, window_end, RawData, RawSample, RawShards, RunStore, SeriesPartition, ViewStore,
+    millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore, SeriesPartition,
+    ViewStore,
 };
 
 use common::MAX_TIME_MS;
@@ -91,16 +94,17 @@ impl Default for IngestionOptions {
 pub struct IngestionStats {
     /// Samples stored as raw data.
     pub samples_accepted: u64,
-    /// Samples older than every window still to be refreshed and every
-    /// query-time `Scan`'s retention.
+    /// Samples with nowhere to go: older than every window still to be
+    /// refreshed and every query-time `Scan`'s retention, and in no
+    /// committed window still within its views' retention.
     pub samples_dropped_late: u64,
     /// Samples more than `max_future_ms` ahead of the wall clock.
     pub samples_dropped_future: u64,
     /// Samples of a metric no `Scan` reads.
     pub samples_unrouted: u64,
-    /// Samples accepted after every window of every group scanning their
-    /// metric that holds them was closed: in no view.
-    pub samples_late_for_views: u64,
+    /// Samples merged into a window already committed (late, within its
+    /// views' retention), counted once per group window they changed.
+    pub samples_merged_late: u64,
     /// Ingestion runs that refreshed a group's window and stored its rows.
     pub windows_refreshed: u64,
     /// Ingestion runs that failed; their window is not stored.
@@ -140,7 +144,7 @@ const IDLE_GRACE_MS: i64 = 1_000;
 
 /// A refresh group's window `(end_ms - W, end_ms]` that the watermark has
 /// passed, to refresh; `group` indexes the plan's ingestion refresh groups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ClosedWindow {
     pub group: usize,
     pub end_ms: i64,
@@ -153,16 +157,36 @@ struct RefreshGroupRun {
     views: Vec<MaterializedView>,
     compiled: CompiledPhysicalDAG,
     width_ms: i64,
+    phase_ms: i64,
     /// The views of other groups its runs read.
     reads: Vec<PhysicalASAPNodeId>,
     /// For each of its views, the groups that read it.
     readers: Vec<Vec<usize>>,
+    /// Its windows are computed again, not merged, when late samples come
+    /// ([`order_sensitive`]).
+    recomputes: bool,
+}
+
+/// Whether a view of `schema` holds a state whose merge depends on the
+/// order of the samples merged (a counter's resets, an instant rate's last
+/// two samples): merging a late sample's state into it would differ from
+/// the state of the samples in time order.
+fn order_sensitive(schema: &asap_executor::values::SchemaRef) -> bool {
+    schema.fields.iter().any(|field| {
+        matches!(
+            field.dtype,
+            FieldDataType::ExactAggregate(ExactKind::Counter | ExactKind::IRate, _)
+        )
+    })
 }
 
 /// One refresh group's windows.
 struct RefreshGroup {
     width_ms: i64,
     phase_ms: i64,
+    /// Its windows are computed again from the raw samples when late
+    /// samples come, so it keeps them for its views' retention.
+    recomputes: bool,
     /// The metrics its runs scan: their raw samples it needs kept.
     metrics: BTreeSet<String>,
     /// The groups whose views its runs read.
@@ -177,6 +201,13 @@ struct RefreshGroup {
     /// End of the newest window closed or skipped; `None` before the
     /// first sample of a metric it scans.
     refreshed_through: Option<i64>,
+}
+
+impl RefreshGroupRun {
+    /// The end of the group's window holding `timestamp_ms`.
+    fn window_end(&self, timestamp_ms: i64) -> i64 {
+        window_end(timestamp_ms - self.phase_ms, self.width_ms) + self.phase_ms
+    }
 }
 
 impl RefreshGroup {
@@ -237,6 +268,7 @@ impl Ingestion {
             )));
         }
         let index = DagIndex::new(dag);
+        let groups = split_order_sensitive_views(dag, views, groups)?;
         let group_of: HashMap<PhysicalASAPNodeId, usize> = groups
             .iter()
             .enumerate()
@@ -311,16 +343,24 @@ impl Ingestion {
                 .map(|v| millis(v.retention_ms()))
                 .max()
                 .unwrap_or(0);
+            let recomputes = ids.iter().any(|&id| {
+                compiled
+                    .output_schema(id as u64)
+                    .is_ok_and(|schema| order_sensitive(&schema))
+            });
             runs.push(RefreshGroupRun {
                 views,
                 compiled,
                 width_ms: millis(window.width_ms),
+                phase_ms: millis(window.phase_ms),
                 reads: read.iter().copied().collect(),
                 readers: Vec::new(),
+                recomputes,
             });
             clocks.push(RefreshGroup {
                 width_ms: millis(window.width_ms),
                 phase_ms: millis(window.phase_ms),
+                recomputes,
                 metrics,
                 reads: tasks.reads.last().cloned().unwrap_or_default(),
                 started_by,
@@ -355,7 +395,7 @@ impl Ingestion {
                 };
             }
         }
-        let ingestion = Self {
+        let mut ingestion = Self {
             groups: clocks,
             scanned_metrics: Arc::new(storage::store::scanned_metrics(&dag.nodes)),
             pane_width_ms,
@@ -382,6 +422,37 @@ impl Ingestion {
                 .iter()
                 .map(|view| readers.get(&view.node_id).cloned().unwrap_or_default())
                 .collect();
+        }
+        // A window computed again from late samples, and every window read
+        // from it, is computed again from the windows it reads: a group
+        // such a reader reads keeps its windows as long as that reader's
+        // windows (its retention plus its width), so a late sample within
+        // the widest level's retention can always be taken.
+        let mut computed_again = vec![false; runs.len()];
+        for group in 0..runs.len() {
+            computed_again[group] = runs[group].recomputes
+                || tasks.reads[group].iter().any(|&read| computed_again[read]);
+        }
+        let mut needed: Vec<i64> = ingestion.groups.iter().map(|g| g.retention_ms).collect();
+        for reader in (0..runs.len()).rev().filter(|&g| computed_again[g]) {
+            for &read in &tasks.reads[reader] {
+                needed[read] =
+                    needed[read].max(needed[reader].saturating_add(runs[reader].width_ms));
+            }
+        }
+        for (group, run) in runs.iter_mut().enumerate() {
+            if needed[group] <= ingestion.groups[group].retention_ms {
+                continue;
+            }
+            run.views = run
+                .views
+                .iter()
+                .map(|view| {
+                    let extra = needed[group].saturating_sub(millis(view.retention_ms()));
+                    with_retention_margin(view, extra.max(0) as u64)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            ingestion.groups[group].retention_ms = needed[group];
         }
         Ok((
             ingestion,
@@ -419,6 +490,12 @@ impl Ingestion {
         RawData::for_metrics(kept, self.pane_width_ms)
     }
 
+    /// An empty raw store for every metric the plan scans, push groups'
+    /// included: what a late merge's run reads its late samples from.
+    pub(crate) fn late_raw_data(&self) -> RawData {
+        RawData::for_metrics(self.scanned_metrics.iter(), self.pane_width_ms)
+    }
+
     /// Builds groups `push` (by index) by push: their windows read no raw
     /// data. Call before [`Self::raw_data`].
     pub(crate) fn set_push_groups(&mut self, push: Vec<bool>) {
@@ -445,6 +522,12 @@ impl Ingestion {
     /// Each group's newest window closed or skipped.
     pub(crate) fn refreshed_through(&self) -> Vec<Option<i64>> {
         self.groups.iter().map(|g| g.refreshed_through).collect()
+    }
+
+    /// Whether group `group`'s windows are computed again, not merged,
+    /// when late samples come: its late merges read the raw data whole.
+    pub(crate) fn recomputes(&self, group: usize) -> bool {
+        self.groups[group].recomputes
     }
 
     /// Whether a query run reads raw samples (a query-time `Scan`); if not,
@@ -547,10 +630,27 @@ impl Ingestion {
     /// to be closed read it), unless a push group scans it: push shards
     /// drop the samples of sealed windows themselves.
     pub fn routing(&self) -> Routing {
+        let kept_after_ms = self.kept_after_ms();
         let cutoffs: HashMap<String, Option<i64>> = self
             .scanned_metrics
             .iter()
-            .map(|metric| (metric.clone(), self.oldest_kept_ms(metric)))
+            .map(|metric| {
+                (
+                    metric.clone(),
+                    self.oldest_kept_ms(metric, &kept_after_ms, true),
+                )
+            })
+            .collect();
+        // Behind this, a metric's samples are only for windows computed
+        // again: they are kept compressed.
+        let compress_through: HashMap<String, i64> = self
+            .scanned_metrics
+            .iter()
+            .filter_map(|metric| {
+                let through = self.oldest_kept_ms(metric, &kept_after_ms, false)?;
+                (cutoffs[metric].is_none_or(|cutoff| cutoff < through))
+                    .then(|| (metric.clone(), through))
+            })
             .collect();
         let watermark_ms = self.watermark_ms();
         let late_through = cutoffs
@@ -577,23 +677,56 @@ impl Ingestion {
             scanned_metrics: self.scanned_metrics.clone(),
             max_future_ms: millis(self.options.max_future_ms),
             cutoffs,
+            compress_through,
             late_through,
             groups_waiting: self.groups.iter().any(|g| g.refreshed_through.is_none()),
-            views_closed_through: self
+            committed: self
                 .scanned_metrics
                 .iter()
                 .map(|metric| {
-                    let closed = self
+                    let groups = self
                         .groups
                         .iter()
-                        .filter(|g| g.metrics.contains(metric))
-                        .map(|g| g.refreshed_through)
-                        .min()
-                        .flatten();
-                    (metric.clone(), closed)
+                        .enumerate()
+                        .filter(|(index, g)| !self.is_push(*index) && g.metrics.contains(metric))
+                        .filter_map(|(index, g)| {
+                            Some(CommittedWindows {
+                                group: index,
+                                width_ms: g.width_ms,
+                                phase_ms: g.phase_ms,
+                                through_ms: g.refreshed_through?,
+                                kept_after_ms: kept_after_ms[index]?,
+                            })
+                        })
+                        .collect();
+                    (metric.clone(), groups)
                 })
                 .collect(),
+            kept_after_ms,
         }
+    }
+
+    /// Per group, the end after which a closed window of it still changes
+    /// a stored window when late samples merge into it: its views keep
+    /// their windows ending after their longest retention back from its
+    /// newest closed one, and the groups reading them (transitively) keep
+    /// theirs, which the change reaches though the group's own window is
+    /// gone. `None` before the group's first window.
+    fn kept_after_ms(&self) -> Vec<Option<i64>> {
+        let mut kept: Vec<Option<i64>> = self
+            .groups
+            .iter()
+            .map(|g| Some(g.refreshed_through?.saturating_sub(g.retention_ms)))
+            .collect();
+        // Readers come after the groups they read.
+        for reader in (0..self.groups.len()).rev() {
+            for &read in &self.groups[reader].reads {
+                if let (Some(own), Some(theirs)) = (kept[read], kept[reader]) {
+                    kept[read] = Some(own.min(theirs));
+                }
+            }
+        }
+        kept
     }
 
     /// Takes in what a shard routed: each metric's first sample starts
@@ -672,7 +805,16 @@ impl Ingestion {
     /// every window still to be refreshed and than what a query-time `Scan`
     /// reads back from the watermark (less the allowed lateness, for
     /// evaluations up to the newest sample). `None` while all are kept.
-    fn oldest_kept_ms(&self, metric: &str) -> Option<i64> {
+    /// With `for_recompute`, a group whose windows are computed again from
+    /// late samples needs those of every window it, or a group reading it,
+    /// keeps (`kept_after_ms`, [`Self::kept_after_ms`]); without, only
+    /// those of its windows still to close, as any group.
+    fn oldest_kept_ms(
+        &self,
+        metric: &str,
+        kept_after_ms: &[Option<i64>],
+        for_recompute: bool,
+    ) -> Option<i64> {
         let mut cutoff: Option<i64> = None;
         let mut lower = |bound: Option<i64>| {
             cutoff = Some(match (cutoff, bound) {
@@ -682,14 +824,22 @@ impl Ingestion {
             });
             true
         };
-        for (_, group) in self
+        for (index, group) in self
             .groups
             .iter()
             .enumerate()
             .filter(|(index, g)| !self.is_push(*index) && g.metrics.contains(metric))
         {
             // A group not started yet needs every sample.
-            if !lower(group.refreshed_through) {
+            let needed_after = if group.recomputes && for_recompute {
+                group
+                    .refreshed_through
+                    .and(kept_after_ms[index])
+                    .map(|kept_after| kept_after.saturating_sub(group.width_ms))
+            } else {
+                group.refreshed_through
+            };
+            if !lower(needed_after) {
                 return None;
             }
         }
@@ -782,15 +932,46 @@ pub(crate) struct Routing {
     max_future_ms: i64,
     /// Each scanned metric's eviction cutoff (`None`: all are kept).
     cutoffs: HashMap<String, Option<i64>>,
+    /// Each metric whose samples behind its newest closed windows are kept
+    /// only for windows computed again: compressed at or before this.
+    compress_through: HashMap<String, i64>,
     /// Each scanned metric's samples at or before this are late (`None`:
     /// none are).
     late_through: HashMap<String, Option<i64>>,
     /// Some group has not seen its first sample: report each metric's
     /// first sample.
     groups_waiting: bool,
-    /// Each scanned metric's samples at or before this are in a window
-    /// every group scanning it has closed (`None`: no group closed one).
-    views_closed_through: HashMap<String, Option<i64>>,
+    /// Each scanned metric's groups (built from raw data, not by push) with
+    /// windows closed: a sample in one of their closed windows still kept
+    /// is merged into it ([`Precompute::merge_late`]).
+    committed: HashMap<String, Vec<CommittedWindows>>,
+    /// Per group, a closed window ending after this changes a stored
+    /// window ([`Ingestion::kept_after_ms`]).
+    kept_after_ms: Vec<Option<i64>>,
+}
+
+/// How one metric's samples are routed, looked up once per batch.
+struct MetricRoute<'a> {
+    metric: Arc<str>,
+    /// Some `Scan` reads it.
+    routed: bool,
+    late_through: Option<i64>,
+    /// Its first sample of the batch was reported.
+    seen: bool,
+    committed: &'a [CommittedWindows],
+}
+
+/// A refresh group's closed windows, as the ingest shards route by them.
+#[derive(Debug, Clone)]
+struct CommittedWindows {
+    group: usize,
+    width_ms: i64,
+    phase_ms: i64,
+    /// Its windows ending at or before this are closed.
+    through_ms: i64,
+    /// A closed window ending after this changes a stored window
+    /// ([`Ingestion::kept_after_ms`]).
+    kept_after_ms: i64,
 }
 
 /// One batch of samples routed by a shard.
@@ -803,13 +984,18 @@ pub(crate) struct Routed {
     pub newest_ms: Option<i64>,
     /// Each metric's first routed sample, while a group waits for one.
     pub first_seen: Vec<(Arc<str>, i64)>,
+    /// Samples of windows already closed and still kept, by window: to
+    /// merge into them.
+    pub late: Vec<(ClosedWindow, RawSample)>,
 }
 
 impl Routing {
     /// Routes `samples` at `now_ms`: drops samples of metrics no `Scan`
-    /// reads, samples more than `max_future_ms` ahead of `now_ms` or
-    /// further from the epoch than [`MAX_TIME_MS`], and late samples (at
-    /// or before their metric's `late_through`).
+    /// reads, and samples more than `max_future_ms` ahead of `now_ms` or
+    /// further from the epoch than [`MAX_TIME_MS`]. A sample in a closed
+    /// window still kept is routed to that window's late merge; one at or
+    /// before its metric's `late_through` is not stored as raw data, and
+    /// is dropped when no window takes it either.
     pub(crate) fn route(&self, samples: Vec<RawSample>, now_ms: i64) -> Routed {
         let latest_allowed_ms = now_ms.saturating_add(self.max_future_ms);
         let mut routed = Routed {
@@ -817,25 +1003,39 @@ impl Routing {
             ..Routed::default()
         };
         // Samples of one metric usually come together: the last metric is
-        // checked by pointer first.
-        let mut metrics: Vec<(Arc<str>, bool, Option<i64>, bool)> = Vec::new();
+        // checked first. Metric names are interned, so they compare by
+        // pointer.
+        let mut metrics: Vec<MetricRoute<'_>> = Vec::new();
         let mut last: Option<usize> = None;
         for sample in samples {
             let metric = &sample.labels.metric;
             let known = last
-                .filter(|&i| Arc::ptr_eq(&metrics[i].0, metric))
-                .or_else(|| metrics.iter().position(|(m, ..)| m == metric));
+                .filter(|&i| Arc::ptr_eq(&metrics[i].metric, metric))
+                .or_else(|| metrics.iter().position(|m| Arc::ptr_eq(&m.metric, metric)));
             let index = match known {
                 Some(index) => index,
                 None => {
                     let routed = self.scanned_metrics.contains(&**metric);
                     let late_through = self.late_through.get(&**metric).copied().flatten();
-                    metrics.push((metric.clone(), routed, late_through, false));
+                    let committed = self.committed.get(&**metric).map_or(&[][..], Vec::as_slice);
+                    metrics.push(MetricRoute {
+                        metric: metric.clone(),
+                        routed,
+                        late_through,
+                        seen: false,
+                        committed,
+                    });
                     metrics.len() - 1
                 }
             };
             last = Some(index);
-            let (_, is_routed, late_through, seen) = &mut metrics[index];
+            let MetricRoute {
+                routed: is_routed,
+                late_through,
+                seen,
+                committed,
+                ..
+            } = &mut metrics[index];
             if !*is_routed {
                 routed.stats.samples_unrouted += 1;
                 continue;
@@ -856,30 +1056,52 @@ impl Routing {
                     .first_seen
                     .push((metric.clone(), sample.timestamp_ms));
             }
+            let mut merged = false;
+            for group in committed.iter() {
+                let end = window_end(sample.timestamp_ms - group.phase_ms, group.width_ms)
+                    + group.phase_ms;
+                if end <= group.through_ms && end > group.kept_after_ms {
+                    let window = ClosedWindow {
+                        group: group.group,
+                        end_ms: end,
+                    };
+                    routed.late.push((window, sample.clone()));
+                    merged = true;
+                }
+            }
             if late_through.is_some_and(|late| sample.timestamp_ms <= late) {
-                routed.stats.samples_dropped_late += 1;
+                if !merged {
+                    routed.stats.samples_dropped_late += 1;
+                }
                 continue;
             }
             routed.newest_ms = routed.newest_ms.max(Some(sample.timestamp_ms));
-            if self
-                .views_closed_through
-                .get(&**metric)
-                .copied()
-                .flatten()
-                .is_some_and(|closed| sample.timestamp_ms <= closed)
-            {
-                routed.stats.samples_late_for_views += 1;
-            }
             routed.accepted.push(sample);
             routed.stats.samples_accepted += 1;
         }
         routed
     }
 
+    /// Whether late samples of `window`, closed, still change a stored
+    /// window, so they are merged.
+    pub(crate) fn keeps(&self, window: ClosedWindow) -> bool {
+        self.kept_after_ms
+            .get(window.group)
+            .copied()
+            .flatten()
+            .is_some_and(|kept_after| window.end_ms > kept_after)
+    }
+
     /// Seals and evicts `raw_data` as the ingestion stands: compacts the
     /// panes the watermark has passed and drops the panes at or before
-    /// each metric's cutoff.
-    pub(crate) fn maintain(&self, raw_data: &mut RawData, watermark_ms: Option<i64>) {
+    /// each metric's cutoff. Returns the panes kept only for windows
+    /// computed again, to compress off the ingest thread
+    /// ([`RawData::install_compressed`]).
+    pub(crate) fn maintain(
+        &self,
+        raw_data: &mut RawData,
+        watermark_ms: Option<i64>,
+    ) -> Vec<PanesToCompress> {
         if let Some(watermark_ms) = watermark_ms {
             raw_data.seal_through(watermark_ms);
         }
@@ -888,7 +1110,27 @@ impl Routing {
                 raw_data.evict_through(metric, *cutoff);
             }
         }
+        self.compress_through
+            .iter()
+            .filter_map(|(metric, through)| raw_data.panes_to_compress(metric, *through))
+            .collect()
     }
+}
+
+/// A committed window late samples changed ([`Precompute::merge_late`]).
+#[derive(Debug)]
+pub(crate) struct LateMerged {
+    pub group: usize,
+    pub range_ms: (i64, i64),
+    /// The window's revision after the change.
+    pub revision: u64,
+    /// Each of its views' merged rows, as now stored.
+    pub rows: Vec<(PhysicalASAPNodeId, Vec<Batch>)>,
+    /// Each of its views' change, when merged: the rows of the run over
+    /// the change alone.
+    late: Vec<(PhysicalASAPNodeId, Vec<Batch>)>,
+    /// Its window was computed again (replaced), not merged.
+    recomputed: bool,
 }
 
 /// What a refresh did.
@@ -1020,7 +1262,6 @@ impl Precompute {
     ) -> Result<Computed, asap_executor::Error> {
         let group = &self.runs[window.group];
         let end = window.end_ms;
-        let start = end - group.width_ms;
         // Views loaded from files may already store the window.
         let missing: Vec<usize> = (0..group.views.len())
             .filter(|&index| {
@@ -1032,20 +1273,32 @@ impl Precompute {
         if missing.is_empty() {
             return Ok(Computed::AlreadyStored);
         }
-        let outputs = {
-            let store = Arc::new(RunStore::for_partition(raw_data, views, partition));
-            let instance = group.compiled.instantiate(store)?;
-            let context = RunContext::new(
-                Scope::Ingestion {
-                    window_start_ms: start,
-                    window_end_ms: end,
-                },
-                self.limits.clone(),
-            )?;
-            let outputs = block_on(instance.execute_ingestion(group.compiled.roots(), context)?)?;
-            outputs
-        };
+        let outputs = self.run(window.group, end, raw_data, views, partition)?;
         Ok(self.computed(window.group, missing, outputs))
+    }
+
+    /// Group `group`'s ingestion run over its window ending `end`, reading
+    /// `raw_data` and `views`: one output per root.
+    fn run(
+        &self,
+        group: usize,
+        end: i64,
+        raw_data: RawShards,
+        views: Arc<ViewStore>,
+        partition: Option<SeriesPartition>,
+    ) -> Result<asap_executor::runtime::IngestionOutputs<Batch>, asap_executor::Error> {
+        let group = &self.runs[group];
+        let store = Arc::new(RunStore::for_partition(raw_data, views, partition));
+        let instance = group.compiled.instantiate(store)?;
+        let context = RunContext::new(
+            Scope::Ingestion {
+                window_start_ms: end - group.width_ms,
+                window_end_ms: end,
+            },
+            self.limits.clone(),
+        )?;
+        let outputs = block_on(instance.execute_ingestion(group.compiled.roots(), context)?)?;
+        Ok(outputs)
     }
 
     /// The rows of views `missing` (by index in the group) from a run's
@@ -1198,6 +1451,200 @@ impl Precompute {
         Ok(Refreshed::Ran(appended))
     }
 
+    /// Whether late samples of `window` may be merged now: no window of
+    /// its group, or of a group reading its views (transitively), holding
+    /// it is closed and not yet committed (`pending`), so no run in flight
+    /// read the window before the merge. A reader's window not closed yet
+    /// reads the merged window when it closes.
+    pub(crate) fn late_ready(
+        &self,
+        window: ClosedWindow,
+        pending: impl Fn(ClosedWindow) -> bool,
+    ) -> bool {
+        self.readers_of(window.group).into_iter().all(|group| {
+            !pending(ClosedWindow {
+                group,
+                end_ms: self.runs[group].window_end(window.end_ms),
+            })
+        })
+    }
+
+    /// `group` and the groups reading its views, transitively, in plan
+    /// order (a reader comes after what it reads).
+    fn readers_of(&self, group: usize) -> BTreeSet<usize> {
+        let mut found = BTreeSet::from([group]);
+        let mut pending = vec![group];
+        while let Some(group) = pending.pop() {
+            for &reader in self.runs[group].readers.iter().flatten() {
+                if found.insert(reader) {
+                    pending.push(reader);
+                }
+            }
+        }
+        found
+    }
+
+    /// Takes the late samples `raw_data` of the committed `window` into it,
+    /// and the change into the committed windows of the groups reading its
+    /// views, transitively ([`Self::late_ready`] must hold), in plan order
+    /// (a reader after what it reads). A group's change is one of:
+    ///
+    /// - **merged**: its run over the change alone (its late samples, or
+    ///   the rows the windows it reads gained, with nothing else in its raw
+    ///   data or views), whose rows [`ViewStore::merge_late`] merges into
+    ///   the window's: the window ends as if the samples had come on time
+    ///   when every state's merge is a fold of its samples;
+    /// - **computed again**: for a group whose states depend on the order
+    ///   of their samples ([`order_sensitive`]), and every group reading a
+    ///   window computed again, its run over the views as they now stand
+    ///   and `raw_data`, which is then the raw data whole (late samples
+    ///   included), replacing the window ([`ViewStore::replace_window`]).
+    ///
+    /// A reader's window not closed yet (past `closed_through`, by group)
+    /// takes no change: it reads the changed window when it closes. With
+    /// `insert`, a window not stored is stored with the change. Returns
+    /// each changed window, to write again; a view whose window is no
+    /// longer stored takes no change (a merged change still reaches its
+    /// readers).
+    pub(crate) fn merge_late(
+        &self,
+        window: ClosedWindow,
+        raw_data: RawShards,
+        views: &mut Arc<ViewStore>,
+        insert: bool,
+        closed_through: &[Option<i64>],
+    ) -> Result<Vec<LateMerged>, asap_executor::Error> {
+        let empty_raw: RawShards =
+            Arc::new(raw_data.iter().map(|r| Arc::new(r.emptied())).collect());
+        let mut changed: Vec<LateMerged> = Vec::new();
+        for group in self.readers_of(window.group) {
+            let run = &self.runs[group];
+            let end = run.window_end(window.end_ms);
+            let range = (end - run.width_ms, end);
+            let source = group == window.group;
+            // The changes of windows it reads, inside its window.
+            let reads: Vec<&LateMerged> = changed
+                .iter()
+                .filter(|c| {
+                    range.0 < c.range_ms.1
+                        && c.range_ms.1 <= end
+                        && self.runs[c.group]
+                            .views
+                            .iter()
+                            .any(|view| run.reads.contains(&view.node_id))
+                })
+                .collect();
+            let closed = closed_through
+                .get(group)
+                .copied()
+                .flatten()
+                .is_some_and(|through| end <= through);
+            if !source && (reads.is_empty() || !closed) {
+                continue;
+            }
+            let recompute = run.recomputes || reads.iter().any(|c| c.recomputed);
+            let late: Vec<(PhysicalASAPNodeId, Vec<Batch>)> = if recompute {
+                let outputs = self.run(group, end, raw_data.clone(), views.clone(), None)?;
+                let Computed::Ran(rows) =
+                    self.computed(group, (0..run.views.len()).collect(), outputs)
+                else {
+                    continue;
+                };
+                rows.into_iter()
+                    .map(|(index, batches)| (run.views[index].node_id, batches))
+                    .collect()
+            } else {
+                // The windows it reads, as the change left them: the rows
+                // each gained, empty elsewhere.
+                let mut read = ViewStore::default();
+                for &view_id in &run.reads {
+                    let Some((source_view, width_ms)) = self.view(view_id) else {
+                        continue;
+                    };
+                    read.hold_for_readers(view_id, &[group]);
+                    let mut window_start = range.0;
+                    while window_start < end {
+                        let window_end = window_start + width_ms;
+                        let rows = reads
+                            .iter()
+                            .filter(|c| c.range_ms.1 == window_end)
+                            .flat_map(|c| &c.late)
+                            .find(|(v, _)| *v == view_id)
+                            .map(|(_, rows)| rows.clone())
+                            .unwrap_or_default();
+                        read.append(source_view, (window_start, window_end), rows)?;
+                        window_start = window_end;
+                    }
+                }
+                let raw = if source {
+                    raw_data.clone()
+                } else {
+                    empty_raw.clone()
+                };
+                let outputs = self.run(group, end, raw, Arc::new(read), None)?;
+                let Computed::Ran(rows) =
+                    self.computed(group, (0..run.views.len()).collect(), outputs)
+                else {
+                    continue;
+                };
+                rows.into_iter()
+                    .map(|(index, batches)| (run.views[index].node_id, batches))
+                    .filter(|(_, batches)| batches.iter().any(|b| b.num_rows() > 0))
+                    .collect()
+            };
+            if late.is_empty() {
+                continue;
+            }
+            let revision = late
+                .iter()
+                .filter_map(|(view, _)| views.window_revision(*view, end))
+                .max()
+                .map_or(0, |revision| revision + 1);
+            let store = Arc::make_mut(views);
+            let mut rows = Vec::new();
+            for (view_id, batches) in &late {
+                let view = run
+                    .views
+                    .iter()
+                    .find(|view| view.node_id == *view_id)
+                    .expect("a view of the group");
+                let stored = if recompute {
+                    store.replace_window(view, range, revision, batches.clone(), insert)?
+                } else {
+                    store.merge_late(view, range, revision, batches.clone(), insert)?
+                };
+                if let Some(stored) = stored {
+                    rows.push((*view_id, stored));
+                }
+            }
+            changed.push(LateMerged {
+                group,
+                range_ms: range,
+                revision,
+                rows,
+                late: if recompute { Vec::new() } else { late },
+                recomputed: recompute,
+            });
+        }
+        Ok(changed)
+    }
+
+    /// Whether group `group`'s windows are computed again, not merged, when
+    /// late samples come ([`Self::merge_late`]).
+    pub(crate) fn recomputes(&self, group: usize) -> bool {
+        self.runs[group].recomputes
+    }
+
+    /// View `id` of some group, with that group's window width.
+    fn view(&self, id: PhysicalASAPNodeId) -> Option<(&MaterializedView, i64)> {
+        self.runs.iter().find_map(|run| {
+            run.views
+                .iter()
+                .find(|view| view.node_id == id)
+                .map(|view| (view, run.width_ms))
+        })
+    }
+
     /// Which windows may be computed at once.
     pub(crate) fn tasks(&self) -> &RefreshTaskGraph {
         &self.tasks
@@ -1298,6 +1745,81 @@ fn with_retention_margin(
     let mut value = serde_json::to_value(view).map_err(error)?;
     value["retention_ms"] = (view.retention_ms().saturating_add(margin_ms)).into();
     serde_json::from_value(value).map_err(error)
+}
+
+/// `groups` with each group that mixes order-sensitive views
+/// ([`order_sensitive`]) with others run as two groups of the same window:
+/// the order-sensitive views, whose windows are computed again from raw
+/// samples kept for them, and the others, which can then be built by push
+/// and keep no raw samples. The group read by the other comes first; a
+/// group whose two parts read each other stays whole.
+fn split_order_sensitive_views(
+    dag: &PhysicalASAPDAG,
+    views: &[MaterializedView],
+    groups: Vec<IngestionRefreshGroup>,
+) -> Result<Vec<IngestionRefreshGroup>, IngestionError> {
+    let mut split = Vec::with_capacity(groups.len());
+    for group in groups {
+        if group.views.len() < 2 {
+            split.push(group);
+            continue;
+        }
+        let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
+        let in_group: HashSet<PhysicalASAPNodeId> = ids.iter().copied().collect();
+        let read: HashSet<PhysicalASAPNodeId> = group
+            .views
+            .iter()
+            .flat_map(|v| v.inputs.materialized_views.iter().copied())
+            .filter(|id| !in_group.contains(id))
+            .collect();
+        let read_views: Vec<MaterializedView> = views
+            .iter()
+            .filter(|v| read.contains(&v.node_id))
+            .cloned()
+            .collect();
+        let roots: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
+        let compiled =
+            compile(dag, &read_views, &roots).map_err(|error| IngestionError::Compile {
+                views: ids.clone(),
+                error,
+            })?;
+        let (sensitive, others): (Vec<MaterializedView>, Vec<MaterializedView>) =
+            group.views.into_iter().partition(|view| {
+                compiled
+                    .output_schema(view.node_id as u64)
+                    .is_ok_and(|schema| order_sensitive(&schema))
+            });
+        let reads_from = |readers: &[MaterializedView], read: &[MaterializedView]| {
+            readers.iter().any(|reader| {
+                reader
+                    .inputs
+                    .materialized_views
+                    .iter()
+                    .any(|id| read.iter().any(|view| view.node_id == *id))
+            })
+        };
+        let part = |views: Vec<MaterializedView>| IngestionRefreshGroup {
+            refresh_window: group.refresh_window,
+            views,
+        };
+        let sensitive_reads_others = reads_from(&sensitive, &others);
+        let others_read_sensitive = reads_from(&others, &sensitive);
+        if sensitive.is_empty() || others.is_empty() {
+            split.push(part(sensitive.into_iter().chain(others).collect()));
+        } else if sensitive_reads_others && others_read_sensitive {
+            // Each part reads the other: kept whole, in the plan's order.
+            let mut views: Vec<MaterializedView> = sensitive.into_iter().chain(others).collect();
+            views.sort_by_key(|view| ids.iter().position(|id| *id == view.node_id));
+            split.push(part(views));
+        } else if others_read_sensitive {
+            split.push(part(sensitive));
+            split.push(part(others));
+        } else {
+            split.push(part(others));
+            split.push(part(sensitive));
+        }
+    }
+    Ok(split)
 }
 
 fn gcd(a: i64, b: i64) -> i64 {

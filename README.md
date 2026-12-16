@@ -135,7 +135,7 @@ name; the view tier and push precompute add `asap_view_cache_*`,
 `asap_view_cold_read_bytes_total`, `asap_view_segments_marked_cold_total`,
 `phase="view_decode"`, `asap_precompute_state_bytes`,
 `asap_precompute_open_instances`, `asap_window_commit_lag_seconds` and
-`asap_samples_total{outcome="late_for_views"}`. `benchmarks/scripts/profile.sh` records a flamegraph of a running data plane;
+`asap_samples_total{outcome="merged_late"}`. `benchmarks/scripts/profile.sh` records a flamegraph of a running data plane;
 `cargo run --release -p data_plane --example ingest_bench -- 10000 300`
 measures ingest throughput in process (the micro benchmarks are in
 `benchmarks/micro/`).

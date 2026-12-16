@@ -101,6 +101,49 @@ async fn answers_alike_after_a_restart(test: &str, query_text: &str, plan: &str)
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A late sample merged into a written window writes the window again: a
+/// data plane restarted over the files answers from the merged window, as
+/// one that got the sample on time does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merged_window_is_loaded_merged_after_a_restart() {
+    let plan = plan_json(SUM);
+    let dir = view_dir("late-merge");
+    let (app, _) = data_plane(&plan, &dir);
+    write(&app, "data", 0, 600).await;
+    let before = query(&app, SUM, 600).await.1;
+    // Job `c` at 595 s, in the closed window ending at 600 s.
+    let late = vec![TimeSeries {
+        labels: vec![
+            Label {
+                name: "__name__".into(),
+                value: "data".into(),
+            },
+            Label {
+                name: "job".into(),
+                value: "c".into(),
+            },
+        ],
+        samples: vec![Sample {
+            timestamp: 595_000,
+            value: 7.0,
+        }],
+    }];
+    common::remote_write(&app, late).await;
+    common::barrier(&app, 600_000).await;
+    let (status, merged) = query(&app, SUM, 600).await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert_ne!(merged, before);
+    let jobs: Vec<(String, f64)> = common::per_job(&merged);
+    assert!(jobs.contains(&("c".to_string(), 7.0)), "{jobs:?}");
+    drop(app);
+
+    let (app, _) = data_plane(&plan, &dir);
+    let (status, after) = query(&app, SUM, 600).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, merged);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Exact sums are loaded back and answer as before.
 #[tokio::test(flavor = "multi_thread")]
 async fn exact_views_answer_alike_after_a_restart() {

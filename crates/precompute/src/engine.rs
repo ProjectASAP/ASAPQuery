@@ -24,7 +24,7 @@
 //! [`Metrics`], exported on `/metrics`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Instant;
@@ -38,7 +38,8 @@ use storage::memory_budget::serve_view_cache;
 use storage::persist::ViewFiles;
 use storage::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
 use storage::store::{
-    PublishedStore, RawData, RawSample, RawShards, SeriesPartition, ViewStore, ViewTier,
+    CompressedPanes, PanesToCompress, PublishedStore, RawData, RawSample, RawShards,
+    SeriesPartition, ViewStore, ViewTier, WindowSlot,
 };
 use tokio::sync::oneshot;
 
@@ -119,7 +120,13 @@ struct ShardReport {
     /// Whether the batch had a sample ingestion kept (not unrouted, late
     /// or in the future): a sample arrived, so the stream is not idle.
     accepted_any: bool,
+    /// Samples of closed windows still kept, to merge into them.
+    late: Vec<(ClosedWindow, RawSample)>,
 }
+
+/// Most raw samples queued for the `raw-compress` thread at once
+/// ([`Shared::raw_compress_queued`]): about 64 MiB of columnar panes.
+const RAW_COMPRESS_QUEUE_SAMPLES: usize = 4_000_000;
 
 /// What an ingest shard does next.
 enum ShardMessage {
@@ -153,6 +160,13 @@ enum PrecomputeJob {
     Push {
         window: ClosedWindow,
         closed_at: Instant,
+    },
+    /// Late samples of a closed window (one or more ingest shards' worth),
+    /// to merge into it once committed.
+    Late {
+        window: ClosedWindow,
+        raw_data: RawShards,
+        samples: u64,
     },
     /// Answers `barrier_ms` once every window queued before is refreshed.
     Barrier {
@@ -202,6 +216,13 @@ struct Shared {
     precompute_gate: Mutex<()>,
     metrics: Arc<Metrics>,
     clock: WallClock,
+    /// For tests ([`PrecomputeOptions::routing_delay_after_flush_ms`]).
+    routing_delay_after_flush: std::time::Duration,
+    /// Raw samples sent to the `raw-compress` thread and not yet encoded:
+    /// past [`RAW_COMPRESS_QUEUE_SAMPLES`], shards encode their panes
+    /// themselves, so a thread that falls behind bounds the panes waiting
+    /// columnar instead of letting them grow.
+    raw_compress_queued: AtomicUsize,
 }
 
 /// Marks the engine stopped when its thread exits, panics included.
@@ -236,6 +257,9 @@ pub struct PrecomputeOptions {
     pub check_task_inputs: bool,
     /// For tests: how long every shard but the first waits per batch.
     pub shard_delay_ms: u64,
+    /// For tests: how long the coordinator waits, after every shard
+    /// answered a flush, before it closes windows and publishes the routing.
+    pub routing_delay_after_flush_ms: u64,
     /// How the views of a closed window are built.
     pub precompute_mode: PrecomputeMode,
     /// Push mode: how each shard coalesces samples into morsels.
@@ -371,7 +395,10 @@ impl InstalledPrecompute {
                 let tasks = precompute.tasks();
                 let candidates: Vec<bool> = (0..tasks.split_by_series.len())
                     .map(|g| {
-                        tasks.split_by_series[g] && !tasks.serial[g] && tasks.reads[g].is_empty()
+                        tasks.split_by_series[g]
+                            && !tasks.serial[g]
+                            && tasks.reads[g].is_empty()
+                            && !precompute.recomputes(g)
                     })
                     .collect();
                 crate::push::probe(
@@ -459,13 +486,25 @@ impl InstalledPrecompute {
             precompute_gate: Mutex::new(()),
             metrics,
             clock: options.clock.clone(),
+            raw_compress_queued: AtomicUsize::new(0),
+            routing_delay_after_flush: std::time::Duration::from_millis(
+                options.routing_delay_after_flush_ms,
+            ),
         });
         let (commands, command_receiver) = channel();
         let (jobs, job_receiver) = sync_channel(options.max_precompute_backlog.max(1));
 
+        // Raw panes kept only for windows computed again are compressed on
+        // one thread of their own, off the ingest shards: each shard sends
+        // the panes to compress and installs what comes back.
+        let (to_compress, compress_inbox) = channel::<(usize, Vec<PanesToCompress>)>();
+        let mut compressed_outboxes = Vec::new();
         let mut shards = Vec::new();
         for (index, raw_data) in raw_shards.iter().enumerate() {
             let (shard, messages) = channel();
+            let (compressed_outbox, compressed) = channel::<CompressedPanes>();
+            compressed_outboxes.push(compressed_outbox);
+            let to_compress = to_compress.clone();
             let (coordinator, raw_data) = (commands.clone(), raw_data.clone());
             let shard_shared = shared.clone();
             let guard = RunningGuard(running.clone());
@@ -502,10 +541,27 @@ impl InstalledPrecompute {
                         &shard_shared,
                         delay,
                         push,
+                        (to_compress, compressed),
                     );
                 })?;
             shards.push(shard);
         }
+        drop(to_compress);
+        // Ends when every shard has.
+        let compress_shared = shared.clone();
+        std::thread::Builder::new()
+            .name("raw-compress".into())
+            .spawn(move || {
+                for (shard, panes) in compress_inbox {
+                    for panes in panes {
+                        let samples = panes.samples();
+                        let _ = compressed_outboxes[shard].send(panes.encode());
+                        compress_shared
+                            .raw_compress_queued
+                            .fetch_sub(samples, Ordering::Relaxed);
+                    }
+                }
+            })?;
         let ingest_guard = RunningGuard(running.clone());
         let ingest_shared = shared.clone();
         let coordinator_shards = shards.clone();
@@ -770,6 +826,7 @@ fn flush(shards: &[Sender<ShardMessage>], shared: &Shared) -> ClockReading {
 /// An ingest shard: routes and appends the samples of its series to its
 /// own raw data, seals and evicts it when told, and reports its state to
 /// the coordinator after each message.
+#[allow(clippy::too_many_arguments)]
 fn serve_shard(
     index: usize,
     mut raw_data: Arc<RawData>,
@@ -778,10 +835,20 @@ fn serve_shard(
     shared: &Shared,
     delay: std::time::Duration,
     mut push: Option<PushShard>,
+    (to_compress, compressed): (
+        Sender<(usize, Vec<PanesToCompress>)>,
+        Receiver<CompressedPanes>,
+    ),
 ) {
     let mut newest_ms: Option<i64> = None;
     // A message taken while draining a batch, to run next.
     let mut next: Option<ShardMessage> = None;
+    // Between answering a flush and getting the routing of that pass (the
+    // `Maintain` after it), samples are held, not routed: the pass may
+    // close their windows, and a routing from before it would take them
+    // for open windows the closed ones no longer read.
+    let mut awaiting_routing = false;
+    let mut held: Vec<RawSample> = Vec::new();
     loop {
         let message = match next.take() {
             Some(message) => message,
@@ -791,15 +858,47 @@ fn serve_shard(
             },
         };
         let mut samples = match message {
+            ShardMessage::Samples(samples) if awaiting_routing => {
+                held.extend(samples);
+                continue;
+            }
             ShardMessage::Samples(samples) => samples,
             // Eviction changes no sample time: no report (each would start
-            // another coordinator pass).
+            // another coordinator pass). The samples held since the last
+            // flush are routed now.
             ShardMessage::Maintain {
                 routing,
                 watermark_ms,
             } => {
-                routing.maintain(Arc::make_mut(&mut raw_data), watermark_ms);
-                continue;
+                let raw = Arc::make_mut(&mut raw_data);
+                for panes in compressed.try_iter() {
+                    raw.install_compressed(panes);
+                }
+                // Sent to the `raw-compress` thread while its queue has
+                // room; past it, encoded here (backpressure).
+                let mut queued = Vec::new();
+                for panes in routing.maintain(raw, watermark_ms) {
+                    let samples = panes.samples();
+                    let before = shared
+                        .raw_compress_queued
+                        .fetch_add(samples, Ordering::Relaxed);
+                    if before + samples <= RAW_COMPRESS_QUEUE_SAMPLES {
+                        queued.push(panes);
+                    } else {
+                        shared
+                            .raw_compress_queued
+                            .fetch_sub(samples, Ordering::Relaxed);
+                        raw.install_compressed(panes.encode());
+                    }
+                }
+                if !queued.is_empty() {
+                    let _ = to_compress.send((index, queued));
+                }
+                awaiting_routing = false;
+                if held.is_empty() {
+                    continue;
+                }
+                std::mem::take(&mut held)
             }
             ShardMessage::Flush => {
                 // The raw data travels only with a flush, which a window
@@ -811,6 +910,7 @@ fn serve_shard(
                 {
                     break;
                 }
+                awaiting_routing = true;
                 continue;
             }
             ShardMessage::Seal { windows, through } => {
@@ -826,6 +926,7 @@ fn serve_shard(
         let mut count = 0;
         let mut accepted_any = false;
         let mut first_seen = Vec::new();
+        let mut late = Vec::new();
         loop {
             if !delay.is_zero() {
                 std::thread::sleep(delay);
@@ -841,19 +942,28 @@ fn serve_shard(
             Arc::make_mut(&mut raw_data).append(&routed.accepted);
             accepted_any |= !routed.accepted.is_empty();
             newest_ms = newest_ms.max(routed.newest_ms);
+            let mut push_dropped = 0;
             if let Some(push) = &mut push {
                 push.push(&routed.accepted, &shared.metrics);
+                for (window, sample) in push.take_late() {
+                    if routing.keeps(window) {
+                        late.push((window, sample));
+                    } else {
+                        push_dropped += 1;
+                    }
+                }
             }
             {
                 let mut stats = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
+                stats.samples_dropped_late += push_dropped;
                 stats.samples_accepted += routed.stats.samples_accepted;
                 stats.samples_dropped_late += routed.stats.samples_dropped_late;
                 stats.samples_dropped_future += routed.stats.samples_dropped_future;
                 stats.samples_unrouted += routed.stats.samples_unrouted;
-                stats.samples_late_for_views += routed.stats.samples_late_for_views;
             }
             shared.metrics.append.record(timer);
             first_seen.extend(routed.first_seen);
+            late.extend(routed.late);
             match messages.try_recv() {
                 Ok(ShardMessage::Samples(more)) => samples = more,
                 Ok(other) => {
@@ -869,6 +979,7 @@ fn serve_shard(
             first_seen,
             samples: count,
             accepted_any,
+            late,
         };
         // The coordinator counts the samples out of the queues when it
         // applies the report, so samples stay counted while it cannot keep
@@ -906,8 +1017,17 @@ fn serve_ingest(
     const TICK: std::time::Duration = std::time::Duration::from_millis(100);
     let mut newest: Vec<Option<i64>> = vec![None; shards.len()];
     let mut sealed_through: Option<i64> = None;
+    // Late samples taken in this pass, by window: queued as one merge per
+    // window at its end.
+    let mut late: BTreeMap<ClosedWindow, Vec<RawSample>> = BTreeMap::new();
     // Takes in a report; whether it ran a sample ingestion kept.
-    let apply = |report: ShardReport, ingestion: &mut Ingestion, newest: &mut Vec<Option<i64>>| {
+    let apply = |report: ShardReport,
+                 ingestion: &mut Ingestion,
+                 newest: &mut Vec<Option<i64>>,
+                 late: &mut BTreeMap<ClosedWindow, Vec<RawSample>>| {
+        for (window, sample) in report.late {
+            late.entry(window).or_default().push(sample);
+        }
         ingestion.observe(&report.first_seen);
         shared.shard_queued[report.shard].fetch_sub(report.samples, Ordering::SeqCst);
         shared
@@ -941,12 +1061,12 @@ fn serve_ingest(
         // Whether a report taken this pass ran a sample.
         let mut arrived = false;
         for report in held.drain(..) {
-            arrived |= apply(report, &mut ingestion, &mut newest);
+            arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
         }
         if !moved {
             match commands.recv_timeout(TICK) {
                 Ok(Command::Report(report)) => {
-                    arrived |= apply(report, &mut ingestion, &mut newest);
+                    arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
                     moved = true;
                 }
                 Ok(Command::Flushed(..)) => {}
@@ -965,7 +1085,7 @@ fn serve_ingest(
         while let Ok(command) = commands.try_recv() {
             match command {
                 Command::Report(report) => {
-                    arrived |= apply(report, &mut ingestion, &mut newest);
+                    arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
                     moved = true;
                 }
                 Command::Flushed(..) => {}
@@ -996,7 +1116,7 @@ fn serve_ingest(
                         held.push(report)
                     }
                     Ok(Command::Report(report)) => {
-                        arrived |= apply(report, &mut ingestion, &mut newest)
+                        arrived |= apply(report, &mut ingestion, &mut newest, &mut late)
                     }
                     Ok(Command::Flushed(shard, raw_data)) => {
                         flushed[shard] = true;
@@ -1015,6 +1135,9 @@ fn serve_ingest(
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break 'serve,
                 }
+            }
+            if !shared.routing_delay_after_flush.is_zero() {
+                std::thread::sleep(shared.routing_delay_after_flush);
             }
             ingestion.advance_clock(flush_sent.wall_ms);
             if arrived {
@@ -1056,10 +1179,30 @@ fn serve_ingest(
         if !queue_refreshes(&closed, &snapshot, &jobs, shared, pushed) {
             break;
         }
+        for (window, samples) in std::mem::take(&mut late) {
+            // A group computed again reads the raw data whole, which holds
+            // the late samples since this pass's flush.
+            let raw_data = if ingestion.recomputes(window.group) {
+                snapshot.clone()
+            } else {
+                let mut raw_data = ingestion.late_raw_data();
+                raw_data.append(&samples);
+                Arc::new(vec![Arc::new(raw_data)])
+            };
+            let job = PrecomputeJob::Late {
+                window,
+                raw_data,
+                samples: samples.len() as u64,
+            };
+            if jobs.send(job).is_err() {
+                break 'serve;
+            }
+        }
         let routing = Arc::new(ingestion.routing());
         *shared.routing.write().unwrap_or_else(|e| e.into_inner()) = routing.clone();
         let watermark_ms = ingestion.watermark_ms();
-        if watermark_ms != sealed_through || !closed.is_empty() {
+        // After a flush, always: the shards hold their samples until then.
+        if flushed_at.is_some() || watermark_ms != sealed_through || !closed.is_empty() {
             sealed_through = watermark_ms;
             for shard in &shards {
                 let _ = shard.send(ShardMessage::Maintain {
@@ -1497,6 +1640,12 @@ fn serve_precompute(
         1
     };
     let mut tasks = WindowTasks::new(precompute.tasks().clone(), parts as u32);
+    // Late samples by window, merged once it and the windows built from it
+    // are committed: each window's raw data parts and sample count.
+    let mut late: BTreeMap<ClosedWindow, (Vec<Arc<RawData>>, u64)> = BTreeMap::new();
+    // Per group, the end of the newest window whose job came: the windows
+    // closed so far (jobs come in the order windows close).
+    let mut closed_through: Vec<Option<i64>> = vec![None; precompute.groups().len()];
     let mut closed = false;
     while !(closed && tasks.is_empty()) {
         let Ok(event) = inbox.recv() else {
@@ -1513,11 +1662,32 @@ fn serve_precompute(
                     window,
                     raw_data,
                     closed_at,
-                }) => tasks.push(window, raw_data, closed_at),
+                }) => {
+                    closed_through[window.group] =
+                        closed_through[window.group].max(Some(window.end_ms));
+                    tasks.push(window, raw_data, closed_at)
+                }
                 PoolEvent::Job(PrecomputeJob::Push { window, closed_at }) => {
+                    closed_through[window.group] =
+                        closed_through[window.group].max(Some(window.end_ms));
                     tasks.push_window(window, closed_at, options.push_parts)
                 }
                 PoolEvent::Partial(partial) => tasks.partial(partial),
+                PoolEvent::Job(PrecomputeJob::Late {
+                    window,
+                    raw_data,
+                    samples,
+                }) => {
+                    let (parts, count) = late.entry(window).or_default();
+                    if precompute.recomputes(window.group) {
+                        // The raw data whole, as of the newest pass: it
+                        // holds the late samples of the earlier ones.
+                        *parts = raw_data.iter().cloned().collect();
+                    } else {
+                        parts.extend(raw_data.iter().cloned());
+                    }
+                    *count += samples;
+                }
                 PoolEvent::Job(PrecomputeJob::Barrier { barrier_ms, reply }) => {
                     tasks.barrier(barrier_ms, reply)
                 }
@@ -1578,6 +1748,24 @@ fn serve_precompute(
             committed = true;
             slots.release();
         }
+        let ready: Vec<ClosedWindow> = late
+            .keys()
+            .copied()
+            .filter(|&window| precompute.late_ready(window, |w| tasks.pending(w)))
+            .collect();
+        for window in ready {
+            let (parts, samples) = late.remove(&window).expect("listed");
+            merge_late(
+                precompute,
+                window,
+                (Arc::new(parts), samples),
+                &mut views,
+                &closed_through,
+                &mut to_persist,
+                shared,
+            );
+            committed = true;
+        }
         if committed {
             shared.published.publish_views(views.clone());
             shared
@@ -1586,12 +1774,8 @@ fn serve_precompute(
                 .store(views.bytes() as u64, Ordering::Relaxed);
         }
         if let Some(persist) = &persist {
-            for (group, range_ms, appended) in to_persist {
-                let slots = appended
-                    .iter()
-                    .map(|(view, _)| views.slot(*view, range_ms.1))
-                    .collect();
-                persist.queue(group, range_ms, appended, slots);
+            for (group, range_ms, revision, appended, slots) in to_persist {
+                persist.queue(group, range_ms, appended, slots, revision);
             }
         }
         for (barrier_ms, reply) in tasks.passed_barriers() {
@@ -1611,9 +1795,63 @@ fn serve_precompute(
     tracing::warn!("precompute stopped");
 }
 
-/// A window persisted after the views are published: its group, range
-/// and each view's rows.
-type ToPersist = (usize, (i64, i64), Vec<(PhysicalASAPNodeId, Vec<Batch>)>);
+/// A window persisted after the views are published: its group, range,
+/// revision, each view's rows, and each view's stored window as committed
+/// (told where it was written; a later merge in the same pass replaces it
+/// with a slot of its own).
+type ToPersist = (
+    usize,
+    (i64, i64),
+    u64,
+    Vec<(PhysicalASAPNodeId, Vec<Batch>)>,
+    Vec<Option<Arc<WindowSlot>>>,
+);
+
+/// Merges the late samples of the committed `window` (its raw data parts
+/// and how many samples they hold) into it and into the windows built from
+/// it, and queues the changed windows to be written again. Samples whose
+/// window is no longer stored, or whose merge fails, are dropped and
+/// counted.
+fn merge_late(
+    precompute: &Precompute,
+    window: ClosedWindow,
+    (raw_data, samples): (RawShards, u64),
+    views: &mut Arc<ViewStore>,
+    closed_through: &[Option<i64>],
+    to_persist: &mut Vec<ToPersist>,
+    shared: &Shared,
+) {
+    let merged = precompute.merge_late(window, raw_data, views, false, closed_through);
+    let mut stats = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
+    match merged {
+        Ok(changed) => {
+            let merged_any = changed.iter().any(|c| !c.rows.is_empty());
+            if merged_any {
+                stats.samples_merged_late += samples;
+            } else {
+                stats.samples_dropped_late += samples;
+            }
+            for change in changed.into_iter().filter(|c| !c.rows.is_empty()) {
+                let slots = change
+                    .rows
+                    .iter()
+                    .map(|(view, _)| views.slot(*view, change.range_ms.1))
+                    .collect();
+                to_persist.push((
+                    change.group,
+                    change.range_ms,
+                    change.revision,
+                    change.rows,
+                    slots,
+                ));
+            }
+        }
+        Err(error) => {
+            tracing::error!(group = window.group, end = window.end_ms, %error, "merging late samples failed");
+            stats.samples_dropped_late += samples;
+        }
+    }
+}
 
 /// Stores a computed window's rows in `views` and counts it.
 fn commit_window(
@@ -1694,7 +1932,11 @@ fn commit_window(
             Ok(Refreshed::Ran(appended)) => {
                 stats.windows_refreshed += 1;
                 let start_ms = window.end_ms - precompute.width_ms(window.group);
-                to_persist.push((window.group, (start_ms, window.end_ms), appended));
+                let slots = appended
+                    .iter()
+                    .map(|(view, _)| views.slot(*view, window.end_ms))
+                    .collect();
+                to_persist.push((window.group, (start_ms, window.end_ms), 0, appended, slots));
             }
             Ok(Refreshed::AlreadyStored) => stats.windows_already_stored += 1,
             Err(error) => {
@@ -1763,6 +2005,11 @@ struct WindowTasks {
 }
 
 impl WindowTasks {
+    /// Whether `window` is closed and not yet committed.
+    fn pending(&self, window: ClosedWindow) -> bool {
+        self.tasks.values().any(|task| task.window == window)
+    }
+
     fn new(graph: RefreshTaskGraph, parts: u32) -> Self {
         Self {
             graph,
@@ -2200,6 +2447,7 @@ mod tests {
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             shard_delay_ms: 0,
+            routing_delay_after_flush_ms: 0,
             precompute_mode: PrecomputeMode::Window,
             push_batching: crate::push::MorselBatching::default(),
             precompute_memory_budget_bytes: None,

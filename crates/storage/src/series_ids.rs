@@ -23,7 +23,9 @@ use ahash::RandomState;
 pub struct Series {
     /// The series' id, dense from 0 in the order series are first seen.
     pub id: u32,
-    /// The `__name__` label (empty without one).
+    /// The `__name__` label (empty without one), interned: every series of
+    /// a metric shares this one, so two series' metrics are equal exactly
+    /// when the pointers are ([`Self::metric_key`]).
     pub metric: Arc<str>,
     /// The canonical JSON of every label, `__name__` included: the series
     /// identity column of a raw-data read, computed once when interned.
@@ -33,6 +35,12 @@ pub struct Series {
 }
 
 impl Series {
+    /// Its metric's identity: equal for two series exactly when their
+    /// metric names are, compared without reading the names.
+    pub fn metric_key(&self) -> usize {
+        Arc::as_ptr(&self.metric) as *const u8 as usize
+    }
+
     /// The label set, shared: a query result row of this series holds it
     /// without copying.
     pub fn labels(&self) -> &Arc<BTreeMap<String, String>> {
@@ -85,6 +93,8 @@ struct Interner {
     /// Series ids by identity text, for reading a query result's series
     /// back without parsing its JSON.
     by_identity: ahash::HashMap<Arc<str>, u32>,
+    /// Every metric name, shared by its series.
+    metrics: ahash::HashSet<Arc<str>>,
     series: Vec<&'static Series>,
 }
 
@@ -151,10 +161,19 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
     let id = u32::try_from(interner.series.len()).expect("fewer than 2^32 series");
+    let name = labels.get("__name__").map_or("", String::as_str);
+    let metric = match interner.metrics.get(name) {
+        Some(metric) => metric.clone(),
+        None => {
+            let metric: Arc<str> = name.into();
+            interner.metrics.insert(metric.clone());
+            metric
+        }
+    };
     // Never freed: the interner keeps every series.
     let series: &'static Series = Box::leak(Box::new(Series {
         id,
-        metric: labels.get("__name__").map_or("", String::as_str).into(),
+        metric,
         identity: serde_json::to_string(&labels)
             .expect("labels serialize")
             .into(),
@@ -205,5 +224,25 @@ pub(crate) fn labels_of_identity(identity: &str) -> Option<Arc<BTreeMap<String, 
     match by_identity(identity) {
         Some(series) => Some(series.labels().clone()),
         None => result_labels(identity).ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Series of one metric share its interned name, so metrics compare by
+    /// pointer; series of different metrics do not.
+    #[test]
+    fn series_of_one_metric_share_its_name() {
+        let a = intern_pairs(&[("__name__", "m_interned"), ("i", "1")]);
+        let b = intern_pairs(&[("i", "2"), ("__name__", "m_interned")]);
+        let other = intern_pairs(&[("__name__", "m_interned_other"), ("i", "1")]);
+        let unnamed = intern_pairs(&[("i", "1")]);
+        assert!(Arc::ptr_eq(&a.metric, &b.metric));
+        assert_eq!(a.metric_key(), b.metric_key());
+        assert_ne!(a.metric_key(), other.metric_key());
+        assert_ne!(a.metric_key(), unnamed.metric_key());
+        assert_eq!(&*unnamed.metric, "");
     }
 }

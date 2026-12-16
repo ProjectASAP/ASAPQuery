@@ -209,48 +209,61 @@ async fn samples_at_a_window_end_in_a_later_request_join_the_window() {
     }
 }
 
-/// A sample older than a window already closed is dropped and counted,
-/// and the window keeps its answer, over one shard or eight. Ported from
-/// the ASAPQuery precompute worker's `test_late_data_drop`.
+/// A sample of a window already closed is merged into it, over one shard
+/// or eight: the window then answers as if the sample had come on time.
+/// (The ASAPQuery precompute worker drops it: `test_late_data_drop`.)
 #[tokio::test(flavor = "multi_thread")]
-async fn a_late_sample_is_dropped_on_any_shard_count() {
+async fn a_late_sample_merges_into_its_closed_window_on_any_shard_count() {
     for shards in [1, 8] {
         let (app, state) = data_plane(shards);
-        write_seconds(&app, 0..64, 1..=40).await;
+        // Every sample at 1..=40 s but series 5's at 25 s.
+        write_seconds(&app, 0..64, 1..=24).await;
+        write_seconds(&app, 0..5, 25..=25).await;
+        write_seconds(&app, 6..64, 25..=25).await;
+        write_seconds(&app, 0..64, 26..=40).await;
         common::barrier(&app, 40_000).await;
-        // Series 5 at 25 s again, with another value: the window (20, 30] is
-        // closed.
-        let timeseries = vec![TimeSeries {
-            labels: [("__name__", "data"), ("instance", "i5"), ("job", "job1")]
-                .into_iter()
-                .map(|(name, value)| Label {
-                    name: name.into(),
-                    value: value.into(),
-                })
-                .collect(),
-            samples: vec![Sample {
-                timestamp: 25_000,
-                value: 1000.0,
-            }],
-        }];
-        common::remote_write(&app, timeseries).await;
-        common::barrier(&app, 40_000).await;
-        let started = std::time::Instant::now();
-        while state.engine.stats().samples_dropped_late < 1 {
-            assert!(started.elapsed().as_secs() < 10, "{shards} shards");
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        assert_eq!(
-            state.engine.stats().samples_dropped_late,
-            1,
-            "{shards} shards"
-        );
-        assert_eq!(
+        assert_ne!(
             common::per_job(&answer(&app, 30).await),
             expected(30),
             "{shards} shards"
         );
+        // Series 5 at 25 s: the window (20, 30] is closed.
+        write_seconds(&app, 5..6, 25..=25).await;
+        common::barrier(&app, 40_000).await;
+        let stats = state.engine.stats();
+        assert_eq!(
+            (stats.samples_merged_late, stats.samples_dropped_late),
+            (1, 0),
+            "{shards} shards"
+        );
+        for time_s in [30, 40] {
+            assert_eq!(
+                common::per_job(&answer(&app, time_s).await),
+                expected(time_s),
+                "{shards} shards, at {time_s} s"
+            );
+        }
     }
+}
+
+/// A sample of a closed window already past its view's retention (30 s
+/// plus the 60 s margin) has no window to merge into: it is dropped and
+/// counted, and the answers stay as they were.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_sample_past_retention_is_dropped() {
+    let (app, state) = data_plane(2);
+    write_seconds(&app, 0..64, 1..=200).await;
+    common::barrier(&app, 200_000).await;
+    let before = common::per_job(&answer(&app, 200).await);
+    write_seconds(&app, 5..6, 25..=25).await;
+    common::barrier(&app, 200_000).await;
+    let stats = state.engine.stats();
+    assert_eq!(
+        (stats.samples_merged_late, stats.samples_dropped_late),
+        (0, 1)
+    );
+    assert_eq!(common::per_job(&answer(&app, 200).await), before);
+    assert_eq!(before, expected(200));
 }
 
 /// With one series, three of four shards never get a sample; the windows
@@ -629,18 +642,162 @@ async fn a_wall_clock_step_closes_no_window_early() {
     wait_for_answer_at_40s(&app, &state).await;
 }
 
-/// A sample for a window closed by wall-clock time is late: dropped and
-/// counted, and the window keeps its answer.
+/// A producer pauses past the idle close of `(30, 40]`, then resumes with
+/// that window's other samples: they merge into the committed window, so
+/// every answer, read before the pause or after, equals the answer of a
+/// stream that never paused.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sample_after_a_wall_clock_close_is_late() {
+async fn samples_after_a_pause_merge_into_the_window_closed_by_wall_clock() {
     let clock = WallClock::manual(0);
     let (app, state) = idle_data_plane(&clock);
-    write_through_40s(&app, &clock, 40_000).await;
-    clock.set(41_000);
-    wait_for_answer_at_40s(&app, &state).await;
-    let dropped = state.engine.stats().samples_dropped_late;
-    write_seconds(&app, 5..6, 35..=35).await;
+    clock.set(35_000);
+    write_seconds(&app, 0..64, 1..=35).await;
     pass(&app).await;
-    assert_eq!(state.engine.stats().samples_dropped_late, dropped + 1);
-    assert_eq!(common::per_job(&answer(&app, 40).await), expected(40));
+    // The pause: the idle watermark reaches 35 + 15 − 0 − 1 = 49 s, which
+    // closes (30, 40] with the samples at 31..=35 s only.
+    clock.set(50_000);
+    let started = std::time::Instant::now();
+    while status_and_answer(&app, 40).await.0 != StatusCode::OK {
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "{:?}",
+            state.engine.stats()
+        );
+        pass(&app).await;
+    }
+    assert!(state.engine.stats().windows_closed_by_wall_clock > 0);
+    assert_ne!(common::per_job(&answer(&app, 40).await), expected(40));
+    // The producer resumes where it stopped.
+    clock.set(60_000);
+    write_seconds(&app, 0..64, 36..=60).await;
+    common::barrier(&app, 60_000).await;
+    for time_s in [40, 50, 60] {
+        assert_eq!(
+            common::per_job(&answer(&app, time_s).await),
+            expected(time_s),
+            "at {time_s} s"
+        );
+    }
+    // Series 0..64 at 36..=40 s, into (30, 40].
+    let stats = state.engine.stats();
+    assert_eq!(
+        (stats.samples_merged_late, stats.samples_dropped_late),
+        (64 * 5, 0)
+    );
+}
+
+/// A counter series' samples: `increase` reads its window's samples in
+/// time order, resets included.
+const COUNTER_QUERY: &str = "sum by (job) (increase(c_total[30s]))";
+
+/// The plan of `COUNTER_QUERY`, every 10 s, over one counter series.
+fn counter_plan_json() -> String {
+    let workload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": COUNTER_QUERY,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 1.0}},
+          "sources": {"c_total": {"series_count": 1, "sample_interval": 1000,
+            "metric_type": "counter", "column_signs": {"value": "non_negative"}}}},
+    }))
+    .unwrap();
+    serde_json::to_string(&plan_workload(&workload, &common::inputs(false)).unwrap().0).unwrap()
+}
+
+/// Writes `samples` (time ms, value) of the counter `c_total{job="a"}`.
+async fn write_counter(app: &Router, samples: &[(i64, f64)]) {
+    let timeseries = vec![TimeSeries {
+        labels: [("__name__", "c_total"), ("job", "a")]
+            .into_iter()
+            .map(|(name, value)| Label {
+                name: name.into(),
+                value: value.into(),
+            })
+            .collect(),
+        samples: samples
+            .iter()
+            .map(|&(timestamp, value)| Sample { timestamp, value })
+            .collect(),
+    }];
+    common::remote_write(app, timeseries).await;
+}
+
+/// A late counter sample between two on-time ones (10 at 2 s, 12 at 8 s;
+/// 3 at 5 s comes late, a reset) is not merged as a later sample would be
+/// (an increase of 2): its window is computed again from the raw samples
+/// kept, so `increase` is 3 + 9 = 12, as when every sample came on time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
+    let data_plane = || {
+        let state = Arc::new(
+            DataPlane::with_options(
+                counter_plan_json(),
+                "http://127.0.0.1:1".into(),
+                common::no_forward_options(),
+            )
+            .unwrap(),
+        );
+        (router(state.clone()), state)
+    };
+    let (app, _) = data_plane();
+    write_counter(
+        &app,
+        &[(2_000, 10.0), (5_000, 3.0), (8_000, 12.0), (35_000, 20.0)],
+    )
+    .await;
+    common::barrier(&app, 40_000).await;
+    let (status, on_time) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+    assert_eq!(status, StatusCode::OK, "{on_time}");
+
+    let (app, state) = data_plane();
+    write_counter(&app, &[(2_000, 10.0), (8_000, 12.0), (35_000, 20.0)]).await;
+    common::barrier(&app, 40_000).await;
+    let (_, before) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+    assert_ne!(before, on_time);
+    write_counter(&app, &[(5_000, 3.0)]).await;
+    common::barrier(&app, 40_000).await;
+    let (status, after) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, on_time, "{:?}", state.engine.stats());
+    assert_eq!(state.engine.stats().samples_dropped_late, 0);
+}
+
+/// A sample routed right after its shard answered the flush of the pass
+/// that closes its window, before that pass publishes its routing: the
+/// shard waits for the new routing, so the sample goes to the window's late
+/// merge rather than only to the raw data the closed window no longer
+/// reads. The coordinator here waits 1 s between the flush and the routing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sample_routed_while_its_window_closes_is_not_lost() {
+    let options = EngineOptions {
+        ingest_threads: 1,
+        routing_delay_after_flush_ms: 1_000,
+        ..common::no_forward_options()
+    };
+    let state = Arc::new(
+        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
+    );
+    let app = router(state.clone());
+    // Every sample at 1..=30 s but series 5's at 25 s: (20, 30] is open.
+    write_seconds(&app, 0..64, 1..=24).await;
+    write_seconds(&app, 0..5, 25..=25).await;
+    write_seconds(&app, 6..64, 25..=25).await;
+    write_seconds(&app, 0..64, 26..=30).await;
+    common::barrier(&app, 20_000).await;
+    // The barrier at 30 s closes (20, 30]; series 5's sample at 25 s comes
+    // while its pass waits between the flush and the routing.
+    let closing = {
+        let app = app.clone();
+        tokio::spawn(async move { common::barrier(&app, 30_000).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    write_seconds(&app, 5..6, 25..=25).await;
+    closing.await.unwrap();
+    common::barrier(&app, 30_000).await;
+    pass(&app).await;
+    assert_eq!(common::per_job(&answer(&app, 30).await), expected(30));
+    assert_eq!(state.engine.stats().samples_dropped_late, 0);
 }

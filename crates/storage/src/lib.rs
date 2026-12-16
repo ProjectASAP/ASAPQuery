@@ -12,3 +12,4 @@ pub mod series_ids;
 mod state_codec;
 pub mod store;
 pub mod window_cache;
+pub mod xor_chunk;

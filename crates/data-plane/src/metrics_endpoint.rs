@@ -137,7 +137,7 @@ pub(crate) fn render(metrics: &Metrics, gauges: &Gauges) -> String {
         ("dropped_late", stats.samples_dropped_late),
         ("dropped_future", stats.samples_dropped_future),
         ("unrouted", stats.samples_unrouted),
-        ("late_for_views", stats.samples_late_for_views),
+        ("merged_late", stats.samples_merged_late),
     ] {
         let _ = writeln!(out, "asap_samples_total{{outcome=\"{outcome}\"}} {count}");
     }

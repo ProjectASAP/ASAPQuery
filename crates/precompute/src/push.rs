@@ -324,6 +324,9 @@ pub(crate) struct PushShard {
     /// Accepted samples not folded yet, and when the oldest came.
     pending: Vec<RawSample>,
     pending_since: Option<Instant>,
+    /// Samples pushed for windows this shard already sealed, by window: to
+    /// merge into the committed windows ([`Self::take_late`]).
+    late: Vec<(ClosedWindow, RawSample)>,
 }
 
 /// How a shard coalesces its routed samples into morsels before folding:
@@ -377,6 +380,7 @@ impl PushShard {
             batching,
             pending: Vec::new(),
             pending_since: None,
+            late: Vec::new(),
         }
     }
 
@@ -387,6 +391,21 @@ impl PushShard {
     pub fn push(&mut self, samples: &[RawSample], metrics: &Metrics) {
         if self.metrics.is_empty() {
             return;
+        }
+        // A window is sealed only after what is pending is folded, so a
+        // sample of a window sealed now is late whenever it is folded.
+        for sample in samples {
+            for (group, spec) in self.groups.iter().enumerate() {
+                let Some(spec) = spec else { continue };
+                if !spec.metrics.contains(&*sample.labels.metric) {
+                    continue;
+                }
+                let end = spec.window_end(sample.timestamp_ms);
+                if self.sealed_through[group].is_some_and(|sealed| end <= sealed) {
+                    let window = ClosedWindow { group, end_ms: end };
+                    self.late.push((window, sample.clone()));
+                }
+            }
         }
         if self.batching.max_samples <= 1 {
             self.fold(samples, metrics);
@@ -452,39 +471,30 @@ impl PushShard {
     }
 
     /// Folds `samples` (accepted, of this shard's series) into the open
-    /// windows they fall in; returns the samples late for every push
-    /// group's views (their window already sealed), which are not folded.
-    fn fold(&mut self, samples: &[RawSample], metrics: &Metrics) -> u64 {
+    /// windows they fall in, not into a window already sealed.
+    fn fold(&mut self, samples: &[RawSample], metrics: &Metrics) {
         if samples.is_empty() || self.metrics.is_empty() {
-            return 0;
+            return;
         }
         // Each group's samples by the window they fall in: a window's
         // instance gets a morsel of its own samples only, so a large
         // window does not cost a small one's run.
-        let mut late = 0;
         let mut by_window: Vec<BTreeMap<i64, Vec<RawSample>>> =
             vec![BTreeMap::new(); self.groups.len()];
         for sample in samples {
-            let mut late_for_all = true;
-            let mut any = false;
             for (group, spec) in self.groups.iter().enumerate() {
                 let Some(spec) = spec else { continue };
                 if !spec.metrics.contains(&*sample.labels.metric) {
                     continue;
                 }
-                any = true;
                 let end = spec.window_end(sample.timestamp_ms);
                 if self.sealed_through[group].is_some_and(|sealed| end <= sealed) {
                     continue;
                 }
-                late_for_all = false;
                 by_window[group]
                     .entry(end)
                     .or_default()
                     .push(sample.clone());
-            }
-            if any && late_for_all {
-                late += 1;
             }
         }
         for (group, windows) in by_window.into_iter().enumerate() {
@@ -524,7 +534,12 @@ impl PushShard {
             }
         }
         self.account(metrics);
-        late
+    }
+
+    /// The samples pushed so far for windows already sealed, each with its
+    /// window, taken.
+    pub fn take_late(&mut self) -> Vec<(ClosedWindow, RawSample)> {
+        std::mem::take(&mut self.late)
     }
 
     /// Publishes this shard's open state and, over the memory budget,

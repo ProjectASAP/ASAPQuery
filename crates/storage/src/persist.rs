@@ -371,12 +371,15 @@ impl ViewFiles {
     /// per retention of `group`'s views, each to the active segment of that
     /// retention (rolling to a new one when due), synced with the other
     /// files once the sync interval has passed. A view holding a state with
-    /// no byte encoding is left out of the record and counted.
+    /// no byte encoding is left out of the record and counted. `revision`
+    /// is the window's: a window revised by late samples is appended again
+    /// with a higher one, and [`Self::index`] reads the highest.
     pub fn append(
         &mut self,
         group: usize,
         range_ms: (i64, i64),
         views: &[(PhysicalASAPNodeId, &[Batch])],
+        revision: u64,
     ) -> std::io::Result<Written> {
         let mut by_retention: BTreeMap<i64, Vec<(PhysicalASAPNodeId, &[Batch])>> = BTreeMap::new();
         for &(view, batches) in views {
@@ -387,7 +390,7 @@ impl ViewFiles {
         }
         let mut written = Written::default();
         for (retention_ms, views) in by_retention {
-            let part = self.append_record(group, retention_ms, range_ms, &views)?;
+            let part = self.append_record(group, retention_ms, range_ms, &views, revision)?;
             written.bytes += part.bytes;
             written.not_persisted += part.not_persisted;
             written.locations.extend(part.locations);
@@ -404,6 +407,7 @@ impl ViewFiles {
         retention_ms: i64,
         (start_ms, end_ms): (i64, i64),
         views: &[(PhysicalASAPNodeId, &[Batch])],
+        revision: u64,
     ) -> std::io::Result<Written> {
         let mut written = Written::default();
         let segment_ms = self.segment_ms;
@@ -510,6 +514,7 @@ impl ViewFiles {
                         .zip(&placed[2..])
                         .map(|((view, _), (offset, len))| (*view, *offset, *len))
                         .collect(),
+                    revision,
                 })?;
         for (i, text) in new_texts.into_iter().enumerate() {
             active.texts.insert(text, base + i as u32);
@@ -520,7 +525,12 @@ impl ViewFiles {
             .map(|&(view, offset, len)| {
                 (
                     view,
-                    WindowLocation::new(active.segment.clone(), (offset, len), head.grids),
+                    WindowLocation::new(
+                        active.segment.clone(),
+                        (offset, len),
+                        head.grids,
+                        head.revision,
+                    ),
                 )
             })
             .collect();
@@ -532,7 +542,9 @@ impl ViewFiles {
     /// The windows of `groups` (each refresh group's views with their
     /// output schemas) within each view's retention of its newest window,
     /// with their locations, oldest first, read from record heads only:
-    /// no fragment is decoded. Every segment found is sealed; appends start
+    /// no fragment is decoded; of a window written more than once (revised
+    /// by late samples), the record of the highest revision. Every segment
+    /// found is sealed; appends start
     /// a new one. Records each view's retention, by which its windows are
     /// written and deleted from now on. A version 1 file, and a
     /// segment of another plan, group or version, is renamed `*.stale`; a
@@ -603,7 +615,12 @@ impl ViewFiles {
                     for &(view, offset, len) in &head.views {
                         by_view.entry(view).or_default().push((
                             (head.start_ms, head.end_ms),
-                            WindowLocation::new(segment.clone(), (offset, len), head.grids),
+                            WindowLocation::new(
+                                segment.clone(),
+                                (offset, len),
+                                head.grids,
+                                head.revision,
+                            ),
                         ));
                     }
                 }
@@ -620,7 +637,16 @@ impl ViewFiles {
                 let Some(mut windows) = by_view.remove(&view.node_id) else {
                     continue;
                 };
-                windows.sort_by_key(|(range, _)| *range);
+                // A window revised by late samples has a record per
+                // revision: the highest is its rows.
+                windows.sort_by_key(|(range, location)| (*range, location.revision()));
+                windows.dedup_by(|later, earlier| {
+                    let same = later.0 == earlier.0;
+                    if same {
+                        std::mem::swap(later, earlier);
+                    }
+                    same
+                });
                 let Some(newest_end) = windows.last().map(|(range, _)| range.1) else {
                     continue;
                 };
@@ -1381,7 +1407,7 @@ mod tests {
         let batch = ten_sample_ddsketch_window();
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 1_000), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 1_000), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let views: usize =
             crate::segment::view_bytes(&batch.schema().fields[4].dtype, &sources_of(&batch), 4)
@@ -1404,7 +1430,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
             let written = files
-                .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
             assert_eq!(written.not_persisted, 0, "{what}");
             let location = location_of(&written, 1);
@@ -1435,7 +1461,7 @@ mod tests {
         assert_eq!(empty.num_rows(), 0);
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&empty))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&empty))], 0)
             .unwrap();
         let location = location_of(&written, 1);
         for how in [ViewRead::Pread, ViewRead::Mmap] {
@@ -1460,7 +1486,7 @@ mod tests {
             .enumerate()
             .map(|(i, batch)| (i as PhysicalASAPNodeId + 1, std::slice::from_ref(batch)))
             .collect();
-        let written = files.append(0, (0, 10), &views).unwrap();
+        let written = files.append(0, (0, 10), &views, 0).unwrap();
         files.seal(0).unwrap();
         let damaged = location_of(&written, 2);
         let mut file = OpenOptions::new()
@@ -1513,10 +1539,10 @@ mod tests {
         );
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let w1 = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&first))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&first))], 0)
             .unwrap();
         let w2 = files
-            .append(0, (10, 20), &[(1, std::slice::from_ref(&second))])
+            .append(0, (10, 20), &[(1, std::slice::from_ref(&second))], 0)
             .unwrap();
         files.seal(0).unwrap();
         let (l1, l2) = (location_of(&w1, 1), location_of(&w2, 1));
@@ -1622,6 +1648,7 @@ mod tests {
                     (1, std::slice::from_ref(&labeled)),
                     (2, std::slice::from_ref(&other)),
                 ],
+                0,
             )
             .unwrap();
         let (l1, l2) = (location_of(&written, 1), location_of(&written, 2));
@@ -1638,7 +1665,7 @@ mod tests {
         // values built for the first read are extended by the new texts.
         let later = labeled_window(20, series + 50, true);
         let later_written = files
-            .append(0, (10, 20), &[(1, std::slice::from_ref(&later))])
+            .append(0, (10, 20), &[(1, std::slice::from_ref(&later))], 0)
             .unwrap();
         let l3 = location_of(&later_written, 1);
         assert!(!l3.is_sealed());
@@ -1705,7 +1732,7 @@ mod tests {
         let groups = vec![vec![(view, batch.schema().clone())]];
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let path = location_of(&written, 1).segment_path().to_path_buf();
         drop(written);
@@ -1738,7 +1765,7 @@ mod tests {
         let (_, batch) = every_family().remove(0);
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         files.seal(0).unwrap();
         let location = location_of(&written, 1);
@@ -1781,7 +1808,7 @@ mod tests {
             .with_view_retention_ms(BTreeMap::from([(1, 20)]));
         for end in (10..=60).step_by(10) {
             files
-                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
         }
         assert_eq!(segment_files(&dir).len(), 3, "(0, 20], (20, 40], (40, 60]");
@@ -1816,6 +1843,7 @@ mod tests {
                         (short, std::slice::from_ref(&batch)),
                         (long, std::slice::from_ref(&batch)),
                     ],
+                    0,
                 )
                 .unwrap();
             oldest.get_or_insert((location_of(&written, short), location_of(&written, long)));
@@ -1856,7 +1884,7 @@ mod tests {
         let mut marked_cold = 0;
         for end in (10..=80).step_by(10) {
             let written = files
-                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
             marked_cold += written.segments_marked_cold;
             locations.push(location_of(&written, 1));
@@ -1883,6 +1911,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A window revised by late samples is appended again at a higher
+    /// revision, here after a restart into a segment named by an older end
+    /// than the original's: indexing reads the highest revision, whatever
+    /// the segments' order. A record head written before revisions existed
+    /// reads as revision 0.
+    #[test]
+    fn the_highest_revision_of_a_window_is_indexed() {
+        let dir = segment_dir("revisions");
+        let families = every_family();
+        let (first, second) = (families[0].1.clone(), families[1].1.clone());
+        let view: MaterializedView = serde_json::from_value(serde_json::json!({
+            "node_id": 1,
+            "refresh": "at_ingestion",
+            "plan_id": "test-plan",
+            "view_state_key": {"definition_id": "v", "window": null,
+                "logical_properties": {"parameters": null}},
+            "coverage": {"definition_id": "v", "selection": []},
+            "inputs": {"materialized_views": []},
+            "retention_ms": 1_000_000,
+        }))
+        .unwrap();
+        let groups = vec![vec![(view, first.schema().clone())]];
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+        for end in [10, 20, 30] {
+            files
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&first))], 0)
+                .unwrap();
+        }
+        files
+            .append(0, (10, 20), &[(1, std::slice::from_ref(&second))], 2)
+            .unwrap();
+        drop(files);
+        // After a restart: no active segment, so revision 1 of (0, 10]
+        // starts one named `10.seg`, older than the original's.
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+        files.index(&groups).unwrap();
+        files
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&second))], 1)
+            .unwrap();
+        files
+            .append(0, (20, 30), &[(1, std::slice::from_ref(&second))], 0)
+            .unwrap();
+        let index = ViewFiles::open(&dir, 7, Duration::ZERO)
+            .unwrap()
+            .index(&groups)
+            .unwrap();
+        let revisions: Vec<((i64, i64), u64)> = index[&1]
+            .iter()
+            .map(|(range, location)| (*range, location.revision()))
+            .collect();
+        assert_eq!(revisions, [((0, 10), 1), ((10, 20), 2), ((20, 30), 0)]);
+        assert_same_rows(
+            &second,
+            &index[&1][0]
+                .1
+                .read(second.schema(), ViewRead::Mmap)
+                .unwrap()
+                .0,
+            "revision 1",
+        );
+
+        #[derive(Serialize)]
+        struct UnrevisedHead {
+            start_ms: i64,
+            end_ms: i64,
+            texts: (u64, u32),
+            grids: (u64, u32),
+            views: Vec<(PhysicalASAPNodeId, u64, u32)>,
+        }
+        let bytes = rmp_serde::to_vec(&UnrevisedHead {
+            start_ms: 0,
+            end_ms: 10,
+            texts: (1, 2),
+            grids: (3, 4),
+            views: vec![(1, 5, 6)],
+        })
+        .unwrap();
+        let head: RecordHead = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!((head.end_ms, head.revision), (10, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// V12 (unit). A torn record at the end of the active segment is cut
     /// off before indexing (so before any mapping), and later appends stay
     /// aligned; indexing decodes no fragment.
@@ -1904,10 +2014,10 @@ mod tests {
         let groups = vec![vec![(view, batch.schema().clone())]];
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         files
-            .append(0, (10, 20), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (10, 20), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let path = location_of(&written, 1).segment_path().to_path_buf();
         drop(files);
@@ -1919,7 +2029,7 @@ mod tests {
         let ranges: Vec<(i64, i64)> = index[&1].iter().map(|(range, _)| *range).collect();
         assert_eq!(ranges, [(0, 10), (10, 20)]);
         files
-            .append(0, (20, 30), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (20, 30), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let index = ViewFiles::open(&dir, 7, Duration::ZERO)
             .unwrap()
@@ -1957,18 +2067,18 @@ mod tests {
         .unwrap();
         let groups = vec![vec![(view, batch.schema().clone())]];
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
-        files.append(0, (0, 10), &[(1, &[])]).unwrap();
+        files.append(0, (0, 10), &[(1, &[])], 0).unwrap();
         assert!(segment_files(&dir).is_empty(), "nothing encoded");
         for end in [10, 20] {
             files
-                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
         }
         drop(files);
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let recovered = files.index(&groups).unwrap();
         files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         assert_eq!(segment_files(&dir).len(), 2);
         for (_, location) in &recovered[&1] {
@@ -1982,7 +2092,8 @@ mod tests {
             .unwrap()
             .index(&groups)
             .unwrap();
-        assert_eq!(index[&1].len(), 3);
+        // (0, 10) written twice is one window, read from one of its records.
+        assert_eq!(index[&1].len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2008,13 +2119,13 @@ mod tests {
         let groups = vec![vec![(view, batch.schema().clone())]];
         let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let path = location_of(&written, 1).segment_path().to_path_buf();
         let one_record = std::fs::metadata(&path).unwrap().len();
         for end in [20, 30] {
             files
-                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
         }
         drop(files);
@@ -2098,7 +2209,7 @@ mod tests {
         assert!(!v1.exists() && dir.join("group-0.log.stale").exists());
         // A segment of plan 7 is set aside by a data plane of plan 8.
         let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))])
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
             .unwrap();
         let segment = location_of(&written, 1).segment_path().to_path_buf();
         drop(files);
@@ -2124,7 +2235,7 @@ mod tests {
             .with_view_retention_ms(BTreeMap::from([(1, 20)]));
         for end in (10..=100).step_by(10) {
             files
-                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))])
+                .append(0, (end - 10, end), &[(1, std::slice::from_ref(&batch))], 0)
                 .unwrap();
         }
         assert_eq!(segment_files(&dir).len(), 5);

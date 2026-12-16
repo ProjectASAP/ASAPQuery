@@ -232,10 +232,15 @@ impl CompiledQueries {
     }
 
     /// The result cache's answer at `time_ms` of the query planned at
-    /// `root`, if it keeps one.
-    pub fn cached(&self, root: PhysicalASAPNodeId, time_ms: i64) -> Option<Answer> {
+    /// `root`, if it keeps one that `snapshot`'s views have not revised.
+    pub fn cached(
+        &self,
+        root: PhysicalASAPNodeId,
+        time_ms: i64,
+        snapshot: &Snapshot,
+    ) -> Option<Answer> {
         let cache = self.result_cache.as_ref()?;
-        cache.get(self.root(root).ok()?, time_ms)
+        cache.get(self.root(root).ok()?, time_ms, &snapshot.views)
     }
 
     /// The result cache, when it is on.
@@ -285,7 +290,13 @@ impl CompiledQueries {
             let final_answer = !self.reads_raw_data.contains(&root)
                 || watermark_ms.is_some_and(|watermark| time_ms <= watermark);
             if final_answer {
-                cache.insert(root, time_ms, answer.clone(), watermark_ms);
+                cache.insert(
+                    root,
+                    time_ms,
+                    answer.clone(),
+                    watermark_ms,
+                    snapshot.views.revision(),
+                );
             }
         }
         Ok(answer)
@@ -301,10 +312,13 @@ impl CompiledQueries {
         snapshot: &Snapshot,
     ) -> Result<Arc<Vec<Batch>>, Unanswered> {
         if self.shared.contains(&node) {
-            self.results
-                .get_or_compute(node, time_ms, snapshot.watermark_ms, || {
-                    self.run(node, time_ms, snapshot)
-                })
+            self.results.get_or_compute(
+                node,
+                time_ms,
+                snapshot.watermark_ms,
+                &snapshot.views,
+                || self.run(node, time_ms, snapshot),
+            )
         } else {
             self.run(node, time_ms, snapshot).map(Arc::new)
         }

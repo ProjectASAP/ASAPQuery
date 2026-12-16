@@ -126,6 +126,11 @@ pub(crate) struct RecordHead {
     /// states read, as ASAPv1.
     pub grids: (u64, u32),
     pub views: Vec<(PhysicalASAPNodeId, u64, u32)>,
+    /// How many times its window was revised by late samples: a record of
+    /// a window written again supersedes those of lower revision. Records
+    /// written before revisions existed read as 0.
+    #[serde(default)]
+    pub revision: u64,
 }
 
 /// A read-only mapping of a sealed segment, unmapped when dropped.
@@ -662,13 +667,14 @@ fn record_head(payload: &[u8]) -> Option<RecordHead> {
 }
 
 /// Where one view's rows of one window are on disk: its fragment in a
-/// segment, and its record's grids.
+/// segment, its record's grids and its record's revision.
 #[derive(Debug, Clone)]
 pub struct WindowLocation {
     segment: Arc<Segment>,
     offset: u64,
     len: u32,
     grids: (u64, u32),
+    revision: u64,
 }
 
 /// Bytes read for a decode: borrowed from a mapping, or owned.
@@ -687,13 +693,24 @@ impl Bytes {
 }
 
 impl WindowLocation {
-    pub(crate) fn new(segment: Arc<Segment>, (offset, len): (u64, u32), grids: (u64, u32)) -> Self {
+    pub(crate) fn new(
+        segment: Arc<Segment>,
+        (offset, len): (u64, u32),
+        grids: (u64, u32),
+        revision: u64,
+    ) -> Self {
         Self {
             segment,
             offset,
             len,
             grids,
+            revision,
         }
+    }
+
+    /// Its record's revision ([`RecordHead::revision`]).
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The segment file holding the fragment.
@@ -1522,7 +1539,7 @@ mod tests {
             0,
             vec![],
         ));
-        let location = WindowLocation::new(segment, (u64::MAX - 2, 10), (0, 0));
+        let location = WindowLocation::new(segment, (u64::MAX - 2, 10), (0, 0), 0);
         assert!(location.read(&schema, ViewRead::Pread).is_err());
 
         // u32::MAX rows of one constant timestamp, in 56 bytes.

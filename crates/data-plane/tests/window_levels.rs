@@ -116,6 +116,20 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     // The narrowest group holds a view kept less than the group's longest
     // retention: the case a view's readers must hold.
     let groups = plan.ingestion_refresh_groups().unwrap();
+    for g in &groups {
+        eprintln!(
+            "GROUP width {:?} views {:?}",
+            g.refresh_window.map(|w| w.width_ms),
+            g.views
+                .iter()
+                .map(|v| (
+                    v.node_id,
+                    v.retention_ms(),
+                    v.inputs.materialized_views.clone()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
     let narrow = groups
         .iter()
         .min_by_key(|g| g.refresh_window.unwrap().width_ms)
@@ -174,6 +188,87 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     );
     // Every 15 s step the views' retention margin (60 s) covers, on and
     // off the wider grids.
+    for query in [SUM, MAX] {
+        for time_s in (END_S - 60..=END_S).step_by(15) {
+            let (status, body) = answer(&app, query, time_s).await;
+            assert_eq!(status, StatusCode::OK, "{query} at {time_s}: {body}");
+            assert_eq!(
+                common::per_job(&body),
+                expected(query, time_s),
+                "{query} at {time_s}"
+            );
+        }
+    }
+}
+
+/// A late sample merges into the narrowest level's window and, through it,
+/// into the wider levels built from that window, even after the narrow
+/// window itself was dropped once its readers read it: series 0's sample
+/// 40 min before the end comes after every window closed, and the 1 h sum
+/// then answers as if it had come on time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_sample_reaches_the_wider_levels_built_from_its_window() {
+    const LATE_S: i64 = END_S - 2_400;
+    let plan = plan();
+    let options = EngineOptions {
+        precompute_threads: 4,
+        ..common::no_forward_options()
+    };
+    let state = Arc::new(
+        DataPlane::with_options(
+            serde_json::to_string(&plan).unwrap(),
+            "http://127.0.0.1:1".into(),
+            options,
+        )
+        .unwrap(),
+    );
+    let app = router(state.clone());
+    let write = |late: bool| {
+        let timeseries: Vec<TimeSeries> = (0..SERIES)
+            .map(|i| TimeSeries {
+                labels: [
+                    ("__name__", "data".to_string()),
+                    ("instance", format!("i{i}")),
+                    ("job", format!("job{}", i % 3)),
+                ]
+                .into_iter()
+                .map(|(name, value)| Label {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+                samples: (1..=END_S / 15)
+                    .filter(|step| (i == 0 && step * 15 == LATE_S) == late)
+                    .map(|step| Sample {
+                        timestamp: step * 15_000,
+                        value: value(i, step * 15),
+                    })
+                    .collect(),
+            })
+            .filter(|series| !series.samples.is_empty())
+            .collect();
+        encode(&WriteRequest { timeseries })
+    };
+    let barrier = format!("/api/v1/precompute/watermark?time_ms={}", END_S * 1000);
+    assert_eq!(
+        post(&app, "/api/v1/write".into(), write(false)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        post(&app, barrier.clone(), Vec::new()).await,
+        StatusCode::OK
+    );
+    assert_ne!(
+        common::per_job(&answer(&app, SUM, END_S).await.1),
+        expected(SUM, END_S)
+    );
+    assert_eq!(
+        post(&app, "/api/v1/write".into(), write(true)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(post(&app, barrier, Vec::new()).await, StatusCode::OK);
+    let stats = state.engine.stats();
+    assert_eq!(stats.samples_dropped_late, 0, "{stats:?}");
     for query in [SUM, MAX] {
         for time_s in (END_S - 60..=END_S).step_by(15) {
             let (status, body) = answer(&app, query, time_s).await;
@@ -253,4 +348,120 @@ async fn queries_answer_from_the_samples_there_are_before_their_window_fills() {
             );
         }
     }
+}
+
+/// A late counter sample older than the narrow chain level's own retention
+/// (1 h and the 60 s margin back from the newest window, 7 200 s), at
+/// 3 495 s, inside the 15 min window `(2 700, 3 600]` the wide level still
+/// keeps: the narrow windows are kept as long as the levels built from them
+/// read them, so every level's window holding the sample is computed again,
+/// and `increase` over the hour ending at 6 300 s, read from that wide
+/// window, answers as if the sample had come on time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_counter_sample_reaches_the_wide_level_past_the_narrow_retention() {
+    const QUERY: &str = "sum by (job) (increase(c_total[1h]))";
+    const LATE_S: i64 = 3_495;
+    const AT_S: i64 = 6_300;
+    let workload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": QUERY,
+            "demand": {"fixed_interval_at": {"interval": 15000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 0.8}},
+          "sources": {"c_total": {"series_count": SERIES, "sample_interval": 15000,
+            "metric_type": "counter", "column_signs": {"value": "non_negative"}}}},
+    }))
+    .unwrap();
+    let plan = plan_workload(&workload, &common::inputs(false)).unwrap().0;
+    let text = serde_json::to_string(&plan.dag).unwrap();
+    assert!(text.contains("SummaryMergeWindows"), "no wider level");
+    // A counter rising by 7 a step; the late sample jumps 1 000 higher,
+    // and the counter resets right after it.
+    let value = |series: usize, step: i64| -> f64 {
+        let s = step * 15;
+        let rate = 7 * (series as i64 + 1);
+        match s.cmp(&LATE_S) {
+            std::cmp::Ordering::Less => (s / 15 * rate) as f64,
+            std::cmp::Ordering::Equal => (s / 15 * rate + 1_000) as f64,
+            std::cmp::Ordering::Greater => ((s - LATE_S) / 15 * rate) as f64,
+        }
+    };
+    let body = |late: Option<bool>| {
+        let timeseries: Vec<TimeSeries> = (0..SERIES)
+            .map(|i| TimeSeries {
+                labels: [
+                    ("__name__", "c_total".to_string()),
+                    ("instance", format!("i{i}")),
+                    ("job", format!("job{}", i % 3)),
+                ]
+                .into_iter()
+                .map(|(name, value)| Label {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+                samples: (1..=END_S / 15)
+                    .filter(|step| match late {
+                        None => true,
+                        Some(late) => (i == 0 && step * 15 == LATE_S) == late,
+                    })
+                    .map(|step| Sample {
+                        timestamp: step * 15_000,
+                        value: value(i, step),
+                    })
+                    .collect(),
+            })
+            .filter(|series| !series.samples.is_empty())
+            .collect();
+        encode(&WriteRequest { timeseries })
+    };
+    let data_plane = || {
+        let state = Arc::new(
+            DataPlane::with_options(
+                serde_json::to_string(&plan).unwrap(),
+                "http://127.0.0.1:1".into(),
+                EngineOptions {
+                    precompute_threads: 4,
+                    ..common::no_forward_options()
+                },
+            )
+            .unwrap(),
+        );
+        (router(state.clone()), state)
+    };
+    let barrier = format!("/api/v1/precompute/watermark?time_ms={}", END_S * 1000);
+
+    let (app, _) = data_plane();
+    assert_eq!(
+        post(&app, "/api/v1/write".into(), body(None)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        post(&app, barrier.clone(), Vec::new()).await,
+        StatusCode::OK
+    );
+    let (status, on_time) = answer(&app, QUERY, AT_S).await;
+    assert_eq!(status, StatusCode::OK, "{on_time}");
+
+    let (app, state) = data_plane();
+    assert_eq!(
+        post(&app, "/api/v1/write".into(), body(Some(false))).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        post(&app, barrier.clone(), Vec::new()).await,
+        StatusCode::OK
+    );
+    assert_ne!(answer(&app, QUERY, AT_S).await.1, on_time);
+    assert_eq!(
+        post(&app, "/api/v1/write".into(), body(Some(true))).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(post(&app, barrier, Vec::new()).await, StatusCode::OK);
+    let (status, after) = answer(&app, QUERY, AT_S).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, on_time, "{:?}", state.engine.stats());
+    assert_eq!(state.engine.stats().samples_dropped_late, 0);
 }

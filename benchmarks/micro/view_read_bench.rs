@@ -101,7 +101,12 @@ fn main() {
         let batch = Batch::try_new(schema.clone(), rows).unwrap();
         let started = Instant::now();
         let written = files
-            .append(0, (end - 15_000, end), &[(1, std::slice::from_ref(&batch))])
+            .append(
+                0,
+                (end - 15_000, end),
+                &[(1, std::slice::from_ref(&batch))],
+                0,
+            )
             .unwrap();
         write += started.elapsed();
         let location = written
