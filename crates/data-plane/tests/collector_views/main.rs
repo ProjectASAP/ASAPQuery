@@ -5,7 +5,7 @@
 //! queries as the view the data plane builds from the same samples does.
 //!
 //! The OTLP bodies are built as the collector's OTAP codec writes a
-//! summary point, with the view identity and producer epoch in the
+//! summary point, with the view identity and collector instance id in the
 //! metric's metadata and the state as `asap_sketchlib`'s ASAPv1 bytes of a
 //! `DdSketch` fed the samples of one series and window, as the collector's
 //! processor builds it, behind its sequence frame. The views of exact
@@ -189,7 +189,7 @@ fn collector_data_plane_on(
 
 /// The default collector's close delay plus the skew allowance (8 s): how
 /// long a record waits for its base before its window is incomplete.
-fn reorder_wait_ms() -> i64 {
+fn close_wait_ms() -> i64 {
     CollectorViewOptions::default().close_wait_ms as i64
 }
 
@@ -256,13 +256,13 @@ fn text(key: &str, value: &str) -> KeyValue {
 }
 
 /// One state: `job`'s state `asapv1` of the window ending at `end_ms`,
-/// record `sequence` of its state sequence from collector instance `epoch`: a
+/// record `sequence` of its state sequence from collector instance `instance_id`: a
 /// full when 0, else a delta on the record before.
 struct State {
     job: &'static str,
     end_ms: i64,
     asapv1: Vec<u8>,
-    epoch: u64,
+    instance_id: u64,
     sequence: u64,
 }
 
@@ -276,16 +276,16 @@ fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) ->
         .find(|view| view.node_id == node)
         .unwrap();
     let key = serde_json::to_value(view.view_state_key()).unwrap();
-    // One metric per collector instance: the epoch is metric metadata.
-    let mut epochs: Vec<u64> = Vec::new();
+    // One metric per collector instance: the instance id is metric metadata.
+    let mut instance_ids: Vec<u64> = Vec::new();
     for state in states {
-        if !epochs.contains(&state.epoch) {
-            epochs.push(state.epoch);
+        if !instance_ids.contains(&state.instance_id) {
+            instance_ids.push(state.instance_id);
         }
     }
-    let metrics = epochs
+    let metrics = instance_ids
         .into_iter()
-        .map(|epoch| {
+        .map(|instance_id| {
             let metadata = vec![
                 text("asap.plan_id", view.plan_id()),
                 KeyValue {
@@ -295,20 +295,20 @@ fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) ->
                     }),
                 },
                 text("asap.view_state_key", &key.to_string()),
-                text("asap.producer_epoch", &epoch.to_string()),
+                text("asap.collector_instance_id", &instance_id.to_string()),
             ];
             let data_points = states
                 .iter()
-                .filter(|state| state.epoch == epoch)
+                .filter(|state| state.instance_id == instance_id)
                 .map(|state| SummaryDataPoint {
                     attributes: [
                         text("job", state.job),
                         KeyValue {
-                            key: "sketch.envelope".into(),
+                            key: "asap.state".into(),
                             value: Some(AnyValue {
                                 value: Some(any_value::Value::BytesValue(
                                     asap_collector_contract::StateSequence {
-                                        producer_epoch: state.epoch,
+                                        collector_instance_id: state.instance_id,
                                         sequence: state.sequence,
                                     }
                                     .frame(&state.asapv1),
@@ -396,7 +396,7 @@ fn states(alpha: f64, width_ms: i64, time_ms: i64) -> Vec<State> {
                 job,
                 end_ms,
                 asapv1: sketch_state(alpha, &samples(job, end_ms - width_ms, end_ms)),
-                epoch: 1,
+                instance_id: 1,
                 sequence: 0,
             });
             end_ms += width_ms;
@@ -420,7 +420,7 @@ async fn collector_states_answer_as_the_view_built_here() {
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     let windows = (RANGE_MS / width_ms) as f64;
     let committed =
-        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+        format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, windows).await;
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -428,7 +428,7 @@ async fn collector_states_answer_as_the_view_built_here() {
     assert_eq!(
         metric(
             &state,
-            &format!("asap_collector_states_total{{view=\"{node}\",outcome=\"staged\"}}")
+            &format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"staged\"}}")
         ),
         states.len() as f64
     );
@@ -473,7 +473,7 @@ async fn queries_sharing_a_merge_of_collector_windows_compute_it_once() {
     let states = states(alpha, width_ms, time_ms);
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     let committed =
-        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+        format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
 
     let (reference_app, _reference) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
@@ -534,7 +534,7 @@ async fn a_view_reading_a_collector_view_is_built_from_its_states() {
     let states = states(alpha, width_ms, time_ms);
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     let committed =
-        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+        format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
     let mut answer = Value::Null;
     for _ in 0..100 {
@@ -550,7 +550,7 @@ async fn a_view_reading_a_collector_view_is_built_from_its_states() {
 }
 
 /// A window's two partial states (a collector restarted inside it: each
-/// instance's full, of its own epoch) are merged into the window's state:
+/// instance's full, of its own instance id) are merged into the window's state:
 /// it answers as the state of all its samples does. A repeat of either
 /// partial, before or after the merge, and after the window committed, is
 /// a duplicate; a state of a window past its view's retention is dropped
@@ -576,28 +576,28 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         job: "a",
         end_ms: time_ms,
         asapv1: sketch_state(alpha, second),
-        epoch: 2,
+        instance_id: 2,
         sequence: 0,
     };
     let first_again = State {
         job: "a",
         end_ms: time_ms,
         asapv1: all[newest].asapv1.clone(),
-        epoch: 1,
+        instance_id: 1,
         sequence: 0,
     };
     all.push(State {
         job: "a",
         end_ms: time_ms,
         asapv1: all[newest].asapv1.clone(),
-        epoch: 1,
+        instance_id: 1,
         sequence: 0,
     });
     let second_again = State {
         job: "a",
         end_ms: time_ms,
         asapv1: second.asapv1.clone(),
-        epoch: 2,
+        instance_id: 2,
         sequence: 0,
     };
     all.push(second);
@@ -605,11 +605,11 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
     assert_eq!(post(&app, body(&plan, node, width_ms, &all)).await, 0);
     let windows = (RANGE_MS / width_ms) as f64;
     let line = |outcome: &str| {
-        format!("asap_collector_states_total{{view=\"{node}\",outcome=\"{outcome}\"}}")
+        format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"{outcome}\"}}")
     };
     wait_for(
         &state,
-        &format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}"),
+        &format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}"),
         windows,
     )
     .await;
@@ -625,7 +625,7 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         job: "b",
         end_ms: time_ms - 3_600_000,
         asapv1: sketch_state(alpha, &[(time_ms, 1.0)]),
-        epoch: 1,
+        instance_id: 1,
         sequence: 0,
     };
     assert_eq!(
@@ -637,8 +637,8 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         0
     );
     assert_eq!(metric(&state, &line("duplicate")), 3.0);
-    assert_eq!(metric(&state, &line("late_merged")), 0.0);
-    assert_eq!(metric(&state, &line("late_dropped")), 1.0);
+    assert_eq!(metric(&state, &line("merged_late")), 0.0);
+    assert_eq!(metric(&state, &line("dropped_late")), 1.0);
     let (_, _, again) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(again, expected);
 }
@@ -662,7 +662,7 @@ async fn states_of_one_window_in_two_requests_answer_as_one_request() {
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer, expected, "{}", state.engine.render_metrics());
-    let line = format!("asap_collector_states_total{{view=\"{node}\",outcome=\"late_merged\"}}");
+    let line = format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"merged_late\"}}");
     assert_eq!(metric(&state, &line), b.len() as f64);
 }
 
@@ -679,7 +679,7 @@ async fn a_request_sent_twice_counts_once() {
     let states = states(alpha, width_ms, time_ms);
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
-    let line = format!("asap_collector_states_total{{view=\"{node}\",outcome=\"duplicate\"}}");
+    let line = format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"duplicate\"}}");
     wait_for(&state, &line, states.len() as f64).await;
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -687,7 +687,7 @@ async fn a_request_sent_twice_counts_once() {
 }
 
 /// A window is committed when the request carrying its states returns, not
-/// a grace later: a query right after the request answers from it.
+/// after a further wait: a query right after the request answers from it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_answers_once_its_request_returns() {
     let (plan, node, width_ms, alpha) = plan();
@@ -727,22 +727,22 @@ async fn a_window_whose_first_states_come_after_a_later_windows_is_stored() {
     assert_eq!(status, StatusCode::OK, "{before}");
     assert_eq!(post(&app, body(&plan, node, width_ms, &lagging)).await, 0);
     let line = |outcome: &str| {
-        format!("asap_collector_states_total{{view=\"{node}\",outcome=\"{outcome}\"}}")
+        format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"{outcome}\"}}")
     };
-    assert_eq!(metric(&state, &line("late_merged")), lagging.len() as f64);
-    assert_eq!(metric(&state, &line("late_dropped")), 0.0);
+    assert_eq!(metric(&state, &line("merged_late")), lagging.len() as f64);
+    assert_eq!(metric(&state, &line("dropped_late")), 0.0);
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer, expected);
 }
 
 /// A collector that got late samples of a window it already emitted sends
-/// a correction: a delta of the late samples alone, the next record of the
+/// a late state: a delta of the late samples alone, the next record of the
 /// series' state sequence in that window. It merges into the committed window,
-/// which then answers as if every sample had come on time; the correction
+/// which then answers as if every sample had come on time; the late state
 /// sent again is a duplicate.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_correction_state_merges_into_its_emitted_window() {
+async fn a_late_state_merges_into_its_emitted_window() {
     let (plan, node, width_ms, alpha) = plan();
     let time_ms = query_time_ms();
     let expected = built_here(&plan, time_ms).await;
@@ -757,25 +757,25 @@ async fn a_correction_state_merges_into_its_emitted_window() {
     let (on_time, late) = whole.split_at(whole.len() * 2 / 3);
     emitted[newest].asapv1 = sketch_state(alpha, on_time);
     assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
-    let correction = || State {
+    let late_state = || State {
         job: "a",
         end_ms: time_ms,
         asapv1: sketch_state(alpha, late),
-        epoch: 1,
+        instance_id: 1,
         sequence: 1,
     };
     assert_eq!(
-        post(&app, body(&plan, node, width_ms, &[correction()])).await,
+        post(&app, body(&plan, node, width_ms, &[late_state()])).await,
         0
     );
     assert_eq!(
-        post(&app, body(&plan, node, width_ms, &[correction()])).await,
+        post(&app, body(&plan, node, width_ms, &[late_state()])).await,
         0
     );
     let line = |outcome: &str| {
-        format!("asap_collector_states_total{{view=\"{node}\",outcome=\"{outcome}\"}}")
+        format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"{outcome}\"}}")
     };
-    assert_eq!(metric(&state, &line("late_merged")), 1.0);
+    assert_eq!(metric(&state, &line("merged_late")), 1.0);
     assert_eq!(metric(&state, &line("duplicate")), 1.0);
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -857,14 +857,16 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
         job: "a",
         end_ms,
         asapv1,
-        epoch: 1,
+        instance_id: 1,
         sequence: 0,
     };
     let good = sketch_state(alpha, &[(time_ms, 1.0)]);
     let rejected = |reason: &str| {
         metric(
             &state,
-            &format!("asap_collector_states_rejected_total{{view=\"{node}\",reason=\"{reason}\"}}"),
+            &format!(
+                "asap_collector_states_rejected_total{{node_id=\"{node}\",reason=\"{reason}\"}}"
+            ),
         )
     };
 
@@ -872,7 +874,7 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
     let unknown_view = || {
         metric(
             &state,
-            "asap_collector_states_rejected_total{view=\"unknown\",reason=\"unknown_view\"}",
+            "asap_collector_states_rejected_total{node_id=\"unknown\",reason=\"unknown_view\"}",
         )
     };
     let view = plan.materialized_views().unwrap().remove(0);
@@ -916,7 +918,7 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     wait_for(
         &state,
-        &format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"empty\"}}"),
+        &format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"empty\"}}"),
         1.0,
     )
     .await;
@@ -946,7 +948,7 @@ async fn states_of_an_unchanged_view_from_an_earlier_plan_are_ingested() {
     assert_eq!(post(&app, from_earlier_plan).await, 0);
     let windows = (RANGE_MS / width_ms) as f64;
     let committed =
-        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+        format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, windows).await;
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -975,7 +977,7 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
     let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
     let file: ::common::CollectorViewsFile =
         serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
-    assert_eq!(file.outputs, [node]);
+    assert_eq!(file.dag.roots, [node]);
     let collector = CollectorViewOptions::try_from(&file).unwrap();
     let time_ms = query_time_ms();
     let expected = built_here(&plan, time_ms).await;
@@ -993,7 +995,7 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
     let states = states(alpha, width_ms, time_ms);
     assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
     let committed =
-        format!("asap_collector_states_windows_total{{view=\"{node}\",outcome=\"committed\"}}");
+        format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1048,21 +1050,21 @@ fn a_collector_views_file_of_another_plan_is_refused() {
 // Sequence numbers and delta transmission
 // (docs/design/collector-sketch-ingest.md, §8).
 
-/// `job`'s record `sequence` of epoch `epoch` in the window ending
+/// `job`'s record `sequence` of instance id `instance_id` in the window ending
 /// `end_ms`, the DDSketch of `samples`.
 fn record(
     alpha: f64,
     job: &'static str,
     end_ms: i64,
     samples: &[(i64, f64)],
-    epoch: u64,
+    instance_id: u64,
     sequence: u64,
 ) -> State {
     State {
         job,
         end_ms,
         asapv1: sketch_state(alpha, samples),
-        epoch,
+        instance_id,
         sequence,
     }
 }
@@ -1079,14 +1081,14 @@ fn thirds(samples: &[(i64, f64)]) -> [&[(i64, f64)]; 3] {
 
 /// `asap_collector_states_total` of `node` and `outcome`.
 fn outcome_line(node: usize, outcome: &str) -> String {
-    format!("asap_collector_states_total{{view=\"{node}\",outcome=\"{outcome}\"}}")
+    format!("asap_collector_states_total{{node_id=\"{node}\",outcome=\"{outcome}\"}}")
 }
 
-/// Two corrections of one window with equal bytes (two late samples of
+/// Two late states of one window with equal bytes (two late samples of
 /// equal value) are two records, sequences 1 and 2: both merge, and the
 /// window answers as the one full of all its samples does.
 #[tokio::test(flavor = "multi_thread")]
-async fn corrections_with_equal_bytes_both_merge() {
+async fn late_states_with_equal_bytes_both_merge() {
     let (plan, node, width_ms, alpha) = plan();
     let time_ms = query_time_ms();
     let late = [(time_ms - 1, 1.0e6)];
@@ -1106,18 +1108,18 @@ async fn corrections_with_equal_bytes_both_merge() {
         common::get(&one_app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{expected}");
 
-    // The on-time full, then the two corrections in two requests.
+    // The on-time full, then the two late states in two requests.
     let (app, state) = collector_data_plane(&plan, node);
     let emitted = states(alpha, width_ms, time_ms);
     assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
     for sequence in [1, 2] {
-        let correction = record(alpha, "a", time_ms, &late, 1, sequence);
+        let late_state = record(alpha, "a", time_ms, &late, 1, sequence);
         assert_eq!(
-            post(&app, body(&plan, node, width_ms, &[correction])).await,
+            post(&app, body(&plan, node, width_ms, &[late_state])).await,
             0
         );
     }
-    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 2.0);
+    assert_eq!(metric(&state, &outcome_line(node, "merged_late")), 2.0);
     assert_eq!(metric(&state, &outcome_line(node, "duplicate")), 0.0);
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1153,7 +1155,7 @@ async fn open_window_deltas_answer_and_end_at_the_close_answer() {
         assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
     }
     assert_eq!(
-        metric(&state, &outcome_line(node, "late_merged")),
+        metric(&state, &outcome_line(node, "merged_late")),
         (parts.len() - 1) as f64
     );
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
@@ -1164,7 +1166,7 @@ async fn open_window_deltas_answer_and_end_at_the_close_answer() {
 /// A delta whose base never came (sequence 2 after 0) is held for it; once
 /// the collector's close delay passes without it, it is not applied: the
 /// window is incomplete, and a query reading it is not answered from the
-/// plan, nor after a later full of another epoch; a query that does not
+/// plan, nor after a later full of another instance id; a query that does not
 /// read it still answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gap_leaves_the_window_unanswered() {
@@ -1195,7 +1197,7 @@ async fn a_gap_leaves_the_window_unanswered() {
     clock.set(time_ms + 1_000 + 6_000);
     common::barrier(&app, 0).await;
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
-    clock.set(time_ms + 1_000 + reorder_wait_ms());
+    clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let newest = common::instant_uri(QUERY, time_ms / 1000);
@@ -1214,10 +1216,10 @@ async fn a_gap_leaves_the_window_unanswered() {
     assert_eq!(status, StatusCode::OK, "{earlier}");
 }
 
-/// A restarted collector (a new epoch) starts each window it emits with a
+/// A restarted collector (a new instance id) starts each window it emits with a
 /// full: it merges with the previous instance's records of the window,
 /// and its deltas apply onto it, so the window answers as all its samples
-/// do. A new epoch's delta whose full was lost is never applied to the
+/// do. A new instance id's delta whose full was lost is never applied to the
 /// previous instance's state: the window is incomplete.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_collector_resynchronizes_with_a_full() {
@@ -1247,7 +1249,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
         record(alpha, "a", time_ms, parts[2], 2, 1),
     ];
     assert_eq!(post(&app, body(&plan, node, width_ms, &restarted)).await, 0);
-    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 2.0);
+    assert_eq!(metric(&state, &outcome_line(node, "merged_late")), 2.0);
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1264,7 +1266,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
     let delta = record(alpha, "a", time_ms, parts[2], 2, 1);
     assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
     assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
-    clock.set(time_ms + 1_000 + reorder_wait_ms());
+    clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let (status, _, _) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
@@ -1286,7 +1288,7 @@ async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
     let file: ::common::CollectorViewsFile =
         serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
-    assert_eq!(file.window_close_delay_ms, Some(1_000));
+    assert_eq!(file.window_close_delay_ms, 1_000);
 
     let stopped_at = query_time_ms() - 30_000;
     let at = stopped_at + 30_000;
@@ -1353,7 +1355,7 @@ async fn records_out_of_order_answer_as_in_order_ones() {
     // The restarted instance's full of no samples, last.
     let full = record(alpha, "a", time_ms, &[], 2, 0);
     assert_eq!(post(&app, body(&plan, node, width_ms, &[full])).await, 0);
-    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 4.0);
+    assert_eq!(metric(&state, &outcome_line(node, "merged_late")), 4.0);
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1387,7 +1389,7 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
         post(&app, body(&plan, node, width_ms, &[after_gap])).await,
         0
     );
-    clock.set(time_ms + 1_000 + reorder_wait_ms());
+    clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let newest = common::instant_uri(QUERY, time_ms / 1000);

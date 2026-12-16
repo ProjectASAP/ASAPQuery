@@ -245,8 +245,8 @@ Collector views: the control plane's `--collector-capabilities caps.json`
 (`--plan plan.json` reads a plan written before instead of planning
 `--workload`). The data plane started with `--collector-views cv.json` does
 not build those views: their states arrive on `/v1/metrics` in metrics named
-`<metric>.asap_view.<node id>`, counted in `asap_collector_states_*` on
-`/metrics`. See docs/design/collector-sketch-ingest.md §6 and §8.
+`<metric>.asap_view.<node id>`, counted in `asap_collector_states_*` and
+`asap_collector_view_windows_total` on `/metrics`. See docs/design/collector-sketch-ingest.md §6 and §8.
 
 `--cost-inputs costs.json` replaces the Planner's default `CostInputs`
 (Stage 3's cost model, resource speed and measured operation costs); an

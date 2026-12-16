@@ -292,8 +292,8 @@ const ARRIVAL_DELAY_BUCKETS_S: [f64; 9] = [0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 3
 /// One collector view's states and windows.
 #[derive(Default)]
 struct CollectorViewCounts {
-    /// States by outcome: `staged`, `duplicate`, `merged`, `late_merged`,
-    /// `late_dropped`, `expired`.
+    /// States by outcome: `staged`, `duplicate`, `merged`, `merged_late`,
+    /// `dropped_late`, `expired`.
     outcomes: BTreeMap<&'static str, u64>,
     /// States rejected, by reason.
     rejected: BTreeMap<&'static str, u64>,
@@ -306,7 +306,7 @@ struct CollectorViewCounts {
 }
 
 /// What happened to collector view states, per view (by node id; `None`:
-/// a view the installed plan has not, counted as `view="unknown"`);
+/// a view the installed plan has not, counted as `node_id="unknown"`);
 /// rendered only once a state has arrived.
 #[derive(Default)]
 pub struct CollectorStateMetrics {
@@ -349,7 +349,8 @@ impl CollectorStateMetrics {
         });
     }
 
-    /// The `asap_collector_states_*` series in the Prometheus text format;
+    /// The `asap_collector_states_*` and `asap_collector_view_windows_total`
+    /// series in the Prometheus text format;
     /// nothing before a state arrived.
     pub fn render(&self, out: &mut String) {
         let views = self.views.lock().unwrap_or_else(|e| e.into_inner());
@@ -360,46 +361,49 @@ impl CollectorStateMetrics {
             .iter()
             .map(|(view, counts)| (view.map_or("unknown".into(), |id| id.to_string()), counts))
             .collect();
-        let _ = writeln!(out, "# HELP asap_collector_states_total Collector view states by outcome: staged, duplicate (its (epoch, sequence) already applied or held), merged (into the one staged), late_merged (into their closed window), late_dropped (their window past retention), held (waiting for its base), incomplete (base never came, or window incomplete), expired (staged for a window skipped as past retention).\n# TYPE asap_collector_states_total counter");
-        for (view, counts) in &views {
+        let _ = writeln!(out, "# HELP asap_collector_states_total Collector view states by outcome: staged, duplicate (its (instance id, sequence) already applied or held), merged (into the one staged), merged_late (into their closed window), dropped_late (their window past retention), held (waiting for its base), incomplete (base never came, or window incomplete), expired (staged for a window skipped as past retention).\n# TYPE asap_collector_states_total counter");
+        for (node_id, counts) in &views {
             for (outcome, count) in &counts.outcomes {
                 let _ = writeln!(
                     out,
-                    "asap_collector_states_total{{view=\"{view}\",outcome=\"{outcome}\"}} {count}"
+                    "asap_collector_states_total{{node_id=\"{node_id}\",outcome=\"{outcome}\"}} {count}"
                 );
             }
         }
         let _ = writeln!(out, "# HELP asap_collector_states_rejected_total Collector view states rejected, by reason.\n# TYPE asap_collector_states_rejected_total counter");
-        for (view, counts) in &views {
+        for (node_id, counts) in &views {
             for (reason, count) in &counts.rejected {
-                let _ = writeln!(out, "asap_collector_states_rejected_total{{view=\"{view}\",reason=\"{reason}\"}} {count}");
+                let _ = writeln!(out, "asap_collector_states_rejected_total{{node_id=\"{node_id}\",reason=\"{reason}\"}} {count}");
             }
         }
-        let _ = writeln!(out, "# HELP asap_collector_states_windows_total Collector view windows at commit: committed, or empty (no state; stored empty).\n# TYPE asap_collector_states_windows_total counter");
-        for (view, counts) in &views {
+        let _ = writeln!(out, "# HELP asap_collector_view_windows_total Collector view windows at commit: committed, or empty (no state; stored empty).\n# TYPE asap_collector_view_windows_total counter");
+        for (node_id, counts) in &views {
             for (outcome, count) in &counts.windows {
-                let _ = writeln!(out, "asap_collector_states_windows_total{{view=\"{view}\",outcome=\"{outcome}\"}} {count}");
+                let _ = writeln!(out, "asap_collector_view_windows_total{{node_id=\"{node_id}\",outcome=\"{outcome}\"}} {count}");
             }
         }
         let name = "asap_collector_states_arrival_delay_seconds";
         let _ = writeln!(out, "# HELP {name} From a collector state's window end to its arrival.\n# TYPE {name} histogram");
-        for (view, counts) in &views {
+        for (node_id, counts) in &views {
             let mut cumulative = 0;
             for (bound, bucket) in ARRIVAL_DELAY_BUCKETS_S.iter().zip(&counts.delay_buckets) {
                 cumulative += bucket;
                 let _ = writeln!(
                     out,
-                    "{name}_bucket{{view=\"{view}\",le=\"{bound}\"}} {cumulative}"
+                    "{name}_bucket{{node_id=\"{node_id}\",le=\"{bound}\"}} {cumulative}"
                 );
             }
             let count: u64 = counts.delay_buckets.iter().sum();
-            let _ = writeln!(out, "{name}_bucket{{view=\"{view}\",le=\"+Inf\"}} {count}");
             let _ = writeln!(
                 out,
-                "{name}_sum{{view=\"{view}\"}} {}",
+                "{name}_bucket{{node_id=\"{node_id}\",le=\"+Inf\"}} {count}"
+            );
+            let _ = writeln!(
+                out,
+                "{name}_sum{{node_id=\"{node_id}\"}} {}",
                 counts.delay_sum_ms as f64 / 1e3
             );
-            let _ = writeln!(out, "{name}_count{{view=\"{view}\"}} {count}");
+            let _ = writeln!(out, "{name}_count{{node_id=\"{node_id}\"}} {count}");
         }
     }
 }

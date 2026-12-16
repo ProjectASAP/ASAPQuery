@@ -596,7 +596,7 @@ async fn wait_for_answer_at_40s(app: &Router, state: &DataPlane) {
 }
 
 /// A stream that stops: once no sample has come for the allowed lateness
-/// (0) and the 1 s grace past the last window's end, that window closes
+/// (0) and the 1 s in-flight-samples wait past the last window's end, that window closes
 /// without a sample or a barrier, and is answered.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_window_of_a_stopped_stream_closes_by_wall_clock_time() {

@@ -11,9 +11,9 @@
 //! raw `Scan` is assigned by (a) alone), (c) it runs at ingestion, and (d)
 //! it is correct on one collector instance's partition of the series. The
 //! assigned nodes whose output leaves the collector (the producers of cut
-//! edges) are its outputs: a `Scan` output is the raw path, any other must
-//! be a materialized view, or it and every assigned node above it are
-//! unassigned, until each output is a `Scan` or a view.
+//! edges) are the sub-DAG's roots: a `Scan` among them is the raw path, any
+//! other must be a materialized view, or it and every assigned node above it
+//! are unassigned, until each is a `Scan` or a view.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -78,8 +78,9 @@ pub enum NotOnCollector {
     NotAtIngestion,
     /// Rule (d).
     NotLocalToPartition,
-    /// v1: an output that is not a materialized view, or a node above one.
-    OutputNotAView,
+    /// v1: a node whose output leaves the collector (a sub-DAG root) that
+    /// is not a materialized view, or a node above one.
+    RootNotAView,
     /// Rule (e): its states depend on the order of their samples (a
     /// counter's, an instant rate's), so the backend computes its windows
     /// again from raw samples when late ones come, whatever the
@@ -186,23 +187,23 @@ pub fn collector_sub_dag(
             }
         }
     }
-    // v1: every output that is not a `Scan` must be a view; otherwise it
+    // v1: every sub-DAG root that is not a `Scan` must be a view; otherwise it
     // and every assigned node above it go back to the backend.
     loop {
         let bad = assigned.iter().copied().find(|&id| {
-            !index.is_scan(id) && index.is_output(id, &assigned) && !views.contains(&id)
+            !index.is_scan(id) && index.is_sub_dag_root(id, &assigned) && !views.contains(&id)
         });
         let Some(bad) = bad else { break };
         for id in index.above(bad) {
             if assigned.remove(&id) {
-                reasons.insert(id, NotOnCollector::OutputNotAView);
+                reasons.insert(id, NotOnCollector::RootNotAView);
             }
         }
     }
-    let outputs: Vec<PhysicalASAPNodeId> = assigned
+    let roots: Vec<PhysicalASAPNodeId> = assigned
         .iter()
         .copied()
-        .filter(|&id| !index.is_scan(id) && index.is_output(id, &assigned))
+        .filter(|&id| !index.is_scan(id) && index.is_sub_dag_root(id, &assigned))
         .collect();
     // The sub-DAG: the assigned nodes other than `Scan`s, and the `Scan`s
     // that feed one.
@@ -232,7 +233,7 @@ pub fn collector_sub_dag(
             })
             .cloned()
             .collect(),
-        roots: outputs.clone(),
+        roots,
         scalar_roots: Vec::new(),
     };
     // A metric is still read raw when one of its `Scan`s feeds a node off
@@ -261,11 +262,10 @@ pub fn collector_sub_dag(
             .map_err(InstallablePlanError::from)?;
     }
     let file = CollectorViewsFile {
-        planner_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
+        installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
         plan_id: dag.plan_id(),
         backend_reads_raw,
-        window_close_delay_ms: Some(capabilities.window_close_delay_ms),
-        outputs,
+        window_close_delay_ms: capabilities.window_close_delay_ms,
         dag: sub_dag,
     };
     Ok((file, reasons.into_iter().collect()))
@@ -348,9 +348,14 @@ impl<'a> Index<'a> {
         )
     }
 
-    /// Whether assigned node `id`'s output leaves the collector: a consumer
-    /// is not assigned, or it is a query root.
-    fn is_output(&self, id: PhysicalASAPNodeId, assigned: &BTreeSet<PhysicalASAPNodeId>) -> bool {
+    /// Whether assigned node `id`'s output leaves the collector, so it is a
+    /// root of the collector sub-DAG: a consumer is not assigned, or it is a
+    /// query root.
+    fn is_sub_dag_root(
+        &self,
+        id: PhysicalASAPNodeId,
+        assigned: &BTreeSet<PhysicalASAPNodeId>,
+    ) -> bool {
         self.roots.contains(&id) || self.consumers(id).iter().any(|c| !assigned.contains(c))
     }
 

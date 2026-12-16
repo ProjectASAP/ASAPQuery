@@ -62,20 +62,20 @@
 //! view states, not samples (docs/design/collector-sketch-ingest.md, §4):
 //! each data point is one series' state in the window `(start_time_unix_nano,
 //! time_unix_nano]`, its state bytes (ASAPv1 for a sketch, a framed record
-//! for an exact accumulator) in the `sketch.envelope` attribute behind its
+//! for an exact accumulator) in the `asap.state` attribute behind its
 //! sequence frame (its sequence, and full or delta: §8,
 //! [`asap_collector_contract::StateSequence::unframe`]; the sending collector's
-//! `asap.producer_epoch` is metric metadata). Resource,
+//! `asap.collector_instance_id` is metric metadata). Resource,
 //! scope and the other point attributes give the series' labels as for a
 //! sample, `__name__` being the metric's name before `.asap_view.`. They are
 //! decoded into [`Decoded::view_states`]; the state bytes are not read. A
-//! request whose view identity or producer epoch is missing in part or does
+//! request whose view identity or collector instance id is missing in part or does
 //! not parse, whose view metric is not named
 //! `<source metric>.asap_view.<node_id>`, with a state point whose sequence
 //! frame is missing (a bare ASAPv1 state), of another version, or
 //! disagrees with itself (a full is sequence 0, a delta's base is its
 //! sequence less one), is refused ([`OtlpError::ViewIdentity`]). A
-//! `sketch.envelope` point outside such a metric is rejected alone and
+//! `asap.state` point outside such a metric is rejected alone and
 //! counted in [`Decoded::rejected_points`].
 //!
 //! # Decoding
@@ -92,13 +92,12 @@ use std::collections::HashMap;
 use std::io::Read;
 
 use asap_collector_contract::metadata::{
-    view_metric_name, ENVELOPE_ATTRIBUTE, NODE_ID, PLAN_ID, PRODUCER_EPOCH, VIEW_NAME_INFIX,
+    view_metric_name, COLLECTOR_INSTANCE_ID, NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX,
     VIEW_STATE_KEY,
 };
 use asap_collector_contract::{prometheus_labels, StateSequence};
 use common::{
-    CollectorSeriesStates, CollectorViewStates, LabelSet, StateKind, ViewStateBatch, ViewStateKey,
-    ViewStateRecord,
+    CollectorSeriesStates, CollectorViewStates, LabelSet, ViewStateBatch, ViewStateKey, WindowState,
 };
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
@@ -140,7 +139,7 @@ pub enum OtlpError {
     #[error("request has more than {0} points")]
     TooManyPoints(usize),
     /// A collector view's metric whose metadata lacks or misstates the view
-    /// identity, or a `sketch.envelope` point outside such a metric.
+    /// identity, or an `asap.state` point outside such a metric.
     #[error("metric {metric}: view identity: {reason}")]
     ViewIdentity { metric: String, reason: String },
 }
@@ -169,9 +168,9 @@ pub struct Decoded<S> {
     pub samples: Vec<S>,
     /// Points of sums with DELTA temporality, refused.
     pub delta_sum_points_rejected: u64,
-    /// Points with a `sketch.envelope` under a metric whose metadata names
+    /// Points with an `asap.state` under a metric whose metadata names
     /// no view (a sketch exporter sent here), refused.
-    pub sketch_points_without_view: u64,
+    pub state_points_without_view: u64,
     /// The collector view states, by view and series, in request order.
     pub view_states: ViewStateBatch,
 }
@@ -180,7 +179,7 @@ impl<S> Decoded<S> {
     /// Data points refused, which the reply reports as rejected: each
     /// reason's count.
     pub fn rejected_points(&self) -> u64 {
-        self.delta_sum_points_rejected + self.sketch_points_without_view
+        self.delta_sum_points_rejected + self.state_points_without_view
     }
 
     /// Why points were rejected, for the reply; `None` when none were.
@@ -193,11 +192,11 @@ impl<S> Decoded<S> {
                  only cumulative sums are ingested"
             ));
         }
-        if self.sketch_points_without_view > 0 {
+        if self.state_points_without_view > 0 {
             reasons.push(format!(
-                "{} data points with {ENVELOPE_ATTRIBUTE} under a metric whose metadata names \
+                "{} data points with {STATE_ATTRIBUTE} under a metric whose metadata names \
                  no view were rejected",
-                self.sketch_points_without_view
+                self.state_points_without_view
             ));
         }
         (!reasons.is_empty()).then(|| reasons.join("; "))
@@ -303,7 +302,7 @@ fn walk<B: SampleBuilder>(
             // point with a few short attributes.
             samples: Vec::with_capacity(request.len() / 50),
             delta_sum_points_rejected: 0,
-            sketch_points_without_view: 0,
+            state_points_without_view: 0,
             view_states: ViewStateBatch::default(),
         },
     };
@@ -720,9 +719,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .iter()
             .find(|(key, value)| is_sketch_payload(key, value))
         {
-            if *key == ENVELOPE_ATTRIBUTE {
+            if *key == STATE_ATTRIBUTE {
                 // Not a view's state: rejected alone, counted.
-                self.decoded.sketch_points_without_view += 1;
+                self.decoded.state_points_without_view += 1;
             }
             return Ok(None);
         }
@@ -743,14 +742,14 @@ impl<B: SampleBuilder> Walk<'_, B> {
     /// for a metric whose metadata names no view (none of the identity
     /// keys).
     fn view_of(&mut self, name: &str, metadata: &[&[u8]]) -> Result<Option<usize>, OtlpError> {
-        let (mut plan_id, mut node_id, mut key, mut epoch) = (None, None, None, None);
+        let (mut plan_id, mut node_id, mut key, mut instance_id) = (None, None, None, None);
         for entry in metadata {
             let (entry_key, value) = key_value(entry)?;
             match entry_key {
                 PLAN_ID => plan_id = Some(value.text().into_owned()),
                 NODE_ID => node_id = Some(value.text().into_owned()),
                 VIEW_STATE_KEY => key = Some(value.text().into_owned()),
-                PRODUCER_EPOCH => epoch = Some(value.text().into_owned()),
+                COLLECTOR_INSTANCE_ID => instance_id = Some(value.text().into_owned()),
                 _ => {}
             }
         }
@@ -769,12 +768,13 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .ok_or_else(|| missing(NODE_ID))?
             .parse()
             .map_err(|e| refused(format!("{NODE_ID}: {e}")))?;
-        let key: ViewStateKey = serde_json::from_str(&key.ok_or_else(|| missing(VIEW_STATE_KEY))?)
-            .map_err(|e| refused(format!("{VIEW_STATE_KEY}: {e}")))?;
-        let producer_epoch: u64 = epoch
-            .ok_or_else(|| missing(PRODUCER_EPOCH))?
+        let view_state_key: ViewStateKey =
+            serde_json::from_str(&key.ok_or_else(|| missing(VIEW_STATE_KEY))?)
+                .map_err(|e| refused(format!("{VIEW_STATE_KEY}: {e}")))?;
+        let collector_instance_id: u64 = instance_id
+            .ok_or_else(|| missing(COLLECTOR_INSTANCE_ID))?
             .parse()
-            .map_err(|e| refused(format!("{PRODUCER_EPOCH}: {e}")))?;
+            .map_err(|e| refused(format!("{COLLECTOR_INSTANCE_ID}: {e}")))?;
         if !name
             .strip_suffix(&view_metric_name("", node_id as u64))
             .is_some_and(|source| !source.is_empty())
@@ -786,17 +786,17 @@ impl<B: SampleBuilder> Walk<'_, B> {
         let views = &mut self.decoded.view_states.views;
         if let Some(index) = views.iter().position(|view| {
             view.node_id == node_id
-                && view.producer_epoch == producer_epoch
+                && view.collector_instance_id == collector_instance_id
                 && view.plan_id == plan_id
-                && view.key == key
+                && view.view_state_key == view_state_key
         }) {
             return Ok(Some(index));
         }
         views.push(CollectorViewStates {
             plan_id,
             node_id,
-            key,
-            producer_epoch,
+            view_state_key,
+            collector_instance_id,
             series: Vec::new(),
         });
         Ok(Some(views.len() - 1))
@@ -816,20 +816,18 @@ impl<B: SampleBuilder> Walk<'_, B> {
     ) -> Result<(), OtlpError> {
         let (attributes_field, flags_field) = kind.attributes_and_flags_fields();
         let (mut start_nanos, mut time_nanos, mut flags) = (0u64, 0u64, 0u64);
-        let mut envelope = None;
+        let mut framed = None;
         let mut pairs = Vec::new();
         let mut reader = Reader::new(point);
         while let Some((field, value)) = reader.field()? {
             match (field, value) {
                 (field, Value::Bytes(attribute)) if field == attributes_field => {
                     match key_value(attribute)? {
-                        (ENVELOPE_ATTRIBUTE, AttributeValue::Bytes(bytes)) => {
-                            envelope = Some(bytes)
-                        }
-                        (ENVELOPE_ATTRIBUTE, AttributeValue::Text(_)) => {
+                        (STATE_ATTRIBUTE, AttributeValue::Bytes(bytes)) => framed = Some(bytes),
+                        (STATE_ATTRIBUTE, AttributeValue::Text(_)) => {
                             return Err(OtlpError::ViewIdentity {
                                 metric: name.to_string(),
-                                reason: format!("{ENVELOPE_ATTRIBUTE} is not bytes"),
+                                reason: format!("{STATE_ATTRIBUTE} is not bytes"),
                             })
                         }
                         pair => pairs.push(pair),
@@ -845,23 +843,17 @@ impl<B: SampleBuilder> Walk<'_, B> {
         if flags & FLAG_NO_RECORDED_VALUE != 0 {
             return Ok(());
         }
-        let Some(envelope) = envelope else {
+        let Some(framed) = framed else {
             return Err(OtlpError::ViewIdentity {
                 metric: name.to_string(),
-                reason: format!("a point has no {ENVELOPE_ATTRIBUTE} bytes"),
+                reason: format!("a point has no {STATE_ATTRIBUTE} bytes"),
             });
         };
         let (sequence, state_bytes) =
-            StateSequence::unframe(envelope).map_err(|reason| OtlpError::ViewIdentity {
+            StateSequence::unframe(framed).map_err(|reason| OtlpError::ViewIdentity {
                 metric: name.to_string(),
-                reason: format!("{ENVELOPE_ATTRIBUTE}: {reason}"),
+                reason: format!("{STATE_ATTRIBUTE}: {reason}"),
             })?;
-        // The frame checked that a full is sequence 0 and a delta's base
-        // the sequence before.
-        let kind = match sequence.checked_sub(1) {
-            None => StateKind::Full,
-            Some(base_sequence) => StateKind::Delta { base_sequence },
-        };
         if self.decoded.samples.len() >= self.max_points {
             return Err(OtlpError::TooManyPoints(self.point_limit));
         }
@@ -876,30 +868,29 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .or_insert_with_key(|(_, labels)| {
                 series.push(CollectorSeriesStates {
                     labels: labels.clone(),
-                    records: Vec::new(),
+                    states: Vec::new(),
                 });
                 series.len() - 1
             });
-        series[index].records.push(ViewStateRecord {
+        series[index].states.push(WindowState {
             window_start_ms: (start_nanos / 1_000_000) as i64,
             window_end_ms: (time_nanos / 1_000_000) as i64,
             state_bytes: state_bytes.to_vec(),
             sequence,
-            kind,
         });
         Ok(())
     }
 }
 
 /// Whether an attribute is a sketch payload (a collector state's
-/// `sketch.envelope` included): bytes under one of the sketch payload keys.
+/// `asap.state` included): bytes under one of the sketch payload keys.
 fn is_sketch_payload(key: &str, value: &AttributeValue) -> bool {
     matches!(
         key,
         "kll.sketch_payload"
             | "cms.sketch_payload"
             | "countsketch.sketch_payload"
-            | ENVELOPE_ATTRIBUTE
+            | STATE_ATTRIBUTE
     ) && matches!(value, AttributeValue::Bytes(_))
 }
 

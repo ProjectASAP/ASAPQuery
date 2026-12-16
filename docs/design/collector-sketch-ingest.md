@@ -443,7 +443,7 @@ structure of raw samples; only the Record content differs:
 |---|---|---|---|---|
 | Schema (per metric) | `Metric`: name, type, unit | the source metric's unit and description; name `<metric>.asap_view.<node_id>`, type Summary; `metadata`: `asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection` (serde JSON text), `asap.collector_instance_id` | `views[]`: `plan_id`, `node_id`, `view_state_key`, `view_selection`, `collector_instance_id` | Find the view by the match key, check the name |
 | Dictionary (per series) | Resource + Scope + point attributes → labels | identical: the source samples' Resource, Scope and point attributes, as received | `views[].series[].labels` | The raw path's label function; interned as the raw path interns |
-| Record (per point) | `time_unix_nano` + value | window `(start_time_unix_nano, time_unix_nano]`; point attribute `asap.state` (the state bytes behind the record's sequence frame: sequence, full or delta, base) | `series[].states[]`: `window_end_ms`, `state_bytes`, `sequence`, `full_or_delta` | Stage, apply by state sequence, merge, commit (§6, §8) |
+| Record (per point) | `time_unix_nano` + value | window `(start_time_unix_nano, time_unix_nano]`; point attribute `asap.state` (the state bytes behind the record's sequence frame: sequence, full or delta, base) | `series[].states[]`: `window_end_ms`, `state_bytes`, `sequence` | Stage, apply by state sequence, merge, commit (§6, §8) |
 
 **Which view.** A record belongs to its Metric entry, whose metadata
 carries the view identity, so every record names its view through its
@@ -526,8 +526,7 @@ erDiagram
     RECORD{
         window_end_ms i64 "inclusive; start = end - width"
         state_bytes bytes "asap.state behind its sequence frame: a full or a delta state"
-        sequence u64 "sequence frame; 0 for a full (section 8)"
-        full_or_delta FullOrDelta "sequence frame: full, or delta with its base"
+        sequence u64 "sequence frame; 0 for a full, else a delta onto sequence - 1 (section 8)"
     }
 ```
 
@@ -996,19 +995,9 @@ pub struct WindowState {
     /// accumulator (§1): a full state, or a delta's state of the samples
     /// since its base (§8).
     pub state_bytes: Vec<u8>,
-    /// Its place in its state sequence (sequence frame), 0 for a full.
+    /// Its place in its state sequence (sequence frame): 0 for a full,
+    /// else a delta onto record `sequence − 1`.
     pub sequence: u64,
-    /// Full, or delta with its base (sequence frame).
-    pub full_or_delta: FullOrDelta,
-}
-
-/// Whether a record starts its state sequence or applies onto its base.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FullOrDelta {
-    /// Sequence 0: the state sequence's state so far.
-    Full,
-    /// The state of the samples since `base_sequence` (`sequence − 1`).
-    Delta { base_sequence: u64 },
 }
 ```
 

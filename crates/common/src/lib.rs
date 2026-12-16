@@ -30,8 +30,7 @@ pub use query_result::{
 };
 pub use summary_state::holds_order_sensitive_state;
 pub use view_states::{
-    CollectorSeriesStates, CollectorViewStates, StateKind, ViewStateBatch, ViewStateKey,
-    ViewStateRecord,
+    CollectorSeriesStates, CollectorViewStates, ViewStateBatch, ViewStateKey, WindowState,
 };
 
 /// The largest time, in milliseconds either side of the epoch, the data

@@ -14,13 +14,13 @@
 //!    failing a check is rejected with a reason.
 //! 2. [`Staging::stage`], on the ingest coordinator: each record is
 //!    checked against its `(view, series, window)` state sequences (§8): a full
-//!    of a new producer epoch starts a state sequence, a delta onto its state sequence's
+//!    of a new collector instance id starts a state sequence, a delta onto its state sequence's
 //!    last applied record continues it, and either is merged into the
 //!    series' state (staged, or, for a committed window still kept, merged
 //!    into it later: [`crate::ingestion::Precompute::merge_late`]). A
 //!    record already applied is a duplicate. A delta that comes before its
-//!    base (a collector exporting concurrently, or retrying) is held in a
-//!    reorder buffer and applied when its base is. Once one has waited the
+//!    base (a collector exporting concurrently, or retrying) is held,
+//!    waiting for its base, and applied when its base is. Once one has waited the
 //!    collector's declared close delay plus the skew allowance with its
 //!    base still missing
 //!    ([`Staging::expire_held`]), its window is marked incomplete
@@ -49,7 +49,7 @@ use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
-use common::{StateKind, ViewStateBatch, MAX_TIME_MS};
+use common::{ViewStateBatch, MAX_TIME_MS};
 use internal_metrics::Metrics;
 use storage::persist::Asapv1Decoder;
 use storage::series_ids::{intern_pairs, Series};
@@ -101,16 +101,14 @@ impl TryFrom<&common::CollectorViewsFile> for CollectorViewOptions {
     /// The collector views a collector-views file lists, of its plan;
     /// windows close on the clock after the collector's declared close
     /// delay plus the skew allowance, and a record is held for its base
-    /// as long. Errs for a file without `window_close_delay_ms` (the
-    /// collector reads such a file; the control plane always writes it).
+    /// as long.
     fn try_from(file: &common::CollectorViewsFile) -> anyhow::Result<Self> {
-        let window_close_delay_ms = file.window_close_delay_ms.ok_or_else(|| {
-            anyhow::anyhow!("the collector-views file has no window_close_delay_ms")
-        })?;
         Ok(Self {
             plan_id: Some(file.plan_id.clone()),
-            views: file.outputs.iter().copied().collect(),
-            close_wait_ms: window_close_delay_ms.saturating_add(CLOCK_SKEW_ALLOWANCE_MS),
+            views: file.dag.roots.iter().copied().collect(),
+            close_wait_ms: file
+                .window_close_delay_ms
+                .saturating_add(CLOCK_SKEW_ALLOWANCE_MS),
         })
     }
 }
@@ -137,17 +135,17 @@ pub mod reject {
 pub struct CollectorStateIngestReport {
     /// Staged: the first state of its series and window.
     pub staged: u64,
-    /// Ignored: its (epoch, sequence) was already applied or is already held.
+    /// Ignored: its (instance id, sequence) was already applied or is already held.
     pub duplicate: u64,
     /// Merged into the state staged for its series and window.
     pub merged: u64,
     /// Of a closed window still kept: merged into it.
-    pub late_merged: u64,
+    pub merged_late: u64,
     /// Dropped: its window is past its view's retention.
-    pub late_dropped: u64,
+    pub dropped_late: u64,
     /// Held for its base: a delta that came before its state sequence's previous
     /// record (or before its state sequence's full). It is applied when the base
-    /// comes, or its window is marked incomplete once the reorder wait
+    /// comes, or its window is marked incomplete once the base wait
     /// passes ([`CollectorViewOptions::close_wait_ms`]); either is
     /// counted then, in the outcome metric.
     pub held: u64,
@@ -169,8 +167,8 @@ impl std::ops::AddAssign for CollectorStateIngestReport {
         self.staged += other.staged;
         self.duplicate += other.duplicate;
         self.merged += other.merged;
-        self.late_merged += other.late_merged;
-        self.late_dropped += other.late_dropped;
+        self.merged_late += other.merged_late;
+        self.dropped_late += other.dropped_late;
         self.held += other.held;
         self.incomplete += other.incomplete;
         for (reason, count) in other.rejected {
@@ -179,19 +177,20 @@ impl std::ops::AddAssign for CollectorStateIngestReport {
     }
 }
 
-/// What happened to a staged state or a window, as the
-/// `asap_collector_states_*` series' `outcome`.
+/// What happened to a staged state (`asap_collector_states_total`'s
+/// `outcome`) or a window (`asap_collector_view_windows_total`'s `outcome`:
+/// [`COMMITTED`](outcome::COMMITTED), [`EMPTY`](outcome::EMPTY)).
 pub mod outcome {
     pub const STAGED: &str = "staged";
     pub const DUPLICATE: &str = "duplicate";
     pub const MERGED: &str = "merged";
     /// Of a closed window still kept: merged into it (or stored with it).
-    pub const LATE_MERGED: &str = "late_merged";
+    pub const MERGED_LATE: &str = "merged_late";
     /// Its window was past its view's retention when it arrived.
-    pub const LATE_DROPPED: &str = "late_dropped";
+    pub const DROPPED_LATE: &str = "dropped_late";
     /// Held for its base (counted again when applied or not).
     pub const HELD: &str = "held";
-    /// Not applied: its base never came within the reorder wait, or its
+    /// Not applied: its base never came within the base wait, or its
     /// window is incomplete.
     pub const INCOMPLETE: &str = "incomplete";
     /// Staged for a window skipped as past the view's retention.
@@ -209,10 +208,10 @@ pub(crate) struct ArrivedState {
     pub series: &'static Series,
     pub end_ms: i64,
     /// The collector instance that sent it.
-    pub epoch: u64,
-    /// Its place in its state sequence.
+    pub collector_instance_id: u64,
+    /// Its place in its state sequence: 0 for a full, else a delta onto
+    /// record `sequence - 1`.
     pub sequence: u64,
-    pub kind: StateKind,
     pub state: Arc<dyn AggregateCore>,
 }
 
@@ -220,19 +219,19 @@ pub(crate) struct ArrivedState {
 /// records of it, applied through `last_sequence`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateSequence {
-    epoch: u64,
+    collector_instance_id: u64,
     last_sequence: u64,
 }
 
 /// What a record does to its `(view, series, window)`'s state sequences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Applies {
-    /// A full of a new epoch, or a delta onto its state sequence's last applied
+    /// A full of a new instance id, or a delta onto its state sequence's last applied
     /// record: its state is merged in.
     Merged,
-    /// Its `(epoch, sequence)` was applied already.
+    /// Its `(instance id, sequence)` was applied already.
     Duplicate,
-    /// A delta past its state sequence's next record, or of an epoch with no
+    /// A delta past its state sequence's next record, or of an instance id with no
     /// state sequence yet: its base has not come, so it waits for it.
     Ahead,
 }
@@ -241,23 +240,24 @@ impl ArrivedState {
     /// Applies this record to `state_sequences` (the series' state sequences in its
     /// window), §8's receiver rules.
     fn apply_to(&self, state_sequences: &mut Vec<StateSequence>) -> Applies {
-        match state_sequences.iter_mut().find(|l| l.epoch == self.epoch) {
+        match state_sequences
+            .iter_mut()
+            .find(|l| l.collector_instance_id == self.collector_instance_id)
+        {
             Some(state_sequence) if self.sequence <= state_sequence.last_sequence => {
                 Applies::Duplicate
             }
-            Some(state_sequence) => match self.kind {
-                StateKind::Delta { base_sequence }
-                    if base_sequence == state_sequence.last_sequence =>
-                {
+            Some(state_sequence) => match self.sequence.checked_sub(1) {
+                Some(base_sequence) if base_sequence == state_sequence.last_sequence => {
                     state_sequence.last_sequence = self.sequence;
                     Applies::Merged
                 }
                 _ => Applies::Ahead,
             },
-            None => match self.kind {
-                StateKind::Full => {
+            None => match self.sequence.checked_sub(1) {
+                None => {
                     let state_sequence = StateSequence {
-                        epoch: self.epoch,
+                        collector_instance_id: self.collector_instance_id,
                         last_sequence: self.sequence,
                     };
                     // Almost always the series' one state sequence: exact
@@ -269,18 +269,23 @@ impl ArrivedState {
                     }
                     Applies::Merged
                 }
-                StateKind::Delta { .. } => Applies::Ahead,
+                Some(_) => Applies::Ahead,
             },
         }
     }
 
     /// Where it is held while it waits for its base.
     fn held_key(&self) -> HeldKey {
-        (self.group, self.end_ms, self.series.id, self.epoch)
+        (
+            self.group,
+            self.end_ms,
+            self.series.id,
+            self.collector_instance_id,
+        )
     }
 }
 
-/// A held record's state sequence: `(group, window end, series id, epoch)`.
+/// A held record's state sequence: `(group, window end, series id, instance id)`.
 type HeldKey = (usize, i64, u32, u64);
 
 /// A record held for its base, since monotonic `since_ms`.
@@ -292,7 +297,7 @@ struct Held {
 /// One installed collector view.
 struct CollectorView {
     group: usize,
-    key: ViewStateKey,
+    view_state_key: ViewStateKey,
     /// The metric its `Scan` reads: its rows' `__name__`.
     source_metric: String,
     width_ms: i64,
@@ -353,6 +358,8 @@ pub(crate) struct CollectorViews {
     view_of_key: HashMap<ViewStateKey, PhysicalASAPNodeId>,
     /// Each collector view's group's view.
     view_of_group: HashMap<usize, PhysicalASAPNodeId>,
+    /// How far past the wall clock a state's window end may be before the
+    /// state is rejected (the ingestion's `max_future_ms`).
     max_future_ms: i64,
     /// When each (view, reason) rejection was last logged.
     logged: Mutex<HashMap<(Option<PhysicalASAPNodeId>, &'static str), Instant>>,
@@ -377,7 +384,7 @@ impl CollectorViews {
         let index = DagIndex::new(dag);
         let groups = precompute.views();
         let mut installed = HashMap::new();
-        for group in (0..groups.len()).filter(|&group| ingestion.is_collector(group)) {
+        for group in (0..groups.len()).filter(|&group| ingestion.is_collector_group(group)) {
             let [(view, schema)] = groups[group].as_slice() else {
                 unreachable!("a collector view's group holds that view alone")
             };
@@ -460,7 +467,7 @@ impl CollectorViews {
                 id,
                 CollectorView {
                     group,
-                    key: view.view_state_key().clone(),
+                    view_state_key: view.view_state_key().clone(),
                     source_metric,
                     width_ms,
                     decoder,
@@ -473,7 +480,7 @@ impl CollectorViews {
         Ok(Self {
             view_of_key: installed
                 .iter()
-                .map(|(&id, view)| (view.key.clone(), id))
+                .map(|(&id, view)| (view.view_state_key.clone(), id))
                 .collect(),
             view_of_group: installed
                 .iter()
@@ -499,8 +506,8 @@ impl CollectorViews {
         for states in batch.views {
             // The installed view of the state's key; `None` (counted and
             // logged as one view) when the installed plan has none.
-            let installed = self.view_of_key.get(&states.key).copied();
-            let epoch = states.producer_epoch;
+            let installed = self.view_of_key.get(&states.view_state_key).copied();
+            let collector_instance_id = states.collector_instance_id;
             let mut reject = |reason: &'static str, count: u64, detail: &dyn Fn() -> String| {
                 if count == 0 {
                     return;
@@ -510,14 +517,14 @@ impl CollectorViews {
                 self.log_rejection(installed, reason, detail);
             };
             let count = |series: &[common::CollectorSeriesStates]| -> u64 {
-                series.iter().map(|s| s.records.len() as u64).sum()
+                series.iter().map(|s| s.states.len() as u64).sum()
             };
             let Some(node_id) = installed else {
                 reject(reject::UNKNOWN_VIEW, count(&states.series), &|| {
                     format!(
                         "no collector view of the installed plan has view state key {:?} \
                          (sent as node {} of plan {})",
-                        states.key, states.node_id, states.plan_id
+                        states.view_state_key, states.node_id, states.plan_id
                     )
                 });
                 continue;
@@ -525,7 +532,7 @@ impl CollectorViews {
             let view = &self.views[&node_id];
             for series in states.series {
                 if series.labels.get("__name__") != Some(&view.source_metric) {
-                    reject(reject::NAME, series.records.len() as u64, &|| {
+                    reject(reject::NAME, series.states.len() as u64, &|| {
                         format!("a series' __name__ is not {}", view.source_metric)
                     });
                     continue;
@@ -536,7 +543,7 @@ impl CollectorViews {
                     .map(|(name, value)| (name.as_str(), value.as_str()))
                     .collect();
                 let interned = intern_pairs(&labels);
-                for record in series.records {
+                for record in series.states {
                     let end_ms = record.window_end_ms;
                     if end_ms.rem_euclid(view.width_ms) != 0
                         || record.window_start_ms != end_ms - view.width_ms
@@ -565,9 +572,8 @@ impl CollectorViews {
                         node_id,
                         series: interned,
                         end_ms,
-                        epoch,
+                        collector_instance_id,
                         sequence: record.sequence,
-                        kind: record.kind,
                         state,
                     });
                 }
@@ -594,11 +600,6 @@ impl CollectorViews {
         tracing::warn!(?view, reason, detail = %detail(), "collector states rejected");
     }
 
-    /// Whether group `group` is a collector view's.
-    pub fn builds(&self, group: usize) -> bool {
-        self.view_of_group.contains_key(&group)
-    }
-
     /// The view collector view group `group` builds.
     pub fn view_of_group(&self, group: usize) -> PhysicalASAPNodeId {
         self.view_of_group[&group]
@@ -608,7 +609,7 @@ impl CollectorViews {
     /// one row per series, as the view's own run writes them: the states
     /// in their view layout, as a computed window seals its states, so a
     /// collector window takes the memory of a computed one.
-    pub fn rows(&self, window: ClosedWindow, states: Vec<Staged>) -> Result<Computed, String> {
+    pub fn rows(&self, window: ClosedWindow, states: Vec<StagedState>) -> Result<Computed, String> {
         let group = window.group;
         let view = &self.views[&self.view_of_group(group)];
         let family = view.schema.fields[view.state_column].dtype.clone();
@@ -649,7 +650,7 @@ impl CollectorViews {
 }
 
 /// One series' state of one window, staged until the window commits.
-pub(crate) struct Staged {
+pub(crate) struct StagedState {
     series: &'static Series,
     state: Arc<dyn AggregateCore>,
     /// The state sequences merged into it: a record already applied is a
@@ -663,17 +664,17 @@ pub(crate) struct Staged {
 #[derive(Default)]
 pub(crate) struct Staging {
     /// By `(group, window end)`, then by series id.
-    windows: BTreeMap<(usize, i64), BTreeMap<u32, Staged>>,
+    windows: BTreeMap<(usize, i64), BTreeMap<u32, StagedState>>,
     /// Per committed window still kept, by `(group, window end)`, its
     /// series' state sequences: `(series id, state_sequence)` sorted by series id, a
-    /// series with several epochs in adjacent entries (24 bytes a state sequence).
-    committed: BTreeMap<(usize, i64), Vec<(u32, StateSequence)>>,
+    /// series with several collector instance ids in adjacent entries (24 bytes a state sequence).
+    committed_window_sequences: BTreeMap<(usize, i64), Vec<(u32, StateSequence)>>,
     /// The windows a broken state sequence made incomplete, while kept: their
     /// records are no longer applied.
     incomplete: BTreeSet<(usize, i64)>,
-    /// The records that came before their base, by state sequence and sequence:
-    /// the reorder buffer. Each is applied when its base is, or marks its
-    /// window incomplete once the reorder wait passes
+    /// The records that came before their base, by state sequence and sequence,
+    /// waiting for their base. Each is applied when its base is, or marks its
+    /// window incomplete once the base wait passes
     /// ([`Self::expire_held`]).
     held: BTreeMap<HeldKey, BTreeMap<u64, Held>>,
 }
@@ -701,10 +702,10 @@ fn set_state_sequences(
 
 /// What [`Staging::stage`] did with a request's states.
 #[derive(Default)]
-pub(crate) struct StagedRequest {
+pub(crate) struct StageOutcome {
     pub report: CollectorStateIngestReport,
     /// States of closed windows still kept, by window, to merge into them.
-    pub late: BTreeMap<ClosedWindow, Vec<Staged>>,
+    pub late: BTreeMap<ClosedWindow, Vec<StagedState>>,
 }
 
 /// What applying one record needs of the ingestion, read once per request.
@@ -740,8 +741,8 @@ impl Staging {
         ingestion: &mut Ingestion,
         now: ClockReading,
         metrics: &Metrics,
-    ) -> StagedRequest {
-        let mut request = StagedRequest::default();
+    ) -> StageOutcome {
+        let mut outcome = StageOutcome::default();
         let mut oldest: BTreeMap<usize, i64> = BTreeMap::new();
         for state in &states {
             let end = oldest.entry(state.group).or_insert(state.end_ms);
@@ -755,7 +756,8 @@ impl Staging {
             closed_through: ingestion.refreshed_through(),
         };
         // Committed windows no longer kept take no more states.
-        self.committed.retain(|window, _| windows.kept(window));
+        self.committed_window_sequences
+            .retain(|window, _| windows.kept(window));
         self.incomplete.retain(|window| windows.kept(window));
         let mut newest: BTreeMap<usize, i64> = BTreeMap::new();
         for arrived in states {
@@ -767,7 +769,7 @@ impl Staging {
             let mut next = Some(arrived);
             while let Some(arrived) = next.take() {
                 let (key, sequence) = (arrived.held_key(), arrived.sequence);
-                let applies = self.apply(arrived, &windows, now, &mut request, metrics);
+                let applies = self.apply(arrived, &windows, now, &mut outcome, metrics);
                 if applies == Some(Applies::Merged) {
                     if let Some(held) = self.held.get_mut(&key) {
                         next = held.remove(&(sequence + 1)).map(|held| held.state);
@@ -781,7 +783,7 @@ impl Staging {
         for (group, end_ms) in newest {
             ingestion.collector_arrived(group, end_ms, now);
         }
-        request
+        outcome
     }
 
     /// Applies one record (see [`Self::stage`]); what it did to its
@@ -792,18 +794,18 @@ impl Staging {
         arrived: ArrivedState,
         windows: &WindowsNow,
         now: ClockReading,
-        request: &mut StagedRequest,
+        outcome: &mut StageOutcome,
         metrics: &Metrics,
     ) -> Option<Applies> {
         let view = arrived.node_id;
         let key = (arrived.group, arrived.end_ms);
-        let report = &mut request.report;
+        let report = &mut outcome.report;
         let closed = windows.closed(arrived.group, arrived.end_ms);
         if closed && !windows.kept(&key) {
-            report.late_dropped += 1;
+            report.dropped_late += 1;
             metrics
                 .collector_states
-                .outcome(view, outcome::LATE_DROPPED, 1);
+                .outcome(view, outcome::DROPPED_LATE, 1);
             return None;
         }
         if self.incomplete.contains(&key) {
@@ -815,12 +817,14 @@ impl Staging {
         }
         let series = arrived.series.id;
         let mut state_sequences_after = if closed {
-            self.committed.get(&key).map(|state_sequences| {
-                state_sequences[series_range(state_sequences, series)]
-                    .iter()
-                    .map(|&(_, state_sequence)| state_sequence)
-                    .collect()
-            })
+            self.committed_window_sequences
+                .get(&key)
+                .map(|state_sequences| {
+                    state_sequences[series_range(state_sequences, series)]
+                        .iter()
+                        .map(|&(_, state_sequence)| state_sequence)
+                        .collect()
+                })
         } else {
             self.windows
                 .get(&key)
@@ -858,22 +862,22 @@ impl Staging {
             Applies::Merged if closed => {
                 // A closed window still kept: merged in by the late path.
                 set_state_sequences(
-                    self.committed.entry(key).or_default(),
+                    self.committed_window_sequences.entry(key).or_default(),
                     series,
                     &state_sequences_after,
                 );
-                report.late_merged += 1;
+                report.merged_late += 1;
                 metrics
                     .collector_states
-                    .outcome(view, outcome::LATE_MERGED, 1);
-                request
+                    .outcome(view, outcome::MERGED_LATE, 1);
+                outcome
                     .late
                     .entry(ClosedWindow {
                         group: arrived.group,
                         end_ms: arrived.end_ms,
                     })
                     .or_default()
-                    .push(Staged {
+                    .push(StagedState {
                         series: arrived.series,
                         state: arrived.state,
                         state_sequences: Vec::new(),
@@ -885,7 +889,7 @@ impl Staging {
                     None => {
                         series.insert(
                             arrived.series.id,
-                            Staged {
+                            StagedState {
                                 series: arrived.series,
                                 state: arrived.state,
                                 state_sequences: state_sequences_after,
@@ -916,10 +920,10 @@ impl Staging {
         Some(applies)
     }
 
-    /// Gives up on the records held longer than the reorder wait at `now`
+    /// Gives up on the records held longer than the base wait at `now`
     /// (their base never came): each one's window, if still kept, is marked
     /// incomplete, and every record held for it is dropped, counted
-    /// `incomplete` (or `late_dropped` for a window past retention).
+    /// `incomplete` (or `dropped_late` for a window past retention).
     /// Returns the windows newly marked, for the view store.
     pub fn expire_held(
         &mut self,
@@ -959,7 +963,7 @@ impl Staging {
                     let what = if kept {
                         outcome::INCOMPLETE
                     } else {
-                        outcome::LATE_DROPPED
+                        outcome::DROPPED_LATE
                     };
                     metrics
                         .collector_states
@@ -977,9 +981,9 @@ impl Staging {
     /// when none is (it is then stored empty). Their state sequences are kept
     /// while the window is, so a record already applied is a duplicate and
     /// a delta finds its base.
-    pub fn take(&mut self, window: ClosedWindow) -> Vec<Staged> {
+    pub fn take(&mut self, window: ClosedWindow) -> Vec<StagedState> {
         let key = (window.group, window.end_ms);
-        let staged: Vec<Staged> = self
+        let staged: Vec<StagedState> = self
             .windows
             .remove(&key)
             .map(|series| series.into_values().collect())
@@ -987,9 +991,12 @@ impl Staging {
         if !staged.is_empty() {
             // Kept for the view's retention: exact capacity. `staged` is
             // in series order, so the new window's list is sorted as built.
-            let state_sequences = self.committed.entry(key).or_insert_with(|| {
-                Vec::with_capacity(staged.iter().map(|state| state.state_sequences.len()).sum())
-            });
+            let state_sequences = self
+                .committed_window_sequences
+                .entry(key)
+                .or_insert_with(|| {
+                    Vec::with_capacity(staged.iter().map(|state| state.state_sequences.len()).sum())
+                });
             if state_sequences.is_empty() {
                 state_sequences.extend(staged.iter().flat_map(|state| {
                     state
@@ -1062,7 +1069,7 @@ mod tests {
             &collector,
         )
         .unwrap();
-        assert!(ingestion.is_collector(0));
+        assert!(ingestion.is_collector_group(0));
         (ingestion, precompute.width_ms(0))
     }
 
@@ -1144,7 +1151,7 @@ mod tests {
                 sketch.try_add(&value).unwrap();
             }
             let job = format!("job-{series}");
-            staged.push(Staged {
+            staged.push(StagedState {
                 series: intern_pairs(&[("__name__", "data"), ("job", &job)]),
                 state: view.decoder.decode(&sketch.to_asapv1().unwrap()).unwrap(),
                 state_sequences: Vec::new(),
@@ -1183,11 +1190,11 @@ mod tests {
     }
 
     /// A committed window's state sequences stay sorted by series, each series'
-    /// state sequences adjacent, as series and epochs are added and replaced.
+    /// state sequences adjacent, as series and collector instance ids are added and replaced.
     #[test]
     fn committed_state_sequences_stay_sorted_by_series() {
-        let state_sequence = |epoch, last_sequence| StateSequence {
-            epoch,
+        let state_sequence = |collector_instance_id, last_sequence| StateSequence {
+            collector_instance_id,
             last_sequence,
         };
         let mut state_sequences = vec![(3, state_sequence(1, 0)), (7, state_sequence(1, 2))];
@@ -1213,23 +1220,22 @@ mod tests {
         assert_eq!(series_range(&state_sequences, 9), 4..5);
     }
 
-    /// A record of the one series' state sequence of epoch `epoch` in the window
+    /// A record of the one series' state sequence of instance id `collector_instance_id` in the window
     /// ending `end_ms` of group `group`: sequence `sequence`, a full when 0,
     /// else a delta on the record before.
-    fn record(group: usize, end_ms: i64, epoch: u64, sequence: u64) -> ArrivedState {
+    fn record(
+        group: usize,
+        end_ms: i64,
+        collector_instance_id: u64,
+        sequence: u64,
+    ) -> ArrivedState {
         ArrivedState {
             group,
             node_id: 0,
             series: intern_pairs(&[("__name__", "data"), ("job", "collector-unit")]),
             end_ms,
-            epoch,
+            collector_instance_id,
             sequence,
-            kind: match sequence {
-                0 => StateKind::Full,
-                n => StateKind::Delta {
-                    base_sequence: n - 1,
-                },
-            },
             state: Arc::new(DDSketchAccumulator::new(0.05)),
         }
     }
@@ -1245,9 +1251,9 @@ mod tests {
         let mut staging = Staging::default();
         let earlier = 100 * width;
         let newest = earlier + width;
-        // The newest window first, then the earlier one, a second epoch's
+        // The newest window first, then the earlier one, a second instance id's
         // full of the newest (a restarted collector) and a repeat.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![
                 record(0, newest, 1, 0),
                 record(0, earlier, 1, 0),
@@ -1258,9 +1264,9 @@ mod tests {
             ClockReading::default(),
             &metrics,
         );
-        let report = request.report;
+        let report = outcome.report;
         assert_eq!((report.staged, report.merged, report.duplicate), (2, 1, 1));
-        assert!(request.late.is_empty());
+        assert!(outcome.late.is_empty());
         let closed = ingestion.close();
         assert_eq!(
             closed.iter().map(|w| w.end_ms).collect::<Vec<_>>(),
@@ -1272,7 +1278,7 @@ mod tests {
         // Later records of the committed windows: a delta on its base
         // merges, records applied already (committed, or merged later)
         // are duplicates.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![
                 record(0, earlier, 1, 1),
                 record(0, earlier, 1, 1),
@@ -1284,10 +1290,10 @@ mod tests {
             &metrics,
         );
         assert_eq!(
-            (request.report.late_merged, request.report.duplicate),
+            (outcome.report.merged_late, outcome.report.duplicate),
             (1, 3)
         );
-        let windows: Vec<i64> = request.late.keys().map(|w| w.end_ms).collect();
+        let windows: Vec<i64> = outcome.late.keys().map(|w| w.end_ms).collect();
         assert_eq!(windows, [earlier]);
         // A request two windows on: the window between closes with no
         // state; its records coming later are to store it with, and a
@@ -1305,36 +1311,36 @@ mod tests {
             staging.take(*window);
         }
         let between = newest + width;
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, between, 1, 0), record(0, between, 1, 0)],
             &mut ingestion,
             ClockReading::default(),
             &metrics,
         );
         assert_eq!(
-            (request.report.late_merged, request.report.duplicate),
+            (outcome.report.merged_late, outcome.report.duplicate),
             (1, 1)
         );
         assert_eq!(
-            request.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
+            outcome.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
             [between]
         );
         // One past the view's retention is late.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, earlier - 100 * width, 1, 0)],
             &mut ingestion,
             ClockReading::default(),
             &metrics,
         );
-        assert_eq!(request.report.late_dropped, 1);
-        assert!(request.late.is_empty());
+        assert_eq!(outcome.report.dropped_late, 1);
+        assert!(outcome.late.is_empty());
     }
 
-    /// Two corrections with equal bytes (two late samples of equal value)
+    /// Two late states with equal bytes (two late samples of equal value)
     /// are two records, sequences 1 and 2: both merge. The old duplicate
     /// check by bytes kept only the first.
     #[test]
-    fn corrections_with_equal_bytes_both_merge() {
+    fn late_states_with_equal_bytes_both_merge() {
         let (mut ingestion, width) = ingestion();
         let metrics = Metrics::new(&[]);
         let mut staging = Staging::default();
@@ -1348,17 +1354,17 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, end, 1, 1), record(0, end, 1, 2)],
             &mut ingestion,
             ClockReading::default(),
             &metrics,
         );
         assert_eq!(
-            (request.report.late_merged, request.report.duplicate),
+            (outcome.report.merged_late, outcome.report.duplicate),
             (2, 0)
         );
-        assert_eq!(request.late.values().map(Vec::len).sum::<usize>(), 2);
+        assert_eq!(outcome.late.values().map(Vec::len).sum::<usize>(), 2);
     }
 
     /// Monotonic (and wall-clock) time `ms`.
@@ -1370,7 +1376,7 @@ mod tests {
     }
 
     /// A collector exporting concurrently: a delta that comes before its
-    /// state sequence's previous record, and a new epoch's delta before its full,
+    /// state sequence's previous record, and a new instance id's delta before its full,
     /// are held, then applied in order once their bases come (in a closed
     /// window through the late merge path, in an open one staged). A
     /// repeat of a held record is a duplicate. Nothing is incomplete.
@@ -1389,7 +1395,7 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![
                 record(0, first, 1, 3),
                 record(0, first, 1, 2),
@@ -1400,25 +1406,25 @@ mod tests {
             at(10),
             &metrics,
         );
-        let report = &request.report;
+        let report = &outcome.report;
         assert_eq!(
-            (report.held, report.duplicate, report.late_merged),
+            (report.held, report.duplicate, report.merged_late),
             (3, 1, 0)
         );
-        assert!(request.late.is_empty());
-        let request = staging.stage(
+        assert!(outcome.late.is_empty());
+        let outcome = staging.stage(
             vec![record(0, first, 1, 1), record(0, first, 2, 0)],
             &mut ingestion,
             at(20),
             &metrics,
         );
-        let report = &request.report;
+        let report = &outcome.report;
         assert_eq!(
-            (report.late_merged, report.held, report.incomplete),
+            (report.merged_late, report.held, report.incomplete),
             (5, 0, 0)
         );
         assert_eq!(
-            request.late[&ClosedWindow {
+            outcome.late[&ClosedWindow {
                 group: 0,
                 end_ms: first
             }]
@@ -1427,43 +1433,43 @@ mod tests {
         );
         assert!(staging.held.is_empty());
         assert_eq!(
-            staging.committed[&(0, first)]
+            staging.committed_window_sequences[&(0, first)]
                 .iter()
                 .map(|&(_, state_sequence)| state_sequence)
                 .collect::<Vec<_>>(),
             vec![
                 StateSequence {
-                    epoch: 1,
+                    collector_instance_id: 1,
                     last_sequence: 3
                 },
                 StateSequence {
-                    epoch: 2,
+                    collector_instance_id: 2,
                     last_sequence: 1
                 }
             ]
         );
         // An open window: the delta first, then its full, in one request.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, second, 1, 1), record(0, second, 1, 0)],
             &mut ingestion,
             at(30),
             &metrics,
         );
-        let report = &request.report;
+        let report = &outcome.report;
         assert_eq!((report.held, report.staged, report.merged), (1, 1, 1));
         assert!(staging
             .expire_held(&ingestion, at(1_000_000), &metrics)
             .is_empty());
     }
 
-    /// A held record whose base has not come once the reorder wait (the
+    /// A held record whose base has not come once the base wait (the
     /// collector's declared close delay plus the skew allowance) has passed
     /// marks its window
     /// incomplete, once, and the window's other held records are dropped;
     /// later records of the window are not applied. Before the wait,
     /// nothing is marked; other windows are untouched.
     #[test]
-    fn a_base_missing_past_the_reorder_wait_marks_its_window_incomplete() {
+    fn a_base_missing_past_the_base_wait_marks_its_window_incomplete() {
         let (mut ingestion, width) = ingestion();
         let wait = CollectorViewOptions::default().close_wait_ms as i64;
         let metrics = Metrics::new(&[]);
@@ -1478,15 +1484,15 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        // A gap in the first window (sequence 1 lost), and a new epoch's
+        // A gap in the first window (sequence 1 lost), and a new instance id's
         // delta whose full was lost.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, first, 1, 2), record(0, first, 2, 1)],
             &mut ingestion,
             at(100),
             &metrics,
         );
-        assert_eq!(request.report.held, 2);
+        assert_eq!(outcome.report.held, 2);
         assert!(staging
             .expire_held(&ingestion, at(100 + wait - 1), &metrics)
             .is_empty());
@@ -1499,16 +1505,16 @@ mod tests {
         );
         assert!(staging.held.is_empty());
         // Its base, late: the window is incomplete, nothing is applied.
-        let request = staging.stage(
+        let outcome = staging.stage(
             vec![record(0, first, 1, 1), record(0, second, 1, 1)],
             &mut ingestion,
             at(200 + wait),
             &metrics,
         );
-        let report = &request.report;
-        assert_eq!((report.incomplete, report.late_merged), (1, 1));
+        let report = &outcome.report;
+        assert_eq!((report.incomplete, report.merged_late), (1, 1));
         assert_eq!(
-            request.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
+            outcome.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
             [second]
         );
         // An open window's delta whose full never comes.
@@ -1531,16 +1537,15 @@ mod tests {
     }
 
     /// A collector-views file's declared close delay, plus the skew
-    /// allowance, is the idle close and the reorder wait.
+    /// allowance, is the idle close and the base wait.
     #[test]
     fn the_idle_close_is_the_files_close_delay_plus_skew() {
         let plan = one_query_plan("sum_over_time(data[1m])", false);
         let file = common::CollectorViewsFile {
-            planner_wire_version: 16,
+            installable_plan_wire_version: 16,
             plan_id: plan.dag.plan_id(),
             backend_reads_raw: BTreeMap::new(),
-            window_close_delay_ms: Some(3_000),
-            outputs: Vec::new(),
+            window_close_delay_ms: 3_000,
             dag: plan.dag.clone(),
         };
         let options = CollectorViewOptions::try_from(&file).unwrap();
@@ -1559,15 +1564,18 @@ mod tests {
         let chain = views[0].node_id;
         for read_raw in [true, false] {
             let file = common::CollectorViewsFile {
-                planner_wire_version: 16,
+                installable_plan_wire_version: 16,
                 plan_id: plan.dag.plan_id(),
                 backend_reads_raw: BTreeMap::from([
                     ("data".to_string(), read_raw),
                     ("other".to_string(), false),
                 ]),
-                window_close_delay_ms: Some(3_000),
-                outputs: vec![chain],
-                dag: plan.dag.clone(),
+                window_close_delay_ms: 3_000,
+                dag: {
+                    let mut dag = plan.dag.clone();
+                    dag.roots = vec![chain];
+                    dag
+                },
             };
             let (ingestion, _) = Ingestion::new(
                 &plan.dag,
@@ -1663,7 +1671,7 @@ mod tests {
             );
         }
         let merged: Arc<dyn AggregateCore> = Arc::from(first.merge_with(&*second).unwrap());
-        let staged = vec![Staged {
+        let staged = vec![StagedState {
             series: intern_pairs(&[("__name__", "data"), ("job", "exact-unit")]),
             state: merged,
             state_sequences: Vec::new(),
@@ -1728,7 +1736,7 @@ mod tests {
         let partial = intern_pairs(&[("__name__", "data"), ("region", "us")]);
         let staged = [full, partial]
             .into_iter()
-            .map(|series| Staged {
+            .map(|series| StagedState {
                 series,
                 state: state(),
                 state_sequences: Vec::new(),

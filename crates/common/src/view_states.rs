@@ -26,10 +26,10 @@ pub struct CollectorViewStates {
     pub node_id: PhysicalASAPNodeId,
     /// The view's `MaterializedView::view_state_key()`, as the collector
     /// read it from its copy of the plan: what finds the installed view.
-    pub key: ViewStateKey,
-    /// The collector instance that sent the states (`asap.producer_epoch`):
-    /// a restarted collector has a new epoch, and new state sequences (§8).
-    pub producer_epoch: u64,
+    pub view_state_key: ViewStateKey,
+    /// The collector instance that sent the states (`asap.collector_instance_id`):
+    /// a restarted collector has a new instance id, and new state sequences (§8).
+    pub collector_instance_id: u64,
     pub series: Vec<CollectorSeriesStates>,
 }
 
@@ -39,13 +39,13 @@ pub struct CollectorSeriesStates {
     /// Built by the adapter's label function for raw samples; `__name__`
     /// is the source metric (the metric's name before `.asap_view.`).
     pub labels: LabelSet,
-    pub records: Vec<ViewStateRecord>,
+    pub states: Vec<WindowState>,
 }
 
 /// One state of one window `(window_start_ms, window_end_ms]` (Record tier):
 /// a record of its `(view, series, window)` state sequence (§8).
 #[derive(Debug, Clone, PartialEq)]
-pub struct ViewStateRecord {
+pub struct WindowState {
     pub window_start_ms: i64,
     pub window_end_ms: i64,
     /// The view's state encoding: ASAPv1 for a sketch, `[version][kind]`
@@ -53,18 +53,7 @@ pub struct ViewStateRecord {
     /// For a full, the state sequence's state so far; for a delta, the state of
     /// the samples since its base.
     pub state_bytes: Vec<u8>,
-    /// Its place in its state sequence: 0 for a full.
+    /// Its place in its state sequence: 0 for a full, else a delta onto
+    /// record `sequence - 1`.
     pub sequence: u64,
-    /// Full or delta, with a delta's base.
-    pub kind: StateKind,
-}
-
-/// Whether a record starts its state sequence or applies onto its base.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateKind {
-    /// Sequence 0: the state sequence's state so far.
-    Full,
-    /// The state of the samples since record `base_sequence`, which is
-    /// `sequence - 1`.
-    Delta { base_sequence: u64 },
 }

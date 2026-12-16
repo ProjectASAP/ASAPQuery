@@ -94,7 +94,7 @@ fn main() -> anyhow::Result<()> {
         println!(
             "wrote {} (collector views {:?}, backend reads raw {:?})",
             out.display(),
-            file.outputs,
+            file.dag.roots,
             file.backend_reads_raw,
         );
     }

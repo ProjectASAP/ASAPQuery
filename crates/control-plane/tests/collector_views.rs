@@ -104,7 +104,7 @@ fn a_leaf_sketch_chain_is_the_collector_view() {
     let plan = plan(&["quantile_over_time(0.99, data[5m])"], false);
     let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
     let chain = chain(&plan);
-    assert_eq!(file.outputs, [chain]);
+    assert_eq!(file.dag.roots, [chain]);
     assert_eq!(file.dag.roots, [chain]);
     assert_eq!(file.plan_id, plan.dag.plan_id());
     assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
@@ -146,7 +146,7 @@ fn a_leaf_exact_chain_is_the_collector_view() {
     .unwrap()["ASAP"]["SummaryTumblingWindowChain"]["summary_type"]
         .clone();
     assert_eq!(summary_type, json!({"ExactAggregate": ["Sum", "Sum"]}));
-    assert_eq!(file.outputs, [chain]);
+    assert_eq!(file.dag.roots, [chain]);
     assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
 }
 
@@ -170,9 +170,9 @@ fn exact_and_sketch_views_of_one_metric_all_go_to_the_collector() {
     let mut chains = nodes_of(&plan, "SummaryTumblingWindowChain");
     chains.sort();
     assert_eq!(chains.len(), 5, "DDSketch, Sum, Count, Min, Max");
-    let mut outputs = file.outputs.clone();
-    outputs.sort();
-    assert_eq!(outputs, chains, "{reasons:?}");
+    let mut roots = file.dag.roots.clone();
+    roots.sort();
+    assert_eq!(roots, chains, "{reasons:?}");
     assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
 }
 
@@ -187,7 +187,7 @@ fn an_undeclared_exact_accumulator_stays_in_the_backend() {
     none.as_object_mut().unwrap().remove("exact_accumulators");
     for capabilities in [no_sum, none] {
         let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities)).unwrap();
-        assert!(file.outputs.is_empty(), "{capabilities}");
+        assert!(file.dag.roots.is_empty(), "{capabilities}");
         assert!(matches!(
             reason(&reasons, chain(&plan)),
             Some(NotOnCollector::NotInCapabilities(what)) if what.contains("Sum")
@@ -203,7 +203,7 @@ fn what_the_capabilities_lack_stays_in_the_backend() {
     let quantile = plan(&["quantile_over_time(0.99, data[5m])"], false);
     let not_in = |capabilities: &Value, plan: &InstallablePlan, node| {
         let (file, reasons) = collector_sub_dag(plan, &parse(capabilities)).unwrap();
-        assert!(file.outputs.is_empty());
+        assert!(file.dag.roots.is_empty());
         match reason(&reasons, node) {
             Some(NotOnCollector::NotInCapabilities(what)) => what.clone(),
             other => panic!("{other:?}"),
@@ -228,12 +228,12 @@ fn what_the_capabilities_lack_stays_in_the_backend() {
     let selected = plan(&[r#"quantile_over_time(0.99, data{job="a"}[5m])"#], false);
     let (file, _) = collector_sub_dag(&selected, &parse(&capabilities())).unwrap();
     assert_eq!(
-        file.outputs,
+        file.dag.roots,
         [chain(&selected)],
         "an equality matcher is in the capabilities"
     );
     let (file, reasons) = collector_sub_dag(&regex, &parse(&capabilities())).unwrap();
-    assert!(file.outputs.is_empty());
+    assert!(file.dag.roots.is_empty());
     assert!(
         reasons.iter().any(
             |(_, r)| matches!(r, NotOnCollector::NotInCapabilities(what) if what.contains("Regex"))
@@ -307,7 +307,7 @@ fn an_operator_line_moves_the_cut_up() {
     let levels = nodes_of(&plan, "SummaryMergeWindows");
     assert!(!levels.is_empty(), "the plan has no wider level");
     let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
-    assert_eq!(file.outputs, [chain(&plan)]);
+    assert_eq!(file.dag.roots, [chain(&plan)]);
     assert!(matches!(
         reason(&reasons, levels[0]),
         Some(NotOnCollector::NotInCapabilities(what)) if what.contains("SummaryMergeWindows")
@@ -319,7 +319,7 @@ fn an_operator_line_moves_the_cut_up() {
         .push(json!({"kind": "SummaryMergeWindows"}));
     let (file, _) = collector_sub_dag(&plan, &parse(&merging)).unwrap();
     for level in &levels {
-        assert!(file.outputs.contains(level), "{:?}", file.outputs);
+        assert!(file.dag.roots.contains(level), "{:?}", file.dag.roots);
     }
 }
 
@@ -334,7 +334,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
     let (file, _) = collector_sub_dag(&plan, &parse(&declared)).unwrap();
     let text = serde_json::to_string(&file).unwrap();
     let read: common::CollectorViewsFile = serde_json::from_str(&text).unwrap();
-    assert_eq!(read.window_close_delay_ms, Some(2500));
+    assert_eq!(read.window_close_delay_ms, 2500);
     // Equal as written (the nodes' in-memory provenance is not in the file).
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
     let installed = plan.materialized_views().unwrap();
@@ -414,7 +414,7 @@ fn an_order_sensitive_view_stays_in_the_backend() {
         .collect();
     assert!(!counters.is_empty(), "the plan keeps a counter view");
     let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
-    assert!(file.outputs.is_empty(), "{:?}", file.outputs);
+    assert!(file.dag.roots.is_empty(), "{:?}", file.dag.roots);
     assert!(file.backend_reads_raw["data_total"]);
     for counter in counters {
         let reason = reasons
