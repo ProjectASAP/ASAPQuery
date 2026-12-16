@@ -30,6 +30,13 @@ enum PersistJob {
         revision: u64,
         bytes: u64,
     },
+    /// Mark `views`' window `range_ms` of `group` incomplete in the files
+    /// ([`ViewFiles::mark_incomplete`]).
+    Incomplete {
+        group: usize,
+        range_ms: (i64, i64),
+        views: Vec<PhysicalASAPNodeId>,
+    },
     /// Done once every window queued to this thread before is written.
     Barrier(Arc<PersistBarrier>),
 }
@@ -186,6 +193,24 @@ impl PersistPool {
         }
     }
 
+    /// Queues marking `views`' window `range_ms` of `group` incomplete for
+    /// the group's persist thread, so the marks survive a restart.
+    pub fn queue_incomplete(
+        &self,
+        group: usize,
+        range_ms: (i64, i64),
+        views: Vec<PhysicalASAPNodeId>,
+    ) {
+        let job = PersistJob::Incomplete {
+            group,
+            range_ms,
+            views,
+        };
+        if self.shards[group % self.shards.len()].send(job).is_err() {
+            tracing::error!(group, "the persist thread has stopped");
+        }
+    }
+
     /// Runs `reached` once every persist thread has written the windows
     /// queued before.
     pub fn barrier(&self, reached: impl FnOnce() + Send + 'static) {
@@ -301,6 +326,21 @@ fn serve_persist(
                 }
                 backlog.release(bytes);
             }
+            PersistJob::Incomplete {
+                group,
+                range_ms,
+                views,
+            } => match files.mark_incomplete(group, range_ms, &views) {
+                Ok(bytes) => {
+                    metrics
+                        .view_persisted_bytes
+                        .fetch_add(bytes, Ordering::Relaxed);
+                    metrics.view_file_bytes.fetch_add(bytes, Ordering::Relaxed);
+                }
+                Err(error) => {
+                    tracing::error!(group, ?range_ms, %error, "persisting incomplete marks failed")
+                }
+            },
             PersistJob::Barrier(barrier) => barrier.reached(),
         }
     }

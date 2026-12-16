@@ -275,6 +275,9 @@ pub(crate) struct Ingestion {
     /// How long after a collector view's window end, with no state
     /// arriving, it closes on the clock ([`CollectorViewOptions`]).
     collector_idle_close_ms: i64,
+    /// How long a collector state is held for its base
+    /// ([`CollectorViewOptions::reorder_wait_ms`]).
+    collector_reorder_wait_ms: i64,
     pub stats: IngestionStats,
 }
 
@@ -466,6 +469,7 @@ impl Ingestion {
             idle_watermark_ms: None,
             push_groups: Vec::new(),
             collector_idle_close_ms: millis(collector.idle_close_ms),
+            collector_reorder_wait_ms: millis(collector.reorder_wait_ms),
             stats: IngestionStats::default(),
         };
         // Each view's readers: the groups whose runs read it.
@@ -1004,6 +1008,17 @@ impl Ingestion {
         group.collector_arrived_through = group.collector_arrived_through.max(Some(end_ms));
         let newest = group.collector_arrived_through.expect("set above");
         group.collector_arrived = Some((newest, now));
+    }
+
+    /// How many refresh groups there are.
+    pub(crate) fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// How long a collector state that came before its base is held for
+    /// it ([`CollectorViewOptions::reorder_wait_ms`]).
+    pub(crate) fn collector_reorder_wait_ms(&self) -> i64 {
+        self.collector_reorder_wait_ms
     }
 
     /// End of group `group`'s newest window closed or skipped.
@@ -1688,16 +1703,25 @@ impl Precompute {
     /// Marks the collector view window `window` incomplete in `views`, and
     /// the window of each group reading its views, transitively, that
     /// covers it: a query reading any of them is not answered from the
-    /// plan (§8).
-    pub(crate) fn mark_incomplete(&self, window: ClosedWindow, views: &mut Arc<ViewStore>) {
+    /// plan (§8). Returns the marks by group, window range and views, for
+    /// the view files to keep them across a restart.
+    pub(crate) fn mark_incomplete(
+        &self,
+        window: ClosedWindow,
+        views: &mut Arc<ViewStore>,
+    ) -> Vec<(usize, (i64, i64), Vec<PhysicalASAPNodeId>)> {
         let store = Arc::make_mut(views);
+        let mut marked = Vec::new();
         for group in self.readers_of(window.group) {
             let run = &self.runs[group];
             let end = run.window_end(window.end_ms);
             for view in &run.views {
                 store.mark_incomplete(view.node_id, end);
             }
+            let nodes = run.views.iter().map(|view| view.node_id).collect();
+            marked.push((group, (end - run.width_ms, end), nodes));
         }
+        marked
     }
 
     /// Takes the late samples `raw_data` of the committed `window` into it,

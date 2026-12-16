@@ -58,9 +58,9 @@ pub struct ViewStateRecord {
     pub asapv1: Vec<u8>,
     /// Samples folded into the state, as the collector counted them.
     pub sample_count: u64,
-    /// Its place in its lineage (`asap.sequence`): 0 for a full.
+    /// Its place in its lineage: 0 for a full.
     pub sequence: u64,
-    /// `asap.state_kind`, with `asap.base_sequence` for a delta.
+    /// Full or delta, with a delta's base.
     pub kind: StateKind,
 }
 
@@ -84,12 +84,164 @@ pub mod view_identity {
     pub const NAME_INFIX: &str = ".asap_view.";
     /// The data point attribute holding a state's ASAPv1 bytes.
     pub const ENVELOPE_ATTRIBUTE: &str = "sketch.envelope";
-    /// Metric metadata: the sending collector instance, decimal text.
+    /// Metric metadata: the sending collector instance, decimal text. The
+    /// rest of a record's lineage is in the lineage frame in front of its
+    /// ASAPv1 bytes ([`super::unframe_lineage`]).
     pub const PRODUCER_EPOCH: &str = "asap.producer_epoch";
-    /// Data point attributes: the record's place in its lineage.
-    pub const SEQUENCE: &str = "asap.sequence";
-    /// `"full"` or `"delta"`.
-    pub const STATE_KIND: &str = "asap.state_kind";
-    /// A delta's base: the sequence it applies onto.
-    pub const BASE_SEQUENCE: &str = "asap.base_sequence";
+}
+
+/// The first byte of a version 1 lineage frame: the high nibble `0xA` marks
+/// a lineage frame, the low one is its version. An ASAPv1 envelope starts
+/// with `b'A'` (`0x41`), so a bare one is never taken for a frame.
+pub const LINEAGE_FRAME_V1: u8 = 0xA1;
+/// The frame's flags bit of a delta; the other bits are 0.
+const LINEAGE_FRAME_DELTA: u8 = 0x01;
+
+/// A record's sequence, kind and ASAPv1 bytes from its `sketch.envelope`
+/// bytes, the collector's lineage frame (§8):
+///
+/// ```text
+/// [ 0xA1 | flags:u8 (bit 0: delta) | sequence:uleb128
+///        | base_sequence:uleb128 (deltas only) | ASAPv1 bytes ]
+/// ```
+///
+/// A full is `A1 00 00` and its ASAPv1 bytes. Errs, saying why, for bytes
+/// that are no version 1 frame (a bare ASAPv1 state from a collector
+/// without lineage frames, or another frame version), with unknown flags,
+/// a truncated or overflowing varint, or a kind that disagrees with its
+/// sequence and base (a full is sequence 0, a delta `n >= 1` has base
+/// `n - 1`).
+pub fn unframe_lineage(bytes: &[u8]) -> Result<(u64, StateKind, &[u8]), String> {
+    match bytes.first() {
+        Some(&LINEAGE_FRAME_V1) => {}
+        Some(_) if bytes.starts_with(b"ASAPv1") => {
+            return Err("a bare ASAPv1 state without a lineage frame".into())
+        }
+        Some(&first) if first >> 4 == 0xA => {
+            return Err(format!(
+                "lineage frame version {}; this reader reads version 1",
+                first & 0x0F
+            ))
+        }
+        _ => return Err("not a lineage frame".into()),
+    }
+    let flags = *bytes.get(1).ok_or("a truncated lineage frame")?;
+    if flags & !LINEAGE_FRAME_DELTA != 0 {
+        return Err(format!("unknown lineage frame flags {flags:#04x}"));
+    }
+    let mut rest = &bytes[2..];
+    let sequence = read_uleb128(&mut rest)?;
+    if flags & LINEAGE_FRAME_DELTA == 0 {
+        if sequence != 0 {
+            return Err(format!("a full has sequence {sequence}, not 0"));
+        }
+        return Ok((0, StateKind::Full, rest));
+    }
+    let base_sequence = read_uleb128(&mut rest)?;
+    if sequence == 0 || base_sequence != sequence - 1 {
+        return Err(format!(
+            "a delta of sequence {sequence} has base {base_sequence}, not its sequence - 1"
+        ));
+    }
+    Ok((sequence, StateKind::Delta { base_sequence }, rest))
+}
+
+/// `asapv1` behind the lineage frame of record `sequence` (a full when 0,
+/// else a delta on `sequence - 1`), as the collector sends it: the inverse
+/// of [`unframe_lineage`], for tests and tools.
+pub fn frame_lineage(sequence: u64, asapv1: &[u8]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(asapv1.len() + 22);
+    framed.push(LINEAGE_FRAME_V1);
+    match sequence.checked_sub(1) {
+        None => framed.extend([0, 0]),
+        Some(base) => {
+            framed.push(LINEAGE_FRAME_DELTA);
+            push_uleb128(&mut framed, sequence);
+            push_uleb128(&mut framed, base);
+        }
+    }
+    framed.extend_from_slice(asapv1);
+    framed
+}
+
+fn push_uleb128(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn read_uleb128(bytes: &mut &[u8]) -> Result<u64, String> {
+    let mut value = 0u64;
+    for (i, &byte) in bytes.iter().enumerate().take(10) {
+        let bits = u64::from(byte & 0x7F);
+        if i == 9 && bits > 1 {
+            return Err("a lineage frame varint overflows u64".into());
+        }
+        value |= bits << (7 * i);
+        if byte & 0x80 == 0 {
+            *bytes = &bytes[i + 1..];
+            return Ok(value);
+        }
+    }
+    Err("a truncated lineage frame varint".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The collector's frame bytes, pinned: ASAPCollector-public's
+    /// `envelope::Lineage::frame` holds the same vectors.
+    #[test]
+    fn lineage_frames_are_these_bytes_and_round_trip() {
+        let asapv1 = b"ASAPv1\x01rest";
+        let cases: [(u64, StateKind, &[u8]); 3] = [
+            (0, StateKind::Full, &[0xA1, 0x00, 0x00]),
+            (
+                1,
+                StateKind::Delta { base_sequence: 0 },
+                &[0xA1, 0x01, 0x01, 0x00],
+            ),
+            (
+                300,
+                StateKind::Delta { base_sequence: 299 },
+                &[0xA1, 0x01, 0xAC, 0x02, 0xAB, 0x02],
+            ),
+        ];
+        for (sequence, kind, head) in cases {
+            let framed = frame_lineage(sequence, asapv1);
+            assert_eq!(&framed[..head.len()], head, "sequence {sequence}");
+            assert_eq!(&framed[head.len()..], asapv1);
+            assert_eq!(unframe_lineage(&framed), Ok((sequence, kind, &asapv1[..])));
+        }
+        let max = frame_lineage(u64::MAX, asapv1);
+        assert_eq!(unframe_lineage(&max).unwrap().0, u64::MAX);
+    }
+
+    /// Bytes that are no version 1 lineage frame, or whose kind disagrees
+    /// with its sequence and base, are refused, saying why.
+    #[test]
+    fn bad_lineage_frames_are_refused() {
+        let refused = |bytes: &[u8]| unframe_lineage(bytes).unwrap_err();
+        assert!(refused(b"ASAPv1\x01rest").contains("without a lineage frame"));
+        assert!(refused(&[0xA2, 0x00, 0x00]).contains("version 2"));
+        assert!(refused(&[0x00]).contains("not a lineage frame"));
+        assert!(refused(&[]).contains("not a lineage frame"));
+        assert!(refused(&[0xA1]).contains("truncated"));
+        assert!(refused(&[0xA1, 0x02, 0x00]).contains("flags"));
+        assert!(refused(&[0xA1, 0x00, 0x80]).contains("truncated"));
+        assert!(refused(&[0xA1, 0x00, 0x01]).contains("a full has sequence 1"));
+        assert!(refused(&[0xA1, 0x01, 0x00, 0x00]).contains("base"));
+        assert!(refused(&[0xA1, 0x01, 0x03, 0x01]).contains("base 1"));
+        let overflow = [
+            0xA1, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02,
+        ];
+        assert!(refused(&overflow).contains("overflows"));
+    }
 }

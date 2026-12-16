@@ -52,10 +52,18 @@ use crate::state_codec::{
 
 /// The view file format version these segments are.
 ///
+/// 6: a record head lists the views whose window it marks incomplete
+/// ([`RecordHead::incomplete`]); a record may hold marks alone. A data
+/// plane reading version 5 sets a version 6 segment aside instead of
+/// cutting it at the first head it cannot decode.
 /// 5: DDSketch states without `sum`, `min` and `max` (`asap_sketchlib`
-/// ASAPv1 kind `0x05 0x01`; a 64-byte view head). A version 4 segment is
-/// set aside on open, never read.
-pub(crate) const FORMAT_VERSION: u32 = 5;
+/// ASAPv1 kind `0x05 0x01`; a 64-byte view head).
+pub(crate) const FORMAT_VERSION: u32 = 6;
+
+/// The oldest version read: a version 5 segment's heads have no marks, and
+/// its records read as version 6 ones. A version 4 segment is set aside on
+/// open, never read.
+pub(crate) const OLDEST_READ_VERSION: u32 = 5;
 
 /// Frame kinds.
 const HEADER_FRAME: u32 = 0;
@@ -131,6 +139,11 @@ pub(crate) struct RecordHead {
     /// written before revisions existed read as 0.
     #[serde(default)]
     pub revision: u64,
+    /// The views whose window `(start_ms, end_ms]` is incomplete (a
+    /// collector state of it was lost), whatever its records' revisions:
+    /// no query answers from it. Version 5 records read as none.
+    #[serde(default)]
+    pub incomplete: Vec<PhysicalASAPNodeId>,
 }
 
 /// A read-only mapping of a sealed segment, unmapped when dropped.
@@ -297,8 +310,9 @@ impl Segment {
     /// Opens the segment at `path` written earlier, sealed: its header and
     /// every whole record up to the first that is torn or does not decode,
     /// which is cut off with everything after it (before anything maps the
-    /// file). `None` when its header is not `expected` (the file
-    /// is then left for the caller to set aside).
+    /// file). `None` when its header is not `expected`, or of `expected`'s
+    /// plan and group but a version from [`OLDEST_READ_VERSION`] up to
+    /// `expected`'s (the file is then left for the caller to set aside).
     pub(crate) fn open(
         path: &Path,
         expected: &SegmentHeader,
@@ -327,7 +341,12 @@ impl Segment {
                 let header: Option<SegmentHeader> = (kind == HEADER_FRAME)
                     .then(|| rmp_serde::from_slice(&payload).ok())
                     .flatten();
-                if header.as_ref() != Some(expected) {
+                let readable = header.is_some_and(|header| {
+                    header.plan_hash == expected.plan_hash
+                        && header.group == expected.group
+                        && (OLDEST_READ_VERSION..=expected.version).contains(&header.version)
+                });
+                if !readable {
                     return Ok(None);
                 }
                 header_ok = true;

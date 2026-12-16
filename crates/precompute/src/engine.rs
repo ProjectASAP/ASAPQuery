@@ -495,7 +495,12 @@ impl InstalledPrecompute {
                         }
                     }
                 }
-                tracing::info!(dir = %dir.display(), windows = loaded, "indexed persisted views");
+                // Windows marked incomplete before the restart stay so.
+                let incomplete = files.take_incomplete();
+                for &(view, end_ms) in &incomplete {
+                    views.mark_incomplete(view, end_ms);
+                }
+                tracing::info!(dir = %dir.display(), windows = loaded, incomplete = incomplete.len(), "indexed persisted views");
                 if loaded > 0 {
                     ingestion.restarted();
                     views.restarted();
@@ -1295,9 +1300,15 @@ fn serve_ingest(
             for (window, states) in request.late {
                 collector_late.entry(window).or_default().extend(states);
             }
-            collector_incomplete.extend(request.incomplete);
             collector_committed.push(committed);
         }
+        // Records held past the reorder wait without their base: their
+        // windows are incomplete.
+        collector_incomplete.extend(staging.expire_held(
+            &ingestion,
+            shared.clock.read(),
+            &shared.metrics,
+        ));
         // The barriers first, so a window one of them closes is not
         // counted as closed by wall-clock time.
         let mut closed = Vec::new();
@@ -1986,7 +1997,11 @@ fn serve_precompute(
             slots.release();
         }
         for window in incomplete.drain(..) {
-            precompute.mark_incomplete(window, &mut views);
+            for (group, range_ms, nodes) in precompute.mark_incomplete(window, &mut views) {
+                if let Some(persist) = &persist {
+                    persist.queue_incomplete(group, range_ms, nodes);
+                }
+            }
             committed = true;
         }
         let ready: Vec<ClosedWindow> = late

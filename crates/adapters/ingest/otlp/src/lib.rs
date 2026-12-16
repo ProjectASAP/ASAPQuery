@@ -62,18 +62,20 @@
 //! view states, not samples (docs/design/collector-sketch-ingest.md, §4):
 //! each data point is one series' state in the window `(start_time_unix_nano,
 //! time_unix_nano]`, its ASAPv1 bytes in the `sketch.envelope` attribute and
-//! its sample count in `count`, and its place in its lineage in
-//! `asap.sequence`, `asap.state_kind` and `asap.base_sequence` (§8; the
-//! sending collector's `asap.producer_epoch` is metric metadata). Resource,
+//! behind its lineage frame (its sequence, and full or delta: §8,
+//! [`common::unframe_lineage`]; the sending collector's
+//! `asap.producer_epoch` is metric metadata), and its sample count in
+//! `count`. Resource,
 //! scope and the other point attributes give the series' labels as for a
 //! sample, `__name__` being the metric's name before `.asap_view.`. They are
 //! decoded into [`Decoded::view_states`]; the state bytes are not read. A
 //! request whose view identity or producer epoch is missing in part or does
 //! not parse, whose view metric is not named
 //! `<source metric>.asap_view.<node_id>`, with a state point whose lineage
-//! attributes are missing or disagree (a full is sequence 0, a delta's base
-//! is its sequence less one), or that has a `sketch.envelope` point outside
-//! such a metric, is refused ([`OtlpError::ViewIdentity`]).
+//! frame is missing (a bare ASAPv1 state), of another version, or
+//! disagrees with itself (a full is sequence 0, a delta's base is its
+//! sequence less one), or that has a `sketch.envelope` point outside such a
+//! metric, is refused ([`OtlpError::ViewIdentity`]).
 //!
 //! # Decoding
 //!
@@ -90,12 +92,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 
 use common::view_identity::{
-    BASE_SEQUENCE, ENVELOPE_ATTRIBUTE, NAME_INFIX, NODE_ID, PLAN_ID, PRODUCER_EPOCH, SEQUENCE,
-    STATE_KIND, VIEW_STATE_KEY,
+    ENVELOPE_ATTRIBUTE, NAME_INFIX, NODE_ID, PLAN_ID, PRODUCER_EPOCH, VIEW_STATE_KEY,
 };
 use common::{
-    CollectorSeriesStates, CollectorViewStates, LabelSet, StateKind, ViewStateBatch, ViewStateKey,
-    ViewStateRecord,
+    unframe_lineage, CollectorSeriesStates, CollectorViewStates, LabelSet, ViewStateBatch,
+    ViewStateKey, ViewStateRecord,
 };
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
@@ -808,7 +809,6 @@ impl<B: SampleBuilder> Walk<'_, B> {
         let (attributes_field, flags_field) = kind.attributes_and_flags_fields();
         let (mut start_nanos, mut time_nanos, mut count, mut flags) = (0u64, 0u64, 0u64, 0u64);
         let mut envelope = None;
-        let (mut sequence, mut state_kind, mut base) = (None, None, None);
         let mut pairs = Vec::new();
         let mut reader = Reader::new(point);
         while let Some((field, value)) = reader.field()? {
@@ -824,9 +824,6 @@ impl<B: SampleBuilder> Walk<'_, B> {
                                 reason: format!("{ENVELOPE_ATTRIBUTE} is not bytes"),
                             })
                         }
-                        (SEQUENCE, value) => sequence = Some(value.text().into_owned()),
-                        (STATE_KIND, value) => state_kind = Some(value.text().into_owned()),
-                        (BASE_SEQUENCE, value) => base = Some(value.text().into_owned()),
                         pair => pairs.push(pair),
                     }
                 }
@@ -848,10 +845,10 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 reason: format!("a point has no {ENVELOPE_ATTRIBUTE} bytes"),
             });
         };
-        let (sequence, kind) =
-            lineage(sequence, state_kind, base).map_err(|reason| OtlpError::ViewIdentity {
+        let (sequence, kind, asapv1) =
+            unframe_lineage(envelope).map_err(|reason| OtlpError::ViewIdentity {
                 metric: name.to_string(),
-                reason,
+                reason: format!("{ENVELOPE_ATTRIBUTE}: {reason}"),
             })?;
         if self.decoded.samples.len() >= self.max_points {
             return Err(OtlpError::TooManyPoints(self.point_limit));
@@ -875,46 +872,12 @@ impl<B: SampleBuilder> Walk<'_, B> {
         series[index].records.push(ViewStateRecord {
             window_start_ms: (start_nanos / 1_000_000) as i64,
             window_end_ms: (time_nanos / 1_000_000) as i64,
-            asapv1: envelope.to_vec(),
+            asapv1: asapv1.to_vec(),
             sample_count: count,
             sequence,
             kind,
         });
         Ok(())
-    }
-}
-
-/// A state point's place in its lineage from its `asap.sequence`,
-/// `asap.state_kind` and `asap.base_sequence` texts: a full is sequence 0
-/// with no base, a delta's base is its sequence less one. Why not, else.
-fn lineage(
-    sequence: Option<String>,
-    kind: Option<String>,
-    base: Option<String>,
-) -> Result<(u64, StateKind), String> {
-    let number = |key: &str, text: Option<String>| -> Result<u64, String> {
-        text.ok_or_else(|| format!("a state point has no {key}"))?
-            .parse()
-            .map_err(|e| format!("{key}: {e}"))
-    };
-    let sequence = number(SEQUENCE, sequence)?;
-    match (kind.as_deref(), sequence, base) {
-        (Some("full"), 0, None) => Ok((0, StateKind::Full)),
-        (Some("delta"), 1.., base) => {
-            let base_sequence = number(BASE_SEQUENCE, base)?;
-            if base_sequence.checked_add(1) != Some(sequence) {
-                return Err(format!(
-                    "a delta's {BASE_SEQUENCE} {base_sequence} is not {SEQUENCE} {sequence} less one"
-                ));
-            }
-            Ok((sequence, StateKind::Delta { base_sequence }))
-        }
-        (Some("full"), ..) => Err(format!(
-            "a full state has {SEQUENCE} {sequence} or a {BASE_SEQUENCE}; it is sequence 0 alone"
-        )),
-        (Some("delta"), ..) => Err(format!("a delta has {SEQUENCE} 0")),
-        (Some(other), ..) => Err(format!("{STATE_KIND} {other:?} is not full or delta")),
-        (None, ..) => Err(format!("a state point has no {STATE_KIND}")),
     }
 }
 

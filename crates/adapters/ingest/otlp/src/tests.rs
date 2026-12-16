@@ -1,4 +1,5 @@
 use super::*;
+use common::StateKind;
 use proto::collector::metrics::v1::{ExportMetricsServiceRequest, ExportMetricsServiceResponse};
 use proto::common::v1::{any_value, AnyValue, InstrumentationScope, KeyValue};
 use proto::metrics::v1::{
@@ -963,16 +964,19 @@ fn view_metadata(node: i64, key: &str) -> Vec<KeyValue> {
 }
 
 /// A state point of the window ending at `WINDOW_END_MS`, as the collector
-/// exports one: the series' attributes, `sketch.envelope`, and its place
-/// in its lineage (a full, sequence 0).
-fn state_point(attributes: Vec<KeyValue>, envelope: &[u8], count: u64) -> SummaryDataPoint {
+/// exports one: the series' attributes and `sketch.envelope`, the state
+/// `asapv1` behind a full's lineage frame (sequence 0).
+fn state_point(attributes: Vec<KeyValue>, asapv1: &[u8], count: u64) -> SummaryDataPoint {
+    framed_point(attributes, &common::frame_lineage(0, asapv1), count)
+}
+
+/// [`state_point`] with `envelope` as the `sketch.envelope` bytes as is.
+fn framed_point(attributes: Vec<KeyValue>, envelope: &[u8], count: u64) -> SummaryDataPoint {
     let mut attributes = attributes;
     attributes.push(attribute(
         "sketch.envelope",
         any_value::Value::BytesValue(envelope.to_vec()),
     ));
-    attributes.push(attribute("asap.sequence", any_value::Value::IntValue(0)));
-    attributes.push(text("asap.state_kind", "full"));
     SummaryDataPoint {
         attributes,
         start_time_unix_nano: (WINDOW_END_MS - 5_000) * 1_000_000,
@@ -1156,57 +1160,40 @@ fn a_bad_view_identity_refuses_the_request() {
     assert!(refused(view_metric("data", 1, no_epoch, point())).contains("asap.producer_epoch"));
 }
 
-/// A state point's lineage attributes: a delta carries its sequence and
-/// base, and none of the three is a label. Missing ones, a full that is
-/// not sequence 0, a delta whose base is not its sequence less one, and an
-/// unknown kind refuse the request.
+/// A state point's lineage frame: a delta carries its sequence and base,
+/// the state's bytes are those behind the frame, and the frame is no label.
+/// A bare ASAPv1 state (a collector from before the frame), another frame
+/// version and a frame that disagrees with itself refuse the request.
 #[test]
-fn lineage_attributes_are_decoded_and_checked() {
-    let delta = |sequence: i64, base: Option<i64>, kind: &str| {
-        let mut point = state_point(vec![text("region", "a")], &[1], 1);
-        point.attributes.truncate(2);
-        point.attributes.push(attribute(
-            "asap.sequence",
-            any_value::Value::IntValue(sequence),
-        ));
-        point.attributes.push(text("asap.state_kind", kind));
-        if let Some(base) = base {
-            point.attributes.push(attribute(
-                "asap.base_sequence",
-                any_value::Value::IntValue(base),
-            ));
-        }
+fn lineage_frames_are_decoded_and_checked() {
+    let with_envelope = |envelope: Vec<u8>| {
+        let point = framed_point(vec![text("region", "a")], &envelope, 1);
         view_metric("data", 1, view_metadata(1, VIEW_KEY), vec![point])
     };
-    let views = decoded(&encode(&request(vec![delta(3, Some(2), "delta")])))
-        .unwrap()
-        .view_states
-        .views;
+    let asapv1 = b"ASAPv1\x01state".to_vec();
+    let views = decoded(&encode(&request(vec![with_envelope(
+        common::frame_lineage(3, &asapv1),
+    )])))
+    .unwrap()
+    .view_states
+    .views;
     let series = &views[0].series[0];
     assert_eq!(views[0].producer_epoch, 7);
+    let record = &series.records[0];
     assert_eq!(
-        (series.records[0].sequence, series.records[0].kind),
+        (record.sequence, record.kind),
         (3, StateKind::Delta { base_sequence: 2 })
     );
+    assert_eq!(record.asapv1, asapv1);
     assert!(series.labels.keys().all(|name| !name.starts_with("asap")));
     let refused = |metric: Metric| match decoded(&encode(&request(vec![metric]))) {
         Err(OtlpError::ViewIdentity { reason, .. }) => reason,
         other => panic!("not refused: {other:?}"),
     };
-    assert!(refused(delta(3, Some(1), "delta")).contains("less one"));
-    assert!(refused(delta(3, None, "delta")).contains("asap.base_sequence"));
-    assert!(refused(delta(0, None, "delta")).contains("sequence 0"));
-    assert!(refused(delta(2, None, "full")).contains("sequence 0 alone"));
-    assert!(refused(delta(0, None, "partial")).contains("not full or delta"));
-    let mut no_sequence = state_point(vec![text("region", "a")], &[1], 1);
-    no_sequence.attributes.truncate(2);
-    assert!(refused(view_metric(
-        "data",
-        1,
-        view_metadata(1, VIEW_KEY),
-        vec![no_sequence]
-    ))
-    .contains("asap.sequence"));
+    assert!(refused(with_envelope(asapv1.clone())).contains("without a lineage frame"));
+    assert!(refused(with_envelope(vec![0xA2, 0, 0])).contains("version 2"));
+    assert!(refused(with_envelope(vec![0xA1, 0x01, 0x03, 0x01])).contains("base 1"));
+    assert!(refused(with_envelope(vec![0xA1, 0x00, 0x02])).contains("a full has sequence 2"));
 }
 
 /// The label sets of the collector's series-key vectors

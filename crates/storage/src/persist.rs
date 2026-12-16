@@ -186,6 +186,9 @@ pub struct ViewFiles {
     last_sync: Instant,
     /// The (group, retention) files written since the last sync.
     unsynced: BTreeSet<(usize, i64)>,
+    /// The windows [`Self::index`] found marked incomplete, by view and end,
+    /// until [`Self::take_incomplete`].
+    incomplete_indexed: BTreeSet<(PhysicalASAPNodeId, i64)>,
 }
 
 /// A stable 64-bit FNV-1a hash of `bytes`.
@@ -220,6 +223,7 @@ impl ViewFiles {
             sync_interval,
             last_sync: Instant::now(),
             unsynced: BTreeSet::new(),
+            incomplete_indexed: BTreeSet::new(),
         })
     }
 
@@ -262,6 +266,7 @@ impl ViewFiles {
                 sync_interval: self.sync_interval,
                 last_sync: Instant::now(),
                 unsynced: BTreeSet::new(),
+                incomplete_indexed: BTreeSet::new(),
             })
             .collect();
         for ((group, retention_ms), files) in self.files {
@@ -390,7 +395,7 @@ impl ViewFiles {
         }
         let mut written = Written::default();
         for (retention_ms, views) in by_retention {
-            let part = self.append_record(group, retention_ms, range_ms, &views, revision)?;
+            let part = self.append_record(group, retention_ms, range_ms, &views, revision, &[])?;
             written.bytes += part.bytes;
             written.not_persisted += part.not_persisted;
             written.locations.extend(part.locations);
@@ -400,7 +405,43 @@ impl ViewFiles {
         Ok(written)
     }
 
-    /// Appends one record of `group`'s views of `retention_ms`.
+    /// Marks `views`' (of `group`) window `range_ms` incomplete in the
+    /// files: one record per retention of the views, holding the marks
+    /// alone, to the active segment of that retention. [`Self::index`]
+    /// finds the marks after a restart, whatever revision of the window is
+    /// read; they are deleted with their segment. Returns the bytes added.
+    pub fn mark_incomplete(
+        &mut self,
+        group: usize,
+        range_ms: (i64, i64),
+        views: &[PhysicalASAPNodeId],
+    ) -> std::io::Result<u64> {
+        let mut by_retention: BTreeMap<i64, Vec<PhysicalASAPNodeId>> = BTreeMap::new();
+        for &view in views {
+            by_retention
+                .entry(self.retention_of(view))
+                .or_default()
+                .push(view);
+        }
+        let mut bytes = 0;
+        for (retention_ms, views) in by_retention {
+            bytes += self
+                .append_record(group, retention_ms, range_ms, &[], 0, &views)?
+                .bytes;
+        }
+        self.sync_if_due()?;
+        Ok(bytes)
+    }
+
+    /// The windows found marked incomplete by [`Self::index`] (within their
+    /// view's retention of its newest window), by view and end; taken once.
+    pub fn take_incomplete(&mut self) -> BTreeSet<(PhysicalASAPNodeId, i64)> {
+        std::mem::take(&mut self.incomplete_indexed)
+    }
+
+    /// Appends one record of `group`'s views of `retention_ms`: the rows of
+    /// `views`, and the marks of `incomplete` (no record when both are
+    /// empty).
     fn append_record(
         &mut self,
         group: usize,
@@ -408,6 +449,7 @@ impl ViewFiles {
         (start_ms, end_ms): (i64, i64),
         views: &[(PhysicalASAPNodeId, &[Batch])],
         revision: u64,
+        incomplete: &[PhysicalASAPNodeId],
     ) -> std::io::Result<Written> {
         let mut written = Written::default();
         let segment_ms = self.segment_ms;
@@ -469,7 +511,7 @@ impl ViewFiles {
                 }
             }
         }
-        if fragments.is_empty() {
+        if fragments.is_empty() && incomplete.is_empty() {
             return Ok(written);
         }
         let new_texts = texts.new;
@@ -515,6 +557,7 @@ impl ViewFiles {
                         .map(|((view, _), (offset, len))| (*view, *offset, *len))
                         .collect(),
                     revision,
+                    incomplete: incomplete.to_vec(),
                 })?;
         for (i, text) in new_texts.into_iter().enumerate() {
             active.texts.insert(text, base + i as u32);
@@ -548,7 +591,8 @@ impl ViewFiles {
     /// a new one. Records each view's retention, by which its windows are
     /// written and deleted from now on. A version 1 file, and a
     /// segment of another plan, group or version, is renamed `*.stale`; a
-    /// torn record at a segment's end is cut off.
+    /// torn record at a segment's end is cut off. The windows found marked
+    /// incomplete are kept for [`Self::take_incomplete`].
     pub fn index(
         &mut self,
         groups: &[Vec<(MaterializedView, SchemaRef)>],
@@ -600,6 +644,7 @@ impl ViewFiles {
                 version: FORMAT_VERSION,
             };
             let mut by_view = ViewIndex::new();
+            let mut marks: BTreeMap<PhysicalASAPNodeId, Vec<i64>> = BTreeMap::new();
             for (retention_ms, _, path) in paths {
                 let Some((segment, heads)) = Segment::open(&path, &expected)? else {
                     set_aside(
@@ -612,6 +657,9 @@ impl ViewFiles {
                     continue;
                 };
                 for head in heads {
+                    for &view in &head.incomplete {
+                        marks.entry(view).or_default().push(head.end_ms);
+                    }
                     for &(view, offset, len) in &head.views {
                         by_view.entry(view).or_default().push((
                             (head.start_ms, head.end_ms),
@@ -634,7 +682,11 @@ impl ViewFiles {
                 files.cool();
             }
             for (view, _) in group_views {
+                let marked = marks.remove(&view.node_id).unwrap_or_default();
                 let Some(mut windows) = by_view.remove(&view.node_id) else {
+                    // No window stored: every mark stands.
+                    self.incomplete_indexed
+                        .extend(marked.into_iter().map(|end| (view.node_id, end)));
                     continue;
                 };
                 // A window revised by late samples has a record per
@@ -652,6 +704,12 @@ impl ViewFiles {
                 };
                 let oldest_kept_end = crate::store::oldest_kept_end(view, newest_end);
                 windows.retain(|((_, end), _)| *end > oldest_kept_end || *end == newest_end);
+                self.incomplete_indexed.extend(
+                    marked
+                        .into_iter()
+                        .filter(|&end| end > oldest_kept_end)
+                        .map(|end| (view.node_id, end)),
+                );
                 index.insert(view.node_id, windows);
             }
         }
@@ -1759,12 +1817,8 @@ mod tests {
         drop(written);
         drop(files);
         // The header frame's payload ends with the version (a MessagePack
-        // fixint): rewrite it as the previous one.
-        let mut bytes = std::fs::read(&path).unwrap();
-        let header_len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        assert_eq!(u32::from(bytes[8 + header_len - 1]), FORMAT_VERSION);
-        bytes[8 + header_len - 1] = (FORMAT_VERSION - 1) as u8;
-        std::fs::write(&path, bytes).unwrap();
+        // fixint): rewrite it as the one before the oldest read.
+        set_version(&path, crate::segment::OLDEST_READ_VERSION - 1);
         let index = ViewFiles::open(&dir, 7, Duration::ZERO)
             .unwrap()
             .index(&groups)
@@ -1929,6 +1983,109 @@ mod tests {
         assert!(!locations[6].is_cold());
         let read = locations[0].read(batch.schema(), ViewRead::Mmap).unwrap();
         assert_same_rows(&batch, &read, "a cold segment");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rewrites the format version in the header of the segment at `path`
+    /// (the header frame's payload ends with it, a MessagePack fixint).
+    fn set_version(path: &Path, version: u32) {
+        let mut bytes = std::fs::read(path).unwrap();
+        let header_len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        assert_eq!(u32::from(bytes[8 + header_len - 1]), FORMAT_VERSION);
+        bytes[8 + header_len - 1] = version as u8;
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// A view whose windows are kept `retention_ms` past its newest.
+    fn view_kept(node_id: PhysicalASAPNodeId, retention_ms: i64) -> MaterializedView {
+        serde_json::from_value(serde_json::json!({
+            "node_id": node_id,
+            "refresh": "at_ingestion",
+            "plan_id": "test-plan",
+            "view_state_key": {"definition_id": format!("v{node_id}"), "window": null,
+                "logical_properties": {"parameters": null}},
+            "coverage": {"definition_id": format!("v{node_id}"), "selection": []},
+            "inputs": {"materialized_views": []},
+            "retention_ms": retention_ms,
+        }))
+        .unwrap()
+    }
+
+    /// Windows marked incomplete are found again after a restart, stored
+    /// or not and whatever revision of the window is read later; a mark
+    /// past its view's retention of its newest window is not. Each view's
+    /// marks are its own, in its retention's files.
+    #[test]
+    fn incomplete_marks_are_indexed_after_a_restart() {
+        let dir = segment_dir("incomplete-marks");
+        let (_, batch) = every_family().remove(0);
+        let groups = vec![vec![
+            (view_kept(1, 1_000_000), batch.schema().clone()),
+            (view_kept(2, 30), batch.schema().clone()),
+        ]];
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO)
+            .unwrap()
+            .with_view_retention_ms(BTreeMap::from([(1, 1_000_000), (2, 30)]));
+        for end in [10, 20, 30] {
+            files
+                .append(
+                    0,
+                    (end - 10, end),
+                    &[
+                        (1, std::slice::from_ref(&batch)),
+                        (2, std::slice::from_ref(&batch)),
+                    ],
+                    0,
+                )
+                .unwrap();
+        }
+        assert!(files.mark_incomplete(0, (10, 20), &[1, 2]).unwrap() > 0);
+        // A window not stored (yet) is marked too.
+        files.mark_incomplete(0, (40, 50), &[1]).unwrap();
+        // A later revision of the marked window: it stays marked.
+        files
+            .append(0, (10, 20), &[(1, std::slice::from_ref(&batch))], 1)
+            .unwrap();
+        // View 2's newest window moves on: (10, 20] leaves its retention.
+        for end in [40, 50, 60] {
+            files
+                .append(0, (end - 10, end), &[(2, std::slice::from_ref(&batch))], 0)
+                .unwrap();
+        }
+        drop(files);
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+        let index = files.index(&groups).unwrap();
+        assert_eq!(index[&1].len(), 3, "the marks are no windows");
+        assert_eq!(files.take_incomplete(), BTreeSet::from([(1, 20), (1, 50)]));
+        assert!(files.take_incomplete().is_empty(), "taken once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A version 5 segment (before incomplete marks) is read, its windows
+    /// unmarked; appends after the restart go to a new version 6 segment.
+    #[test]
+    fn a_version_5_segment_reads_with_no_marks() {
+        let dir = segment_dir("version-5");
+        let (_, batch) = every_family().remove(0);
+        let groups = vec![vec![(view_kept(1, 1_000_000), batch.schema().clone())]];
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+        let written = files
+            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
+            .unwrap();
+        let path = location_of(&written, 1).segment_path().to_path_buf();
+        drop(written);
+        drop(files);
+        set_version(&path, 5);
+        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+        let index = files.index(&groups).unwrap();
+        assert_eq!(index[&1].len(), 1);
+        assert!(path.exists(), "not set aside");
+        assert!(files.take_incomplete().is_empty());
+        assert_same_rows(
+            &batch,
+            &index[&1][0].1.read(batch.schema(), ViewRead::Mmap).unwrap(),
+            "a version 5 window",
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

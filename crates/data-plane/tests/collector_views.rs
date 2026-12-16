@@ -5,9 +5,10 @@
 //! queries as the view the data plane builds from the same samples does.
 //!
 //! The OTLP bodies are built as the collector's OTAP codec writes a
-//! summary point, with the view identity in the metric's metadata and the
-//! state as `asap_sketchlib`'s ASAPv1 bytes of a `DdSketch` fed the samples
-//! of one series and window, as the collector's processor builds it.
+//! summary point, with the view identity and producer epoch in the
+//! metric's metadata and the state as `asap_sketchlib`'s ASAPv1 bytes of a
+//! `DdSketch` fed the samples of one series and window, as the collector's
+//! processor builds it, behind its lineage frame.
 
 mod common;
 
@@ -149,6 +150,34 @@ fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<Dat
     data_plane(plan, options)
 }
 
+/// [`collector_data_plane`] on `clock`, persisting its views in
+/// `view_dir` when given.
+fn collector_data_plane_on(
+    plan: &InstallablePlan,
+    node: usize,
+    clock: &precompute::ingestion::WallClock,
+    view_dir: Option<&Path>,
+) -> (Router, Arc<DataPlane>) {
+    let options = EngineOptions {
+        precompute_mode: PrecomputeMode::Push,
+        collector: CollectorViewOptions {
+            plan_id: Some(plan.dag.plan_id()),
+            views: BTreeSet::from([node]),
+            ..CollectorViewOptions::default()
+        },
+        clock: clock.clone(),
+        view_dir: view_dir.map(Path::to_path_buf),
+        ..no_forward(0)
+    };
+    data_plane(plan, options)
+}
+
+/// The default collector's close delay plus the skew allowance (8 s): how
+/// long a record waits for its base before its window is incomplete.
+fn reorder_wait_ms() -> i64 {
+    CollectorViewOptions::default().reorder_wait_ms as i64
+}
+
 /// One second's samples of each job in `(from_ms, to_ms]`.
 fn samples(job: &str, from_ms: i64, to_ms: i64) -> Vec<(i64, f64)> {
     (from_ms / 1000 + 1..=to_ms / 1000)
@@ -222,25 +251,6 @@ struct State {
     sequence: u64,
 }
 
-/// The `asap.sequence`, `asap.state_kind` and (deltas) `asap.base_sequence`
-/// attributes of record `sequence`.
-fn lineage_attributes(sequence: u64) -> Vec<KeyValue> {
-    let int = |key: &str, value: u64| KeyValue {
-        key: key.into(),
-        value: Some(AnyValue {
-            value: Some(any_value::Value::IntValue(value as i64)),
-        }),
-    };
-    match sequence {
-        0 => vec![int("asap.sequence", 0), text("asap.state_kind", "full")],
-        n => vec![
-            int("asap.sequence", n),
-            text("asap.state_kind", "delta"),
-            int("asap.base_sequence", n - 1),
-        ],
-    }
-}
-
 /// The OTLP body of `states` of view `node` of `plan`, with the view
 /// identity as the collector reads it from its copy of the plan.
 fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) -> Vec<u8> {
@@ -281,12 +291,14 @@ fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) ->
                         KeyValue {
                             key: "sketch.envelope".into(),
                             value: Some(AnyValue {
-                                value: Some(any_value::Value::BytesValue(state.asapv1.clone())),
+                                value: Some(any_value::Value::BytesValue(::common::frame_lineage(
+                                    state.sequence,
+                                    &state.asapv1,
+                                ))),
                             }),
                         },
                     ]
                     .into_iter()
-                    .chain(lineage_attributes(state.sequence))
                     .collect(),
                     start_time_unix_nano: ((state.end_ms - width_ms) * 1_000_000) as u64,
                     time_unix_nano: (state.end_ms * 1_000_000) as u64,
@@ -1111,7 +1123,8 @@ async fn open_window_deltas_answer_and_end_at_the_close_answer() {
     assert_eq!(answer, expected);
 }
 
-/// A delta whose base never came (sequence 2 after 0) is not applied: the
+/// A delta whose base never came (sequence 2 after 0) is held for it; once
+/// the collector's close delay passes without it, it is not applied: the
 /// window is incomplete, and a query reading it is not answered from the
 /// plan, nor after a later full of another epoch; a query that does not
 /// read it still answers.
@@ -1120,7 +1133,8 @@ async fn a_gap_leaves_the_window_unanswered() {
     let (plan, node, width_ms, alpha) = plan();
     assert!(width_ms <= 10_000, "the newest window is within 10 s");
     let time_ms = query_time_ms();
-    let (app, state) = collector_data_plane(&plan, node);
+    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
     // Windows through 10 s before the newest too, for the earlier query.
     let earlier_ms = time_ms - 10_000;
     let mut emitted = states(alpha, width_ms, earlier_ms);
@@ -1136,9 +1150,17 @@ async fn a_gap_leaves_the_window_unanswered() {
         post(&app, body(&plan, node, width_ms, &[after_gap])).await,
         0
     );
+    assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
+    common::barrier(&app, 0).await;
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
+    // The declared close delay alone (6 s) is within the skew allowance.
+    clock.set(time_ms + 1_000 + 6_000);
+    common::barrier(&app, 0).await;
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
+    clock.set(time_ms + 1_000 + reorder_wait_ms());
+    common::barrier(&app, 0).await;
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let newest = common::instant_uri(QUERY, time_ms / 1000);
-    common::barrier(&app, 0).await;
     let (status, _, body_text) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK, "{body_text}");
     let other_epoch = record(alpha, "a", time_ms, &late, 2, 0);
@@ -1193,16 +1215,20 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer, expected);
 
-    // The restarted instance's full is lost: its delta has no base.
-    let (app, state) = collector_data_plane(&plan, node);
+    // The restarted instance's full is lost: its delta has no base, and
+    // its window is incomplete once the close delay passes.
+    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
     assert_eq!(
         post(&app, body(&plan, node, width_ms, &before_restart())).await,
         0
     );
     let delta = record(alpha, "a", time_ms, parts[2], 2, 1);
     assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
+    assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
+    clock.set(time_ms + 1_000 + reorder_wait_ms());
     common::barrier(&app, 0).await;
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let (status, _, _) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_ne!(status, StatusCode::OK);
 }
@@ -1249,4 +1275,97 @@ async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, at / 1000)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer, expected);
+}
+
+/// A collector exporting concurrently: its records of one window arrive
+/// out of order, the full's deltas 2 then 1 and a restarted instance's
+/// delta before its full, each in its own request. Each is held until its
+/// base comes, then applied: nothing is incomplete, and the window answers
+/// as all its samples do.
+#[tokio::test(flavor = "multi_thread")]
+async fn records_out_of_order_answer_as_in_order_ones() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+    let whole = samples("a", time_ms - width_ms, time_ms);
+    assert!(whole.len() >= 4, "a window of at least four samples");
+    let n = whole.len();
+    let parts = [
+        &whole[..n / 4],
+        &whole[n / 4..n / 2],
+        &whole[n / 2..3 * n / 4],
+        &whole[3 * n / 4..],
+    ];
+    let (app, state) = collector_data_plane(&plan, node);
+    let mut emitted = states(alpha, width_ms, time_ms);
+    let newest = emitted
+        .iter()
+        .position(|s| s.job == "a" && s.end_ms == time_ms)
+        .unwrap();
+    emitted[newest] = record(alpha, "a", time_ms, parts[0], 1, 0);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
+    for state in [
+        record(alpha, "a", time_ms, parts[2], 1, 2),
+        record(alpha, "a", time_ms, parts[3], 2, 1),
+        record(alpha, "a", time_ms, parts[1], 1, 1),
+    ] {
+        assert_eq!(post(&app, body(&plan, node, width_ms, &[state])).await, 0);
+    }
+    assert_eq!(metric(&state, &outcome_line(node, "held")), 2.0);
+    // The restarted instance's full of no samples, last.
+    let full = record(alpha, "a", time_ms, &[], 2, 0);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &[full])).await, 0);
+    assert_eq!(metric(&state, &outcome_line(node, "late_merged")), 4.0);
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
+/// A window marked incomplete stays incomplete after the data plane
+/// restarts over its view files: the windows it persisted are loaded and
+/// answer, but a query reading the incomplete one is still not answered
+/// from the plan (it is forwarded).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incomplete_window_stays_incomplete_after_a_restart() {
+    let (plan, node, width_ms, alpha) = plan();
+    assert!(width_ms <= 10_000, "the newest window is within 10 s");
+    let time_ms = query_time_ms();
+    let earlier_ms = time_ms - 10_000;
+    let dir =
+        std::env::temp_dir().join(format!("asap-collector-incomplete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    let mut emitted = states(alpha, width_ms, earlier_ms);
+    emitted.extend(
+        states(alpha, width_ms, time_ms)
+            .into_iter()
+            .filter(|s| s.end_ms > earlier_ms),
+    );
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
+    let after_gap = record(alpha, "a", time_ms, &[(time_ms - 1, 1.0)], 1, 2);
+    assert_eq!(
+        post(&app, body(&plan, node, width_ms, &[after_gap])).await,
+        0
+    );
+    clock.set(time_ms + 1_000 + reorder_wait_ms());
+    common::barrier(&app, 0).await;
+    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
+    let newest = common::instant_uri(QUERY, time_ms / 1000);
+    let earlier = common::instant_uri(QUERY, earlier_ms / 1000);
+    let (status, _, _) = common::get(&app, &newest).await;
+    assert_ne!(status, StatusCode::OK);
+    let (status, _, before) = common::get(&app, &earlier).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    drop((app, state));
+
+    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    assert!(metric(&state, "asap_view_windows_loaded_total") > 0.0);
+    let (status, _, after) = common::get(&app, &earlier).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, before);
+    let (status, _, body_text) = common::get(&app, &newest).await;
+    assert_ne!(status, StatusCode::OK, "still incomplete: {body_text}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

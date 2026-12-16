@@ -253,9 +253,12 @@ their states arrive from the collector on `/v1/metrics`, in metrics named
 request carrying its states ends; later states of a committed window merge
 into it within retention (`asap_collector_states_*` on `/metrics`). Each
 state is a record of its series' lineage in its window (a full, then
-deltas, numbered per collector instance): a repeated record is ignored, and
-a delta whose base is missing marks the window incomplete, so queries
-reading it are forwarded. A stopped collector's windows close after its
+deltas, numbered per collector instance, in a binary lineage frame in
+front of the state's bytes): a repeated record is ignored, a delta that
+comes before its base is held until the base comes, and a base still
+missing after the collector's declared close delay plus 2 s marks the window
+incomplete, so queries reading it are forwarded (also after a restart:
+the mark is kept in the view files). A stopped collector's windows close after its
 declared delay plus 2 s. It refuses a file of another plan.
 
 `--cost-inputs costs.json` replaces the Planner's default `CostInputs`
