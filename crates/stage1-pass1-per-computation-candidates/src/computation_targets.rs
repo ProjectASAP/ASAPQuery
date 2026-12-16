@@ -31,7 +31,7 @@ use asap_types::summary_type::{
 
 use crate::candidates::having::has_having;
 use crate::summary_realization::{realize_keyed_additive_summary_input, summary_candidates};
-use crate::{expression, schema, PerComputationCandidateError};
+use crate::{expression, schema, sized_measure, PerComputationCandidateError};
 
 /// How one Pass 1 target is computed besides plain exact execution: by
 /// exact accumulator states or a summary. Plain exact execution is not a
@@ -170,18 +170,21 @@ pub(crate) fn computation_targets(
         };
         let aggregate_group = MemoGroupId(index as u32);
         for (measure, intent) in measures.iter().enumerate() {
-            let mut choices = ways_to_compute_intent(intent.expect_value());
+            let Some(intent) = sized_measure(memo, intent) else {
+                continue;
+            };
+            let mut choices = ways_to_compute_intent(&intent);
             if choices.is_empty() {
                 continue;
             }
-            if matches!(intent, Slot::Value(AggIntent::Avg { .. }))
-                && nullable_avg_input(schema(memo, *child), intent.expect_value())
+            if matches!(intent, AggIntent::Avg { .. })
+                && nullable_avg_input(schema(memo, *child), &intent)
             {
                 choices.retain(|choice| {
                     !matches!(choice, HowToComputeAggregateMeasure::ExactAccumulator(_))
                 });
             }
-            if matches!(intent, Slot::Value(AggIntent::Count))
+            if matches!(intent, AggIntent::Count)
                 && memo.groups()[child.0 as usize].group_properties.result_kind
                     == OperatorResultKind::Relation
             {
@@ -234,7 +237,8 @@ fn without_excluded_summaries(
     for target in targets.iter_mut() {
         let read_statistic = match expression(memo, target.aggregate_group) {
             Operator::NonASAP(NonASAPOp::Aggregate { measures, .. }) => {
-                SketchStatistic::for_intent(measures[target.measure_index].expect_value())
+                sized_measure(memo, &measures[target.measure_index])
+                    .and_then(|intent| SketchStatistic::for_intent(&intent))
                     .map(|statistic| statistic.kind())
             }
             _ => None,
@@ -454,7 +458,7 @@ pub(crate) fn nested_aggregates(memo: &Memo, outer: MemoGroupId) -> Option<Neste
         Slot::Value(Reduction::Reduce(keys)) if !keys.is_without() => keys.len(),
         Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => return None,
     };
-    let read = match outer_measure.expect_value().input_cols().first() {
+    let read = match outer_measure.value()?.input_cols().first() {
         Some(&column) => column,
         None => resolve_column_ref(&ColumnRef::SampleValue, schema(memo, *child)).ok()?,
     };
@@ -492,12 +496,12 @@ pub(crate) fn nested_aggregates(memo: &Memo, outer: MemoGroupId) -> Option<Neste
         return None;
     }
     Some(NestedAggregates {
-        outer_measure: outer_measure.expect_value(),
+        outer_measure: outer_measure.value()?,
         by,
         renaming,
         inner,
-        inner_reduction: inner_reduction.expect_value(),
-        inner_measure: inner_measure.expect_value(),
+        inner_reduction: inner_reduction.value()?,
+        inner_measure: inner_measure.value()?,
         rows: *rows,
     })
 }
@@ -651,8 +655,7 @@ pub(crate) fn whole_expression_input(
     if any_measure_filtered(filters) {
         return None;
     }
-    let (rows, mut input) =
-        realize_keyed_additive_summary_input(memo, reduction.expect_value(), child)?;
+    let (rows, mut input) = realize_keyed_additive_summary_input(memo, reduction.value()?, child)?;
     let per_series = matches!(
         expression(memo, child),
         Operator::NonASAP(NonASAPOp::Aggregate {
@@ -661,7 +664,7 @@ pub(crate) fn whole_expression_input(
         })
     );
     let partitions = reduction
-        .expect_value()
+        .value()?
         .partitions_over(schema(memo, child), schema(memo, rows))?;
     if per_series && schema(memo, rows).has_promql_series_identity() {
         input.item = Some(asap_types::ir::schema::topk::series_identity_item(

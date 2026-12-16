@@ -34,9 +34,11 @@ mod test_fixtures;
 mod tests;
 
 use asap_types::deployment_capabilities::DeploymentExclusion;
+use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::Schema;
-use asap_types::ir::{Operator, SchemaDerivationError};
+use asap_types::ir::{HoleId, Operator, SchemaDerivationError, Slot};
 use asap_types::stages::{CandidateError, Memo, MemoGroupError, MemoGroupId};
+use asap_types::workload::{HoleDomain, HoleValue};
 use thiserror::Error;
 
 use candidates::add_pass1_candidates;
@@ -85,6 +87,61 @@ pub fn pass1_memo(
     let targets = computation_targets(&memo, exclusions)?;
     add_pass1_candidates(&mut memo, &targets)?;
     Ok(memo)
+}
+
+/// `measure` as Pass 1 sizes its summaries: a value as it is, and a
+/// top-k's `k` or a quantile's `q` that is a hole replaced by the largest
+/// value of the hole's choice. For `k` the size is what matters: a heap of
+/// at least the largest `k` serves every `k`. For `q` the level only
+/// names the readout: the theoretical guarantees (KLL's rank error,
+/// DDSketch's relative error) do not depend on it, and Pass 2 checks a
+/// measured guarantee at every level of the choice
+/// (`ErrorMetricsOfMemo::statistics_held_for`). `None` for a measure that
+/// is a hole; for a validated hole table (`QueryWorkload` validation:
+/// every choice has an alternative) the other `None` paths cannot happen:
+/// a memo made with `Memo::with_holes` refuses a group that reads an
+/// undeclared hole or one that is not a choice of that slot's values
+/// (`MemoGroupError::UndeclaredHole`, `HoleKindMismatch`), and only an
+/// empty choice has no largest value.
+///
+/// Example: `TopK { k: Hole("q7.c0") }` with `q7.c0` a choice of 3 and 50
+/// rows is sized as `TopK { k: 50 }`.
+fn sized_measure(memo: &Memo, measure: &Slot<AggIntent>) -> Option<AggIntent> {
+    let largest = |hole: &HoleId, value: fn(&HoleValue) -> Option<f64>| -> Option<f64> {
+        let HoleDomain::Choice { alternatives } = &memo.hole(hole)?.domain else {
+            return None;
+        };
+        alternatives
+            .iter()
+            .map(|alternative| value(&alternative.value))
+            .collect::<Option<Vec<f64>>>()?
+            .into_iter()
+            .reduce(f64::max)
+    };
+    Some(match measure.value()? {
+        AggIntent::TopK {
+            k: Slot::Hole(hole),
+        } => {
+            let k = largest(hole, |value| match value {
+                HoleValue::RowCount(k) => Some(*k as f64),
+                _ => None,
+            })?;
+            AggIntent::TopK {
+                k: Slot::Value(k as usize),
+            }
+        }
+        AggIntent::Quantile {
+            col,
+            q: Slot::Hole(hole),
+        } => AggIntent::Quantile {
+            col: *col,
+            q: Slot::Value(largest(hole, |value| match value {
+                HoleValue::QuantileLevel(q) => Some(*q),
+                _ => None,
+            })?),
+        },
+        intent => intent.clone(),
+    })
 }
 
 /// The expression of group `group`.

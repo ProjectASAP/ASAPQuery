@@ -52,7 +52,9 @@ impl ErrorMetricsOfMemo {
     ///   no rule where no query with a target reaches it; `NoGuarantee`
     ///   when, under such a query, the readout has no metric or its
     ///   guarantee's failure probability is unknown, as HLL's), and the
-    ///   guarantee of the producer's θ for the readout's statistic, at the
+    ///   guarantee of the producer's θ for the readout's statistic (for
+    ///   each level of a quantile-level choice the readout stands for:
+    ///   `ErrorMetricsOfMemo::statistics_held_for`), at the
     ///   required failure probability, is within the required error
     ///   ([`within_limit`]) and in its metric: the deployment's measurement
     ///   (`evidence`) when it has one, else the theoretical guarantee over
@@ -174,7 +176,25 @@ impl ErrorMetricsOfMemo {
                 holds_at_failure_probability(guarantee, required.failure_probability)
             })
         });
-        if keeps && guarantee_meets(guarantee.as_ref(), required) {
+        // The other levels of a quantile-level choice the readout stands
+        // for, each checked as the edge from a build checks one.
+        let meets_other_levels = || {
+            self.statistics_held_for(consumer.group, statistic)
+                .iter()
+                .filter(|&held| held != statistic)
+                .all(|held| {
+                    build_meets_level(
+                        memo,
+                        summary_input,
+                        summary_type,
+                        parameters,
+                        held,
+                        required,
+                        evidence,
+                    )
+                })
+        };
+        if keeps && guarantee_meets(guarantee.as_ref(), required) && meets_other_levels() {
             Ok(())
         } else {
             Err(RootPruneReason::BelowRequiredAccuracy {

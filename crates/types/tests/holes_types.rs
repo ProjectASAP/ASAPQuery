@@ -380,3 +380,26 @@ fn an_invalid_relation_domain_is_refused() {
     assert!(invalid_domain(with(3, None, vec![0, 1])));
     assert!(!invalid_domain(with(3, Some(2), vec![1])));
 }
+
+/// T57. A quantile level is in [0, 1], as a literal one is (0 reads the
+/// minimum, 1 the maximum): a choice with a level of 1.5, or of -0.1, is
+/// refused; one of 0, 0.5 and 1 is not.
+#[test]
+fn a_quantile_level_outside_the_unit_interval_is_an_invalid_domain() {
+    let levels = |levels: &[f64]| Hole {
+        id: HoleId::new("q6.c0"),
+        domain: HoleDomain::Choice {
+            alternatives: levels
+                .iter()
+                .map(|&q| WeightedValue {
+                    value: HoleValue::QuantileLevel(q),
+                    probability: 1.0 / levels.len() as f64,
+                })
+                .collect(),
+        },
+        bound_by: HoleSource::Asker,
+    };
+    assert!(invalid_domain(levels(&[0.5, 1.5])));
+    assert!(invalid_domain(levels(&[-0.1, 0.5])));
+    assert!(!invalid_domain(levels(&[0.0, 0.5, 1.0])));
+}

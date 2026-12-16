@@ -61,7 +61,7 @@ use crate::computation_targets::{
     HowToComputeAggregateMeasure,
 };
 use crate::summary_realization::measure_input;
-use crate::{expression, PerComputationCandidateError};
+use crate::{expression, sized_measure, PerComputationCandidateError};
 use having::having_filter_groups;
 use measure_output::{
     accumulator_build, add_output_candidate, join_measures, measure_output, summary_readout,
@@ -271,11 +271,18 @@ fn add_aggregate_candidates(
         }
         Ok((pending, input))
     };
+    // Each measure as Pass 1 sizes it: a target exists only for a sized one.
+    let sized: Vec<Option<AggIntent>> = measures
+        .iter()
+        .map(|measure| sized_measure(memo, measure))
+        .collect();
     let measure = |index: usize, input: MemoGroupId| SingleMeasure {
         input,
         unfiltered_input: child,
         reduction: reduction.expect_value(),
-        intent: measures[index].expect_value(),
+        intent: sized[index]
+            .as_ref()
+            .expect("a measure with a computation target is sized"),
         filter: filters.get(index).and_then(Option::as_ref),
     };
     let target_of = |index: usize| {

@@ -94,6 +94,12 @@ impl Memo {
         }
     }
 
+    /// The declaration of hole `id`, from the hole table the memo was
+    /// built with; `None` for a hole it does not declare.
+    pub fn hole(&self, id: &HoleId) -> Option<&Hole> {
+        self.holes.get(id)
+    }
+
     /// How the data the memo's sources hold arrives
     /// (`DataWorkload::arrival`): whether a stored result over them can
     /// change after it was computed. `Unknown` counts as arriving.

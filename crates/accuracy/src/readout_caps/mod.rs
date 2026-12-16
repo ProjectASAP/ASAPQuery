@@ -159,6 +159,7 @@ pub fn readout_levels(
                     let mut required = group_levels(memo, &caps, &readouts_read, group, metric);
                     required.levels = without_redundant_levels(
                         memo,
+                        error_metrics,
                         &readouts_of_group[&(group, metric)],
                         required.levels,
                         evidence,
@@ -227,6 +228,7 @@ fn group_levels(
 /// kept one.
 fn without_redundant_levels(
     memo: &Memo,
+    error_metrics: &ErrorMetricsOfMemo,
     readouts: &[CandidateForMemoGroupId],
     levels: Vec<RequiredAccuracy>,
     evidence: &dyn AccuracyEvidence,
@@ -236,7 +238,7 @@ fn without_redundant_levels(
     }
     let builds: Vec<Vec<bool>> = levels
         .iter()
-        .map(|&level| builds_meeting(memo, readouts, level, evidence))
+        .map(|&level| builds_meeting(memo, error_metrics, readouts, level, evidence))
         .collect();
     let stricter = |strict: &RequiredAccuracy, loose: &RequiredAccuracy| {
         strict != loose
@@ -258,9 +260,12 @@ fn without_redundant_levels(
 /// Per readout of `readouts` and listed θ of the summary type it reads
 /// (`parameter_list`, the only θ a state candidate may have), in that
 /// order: whether a state built with θ meets `level` for the readout's
-/// statistic, as the logical edge checks it ([`build_meets_level`]).
+/// statistic, at every level of a quantile-level choice it stands for
+/// (`ErrorMetricsOfMemo::statistics_held_for`), as the logical edge checks
+/// it ([`build_meets_level`]).
 fn builds_meeting(
     memo: &Memo,
+    error_metrics: &ErrorMetricsOfMemo,
     readouts: &[CandidateForMemoGroupId],
     level: RequiredAccuracy,
     evidence: &dyn AccuracyEvidence,
@@ -275,22 +280,25 @@ fn builds_meeting(
                 return None;
             };
             let (summary_type, statistic) = sketch_readout(memo, candidate)?;
-            Some((summary_input, summary_type, statistic))
+            let held = error_metrics.statistics_held_for(readout.group, statistic);
+            Some((summary_input, summary_type, held))
         })
-        .flat_map(|(summary_input, summary_type, statistic)| {
+        .flat_map(|(summary_input, summary_type, held)| {
             let FieldDataType::Sketch(algorithm) = summary_type else {
                 unreachable!("a sketch readout reads a sketch state")
             };
             parameter_list(algorithm).iter().map(move |parameters| {
-                build_meets_level(
-                    memo,
-                    summary_input,
-                    &summary_type,
-                    parameters,
-                    statistic,
-                    level,
-                    evidence,
-                )
+                held.iter().all(|statistic| {
+                    build_meets_level(
+                        memo,
+                        summary_input,
+                        &summary_type,
+                        parameters,
+                        statistic,
+                        level,
+                        evidence,
+                    )
+                })
             })
         })
         .collect()

@@ -9,7 +9,7 @@ use crate::stages::EvaluationGrid;
 use serde::{Deserialize, Serialize};
 
 use super::data::validate_rate;
-use super::{Hole, HoleDomain, HoleSource, Rate, WorkloadError};
+use super::{Hole, HoleDomain, HoleSource, HoleValue, Rate, WorkloadError};
 
 /// A raw query string in its source language, before any parsing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -777,8 +777,10 @@ fn validate_entry(entry: &QueryWorkloadEntry) -> Result<(), WorkloadError> {
 }
 
 /// Checks the hole table: each id is declared once, and each domain is
-/// valid. A choice has at least one alternative, no value twice, and
-/// probabilities in (0, 1] that add to 1; a relation has a row bound of at
+/// valid. A choice has at least one alternative, no value twice,
+/// probabilities in (0, 1] that add to 1, and quantile levels in [0, 1]
+/// (as a literal level: 0 reads the minimum, 1 the maximum); a
+/// relation has a row bound of at
 /// least 1 and at least its expected rows, and an upstream binds one
 /// output position per relation column. Which queries read a hole, and
 /// that its upstream comes before them, is checked with the queries' IR
@@ -808,6 +810,11 @@ fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
                 let total: f64 = alternatives.iter().map(|a| a.probability).sum();
                 if (total - 1.0).abs() > 1e-9 {
                     return Err(invalid("the probabilities do not add to 1"));
+                }
+                if alternatives.iter().any(
+                    |a| matches!(a.value, HoleValue::QuantileLevel(q) if !(0.0..=1.0).contains(&q)),
+                ) {
+                    return Err(invalid("a quantile level is outside [0, 1]"));
                 }
                 for (index, alternative) in alternatives.iter().enumerate() {
                     if alternatives[..index]

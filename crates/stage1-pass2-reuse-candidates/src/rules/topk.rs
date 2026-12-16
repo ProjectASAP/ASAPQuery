@@ -81,9 +81,10 @@ fn topk(operator: &Operator<MemoGroupId>) -> Option<(MemoGroupId, Reduction, usi
     else {
         return None;
     };
-    let [Slot::Value(AggIntent::TopK { k, .. })] = measures.as_slice() else {
+    // A `k` hole has no one `k` to reuse a narrower top-k for.
+    let [Slot::Value(AggIntent::TopK { k: Slot::Value(k) })] = measures.as_slice() else {
         return None;
     };
     (!by.is_without() && filters.iter().all(Option::is_none))
-        .then(|| (*child, reduction.clone(), *k.expect_value()))
+        .then(|| (*child, reduction.clone(), *k))
 }

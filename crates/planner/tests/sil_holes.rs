@@ -15,6 +15,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use asap_accuracy::{
+    AccuracyEvidence, ErrorAtFailureProbability, MeasuredAccuracyEntry, MeasuredSketchAccuracy,
+    NoMeasuredGuarantees,
+};
 use asap_frontend_promql::lower_promql_query_workload;
 use asap_frontend_sil::parse_intents;
 use asap_frontend_sql::lower_sql;
@@ -24,6 +28,9 @@ use asap_planner::intent::{
 };
 use asap_planner::{optimize, OptimizationInput, PlanningModels, SqlCatalog, Stage1ToStage3Pass};
 use asap_stage0_memo::memo_of_queries;
+use asap_stage1_pass1_per_computation_candidates::pass1_memo;
+use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
+use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::operator::arguments::{JoinKind, Source};
 use asap_types::ir::operator::input::OperatorInput;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
@@ -32,13 +39,19 @@ use asap_types::ir::{
     ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, OperatorResultKind, Predicate,
     QueryRoot, ScalarExpr, TimeRangeKind,
 };
-use asap_types::stages::{BindingTime, Memo, MemoGroup, MemoGroupError, MemoGroupId};
+use asap_types::stages::{
+    BindingTime, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroup,
+    MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
+};
+use asap_types::summary_type::{SketchParams, SketchStatistic};
 use asap_types::test_support::holes::{
     hole_relation, hole_relation_id, hole_relations_in, holes_in, pointer_to, walk, with_hole,
 };
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, WeightedValue,
+    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, Predictability, Query,
+    QueryRequirements, QueryWorkloadEntry, RepeatedDemand, RepeatingEntry, RepetitionInterval,
+    TimestampMs, WeightedValue,
 };
 use serde_json::{json, Value};
 
@@ -1523,4 +1536,292 @@ async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
         }
     );
     assert_eq!(asker.bound_by, HoleSource::Asker);
+}
+
+// ── Step 3: sizing a hole by its largest value ─────────────────────────────
+
+/// Pass 1 and Pass 2 (every listed θ) over the memo of `lowered`, each query
+/// with accuracy target `target` (the one its `REQUIRE` clause states),
+/// over `data`, with the deployment's measured accuracy `evidence`.
+fn sized(
+    lowered: &IntentsWithHoles,
+    target: AccuracyTarget,
+    data: &DataWorkload,
+    evidence: &dyn AccuracyEvidence,
+) -> LogicalASAPMemoCandidates {
+    let targets = vec![target; lowered.queries.len()];
+    sized_with_targets(lowered, &targets, data, evidence)
+}
+
+/// [`sized`] with one target per query of `lowered`, in its order.
+fn sized_with_targets(
+    lowered: &IntentsWithHoles,
+    targets: &[AccuracyTarget],
+    data: &DataWorkload,
+    evidence: &dyn AccuracyEvidence,
+) -> LogicalASAPMemoCandidates {
+    let roots: Vec<QueryRoot> = lowered
+        .queries
+        .iter()
+        .map(|q| QueryRoot::Operator(q.root.clone()))
+        .collect();
+    let targets: Vec<Option<AccuracyTarget>> = targets.iter().cloned().map(Some).collect();
+    let memo = memo_of_queries(&roots, &targets, data, &lowered.holes).expect("a valid memo");
+    let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
+    let entry = QueryWorkloadEntry::from(&RepeatingEntry {
+        query: Query("q".into()),
+        demand: RepeatedDemand::FixedIntervalAt {
+            interval: RepetitionInterval(10_000),
+            evaluation_phase: TimestampMs(0),
+            requested_fraction: None,
+            exclusive_choice: None,
+        },
+        requirements: QueryRequirements::default(),
+        predictability: Predictability::Predictable { known_at: None },
+        range_evaluation: None,
+    });
+    let mut every_theta = SearchSpacePruning::default();
+    every_theta
+        .set("threshold_theta", false)
+        .expect("a pruning rule");
+    generate_logical_asap_memo_candidates(
+        memo,
+        &vec![entry; roots.len()],
+        evidence,
+        &[],
+        every_theta,
+    )
+    .expect("Pass 2 runs")
+}
+
+/// The parameters of every build Pass 2 keeps (not pruned).
+fn kept_parameters(logical: &LogicalASAPMemoCandidates) -> Vec<SketchParams> {
+    let pruned: BTreeSet<_> = logical.pruned.iter().map(|p| p.candidate).collect();
+    logical
+        .memo
+        .groups()
+        .iter()
+        .enumerate()
+        .flat_map(|(group, g)| {
+            g.candidates
+                .iter()
+                .enumerate()
+                .map(move |(index_in_group, candidate)| {
+                    (
+                        CandidateForMemoGroupId {
+                            group: MemoGroupId(group as u32),
+                            index_in_group,
+                        },
+                        candidate,
+                    )
+                })
+        })
+        .filter(|(id, _)| !pruned.contains(id))
+        .filter_map(|(_, candidate)| candidate.logical_properties.parameters().cloned())
+        .collect()
+}
+
+/// T49. A `k` hole is sized by its largest `k`: Pass 1 builds the top-k as
+/// for `LIMIT 50`, so Pass 2's heap check prunes exactly the listed heaps
+/// smaller than 50 (the listed sizes are 10, 20, 50, …, 10 000), and for
+/// `{3, 20}` those smaller than 20. (Under any target a top-k ranked by
+/// estimates accepts no error metric, so the metric rule prunes every heap
+/// too; the heap check is the one that names `k`.)
+#[tokio::test]
+async fn a_top_k_hole_prunes_the_heaps_smaller_than_its_largest_k() {
+    const HEAPS: [u32; 10] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000];
+    for (limit, largest) in [("{3: 0.5, 50: 0.5}", 50), ("{3: 0.5, 20: 0.5}", 20)] {
+        let p = with_holes(
+            "w",
+            &format!(
+                "q7 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host
+                     ORDER BY c DESC LIMIT {limit} REQUIRE EXACT;"
+            ),
+        )
+        .await;
+        let logical = sized(&p, AccuracyTarget::exact(), &data(), &NoMeasuredGuarantees);
+        let heap_size = |candidate: CandidateForMemoGroupId| match logical
+            .memo
+            .candidate(candidate)
+            .logical_properties
+            .parameters()
+        {
+            Some(SketchParams::CmsWithHeap { heap_size, .. }) => Some(*heap_size),
+            _ => None,
+        };
+        let pruned_by_heap_check: BTreeSet<u32> = logical
+            .pruned
+            .iter()
+            .filter(|pruned| {
+                pruned.causes.iter().any(|cause| {
+                    matches!(cause.root, RootPruneReason::HeapSmallerThanTopK { k, .. } if k == largest as usize)
+                })
+            })
+            .filter_map(|pruned| heap_size(pruned.candidate))
+            .collect();
+        let expected: BTreeSet<u32> = HEAPS.into_iter().filter(|&h| h < largest).collect();
+        assert_eq!(pruned_by_heap_check, expected, "{limit}");
+    }
+}
+
+/// `data()` with `bytes` declared non-negative, so DDSketch has a
+/// guarantee.
+fn data_with_non_negative_bytes() -> DataWorkload {
+    serde_json::from_value(json!({
+        "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+        "sources": {
+            "flows": {"distinct_values_per_label": {"host": 300, "user": 1000},
+                      "rows_held": 100_000_000, "column_signs": {"bytes": "non_negative"}},
+        },
+    }))
+    .unwrap()
+}
+
+/// `QUANTILE_CHOICE`'s query (a level of 0.5 or 0.99) with accuracy
+/// `require`, a `REQUIRE` clause.
+fn quantile_choice(require: &str) -> String {
+    format!(
+        "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {{0.5: 0.3, 0.99: 0.7}}) AS p
+        FROM flows REQUIRE {require};"
+    )
+}
+
+/// The KLL `k`s of `kept`, ascending, each once.
+fn kll_ks(kept: &[SketchParams]) -> Vec<u32> {
+    kept.iter()
+        .filter_map(|p| match p {
+            SketchParams::Kll { k } => Some(*k),
+            _ => None,
+        })
+        .collect::<BTreeSet<u32>>()
+        .into_iter()
+        .collect()
+}
+
+/// T55. A quantile-level hole keeps the builds whose guarantee holds for
+/// every level: KLL's rank error (`2.296 / k^0.9723`: 0.0199 at k 132,
+/// 0.0100 at k 269) and DDSketch's relative error (`alpha`) do not depend
+/// on `q`. Under rank 0.01 the kept KLL builds are k 269, 547, 1404 and
+/// 2863 and no DDSketch; under relative 0.01 the kept DDSketch builds are
+/// alpha 0.01, 0.005, 0.002 and 0.001 and no KLL.
+#[tokio::test]
+async fn a_quantile_level_hole_keeps_the_builds_that_hold_for_every_level() {
+    let rank = AccuracyTarget::max_error(0.01)
+        .failure_probability(0.05)
+        .accuracy_metric(AccuracyMetric::Rank);
+    let relative = AccuracyTarget::max_error(0.01)
+        .failure_probability(0.05)
+        .accuracy_metric(AccuracyMetric::Relative);
+    let ddsketch = |kept: &[SketchParams]| -> Vec<f64> {
+        kept.iter()
+            .filter_map(|p| match p {
+                SketchParams::DDSketch { alpha } => Some(*alpha),
+                _ => None,
+            })
+            .collect()
+    };
+    let p = with_holes("w", &quantile_choice("ERROR rank <= 0.01 DELTA 0.05")).await;
+    let kept = kept_parameters(&sized(
+        &p,
+        rank,
+        &data_with_non_negative_bytes(),
+        &NoMeasuredGuarantees,
+    ));
+    assert_eq!(kll_ks(&kept), vec![269, 547, 1404, 2863], "rank: {kept:?}");
+    assert!(ddsketch(&kept).is_empty(), "rank: {kept:?}");
+
+    let p = with_holes("w", &quantile_choice("ERROR rel <= 0.01 DELTA 0.05")).await;
+    let kept = kept_parameters(&sized(
+        &p,
+        relative,
+        &data_with_non_negative_bytes(),
+        &NoMeasuredGuarantees,
+    ));
+    let mut alphas = ddsketch(&kept);
+    alphas.sort_by(|a, b| b.total_cmp(a));
+    alphas.dedup();
+    assert_eq!(
+        alphas,
+        vec![0.01, 0.005, 0.002, 0.001],
+        "relative: {kept:?}"
+    );
+    assert!(kll_ks(&kept).is_empty(), "relative: {kept:?}");
+}
+
+/// T67. Measured accuracy is checked at every level of a quantile-level
+/// hole, not only at the largest one Pass 1 sizes the readout by. The
+/// deployment measured KLL k = 547 at rank error 0.008 for the 0.99
+/// quantile but 0.012 for the 0.5 quantile (δ = 0.01): under rank 0.01 the
+/// 0.5 alternative would miss, so k 547 is not kept. k 269, 1404 and 2863
+/// have no measurement and keep their theoretical guarantee (0.0100 at
+/// k 269), which does not depend on the level.
+#[tokio::test]
+async fn measured_accuracy_is_checked_at_every_level_of_a_quantile_level_hole() {
+    let measured_at = |q: f64, error: f64| MeasuredAccuracyEntry {
+        sketch: SketchParams::Kll { k: 547 },
+        statistic: SketchStatistic::Quantile { q },
+        accuracy_metric: AccuracyMetric::Rank,
+        trials: 1_000,
+        error_at: vec![ErrorAtFailureProbability {
+            failure_probability: 0.01,
+            error,
+        }],
+    };
+    let evidence = MeasuredSketchAccuracy {
+        entries: vec![measured_at(0.99, 0.008), measured_at(0.5, 0.012)],
+    };
+    let rank = AccuracyTarget::max_error(0.01)
+        .failure_probability(0.05)
+        .accuracy_metric(AccuracyMetric::Rank);
+    let p = with_holes("w", &quantile_choice("ERROR rank <= 0.01 DELTA 0.05")).await;
+    let kept = kept_parameters(&sized(&p, rank, &data(), &evidence));
+    assert_eq!(kll_ks(&kept), vec![269, 1404, 2863], "{kept:?}");
+}
+
+/// T68. A readout two queries share, each reading a quantile-level choice
+/// with its own target, gets two required levels, and Pass 2 drops a level
+/// only when the builds meeting it are those meeting the stricter one, at
+/// every level of the choice. q6 asks rank 0.009 and q8 rank 0.005 (δ
+/// 0.05), both over `{0.5, 0.99}`. The deployment measured KLL k = 547 at
+/// rank error 0.004 for the 0.99 quantile and 0.008 for the 0.5 quantile
+/// (δ 0.01): it meets 0.009 at both levels, and 0.005 only at 0.99.
+/// Checked at 0.99 alone, the builds meeting 0.009 and 0.005 would both
+/// be k 547, 1404 and 2863, the 0.009 level would be dropped, and k 547
+/// pruned at 0.005; checked at both levels they differ, so k 547 (for q6),
+/// 1404 and 2863 (0.0020 in theory) are kept, and k 269 (0.0100) is not.
+#[tokio::test]
+async fn a_level_is_dropped_only_when_its_builds_match_a_stricter_one_at_every_level() {
+    let measured_at = |q: f64, error: f64| MeasuredAccuracyEntry {
+        sketch: SketchParams::Kll { k: 547 },
+        statistic: SketchStatistic::Quantile { q },
+        accuracy_metric: AccuracyMetric::Rank,
+        trials: 1_000,
+        error_at: vec![ErrorAtFailureProbability {
+            failure_probability: 0.01,
+            error,
+        }],
+    };
+    let evidence = MeasuredSketchAccuracy {
+        entries: vec![measured_at(0.99, 0.004), measured_at(0.5, 0.008)],
+    };
+    let rank = |max_error: f64| {
+        AccuracyTarget::max_error(max_error)
+            .failure_probability(0.05)
+            .accuracy_metric(AccuracyMetric::Rank)
+    };
+    let p = with_holes(
+        "w",
+        "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS p
+            FROM flows REQUIRE ERROR rank <= 0.009 DELTA 0.05;
+         q8 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.5, 0.99: 0.5}) AS p
+            FROM flows REQUIRE ERROR rank <= 0.005 DELTA 0.05;",
+    )
+    .await;
+    let kept = kept_parameters(&sized_with_targets(
+        &p,
+        &[rank(0.009), rank(0.005)],
+        &data(),
+        &evidence,
+    ));
+    assert_eq!(kll_ks(&kept), vec![547, 1404, 2863], "{kept:?}");
 }

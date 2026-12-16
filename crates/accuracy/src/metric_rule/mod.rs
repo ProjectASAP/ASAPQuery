@@ -5,11 +5,15 @@
 //! in `logical_edge`) and per query
 //! ([`ErrorMetricsOfMemo::exact_only_groups_of_query`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
-use asap_types::ir::{QueryRoot, ScalarExpr};
+use asap_types::ir::operator::AggIntent;
+use asap_types::ir::{NonASAPOp, Operator, QueryRoot, ScalarExpr, Slot};
 use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId};
+use asap_types::summary_type::SketchStatistic;
+use asap_types::workload::{HoleDomain, HoleValue};
 
 use crate::error_contract::{error_contract, ErrorContract};
 use crate::estimate_dependence::{takes_each_value_from_one_input, values_chosen_by_estimate};
@@ -37,6 +41,10 @@ pub struct ErrorMetricsOfMemo {
     /// [group]: whether which values its output holds is chosen by
     /// estimates ([`values_chosen_by_estimate`]).
     values_chosen_by_estimate: Vec<bool>,
+    /// [group]: the levels of the quantile-level choices read by the
+    /// aggregates above it ([`quantile_levels_below_choices`]); empty for
+    /// most groups.
+    quantile_levels_of_choices_above: Vec<Vec<f64>>,
 }
 
 impl ErrorMetricsOfMemo {
@@ -96,6 +104,37 @@ impl ErrorMetricsOfMemo {
             error_metrics_allowed_at_output,
             readout_error_metric,
             values_chosen_by_estimate: values_chosen_by_estimate(memo, order),
+            quantile_levels_of_choices_above: quantile_levels_below_choices(memo, order),
+        }
+    }
+
+    /// The statistics a readout of `statistic` in group `group` must hold
+    /// for: `statistic`, and, when it reads a level of a quantile-level
+    /// choice an aggregate above it reads, every level of that choice. Pass
+    /// 1 sizes `Quantile { q: Hole }` by the choice's largest level, and
+    /// the build must serve every alternative alone. Without such a choice
+    /// (the common case) it borrows `statistic`, allocating nothing.
+    ///
+    /// Example: below `approx_percentile_cont(bytes, {0.5, 0.99})`, the
+    /// readout of the 0.99 quantile holds for the 0.99 and the 0.5
+    /// quantile; a readout of the 0.9 quantile, for the 0.9 quantile only.
+    pub(crate) fn statistics_held_for<'a>(
+        &self,
+        group: MemoGroupId,
+        statistic: &'a SketchStatistic,
+    ) -> Cow<'a, [SketchStatistic]> {
+        let levels = self
+            .quantile_levels_of_choices_above
+            .get(group.0 as usize)
+            .map_or(&[][..], Vec::as_slice);
+        match statistic {
+            SketchStatistic::Quantile { q } if levels.contains(q) => Cow::Owned(
+                levels
+                    .iter()
+                    .map(|&q| SketchStatistic::Quantile { q })
+                    .collect(),
+            ),
+            _ => Cow::Borrowed(std::slice::from_ref(statistic)),
         }
     }
 
@@ -349,3 +388,62 @@ pub fn query_roots_with_target(
 
 #[cfg(test)]
 mod tests;
+
+/// Per group, by group id: the levels of every quantile-level choice
+/// (`Quantile { q: Hole }` with a choice of `HoleValue::QuantileLevel`s)
+/// that an aggregate at or above it reads, through any candidate's inputs.
+/// `order` is the memo's topological order (`Memo::topological_order`).
+/// Example: `approx_percentile_cont(bytes, {0.5, 0.99})`'s aggregate and
+/// every group below it get `[0.5, 0.99]`. Every group gets none when no
+/// aggregate reads such a choice.
+fn quantile_levels_below_choices(memo: &Memo, order: &[MemoGroupId]) -> Vec<Vec<f64>> {
+    let mut levels: Vec<Vec<f64>> = memo
+        .groups()
+        .iter()
+        .map(|group| {
+            let Operator::NonASAP(NonASAPOp::Aggregate { measures, .. }) = &group.expression else {
+                return Vec::new();
+            };
+            measures
+                .iter()
+                .filter_map(|measure| match measure {
+                    Slot::Value(AggIntent::Quantile {
+                        q: Slot::Hole(hole),
+                        ..
+                    }) => memo.hole(hole),
+                    _ => None,
+                })
+                .flat_map(|hole| match &hole.domain {
+                    HoleDomain::Choice { alternatives } => alternatives.as_slice(),
+                    HoleDomain::Relation { .. } => &[],
+                })
+                .filter_map(|alternative| match alternative.value {
+                    HoleValue::QuantileLevel(q) => Some(q),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    if levels.iter().all(Vec::is_empty) {
+        return levels;
+    }
+    // Consumers first, so each group's levels are complete before they
+    // pass to its inputs.
+    for &group in order.iter().rev() {
+        let above = levels[group.0 as usize].clone();
+        if above.is_empty() {
+            continue;
+        }
+        for candidate in &memo.groups()[group.0 as usize].candidates {
+            for child in candidate.expression.operator.children() {
+                let below = &mut levels[child.0 as usize];
+                for &q in &above {
+                    if !below.contains(&q) {
+                        below.push(q);
+                    }
+                }
+            }
+        }
+    }
+    levels
+}

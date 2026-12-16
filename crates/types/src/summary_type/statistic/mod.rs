@@ -13,7 +13,7 @@ pub enum SketchStatistic {
     FrequencyL2,
     /// Shannon entropy of the value-frequency distribution, in bits.
     FrequencyEntropy,
-    /// Extract the value at quantile rank `q` ∈ (0, 1].
+    /// Extract the value at quantile rank `q` ∈ [0, 1].
     Quantile { q: f64 },
     /// Estimated count / frequency. `key` names which column is being
     /// queried (`ColumnRef::SampleValue` for the bare bucket total, with
