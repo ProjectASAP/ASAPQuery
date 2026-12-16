@@ -112,7 +112,9 @@ fn record(kind: Kind, samples: &[(i64, f64)]) -> Vec<u8> {
     framed(1, kind.code(), &record)
 }
 
-/// The wire form of an exact state: format version, kind, record.
+/// The wire form of an exact state: format version, kind, record. Written
+/// out here, not taken from the contract crate, so the test pins the wire
+/// bytes (and can build bad ones).
 fn framed(version: u8, kind: u8, record: &[u8]) -> Vec<u8> {
     [&[version, kind][..], record].concat()
 }
@@ -218,7 +220,7 @@ fn states(
             states.push(State {
                 job,
                 end_ms,
-                asapv1: record(kind, &window),
+                state_bytes: record(kind, &window),
                 instance_id: 1,
                 sequence: 0,
             });
@@ -292,11 +294,11 @@ async fn exact_partials_and_late_states_merge_and_repeats_are_duplicates() {
         all.iter_mut()
             .find(|s| s.job == "a" && s.end_ms == before)
             .unwrap()
-            .asapv1 = record(kind, on_time);
+            .state_bytes = record(kind, on_time);
         let full = |instance_id: u64, samples: &[(i64, f64)]| State {
             job: "a",
             end_ms: time_ms,
-            asapv1: record(kind, samples),
+            state_bytes: record(kind, samples),
             instance_id,
             sequence: 0,
         };
@@ -313,7 +315,7 @@ async fn exact_partials_and_late_states_merge_and_repeats_are_duplicates() {
         let late_state = || State {
             job: "a",
             end_ms: before,
-            asapv1: record(kind, late),
+            state_bytes: record(kind, late),
             instance_id: 1,
             sequence: 1,
         };
@@ -359,7 +361,7 @@ async fn equal_bytes_late_states_with_distinct_sequences_both_merge() {
         all.iter_mut()
             .find(|s| s.job == "a" && s.end_ms == before)
             .unwrap()
-            .asapv1 = record(kind, on_time);
+            .state_bytes = record(kind, on_time);
         assert_eq!(post(&app, body(&plan, node, width_ms, &all)).await, 0);
         common::barrier(&app, 0).await;
         assert_eq!(
@@ -369,11 +371,11 @@ async fn equal_bytes_late_states_with_distinct_sequences_both_merge() {
         let late_state = |sequence: u64| State {
             job: "a",
             end_ms: before,
-            asapv1: record(kind, &[(before, late_value)]),
+            state_bytes: record(kind, &[(before, late_value)]),
             instance_id: 1,
             sequence,
         };
-        assert_eq!(late_state(1).asapv1, late_state(2).asapv1);
+        assert_eq!(late_state(1).state_bytes, late_state(2).state_bytes);
         for sequence in [1, 2] {
             assert_eq!(
                 post(&app, body(&plan, node, width_ms, &[late_state(sequence)])).await,
@@ -432,7 +434,7 @@ async fn bytes_that_are_not_the_views_record_are_rejected() {
     let one = State {
         job: "a",
         end_ms: time_ms,
-        asapv1: max_state,
+        state_bytes: max_state,
         instance_id: 6,
         sequence: 0,
     };
@@ -454,7 +456,7 @@ async fn bytes_that_are_not_the_views_record_are_rejected() {
         let one = State {
             job: "a",
             end_ms: time_ms,
-            asapv1: bytes,
+            state_bytes: bytes,
             instance_id,
             sequence: 0,
         };

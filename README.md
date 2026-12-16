@@ -221,7 +221,10 @@ point's attributes, their names escaped (`http.method` is `http_method`),
 plus `job` from the resource's `service.namespace`/`service.name` and
 `instance` from its `service.instance.id`. Other resource attributes are
 labels only when named by `--otlp-promote-resource-attributes a,b` (as
-Prometheus' `promote_resource_attributes`); scope attributes are not labels.
+Prometheus' `promote_resource_attributes`); with `--collector-views`, the
+file's `promote_resource_attributes` (written by `control_plane
+--otlp-promote-resource-attributes a,b`) is used, and a data-plane flag
+naming other attributes refuses to start. Scope attributes are not labels.
 Sums with DELTA temporality are rejected, counted on `/metrics`
 (`asap_otlp_rejected_points_total`); a point flagged "no recorded value"
 gives Prometheus' stale marker, as Prometheus writes it and as Remote Write
@@ -240,13 +243,16 @@ evaluations. For example `{"raw_data_retained": false}` makes the Planner
 build every input at ingestion time.
 
 Collector views: the control plane's `--collector-capabilities caps.json`
-(the collector's `asap_sketches --print-capabilities`) with
+(the collector's `asap-collector --print-capabilities`) with
 `--emit-collector-views cv.json` writes the views the collector builds
 (`--plan plan.json` reads a plan written before instead of planning
 `--workload`). The data plane started with `--collector-views cv.json` does
 not build those views: their states arrive on `/v1/metrics` in metrics named
 `<metric>.asap_view.<node id>`, counted in `asap_collector_states_*` and
-`asap_collector_view_windows_total` on `/metrics`. See docs/design/collector-sketch-ingest.md §6 and §8.
+`asap_collector_view_windows_total` on `/metrics`. The data plane saves
+the file in `--view-dir` once started; after a restart with another plan, states that
+collectors which have not reloaded send under a changed view's old key
+mark that view's windows incomplete. See docs/design/collector-sketch-ingest.md §6 and §8.
 
 `--cost-inputs costs.json` replaces the Planner's default `CostInputs`
 (Stage 3's cost model, resource speed and measured operation costs); an

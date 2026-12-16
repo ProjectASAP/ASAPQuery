@@ -16,34 +16,35 @@
 mod common;
 mod exact;
 
+use common::collector_states::{
+    body, joined, match_key, metric, post, text, under_key, wait_for, State,
+};
+
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use asap_collector_contract::capabilities::CollectorCapabilities;
+use asap_collector_contract::view_match::ViewMatchKey;
+use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_planner::InstallablePlan;
 use asap_sketchlib::DdSketch;
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::StatusCode;
 use axum::Router;
-use control_plane::collector_views::{capabilities_from_json, collector_sub_dag};
+use control_plane::collector_views::collector_sub_dag;
 use control_plane::plan_workload;
+use data_plane::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
-use http_body_util::BodyExt;
-use otlp::proto::collector::metrics::v1::{
-    ExportMetricsServiceRequest, ExportMetricsServiceResponse,
-};
-use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
-use otlp::proto::metrics::v1::{
-    metric::Data, Metric, ResourceMetrics, ScopeMetrics, Summary, SummaryDataPoint,
-};
+use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
+use otlp::proto::common::v1::{any_value, AnyValue};
+use otlp::proto::metrics::v1::Metric;
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
-use precompute::ingestion::{IngestionOptions, RawMetrics};
+use precompute::ingestion::{IngestionOptions, RawMetrics, WallClock};
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::Value;
-use tower::ServiceExt;
 
 const QUERY: &str = "quantile_over_time(0.99, data[5m])";
 const JOBS: [&str; 2] = ["a", "b"];
@@ -147,11 +148,11 @@ fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<Da
     (router(state.clone()), state)
 }
 
-/// A data plane whose collector builds view `node`, with the server's
-/// default push precompute (the data plane it is compared with builds by
-/// window).
-fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<DataPlane>) {
-    let options = EngineOptions {
+/// The options of a data plane whose collector builds view `node`, with
+/// the server's default push precompute (the data plane it is compared
+/// with builds by window).
+fn collector_options(plan: &InstallablePlan, node: usize) -> EngineOptions {
+    EngineOptions {
         precompute_mode: PrecomputeMode::Push,
         collector: CollectorViewOptions {
             plan_id: Some(plan.dag.plan_id()),
@@ -160,8 +161,12 @@ fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<Dat
         },
         ingestion: reading_no_raw_metric(),
         ..no_forward(0)
-    };
-    data_plane(plan, options)
+    }
+}
+
+/// A data plane of [`collector_options`].
+fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<DataPlane>) {
+    data_plane(plan, collector_options(plan, node))
 }
 
 /// [`collector_data_plane`] on `clock`, persisting its views in
@@ -169,20 +174,35 @@ fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<Dat
 fn collector_data_plane_on(
     plan: &InstallablePlan,
     node: usize,
-    clock: &precompute::ingestion::WallClock,
+    clock: &WallClock,
     view_dir: Option<&Path>,
 ) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
-        precompute_mode: PrecomputeMode::Push,
-        collector: CollectorViewOptions {
-            plan_id: Some(plan.dag.plan_id()),
-            views: BTreeSet::from([node]),
-            ..CollectorViewOptions::default()
-        },
-        ingestion: reading_no_raw_metric(),
         clock: clock.clone(),
         view_dir: view_dir.map(Path::to_path_buf),
-        ..no_forward(0)
+        ..collector_options(plan, node)
+    };
+    data_plane(plan, options)
+}
+
+/// [`collector_data_plane`] installed after a plan whose collector views
+/// had `previous_plan_match_keys`, on a manual clock one second past
+/// `time_ms`: no window closes by the clock during a test, and each
+/// request's windows commit at the next barrier.
+fn reinstalled_collector_data_plane(
+    plan: &InstallablePlan,
+    node: usize,
+    time_ms: i64,
+    previous_plan_match_keys: Vec<ViewMatchKey>,
+) -> (Router, Arc<DataPlane>) {
+    let options = collector_options(plan, node);
+    let options = EngineOptions {
+        collector: CollectorViewOptions {
+            previous_plan_match_keys,
+            ..options.collector.clone()
+        },
+        clock: WallClock::manual(time_ms + 1_000),
+        ..options
     };
     data_plane(plan, options)
 }
@@ -246,146 +266,6 @@ fn sketch_state(alpha: f64, samples: &[(i64, f64)]) -> Vec<u8> {
     sketch.to_asapv1().unwrap()
 }
 
-fn text(key: &str, value: &str) -> KeyValue {
-    KeyValue {
-        key: key.into(),
-        value: Some(AnyValue {
-            value: Some(any_value::Value::StringValue(value.into())),
-        }),
-    }
-}
-
-/// One state: `job`'s state `asapv1` of the window ending at `end_ms`,
-/// record `sequence` of its state sequence from collector instance `instance_id`: a
-/// full when 0, else a delta on the record before.
-struct State {
-    job: &'static str,
-    end_ms: i64,
-    asapv1: Vec<u8>,
-    instance_id: u64,
-    sequence: u64,
-}
-
-/// The OTLP body of `states` of view `node` of `plan`, with the view
-/// identity as the collector reads it from its copy of the plan.
-fn body(plan: &InstallablePlan, node: usize, width_ms: i64, states: &[State]) -> Vec<u8> {
-    let view = plan
-        .materialized_views()
-        .unwrap()
-        .into_iter()
-        .find(|view| view.node_id == node)
-        .unwrap();
-    let key = serde_json::to_value(view.view_state_key()).unwrap();
-    // One metric per collector instance: the instance id is metric metadata.
-    let mut instance_ids: Vec<u64> = Vec::new();
-    for state in states {
-        if !instance_ids.contains(&state.instance_id) {
-            instance_ids.push(state.instance_id);
-        }
-    }
-    let metrics = instance_ids
-        .into_iter()
-        .map(|instance_id| {
-            let metadata = vec![
-                text("asap.plan_id", view.plan_id()),
-                KeyValue {
-                    key: "asap.node_id".into(),
-                    value: Some(AnyValue {
-                        value: Some(any_value::Value::IntValue(node as i64)),
-                    }),
-                },
-                text("asap.view_state_key", &key.to_string()),
-                text("asap.collector_instance_id", &instance_id.to_string()),
-            ];
-            let data_points = states
-                .iter()
-                .filter(|state| state.instance_id == instance_id)
-                .map(|state| SummaryDataPoint {
-                    attributes: [
-                        text("job", state.job),
-                        KeyValue {
-                            key: "asap.state".into(),
-                            value: Some(AnyValue {
-                                value: Some(any_value::Value::BytesValue(
-                                    asap_collector_contract::StateSequence {
-                                        collector_instance_id: state.instance_id,
-                                        sequence: state.sequence,
-                                    }
-                                    .frame(&state.asapv1),
-                                )),
-                            }),
-                        },
-                    ]
-                    .into_iter()
-                    .collect(),
-                    start_time_unix_nano: ((state.end_ms - width_ms) * 1_000_000) as u64,
-                    time_unix_nano: (state.end_ms * 1_000_000) as u64,
-                    count: 1,
-                    ..Default::default()
-                })
-                .collect();
-            Metric {
-                name: format!("data.asap_view.{node}"),
-                metadata,
-                data: Some(Data::Summary(Summary { data_points })),
-                ..Default::default()
-            }
-        })
-        .collect();
-    let request = ExportMetricsServiceRequest {
-        resource_metrics: vec![ResourceMetrics {
-            scope_metrics: vec![ScopeMetrics {
-                metrics,
-                ..Default::default()
-            }],
-            ..Default::default()
-        }],
-    };
-    prost::Message::encode_to_vec(&request)
-}
-
-/// Posts an OTLP body; returns the reply's rejected points.
-async fn post(app: &Router, body: Vec<u8>) -> i64 {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::post("/v1/metrics")
-                .header(header::CONTENT_TYPE, "application/x-protobuf")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let reply: ExportMetricsServiceResponse = prost::Message::decode(&bytes[..]).unwrap();
-    reply.partial_success.map_or(0, |p| p.rejected_data_points)
-}
-
-/// The value of `/metrics` line `line` (exactly that series), 0 if absent.
-fn metric(state: &DataPlane, line: &str) -> f64 {
-    state
-        .engine
-        .render_metrics()
-        .lines()
-        .find_map(|l| l.strip_prefix(line)?.strip_prefix(' ')?.parse().ok())
-        .unwrap_or(0.0)
-}
-
-/// Waits until `/metrics` line `line` reaches `at_least`.
-async fn wait_for(state: &DataPlane, line: &str, at_least: f64) {
-    for _ in 0..200 {
-        if metric(state, line) >= at_least {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!(
-        "{line} stayed below {at_least}:\n{}",
-        state.engine.render_metrics()
-    );
-}
-
 /// Each job's state per window of `(time_ms − 5 m, time_ms]`.
 fn states(alpha: f64, width_ms: i64, time_ms: i64) -> Vec<State> {
     let mut states = Vec::new();
@@ -395,7 +275,7 @@ fn states(alpha: f64, width_ms: i64, time_ms: i64) -> Vec<State> {
             states.push(State {
                 job,
                 end_ms,
-                asapv1: sketch_state(alpha, &samples(job, end_ms - width_ms, end_ms)),
+                state_bytes: sketch_state(alpha, &samples(job, end_ms - width_ms, end_ms)),
                 instance_id: 1,
                 sequence: 0,
             });
@@ -571,32 +451,32 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
         .unwrap();
     let whole = samples("a", time_ms - width_ms, time_ms);
     let (first, second) = whole.split_at(whole.len() / 2);
-    all[newest].asapv1 = sketch_state(alpha, first);
+    all[newest].state_bytes = sketch_state(alpha, first);
     let second = State {
         job: "a",
         end_ms: time_ms,
-        asapv1: sketch_state(alpha, second),
+        state_bytes: sketch_state(alpha, second),
         instance_id: 2,
         sequence: 0,
     };
     let first_again = State {
         job: "a",
         end_ms: time_ms,
-        asapv1: all[newest].asapv1.clone(),
+        state_bytes: all[newest].state_bytes.clone(),
         instance_id: 1,
         sequence: 0,
     };
     all.push(State {
         job: "a",
         end_ms: time_ms,
-        asapv1: all[newest].asapv1.clone(),
+        state_bytes: all[newest].state_bytes.clone(),
         instance_id: 1,
         sequence: 0,
     });
     let second_again = State {
         job: "a",
         end_ms: time_ms,
-        asapv1: second.asapv1.clone(),
+        state_bytes: second.state_bytes.clone(),
         instance_id: 2,
         sequence: 0,
     };
@@ -624,7 +504,7 @@ async fn partials_merge_repeats_are_duplicates_late_states_drop() {
     let past_retention = State {
         job: "b",
         end_ms: time_ms - 3_600_000,
-        asapv1: sketch_state(alpha, &[(time_ms, 1.0)]),
+        state_bytes: sketch_state(alpha, &[(time_ms, 1.0)]),
         instance_id: 1,
         sequence: 0,
     };
@@ -755,12 +635,12 @@ async fn a_late_state_merges_into_its_emitted_window() {
         .unwrap();
     let whole = samples("a", time_ms - width_ms, time_ms);
     let (on_time, late) = whole.split_at(whole.len() * 2 / 3);
-    emitted[newest].asapv1 = sketch_state(alpha, on_time);
+    emitted[newest].state_bytes = sketch_state(alpha, on_time);
     assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
     let late_state = || State {
         job: "a",
         end_ms: time_ms,
-        asapv1: sketch_state(alpha, late),
+        state_bytes: sketch_state(alpha, late),
         instance_id: 1,
         sequence: 1,
     };
@@ -816,7 +696,7 @@ async fn windows_of_a_stopped_collector_close_by_the_clock() {
     let at = stopped_at + 30_000;
     let expected = built_here_without(&plan, at, (stopped_at, at)).await;
 
-    let clock = precompute::ingestion::WallClock::manual(stopped_at + 500);
+    let clock = WallClock::manual(stopped_at + 500);
     let options = EngineOptions {
         precompute_mode: PrecomputeMode::Push,
         collector: CollectorViewOptions {
@@ -853,10 +733,10 @@ async fn bad_states_are_rejected_and_a_window_without_states_is_counted() {
     let (plan, node, width_ms, alpha) = plan();
     let time_ms = query_time_ms();
     let (app, state) = collector_data_plane(&plan, node);
-    let one = |end_ms: i64, asapv1: Vec<u8>| State {
+    let one = |end_ms: i64, state_bytes: Vec<u8>| State {
         job: "a",
         end_ms,
-        asapv1,
+        state_bytes,
         instance_id: 1,
         sequence: 0,
     };
@@ -955,6 +835,347 @@ async fn states_of_an_unchanged_view_from_an_earlier_plan_are_ingested() {
     assert_eq!(answer, expected);
 }
 
+/// `key` with its view state key's definition changed to `definition_id`:
+/// the key of another view of the same selection.
+fn other_key(key: &ViewMatchKey, definition_id: &str) -> ViewMatchKey {
+    let mut other = key.clone();
+    other.view_state_key.definition_id = definition_id.into();
+    other
+}
+
+/// `states` with job `a`'s from collector instance 1 and job `b`'s from
+/// instance 2.
+fn from_two_instances(states: Vec<State>) -> Vec<State> {
+    states
+        .into_iter()
+        .map(|state| State {
+            instance_id: if state.job == "a" { 1 } else { 2 },
+            ..state
+        })
+        .collect()
+}
+
+/// The answer of [`QUERY`] at `time_ms`: its status and body.
+async fn answer(app: &Router, time_ms: i64) -> (StatusCode, Value) {
+    let (status, _, body) = common::get(app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    (status, body)
+}
+
+/// After a reinstall that changed a view's key, a collector instance that
+/// has not reloaded the plan still sends the view's states under the old
+/// key. They are rejected, and the windows they were for lack that
+/// instance's series: those windows are incomplete, and a query reading
+/// them is refused rather than answered from the other instances' states
+/// alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn windows_a_collector_sends_under_a_views_old_key_are_incomplete() {
+    let (plan, node, _, _) = plan();
+    let time_ms = query_time_ms();
+    let old_key = other_key(&match_key(&plan, node), "an earlier definition");
+    let (app, _state) =
+        reinstalled_collector_data_plane(&plan, node, time_ms, vec![old_key.clone()]);
+    assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &old_key).await;
+}
+
+/// On `app`, a data plane of [`plan`] on a manual clock one second past
+/// `time_ms`, collector instance 1 sends its states under the view's key
+/// and instance 2 under `old_key`. Asserts that instance 2's states are
+/// rejected and that the query reading their windows is refused as
+/// incomplete.
+async fn assert_windows_sent_under_old_key_are_incomplete(
+    app: &Router,
+    time_ms: i64,
+    old_key: &ViewMatchKey,
+) {
+    let (plan, node, width_ms, alpha) = plan();
+    let (reloaded, not_reloaded): (Vec<State>, Vec<State>) =
+        from_two_instances(states(alpha, width_ms, time_ms))
+            .into_iter()
+            .partition(|state| state.instance_id == 1);
+    assert_eq!(post(app, body(&plan, node, width_ms, &reloaded)).await, 0);
+    let under_old_key = under_key(body(&plan, node, width_ms, &not_reloaded), old_key);
+    assert_eq!(post(app, under_old_key).await, not_reloaded.len() as i64);
+    common::barrier(app, 0).await;
+    let (status, answer) = answer(app, time_ms).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    let error = answer["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("is incomplete (a collector state was lost)"),
+        "{answer}"
+    );
+}
+
+/// The data plane of [`collector_options`] for `plan`'s view `node`,
+/// started with the collector-views file `file` and
+/// `previous_plan_match_keys`, on a manual clock one second past `time_ms`.
+/// Errs as the data plane's start does, e.g. when `file` is of another
+/// plan.
+fn data_plane_with_views_file(
+    plan: &InstallablePlan,
+    node: usize,
+    file: &CollectorViewsFile,
+    previous_plan_match_keys: Vec<ViewMatchKey>,
+    time_ms: i64,
+) -> anyhow::Result<(Router, Arc<DataPlane>)> {
+    let options = collector_options(plan, node);
+    let options = EngineOptions {
+        collector: CollectorViewOptions {
+            plan_id: Some(file.plan_id.clone()),
+            previous_plan_match_keys,
+            ..options.collector.clone()
+        },
+        clock: WallClock::manual(time_ms + 1_000),
+        ..options
+    };
+    let state = Arc::new(DataPlane::with_options(
+        serde_json::to_string(plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )?);
+    Ok((router(state.clone()), state))
+}
+
+/// The data plane starts with another plan over the view directory of the
+/// plan before (`start_then_save`, as the binary starts): the previous
+/// plan's keys come from the collector-views file saved there, with no
+/// option naming them. A collector instance that has not reloaded sends
+/// under the previous plan's key, and the windows its states were for are
+/// incomplete. The plan before is a collector-views file only: its start
+/// does not build a data plane.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_with_another_plan_marks_windows_sent_under_the_saved_plans_keys_incomplete() {
+    let (plan, node, _, alpha) = plan();
+    let time_ms = query_time_ms();
+    let installed = collector_views_file(&plan);
+    let before = views_file_of_another_plan(&installed, "the plan before", alpha * 2.0);
+    let old_key = only_match_key(&before);
+    assert_ne!(old_key, only_match_key(&installed));
+    let dir = fresh_view_dir("restart-another-plan");
+    let first_start_keys = start_then_save(&dir, &before, Ok).unwrap();
+    assert_eq!(first_start_keys, []);
+    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
+        assert_eq!(previous_plan_match_keys, std::slice::from_ref(&old_key));
+        data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
+    })
+    .unwrap();
+    assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &old_key).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Plan A runs. A start with a collector-views file of a third plan C is
+/// refused (the file is not of the plan installed). The corrected start
+/// with the plan's own file still gets A's keys: the refused start left the
+/// view directory as it was, so windows sent under A's key are incomplete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
+    let (plan, node, _, alpha) = plan();
+    let time_ms = query_time_ms();
+    let installed = collector_views_file(&plan);
+    let plan_a = views_file_of_another_plan(&installed, "plan A", alpha * 2.0);
+    let plan_c = views_file_of_another_plan(&installed, "plan C", alpha * 3.0);
+    let a_key = only_match_key(&plan_a);
+    let dir = fresh_view_dir("refused-start");
+    start_then_save(&dir, &plan_a, Ok).unwrap();
+    let refused = start_then_save(&dir, &plan_c, |previous_plan_match_keys| {
+        data_plane_with_views_file(&plan, node, &plan_c, previous_plan_match_keys, time_ms)
+    });
+    let error = format!("{:#}", refused.err().expect("plan C's file is refused"));
+    assert!(
+        error.contains("the collector views are of plan plan C"),
+        "{error}"
+    );
+    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
+        assert_eq!(previous_plan_match_keys, std::slice::from_ref(&a_key));
+        data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
+    })
+    .unwrap();
+    assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &a_key).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A restart with the same collector views leaves the saved previous
+/// plan's file as it is, so its keys still mark windows after any number of
+/// restarts until the collectors reload. A changed field that is not part
+/// of a view's match key (here the collector's close delay) is the same
+/// collector views.
+#[test]
+fn a_restart_with_the_same_views_keeps_the_saved_previous_file() {
+    let (plan, _, _, alpha) = plan();
+    let installed = collector_views_file(&plan);
+    let before = views_file_of_another_plan(&installed, "the plan before", alpha * 2.0);
+    let slower_close = CollectorViewsFile {
+        window_close_delay_ms: installed.window_close_delay_ms + 1_000,
+        ..installed.clone()
+    };
+    let dir = fresh_view_dir("restart-same-views");
+    start_then_save(&dir, &before, Ok).unwrap();
+    let first = start_then_save(&dir, &installed, Ok).unwrap();
+    let previous_file = std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap();
+    let second = start_then_save(&dir, &slower_close, Ok).unwrap();
+    assert_eq!(second, first);
+    assert_eq!(second, [only_match_key(&before)]);
+    assert_eq!(
+        std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap(),
+        previous_file
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One plan id whose collector views changed (here new collector
+/// capabilities gave the view another DDSketch α): the saved file becomes
+/// the previous one, as for another plan.
+#[test]
+fn changed_collector_views_of_one_plan_id_give_the_saved_files_keys() {
+    let (plan, _, _, alpha) = plan();
+    let installed = collector_views_file(&plan);
+    let before = views_file_of_another_plan(&installed, &installed.plan_id, alpha * 2.0);
+    let dir = fresh_view_dir("same-plan-id-new-views");
+    start_then_save(&dir, &before, Ok).unwrap();
+    let previous_plan_match_keys = start_then_save(&dir, &installed, Ok).unwrap();
+    assert_eq!(previous_plan_match_keys, [only_match_key(&before)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Plan A, then B, then C before the collectors reload: only B's keys are
+/// kept, so a state a collector still on A sends is only rejected.
+#[test]
+fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
+    let (plan, _, _, alpha) = plan();
+    let plan_c = collector_views_file(&plan);
+    let plan_a = views_file_of_another_plan(&plan_c, "plan A", alpha * 2.0);
+    let plan_b = views_file_of_another_plan(&plan_c, "plan B", alpha * 3.0);
+    let dir = fresh_view_dir("two-plan-changes");
+    start_then_save(&dir, &plan_a, Ok).unwrap();
+    start_then_save(&dir, &plan_b, Ok).unwrap();
+    let previous_plan_match_keys = start_then_save(&dir, &plan_c, Ok).unwrap();
+    assert_ne!(only_match_key(&plan_a), only_match_key(&plan_b));
+    assert_eq!(previous_plan_match_keys, [only_match_key(&plan_b)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The collector-views file the control plane writes for `plan` from
+/// today's collector's capabilities, read back as the data plane reads it.
+fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../control-plane/tests/data/collector-capabilities.json");
+    let capabilities =
+        CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (file, _) = collector_sub_dag(plan, &capabilities).unwrap();
+    serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap()
+}
+
+/// `file` as plan `plan_id` writes it, whose DDSketch views have α `alpha`:
+/// each view's match key has another view state key and the same
+/// selection.
+fn views_file_of_another_plan(
+    file: &CollectorViewsFile,
+    plan_id: &str,
+    alpha: f64,
+) -> CollectorViewsFile {
+    let mut edited = serde_json::to_value(file).unwrap();
+    edited["plan_id"] = plan_id.into();
+    for node in edited["dag"]["nodes"].as_array_mut().unwrap() {
+        if !node["parameters"]["DDSketch"].is_null() {
+            node["parameters"]["DDSketch"]["alpha"] = alpha.into();
+        }
+    }
+    serde_json::from_value(edited).unwrap()
+}
+
+/// The match key of `file`'s one view.
+fn only_match_key(file: &CollectorViewsFile) -> ViewMatchKey {
+    let views = file.views_by_match_key().unwrap();
+    assert_eq!(views.len(), 1);
+    views[0].0.clone()
+}
+
+/// An empty view directory for the test `name` in this process.
+fn fresh_view_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("asap-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// A reinstall removed a view of the kept view's selection whose windows
+/// are half as wide. A collector instance that has not reloaded the plan
+/// sends each removed-view window as it closes, half of them in requests
+/// with no state of the kept view: they are rejected, and the kept view,
+/// which the instance still feeds, answers as the view built here.
+#[tokio::test(flavor = "multi_thread")]
+async fn states_of_a_removed_view_of_other_widths_leave_the_kept_views_windows_complete() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+    let kept = match_key(&plan, node);
+    let removed = other_key(&kept, "a removed view");
+    let (app, _state) =
+        reinstalled_collector_data_plane(&plan, node, time_ms, vec![kept, removed.clone()]);
+    let half_ms = width_ms / 2;
+    let kept_states = from_two_instances(states(alpha, width_ms, time_ms));
+    let removed_states: Vec<State> = from_two_instances(states(alpha, half_ms, time_ms))
+        .into_iter()
+        .filter(|state| state.instance_id == 2)
+        .collect();
+    // Each tick's request: the removed view's half-width window closing
+    // then, and the kept view's window when one closes too.
+    let mut rejected = 0;
+    for removed_state in &removed_states {
+        let mut bodies = vec![under_key(
+            body(&plan, node, half_ms, std::slice::from_ref(removed_state)),
+            &removed,
+        )];
+        let closing: Vec<State> = kept_states
+            .iter()
+            .filter(|state| state.end_ms == removed_state.end_ms && state.job == removed_state.job)
+            .cloned()
+            .collect();
+        if !closing.is_empty() {
+            bodies.push(body(&plan, node, width_ms, &closing));
+        }
+        rejected += post(&app, joined(bodies)).await;
+    }
+    assert_eq!(rejected, removed_states.len() as i64);
+    let reloaded: Vec<State> = kept_states
+        .into_iter()
+        .filter(|state| state.instance_id == 1)
+        .collect();
+    assert_eq!(post(&app, body(&plan, node, width_ms, &reloaded)).await, 0);
+    common::barrier(&app, 0).await;
+    let (status, answer) = answer(&app, time_ms).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
+/// A reinstall removed a view of the kept view's selection and width. A
+/// collector instance that has not reloaded the plan emits both views'
+/// windows together, but the request is split in two on its way: the
+/// removed view's states come in one request and the kept view's in the
+/// next. The kept view's windows stay complete and answer as the view built
+/// here.
+#[tokio::test(flavor = "multi_thread")]
+async fn states_of_a_removed_view_in_a_split_request_leave_the_kept_views_windows_complete() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+    let kept = match_key(&plan, node);
+    let removed = other_key(&kept, "a removed view");
+    let (app, _state) =
+        reinstalled_collector_data_plane(&plan, node, time_ms, vec![kept, removed.clone()]);
+    let states = from_two_instances(states(alpha, width_ms, time_ms));
+    let not_reloaded: Vec<State> = states
+        .iter()
+        .filter(|state| state.instance_id == 2)
+        .cloned()
+        .collect();
+    let removed_view = under_key(body(&plan, node, width_ms, &not_reloaded), &removed);
+    assert_eq!(post(&app, removed_view).await, not_reloaded.len() as i64);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &states)).await, 0);
+    common::barrier(&app, 0).await;
+    let (status, answer) = answer(&app, time_ms).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
 /// `body` with its one metric changed by `edit`.
 fn edited(body: Vec<u8>, edit: impl FnOnce(&mut Metric)) -> Vec<u8> {
     let mut request: ExportMetricsServiceRequest = prost::Message::decode(&body[..]).unwrap();
@@ -971,14 +1192,9 @@ fn edited(body: Vec<u8>, edit: impl FnOnce(&mut Metric)) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_collector_views_file_makes_the_chain_a_collector_view() {
     let (plan, node, width_ms, alpha) = plan();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../control-plane/tests/data/collector-capabilities.json");
-    let capabilities = capabilities_from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
-    let file: ::common::CollectorViewsFile =
-        serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    let file = collector_views_file(&plan);
     assert_eq!(file.dag.roots, [node]);
-    let collector = CollectorViewOptions::try_from(&file).unwrap();
+    let collector = CollectorViewOptions::from(&file);
     let time_ms = query_time_ms();
     let expected = built_here(&plan, time_ms).await;
     let (app, state) = data_plane(
@@ -1063,7 +1279,7 @@ fn record(
     State {
         job,
         end_ms,
-        asapv1: sketch_state(alpha, samples),
+        state_bytes: sketch_state(alpha, samples),
         instance_id,
         sequence,
     }
@@ -1102,7 +1318,7 @@ async fn late_states_with_equal_bytes_both_merge() {
         .position(|s| s.job == "a" && s.end_ms == time_ms)
         .unwrap();
     let with_late: Vec<(i64, f64)> = whole.iter().chain(&late).chain(&late).copied().collect();
-    all[newest].asapv1 = sketch_state(alpha, &with_late);
+    all[newest].state_bytes = sketch_state(alpha, &with_late);
     assert_eq!(post(&one_app, body(&plan, node, width_ms, &all)).await, 0);
     let (status, _, expected) =
         common::get(&one_app, &common::instant_uri(QUERY, time_ms / 1000)).await;
@@ -1173,7 +1389,7 @@ async fn a_gap_leaves_the_window_unanswered() {
     let (plan, node, width_ms, alpha) = plan();
     assert!(width_ms <= 10_000, "the newest window is within 10 s");
     let time_ms = query_time_ms();
-    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let clock = WallClock::manual(time_ms + 1_000);
     let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
     // Windows through 10 s before the newest too, for the earlier query.
     let earlier_ms = time_ms - 10_000;
@@ -1203,9 +1419,9 @@ async fn a_gap_leaves_the_window_unanswered() {
     let newest = common::instant_uri(QUERY, time_ms / 1000);
     let (status, _, body_text) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK, "{body_text}");
-    let other_epoch = record(alpha, "a", time_ms, &late, 2, 0);
+    let other_instance = record(alpha, "a", time_ms, &late, 2, 0);
     assert_eq!(
-        post(&app, body(&plan, node, width_ms, &[other_epoch])).await,
+        post(&app, body(&plan, node, width_ms, &[other_instance])).await,
         0
     );
     assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 2.0);
@@ -1257,7 +1473,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
 
     // The restarted instance's full is lost: its delta has no base, and
     // its window is incomplete once the close delay passes.
-    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let clock = WallClock::manual(time_ms + 1_000);
     let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
     assert_eq!(
         post(&app, body(&plan, node, width_ms, &before_restart())).await,
@@ -1284,19 +1500,19 @@ async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let mut capabilities: Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     capabilities["window_close_delay_ms"] = 1_000.into();
-    let capabilities = capabilities_from_json(&capabilities.to_string()).unwrap();
+    let capabilities = CollectorCapabilities::from_json(&capabilities.to_string()).unwrap();
     let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
-    let file: ::common::CollectorViewsFile =
+    let file: CollectorViewsFile =
         serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
     assert_eq!(file.window_close_delay_ms, 1_000);
 
     let stopped_at = query_time_ms() - 30_000;
     let at = stopped_at + 30_000;
     let expected = built_here_without(&plan, at, (stopped_at, at)).await;
-    let clock = precompute::ingestion::WallClock::manual(stopped_at + 500);
+    let clock = WallClock::manual(stopped_at + 500);
     let options = EngineOptions {
         precompute_mode: PrecomputeMode::Push,
-        collector: CollectorViewOptions::try_from(&file).unwrap(),
+        collector: CollectorViewOptions::from(&file),
         clock: clock.clone(),
         ..no_forward(0)
     };
@@ -1375,7 +1591,7 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
     let dir =
         std::env::temp_dir().join(format!("asap-collector-incomplete-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let clock = precompute::ingestion::WallClock::manual(time_ms + 1_000);
+    let clock = WallClock::manual(time_ms + 1_000);
     let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
     let mut emitted = states(alpha, width_ms, earlier_ms);
     emitted.extend(
@@ -1408,4 +1624,185 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
     let (status, _, body_text) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK, "still incomplete: {body_text}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The plan of `quantile_over_time(0.99, data{job="<job>"}[5m])` for both
+/// [`JOBS`]: two DDSketch chains that differ only by the label matcher
+/// pushed into their `Scan`, so equal view state keys. Returns the plan,
+/// each job's query and chain node, the width and α.
+fn plan_of_two_matchers() -> (
+    InstallablePlan,
+    [(&'static str, String, usize); 2],
+    i64,
+    f64,
+) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/workloads/sketch-plan-quantile-single.json");
+    let mut workload: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let query = |job: &str| format!("quantile_over_time(0.99, data{{job=\"{job}\"}}[5m])");
+    let entry = workload["query_workload"]["repeating_queries"][0].clone();
+    workload["query_workload"]["repeating_queries"] = JOBS
+        .iter()
+        .map(|job| {
+            let mut entry = entry.clone();
+            entry["query"] = query(job).into();
+            entry
+        })
+        .collect();
+    let workload = serde_json::from_value(workload).unwrap();
+    let plan = plan_workload(&workload, &common::inputs_without_levels(false))
+        .unwrap()
+        .0;
+    let chains: Vec<Value> = plan
+        .dag
+        .nodes
+        .iter()
+        .map(|node| serde_json::to_value(node).unwrap())
+        .filter(|node| !node["payload"]["ASAP"]["SummaryTumblingWindowChain"].is_null())
+        .collect();
+    assert_eq!(chains.len(), 2);
+    let chain_of = |job: &str| {
+        let selected = serde_json::json!({"in": [{"Utf8": job}]});
+        chains
+            .iter()
+            .find(|chain| {
+                chain["view_coverage"]["selection"][0]["columns"][0]["constraint"] == selected
+            })
+            .unwrap_or_else(|| panic!("no chain selects job {job}"))
+    };
+    let payload = &chain_of("a")["payload"]["ASAP"]["SummaryTumblingWindowChain"];
+    let width_ms = payload["tumbling_window_width_ms"].as_i64().unwrap();
+    let alpha = chain_of("a")["parameters"]["DDSketch"]["alpha"]
+        .as_f64()
+        .unwrap();
+    let views = JOBS.map(|job| {
+        (
+            job,
+            query(job),
+            chain_of(job)["id"].as_u64().unwrap() as usize,
+        )
+    });
+    let keys: Vec<_> = plan
+        .materialized_views()
+        .unwrap()
+        .into_iter()
+        .filter(|view| views.iter().any(|(_, _, node)| *node == view.node_id))
+        .map(|view| view.view_state_key().clone())
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0], keys[1], "the two chains share a view state key");
+    (plan, views, width_ms, alpha)
+}
+
+/// Two collector views that differ only by a label matcher (equal view
+/// state keys, different selections): each one's states go to that view,
+/// and each query answers as the data plane building both views from the
+/// samples does.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
+    let (plan, views, width_ms, alpha) = plan_of_two_matchers();
+    let time_ms = query_time_ms();
+
+    let (built, _built_state) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let timeseries = JOBS
+        .iter()
+        .map(|job| TimeSeries {
+            labels: vec![
+                Label {
+                    name: "__name__".into(),
+                    value: "data".into(),
+                },
+                Label {
+                    name: "job".into(),
+                    value: (*job).into(),
+                },
+            ],
+            samples: samples(job, time_ms - RANGE_MS, time_ms)
+                .into_iter()
+                .map(|(timestamp, value)| Sample { timestamp, value })
+                .collect(),
+        })
+        .collect();
+    common::remote_write(&built, timeseries).await;
+    common::barrier(&built, time_ms).await;
+
+    let options = EngineOptions {
+        precompute_mode: PrecomputeMode::Push,
+        collector: CollectorViewOptions {
+            plan_id: Some(plan.dag.plan_id()),
+            views: views.iter().map(|(_, _, node)| *node).collect(),
+            ..CollectorViewOptions::default()
+        },
+        ..no_forward(0)
+    };
+    let (app, state) = data_plane(&plan, options);
+    let all = states(alpha, width_ms, time_ms);
+    for (job, _, node) in &views {
+        let own: Vec<State> = all
+            .iter()
+            .filter(|state| state.job == *job)
+            .cloned()
+            .collect();
+        assert_eq!(post(&app, body(&plan, *node, width_ms, &own)).await, 0);
+    }
+    let windows = (RANGE_MS / width_ms) as f64;
+    for (_, _, node) in &views {
+        let committed = format!(
+            "asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}"
+        );
+        wait_for(&state, &committed, windows).await;
+    }
+    for (job, query, _) in &views {
+        let uri = common::instant_uri(query, time_ms / 1000);
+        let (status, _, expected) = common::get(&built, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{expected}");
+        let result = expected["data"]["result"].as_array().unwrap();
+        assert_eq!(result.len(), 1, "{expected}");
+        assert_eq!(result[0]["metric"]["job"], *job);
+        let (status, _, answer) = common::get(&app, &uri).await;
+        assert_eq!(status, StatusCode::OK, "job {job}: {answer}");
+        assert_eq!(answer, expected, "job {job}");
+    }
+}
+
+/// With a collector-views file, its `promote_resource_attributes` is what
+/// the data plane promotes: the flag may repeat it (in any order), and a
+/// flag that differs refuses to start rather than label raw samples unlike
+/// the collector's states.
+#[test]
+fn the_promote_flag_must_equal_the_collector_views_file() {
+    let (plan, _, _, _) = plan();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../control-plane/tests/data/collector-capabilities.json");
+    let capabilities =
+        CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let promoted = [
+        "deployment.environment".to_string(),
+        "host.name".to_string(),
+    ];
+    let (mut file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
+    file.promote_resource_attributes = promoted.to_vec();
+    let promotes = |flag: &[&str]| {
+        let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
+        otlp::LabelOptions::from_flag(&flag).with_views_file(&file)
+    };
+    for flag in [&[][..], &["host.name", "deployment.environment"]] {
+        assert_eq!(
+            promotes(flag).unwrap().promote_resource_attributes,
+            promoted,
+            "{flag:?}"
+        );
+    }
+    for flag in [
+        &["host.name"][..],
+        &["deployment.environment", "host.name", "k8s.pod.name"],
+    ] {
+        let error = promotes(flag).unwrap_err().to_string();
+        assert!(
+            error.contains("--otlp-promote-resource-attributes")
+                && error.contains("promote_resource_attributes"),
+            "{flag:?}: {error}"
+        );
+    }
 }

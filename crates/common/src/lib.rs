@@ -1,12 +1,11 @@
 //! The data plane's boundary types and the `FallbackClient` trait, with the
 //! names and shapes of ASAPQuery's engine-boundary design
-//! (docs/design/repo-layout.md). Adapters and engines meet here, and the
-//! control plane meets the data plane in the collector-views file it writes
-//! (`CollectorViewsFile`, the shared collector contract crate's); this crate
-//! holds no implementation.
+//! (docs/design/repo-layout.md). Adapters and engines meet here. Besides
+//! types it holds one rule both planes apply: [`holds_order_sensitive_state`].
 //!
 //! It names ASAPPlanner's plan types only (`InstallablePlan`, the DAG's node
-//! ids, `QueryLanguage`) and no executor item.
+//! ids, `QueryLanguage`), the collector contract's `ViewMatchKey` (what a
+//! view's states name it by), and no executor item.
 //! `asap-planner`, which defines `InstallablePlan`, still brings the
 //! executor and the frontends in at compile time.
 
@@ -18,8 +17,6 @@ mod query_result;
 mod summary_state;
 mod view_states;
 
-/// The collector-views file, from the shared collector contract crate.
-pub use asap_collector_contract::CollectorViewsFile;
 pub use fallback::{FallbackClient, FallbackError, FallbackResponse};
 pub use plan::{InstallError, InstalledPlan, PlanId};
 pub use query_engine::{AnswerSource, EngineQueryResult, QueryEngineError};
@@ -29,9 +26,7 @@ pub use query_result::{
     ResultSample, Sample, Table, TableValue,
 };
 pub use summary_state::holds_order_sensitive_state;
-pub use view_states::{
-    CollectorSeriesStates, CollectorViewStates, ViewStateBatch, ViewStateKey, WindowState,
-};
+pub use view_states::{CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState};
 
 /// The largest time, in milliseconds either side of the epoch, the data
 /// plane takes a sample at or answers a query at; beyond it a sample is

@@ -4,10 +4,9 @@
 
 use std::path::Path;
 
+use asap_collector_contract::capabilities::CollectorCapabilities;
 use asap_planner::{InstallablePlan, PhysicalASAPNodeId};
-use control_plane::collector_views::{
-    capabilities_from_json, collector_sub_dag, CollectorCapabilities, NotOnCollector,
-};
+use control_plane::collector_views::{collector_sub_dag, NotOnCollector};
 use control_plane::{plan_workload, DeploymentInputs};
 use serde_json::{json, Value};
 
@@ -18,7 +17,7 @@ fn capabilities() -> Value {
 }
 
 fn parse(capabilities: &Value) -> CollectorCapabilities {
-    capabilities_from_json(&capabilities.to_string()).unwrap()
+    CollectorCapabilities::from_json(&capabilities.to_string()).unwrap()
 }
 
 /// A deployment without multi-level window chains, unless `levels`.
@@ -333,7 +332,8 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
     declared["window_close_delay_ms"] = json!(2500);
     let (file, _) = collector_sub_dag(&plan, &parse(&declared)).unwrap();
     let text = serde_json::to_string(&file).unwrap();
-    let read: common::CollectorViewsFile = serde_json::from_str(&text).unwrap();
+    let read: asap_collector_contract::views_file::CollectorViewsFile =
+        serde_json::from_str(&text).unwrap();
     assert_eq!(read.window_close_delay_ms, 2500);
     // Equal as written (the nodes' in-memory provenance is not in the file).
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
@@ -354,10 +354,10 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 fn unknown_capabilities_are_refused() {
     let mut newer = capabilities();
     newer["capabilities_version"] = json!(4);
-    assert!(capabilities_from_json(&newer.to_string()).is_err());
+    assert!(CollectorCapabilities::from_json(&newer.to_string()).is_err());
     let mut unknown = capabilities();
     unknown["operators"][0]["reductions_typo"] = json!([]);
-    assert!(capabilities_from_json(&unknown.to_string()).is_err());
+    assert!(CollectorCapabilities::from_json(&unknown.to_string()).is_err());
     for (operator, limits) in [
         (2, json!({"reductions": ["PerEnity"]})),
         (0, json!({"reductions": ["PerEntity"]})),
@@ -368,7 +368,7 @@ fn unknown_capabilities_are_refused() {
             wrong["operators"][operator][limit] = value.clone();
         }
         assert!(
-            capabilities_from_json(&wrong.to_string()).is_err(),
+            CollectorCapabilities::from_json(&wrong.to_string()).is_err(),
             "{limits}"
         );
     }
@@ -377,7 +377,7 @@ fn unknown_capabilities_are_refused() {
         .as_array_mut()
         .unwrap()
         .push(json!({"kind": "Filter"}));
-    assert!(capabilities_from_json(&twice.to_string()).is_err());
+    assert!(CollectorCapabilities::from_json(&twice.to_string()).is_err());
 }
 
 /// A view whose states depend on the order of their samples (a counter's,
@@ -423,4 +423,48 @@ fn an_order_sensitive_view_stays_in_the_backend() {
             .map(|(_, r)| r);
         assert_eq!(format!("{reason:?}"), "Some(OrderSensitive)", "{reasons:?}");
     }
+}
+
+/// A collector-views file with two views of one match key is refused
+/// before the control plane writes it, naming both nodes: the data plane
+/// could not tell their states apart. The second view is the plan's
+/// DDSketch chain and its `Scan` again under new node ids.
+#[test]
+fn two_collector_views_of_one_match_key_are_not_written() {
+    let plan = plan(&["quantile_over_time(0.99, data[5m])"], false);
+    let (mut file, _) = collector_sub_dag(&plan, &parse(&capabilities())).unwrap();
+    assert!(file.views_by_match_key().is_ok());
+    let chain = chain(&plan);
+    let next_id = plan.dag.nodes.iter().map(|node| node.id).max().unwrap() + 1;
+    let (scan_copy, chain_copy) = (next_id, next_id + 1);
+    let mut dag = serde_json::to_value(&file.dag).unwrap();
+    let node = |id: PhysicalASAPNodeId| -> Value {
+        dag["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    let edge = dag["edges"][0].clone();
+    let mut scan = node(edge["producer"].as_u64().unwrap() as PhysicalASAPNodeId);
+    scan["id"] = json!(scan_copy);
+    let mut copy = node(chain);
+    copy["id"] = json!(chain_copy);
+    copy["payload"]["ASAP"]["SummaryTumblingWindowChain"]["child"] = json!(scan_copy);
+    let mut copy_edge = edge;
+    copy_edge["producer"] = json!(scan_copy);
+    copy_edge["consumer"] = json!(chain_copy);
+    let nodes = dag["nodes"].as_array_mut().unwrap();
+    nodes.push(scan);
+    nodes.push(copy);
+    dag["edges"].as_array_mut().unwrap().push(copy_edge);
+    dag["roots"] = json!([chain, chain_copy]);
+    file.dag = serde_json::from_value(dag).unwrap();
+    let err = file.views_by_match_key().unwrap_err();
+    assert!(
+        err.contains(&format!("collector views {chain} and {chain_copy}")),
+        "{err}"
+    );
 }

@@ -293,7 +293,7 @@ const ARRIVAL_DELAY_BUCKETS_S: [f64; 9] = [0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 3
 #[derive(Default)]
 struct CollectorViewCounts {
     /// States by outcome: `staged`, `duplicate`, `merged`, `merged_late`,
-    /// `dropped_late`, `expired`.
+    /// `dropped_late`, `held`, `incomplete`, `expired`.
     outcomes: BTreeMap<&'static str, u64>,
     /// States rejected, by reason.
     rejected: BTreeMap<&'static str, u64>,
@@ -347,6 +347,16 @@ impl CollectorStateMetrics {
             v.delay_buckets[bucket] += 1;
             v.delay_sum_ms += delay_ms.max(0) as u64;
         });
+    }
+
+    /// The count of states with `outcome`, over every view.
+    #[cfg(feature = "test-support")]
+    pub fn outcome_total(&self, outcome: &str) -> u64 {
+        let views = self.views.lock().unwrap_or_else(|e| e.into_inner());
+        views
+            .values()
+            .filter_map(|counts| counts.outcomes.get(outcome))
+            .sum()
     }
 
     /// The `asap_collector_states_*` and `asap_collector_view_windows_total`

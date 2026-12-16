@@ -57,11 +57,7 @@ fn text(key: &str, value: &str) -> KeyValue {
 /// One OTLP request holding one window's state of every series of every
 /// view, as a collector sends it.
 fn request() -> Vec<u8> {
-    let state = asap_collector_contract::StateSequence {
-        collector_instance_id: 7,
-        sequence: 0,
-    }
-    .frame(&[0x41; 200]);
+    let state = asap_collector_contract::state_sequence::frame_sequence(0, &[0x41; 200]);
     let metrics = (0..VIEWS)
         .map(|node| Metric {
             name: format!("data.asap_view.{node}"),
@@ -74,6 +70,7 @@ fn request() -> Vec<u8> {
                         r#"{{"definition_id":"{node:032x}","window":{{"tumbling":{{"width_ms":5000}}}},"logical_properties":{{"parameters":{{"DDSketch":{{"alpha":0.05}}}}}}}}"#
                     ),
                 ),
+                text("asap.view_selection", r#"[{"columns":[]}]"#),
                 text("asap.collector_instance_id", "7"),
             ],
             data: Some(Data::Summary(Summary {

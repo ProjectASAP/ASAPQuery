@@ -493,3 +493,43 @@ async fn otlp_resource_attributes_give_job_and_instance() {
         .sum();
     assert_eq!(newest, vec![("shop/cart".to_string(), sum)]);
 }
+
+/// A raw-only data plane (no collector-views file) given
+/// `--otlp-promote-resource-attributes deployment.environment` labels each
+/// series of a resource with it, as Prometheus' `promote_resource_attributes`
+/// does: the planned query sums by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
+    let query = "sum by (deployment_environment) (sum_over_time(data[1m]))";
+    let mut request = otlp_request();
+    request.resource_metrics[0].resource = Some(Resource {
+        attributes: vec![
+            text_attribute("service.name", "cart"),
+            text_attribute("deployment.environment", "prod"),
+        ],
+        ..Default::default()
+    });
+    let options = otlp::LabelOptions::from_flag(&[" deployment.environment ".to_string()]);
+    let state = Arc::new(
+        DataPlane::with_options(
+            common::one_query_plan_json(query, SERIES, json!({})),
+            "http://127.0.0.1:1".into(),
+            common::no_forward_options(),
+        )
+        .unwrap()
+        .with_otlp_label_options(options),
+    );
+    let app = router(state.clone());
+    let body = prost::Message::encode_to_vec(&request);
+    let (status, _, _) = post_otlp(&app, "application/x-protobuf", body).await;
+    assert_eq!(status, StatusCode::OK);
+    common::barrier(&app, END_S * 1000).await;
+    let (status, _, body) = common::get(&app, &common::instant_uri(query, END_S)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result = body["data"]["result"].as_array().unwrap();
+    assert_eq!(result.len(), 1, "{body}");
+    assert_eq!(
+        result[0]["metric"]["deployment_environment"], "prod",
+        "{body}"
+    );
+}

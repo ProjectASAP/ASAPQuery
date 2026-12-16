@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
 use clap::Parser;
 
 /// jemalloc: Remote Write decoding and query runs allocate many small,
@@ -20,6 +19,7 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[export_name = "_rjem_malloc_conf"]
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
+use data_plane::collector_views_file;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use precompute::collector::CollectorViewOptions;
@@ -118,7 +118,10 @@ struct Args {
     /// The collector-views file the control plane wrote for the plan
     /// (`--emit-collector-views`): its views are built by the collector,
     /// whose states arrive on `/v1/metrics`, not by this data plane.
-    /// Refused when it is of another plan.
+    /// Refused when it is of another plan. Saved in `--view-dir`: after a
+    /// restart with another plan, a state that a collector which has not
+    /// reloaded sends under the previous plan's view key marks the windows
+    /// it was for incomplete.
     #[arg(long)]
     collector_views: Option<PathBuf>,
     /// A ClickHouse server's HTTP interface base URL: serves ClickHouse's
@@ -128,9 +131,11 @@ struct Args {
     clickhouse_url: Option<String>,
     /// OTLP resource attributes, by their OTLP names, that are labels of
     /// every series of their resource (comma-separated), as Prometheus'
-    /// `otlp.promote_resource_attributes`. Without it, a resource gives only
-    /// `job` (from `service.namespace` and `service.name`) and `instance`
-    /// (from `service.instance.id`).
+    /// `otlp.promote_resource_attributes`. With `--collector-views`, the
+    /// file's `promote_resource_attributes` is used and this flag, if
+    /// given, must name the same attributes. Without either, a resource
+    /// gives only `job` (from `service.namespace` and `service.name`) and
+    /// `instance` (from `service.instance.id`).
     #[arg(long, value_delimiter = ',')]
     otlp_promote_resource_attributes: Vec<String>,
     /// The database forwarded ClickHouse queries run in.
@@ -215,71 +220,87 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     let plan = std::fs::read_to_string(&args.plan)?;
-    let (collector, raw_metrics) = match &args.collector_views {
+    let (collector, raw_metrics, views_file) = match &args.collector_views {
         Some(path) => {
-            let text = std::fs::read_to_string(path)
-                .with_context(|| format!("reading {}", path.display()))?;
-            let file: common::CollectorViewsFile = serde_json::from_str(&text)
-                .with_context(|| format!("parsing {}", path.display()))?;
+            let file = collector_views_file::read(path)?;
             (
-                CollectorViewOptions::try_from(&file)
-                    .with_context(|| format!("reading {}", path.display()))?,
+                CollectorViewOptions::from(&file),
                 RawMetrics::of_views_file(&file),
+                Some(file),
             )
         }
-        None => (CollectorViewOptions::default(), RawMetrics::AllScanned),
+        None => (
+            CollectorViewOptions::default(),
+            RawMetrics::AllScanned,
+            None,
+        ),
     };
+    // Without a collector-views file the flag's names are promoted (a
+    // raw-only deployment follows Prometheus' `promote_resource_attributes`).
+    let mut otlp_label_options =
+        otlp::LabelOptions::from_flag(&args.otlp_promote_resource_attributes);
+    if let Some(file) = &views_file {
+        otlp_label_options = otlp_label_options
+            .with_views_file(file)
+            .map_err(anyhow::Error::msg)?;
+    }
     let forward_timeout = Duration::from_secs(args.forward_timeout_seconds);
-    let mut state = DataPlane::with_options(
-        plan,
-        args.prometheus_url,
-        EngineOptions {
-            ingestion: IngestionOptions {
-                allowed_lateness_ms: args.allowed_lateness_ms,
-                max_future_ms: args.max_future_ms,
-                stream_start_ms: args.stream_start_ms,
-                view_retention_margin_ms: args.view_retention_margin_ms,
-                raw_metrics,
+    let view_dir = (!args.no_view_persistence).then_some(args.view_dir);
+    let views_file_dir = view_dir.clone();
+    let start = |previous_plan_match_keys| {
+        DataPlane::with_options(
+            plan,
+            args.prometheus_url,
+            EngineOptions {
+                ingestion: IngestionOptions {
+                    allowed_lateness_ms: args.allowed_lateness_ms,
+                    max_future_ms: args.max_future_ms,
+                    stream_start_ms: args.stream_start_ms,
+                    view_retention_margin_ms: args.view_retention_margin_ms,
+                    raw_metrics,
+                },
+                max_queued_samples: args.max_queued_samples,
+                max_precompute_backlog: args.max_precompute_backlog,
+                ingest_threads: args.ingest_threads,
+                precompute_threads: args.precompute_threads,
+                persist_threads: args.persist_threads,
+                max_persist_backlog_bytes: args.max_persist_backlog_bytes,
+                no_forward: args.no_forward,
+                run_memory_limit_bytes: args.run_memory_limit_bytes,
+                query_threads: args.query_threads,
+                share_one_evaluation_results: !args.no_shared_results,
+                query_time_results_retention_ms: args.query_time_results_retention_ms,
+                query_time_results_max_bytes: args.query_time_results_max_bytes,
+                result_cache: !args.no_result_cache,
+                result_cache_max_bytes: args.result_cache_bytes,
+                view_dir,
+                view_sync_interval_ms: args.view_sync_interval_ms,
+                view_cache_max_bytes: args.view_cache_max_bytes,
+                view_cache_idle_ms: args.view_cache_idle_ms,
+                view_segment_ms: args.view_segment_ms,
+                view_read: args.view_read,
+                precompute_mode: args.precompute_mode,
+                precompute_memory_budget_bytes: args.precompute_memory_budget_bytes,
+                push_batching: precompute::push::MorselBatching {
+                    max_samples: args.push_batch_samples,
+                    max_age_ms: args.push_batch_max_ms,
+                },
+                collector: CollectorViewOptions {
+                    previous_plan_match_keys,
+                    ..collector
+                },
+                ..EngineOptions::default()
             },
-            max_queued_samples: args.max_queued_samples,
-            max_precompute_backlog: args.max_precompute_backlog,
-            ingest_threads: args.ingest_threads,
-            precompute_threads: args.precompute_threads,
-            persist_threads: args.persist_threads,
-            max_persist_backlog_bytes: args.max_persist_backlog_bytes,
-            no_forward: args.no_forward,
-            run_memory_limit_bytes: args.run_memory_limit_bytes,
-            query_threads: args.query_threads,
-            share_one_evaluation_results: !args.no_shared_results,
-            query_time_results_retention_ms: args.query_time_results_retention_ms,
-            query_time_results_max_bytes: args.query_time_results_max_bytes,
-            result_cache: !args.no_result_cache,
-            result_cache_max_bytes: args.result_cache_bytes,
-            view_dir: (!args.no_view_persistence).then_some(args.view_dir),
-            view_sync_interval_ms: args.view_sync_interval_ms,
-            view_cache_max_bytes: args.view_cache_max_bytes,
-            view_cache_idle_ms: args.view_cache_idle_ms,
-            view_segment_ms: args.view_segment_ms,
-            view_read: args.view_read,
-            precompute_mode: args.precompute_mode,
-            precompute_memory_budget_bytes: args.precompute_memory_budget_bytes,
-            push_batching: precompute::push::MorselBatching {
-                max_samples: args.push_batch_samples,
-                max_age_ms: args.push_batch_max_ms,
-            },
-            collector,
-            ..EngineOptions::default()
-        },
-    )?
-    .with_forward_timeout(forward_timeout)
-    .with_otlp_label_options(otlp::LabelOptions {
-        promote_resource_attributes: args
-            .otlp_promote_resource_attributes
-            .iter()
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .collect(),
-    });
+        )
+    };
+    // The saved views file changes only after the plan is installed.
+    let state = match (&views_file, &views_file_dir) {
+        (Some(file), Some(dir)) => collector_views_file::start_then_save(dir, file, start)?,
+        _ => start(Vec::new())?,
+    };
+    let mut state = state
+        .with_forward_timeout(forward_timeout)
+        .with_otlp_label_options(otlp_label_options);
     if let Some(url) = &args.clickhouse_url {
         let fallback = clickhouse_http::fallback::ClickHouseHttpFallback::new(
             url,

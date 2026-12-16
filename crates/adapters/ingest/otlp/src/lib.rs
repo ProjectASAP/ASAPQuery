@@ -58,14 +58,15 @@
 //! # Collector view states
 //!
 //! A metric whose metadata names a view of the installed plan
-//! (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`) carries collector
+//! (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`,
+//! `asap.view_selection`) carries collector
 //! view states, not samples (docs/design/collector-sketch-ingest.md, §4):
 //! each data point is one series' state in the window `(start_time_unix_nano,
 //! time_unix_nano]`, its state bytes (ASAPv1 for a sketch, a framed record
 //! for an exact accumulator) in the `asap.state` attribute behind its
 //! sequence frame (its sequence, and full or delta: §8,
-//! [`asap_collector_contract::StateSequence::unframe`]; the sending collector's
-//! `asap.collector_instance_id` is metric metadata). Resource,
+//! [`asap_collector_contract::state_sequence::unframe_sequence`]; the
+//! sending collector's `asap.collector_instance_id` is metric metadata). Resource,
 //! scope and the other point attributes give the series' labels as for a
 //! sample, `__name__` being the metric's name before `.asap_view.`. They are
 //! decoded into [`Decoded::view_states`]; the state bytes are not read. A
@@ -93,12 +94,13 @@ use std::io::Read;
 
 use asap_collector_contract::metadata::{
     view_metric_name, COLLECTOR_INSTANCE_ID, NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX,
-    VIEW_STATE_KEY,
+    VIEW_SELECTION, VIEW_STATE_KEY,
 };
-use asap_collector_contract::{prometheus_labels, StateSequence};
-use common::{
-    CollectorSeriesStates, CollectorViewStates, ViewStateBatch, ViewStateKey, WindowState,
-};
+use asap_collector_contract::prometheus_labels::{self, AttributeValue};
+use asap_collector_contract::state_sequence::unframe_sequence;
+use asap_collector_contract::view_match::ViewMatchKey;
+use asap_collector_contract::views_file::CollectorViewsFile;
+use common::{CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState};
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
 use prometheus_remote_write::RemoteWriteError;
@@ -126,6 +128,44 @@ pub struct LabelOptions {
     /// resource, by their OTLP names (`deployment.environment`), as
     /// Prometheus' `otlp.promote_resource_attributes`. Empty: none.
     pub promote_resource_attributes: Vec<String>,
+}
+
+impl LabelOptions {
+    /// The options of `--otlp-promote-resource-attributes` names: each
+    /// trimmed, empty ones left out.
+    pub fn from_flag(names: &[String]) -> Self {
+        Self {
+            promote_resource_attributes: names
+                .iter()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect(),
+        }
+    }
+
+    /// The options with a collector-views file: the file's list, which the
+    /// collector labels its states' series by, so raw samples are labelled
+    /// alike. `Err` when these options name other attributes (in any
+    /// order); none means the file's.
+    pub fn with_views_file(self, file: &CollectorViewsFile) -> Result<Self, String> {
+        let promoted = &file.promote_resource_attributes;
+        let flag = &self.promote_resource_attributes;
+        let set = |names: &[String]| {
+            names
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        if !flag.is_empty() && set(flag) != set(promoted) {
+            return Err(format!(
+                "--otlp-promote-resource-attributes {flag:?} differs from the collector-views \
+                 file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
+            ));
+        }
+        Ok(Self {
+            promote_resource_attributes: promoted.clone(),
+        })
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -314,6 +354,7 @@ fn walk<B: SampleBuilder>(
         state_series: caches.state_series,
         state_series_handles: caches.state_series_handles,
         series_of_state: HashMap::new(),
+        view_of_metadata: HashMap::new(),
         decoded: Decoded {
             // Room for one sample per 50 encoded bytes, about one gauge
             // point with a few short attributes.
@@ -364,7 +405,7 @@ impl ResourceLabels {
         // allocated.
         let texts: Vec<(&str, std::borrow::Cow<'_, str>)> = attributes
             .iter()
-            .map(|(key, value)| (*key, value.text()))
+            .map(|(key, value)| (*key, value.label_text()))
             .collect();
         let labels = prometheus_labels::ResourceLabels::new(
             texts.iter().map(|(key, text)| (*key, text.as_ref())),
@@ -446,6 +487,10 @@ struct Walk<'a, B: SampleBuilder> {
     /// Each series' place in `decoded.view_states`: by view index and
     /// index in `state_series_handles`, its index in the view's series.
     series_of_state: HashMap<(usize, u32), usize>,
+    /// Each view metric's place in `decoded.view_states`, by its name and
+    /// encoded metadata: a view's metric repeated under other resources
+    /// (one a pod) is found without parsing its metadata again.
+    view_of_metadata: HashMap<Box<[u8]>, usize>,
     decoded: Decoded<B::Sample, B::Series>,
 }
 
@@ -747,7 +792,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .iter()
             .find(|(key, value)| is_sketch_payload(key, value))
         {
-            if *key == STATE_ATTRIBUTE {
+            if matches!(*key, STATE_ATTRIBUTE | REJECTED_STATE_ATTRIBUTE) {
                 // Not a view's state: rejected alone, counted.
                 self.decoded.state_points_without_view += 1;
             }
@@ -770,18 +815,44 @@ impl<B: SampleBuilder> Walk<'_, B> {
     /// for a metric whose metadata names no view (none of the identity
     /// keys).
     fn view_of(&mut self, name: &str, metadata: &[&[u8]]) -> Result<Option<usize>, OtlpError> {
-        let (mut plan_id, mut node_id, mut key, mut instance_id) = (None, None, None, None);
+        let mut seen = Vec::with_capacity(
+            name.len() + metadata.iter().map(|entry| 4 + entry.len()).sum::<usize>(),
+        );
+        seen.extend_from_slice(name.as_bytes());
+        for entry in metadata {
+            seen.extend_from_slice(&(entry.len() as u32).to_le_bytes());
+            seen.extend_from_slice(entry);
+        }
+        if let Some(&index) = self.view_of_metadata.get(&seen[..]) {
+            return Ok(Some(index));
+        }
+        let index = self.parse_view_of(name, metadata)?;
+        if let Some(index) = index {
+            self.view_of_metadata.insert(seen.into(), index);
+        }
+        Ok(index)
+    }
+
+    /// [`Self::view_of`] for metadata not seen before in the request.
+    fn parse_view_of(
+        &mut self,
+        name: &str,
+        metadata: &[&[u8]],
+    ) -> Result<Option<usize>, OtlpError> {
+        let (mut plan_id, mut node_id, mut key, mut selection, mut instance_id) =
+            (None, None, None, None, None);
         for entry in metadata {
             let (entry_key, value) = key_value(entry)?;
             match entry_key {
-                PLAN_ID => plan_id = Some(value.text().into_owned()),
-                NODE_ID => node_id = Some(value.text().into_owned()),
-                VIEW_STATE_KEY => key = Some(value.text().into_owned()),
-                COLLECTOR_INSTANCE_ID => instance_id = Some(value.text().into_owned()),
+                PLAN_ID => plan_id = Some(value.label_text().into_owned()),
+                NODE_ID => node_id = Some(value.label_text().into_owned()),
+                VIEW_STATE_KEY => key = Some(value.label_text().into_owned()),
+                VIEW_SELECTION => selection = Some(value.label_text().into_owned()),
+                COLLECTOR_INSTANCE_ID => instance_id = Some(value.label_text().into_owned()),
                 _ => {}
             }
         }
-        if plan_id.is_none() && node_id.is_none() && key.is_none() {
+        if plan_id.is_none() && node_id.is_none() && key.is_none() && selection.is_none() {
             return Ok(None);
         }
         let refused = |reason: String| OtlpError::ViewIdentity {
@@ -796,9 +867,11 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .ok_or_else(|| missing(NODE_ID))?
             .parse()
             .map_err(|e| refused(format!("{NODE_ID}: {e}")))?;
-        let view_state_key: ViewStateKey =
-            serde_json::from_str(&key.ok_or_else(|| missing(VIEW_STATE_KEY))?)
-                .map_err(|e| refused(format!("{VIEW_STATE_KEY}: {e}")))?;
+        let match_key = ViewMatchKey::from_metadata_texts(
+            &key.ok_or_else(|| missing(VIEW_STATE_KEY))?,
+            &selection.ok_or_else(|| missing(VIEW_SELECTION))?,
+        )
+        .map_err(refused)?;
         let collector_instance_id: u64 = instance_id
             .ok_or_else(|| missing(COLLECTOR_INSTANCE_ID))?
             .parse()
@@ -816,14 +889,14 @@ impl<B: SampleBuilder> Walk<'_, B> {
             view.node_id == node_id
                 && view.collector_instance_id == collector_instance_id
                 && view.plan_id == plan_id
-                && view.view_state_key == view_state_key
+                && view.match_key == match_key
         }) {
             return Ok(Some(index));
         }
         views.push(CollectorViewStates {
             plan_id,
             node_id,
-            view_state_key,
+            match_key,
             collector_instance_id,
             series: Vec::new(),
         });
@@ -858,7 +931,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 (field, Value::Bytes(attribute)) if field == attributes_field => {
                     match key_value(attribute)? {
                         (STATE_ATTRIBUTE, AttributeValue::Bytes(bytes)) => framed = Some(bytes),
-                        (STATE_ATTRIBUTE, AttributeValue::Text(_)) => {
+                        (STATE_ATTRIBUTE, _) => {
                             return Err(OtlpError::ViewIdentity {
                                 metric: name.to_string(),
                                 reason: format!("{STATE_ATTRIBUTE} is not bytes"),
@@ -884,7 +957,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
             });
         };
         let (sequence, state_bytes) =
-            StateSequence::unframe(framed).map_err(|reason| OtlpError::ViewIdentity {
+            unframe_sequence(framed).map_err(|reason| OtlpError::ViewIdentity {
                 metric: name.to_string(),
                 reason: format!("{STATE_ATTRIBUTE}: {reason}"),
             })?;
@@ -907,16 +980,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
                         }
                     }
                 }
-                let mut labels = series_labels(resource, source_metric, &pairs);
-                // A label named twice (a `__name__` attribute) keeps its
-                // later value, as a label map built from them does.
-                labels.dedup_by(|later, earlier| {
-                    let same = later.0 == earlier.0;
-                    if same {
-                        std::mem::swap(later, earlier);
-                    }
-                    same
-                });
+                let labels = series_labels(resource, source_metric, &pairs);
                 let labels: Vec<(&str, &str)> = labels
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -951,6 +1015,11 @@ impl<B: SampleBuilder> Walk<'_, B> {
     }
 }
 
+/// `sketch.envelope`: a state attribute no current collector sends. A point
+/// carrying it is rejected and counted as a state without a view, so its
+/// bytes never become a label of a raw series.
+const REJECTED_STATE_ATTRIBUTE: &str = "sketch.envelope";
+
 /// Whether an attribute is a sketch payload (a collector state's
 /// `asap.state` included): bytes under one of the sketch payload keys.
 fn is_sketch_payload(key: &str, value: &AttributeValue) -> bool {
@@ -960,33 +1029,16 @@ fn is_sketch_payload(key: &str, value: &AttributeValue) -> bool {
             | "cms.sketch_payload"
             | "countsketch.sketch_payload"
             | STATE_ATTRIBUTE
+            | REJECTED_STATE_ATTRIBUTE
     ) && matches!(value, AttributeValue::Bytes(_))
 }
 
-/// An attribute's value: its label text, or bytes, whose label text
-/// ([`AttributeValue::text`]) is only built for a label.
-enum AttributeValue<'a> {
-    Text(Cow<'a, str>),
-    Bytes(&'a [u8]),
-}
-
-impl AttributeValue<'_> {
-    /// The value as label text: bytes as their debug text (`[1, 2]`).
-    fn text(&self) -> Cow<'_, str> {
-        match self {
-            AttributeValue::Text(text) => Cow::Borrowed(text),
-            AttributeValue::Bytes(bytes) => Cow::Owned(format!("{bytes:?}")),
-        }
-    }
-}
-
 /// The key and value of an encoded `KeyValue`: its key (field 1) and its
-/// `AnyValue` (field 2): a string as is, an integer, double or boolean
-/// printed, bytes as bytes; an array, a key-value list or no value as empty
-/// text.
+/// `AnyValue` (field 2), whose label text is the shared contract's
+/// ([`AttributeValue::label_text`]).
 fn key_value(bytes: &[u8]) -> Result<(&str, AttributeValue<'_>), OtlpError> {
     let mut key = "";
-    let mut value = AttributeValue::Text(Cow::Borrowed(""));
+    let mut value = AttributeValue::Other;
     let mut reader = Reader::new(bytes);
     while let Some((field, found)) = reader.field()? {
         match (field, found) {
@@ -998,24 +1050,20 @@ fn key_value(bytes: &[u8]) -> Result<(&str, AttributeValue<'_>), OtlpError> {
     Ok((key, value))
 }
 
-/// An encoded `AnyValue` ([`key_value`]).
+/// An encoded `AnyValue` ([`key_value`]): field 1 a string, 2 a bool, 3
+/// an int, 4 a double, 7 bytes; an array, a key-value list or no value is
+/// `Other`.
 fn attribute_value(bytes: &[u8]) -> Result<AttributeValue<'_>, OtlpError> {
-    let mut value = AttributeValue::Text(Cow::Borrowed(""));
+    let mut value = AttributeValue::Other;
     let mut reader = Reader::new(bytes);
     while let Some((field, found)) = reader.field()? {
         value = match (field, found) {
-            (1, Value::Bytes(text)) => AttributeValue::Text(Cow::Borrowed(utf8(text)?)),
-            (2, Value::Varint(boolean)) => {
-                AttributeValue::Text(Cow::Borrowed(if boolean != 0 { "true" } else { "false" }))
-            }
-            (3, Value::Varint(integer)) => {
-                AttributeValue::Text(Cow::Owned((integer as i64).to_string()))
-            }
-            (4, Value::Fixed64(bits)) => {
-                AttributeValue::Text(Cow::Owned(f64::from_bits(bits).to_string()))
-            }
+            (1, Value::Bytes(text)) => AttributeValue::String(utf8(text)?),
+            (2, Value::Varint(boolean)) => AttributeValue::Bool(boolean != 0),
+            (3, Value::Varint(integer)) => AttributeValue::Int(integer as i64),
+            (4, Value::Fixed64(bits)) => AttributeValue::Double(f64::from_bits(bits)),
             (7, Value::Bytes(bytes)) => AttributeValue::Bytes(bytes),
-            _ => AttributeValue::Text(Cow::Borrowed("")),
+            _ => AttributeValue::Other,
         };
     }
     Ok(value)
@@ -1027,7 +1075,8 @@ fn utf8(bytes: &[u8]) -> Result<&str, OtlpError> {
 
 /// A series' labels, sorted by name: its resource's and point
 /// `attributes`' labels by the shared OTLP -> Prometheus rules
-/// ([`prometheus_labels::ResourceLabels::series_labels`]), and `__name__`.
+/// ([`prometheus_labels::ResourceLabels::series_labels`]), and `__name__`
+/// `name`, over any attribute whose label name escapes to `__name__`.
 fn series_labels(
     resource: &ResourceLabels,
     name: &str,
@@ -1035,13 +1084,15 @@ fn series_labels(
 ) -> Vec<(String, String)> {
     let texts: Vec<(&str, Cow<'_, str>)> = attributes
         .iter()
-        .map(|(key, value)| (*key, value.text()))
+        .map(|(key, value)| (*key, value.label_text()))
         .collect();
     let mut labels = resource
         .labels
         .series_labels(texts.iter().map(|(key, value)| (*key, value.as_ref())));
-    let at = labels.partition_point(|(label, _)| label.as_str() < "__name__");
-    labels.insert(at, ("__name__".to_string(), name.to_string()));
+    match labels.binary_search_by(|(label, _)| label.as_str().cmp("__name__")) {
+        Ok(at) => labels[at].1 = name.to_string(),
+        Err(at) => labels.insert(at, ("__name__".to_string(), name.to_string())),
+    }
     labels
 }
 

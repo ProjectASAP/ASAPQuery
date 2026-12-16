@@ -4,11 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-# `test-hooks`: precompute's test waits, for this crate's tests (enabled by
+# `test-support`: precompute's test waits, for this crate's tests (enabled by
 # the dev-dependency on itself below).
-test-hooks = ["precompute/test-hooks"]
+test-support = ["precompute/test-support"]
 
 [dependencies]
+# The collector-views file `--collector-views` reads.
+asap-collector-contract.workspace = true
 clickhouse_http.workspace = true
 common.workspace = true
 elastic_http.workspace = true
@@ -37,9 +39,7 @@ form_urlencoded = "1"
 http-body-util = "0.1"
 
 [dev-dependencies]
-data_plane = { path = ".", features = ["test-hooks"] }
-# Collector states framed as the collector frames them.
-asap-collector-contract.workspace = true
+data_plane = { path = ".", features = ["test-support"] }
 # Plans and IR the tests and the micro benchmarks build.
 asap-planner.workspace = true
 asap-executor.workspace = true

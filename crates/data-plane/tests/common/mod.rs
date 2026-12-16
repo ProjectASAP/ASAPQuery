@@ -1,3 +1,5 @@
+pub mod collector_states;
+
 use std::path::Path;
 use std::time::Duration;
 

@@ -1,4 +1,5 @@
 use super::*;
+use asap_collector_contract::state_sequence::frame_sequence;
 use common::LabelSet;
 use proto::collector::metrics::v1::{ExportMetricsServiceRequest, ExportMetricsServiceResponse};
 use proto::common::v1::{any_value, AnyValue, InstrumentationScope, KeyValue};
@@ -88,7 +89,7 @@ fn decode_with(
                         .collect(),
                     plan_id: view.plan_id,
                     node_id: view.node_id,
-                    view_state_key: view.view_state_key,
+                    match_key: view.match_key,
                     collector_instance_id: view.collector_instance_id,
                 })
                 .collect(),
@@ -975,6 +976,8 @@ fn consecutive_points_share_their_series() {
 // Collector view states (docs/design/collector-sketch-ingest.md, §4).
 
 const VIEW_KEY: &str = r#"{"definition_id":"5597d603bdf9f1a148d7c7e5344c1a97","window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
+/// A view selection's text: one box `{region in ["r0"]}` over `data`.
+const VIEW_SELECTION: &str = r#"[{"columns":[{"column":{"source":{"TimeSeries":{"metric":"data"}},"scan_ordinal":0,"column":"region"},"constraint":{"in":[{"Utf8":"r0"}]}}]}]"#;
 const WINDOW_END_MS: u64 = 1_700_000_005_000;
 
 /// The metadata naming view `node` of plan `p1` with key `key`, sent by
@@ -984,6 +987,7 @@ fn view_metadata(node: i64, key: &str) -> Vec<KeyValue> {
         text("asap.plan_id", "p1"),
         attribute("asap.node_id", any_value::Value::IntValue(node)),
         text("asap.view_state_key", key),
+        text("asap.view_selection", VIEW_SELECTION),
         text("asap.collector_instance_id", "7"),
     ]
 }
@@ -992,15 +996,7 @@ fn view_metadata(node: i64, key: &str) -> Vec<KeyValue> {
 /// exports one: the series' attributes and `asap.state`, the state
 /// `state_bytes` behind a full's sequence frame (sequence 0).
 fn state_point(attributes: Vec<KeyValue>, state_bytes: &[u8], count: u64) -> SummaryDataPoint {
-    framed_point(
-        attributes,
-        &StateSequence {
-            collector_instance_id: 0,
-            sequence: 0,
-        }
-        .frame(state_bytes),
-        count,
-    )
+    framed_point(attributes, &frame_sequence(0, state_bytes), count)
 }
 
 /// [`state_point`] with `state` as the `asap.state` bytes as is.
@@ -1079,14 +1075,14 @@ fn a_view_metrics_points_are_states_labeled_as_raw_samples() {
             value: 2.5,
         }]
     );
-    let view_state_key: ViewStateKey = serde_json::from_str(VIEW_KEY).unwrap();
+    let key = ViewMatchKey::from_metadata_texts(VIEW_KEY, VIEW_SELECTION).unwrap();
     assert_eq!(
         decoded.view_states,
         ViewStateBatch {
             views: vec![CollectorViewStates {
                 plan_id: "p1".into(),
                 node_id: 1,
-                view_state_key,
+                match_key: key,
                 collector_instance_id: 7,
                 series: vec![CollectorSeriesStates {
                     series: raw_labels.into_iter().collect(),
@@ -1175,11 +1171,13 @@ fn a_bad_view_identity_refuses_the_request() {
     );
     let misnamed = view_metric("data", 2, view_metadata(1, VIEW_KEY), point());
     assert!(refused(misnamed).contains("asap_view.1"));
-    let mut no_epoch = view_metadata(1, VIEW_KEY);
-    no_epoch.pop();
-    assert!(
-        refused(view_metric("data", 1, no_epoch, point())).contains("asap.collector_instance_id")
-    );
+    let mut no_selection = view_metadata(1, VIEW_KEY);
+    no_selection.retain(|entry| entry.key != "asap.view_selection");
+    assert!(refused(view_metric("data", 1, no_selection, point())).contains("asap.view_selection"));
+    let mut no_instance_id = view_metadata(1, VIEW_KEY);
+    no_instance_id.pop();
+    assert!(refused(view_metric("data", 1, no_instance_id, point()))
+        .contains("asap.collector_instance_id"));
 }
 
 /// A state point's sequence frame: a delta carries its sequence and base,
@@ -1193,13 +1191,10 @@ fn sequence_frames_are_decoded_and_checked() {
         view_metric("data", 1, view_metadata(1, VIEW_KEY), vec![point])
     };
     let state_bytes = b"ASAPv1\x01state".to_vec();
-    let views = decoded(&encode(&request(vec![with_state(
-        StateSequence {
-            collector_instance_id: 0,
-            sequence: 3,
-        }
-        .frame(&state_bytes),
-    )])))
+    let views = decoded(&encode(&request(vec![with_state(frame_sequence(
+        3,
+        &state_bytes,
+    ))])))
     .unwrap()
     .view_states
     .views;
@@ -1346,6 +1341,79 @@ fn a_state_point_without_a_view_is_rejected_alone() {
     assert!(decoded.rejection_message().unwrap().contains("asap.state"));
 }
 
+/// A point with a `sketch.envelope` bytes attribute is rejected and counted
+/// as a stray state, not ingested as a raw series labeled by the bytes.
+#[test]
+fn a_sketch_envelope_point_is_rejected_as_a_stray_state() {
+    let point = SummaryDataPoint {
+        attributes: vec![
+            text("region", "a"),
+            attribute(
+                "sketch.envelope",
+                any_value::Value::BytesValue(vec![0xA1, 0, 0, 1]),
+            ),
+        ],
+        time_unix_nano: WINDOW_END_MS * 1_000_000,
+        count: 1,
+        ..Default::default()
+    };
+    let enveloped = metric(
+        "data",
+        Data::Summary(Summary {
+            data_points: vec![point],
+        }),
+    );
+    let decoded = decoded(&encode(&request(vec![enveloped]))).unwrap();
+    assert!(decoded.samples.is_empty());
+    assert_eq!(decoded.rejected_points(), 1);
+    assert_eq!(decoded.state_points_without_view, 1);
+}
+
+/// A point attribute whose label name escapes to `__name__` does not give
+/// the series a second `__name__`: the metric's name wins.
+#[test]
+fn the_metric_name_wins_over_an_attribute_named_name() {
+    let body = encode(&request_with(
+        vec![],
+        vec![gauge(
+            "data",
+            vec![number_point(
+                vec![text("__name__", "evil"), text("region", "a")],
+                NANOS,
+                number_data_point::Value::AsDouble(1.0),
+            )],
+        )],
+    ));
+    assert_eq!(
+        decode(&body)[0].labels,
+        labels(&[("__name__", "data"), ("region", "a")])
+    );
+}
+
+/// On the state path too, a point attribute named `__name__` does not
+/// rename the state's series: `__name__` is the source metric, so the
+/// state finds its view.
+#[test]
+fn the_source_metric_wins_over_an_attribute_named_name_on_a_state() {
+    let body = encode(&request_with(
+        vec![],
+        vec![view_metric(
+            "data",
+            1,
+            view_metadata(1, VIEW_KEY),
+            vec![state_point(
+                vec![text("__name__", "evil"), text("region", "a")],
+                &[1],
+                1,
+            )],
+        )],
+    ));
+    let decoded = decoded(&body).unwrap();
+    let series = &decoded.view_states.views[0].series[0].series;
+    assert_eq!(series["__name__"], "data");
+    assert_eq!(series["region"], "a");
+}
+
 /// The label set each OTLP point gets, over the shared contract crate's
 /// golden table, which the collector's test reads too: the raw path's
 /// decoding around the shared rules keeps them.
@@ -1368,10 +1436,47 @@ fn labels_follow_the_shared_otlp_to_prometheus_table() {
             })
             .collect()
     };
+    // An attribute value: a JSON string is a string value, an object of one
+    // key a typed one (`{"int": 200}`, `{"double": "NaN"}`, `{"bytes":
+    // [1, 2]}`, `{"array": [..]}`, `{"kvlist": {..}}`, `{"empty": null}`).
+    let any_value = |value: &serde_json::Value| -> Option<any_value::Value> {
+        use any_value::Value as V;
+        if let Some(text) = value.as_str() {
+            return Some(V::StringValue(text.to_string()));
+        }
+        let (kind, inner) = value.as_object().unwrap().iter().next().unwrap();
+        match kind.as_str() {
+            "bool" => Some(V::BoolValue(inner.as_bool().unwrap())),
+            "int" => Some(V::IntValue(inner.as_i64().unwrap())),
+            "double" => Some(V::DoubleValue(match inner.as_str() {
+                Some(text) => text.parse().unwrap(),
+                None => inner.as_f64().unwrap(),
+            })),
+            "bytes" => Some(V::BytesValue(
+                inner
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|byte| byte.as_u64().unwrap() as u8)
+                    .collect(),
+            )),
+            "array" => Some(V::ArrayValue(Default::default())),
+            "kvlist" => Some(V::KvlistValue(Default::default())),
+            "empty" => None,
+            other => panic!("attribute value kind {other}"),
+        }
+    };
     let key_values = |value: &serde_json::Value| -> Vec<KeyValue> {
-        pairs(value)
+        value
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|(key, value)| text(key, value))
+            .map(|pair| KeyValue {
+                key: pair[0].as_str().unwrap().to_string(),
+                value: Some(AnyValue {
+                    value: any_value(&pair[1]),
+                }),
+            })
             .collect()
     };
     let cases = table["cases"].as_array().unwrap();
@@ -1414,6 +1519,33 @@ fn labels_follow_the_shared_otlp_to_prometheus_table() {
         labels.sort();
         assert_eq!(labels, pairs(&case["labels"]), "{}", case["name"]);
     }
+}
+
+/// One view's metric under two resources (two pods) is one view of the
+/// request with a series from each: the second resource's metric is found
+/// by its metadata.
+#[test]
+fn one_views_metric_under_two_resources_is_one_view() {
+    let metric = || {
+        view_metric(
+            "data",
+            1,
+            view_metadata(1, VIEW_KEY),
+            vec![state_point(vec![text("region", "a")], &[1], 1)],
+        )
+    };
+    let mut body = request_with(vec![text("service.name", "pod-a")], vec![metric()]);
+    body.resource_metrics
+        .extend(request_with(vec![text("service.name", "pod-b")], vec![metric()]).resource_metrics);
+    let decoded = decode_with(&encode(&body), None, &LabelOptions::default(), &LIMITS).unwrap();
+    let views = &decoded.view_states.views;
+    assert_eq!(views.len(), 1);
+    let jobs: Vec<&str> = views[0]
+        .series
+        .iter()
+        .map(|series| series.series["job"].as_str())
+        .collect();
+    assert_eq!(jobs, ["pod-a", "pod-b"]);
 }
 
 /// A series' states in several views are interned once: the views' series

@@ -39,17 +39,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use asap_collector_contract::exact_state::{exact_kind_byte, unframe_exact_state};
+use asap_collector_contract::exact_state::{frame_exact_state, unframe_exact_state};
+use asap_collector_contract::view_match::{distinct_match_keys, ViewMatchKey};
+use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_executor::arrow::buffer::{Buffer, ScalarBuffer};
 use asap_executor::planner::ir::schema::FieldDataType;
 use asap_executor::planner::ir::{ASAPOp, Operator};
-use asap_executor::planner::plan::materialized_view::ViewStateKey;
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
-use common::{ViewStateBatch, MAX_TIME_MS};
+use common::{CollectorViewStates, ViewStateBatch, MAX_TIME_MS};
 use internal_metrics::Metrics;
 use storage::persist::Asapv1Decoder;
 use storage::series_ids::Series;
@@ -63,7 +64,7 @@ pub(crate) use staging::{ArrivedState, StagedState, Staging};
 
 /// Which views of the installed plan a collector builds, and how long after
 /// a window's end, with no state arriving, it closes on the clock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CollectorViewOptions {
     /// The plan the views were cut from (`PhysicalASAPDAG::plan_id()`):
     /// installing another plan is refused. `None`: not checked.
@@ -76,6 +77,10 @@ pub struct CollectorViewOptions {
     /// came before its base is held this long before its window is marked
     /// incomplete.
     pub close_wait_ms: u64,
+    /// The match keys of the collector views of the plan installed before
+    /// this one: a collector instance that has not reloaded the plan still
+    /// sends states under them. Empty: none known.
+    pub previous_plan_match_keys: Vec<ViewMatchKey>,
 }
 
 /// The default collector's window close delay.
@@ -93,25 +98,25 @@ impl Default for CollectorViewOptions {
             plan_id: None,
             views: BTreeSet::new(),
             close_wait_ms: DEFAULT_WINDOW_CLOSE_DELAY_MS + CLOCK_SKEW_ALLOWANCE_MS,
+            previous_plan_match_keys: Vec::new(),
         }
     }
 }
 
-impl TryFrom<&common::CollectorViewsFile> for CollectorViewOptions {
-    type Error = anyhow::Error;
-
+impl From<&CollectorViewsFile> for CollectorViewOptions {
     /// The collector views a collector-views file lists, of its plan;
     /// windows close on the clock after the collector's declared close
     /// delay plus the skew allowance, and a record is held for its base
     /// as long.
-    fn try_from(file: &common::CollectorViewsFile) -> anyhow::Result<Self> {
-        Ok(Self {
+    fn from(file: &CollectorViewsFile) -> Self {
+        Self {
             plan_id: Some(file.plan_id.clone()),
             views: file.dag.roots.iter().copied().collect(),
             close_wait_ms: file
                 .window_close_delay_ms
                 .saturating_add(CLOCK_SKEW_ALLOWANCE_MS),
-        })
+            previous_plan_match_keys: Vec::new(),
+        }
     }
 }
 
@@ -135,25 +140,8 @@ pub mod reject {
 /// What happened to a batch's states.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CollectorStateIngestReport {
-    /// Staged: the first state of its series and window.
-    pub staged: u64,
-    /// Ignored: its (instance id, sequence) was already applied or is already held.
-    pub duplicate: u64,
-    /// Merged into the state staged for its series and window.
-    pub merged: u64,
-    /// Of a closed window still kept: merged into it.
-    pub merged_late: u64,
-    /// Dropped: its window is past its view's retention.
-    pub dropped_late: u64,
-    /// Held for its base: a delta that came before its state sequence's previous
-    /// record (or before its state sequence's full). It is applied when the base
-    /// comes, or its window is marked incomplete once the base wait
-    /// passes ([`CollectorViewOptions::close_wait_ms`]); either is
-    /// counted then, in the outcome metric.
-    pub held: u64,
-    /// Not applied: a record of a window already incomplete.
-    pub incomplete: u64,
-    /// Rejected, by reason ([`reject`]).
+    /// Rejected, by reason ([`reject`]). The other outcomes are counted
+    /// only in the `asap_collector_states_total` metric.
     pub rejected: BTreeMap<&'static str, u64>,
 }
 
@@ -166,13 +154,6 @@ impl CollectorStateIngestReport {
 
 impl std::ops::AddAssign for CollectorStateIngestReport {
     fn add_assign(&mut self, other: Self) {
-        self.staged += other.staged;
-        self.duplicate += other.duplicate;
-        self.merged += other.merged;
-        self.merged_late += other.merged_late;
-        self.dropped_late += other.dropped_late;
-        self.held += other.held;
-        self.incomplete += other.incomplete;
         for (reason, count) in other.rejected {
             *self.rejected.entry(reason).or_default() += count;
         }
@@ -206,7 +187,6 @@ pub mod outcome {
 /// One installed collector view.
 struct CollectorView {
     group: usize,
-    view_state_key: ViewStateKey,
     /// The metric its `Scan` reads: its rows' `__name__`.
     source_metric: String,
     width_ms: i64,
@@ -220,6 +200,12 @@ struct CollectorView {
     /// beside it (a grouped query's chain keeps its grouping labels).
     columns: Vec<(usize, ColumnKind)>,
 }
+
+/// The most windows of an installed view one state sent under an old key
+/// marks incomplete: a state's window is at most this many of the view's
+/// (a key change that narrowed the window that much), and a longer one,
+/// which no collector sends, marks none.
+const MAX_INCOMPLETE_WINDOWS_PER_STATE: i64 = 1024;
 
 /// How a collector view's state bytes are read into its kernel.
 enum StateDecoder {
@@ -258,13 +244,30 @@ impl StateDecoder {
     }
 }
 
+/// What [`CollectorViews::check`] makes of one request's states.
+pub(crate) struct CheckedStates {
+    /// The states that pass every check, decoded.
+    pub(crate) arrived: Vec<ArrivedState>,
+    /// The windows of installed views that the request's rejected states
+    /// leave without a series ([`CollectorViews::incomplete_windows`]): they
+    /// are marked incomplete.
+    pub(crate) incomplete_windows: BTreeSet<ClosedWindow>,
+    /// The rejected states, by reason.
+    pub(crate) report: CollectorStateIngestReport,
+}
+
 /// The installed plan's collector views: what checks a state and turns
 /// staged states into a window's rows.
 pub(crate) struct CollectorViews {
     views: HashMap<PhysicalASAPNodeId, CollectorView>,
-    /// Each collector view's node id, by its view state key: how a state
-    /// finds its view.
-    view_of_key: HashMap<ViewStateKey, PhysicalASAPNodeId>,
+    /// Each collector view's node id, by its match key: how a state finds
+    /// its view (a scan over the few views; no two share a match key).
+    view_of_match_key: Vec<(ViewMatchKey, PhysicalASAPNodeId)>,
+    /// Each match key of the previous plan's collector views that no
+    /// installed view has, with the installed views it may have become: the
+    /// views new in this plan with its selection. A collector instance that
+    /// has not reloaded the plan sends their states under the old key.
+    views_of_old_key: Vec<(ViewMatchKey, Vec<PhysicalASAPNodeId>)>,
     /// Each collector view's group's view.
     view_of_group: HashMap<usize, PhysicalASAPNodeId>,
     /// How far past the wall clock a state's window end may be before the
@@ -283,16 +286,20 @@ impl CollectorViews {
     /// view that builds neither an exact accumulator nor a sketch with an
     /// ASAPv1 encoding, that does not
     /// read exactly one metric, or whose rows hold more than a window end,
-    /// a series identity and a state.
+    /// a series identity and a state. `previous_plan_match_keys` are the
+    /// match keys of the previous plan's collector views
+    /// ([`CollectorViewOptions::previous_plan_match_keys`]).
     pub fn new(
         dag: &PhysicalASAPDAG,
         ingestion: &Ingestion,
         precompute: &Precompute,
         max_future_ms: u64,
+        previous_plan_match_keys: &[ViewMatchKey],
     ) -> anyhow::Result<Self> {
         let index = DagIndex::new(dag);
         let groups = precompute.views();
         let mut installed = HashMap::new();
+        let mut match_keys = Vec::new();
         for group in (0..groups.len()).filter(|&group| ingestion.is_collector_group(group)) {
             let [(view, schema)] = groups[group].as_slice() else {
                 unreachable!("a collector view's group holds that view alone")
@@ -329,7 +336,9 @@ impl CollectorViews {
             }
             let decoder = match summary_type {
                 FieldDataType::ExactAggregate(kind, _) => {
-                    if exact_kind_byte(*kind).is_none() {
+                    // A kind the contract has no frame for: a collector
+                    // never sends it.
+                    if frame_exact_state(*kind, &[]).is_none() {
                         return Err(fail(format!("a collector sends no {kind:?} state")));
                     }
                     StateDecoder::ViewLayout {
@@ -372,11 +381,11 @@ impl CollectorViews {
                     "its rows are not a series identity and a state".into(),
                 ));
             };
+            match_keys.push((ViewMatchKey::of_view(view), id));
             installed.insert(
                 id,
                 CollectorView {
                     group,
-                    view_state_key: view.view_state_key().clone(),
                     source_metric,
                     width_ms,
                     decoder,
@@ -386,11 +395,28 @@ impl CollectorViews {
                 },
             );
         }
+        let view_of_match_key = distinct_match_keys(match_keys)?;
+        // A kept view (its key in both plans) took no old key: the states
+        // of a view the reinstall removed then mark nothing.
+        let new_views: Vec<&(ViewMatchKey, PhysicalASAPNodeId)> = view_of_match_key
+            .iter()
+            .filter(|(key, _)| !previous_plan_match_keys.contains(key))
+            .collect();
+        let views_of_old_key = previous_plan_match_keys
+            .iter()
+            .filter(|old| !view_of_match_key.iter().any(|(key, _)| key == *old))
+            .map(|old| {
+                let views = new_views
+                    .iter()
+                    .filter(|(key, _)| key.selection == old.selection)
+                    .map(|&&(_, id)| id)
+                    .collect();
+                (old.clone(), views)
+            })
+            .collect();
         Ok(Self {
-            view_of_key: installed
-                .iter()
-                .map(|(&id, view)| (view.view_state_key.clone(), id))
-                .collect(),
+            view_of_match_key,
+            views_of_old_key,
             view_of_group: installed
                 .iter()
                 .map(|(&id, view)| (view.group, id))
@@ -401,21 +427,22 @@ impl CollectorViews {
         })
     }
 
-    /// The states of `batch` that pass every check, decoded, at wall-clock
-    /// time `now_ms`, and the report of those rejected (counted in
-    /// `metrics`, each view and reason logged at most once a minute).
+    /// What `batch` holds at wall-clock time `now_ms` ([`CheckedStates`]);
+    /// each rejection is counted in `metrics`, and each view and reason is
+    /// logged at most once a minute.
     pub fn check(
         &self,
         batch: ViewStateBatch<&'static Series>,
         now_ms: i64,
         metrics: &Metrics,
-    ) -> (Vec<ArrivedState>, CollectorStateIngestReport) {
+    ) -> CheckedStates {
         let mut report = CollectorStateIngestReport::default();
         let mut arrived = Vec::new();
+        let mut incomplete_windows = BTreeSet::new();
         for states in batch.views {
             // The installed view of the state's key; `None` (counted and
             // logged as one view) when the installed plan has none.
-            let installed = self.view_of_key.get(&states.view_state_key).copied();
+            let installed = self.installed_view_of(&states.match_key);
             let collector_instance_id = states.collector_instance_id;
             let mut reject = |reason: &'static str, count: u64, detail: &dyn Fn() -> String| {
                 if count == 0 {
@@ -432,10 +459,14 @@ impl CollectorViews {
                 reject(reject::UNKNOWN_VIEW, count(&states.series), &|| {
                     format!(
                         "no collector view of the installed plan has view state key {:?} \
-                         (sent as node {} of plan {})",
-                        states.view_state_key, states.node_id, states.plan_id
+                         and selection {:?} (sent as node {} of plan {})",
+                        states.match_key.view_state_key,
+                        states.match_key.selection,
+                        states.node_id,
+                        states.plan_id
                     )
                 });
+                incomplete_windows.extend(self.incomplete_windows(&states, now_ms));
                 continue;
             };
             let view = &self.views[&node_id];
@@ -483,7 +514,71 @@ impl CollectorViews {
                 }
             }
         }
-        (arrived, report)
+        CheckedStates {
+            arrived,
+            incomplete_windows,
+            report,
+        }
+    }
+
+    /// The installed view of states naming `match_key`, if any.
+    fn installed_view_of(&self, match_key: &ViewMatchKey) -> Option<PhysicalASAPNodeId> {
+        self.view_of_match_key
+            .iter()
+            .find(|(key, _)| key == match_key)
+            .map(|&(_, id)| id)
+    }
+
+    /// The windows of installed views that `states`, of no installed view,
+    /// were for: after a reinstall that changed a view's key, an instance
+    /// that has not reloaded the plan sends the view's states under the old
+    /// key, so the view's windows lack that instance's series. Only a known
+    /// old key counts ([`Self::views_of_old_key`]), for the views it may
+    /// have become whose source metric is the states' series' `__name__`;
+    /// their windows overlapping each state's window up to now count.
+    fn incomplete_windows(
+        &self,
+        states: &CollectorViewStates<&'static Series>,
+        now_ms: i64,
+    ) -> Vec<ClosedWindow> {
+        let newest_ms = now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS);
+        let mut incomplete = Vec::new();
+        let views = self
+            .views_of_old_key
+            .iter()
+            .find(|(old, _)| *old == states.match_key)
+            .map_or(&[][..], |(_, views)| &views[..]);
+        for id in views {
+            let view = &self.views[id];
+            // Each distinct window once, however many series it has.
+            let windows: BTreeSet<(i64, i64)> = states
+                .series
+                .iter()
+                .filter(|series| {
+                    series.series.labels().get("__name__") == Some(&view.source_metric)
+                })
+                .flat_map(|series| &series.states)
+                .map(|record| (record.window_start_ms, record.window_end_ms))
+                .filter(|&(start, end)| {
+                    start < end
+                        && start >= -MAX_TIME_MS
+                        && end <= newest_ms
+                        && (end - start) / view.width_ms < MAX_INCOMPLETE_WINDOWS_PER_STATE
+                })
+                .collect();
+            for (start, end) in windows {
+                // The view's windows `(e − width, e]` overlapping `(start, end]`.
+                let mut window_end = (start.div_euclid(view.width_ms) + 1) * view.width_ms;
+                while window_end - view.width_ms < end && window_end <= newest_ms {
+                    incomplete.push(ClosedWindow {
+                        group: view.group,
+                        end_ms: window_end,
+                    });
+                    window_end += view.width_ms;
+                }
+            }
+        }
+        incomplete
     }
 
     fn log_rejection(
@@ -645,7 +740,7 @@ pub(crate) mod tests {
             &options,
         )
         .unwrap();
-        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0).unwrap();
+        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0, &[]).unwrap();
         let view = &collector.views[&chain];
         let family = view.schema.fields[view.state_column].dtype.clone();
         assert_eq!(family, FieldDataType::Sketch(SketchAlgorithm::DDSketch));
@@ -714,14 +809,15 @@ pub(crate) mod tests {
     #[test]
     fn the_idle_close_is_the_files_close_delay_plus_skew() {
         let plan = one_query_plan("sum_over_time(data[1m])", false);
-        let file = common::CollectorViewsFile {
+        let file = CollectorViewsFile {
             installable_plan_wire_version: 16,
             plan_id: plan.dag.plan_id(),
             backend_reads_raw: BTreeMap::new(),
             window_close_delay_ms: 3_000,
+            promote_resource_attributes: Vec::new(),
             dag: plan.dag.clone(),
         };
-        let options = CollectorViewOptions::try_from(&file).unwrap();
+        let options = CollectorViewOptions::from(&file);
         assert_eq!(options.close_wait_ms, 5_000);
         assert_eq!(CollectorViewOptions::default().close_wait_ms, 8_000);
     }
@@ -736,7 +832,7 @@ pub(crate) mod tests {
         let views = plan.materialized_views().unwrap();
         let chain = views[0].node_id;
         for read_raw in [true, false] {
-            let file = common::CollectorViewsFile {
+            let file = CollectorViewsFile {
                 installable_plan_wire_version: 16,
                 plan_id: plan.dag.plan_id(),
                 backend_reads_raw: BTreeMap::from([
@@ -744,6 +840,7 @@ pub(crate) mod tests {
                     ("other".to_string(), false),
                 ]),
                 window_close_delay_ms: 3_000,
+                promote_resource_attributes: Vec::new(),
                 dag: {
                     let mut dag = plan.dag.clone();
                     dag.roots = vec![chain];
@@ -759,7 +856,7 @@ pub(crate) mod tests {
                     ..IngestionOptions::default()
                 },
                 asap_executor::runtime::Limits { max_bytes: 1 << 30 },
-                &CollectorViewOptions::try_from(&file).unwrap(),
+                &CollectorViewOptions::from(&file),
             )
             .unwrap();
             assert_eq!(ingestion.late_raw_data().reads("data"), read_raw);
@@ -813,7 +910,7 @@ pub(crate) mod tests {
             &options,
         )
         .unwrap();
-        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0).unwrap();
+        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0, &[]).unwrap();
         let view = &collector.views[&chain];
         let record = |value: f64| -> Vec<u8> {
             [value.to_bits(), 0, 1]
@@ -889,7 +986,7 @@ pub(crate) mod tests {
             &options,
         )
         .unwrap();
-        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0).unwrap();
+        let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0, &[]).unwrap();
         let installed = &collector.views[&view.node_id];
         let column = |name: &str| {
             let at = installed.schema.fields.iter().position(|f| f.name == name);

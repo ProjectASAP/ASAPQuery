@@ -106,7 +106,7 @@ pub enum RawMetrics {
 
 impl RawMetrics {
     /// The metrics `file` marks read raw.
-    pub fn of_views_file(file: &common::CollectorViewsFile) -> Self {
+    pub fn of_views_file(file: &asap_collector_contract::views_file::CollectorViewsFile) -> Self {
         Self::Listed(
             file.backend_reads_raw
                 .iter()

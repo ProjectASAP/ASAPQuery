@@ -17,3 +17,30 @@ pub fn holds_order_sensitive_state(schema: &Schema) -> bool {
             && !SummaryTypeCapability::merges_groups(&field.dtype)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use asap_types::ir::schema::{Field, FieldDataType, Schema};
+    use asap_types::summary_type::{ExactKind, ExactParams, SketchAlgorithm};
+
+    use super::holds_order_sensitive_state;
+
+    #[test]
+    fn counter_and_irate_states_are_order_sensitive_and_no_other_is() {
+        let holds = |dtype| {
+            holds_order_sensitive_state(&Schema::new(vec![Field::new("state", dtype, false)]))
+        };
+        let exact = |kind, params| FieldDataType::ExactAggregate(kind, params);
+        assert!(holds(exact(ExactKind::Counter, ExactParams::Counter)));
+        assert!(holds(exact(ExactKind::IRate, ExactParams::IRate)));
+        for (kind, params) in [
+            (ExactKind::Sum, ExactParams::Sum),
+            (ExactKind::Count, ExactParams::Count),
+            (ExactKind::Min, ExactParams::Min),
+            (ExactKind::Max, ExactParams::Max),
+        ] {
+            assert!(!holds(exact(kind, params)), "{kind:?}");
+        }
+        assert!(!holds(FieldDataType::Sketch(SketchAlgorithm::KLL)));
+    }
+}

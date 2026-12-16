@@ -6,8 +6,8 @@ edition.workspace = true
 # The ingest side of the data plane: ingest shards, the ingest coordinator,
 # push pipelines and the precompute pool over the Planner's executor.
 [features]
-# `test-hooks`: waits that tests use to force a race; never in production.
-test-hooks = []
+# `test-support`: waits that tests use to force a race; never in production.
+test-support = []
 
 [dependencies]
 # The exact state header collector states carry.
@@ -32,3 +32,4 @@ tracing.workspace = true
 [dev-dependencies]
 asap_sketchlib.workspace = true
 control_plane = { workspace = true, features = ["test-support"] }
+internal_metrics = { workspace = true, features = ["test-support"] }

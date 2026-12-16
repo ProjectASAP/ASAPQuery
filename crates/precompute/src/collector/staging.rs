@@ -29,17 +29,17 @@ pub(crate) struct ArrivedState {
     pub state: Arc<dyn AggregateCore>,
 }
 
-/// One state sequence of a `(view, series, window)`: a collector instance's
-/// records of it, applied through `last_sequence`.
+/// How far one state sequence of a `(view, series, window)` is applied: a
+/// collector instance's records of it, applied through `last_sequence`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub(crate) struct StateSequence {
+pub(crate) struct AppliedSequence {
     collector_instance_id: u64,
     last_sequence: u64,
 }
 
 /// A `(view, series, window)`'s state sequences: almost always one, held
 /// inline.
-pub(super) type StateSequences = SmallVec<[StateSequence; 1]>;
+pub(super) type StateSequences = SmallVec<[AppliedSequence; 1]>;
 
 /// What a record does to its `(view, series, window)`'s state sequences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl ArrivedState {
             },
             None => match self.sequence.checked_sub(1) {
                 None => {
-                    let state_sequence = StateSequence {
+                    let state_sequence = AppliedSequence {
                         collector_instance_id: self.collector_instance_id,
                         last_sequence: self.sequence,
                     };
@@ -148,7 +148,7 @@ struct CommittedSequences {
     series: Vec<u32>,
     /// The state sequence of each series in `series` with none in
     /// `exceptions`.
-    common_sequence: StateSequence,
+    common_sequence: AppliedSequence,
     /// The other series' state sequences, by series id. A request that
     /// moves every series at once (a collector restart or replay) costs
     /// `O(log n)` a record.
@@ -161,7 +161,7 @@ impl CommittedSequences {
     fn of_staged(staged: &[StagedState]) -> Self {
         debug_assert!(staged.windows(2).all(|w| w[0].series.id < w[1].series.id));
         debug_assert!(staged.iter().all(|state| !state.state_sequences.is_empty()));
-        let mut counts: HashMap<StateSequence, usize> = HashMap::new();
+        let mut counts: HashMap<AppliedSequence, usize> = HashMap::new();
         for state in staged {
             if let [one] = state.state_sequences[..] {
                 *counts.entry(one).or_default() += 1;
@@ -170,7 +170,7 @@ impl CommittedSequences {
         let common_sequence = counts
             .into_iter()
             .max_by_key(|&(_, count)| count)
-            .map_or_else(StateSequence::default, |(sequence, _)| sequence);
+            .map_or_else(AppliedSequence::default, |(sequence, _)| sequence);
         let exceptions = staged
             .iter()
             .filter(|state| state.state_sequences[..] != [common_sequence])
@@ -195,7 +195,7 @@ impl CommittedSequences {
     }
 
     /// Sets `series`' state sequences in the window (not empty).
-    fn set(&mut self, series: u32, of_series: &[StateSequence]) {
+    fn set(&mut self, series: u32, of_series: &[AppliedSequence]) {
         if let Err(at) = self.series.binary_search(&series) {
             // A series new to the window after it closed: rare.
             self.series.insert(at, series);
@@ -311,14 +311,12 @@ impl Staging {
         let report = &mut outcome.report;
         let closed = windows.closed(arrived.group, arrived.end_ms);
         if closed && !windows.kept(&key) {
-            report.dropped_late += 1;
             metrics
                 .collector_states
                 .outcome(view, outcome::DROPPED_LATE, 1);
             return None;
         }
         if self.incomplete.contains(&key) {
-            report.incomplete += 1;
             metrics
                 .collector_states
                 .outcome(view, outcome::INCOMPLETE, 1);
@@ -339,7 +337,6 @@ impl Staging {
         let applies = arrived.apply_to(&mut state_sequences_after);
         match applies {
             Applies::Duplicate => {
-                report.duplicate += 1;
                 metrics
                     .collector_states
                     .outcome(view, outcome::DUPLICATE, 1);
@@ -348,13 +345,11 @@ impl Staging {
                 let held = self.held.entry(arrived.held_key()).or_default();
                 match held.entry(arrived.sequence) {
                     std::collections::btree_map::Entry::Occupied(_) => {
-                        report.duplicate += 1;
                         metrics
                             .collector_states
                             .outcome(view, outcome::DUPLICATE, 1);
                     }
                     std::collections::btree_map::Entry::Vacant(slot) => {
-                        report.held += 1;
                         metrics.collector_states.outcome(view, outcome::HELD, 1);
                         slot.insert(Held {
                             state: arrived,
@@ -369,7 +364,6 @@ impl Staging {
                     .entry(key)
                     .or_default()
                     .set(series, &state_sequences_after);
-                report.merged_late += 1;
                 metrics
                     .collector_states
                     .outcome(view, outcome::MERGED_LATE, 1);
@@ -398,14 +392,12 @@ impl Staging {
                                 state_sequences: state_sequences_after,
                             },
                         );
-                        report.staged += 1;
                         metrics.collector_states.outcome(view, outcome::STAGED, 1);
                     }
                     Some(staged) => match staged.state.merge_with(&*arrived.state) {
                         Ok(merged) => {
                             staged.state = Arc::from(merged);
                             staged.state_sequences = state_sequences_after;
-                            report.merged += 1;
                             metrics.collector_states.outcome(view, outcome::MERGED, 1);
                         }
                         Err(error) => {
@@ -448,8 +440,7 @@ impl Staging {
             return Vec::new();
         }
         let kept_windows = ingestion.kept_windows();
-        let mut marked = Vec::new();
-        for (group, end_ms) in expired {
+        for &(group, end_ms) in &expired {
             let kept = kept_windows.keeps(group, end_ms);
             let keys: Vec<HeldKey> = self
                 .held
@@ -473,11 +464,31 @@ impl Staging {
                         .outcome(held.state.node_id, what, 1);
                 }
             }
-            if kept && self.incomplete.insert((group, end_ms)) {
-                marked.push(ClosedWindow { group, end_ms });
-            }
         }
-        marked
+        self.mark_incomplete(
+            expired
+                .into_iter()
+                .map(|(group, end_ms)| ClosedWindow { group, end_ms }),
+            ingestion,
+        )
+    }
+
+    /// Marks `windows` incomplete, those still kept; returns the ones not
+    /// marked before, for the committer to mark in the store. A record of a
+    /// window marked is not applied.
+    pub fn mark_incomplete(
+        &mut self,
+        windows: impl IntoIterator<Item = ClosedWindow>,
+        ingestion: &Ingestion,
+    ) -> Vec<ClosedWindow> {
+        let kept_windows = ingestion.kept_windows();
+        windows
+            .into_iter()
+            .filter(|window| {
+                kept_windows.keeps(window.group, window.end_ms)
+                    && self.incomplete.insert((window.group, window.end_ms))
+            })
+            .collect()
     }
 
     /// The states staged for `window`, removed, for it to commit; empty
@@ -531,7 +542,7 @@ mod tests {
     /// unlisted, and a series added late is present.
     #[test]
     fn committed_state_sequences_list_only_those_off_the_common_one() {
-        let state_sequence = |collector_instance_id, last_sequence| StateSequence {
+        let state_sequence = |collector_instance_id, last_sequence| AppliedSequence {
             collector_instance_id,
             last_sequence,
         };
@@ -614,7 +625,8 @@ mod tests {
         let newest = earlier + width;
         // The newest window first, then the earlier one, a second instance id's
         // full of the newest (a restarted collector) and a repeat.
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![
                 record(0, newest, 1, 0),
                 record(0, earlier, 1, 0),
@@ -623,10 +635,11 @@ mod tests {
             ],
             &mut ingestion,
             ClockReading::default(),
-            &metrics,
         );
-        let report = outcome.report;
-        assert_eq!((report.staged, report.merged, report.duplicate), (2, 1, 1));
+        assert_eq!(
+            (counted.staged, counted.merged, counted.duplicate),
+            (2, 1, 1)
+        );
         assert!(outcome.late.is_empty());
         let closed = ingestion.close();
         assert_eq!(
@@ -639,7 +652,8 @@ mod tests {
         // Later records of the committed windows: a delta on its base
         // merges, records applied already (committed, or merged later)
         // are duplicates.
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![
                 record(0, earlier, 1, 1),
                 record(0, earlier, 1, 1),
@@ -648,12 +662,8 @@ mod tests {
             ],
             &mut ingestion,
             ClockReading::default(),
-            &metrics,
         );
-        assert_eq!(
-            (outcome.report.merged_late, outcome.report.duplicate),
-            (1, 3)
-        );
+        assert_eq!((counted.merged_late, counted.duplicate), (1, 3));
         let windows: Vec<i64> = outcome.late.keys().map(|w| w.end_ms).collect();
         assert_eq!(windows, [earlier]);
         // A request two windows on: the window between closes with no
@@ -672,28 +682,25 @@ mod tests {
             staging.take(*window);
         }
         let between = newest + width;
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![record(0, between, 1, 0), record(0, between, 1, 0)],
             &mut ingestion,
             ClockReading::default(),
-            &metrics,
         );
-        assert_eq!(
-            (outcome.report.merged_late, outcome.report.duplicate),
-            (1, 1)
-        );
+        assert_eq!((counted.merged_late, counted.duplicate), (1, 1));
         assert_eq!(
             outcome.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
             [between]
         );
         // One past the view's retention is late.
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![record(0, earlier - 100 * width, 1, 0)],
             &mut ingestion,
             ClockReading::default(),
-            &metrics,
         );
-        assert_eq!(outcome.report.dropped_late, 1);
+        assert_eq!(counted.dropped_late, 1);
         assert!(outcome.late.is_empty());
     }
 
@@ -728,7 +735,8 @@ mod tests {
         let committed = &staging.committed_window_sequences[&window];
         assert_eq!(committed.series.len(), 3);
         assert!(committed.exceptions.is_empty());
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             vec![
                 record_of("a", 0, end, 1, 0),
                 record_of("b", 0, end, 1, 1),
@@ -741,23 +749,20 @@ mod tests {
             ],
             &mut ingestion,
             at(10),
-            &metrics,
         );
-        let report = &outcome.report;
         assert_eq!(
-            (report.merged_late, report.duplicate, report.held),
+            (counted.merged_late, counted.duplicate, counted.held),
             (3, 4, 1)
         );
         // The base of a's held delta: both apply.
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             vec![record_of("a", 0, end, 1, 1), record_of("b", 0, end, 1, 2)],
             &mut ingestion,
             at(20),
-            &metrics,
         );
-        let report = &outcome.report;
-        assert_eq!((report.merged_late, report.held), (3, 0));
-        let sequence = |collector_instance_id, last_sequence| StateSequence {
+        assert_eq!((counted.merged_late, counted.held), (3, 0));
+        let sequence = |collector_instance_id, last_sequence| AppliedSequence {
             collector_instance_id,
             last_sequence,
         };
@@ -783,13 +788,13 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             vec![record_of("a", 0, end, 1, 3)],
             &mut ingestion,
             at(40),
-            &metrics,
         );
-        assert_eq!(outcome.report.dropped_late, 1);
+        assert_eq!(counted.dropped_late, 1);
         assert!(!staging.committed_window_sequences.contains_key(&window));
     }
 
@@ -817,7 +822,8 @@ mod tests {
             }
         }
         if late {
-            let outcome = staging.stage(
+            let (_, counted) = stage(
+                &mut staging,
                 ends.iter()
                     .flat_map(|&end| {
                         jobs.iter()
@@ -827,10 +833,9 @@ mod tests {
                     .collect(),
                 &mut ingestion,
                 at(0),
-                &metrics,
             );
             let kept = staging.committed_window_sequences.len() as u64;
-            assert_eq!(outcome.report.merged_late, kept * 100);
+            assert_eq!(counted.merged_late, kept * 100);
         }
         (staging, ingestion, jobs, ends)
     }
@@ -850,7 +855,7 @@ mod tests {
                     .values()
                     .map(|sequences| {
                         let spilled = if sequences.spilled() {
-                            sequences.capacity() * size_of::<StateSequence>()
+                            sequences.capacity() * size_of::<AppliedSequence>()
                         } else {
                             0
                         };
@@ -883,16 +888,16 @@ mod tests {
         let (mut staging, mut ingestion, jobs, ends) = demo_staging(false);
         let newest = *ends.last().unwrap();
         let restart = std::time::Instant::now();
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             jobs.iter()
                 .map(|job| record_of(job, 0, newest, 2, 0))
                 .collect(),
             &mut ingestion,
             at(0),
-            &Metrics::new(&[]),
         );
         let restart = restart.elapsed();
-        assert_eq!(outcome.report.merged_late, 10_000);
+        assert_eq!(counted.merged_late, 10_000);
         println!(
             "committed state sequences: {windows} windows kept x 10000 series: {bytes} bytes \
              ({} per window); with 1% late deltas: {late_windows} windows kept, {exceptions} exceptions, \
@@ -909,19 +914,18 @@ mod tests {
     #[test]
     fn every_series_off_the_common_sequence_in_one_request() {
         let (mut staging, mut ingestion, jobs, ends) = demo_staging(false);
-        let metrics = Metrics::new(&[]);
         let newest = *ends.last().unwrap();
         let fulls = || -> Vec<ArrivedState> {
             jobs.iter()
                 .map(|job| record_of(job, 0, newest, 2, 0))
                 .collect()
         };
-        let outcome = staging.stage(fulls(), &mut ingestion, at(0), &metrics);
-        assert_eq!(outcome.report.merged_late, 10_000);
+        let (_, counted) = stage(&mut staging, fulls(), &mut ingestion, at(0));
+        assert_eq!(counted.merged_late, 10_000);
         let committed = staging.committed_window_sequences.values().last().unwrap();
         assert_eq!(committed.exceptions.len(), 10_000);
-        let outcome = staging.stage(fulls(), &mut ingestion, at(0), &metrics);
-        assert_eq!(outcome.report.duplicate, 10_000);
+        let (_, counted) = stage(&mut staging, fulls(), &mut ingestion, at(0));
+        assert_eq!(counted.duplicate, 10_000);
     }
 
     /// Two late states with equal bytes (two late samples of equal value)
@@ -942,17 +946,50 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![record(0, end, 1, 1), record(0, end, 1, 2)],
             &mut ingestion,
             ClockReading::default(),
-            &metrics,
         );
-        assert_eq!(
-            (outcome.report.merged_late, outcome.report.duplicate),
-            (2, 0)
-        );
+        assert_eq!((counted.merged_late, counted.duplicate), (2, 0));
         assert_eq!(outcome.late.values().map(Vec::len).sum::<usize>(), 2);
+    }
+
+    /// The outcomes of one `Staging::stage` call, read from the
+    /// counts of `asap_collector_states_total` it records.
+    #[derive(Debug)]
+    struct Outcomes {
+        staged: u64,
+        duplicate: u64,
+        merged: u64,
+        merged_late: u64,
+        dropped_late: u64,
+        held: u64,
+        incomplete: u64,
+    }
+
+    /// `staging.stage(states, ..)` with metrics of its own, and the
+    /// outcomes they counted.
+    fn stage(
+        staging: &mut Staging,
+        states: Vec<ArrivedState>,
+        ingestion: &mut Ingestion,
+        now: ClockReading,
+    ) -> (StageOutcome, Outcomes) {
+        let metrics = Metrics::new(&[]);
+        let stage_outcome = staging.stage(states, ingestion, now, &metrics);
+        let total = |outcome| metrics.collector_states.outcome_total(outcome);
+        let outcomes = Outcomes {
+            staged: total(outcome::STAGED),
+            duplicate: total(outcome::DUPLICATE),
+            merged: total(outcome::MERGED),
+            merged_late: total(outcome::MERGED_LATE),
+            dropped_late: total(outcome::DROPPED_LATE),
+            held: total(outcome::HELD),
+            incomplete: total(outcome::INCOMPLETE),
+        };
+        (stage_outcome, outcomes)
     }
 
     /// Monotonic (and wall-clock) time `ms`.
@@ -983,7 +1020,8 @@ mod tests {
         for window in ingestion.close() {
             staging.take(window);
         }
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![
                 record(0, first, 1, 3),
                 record(0, first, 1, 2),
@@ -992,23 +1030,20 @@ mod tests {
             ],
             &mut ingestion,
             at(10),
-            &metrics,
         );
-        let report = &outcome.report;
         assert_eq!(
-            (report.held, report.duplicate, report.merged_late),
+            (counted.held, counted.duplicate, counted.merged_late),
             (3, 1, 0)
         );
         assert!(outcome.late.is_empty());
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![record(0, first, 1, 1), record(0, first, 2, 0)],
             &mut ingestion,
             at(20),
-            &metrics,
         );
-        let report = &outcome.report;
         assert_eq!(
-            (report.merged_late, report.held, report.incomplete),
+            (counted.merged_late, counted.held, counted.incomplete),
             (5, 0, 0)
         );
         assert_eq!(
@@ -1026,25 +1061,24 @@ mod tests {
                 .of_series(series)
                 .to_vec(),
             vec![
-                StateSequence {
+                AppliedSequence {
                     collector_instance_id: 1,
                     last_sequence: 3
                 },
-                StateSequence {
+                AppliedSequence {
                     collector_instance_id: 2,
                     last_sequence: 1
                 }
             ]
         );
         // An open window: the delta first, then its full, in one request.
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             vec![record(0, second, 1, 1), record(0, second, 1, 0)],
             &mut ingestion,
             at(30),
-            &metrics,
         );
-        let report = &outcome.report;
-        assert_eq!((report.held, report.staged, report.merged), (1, 1, 1));
+        assert_eq!((counted.held, counted.staged, counted.merged), (1, 1, 1));
         assert!(staging
             .expire_held(&ingestion, at(1_000_000), &metrics)
             .is_empty());
@@ -1074,13 +1108,13 @@ mod tests {
         }
         // A gap in the first window (sequence 1 lost), and a new instance id's
         // delta whose full was lost.
-        let outcome = staging.stage(
+        let (_, counted) = stage(
+            &mut staging,
             vec![record(0, first, 1, 2), record(0, first, 2, 1)],
             &mut ingestion,
             at(100),
-            &metrics,
         );
-        assert_eq!(outcome.report.held, 2);
+        assert_eq!(counted.held, 2);
         assert!(staging
             .expire_held(&ingestion, at(100 + wait - 1), &metrics)
             .is_empty());
@@ -1093,14 +1127,13 @@ mod tests {
         );
         assert!(staging.held.is_empty());
         // Its base, late: the window is incomplete, nothing is applied.
-        let outcome = staging.stage(
+        let (outcome, counted) = stage(
+            &mut staging,
             vec![record(0, first, 1, 1), record(0, second, 1, 1)],
             &mut ingestion,
             at(200 + wait),
-            &metrics,
         );
-        let report = &outcome.report;
-        assert_eq!((report.incomplete, report.merged_late), (1, 1));
+        assert_eq!((counted.incomplete, counted.merged_late), (1, 1));
         assert_eq!(
             outcome.late.keys().map(|w| w.end_ms).collect::<Vec<_>>(),
             [second]

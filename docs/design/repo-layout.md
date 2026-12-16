@@ -131,18 +131,19 @@ Rules:
 ```text
 crate          depends on
 -------------  --------------------------------------------------
-control-plane  asap-planner, asap-collector-contract (capabilities, collector-views file)
+control-plane  asap-planner, asap-collector-contract (capabilities, collector-views file), otlp (the promoted resource attributes the file carries)
 adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, and whose protobuf reader and series cache otlp reuses); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
-precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header)
+precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header, view match keys)
 storage        internal-metrics, asap-executor, asap_sketchlib
 query          common, storage, internal-metrics, asap-executor
-common         asap-planner and asap-types (plan types; asap-planner itself builds on the executor), asap-collector-contract (`CollectorViewsFile`)
+common         asap-planner and asap-types (plan types; asap-planner itself builds on the executor), asap-collector-contract (`ViewMatchKey`)
 internal-metrics  nothing in this workspace (a leaf)
 data-plane     common, precompute, storage, query, internal-metrics, every adapter (wiring only), asap-collector-contract (collector-views file)
 ```
 
-- `common` depends on ASAPPlanner's plan types only (`InstallablePlan`,
-  `PhysicalASAPDAG`, `QueryLanguage`, …), never on the executor's runtime.
+- `common` depends on ASAPPlanner's plan types (`InstallablePlan`,
+  `PhysicalASAPDAG`, `QueryLanguage`, …) and the collector contract's
+  `ViewMatchKey`, never on the executor's runtime.
   This is #935's decision 1.
 - Adapters never see an engine or a store. In ASAPQuery, adapters depend
   on the whole engine crate (#935, "Not solved"); a separate `common` crate
@@ -152,8 +153,10 @@ data-plane     common, precompute, storage, query, internal-metrics, every adapt
   `prometheus-remote-write`, whose protobuf it reads (zstd-compressed
   instead of snappy), and `otlp` on `prometheus-remote-write`, whose
   `SampleBuilder`, in-place protobuf reader and series cache its decoder
-  uses, and on `common`, for the collector view states it decodes
-  (`ViewStateBatch`, docs/design/collector-sketch-ingest.md).
+  uses, on `common`, for the collector view states it decodes
+  (`ViewStateBatch`, docs/design/collector-sketch-ingest.md), and on
+  `asap-collector-contract`, for the view metadata keys, sequence frame
+  and label rules.
 - `control-plane` is a dev-dependency of `data-plane`, `precompute` and
   `query` only: their tests plan workloads with it.
 - `precompute` and `query` do not depend on each other. Both depend on

@@ -25,6 +25,7 @@
 //! then answers every query the plan does not and every other API path
 //! (labels, series, metadata), proxied with `x-asap-execution: forwarded`.
 
+pub mod collector_views_file;
 mod dispatcher;
 pub mod engine;
 mod installer;
@@ -168,7 +169,8 @@ impl DataPlane {
     }
 
     /// Labels OTLP series with the resource attributes `options` promotes
-    /// (`--otlp-promote-resource-attributes`).
+    /// ([`otlp::LabelOptions::from_flag`], with the collector-views file's
+    /// list when there is one).
     pub fn with_otlp_label_options(mut self, options: otlp::LabelOptions) -> Self {
         self.otlp_label_options = options;
         self
