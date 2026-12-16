@@ -41,6 +41,7 @@ use internal_metrics::{Metrics, PushMetrics, Timer};
 use storage::memory_budget::serve_view_cache;
 use storage::persist::ViewFiles;
 use storage::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
+use storage::series_ids::Series;
 use storage::store::{
     CompressedPanes, PanesToCompress, PublishedStore, RawData, RawSample, RawShards,
     SeriesPartition, ViewStore, ViewTier, WindowSlot,
@@ -728,7 +729,7 @@ impl InstalledPrecompute {
     /// precompute backlog is full; `Stopped` when the engine has exited.
     pub async fn ingest_collector_states(
         &self,
-        batch: ViewStateBatch,
+        batch: ViewStateBatch<&'static Series>,
     ) -> Result<CollectorStateIngestReport, IngestError> {
         if !self.is_running() {
             return Err(IngestError::Stopped);

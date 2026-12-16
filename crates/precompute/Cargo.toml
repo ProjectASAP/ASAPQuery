@@ -23,6 +23,8 @@ clap.workspace = true
 futures = "0.3"
 serde.workspace = true
 serde_json.workspace = true
+# A window's state sequences of one series, almost always one, inline.
+smallvec = "1"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

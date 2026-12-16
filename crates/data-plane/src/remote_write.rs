@@ -45,7 +45,7 @@ pub fn decode_otlp_samples(
     content_encoding: Option<&str>,
     options: &otlp::LabelOptions,
     limits: &Limits,
-) -> Result<otlp::Decoded<RawSample>, otlp::OtlpError> {
+) -> Result<otlp::Decoded<RawSample, &'static Series>, otlp::OtlpError> {
     thread_local! {
         static DECODER: RefCell<otlp::Decoder<Interned>> = RefCell::new(otlp::Decoder::new(Interned));
     }

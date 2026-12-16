@@ -60,6 +60,10 @@ prost = "0.13"
 # The micro benchmarks live in benchmarks/micro/ and build as examples of this
 # crate (`cargo run --release -p data_plane --example <name>`).
 [[example]]
+name = "collector_state_decode_bench"
+path = "../../benchmarks/micro/collector_state_decode_bench.rs"
+
+[[example]]
 name = "decode_bench"
 path = "../../benchmarks/micro/decode_bench.rs"
 
