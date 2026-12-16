@@ -6,6 +6,7 @@
 //! predicate expression references them positionally.
 //! Predicates are canonicalized alphabetically by label name at lowering time.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ fn bare_scan(metric: &str, labels: &[&str]) -> Rc<OperatorNode> {
 
 fn instant(child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::TimeRange {
-        range: Duration::from_secs(1),
+        range: Slot::Value(Duration::from_secs(1)),
         kind: TimeRangeKind::Instant,
         child,
     })

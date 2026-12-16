@@ -1,4 +1,5 @@
 use super::*;
+use asap_types::ir::Slot;
 use asap_types::summary_type::{SketchAlgorithm, StatisticKind, SupportedSummary};
 use std::rc::Rc;
 
@@ -111,7 +112,7 @@ fn chain_plan(
         }))
     });
     let windows = node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: std::time::Duration::from_secs(3_600),
+        range: Slot::Value(std::time::Duration::from_secs(3_600)),
         kind: TimeRangeKind::Range,
         child: shift.clone().unwrap_or_else(|| chain.clone()),
     }));

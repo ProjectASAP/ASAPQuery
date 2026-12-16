@@ -16,6 +16,7 @@
 use asap_devtools::{lower_promql_with_sample_interval, lower_sql, SqlCatalog};
 use asap_types::ir::operator::{AggIntent, GroupKeys};
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, OperatorNode};
 use std::rc::Rc;
 
@@ -63,7 +64,7 @@ fn heavy_hitter(qe: &OperatorNode) -> Option<(usize, GroupKeys)> {
     else {
         return None;
     };
-    let [AggIntent::TopK { k, .. }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::TopK { k, .. })] = measures.as_slice() else {
         return None;
     };
     // The child must be the explicit inner Count (not a raw Scan) — this is the
@@ -74,7 +75,12 @@ fn heavy_hitter(qe: &OperatorNode) -> Option<(usize, GroupKeys)> {
     else {
         return None;
     };
-    matches!(inner.as_slice(), [AggIntent::Count]).then(|| (*k, reduction.expect_reduce().clone()))
+    matches!(inner.as_slice(), [Slot::Value(AggIntent::Count)]).then(|| {
+        (
+            *k.expect_value(),
+            reduction.expect_value().expect_reduce().clone(),
+        )
+    })
 }
 
 #[tokio::test]
@@ -172,15 +178,16 @@ fn partitioned_top_k(qe: &OperatorNode) -> Option<(usize, Vec<String>)> {
     else {
         return None;
     };
-    let [AggIntent::TopK { k, .. }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::TopK { k, .. })] = measures.as_slice() else {
         return None;
     };
     let partition = reduction
+        .expect_value()
         .expect_reduce()
         .iter()
         .map(|&column| child.schema.fields[column].name.clone())
         .collect();
-    Some((*k, partition))
+    Some((*k.expect_value(), partition))
 }
 
 /// SQL's per-partition top-k idiom (`ROW_NUMBER() OVER (PARTITION BY
@@ -222,7 +229,7 @@ async fn sql_rownumber_avg_topk_is_a_partitioned_sort_limit() {
     query.validate_structure().unwrap();
     assert_eq!(query.schema.fields.len(), 3);
     let Some(NonASAPOp::Limit {
-        n: Some(5),
+        n: Some(Slot::Value(5)),
         partition_by,
         child,
         ..
@@ -258,7 +265,7 @@ async fn a_promql_ranking_read_by_position_stays_a_sort_limit() {
     let root = promql("topk(5, sum by (job) (http_requests_total))");
     assert!(
         matches!(root.non_asap(), Some(NonASAPOp::Aggregate { measures, .. })
-            if matches!(measures.as_slice(), [AggIntent::TopK { .. }])),
+            if matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })])),
         "{root:?}"
     );
     let nested = promql("count(topk(5, sum by (job) (http_requests_total)))");

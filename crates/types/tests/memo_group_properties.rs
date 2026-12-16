@@ -9,6 +9,7 @@
 //! requests_total  [ts, value, host]   a counter: value non-negative
 //! gauge           [ts, value, host]   nothing declared
 //! ```
+use asap_types::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet};
 
 use asap_types::ir::operator::arguments::{
@@ -368,7 +369,7 @@ fn a_top_k_ranks_values_of_its_inputs_sign() {
             memo,
             aggregate(
                 Reduction::Reduce(GroupKeys::by(vec![])),
-                AggIntent::TopK { k: 5 },
+                AggIntent::TopK { k: Slot::Value(5) },
                 child,
             ),
         )
@@ -478,7 +479,7 @@ fn a_result_depends_on_the_evaluation_time_under_a_time_range_or_now() {
     let g13 = add(
         &mut memo,
         Operator::NonASAP(NonASAPOp::TimeRange {
-            range: std::time::Duration::from_secs(300),
+            range: Slot::Value(std::time::Duration::from_secs(300)),
             kind: TimeRangeKind::Instant,
             child: g10,
         }),
@@ -728,8 +729,8 @@ fn a_quantile_outside_the_unit_interval_has_no_sign() {
             ),
         )
     };
-    let inside = quantile(&mut memo, 0.5);
-    let below = quantile(&mut memo, -0.5);
+    let inside = quantile(&mut memo, Slot::Value(0.5));
+    let below = quantile(&mut memo, Slot::Value(-0.5));
     let g2 = add(&mut memo, range(MINUTE_MS, g1));
     let kll = add(
         &mut memo,
@@ -786,11 +787,11 @@ fn vector_arithmetic_follows_its_operands_signs() {
     };
     let g3 = add(
         &mut memo,
-        aggregate(Reduction::PerEntity, quantile(0.9), g2),
+        aggregate(Reduction::PerEntity, quantile(Slot::Value(0.9)), g2),
     );
     let g4 = add(
         &mut memo,
-        aggregate(Reduction::PerEntity, quantile(0.5), g2),
+        aggregate(Reduction::PerEntity, quantile(Slot::Value(0.5)), g2),
     );
     let g5 = add(&mut memo, arithmetic(ArithmeticOpKind::Div, g3, g4));
     let g6 = add(&mut memo, arithmetic(ArithmeticOpKind::Add, g3, g4));

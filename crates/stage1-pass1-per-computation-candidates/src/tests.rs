@@ -13,6 +13,7 @@ mod targets;
 mod unsupported_ways;
 mod update_weights;
 
+use asap_types::ir::Slot;
 use std::fmt::Write as _;
 
 use asap_types::ir::operator::AggIntent;
@@ -101,7 +102,10 @@ fn state_group(memo: &Memo, algorithm: SketchAlgorithm) -> (MemoGroupId, Summary
 }
 
 fn quantile(q: f64) -> AggIntent {
-    AggIntent::Quantile { col: None, q }
+    AggIntent::Quantile {
+        col: None,
+        q: Slot::Value(q),
+    }
 }
 
 fn sum() -> AggIntent {
@@ -109,7 +113,7 @@ fn sum() -> AggIntent {
 }
 
 fn topk(k: usize) -> AggIntent {
-    AggIntent::TopK { k }
+    AggIntent::TopK { k: Slot::Value(k) }
 }
 
 /// `metric[5m]` (`Range`) or `metric` (`Instant`, which a cross-series
@@ -119,7 +123,7 @@ fn selector(memo: &mut Memo, kind: TimeRangeKind, metric: &str, labels: &[&str])
     group(
         memo,
         Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind,
             child: scan,
         }),

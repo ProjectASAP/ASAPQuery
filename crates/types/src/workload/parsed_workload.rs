@@ -8,10 +8,11 @@
 //! execution time, accuracy requirement — is read off the retained
 //! [`PlanningWorkload`], which the lowering never consumes.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::ir::{OperatorNode, QueryRoot, ScalarExpr};
-use crate::workload::{DataWorkload, PlanningWorkload, QueryWorkload, WorkloadError};
+use crate::ir::{HoleId, OperatorNode, QueryRoot, ScalarExpr};
+use crate::workload::{DataWorkload, HoleSource, PlanningWorkload, QueryWorkload, WorkloadError};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParsedWorkloadError {
@@ -78,10 +79,6 @@ impl ParsedWorkload {
         self.workload.data_workload.as_ref()
     }
 
-    pub fn exprs(&self) -> &[Rc<OperatorNode>] {
-        &self.exprs
-    }
-
     pub fn len(&self) -> usize {
         self.exprs.len() + self.scalars.len()
     }
@@ -90,18 +87,96 @@ impl ParsedWorkload {
         self.len() == 0
     }
 
-    pub fn operator_indices(&self) -> &[usize] {
-        &self.operator_indices
-    }
-
-    pub fn scalar_roots(&self) -> &[(usize, ScalarExpr)] {
-        &self.scalars
-    }
-
     /// The retained workload's own validation — entry legality and data-workload
     /// consistency. The PromQL-specific checks it also runs were already a
     /// precondition of the lowering that produced `self`.
     pub fn validate(&self) -> Result<(), WorkloadError> {
-        self.workload.validate()
+        self.workload.validate()?;
+        self.validate_holes()
+    }
+
+    /// The roots, in entry order, each operator root replaced by `f` of it.
+    pub fn map_roots<E>(
+        &self,
+        mut f: impl FnMut(&Rc<OperatorNode>) -> Result<Rc<OperatorNode>, E>,
+    ) -> Result<Vec<QueryRoot>, E> {
+        let mut roots: Vec<(usize, QueryRoot)> = self
+            .operator_indices
+            .iter()
+            .zip(&self.exprs)
+            .map(|(&index, node)| Ok((index, QueryRoot::Operator(f(node)?))))
+            .collect::<Result<_, E>>()?;
+        roots.extend(
+            self.scalars
+                .iter()
+                .map(|(index, expr)| (*index, QueryRoot::Scalar(expr.clone()))),
+        );
+        roots.sort_by_key(|(index, _)| *index);
+        Ok(roots.into_iter().map(|(_, root)| root).collect())
+    }
+
+    /// The first query that reads a hole (operator roots first, then scalar
+    /// roots), and the hole:
+    /// the planner plans only queries whose values are all known.
+    pub fn first_hole_read(&self) -> Option<(usize, HoleId)> {
+        self.holes_read()
+            .find_map(|(index, holes)| holes.into_iter().next().map(|hole| (index, hole)))
+    }
+
+    /// Each query's entry index and the holes its root reads, operator
+    /// roots first, then scalar roots.
+    fn holes_read(&self) -> impl Iterator<Item = (usize, BTreeSet<HoleId>)> + '_ {
+        let operator_roots = self
+            .operator_indices
+            .iter()
+            .zip(&self.exprs)
+            .map(|(&index, root)| (index, root.reads_holes()));
+        let scalar_roots = self.scalars.iter().map(|(index, expr)| {
+            let holes = expr
+                .operator_refs()
+                .into_iter()
+                .flat_map(|node| node.reads_holes())
+                .collect();
+            (*index, holes)
+        });
+        operator_roots.chain(scalar_roots)
+    }
+
+    /// Checks the holes the queries read against the hole table: each read
+    /// hole is declared, each declared hole is read, and a hole an upstream
+    /// query binds is read only after that query.
+    fn validate_holes(&self) -> Result<(), WorkloadError> {
+        let table = &self.workload.query_workload.holes;
+        let mut read = BTreeSet::new();
+        for (query_index, holes) in self.holes_read() {
+            for id in holes {
+                let hole = table.iter().find(|hole| hole.id == id).ok_or_else(|| {
+                    WorkloadError::UndeclaredHole {
+                        hole: id.0.clone(),
+                        query_index,
+                    }
+                })?;
+                if let HoleSource::Upstream {
+                    query_index: upstream,
+                    ..
+                } = hole.bound_by
+                {
+                    if upstream >= query_index {
+                        return Err(WorkloadError::HoleUpstreamNotBefore {
+                            hole: id.0.clone(),
+                            query_index,
+                            upstream_query_index: upstream,
+                        });
+                    }
+                }
+                read.insert(id);
+            }
+        }
+        match table.iter().find(|hole| !read.contains(&hole.id)) {
+            Some(unread) => Err(WorkloadError::UnreadHole {
+                hole: unread.id.0.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 }

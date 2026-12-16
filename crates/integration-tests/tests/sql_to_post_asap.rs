@@ -17,6 +17,7 @@
 //! as a query-time non-ASAP node and independently plans its child, keeping
 //! both SELECT-list semantics and the summary-bound aggregate visible.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog};
@@ -135,7 +136,7 @@ async fn sql_relational_parents_retain_summary_bound_aggregate() {
             Some(NonASAPOp::Filter { .. }) => saw_filter = true,
             Some(NonASAPOp::Sort { .. }) => saw_sort = true,
             Some(NonASAPOp::Limit { n, offset, .. }) => {
-                assert_eq!((*n, *offset), (Some(5), 0));
+                assert_eq!((n.clone(), *offset), (Some(Slot::Value(5)), 0));
                 saw_limit = true;
             }
             _ => {}

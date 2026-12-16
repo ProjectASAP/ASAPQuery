@@ -8,6 +8,7 @@
 //! total over the tree.
 
 use asap_types::ir::Predicate;
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_common::{UnresolvedOp, UnresolvedScalar};
@@ -84,10 +85,10 @@ async fn planning_histogram_bridge_reuses_classic_bucket_intent() {
         panic!("expected canonical histogram aggregate");
     };
     // One histogram over all rows; the bucket bound is the child's column 0.
-    assert!(reduction.expect_reduce().keys().is_empty());
+    assert!(reduction.expect_value().expect_reduce().keys().is_empty());
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::HistogramQuantile { q, le: 0 }] if (*q - 0.95).abs() < 1e-12
+        [Slot::Value(AggIntent::HistogramQuantile { q, le: 0 })] if (*q - 0.95).abs() < 1e-12
     ));
     assert!(matches!(op(child), NonASAPOp::Project { .. }));
 }
@@ -122,13 +123,13 @@ async fn planning_relation_bridges_reject_ambiguous_shapes() {
 }
 
 /// Find the first `Aggregate` node along the single-child spine.
-fn find_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<AggIntent>)> {
+fn find_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggIntent>>)> {
     match op(node) {
         NonASAPOp::Aggregate {
             reduction,
             measures,
             ..
-        } => Some((reduction.expect_reduce(), measures)),
+        } => Some((reduction.expect_value().expect_reduce(), measures)),
         NonASAPOp::Project { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Dedup { child, .. }
@@ -164,7 +165,7 @@ fn reducer_input_names(node: &OperatorNode) -> (Vec<String>, bool) {
     let schema = &child.schema;
     let names = measures
         .iter()
-        .flat_map(|a| a.input_cols())
+        .flat_map(|a| a.expect_value().input_cols())
         .map(|id| schema.fields[id].name.clone())
         .collect();
     (names, matches!(op(child), NonASAPOp::Project { .. }))
@@ -229,11 +230,11 @@ async fn multi_aggregate_group_by_binds_columns_positionally() {
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate in the DAG");
     assert_eq!(by, &vec![1], "GROUP BY service → column 1");
     assert!(
-        measures.contains(&AggIntent::Sum { col: Some(3) }),
+        measures.contains(&Slot::Value(AggIntent::Sum { col: Some(3) })),
         "SUM(bytes) → Sum{{col:3}}, got {measures:?}"
     );
     assert!(
-        measures.contains(&AggIntent::Avg { col: Some(2) }),
+        measures.contains(&Slot::Value(AggIntent::Avg { col: Some(2) })),
         "AVG(latency) → Avg{{col:2}}, got {measures:?}"
     );
 }
@@ -269,7 +270,7 @@ async fn single_agg_group_by_keeps_key_in_output_schema() {
     assert_eq!(by, &vec![1], "GROUP BY service → Aggregate.by column 1");
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::Sum { col: Some(3) }]
+        [Slot::Value(AggIntent::Sum { col: Some(3) })]
     ));
 
     // Both the group key and the aggregate resolve in the root projection schema.
@@ -300,7 +301,13 @@ async fn count_ranked_topk_is_heavy_hitter() {
         "outer TopK is a global ranking (by: []), got {by:?}"
     );
     assert!(
-        matches!(measures.as_slice(), [AggIntent::TopK { k: 10, .. }]),
+        matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::TopK {
+                k: Slot::Value(10),
+                ..
+            })]
+        ),
         "count-ranked topk → heavy-hitter TopK, got {measures:?}"
     );
     // The inner child is the explicit Count, grouped by service (col 1).
@@ -310,7 +317,7 @@ async fn count_ranked_topk_is_heavy_hitter() {
     let (inner_by, inner_measures) = find_aggregate(child).expect("expected inner Count aggregate");
     assert_eq!(inner_by, &vec![1], "inner Count grouped by service → col 1");
     assert!(
-        matches!(inner_measures.as_slice(), [AggIntent::Count]),
+        matches!(inner_measures.as_slice(), [Slot::Value(AggIntent::Count)]),
         "inner aggregate is the explicit Count, got {inner_measures:?}"
     );
 }
@@ -334,7 +341,13 @@ async fn count_ranked_topk_via_alias_is_also_heavy_hitter() {
     );
     let (_, measures) = find_aggregate(&aliased).expect("expected an Aggregate");
     assert!(
-        matches!(measures.as_slice(), [AggIntent::TopK { k: 10, .. }]),
+        matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::TopK {
+                k: Slot::Value(10),
+                ..
+            })]
+        ),
         "aliased count-ranked topk → heavy-hitter TopK, got {measures:?}"
     );
 }
@@ -367,7 +380,7 @@ async fn filtered_count_ranking_is_not_a_heavy_hitter() {
             .unwrap_or_else(|e| panic!("lower failed for {sql:?}: {e}"));
         let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Count]),
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)]),
             "{sql}: the filtered Count must stay, got {measures:?}"
         );
         let NonASAPOp::Aggregate { filters, .. } = op(find_aggregate_node(&qe).unwrap()) else {
@@ -387,11 +400,15 @@ async fn non_count_ranked_limit_keeps_the_aggregate() {
     .await;
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(
-        measures.iter().any(|a| matches!(a, AggIntent::Avg { .. })),
+        measures
+            .iter()
+            .any(|a| matches!(a, Slot::Value(AggIntent::Avg { .. }))),
         "AVG must be preserved, got {measures:?}"
     );
     assert!(
-        !measures.iter().any(|a| matches!(a, AggIntent::TopK { .. })),
+        !measures
+            .iter()
+            .any(|a| matches!(a, Slot::Value(AggIntent::TopK { .. }))),
         "AVG ranking must not become a frequency heavy-hitter, got {measures:?}"
     );
 }
@@ -413,7 +430,10 @@ async fn aggregate_over_an_expression_reduces_a_derived_column() {
     let qe = lower("SELECT SUM(bytes + 1) FROM metrics").await;
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Sum { col: Some(_) }]),
+        matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::Sum { col: Some(_) })]
+        ),
         "expected Sum bound to the derived column, got {measures:?}"
     );
     let (names, materialized) = reducer_input_names(&qe);
@@ -429,7 +449,10 @@ async fn count_star_is_count_intent() {
     let qe = lower("SELECT COUNT(*) FROM metrics").await;
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(by.is_empty());
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
 }
 
 #[tokio::test]
@@ -438,7 +461,7 @@ async fn count_distinct_is_cardinality() {
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::Cardinality { .. }]
+        [Slot::Value(AggIntent::Cardinality { .. })]
     ));
 }
 
@@ -653,7 +676,7 @@ async fn aggregate_over_join_binds_against_concatenated_schema() {
         "GROUP BY hosts.region → concatenated column 5"
     );
     assert!(
-        measures.contains(&AggIntent::Sum { col: Some(3) }),
+        measures.contains(&Slot::Value(AggIntent::Sum { col: Some(3) })),
         "SUM(metrics.bytes) → Sum{{col:3}}, got {measures:?}"
     );
 }
@@ -966,7 +989,12 @@ fn all_intents(root: &Rc<OperatorNode>) -> Vec<AggIntent> {
     OperatorNode::reachable(root)
         .iter()
         .filter_map(|node| match op(node) {
-            NonASAPOp::Aggregate { measures, .. } => Some(measures.clone()),
+            NonASAPOp::Aggregate { measures, .. } => Some(
+                measures
+                    .iter()
+                    .map(|m| m.expect_value().clone())
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .flatten()
@@ -1010,9 +1038,9 @@ async fn derived_table_outer_avg_over_inner_percentile() {
     .await;
     let intents = all_intents(&qe);
     assert!(intents.iter().any(|i| matches!(i, AggIntent::Avg { .. })));
-    assert!(intents
-        .iter()
-        .any(|i| matches!(i, AggIntent::Quantile { q, .. } if (*q - 0.9).abs() < 1e-9)));
+    assert!(intents.iter().any(
+        |i| matches!(i, AggIntent::Quantile { q, .. } if (*q.expect_value() - 0.9).abs() < 1e-9)
+    ));
 }
 
 #[tokio::test]
@@ -1350,8 +1378,8 @@ async fn quantile_carries_its_input_column() {
         matches!(
             measures.as_slice(),
             [
-                AggIntent::Quantile { col: Some(2), .. },
-                AggIntent::Quantile { col: Some(3), .. }
+                Slot::Value(AggIntent::Quantile { col: Some(2), .. }),
+                Slot::Value(AggIntent::Quantile { col: Some(3), .. })
             ]
         ),
         "quantiles must bind their own column, got {measures:?}"
@@ -1370,8 +1398,8 @@ async fn count_distinct_carries_its_input_column() {
         matches!(
             measures.as_slice(),
             [
-                AggIntent::Cardinality { cols: c1, .. },
-                AggIntent::Cardinality { cols: c2, .. }
+                Slot::Value(AggIntent::Cardinality { cols: c1, .. }),
+                Slot::Value(AggIntent::Cardinality { cols: c2, .. })
             ] if c1 == &[1] && c2 == &[3]
         ),
         "cardinalities must bind their own column, got {measures:?}"
@@ -1396,7 +1424,7 @@ async fn quantile_and_count_distinct_over_an_expression_bind_the_derived_column(
         let qe = lower(q).await;
         let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
         assert!(
-            !measures[0].input_cols().is_empty(),
+            !measures[0].expect_value().input_cols().is_empty(),
             "{q} must bind a column, never the implicit input, got {measures:?}"
         );
         let (names, materialized) = reducer_input_names(&qe);
@@ -1422,7 +1450,7 @@ async fn median_lowers_to_the_half_quantile() {
         assert!(
             matches!(
                 measures.as_slice(),
-                [AggIntent::Quantile { col: Some(2), q, .. }] if (*q - 0.5).abs() < 1e-9
+                [Slot::Value(AggIntent::Quantile { col: Some(2), q, .. })] if (*q.expect_value() - 0.5).abs() < 1e-9
             ),
             "{sql} should lower to Quantile(0.5) over latency, got {measures:?}"
         );
@@ -1446,7 +1474,7 @@ async fn median_over_an_expression_binds_the_derived_column() {
     let qe = lower("SELECT median(bytes * 8) FROM metrics").await;
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Quantile { col: Some(_), q, .. }] if (*q - 0.5).abs() < 1e-9),
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::Quantile { col: Some(_), q, .. })] if (*q.expect_value() - 0.5).abs() < 1e-9),
         "expected Quantile(0.5) bound to the derived column, got {measures:?}"
     );
 }
@@ -1483,7 +1511,7 @@ async fn time_bucketing_group_by_lowers_to_a_derived_key() {
     // The reducer still binds its own column, not the bucket.
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::Sum { col: Some(1) }]
+        [Slot::Value(AggIntent::Sum { col: Some(1) })]
     ));
 }
 
@@ -1546,7 +1574,10 @@ async fn a_shared_expression_is_materialized_once() {
         1,
         "the two reducers should share one derived column"
     );
-    assert_eq!(measures[0].input_cols(), measures[1].input_cols());
+    assert_eq!(
+        measures[0].expect_value().input_cols(),
+        measures[1].expect_value().input_cols()
+    );
 }
 
 // ── Issue #118: multi-level grouping expands into one Aggregate per level ───
@@ -1578,7 +1609,7 @@ fn grouping_levels(node: &OperatorNode) -> Vec<(GroupKeys, Vec<String>)> {
                 panic!("expected an Aggregate under the Project, got {child:?}");
             };
             let names = b.schema.fields.iter().map(|c| c.name.clone()).collect();
-            (reduction.expect_reduce().clone(), names)
+            (reduction.expect_value().expect_reduce().clone(), names)
         })
         .collect()
 }
@@ -1713,7 +1744,7 @@ async fn multi_level_grouping_composes_with_a_derived_reducer_argument() {
         };
         assert!(matches!(
             measures.as_slice(),
-            [AggIntent::Sum { col: Some(_) }]
+            [Slot::Value(AggIntent::Sum { col: Some(_) })]
         ));
         assert!(
             matches!(op(child), NonASAPOp::Project { .. }),
@@ -1794,7 +1825,7 @@ async fn clickhouse_identifiers_keep_their_case() {
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert_eq!(*by, GroupKeys::by(vec![0]));
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Cardinality { cols, .. }] if cols == &[1]),
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::Cardinality { cols, .. })] if cols == &[1]),
         "expected COUNT(DISTINCT UserID) over column 1, got {measures:?}"
     );
 
@@ -1821,7 +1852,7 @@ async fn lower_clickhouse(sql: &str) -> Rc<OperatorNode> {
 fn temporal_aggregate(node: &OperatorNode) -> (&AggIntent, std::time::Duration, &OperatorNode) {
     match op(node) {
         NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
+            reduction: Slot::Value(Reduction::PerEntity),
             measures,
             child,
             ..
@@ -1829,7 +1860,7 @@ fn temporal_aggregate(node: &OperatorNode) -> (&AggIntent, std::time::Duration, 
             let NonASAPOp::TimeRange { range, child, .. } = op(child) else {
                 panic!("temporal Aggregate must directly wrap TimeRange, got {child:?}");
             };
-            (&measures[0], *range, child)
+            (measures[0].expect_value(), *range.expect_value(), child)
         }
         NonASAPOp::Project { child, .. } | NonASAPOp::Filter { child, .. } => {
             temporal_aggregate(child)
@@ -2006,7 +2037,7 @@ async fn project_filter_and_outer_aggregate_preserve_temporal_child() {
         panic!("expected outer SELECT Project, got {qe:?}");
     };
     let NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(_),
+        reduction: Slot::Value(Reduction::Reduce(_)),
         measures,
         child,
         ..
@@ -2014,7 +2045,10 @@ async fn project_filter_and_outer_aggregate_preserve_temporal_child() {
     else {
         panic!("expected outer Aggregate, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Max { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Max { .. })]
+    ));
     let NonASAPOp::Filter { child, .. } = op(child) else {
         panic!("derived-table WHERE must remain above the inner query, got {child:?}");
     };
@@ -2035,7 +2069,10 @@ async fn count_if_lowers_to_a_sum_over_a_derived_indicator_column() {
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(by.is_empty());
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Sum { col: Some(_) }]),
+        matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::Sum { col: Some(_) })]
+        ),
         "expected a Sum bound to the derived indicator column, got {measures:?}"
     );
     let (_, materialized) = reducer_input_names(&qe);
@@ -2061,8 +2098,8 @@ async fn two_count_ifs_with_different_conditions_stay_distinct_reducers() {
         matches!(
             measures.as_slice(),
             [
-                AggIntent::Sum { col: Some(a) },
-                AggIntent::Sum { col: Some(b) }
+                Slot::Value(AggIntent::Sum { col: Some(a) }),
+                Slot::Value(AggIntent::Sum { col: Some(b) })
             ] if a != b
         ),
         "expected two distinct Sum reducers, got {measures:?}"
@@ -2077,7 +2114,10 @@ async fn count_if_composes_with_group_by() {
     .await;
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert_eq!(*by, GroupKeys::by(vec![0]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
 }
 
 // ── Issue #232: argMax/argMin -- AggIntent::Extension, not a first-class
@@ -2108,7 +2148,7 @@ async fn arg_max_lowers_to_an_extension_intent() {
     assert!(
         matches!(
             measures.as_slice(),
-            [AggIntent::Extension { ext_kind, .. }] if ext_kind == "arg_max"
+            [Slot::Value(AggIntent::Extension { ext_kind, .. })] if ext_kind == "arg_max"
         ),
         "expected Extension {{ ext_kind: \"arg_max\", .. }}, got {measures:?}"
     );
@@ -2122,7 +2162,7 @@ async fn arg_min_lowers_to_its_own_extension_kind() {
     assert!(
         matches!(
             measures.as_slice(),
-            [AggIntent::Extension { ext_kind, .. }] if ext_kind == "arg_min"
+            [Slot::Value(AggIntent::Extension { ext_kind, .. })] if ext_kind == "arg_min"
         ),
         "expected Extension {{ ext_kind: \"arg_min\", .. }}, got {measures:?}"
     );
@@ -2136,7 +2176,7 @@ async fn arg_max_payload_preserves_both_column_names() {
     // `lower_arg_selector`'s doc.
     let qe = lower_clickhouse("SELECT argMax(service, latency) AS m FROM metrics").await;
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
-    let AggIntent::Extension { payload, .. } = &measures[0] else {
+    let Slot::Value(AggIntent::Extension { payload, .. }) = &measures[0] else {
         panic!("expected an Extension intent, got {:?}", measures[0]);
     };
     let column = |key: &str| serde_json::from_value::<ColumnRef>(payload[key].clone()).unwrap();
@@ -2673,7 +2713,7 @@ async fn composite_distinct_counts_tuples() {
         unreachable!()
     };
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Cardinality { cols, .. }] if cols == &[0, 1]),
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::Cardinality { cols, .. })] if cols == &[0, 1]),
         "{measures:?}"
     );
 
@@ -2686,7 +2726,7 @@ async fn composite_distinct_counts_tuples() {
         unreachable!()
     };
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Cardinality { cols, .. }] if cols == &[0]),
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::Cardinality { cols, .. })] if cols == &[0]),
         "{measures:?}"
     );
 }
@@ -2760,7 +2800,10 @@ async fn conditional_count_lowers_to_a_filtered_measure() {
     assert!(
         matches!(
             measures.as_slice(),
-            [AggIntent::Count, AggIntent::Sum { col: Some(3) }]
+            [
+                Slot::Value(AggIntent::Count),
+                Slot::Value(AggIntent::Sum { col: Some(3) })
+            ]
         ),
         "{measures:?}"
     );
@@ -2812,7 +2855,7 @@ async fn count_of_a_nullable_expression_filters_nulls() {
     assert!(
         matches!(
             find_aggregate(&qe).unwrap().1.as_slice(),
-            [AggIntent::Count]
+            [Slot::Value(AggIntent::Count)]
         ),
         "still a row count"
     );
@@ -2882,7 +2925,7 @@ async fn a_qualified_group_key_binds_its_join_side() {
     else {
         unreachable!()
     };
-    let [key] = reduction.expect_reduce().keys() else {
+    let [key] = reduction.expect_value().expect_reduce().keys() else {
         panic!("one key: {reduction:?}")
     };
     let metrics_columns = 4;
@@ -2918,7 +2961,7 @@ async fn descending_percentile_reads_from_the_top() {
         .await;
         let (_, measures) = find_aggregate(&qe).expect("aggregate");
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Quantile { q, .. }] if (*q - expected).abs() < 1e-12),
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::Quantile { q, .. })] if (*q.expect_value() - expected).abs() < 1e-12),
             "{order}: {measures:?}"
         );
     }
@@ -3014,7 +3057,10 @@ async fn qualified_reducer_argument_over_a_join_reads_its_own_side() {
         else {
             unreachable!()
         };
-        let cols: Vec<_> = measures.iter().flat_map(|a| a.input_cols()).collect();
+        let cols: Vec<_> = measures
+            .iter()
+            .flat_map(|a| a.expect_value().input_cols())
+            .collect();
         assert_eq!(cols, [side], "{sql}");
     }
 }
@@ -3113,7 +3159,7 @@ async fn a_cast_to_varchar_lowers_to_utf8() {
 fn trailing_window(node: &OperatorNode) -> Option<(std::time::Duration, &OperatorNode)> {
     if let NonASAPOp::TimeRange { range, kind, child } = op(node) {
         assert_eq!(*kind, asap_types::ir::TimeRangeKind::Range);
-        return Some((*range, child));
+        return Some((*range.expect_value(), child));
     }
     node.children().into_iter().find_map(|c| trailing_window(c))
 }

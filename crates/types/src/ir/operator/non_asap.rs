@@ -18,6 +18,7 @@ use crate::ir::scalar::{Predicate, ProjectItem, ScalarExpr, SortKey};
 use crate::ir::schema::aggregate_schema::aggregate_output_schema;
 use crate::ir::schema::{ColumnId, DataType, Field, FieldDataType, Schema};
 use crate::ir::SchemaDerivationError;
+use crate::ir::{HoleId, Slot};
 
 /// All semantics owned by a binary operator.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -66,6 +67,11 @@ pub enum NonASAPOp<C = Rc<OperatorNode>> {
         predicates: Vec<Predicate<C>>,
         schema: Schema,
     },
+    /// Leaf. The rows bound to hole `id` at binding time: a relation of
+    /// `schema`, every column non-null (the binder drops NULLs, so `host
+    /// NOT IN $Y` is an anti-join with no NULL case). `host IN $Y` is
+    /// `Join { Semi, host = Y.host, .., HoleRelation(Y) }`.
+    HoleRelation { id: HoleId, schema: Schema },
     /// SQL `VALUES` rows, or the one empty row of a `SELECT` without `FROM`.
     /// Row expressions have no input-column scope.
     Values {
@@ -78,8 +84,8 @@ pub enum NonASAPOp<C = Rc<OperatorNode>> {
     Project { cols: Vec<ProjectItem<C>>, child: C },
     /// γ + α — grouping + aggregate intents.
     Aggregate {
-        reduction: Reduction,
-        measures: Vec<AggIntent>,
+        reduction: Slot<Reduction>,
+        measures: Vec<Slot<AggIntent>>,
         /// Output column names, exactly one entry per measure; an empty
         /// string means the default name (the intent's synthetic name).
         /// Required when deserialized: a missing list would not match the
@@ -118,7 +124,7 @@ pub enum NonASAPOp<C = Rc<OperatorNode>> {
     /// Row selection; `n = None` is offset-only. `partition_by` applies the
     /// limit per group (PromQL `topk by (..)`).
     Limit {
-        n: Option<usize>,
+        n: Option<Slot<usize>>,
         offset: usize,
         #[serde(default)]
         partition_by: GroupKeys,
@@ -149,7 +155,7 @@ pub enum NonASAPOp<C = Rc<OperatorNode>> {
     },
     /// Temporal selection over a time-series input.
     TimeRange {
-        range: Duration,
+        range: Slot<Duration>,
         kind: TimeRangeKind,
         child: C,
     },
@@ -222,7 +228,9 @@ impl<C> NonASAPOp<C> {
     pub(crate) fn inputs(&self) -> Vec<&C> {
         use NonASAPOp::*;
         match self {
-            Scan { .. } | Values { .. } | PromqlVectorFromScalar(_) => vec![],
+            Scan { .. } | Values { .. } | HoleRelation { .. } | PromqlVectorFromScalar(_) => {
+                vec![]
+            }
             Filter { child, .. }
             | Project { child, .. }
             | Aggregate { child, .. }
@@ -286,6 +294,7 @@ impl<C> NonASAPOp<C> {
             | Dedup { .. }
             | Limit { .. }
             | BinaryOp { .. }
+            | HoleRelation { .. }
             | TimeRange { .. }
             | TimeRangeCover { .. }
             | TimeShift { .. }
@@ -380,6 +389,10 @@ impl<C> NonASAPOp<C> {
                     .collect(),
                 schema: schema.clone(),
             },
+            HoleRelation { id, schema } => HoleRelation {
+                id: id.clone(),
+                schema: schema.clone(),
+            },
             PromqlVectorFromScalar(e) => PromqlVectorFromScalar(e.map_parts(&mut kept, f)),
             Filter { pred, child } => {
                 let child = f(child);
@@ -414,8 +427,11 @@ impl<C> NonASAPOp<C> {
                     .collect();
                 let having = having.as_ref().map(|p| map_pred(p, &mut kept, f));
                 Aggregate {
-                    reduction: reduction.map_columns(column),
-                    measures: measures.iter().map(|m| m.map_columns(column)).collect(),
+                    reduction: reduction.map(|r| r.map_columns(column)),
+                    measures: measures
+                        .iter()
+                        .map(|m| m.map(|m| m.map_columns(column)))
+                        .collect(),
                     output_names: output_names.clone(),
                     filters,
                     having,
@@ -472,7 +488,7 @@ impl<C> NonASAPOp<C> {
                 partition_by,
                 child,
             } => Limit {
-                n: *n,
+                n: n.clone(),
                 offset: *offset,
                 partition_by: partition_by.map_columns(column),
                 child: f(child),
@@ -511,7 +527,7 @@ impl<C> NonASAPOp<C> {
                 }
             }
             TimeRange { range, kind, child } => TimeRange {
-                range: *range,
+                range: range.clone(),
                 kind: *kind,
                 child: f(child),
             },
@@ -562,6 +578,7 @@ impl<C> NonASAPOp<C> {
         use NonASAPOp::*;
         match self {
             Scan { .. } => "Scan",
+            HoleRelation { .. } => "HoleRelation",
             Values { .. } => "Values",
             Filter { .. } => "Filter",
             Project { .. } => "Project",
@@ -656,6 +673,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
             }
             Scan { .. }
             | Values { .. }
+            | HoleRelation { .. }
             | Filter { .. }
             | Project { .. }
             | Aggregate { .. }
@@ -680,7 +698,9 @@ impl<I: OperatorInput> NonASAPOp<I> {
     pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         use NonASAPOp::*;
         Ok(match self {
-            Scan { schema, .. } | Values { schema, .. } => schema.clone(),
+            Scan { schema, .. } | Values { schema, .. } | HoleRelation { schema, .. } => {
+                schema.clone()
+            }
 
             Aggregate {
                 reduction,
@@ -690,8 +710,15 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 filters,
                 ..
             } => {
+                let schema_hole =
+                    |hole: &HoleId| SchemaDerivationError::SchemaDependsOnHole(hole.0.clone());
+                let reduction = match reduction {
+                    Slot::Value(reduction) => reduction,
+                    Slot::Hole(hole) => return Err(schema_hole(hole)),
+                };
+                let measures = measure_values(measures).map_err(schema_hole)?;
                 if let [AggIntent::TopK { k, .. }] = measures.as_slice() {
-                    let name = crate::ir::schema::topk::topk_output_name(*k, output_names);
+                    let name = crate::ir::schema::topk::topk_output_name(k, output_names);
                     let cols =
                         crate::ir::schema::topk::ranked_row_projection(child, reduction, &name)?;
                     let mut output = NonASAPOp::Project {
@@ -707,7 +734,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
                     return Ok(output);
                 }
                 let mut output =
-                    aggregate_output_schema(child.schema(), reduction, measures, output_names)?;
+                    aggregate_output_schema(child.schema(), reduction, &measures, output_names)?;
                 let offset = reduction.group_keys().map_or(0, |keys| keys.len());
                 // A filtered quantile is NULL for a group without a matching
                 // row, as its summary estimate is.
@@ -1025,7 +1052,8 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 Source::TimeSeries { .. } => OperatorResultKind::InstantVector,
                 Source::Table { .. } => OperatorResultKind::Relation,
             },
-            Values { .. } | SQLWindowFunc { .. } => OperatorResultKind::Relation,
+            Values { .. }
+            | HoleRelation { .. } | SQLWindowFunc { .. } => OperatorResultKind::Relation,
             // The windows it selects from time-indexed states.
             TimeRangeCover { .. } => OperatorResultKind::State,
             TimeRange { child, .. } if child.result_kind() == OperatorResultKind::Relation => {
@@ -1048,8 +1076,8 @@ impl<I: OperatorInput> NonASAPOp<I> {
             // category (a SQL GROUP BY stays a relation).
             Aggregate {
                 reduction, child, ..
-            } => match (reduction, child.result_kind()) {
-                (Reduction::PerEntity, OperatorResultKind::RangeVector)
+            } => match (reduction.value(), child.result_kind()) {
+                (Some(Reduction::PerEntity), OperatorResultKind::RangeVector)
                 | (_, OperatorResultKind::State) => OperatorResultKind::InstantVector,
                 (_, kind) => kind,
             },
@@ -1118,6 +1146,11 @@ impl<I: OperatorInput> NonASAPOp<I> {
             } => {
                 for pred in predicates {
                     predicate(pred, schema)?;
+                }
+            }
+            HoleRelation { schema, .. } => {
+                if schema.fields.iter().any(|field| field.nullable) {
+                    return Err(invalid("a hole relation's columns are not null"));
                 }
             }
             Values { rows, schema } => {
@@ -1254,10 +1287,10 @@ impl<I: OperatorInput> NonASAPOp<I> {
                         measures.len()
                     )));
                 }
-                if let Reduction::Reduce(keys) = reduction {
+                if let Slot::Value(Reduction::Reduce(keys)) = reduction {
                     columns(keys.keys(), child.schema())?;
                 }
-                for measure in measures {
+                for measure in measures.iter().filter_map(Slot::value) {
                     columns(&measure.input_cols(), child.schema())?;
                 }
                 if !filters.is_empty() && filters.len() != measures.len() {
@@ -1511,6 +1544,17 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// The values of an aggregate's `measures`, or the first hole among them.
+pub(crate) fn measure_values(measures: &[Slot<AggIntent>]) -> Result<Vec<AggIntent>, &HoleId> {
+    measures
+        .iter()
+        .map(|measure| match measure {
+            Slot::Value(measure) => Ok(measure.clone()),
+            Slot::Hole(hole) => Err(hole),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1600,8 +1644,8 @@ mod tests {
 
     fn rate_over(child: NonASAPOp) -> NonASAPOp {
         NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
-            measures: vec![AggIntent::Rate],
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Rate)],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -1852,8 +1896,8 @@ mod tests {
             ),
         };
         let agg = NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(GroupKeys::without(vec![2])),
-            measures: vec![AggIntent::Sum { col: None }],
+            reduction: Slot::Value(Reduction::Reduce(GroupKeys::without(vec![2]))),
+            measures: vec![Slot::Value(AggIntent::Sum { col: None })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -1894,13 +1938,13 @@ mod tests {
     fn per_series_reductions_preserve_labels() {
         for measure in [AggIntent::Rate, AggIntent::Avg { col: None }] {
             let reduced = NonASAPOp::Aggregate {
-                reduction: Reduction::PerEntity,
-                measures: vec![measure],
+                reduction: Slot::Value(Reduction::PerEntity),
+                measures: vec![Slot::Value(measure)],
                 output_names: vec![String::new()],
                 filters: vec![],
                 having: None,
                 child: node(NonASAPOp::TimeRange {
-                    range: Duration::from_secs(300),
+                    range: Slot::Value(Duration::from_secs(300)),
                     kind: TimeRangeKind::Range,
                     child: node(series_scan()),
                 }),
@@ -1924,8 +1968,8 @@ mod tests {
         let rate = rate_over(leaf);
         assert!(!rate.output_schema().unwrap().closed, "rate stays open");
         let sum_by_job = NonASAPOp::Aggregate {
-            reduction: Reduction::by(vec![2]),
-            measures: vec![AggIntent::Sum { col: None }],
+            reduction: Slot::Value(Reduction::by(vec![2])),
+            measures: vec![Slot::Value(AggIntent::Sum { col: None })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -2186,7 +2230,7 @@ mod tests {
                 child: 1,
             },
             NonASAPOp::Aggregate {
-                reduction: Reduction::PerEntity,
+                reduction: Slot::Value(Reduction::PerEntity),
                 measures: vec![],
                 output_names: vec![],
                 filters: vec![Some(Predicate(in_and(11, 12, 13))), None],

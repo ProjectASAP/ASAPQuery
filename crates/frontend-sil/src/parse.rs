@@ -652,13 +652,24 @@ fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
     for query in &intent.queries {
         let mut set = BTreeSet::new();
         for variable in query.input_variables() {
-            let Some(bound_by) = binder.get(variable) else {
-                return Err(SilError::UnboundVariable {
-                    query_id: query.query_id.clone(),
-                    variable: variable.to_string(),
-                });
-            };
-            set.insert(position[bound_by.as_str()]);
+            match binder.get(variable) {
+                Some(bound_by) => {
+                    set.insert(position[bound_by.as_str()]);
+                }
+                // No query binds it: the asker gives one value at each ask,
+                // so it may stand only where one value does.
+                None if query
+                    .holes
+                    .iter()
+                    .filter(|hole| hole.variable == variable)
+                    .all(|hole| hole.position == HolePosition::Comparison) => {}
+                None => {
+                    return Err(SilError::UnboundVariable {
+                        query_id: query.query_id.clone(),
+                        variable: variable.to_string(),
+                    })
+                }
+            }
         }
         upstream.push(set);
     }
@@ -758,7 +769,7 @@ fn resolve_intervals(
         let upstreams: BTreeSet<&str> = query
             .input_variables()
             .into_iter()
-            .map(|variable| binder[variable].as_str())
+            .filter_map(|variable| binder.get(variable).map(String::as_str))
             .collect();
         let interval = if upstreams.is_empty() {
             match (query.round_interval_ms, intent.round_interval_ms) {

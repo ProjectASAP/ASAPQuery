@@ -8,6 +8,7 @@
 //! ([`super`] module doc). Monotonicity and invariance relations compare
 //! two plannings directly.
 
+use asap_types::ir::Slot;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -1116,8 +1117,8 @@ pub fn witness_root(
                 RollupOp::Min => AggIntent::Min { col: Some(value) },
             };
             OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction: Reduction::by(keys),
-                measures: vec![measure],
+                reduction: Slot::Value(Reduction::by(keys)),
+                measures: vec![Slot::Value(measure)],
                 output_names: vec![fields[value].name.clone()],
                 filters: vec![],
                 having: None,
@@ -1134,15 +1135,15 @@ pub fn witness_root(
                 let mut operator = node.operator.clone();
                 let changed = match &mut operator {
                     Operator::NonASAP(NonASAPOp::Limit { n: Some(n), .. }) if *n == *from => {
-                        *n = *to;
+                        *n = Slot::Value(*to);
                         true
                     }
                     Operator::NonASAP(NonASAPOp::Aggregate { measures, .. }) => {
                         let mut any = false;
                         for measure in measures.iter_mut() {
-                            if let AggIntent::TopK { k, .. } = measure {
+                            if let Slot::Value(AggIntent::TopK { k, .. }) = measure {
                                 if *k == *from {
-                                    *k = *to;
+                                    *k = Slot::Value(*to);
                                     any = true;
                                 }
                             }
@@ -1211,9 +1212,9 @@ pub fn witness_root(
                     Operator::NonASAP(NonASAPOp::Aggregate { measures, .. }) => {
                         let mut any = false;
                         for measure in measures.iter_mut() {
-                            if let AggIntent::Quantile { q, .. } = measure {
-                                if close(*q, *from) {
-                                    *q = *to;
+                            if let Slot::Value(AggIntent::Quantile { q, .. }) = measure {
+                                if close(*q.expect_value(), *from) {
+                                    *q = Slot::Value(*to);
                                     any = true;
                                 }
                             }
@@ -1364,12 +1365,12 @@ fn chain_window(q_root: &Rc<OperatorNode>, window_ms: u64) -> Result<Rc<Operator
         let Some(ASAPOp::SummaryTumblingWindowChain { .. }) = child.asap() else {
             return None;
         };
-        let range_ms = u64::try_from(range.as_millis()).ok()?;
+        let range_ms = u64::try_from(range.expect_value().as_millis()).ok()?;
         (range_ms != window_ms).then(|| {
             with_operator(
                 node,
                 Operator::NonASAP(NonASAPOp::TimeRange {
-                    range: std::time::Duration::from_millis(window_ms),
+                    range: Slot::Value(std::time::Duration::from_millis(window_ms)),
                     kind: *kind,
                     child: child.clone(),
                 }),

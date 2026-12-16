@@ -1,5 +1,6 @@
 use super::*;
 use asap_types::ir::NonASAPOp;
+use asap_types::ir::Slot;
 use asap_types::workload::{DemandEstimate, Rate, RepetitionInterval, TimestampMs};
 
 fn fixed(interval: u32, phase: u64) -> QueryRecurrence {
@@ -234,7 +235,7 @@ fn scan() -> Operator<PhysicalASAPNodeId> {
 
 fn last(seconds: u64, child: PhysicalASAPNodeId) -> Operator<PhysicalASAPNodeId> {
     Operator::NonASAP(asap_types::ir::NonASAPOp::TimeRange {
-        range: std::time::Duration::from_secs(seconds),
+        range: Slot::Value(std::time::Duration::from_secs(seconds)),
         kind: asap_types::ir::TimeRangeKind::Range,
         child,
     })

@@ -5,6 +5,7 @@ use asap_frontend_sql::test_support::lower_unresolved;
 use asap_frontend_sql::{lower_sql, SqlCatalog};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, OperatorNode};
 
 fn catalog(nullable: bool) -> SqlCatalog {
@@ -18,7 +19,7 @@ fn has_entropy(node: &OperatorNode) -> bool {
     if let Some(NonASAPOp::Aggregate { measures, .. }) = node.non_asap() {
         if measures
             .iter()
-            .any(|m| matches!(m, AggIntent::FrequencyEntropy { .. }))
+            .any(|m| matches!(m, Slot::Value(AggIntent::FrequencyEntropy { .. })))
         {
             return true;
         }
@@ -72,11 +73,17 @@ async fn entropy_accuracy_and_population_guard_are_separate() {
     let NonASAPOp::Aggregate { measures, .. } = left.expect_non_asap() else {
         panic!("entropy");
     };
-    assert!(matches!(&measures[0], AggIntent::FrequencyEntropy { .. }));
+    assert!(matches!(
+        &measures[0],
+        Slot::Value(AggIntent::FrequencyEntropy { .. })
+    ));
     let NonASAPOp::Aggregate { measures, .. } = right.expect_non_asap() else {
         panic!("count");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
 }
 
 // ── `entropy(col)`: the native aggregate function ─────────────────────────
@@ -100,14 +107,14 @@ fn packets() -> SqlCatalog {
 /// name of the column whose values it counts.
 fn entropy_aggregate(node: &OperatorNode) -> Option<(Vec<String>, String)> {
     if let Some(NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(keys),
+        reduction: Slot::Value(Reduction::Reduce(keys)),
         measures,
         child,
         ..
     }) = node.non_asap()
     {
         for measure in measures {
-            if let AggIntent::FrequencyEntropy { col: Some(col) } = measure {
+            if let Slot::Value(AggIntent::FrequencyEntropy { col: Some(col) }) = measure {
                 let name = |i: &usize| child.schema.fields[*i].name.clone();
                 return Some((keys.keys().iter().map(name).collect(), name(col)));
             }

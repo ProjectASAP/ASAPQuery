@@ -16,7 +16,8 @@ mod update;
 /// sizes and offers only the families [`SketchParams`] has a variant for.
 pub use asap_sketchlib::SketchAlgorithm;
 pub use capability::{
-    MergeInputRule, MergedError, StatisticKind, SummaryTypeCapability, SupportedSummary,
+    absorbed_holes, lists_keys_after, HoleRead, HoleShape, MergeInputRule, MergedError, Readout,
+    ReadoutCapability, StateAtCut, StatisticKind, SummaryTypeCapability, SupportedSummary,
 };
 pub use family::SummaryFamily;
 pub use parameter_lists::parameter_list;

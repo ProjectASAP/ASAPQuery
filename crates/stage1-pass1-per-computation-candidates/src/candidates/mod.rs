@@ -47,6 +47,7 @@ pub(crate) mod having;
 mod measure_output;
 mod pending;
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
 use asap_types::ir::operator::arguments::Reduction;
@@ -101,7 +102,7 @@ pub(crate) fn add_pass1_candidates(
         else {
             continue;
         };
-        let (below, above) = split_having(reduction, having);
+        let (below, above) = split_having(reduction.expect_value(), having);
         // Each consumer `Filter` group whose `HAVING` has key-only conjuncts
         // gets the candidates that compute its rows with them pushed below,
         // after the aggregate's own; the other conjuncts of both stay above,
@@ -112,9 +113,14 @@ pub(crate) fn add_pass1_candidates(
                 pred.0
                     .conjuncts()
                     .iter()
-                    .any(|conjunct| key_only_having(reduction, conjunct))
+                    .any(|conjunct| key_only_having(reduction.expect_value(), conjunct))
             })
-            .map(|(filter, pred)| (filter, split_having(reduction, having.iter().chain([pred]))))
+            .map(|(filter, pred)| {
+                (
+                    filter,
+                    split_having(reduction.expect_value(), having.iter().chain([pred])),
+                )
+            })
             .collect();
         let ways = AggregateWays {
             aggregate_group,
@@ -248,6 +254,7 @@ fn add_aggregate_candidates(
         unreachable!("add_pass1_candidates passes only aggregate groups");
     };
     let keys: Vec<usize> = reduction
+        .expect_value()
         .group_keys()
         .map_or_else(Vec::new, |by| by.keys().to_vec());
     // A way over the aggregate's input rows, filtered by the key-only
@@ -267,8 +274,8 @@ fn add_aggregate_candidates(
     let measure = |index: usize, input: MemoGroupId| SingleMeasure {
         input,
         unfiltered_input: child,
-        reduction: &reduction,
-        intent: &measures[index],
+        reduction: reduction.expect_value(),
+        intent: measures[index].expect_value(),
         filter: filters.get(index).and_then(Option::as_ref),
     };
     let target_of = |index: usize| {
@@ -309,7 +316,7 @@ fn add_aggregate_candidates(
     }
     // The measures are joined back on their group keys: SQL rows grouped
     // `by` keys (PromQL aggregates have one measure each).
-    if !matches!(&reduction, Reduction::Reduce(by) if !by.is_without())
+    if !matches!(&reduction, Slot::Value(Reduction::Reduce(by)) if !by.is_without())
         || memo.groups()[child.0 as usize].group_properties.result_kind
             != OperatorResultKind::Relation
     {
@@ -331,7 +338,13 @@ fn add_aggregate_candidates(
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let output = join_measures(memo, &mut pending, &reduction, ways.result_group, &parts)?;
+        let output = join_measures(
+            memo,
+            &mut pending,
+            reduction.expect_value(),
+            ways.result_group,
+            &parts,
+        )?;
         let group_of =
             add_output_candidate(memo, ways.result_group, pending, output, ways.above, &[])?;
         Ok((
@@ -365,8 +378,8 @@ fn add_aggregate_candidates(
 /// and its filter only when it has one (an unfiltered aggregate lists none),
 /// so it is the same group as an equal Stage 0 aggregate.
 fn single_measure_part(
-    reduction: &Reduction,
-    measures: &[AggIntent],
+    reduction: &Slot<Reduction>,
+    measures: &[Slot<AggIntent>],
     output_names: &[String],
     filters: &[Option<Predicate<MemoGroupId>>],
     index: usize,

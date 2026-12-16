@@ -240,7 +240,7 @@ pub(in crate::operators) fn range_function_value(
         }
         AggIntent::PresentOverTime => (!points.is_empty()).then_some(Value::Float64(1.)),
         AggIntent::Quantile { col: None, q, .. } => Some(Value::Float64(
-            super::aggregate::quantile(*q, points.iter().map(|p| p.1).collect()),
+            super::aggregate::quantile(*q.expect_value(), points.iter().map(|p| p.1).collect()),
         )),
         _ => return Err(Error::Invalid("unsupported temporal intent".into())),
     })

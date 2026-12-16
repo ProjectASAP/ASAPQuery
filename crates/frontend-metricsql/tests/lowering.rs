@@ -1,3 +1,4 @@
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -31,18 +32,24 @@ fn selector_range_aggregate_and_call_share_the_canonical_shape() {
         panic!("expected outer aggregate");
     };
     assert_eq!(reduction, &Reduction::by(vec![2]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     let NonASAPOp::Aggregate {
         measures, child, ..
     } = child.expect_non_asap()
     else {
         panic!("expected rate aggregate");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Rate]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Rate)]
+    ));
     let NonASAPOp::TimeRange { range, child, .. } = child.expect_non_asap() else {
         panic!("expected range");
     };
-    assert_eq!(*range, Duration::from_secs(300));
+    assert_eq!(*range, Slot::Value(Duration::from_secs(300)));
     assert!(
         matches!(child.expect_non_asap(), NonASAPOp::Scan { source: Source::TimeSeries { metric }, predicates, .. } if metric == "http_requests_total" && predicates.len() == 1)
     );
@@ -61,10 +68,13 @@ fn default_rollup_with_explicit_range_is_last_over_time() {
         panic!("expected aggregate");
     };
     assert_eq!(reduction, &Reduction::PerEntity);
-    assert!(matches!(measures.as_slice(), [AggIntent::LastOverTime]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::LastOverTime)]
+    ));
     assert!(
         matches!(child.expect_non_asap(), NonASAPOp::TimeRange { range, kind, .. }
-        if *range == Duration::from_secs(300) && *kind == TimeRangeKind::Range)
+        if *range == Slot::Value(Duration::from_secs(300)) && *kind == TimeRangeKind::Range)
     );
 }
 

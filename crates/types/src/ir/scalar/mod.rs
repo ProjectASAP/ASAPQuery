@@ -152,6 +152,14 @@ impl<C, Col> ScalarExpr<C, Col> {
         }
     }
 
+    /// The AND of `conjuncts`, or the one conjunct (at least one).
+    pub fn conjunction(mut conjuncts: Vec<Self>) -> Self {
+        match conjuncts.len() {
+            1 => conjuncts.remove(0),
+            _ => ScalarExpr::BoolAnd(conjuncts),
+        }
+    }
+
     /// The direct scalar sub-expressions.
     pub fn children(&self) -> Vec<&Self> {
         match self {

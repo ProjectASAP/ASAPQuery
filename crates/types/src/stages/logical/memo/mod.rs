@@ -2,6 +2,7 @@
 //! over its groups; the operations over the whole memo
 //! (concepts doc `memo-groups-properties-requirements.md`, section 3).
 
+use crate::ir::{HoleId, Slot};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod hash_consing;
@@ -24,7 +25,7 @@ use crate::stages::{
 };
 use crate::summary_type::SketchStatistic;
 use crate::workload::bounds::{declared_max_distinct_per_evaluation, smaller_known, source_name};
-use crate::workload::{series_facts, DataArrival, DataWorkload, SourceFacts};
+use crate::workload::{series_facts, DataArrival, DataWorkload, Hole, HoleDomain, SourceFacts};
 use hash_consing::{expression_hash, same_candidate, same_expression};
 
 /// The memo, Stage 0's and Stage 1's one type: the memo groups, each with
@@ -48,6 +49,9 @@ pub struct Memo {
     /// The data workload's arrival (`DataWorkload::arrival`), fixed at
     /// construction ([`Self::data_arrival`]).
     data_arrival: DataArrival,
+    /// The holes the queries read, by id, fixed at construction: a group's
+    /// `reads_holes` and `binding_time` read them.
+    pub(super) holes: BTreeMap<HoleId, Hole>,
 }
 
 /// One query of the memo: its root over groups, its accuracy target and
@@ -70,12 +74,23 @@ impl Memo {
     /// (`GroupProperties::column_signs`), and its arrival is `data`'s
     /// ([`Self::data_arrival`]).
     pub fn new(data: &DataWorkload) -> Self {
+        Self::with_holes(data, &[])
+    }
+
+    /// [`Self::new`] for queries that read `holes`, each declared once: a
+    /// group reading a hole `holes` does not declare is refused
+    /// ([`MemoGroupError::UndeclaredHole`]).
+    pub fn with_holes(data: &DataWorkload, holes: &[Hole]) -> Self {
         Self {
             groups: Vec::new(),
             queries: Vec::new(),
             groups_by_expression_hash: HashMap::new(),
             source_facts: data.sources.clone(),
             data_arrival: data.arrival,
+            holes: holes
+                .iter()
+                .map(|hole| (hole.id.clone(), hole.clone()))
+                .collect(),
         }
     }
 
@@ -232,11 +247,15 @@ impl Memo {
         match op {
             NonASAPOp::Scan { source, .. } => facts(source)?.rows_held,
             NonASAPOp::Values { rows, .. } => u64::try_from(rows.len()).ok(),
+            NonASAPOp::HoleRelation { id, .. } => match &self.holes.get(id)?.domain {
+                HoleDomain::Relation { max_rows, .. } => Some(*max_rows),
+                HoleDomain::Choice { .. } => None,
+            },
             NonASAPOp::TimeRange { range, kind, child } => {
                 let window_rows = match &self.groups[child.0 as usize].expression {
                     Operator::NonASAP(NonASAPOp::Scan { source, .. }) => {
                         facts(source).and_then(|facts| {
-                            let window_ms = u64::try_from(range.as_millis()).ok()?;
+                            let window_ms = u64::try_from(range.value()?.as_millis()).ok()?;
                             let in_window = facts.max_rows_in_window(window_ms);
                             match kind {
                                 TimeRangeKind::Range => in_window,
@@ -269,8 +288,10 @@ impl Memo {
             } => {
                 let whole_input = !partition_by.is_without() && partition_by.keys().is_empty();
                 let kept = n
+                    .as_ref()
+                    .and_then(Slot::value)
                     .filter(|_| whole_input)
-                    .and_then(|n| u64::try_from(n).ok());
+                    .and_then(|n| u64::try_from(*n).ok());
                 smaller_known(kept, rows(child))
             }
             // A global aggregate returns one row even over no rows; a global
@@ -282,10 +303,11 @@ impl Memo {
                 ..
             } => {
                 let global = reduction
-                    .group_keys()
+                    .value()
+                    .and_then(Reduction::group_keys)
                     .is_some_and(|by| !by.is_without() && by.keys().is_empty());
                 let top_k = measures.iter().find_map(|measure| match measure {
-                    AggIntent::TopK { k } => u64::try_from(*k).ok(),
+                    Slot::Value(AggIntent::TopK { k: Slot::Value(k) }) => u64::try_from(*k).ok(),
                     _ => None,
                 });
                 match (global, top_k) {
@@ -395,16 +417,20 @@ impl Memo {
                 },
             ) => (reduction, *child, true),
             Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction,
+                reduction: Slot::Value(reduction),
                 measures,
                 child,
                 ..
             }) => (
                 reduction,
                 *child,
-                !measures
-                    .iter()
-                    .any(|m| matches!(m, AggIntent::TopK { .. } | AggIntent::CountValues { .. })),
+                measures.iter().all(|m| {
+                    matches!(
+                        m,
+                        Slot::Value(measure)
+                            if !matches!(measure, AggIntent::TopK { .. } | AggIntent::CountValues { .. })
+                    )
+                }),
             ),
             _ => return None,
         };

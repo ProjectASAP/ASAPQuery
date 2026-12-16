@@ -10,6 +10,7 @@ use crate::ir::operator::AggIntent;
 use crate::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
 use crate::ir::scalar::{ProjectItem, SortKey};
 use crate::ir::schema::{DataType, Field, FieldDataType, Schema};
+use crate::ir::Slot;
 use crate::ir::{ExprSemantics, NonASAPOp, Predicate, ScalarExpr};
 use crate::summary_type::{SketchAlgorithm, SketchParams};
 use crate::test_support::memo_builders::try_candidate;
@@ -19,7 +20,7 @@ use crate::test_support::memo_fixtures::{aggregate_with, scan, state};
 /// different rows.
 fn unordered_limit(input: MemoGroupId) -> Operator<MemoGroupId> {
     Operator::NonASAP(NonASAPOp::Limit {
-        n: Some(10),
+        n: Some(Slot::Value(10)),
         offset: 0,
         partition_by: GroupKeys::default(),
         child: input,
@@ -217,7 +218,13 @@ fn quantile_agg(
     over_scan(move |child| {
         aggregate_with(
             Reduction::by(by),
-            vec![(AggIntent::Quantile { col, q }, filter)],
+            vec![(
+                AggIntent::Quantile {
+                    col,
+                    q: Slot::Value(q),
+                },
+                filter,
+            )],
             None,
             child,
         )
@@ -278,8 +285,8 @@ fn equal_keyless_expressions_that_return_the_same_rows_are_one_group() {
     let without = || {
         over_scan(|child| {
             Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction: Reduction::Reduce(GroupKeys::without(vec![0])),
-                measures: vec![AggIntent::Count],
+                reduction: Slot::Value(Reduction::Reduce(GroupKeys::without(vec![0]))),
+                measures: vec![Slot::Value(AggIntent::Count)],
                 output_names: vec![String::new()],
                 filters: vec![],
                 having: None,
@@ -339,7 +346,7 @@ fn limits_over_a_sort_with_their_partitions_are_one_group() {
                 })
             })(memo);
             memo.find_or_add_group(Operator::NonASAP(NonASAPOp::Limit {
-                n: Some(10),
+                n: Some(Slot::Value(10)),
                 offset: 0,
                 partition_by: GroupKeys::default(),
                 child: sorted,
@@ -432,7 +439,7 @@ fn same_expression_decides_as_json_did() {
             vec![(
                 AggIntent::Quantile {
                     col: Some(2),
-                    q: 0.5,
+                    q: Slot::Value(0.5),
                 },
                 Some(filter),
             )],
@@ -444,7 +451,7 @@ fn same_expression_decides_as_json_did() {
             vec![(
                 AggIntent::Quantile {
                     col: Some(2),
-                    q: value,
+                    q: Slot::Value(value),
                 },
                 None,
             )],

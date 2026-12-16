@@ -3,6 +3,7 @@ use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::stages::{Memo, OriginOfCandidateForMemoGroup};
@@ -44,8 +45,8 @@ fn a_coarse_exact_sum_rolls_up_the_finer_sum() {
             memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child: rows,
-                reduction: Reduction::by(keys),
-                measures: vec![AggIntent::Sum { col: None }],
+                reduction: Slot::Value(Reduction::by(keys)),
+                measures: vec![Slot::Value(AggIntent::Sum { col: None })],
                 output_names: vec![name.into()],
                 filters: vec![None],
                 having: None,
@@ -66,8 +67,8 @@ fn a_coarse_exact_sum_rolls_up_the_finer_sum() {
         rollups,
         vec![Operator::NonASAP(NonASAPOp::Aggregate {
             child: fine,
-            reduction: Reduction::by(vec![0]),
-            measures: vec![AggIntent::Sum { col: Some(2) }],
+            reduction: Slot::Value(Reduction::by(vec![0])),
+            measures: vec![Slot::Value(AggIntent::Sum { col: Some(2) })],
             output_names: vec!["value".into()],
             filters: vec![None],
             having: None,
@@ -104,8 +105,8 @@ fn a_coarse_count_rolls_up_the_finer_count_as_a_sum() {
         rollups,
         vec![Operator::NonASAP(NonASAPOp::Aggregate {
             child: fine,
-            reduction: Reduction::by(vec![0]),
-            measures: vec![AggIntent::Sum { col: Some(2) }],
+            reduction: Slot::Value(Reduction::by(vec![0])),
+            measures: vec![Slot::Value(AggIntent::Sum { col: Some(2) })],
             output_names: vec!["count".into()],
             filters: vec![],
             having: None,

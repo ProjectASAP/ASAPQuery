@@ -1,9 +1,11 @@
 //! The operator IR: one operator DAG for every planning stage,
 //! arranged by IR section.
+pub mod hole;
 pub mod operator;
 pub mod properties;
 pub mod scalar;
 pub mod schema;
+pub use hole::{HoleId, Slot};
 pub use operator::asap::{ASAPOp, UNIMPLEMENTED_ASAP_OP};
 pub use operator::node::{Operator, OperatorNode, OperatorResultKind};
 pub use operator::non_asap::{BinaryOperator, NonASAPOp, TimeRangeKind};

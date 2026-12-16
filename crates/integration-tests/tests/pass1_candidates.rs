@@ -67,6 +67,7 @@ fn promql(query: &str) -> QueryRoot {
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
             optional_query_count: 0,
+            holes: Vec::new(),
         },
         data_workload: Some(DataWorkload::sampled_every(
             asap_frontend_promql::promql_metric_names(query).unwrap_or_default(),
@@ -89,7 +90,7 @@ fn promql(query: &str) -> QueryRoot {
 
 /// Stage 0's memo of the one query `root`, without an accuracy target.
 fn stage0(root: QueryRoot) -> Memo {
-    asap_stage0_memo::memo_of_queries(&[root], &[None], &DataWorkload::default()).unwrap()
+    asap_stage0_memo::memo_of_queries(&[root], &[None], &DataWorkload::default(), &[]).unwrap()
 }
 
 /// Pass 1's memo of the one query `root`.
@@ -649,7 +650,8 @@ async fn a_multi_measure_aggregates_part_is_the_equal_stage0_group() {
         sql("SELECT src, count(*) FROM flows GROUP BY src").await,
     ];
     let stage0 =
-        asap_stage0_memo::memo_of_queries(&roots, &[None, None], &DataWorkload::default()).unwrap();
+        asap_stage0_memo::memo_of_queries(&roots, &[None, None], &DataWorkload::default(), &[])
+            .unwrap();
     let memo = pass1_memo(stage0, &[]).unwrap();
     let counts = memo
         .groups()

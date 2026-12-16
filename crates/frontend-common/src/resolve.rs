@@ -16,6 +16,7 @@
 //! `sum by (job)(a or b)` appears in neither side's own matchers.
 
 use asap_types::ir::schema::aggregate_schema::aggregate_output_schema;
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use thiserror::Error;
@@ -425,8 +426,8 @@ fn resolve(tree: &UnresolvedOp, usage_derived_schema: &Schema) -> Result<Bound, 
                 })
                 .transpose()?;
             let aggregate = node(NonASAPOp::Aggregate {
-                reduction,
-                measures,
+                reduction: Slot::Value(reduction),
+                measures: measures.into_iter().map(Slot::Value).collect(),
                 output_names: output_names.clone(),
                 filters,
                 having,
@@ -549,7 +550,7 @@ fn resolve(tree: &UnresolvedOp, usage_derived_schema: &Schema) -> Result<Bound, 
             let partition_by = resolve_group_keys(partition_by, child.scope())?;
             passing(
                 NonASAPOp::Limit {
-                    n: *n,
+                    n: n.map(Slot::Value),
                     offset: *offset,
                     partition_by,
                     child: child.node,
@@ -578,7 +579,7 @@ fn resolve(tree: &UnresolvedOp, usage_derived_schema: &Schema) -> Result<Bound, 
             let child = resolve(child, usage_derived_schema)?;
             passing(
                 NonASAPOp::TimeRange {
-                    range: *range,
+                    range: Slot::Value(*range),
                     kind: *kind,
                     child: child.node,
                 },
@@ -790,7 +791,7 @@ fn resolve_group_keys_promql(
 fn labels_removed_by_without(input: &OperatorNode) -> Vec<&str> {
     match input.non_asap() {
         Some(NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(keys),
+            reduction: Slot::Value(Reduction::Reduce(keys)),
             child,
             ..
         }) if keys.is_without() => keys
@@ -1172,7 +1173,7 @@ mod tests {
         };
         let job = lhs.schema.column_id("job").expect("lhs sees job");
         assert_eq!(rhs.schema.column_id("job"), Some(job));
-        assert_eq!(reduction.expect_reduce().keys(), &[job]);
+        assert_eq!(reduction.expect_value().expect_reduce().keys(), &[job]);
         assert_eq!(resolved.schema.fields[0].name, "job");
     }
 
@@ -1328,7 +1329,7 @@ mod tests {
         let NonASAPOp::Aggregate { reduction, .. } = resolved.expect_non_asap() else {
             panic!("expected Aggregate");
         };
-        assert!(reduction.expect_reduce().keys().is_empty());
+        assert!(reduction.expect_value().expect_reduce().keys().is_empty());
     }
 
     /// The conventional PromQL leaf shape: `(ts: Timestamp, value: Float64)`.

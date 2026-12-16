@@ -1,4 +1,5 @@
 //! Step 5: chain groups.
+use asap_types::ir::Slot;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -316,7 +317,7 @@ fn one_range_free_chain_group_serves_every_range_and_offset() {
         group_of(
             memo,
             &Operator::NonASAP(NonASAPOp::TimeRange {
-                range: Duration::from_secs(range_s),
+                range: Slot::Value(Duration::from_secs(range_s)),
                 kind: TimeRangeKind::Range,
                 child,
             }),

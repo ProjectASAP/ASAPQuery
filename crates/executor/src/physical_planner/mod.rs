@@ -15,6 +15,7 @@ use planner_types::ir::operator::tumbling_window_chain::CoverLevel;
 use planner_types::ir::operator::{AggIntent, GroupKeys, Reduction as PlannerReduction};
 use planner_types::ir::scalar::{ColumnRef, CompareOpKind};
 use planner_types::ir::schema::{DataType, FieldDataType};
+use planner_types::ir::Slot;
 use planner_types::ir::{
     ASAPOp, NonASAPOp, OperatorNode, OperatorResultKind, ScalarExpr, TimeRangeKind,
 };
@@ -328,15 +329,15 @@ fn compile_internal(
             // (none for a `count_values` whose label `without` removes) and
             // the node's own.
             if let Payload::NonASAP(NonASAPOp::Aggregate {
-                reduction: PlannerReduction::Reduce(keys),
+                reduction: Slot::Value(PlannerReduction::Reduce(keys)),
                 measures,
                 filters,
                 having: None,
                 ..
             }) = &node.payload
             {
-                if let [measure @ (AggIntent::TopK { .. } | AggIntent::CountValues { .. })] =
-                    measures.as_slice()
+                if let [measure @ (Slot::Value(AggIntent::TopK { .. })
+                | Slot::Value(AggIntent::CountValues { .. }))] = measures.as_slice()
                 {
                     let [input] = schemas.as_slice() else {
                         return Err(invalid(format!("node {id}: an aggregate reads one input")));
@@ -347,14 +348,14 @@ fn compile_internal(
                         )));
                     }
                     let (helper_operator, operator) = match measure {
-                        AggIntent::TopK { k, .. } => {
+                        Slot::Value(AggIntent::TopK { k, .. }) => {
                             let Some(NonASAPOp::Aggregate { child, .. }) = restored[&id].non_asap()
                             else {
                                 unreachable!("an aggregate restores as an aggregate")
                             };
-                            lower_exact_topk(child, keys, *k as u64, input, &output)
+                            lower_exact_topk(child, keys, *k.expect_value() as u64, input, &output)
                         }
-                        AggIntent::CountValues { label } => {
+                        Slot::Value(AggIntent::CountValues { label }) => {
                             lower_count_values(keys, label, input, &output)
                         }
                         _ => unreachable!("matched a top-k or count_values"),
@@ -459,7 +460,7 @@ fn compile_internal(
             // function kernel. Any other (e.g. `absent_over_time`) fails to
             // compile.
             if let Payload::NonASAP(NonASAPOp::Aggregate {
-                reduction: PlannerReduction::PerEntity,
+                reduction: Slot::Value(PlannerReduction::PerEntity),
                 measures,
                 filters,
                 having: None,
@@ -475,7 +476,7 @@ fn compile_internal(
                 let ([input], [input_id]) = (schemas.as_slice(), inputs.as_slice()) else {
                     return Err(invalid("per-entity aggregate requires one input"));
                 };
-                let columns = measure.input_cols();
+                let columns = measure.expect_value().input_cols();
                 let value = match columns.first() {
                     Some(column) => *column,
                     None => named_column(input, &ColumnRef::SampleValue)?,
@@ -487,35 +488,44 @@ fn compile_internal(
                     .filter(|&column| column != value && column != coordinate)
                     .collect();
                 let reduction = match measure {
-                    AggIntent::Count => Some(Reduction::Count),
-                    AggIntent::Sum { .. } => Some(Reduction::Sum(value)),
-                    AggIntent::Avg { .. } => Some(Reduction::Avg(value)),
-                    AggIntent::Min { .. } => Some(Reduction::Min(value)),
-                    AggIntent::Max { .. } => Some(Reduction::Max(value)),
-                    AggIntent::StdDev { population, .. } => Some(Reduction::StdDev {
+                    Slot::Value(AggIntent::Count) => Some(Reduction::Count),
+                    Slot::Value(AggIntent::Sum { .. }) => Some(Reduction::Sum(value)),
+                    Slot::Value(AggIntent::Avg { .. }) => Some(Reduction::Avg(value)),
+                    Slot::Value(AggIntent::Min { .. }) => Some(Reduction::Min(value)),
+                    Slot::Value(AggIntent::Max { .. }) => Some(Reduction::Max(value)),
+                    Slot::Value(AggIntent::StdDev { population, .. }) => Some(Reduction::StdDev {
                         column: value,
                         population: *population,
                     }),
-                    AggIntent::Variance { population, .. } => Some(Reduction::Variance {
+                    Slot::Value(AggIntent::Variance { population, .. }) => {
+                        Some(Reduction::Variance {
+                            column: value,
+                            population: *population,
+                        })
+                    }
+                    Slot::Value(AggIntent::Quantile { q, .. }) => Some(Reduction::Quantile {
                         column: value,
-                        population: *population,
-                    }),
-                    AggIntent::Quantile { q, .. } => Some(Reduction::Quantile {
-                        column: value,
-                        q: *q,
+                        q: *q.expect_value(),
                     }),
                     // A distinct tuple over every listed column.
-                    AggIntent::Cardinality { .. } => {
+                    Slot::Value(AggIntent::Cardinality { .. }) => {
                         Some(Reduction::Cardinality(if columns.is_empty() {
                             vec![value]
                         } else {
                             columns
                         }))
                     }
-                    AggIntent::FrequencyL2 { .. } => Some(Reduction::FrequencyL2(value)),
-                    AggIntent::FrequencyEntropy { .. } => Some(Reduction::FrequencyEntropy(value)),
+                    Slot::Value(AggIntent::FrequencyL2 { .. }) => {
+                        Some(Reduction::FrequencyL2(value))
+                    }
+                    Slot::Value(AggIntent::FrequencyEntropy { .. }) => {
+                        Some(Reduction::FrequencyEntropy(value))
+                    }
                     // A function of each series' time-ordered samples.
-                    _ if crate::operators::range_function::has_range_function_kernel(measure) => {
+                    _ if crate::operators::range_function::has_range_function_kernel(
+                        measure.expect_value(),
+                    ) =>
+                    {
                         None
                     }
                     _ => {
@@ -539,7 +549,7 @@ fn compile_internal(
                         })?;
                         Operator::window(
                             input.clone(),
-                            measure.clone(),
+                            measure.expect_value().clone(),
                             coordinate,
                             value,
                             groups,
@@ -575,7 +585,7 @@ fn compile_internal(
                     .fields
                     .iter()
                     .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
-                    && !measure.keeps_metric_name()
+                    && !measure.expect_value().keeps_metric_name()
                 {
                     // Range functions drop the metric name, as their
                     // summary evaluations do, unless Prometheus keeps it.
@@ -1358,7 +1368,7 @@ fn bind_operation(
                 ..
             } => Operator::limit(
                 input.clone(),
-                n.unwrap_or(usize::MAX) as u64,
+                n.as_ref().map_or(usize::MAX, |n| *n.expect_value()) as u64,
                 *offset as u64,
                 groups(input, partition_by)?,
             ),
@@ -1375,8 +1385,8 @@ fn bind_operation(
                 }
                 // PromQL `absent(v)`: one reduction of every series to at
                 // most one synthesized sample.
-                if let [AggIntent::Absent { labels }] = measures.as_slice() {
-                    if !matches!(reduction, PlannerReduction::Reduce(keys) if *keys == GroupKeys::none())
+                if let [Slot::Value(AggIntent::Absent { labels })] = measures.as_slice() {
+                    if !matches!(reduction, Slot::Value(PlannerReduction::Reduce(keys)) if *keys == GroupKeys::none())
                         || filters.iter().any(Option::is_some)
                     {
                         return Err(invalid("absent reduces by no key, unfiltered"));
@@ -1387,7 +1397,7 @@ fn bind_operation(
                         Arc::new(node.output_schema.clone()),
                     );
                 }
-                let PlannerReduction::Reduce(keys) = reduction else {
+                let Slot::Value(PlannerReduction::Reduce(keys)) = reduction else {
                     return Err(invalid(
                         "per-entity aggregate requires an explicit entity binding",
                     ));
@@ -1395,7 +1405,7 @@ fn bind_operation(
                 // PromQL `histogram_quantile` over classic buckets: one
                 // histogram per label set but `le`, interpolated as
                 // Prometheus does. The frontend groups `without (le)`.
-                if let [AggIntent::HistogramQuantile { q, le }] = measures.as_slice() {
+                if let [Slot::Value(AggIntent::HistogramQuantile { q, le })] = measures.as_slice() {
                     if !(keys.is_without()
                         && keys.keys() == [*le]
                         && filters.iter().all(Option::is_none))
@@ -1416,58 +1426,64 @@ fn bind_operation(
                                 .unwrap_or_else(|| named_column(input, &ColumnRef::SampleValue))
                         };
                         let m = match m {
-                            AggIntent::Count => Reduction::Count,
-                            AggIntent::Cardinality { cols, .. } => {
+                            Slot::Value(AggIntent::Count) => Reduction::Count,
+                            Slot::Value(AggIntent::Cardinality { cols, .. }) => {
                                 Reduction::Cardinality(if cols.is_empty() {
                                     vec![column(None)?]
                                 } else {
                                     cols.clone()
                                 })
                             }
-                            AggIntent::FrequencyL2 { col, .. } => {
+                            Slot::Value(AggIntent::FrequencyL2 { col, .. }) => {
                                 Reduction::FrequencyL2(column(*col)?)
                             }
-                            AggIntent::FrequencyEntropy { col, .. } => {
+                            Slot::Value(AggIntent::FrequencyEntropy { col, .. }) => {
                                 Reduction::FrequencyEntropy(column(*col)?)
                             }
-                            AggIntent::Sum { col } => Reduction::Sum(column(*col)?),
-                            AggIntent::Avg { col } => Reduction::Avg(column(*col)?),
-                            AggIntent::Min { col } => Reduction::Min(column(*col)?),
-                            AggIntent::Max { col } => Reduction::Max(column(*col)?),
-                            AggIntent::StdDev { col, population } => Reduction::StdDev {
-                                column: column(*col)?,
-                                population: *population,
-                            },
-                            AggIntent::Variance { col, population } => Reduction::Variance {
-                                column: column(*col)?,
-                                population: *population,
-                            },
-                            AggIntent::PearsonCorr { left, right } => Reduction::PearsonCorr {
-                                left: *left,
-                                right: *right,
-                            },
-                            AggIntent::Group => Reduction::Group,
+                            Slot::Value(AggIntent::Sum { col }) => Reduction::Sum(column(*col)?),
+                            Slot::Value(AggIntent::Avg { col }) => Reduction::Avg(column(*col)?),
+                            Slot::Value(AggIntent::Min { col }) => Reduction::Min(column(*col)?),
+                            Slot::Value(AggIntent::Max { col }) => Reduction::Max(column(*col)?),
+                            Slot::Value(AggIntent::StdDev { col, population }) => {
+                                Reduction::StdDev {
+                                    column: column(*col)?,
+                                    population: *population,
+                                }
+                            }
+                            Slot::Value(AggIntent::Variance { col, population }) => {
+                                Reduction::Variance {
+                                    column: column(*col)?,
+                                    population: *population,
+                                }
+                            }
+                            Slot::Value(AggIntent::PearsonCorr { left, right }) => {
+                                Reduction::PearsonCorr {
+                                    left: *left,
+                                    right: *right,
+                                }
+                            }
+                            Slot::Value(AggIntent::Group) => Reduction::Group,
                             // PromQL `quantile by (G) (φ, v)` exactly: the
                             // group's values, interpolated as Prometheus does
                             // (NaN first). A filtered one has no kernel: the IR
                             // declares it NULL for a group with no matching
                             // row, where Prometheus gives NaN.
-                            AggIntent::Quantile { col, q, .. }
+                            Slot::Value(AggIntent::Quantile { col, q, .. })
                                 if !over_relation
                                     && filters.get(index).is_none_or(Option::is_none) =>
                             {
                                 Reduction::Quantile {
                                     column: column(*col)?,
-                                    q: *q,
+                                    q: *q.expect_value(),
                                 }
                             }
                             // A SQL percentile (`approx_percentile_cont`)
                             // exactly: `percentile_cont`, NULL for a group
                             // with no (matching) value.
-                            AggIntent::Quantile { col, q, .. } if over_relation => {
+                            Slot::Value(AggIntent::Quantile { col, q, .. }) if over_relation => {
                                 Reduction::Percentile {
                                     column: column(*col)?,
-                                    q: *q,
+                                    q: *q.expect_value(),
                                 }
                             }
                             _ => {
@@ -1847,16 +1863,19 @@ fn resolve_without(
     let (keys, output_has_one_label_set_per_group) = match &node.payload {
         // `histogram_quantile` reads its `without([le])` grouping itself.
         Payload::NonASAP(NonASAPOp::Aggregate { measures, .. })
-            if matches!(measures.as_slice(), [AggIntent::HistogramQuantile { .. }]) =>
+            if matches!(
+                measures.as_slice(),
+                [Slot::Value(AggIntent::HistogramQuantile { .. })]
+            ) =>
         {
             return Ok(None)
         }
         Payload::NonASAP(NonASAPOp::Aggregate {
-            reduction: PlannerReduction::Reduce(keys),
+            reduction: Slot::Value(PlannerReduction::Reduce(keys)),
             measures,
             ..
         }) => {
-            let ranking = matches!(measures.as_slice(), [AggIntent::TopK { .. }]);
+            let ranking = matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })]);
             (keys, !ranking)
         }
         Payload::ASAP(ASAPOp::SummaryAgg {
@@ -1889,7 +1908,7 @@ fn resolve_without(
     // twice here changes nothing.
     let replaced = match &node.payload {
         Payload::NonASAP(NonASAPOp::Aggregate { measures, .. }) => match measures.as_slice() {
-            [AggIntent::CountValues { label }] => Some(label.clone()),
+            [Slot::Value(AggIntent::CountValues { label })] => Some(label.clone()),
             _ => None,
         },
         _ => None,
@@ -1933,8 +1952,10 @@ fn resolve_without(
     let mut node = node.clone();
     let kept = GroupKeys::by(kept);
     match &mut node.payload {
-        Payload::NonASAP(NonASAPOp::Aggregate { reduction, .. })
-        | Payload::ASAP(ASAPOp::SummaryAgg { reduction, .. }) => {
+        Payload::NonASAP(NonASAPOp::Aggregate { reduction, .. }) => {
+            *reduction = Slot::Value(PlannerReduction::Reduce(kept))
+        }
+        Payload::ASAP(ASAPOp::SummaryAgg { reduction, .. }) => {
             *reduction = PlannerReduction::Reduce(kept)
         }
         Payload::NonASAP(

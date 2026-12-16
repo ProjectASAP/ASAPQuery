@@ -1,5 +1,6 @@
 //! End-to-end tests for PromQL → unresolved → canonical DAG lowering.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -133,7 +134,7 @@ fn quantile_over_time_is_time_range_aggregate() {
     };
     assert_eq!(reduction, &Reduction::PerEntity);
     assert!(
-        matches!(measures.as_slice(), [AggIntent::Quantile { q, .. }] if (*q - 0.99).abs() < 1e-9)
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::Quantile { q, .. })] if (*q.expect_value() - 0.99).abs() < 1e-9)
     );
     let NonASAPOp::TimeRange { range, child, .. } = child.expect_non_asap() else {
         panic!("expected TimeRange child, got {child:?}");
@@ -163,7 +164,10 @@ fn outer_sum_by_over_quantile_over_time_groups_positionally() {
         panic!("expected outer Aggregate grouped by host, got {qe:?}");
     };
     assert_eq!(reduction, &Reduction::by(vec![2]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     // Inner: Aggregate{Quantile} over TimeRange (per-series over_time reduction).
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -171,7 +175,10 @@ fn outer_sum_by_over_quantile_over_time_groups_positionally() {
     else {
         panic!("expected Aggregate (quantile_over_time) under the outer Sum, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Quantile { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Quantile { .. })]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
         NonASAPOp::TimeRange { .. }
@@ -187,7 +194,10 @@ fn avg_over_time_maps_to_avg_intent() {
     else {
         panic!("expected Aggregate, got {qe:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Avg { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Avg { .. })]
+    ));
     let NonASAPOp::TimeRange { range, .. } = child.expect_non_asap() else {
         panic!("expected TimeRange child, got {child:?}");
     };
@@ -207,7 +217,7 @@ fn histogram_quantile_wraps_inner_in_quantile() {
         panic!("expected outer Aggregate{{HistogramQuantile}}, got {qe:?}");
     };
     assert!(
-        matches!(measures.as_slice(), [AggIntent::HistogramQuantile { q, .. }] if (*q - 0.95).abs() < 1e-9)
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::HistogramQuantile { q, .. })] if (*q - 0.95).abs() < 1e-9)
     );
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -215,7 +225,10 @@ fn histogram_quantile_wraps_inner_in_quantile() {
     else {
         panic!("expected inner Aggregate{{Rate}}, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Rate]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Rate)]
+    ));
     let NonASAPOp::TimeRange {
         range,
         child: tr_child,
@@ -245,7 +258,7 @@ fn histogram_quantile_over_sum_by_le_preserves_grouping() {
     };
     // The `by (le)` grouping marks the classic cumulative-bucket form.
     assert!(
-        matches!(measures.as_slice(), [AggIntent::HistogramQuantile { q, .. }] if (*q - 0.99).abs() < 1e-9)
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::HistogramQuantile { q, .. })] if (*q - 0.99).abs() < 1e-9)
     );
     // `sum by (le)` survives as a positional Aggregate (by = [2], `le`) over the
     // inner Rate — no name-based Partition.
@@ -258,21 +271,24 @@ fn histogram_quantile_over_sum_by_le_preserves_grouping() {
         panic!("expected `sum by (le)` as a positional Aggregate, got {child:?}");
     };
     assert_eq!(reduction, &Reduction::by(vec![2]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
 }
 
 /// The classic `histogram_quantile` aggregate: its `without` keys, `le`
 /// column, and output column names.
 fn classic_histogram(qe: &OperatorNode) -> (Vec<usize>, usize, Vec<String>) {
     let NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(by),
+        reduction: Slot::Value(Reduction::Reduce(by)),
         measures,
         ..
     } = qe.expect_non_asap()
     else {
         panic!("expected a reducing Aggregate, got {qe:?}");
     };
-    let [AggIntent::HistogramQuantile { le, .. }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::HistogramQuantile { le, .. })] = measures.as_slice() else {
         panic!("expected HistogramQuantile, got {measures:?}");
     };
     assert!(by.is_without(), "histogram_quantile groups without (le)");
@@ -319,14 +335,16 @@ fn classic_histogram_quantile_keeps_out_of_range_quantiles() {
             panic!("{query}");
         };
         assert!(
-            matches!(measures.as_slice(), [AggIntent::HistogramQuantile { q, .. }] if *q == expected)
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::HistogramQuantile { q, .. })] if *q == expected)
         );
     }
     let root = lower("histogram_quantile(NaN, x_bucket)");
     let NonASAPOp::Aggregate { measures, .. } = root.expect_non_asap() else {
         panic!("NaN");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::HistogramQuantile { q, .. }] if q.is_nan()));
+    assert!(
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::HistogramQuantile { q, .. })] if q.is_nan())
+    );
 }
 
 // An argument whose closed output lacks `le` has no buckets. Prometheus
@@ -352,7 +370,10 @@ fn rate_has_time_range_child_not_window() {
     else {
         panic!("expected Aggregate for rate, got {qe:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Rate]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Rate)]
+    ));
     let NonASAPOp::TimeRange { range, .. } = child.expect_non_asap() else {
         panic!("expected TimeRange child (not Window), got {child:?}");
     };
@@ -368,7 +389,10 @@ fn increase_maps_to_increase_intent() {
     else {
         panic!("expected Aggregate for increase, got {qe:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Increase]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Increase)]
+    ));
     let NonASAPOp::TimeRange { range, .. } = child.expect_non_asap() else {
         panic!("expected TimeRange child, got {child:?}");
     };
@@ -388,14 +412,20 @@ fn sum_over_rate_keeps_both_levels() {
     else {
         panic!("expected outer Aggregate{{Sum}}, got {qe:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     let NonASAPOp::Aggregate {
         measures, child, ..
     } = child.expect_non_asap()
     else {
         panic!("expected inner Aggregate{{Rate}}, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Rate]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Rate)]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
         NonASAPOp::TimeRange { .. }
@@ -418,10 +448,13 @@ fn sum_by_over_rate_groups_the_outer_sum() {
         panic!("expected outer Aggregate grouped by job, got {qe:?}");
     };
     assert_eq!(reduction, &Reduction::by(vec![2]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
-        NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [AggIntent::Rate])
+        NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [Slot::Value(AggIntent::Rate)])
     ));
 }
 
@@ -435,10 +468,13 @@ fn count_over_rate_keeps_both_levels() {
     else {
         panic!("expected outer Aggregate{{Count}}, got {qe:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
-        NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [AggIntent::Rate])
+        NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [Slot::Value(AggIntent::Rate)])
     ));
 }
 
@@ -467,7 +503,7 @@ fn count_over_distinct_over_time_preserves_both_aggregates() {
             panic!("expected outer Count: {dag:?}");
         };
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Count]),
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)]),
             "{query}: {dag:?}"
         );
         assert_eq!(actual, &reduction, "{query}");
@@ -481,12 +517,15 @@ fn count_over_distinct_over_time_preserves_both_aggregates() {
             panic!("expected inner per-series Cardinality: {dag:?}");
         };
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Cardinality { .. }]),
+            matches!(
+                measures.as_slice(),
+                [Slot::Value(AggIntent::Cardinality { .. })]
+            ),
             "{query}: {dag:?}"
         );
         assert_eq!(reduction, &Reduction::PerEntity, "{query}");
         assert!(
-            matches!(child.expect_non_asap(), NonASAPOp::TimeRange { range, .. } if range.as_secs() == 300)
+            matches!(child.expect_non_asap(), NonASAPOp::TimeRange { range, .. } if range.expect_value().as_secs() == 300)
         );
     }
 }
@@ -535,7 +574,10 @@ fn outer_count_counts_series() {
         panic!("expected outer Aggregate grouped by symbol, got {qe:?}");
     };
     assert_eq!(reduction, &Reduction::by(vec![2]));
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
     // Inner: Aggregate{Count} over TimeRange (per-series count_over_time).
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -543,7 +585,10 @@ fn outer_count_counts_series() {
     else {
         panic!("expected Aggregate (count_over_time) under the outer count, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
         NonASAPOp::TimeRange { .. }
@@ -566,10 +611,10 @@ fn topk_over_count_is_heavy_hitter_topk() {
         panic!("expected Aggregate with TopK, got {qe:?}");
     };
     // `service` is the only group key → resolved to a positional ColumnId.
-    assert_eq!(reduction.expect_reduce().len(), 1);
+    assert_eq!(reduction.expect_value().expect_reduce().len(), 1);
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::TopK { k: 10, .. }]
+        [Slot::Value(AggIntent::TopK { k: Slot::Value(10) })]
     ));
     // The count_over_time under the TopK is a TimeRange-backed aggregate.
     let NonASAPOp::Aggregate {
@@ -578,7 +623,10 @@ fn topk_over_count_is_heavy_hitter_topk() {
     else {
         panic!("expected Aggregate (count_over_time) under TopK, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
     let NonASAPOp::TimeRange { range, child, .. } = child.expect_non_asap() else {
         panic!("expected TimeRange under Count aggregate, got {child:?}");
     };
@@ -599,7 +647,10 @@ fn topk_over_counter_rate_names_every_aggregate_measure() {
         let NonASAPOp::Aggregate { measures, .. } = qe.expect_non_asap() else {
             panic!("expected Aggregate with TopK for {query:?}, got {qe:?}");
         };
-        assert!(matches!(measures.as_slice(), [AggIntent::TopK { k: 4 }]));
+        assert!(matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::TopK { k: Slot::Value(4) })]
+        ));
         let mut aggregates = 0;
         let mut pending = vec![qe.clone()];
         while let Some(node) = pending.pop() {
@@ -630,10 +681,10 @@ fn topk_over_sum_is_value_weighted_heavy_hitter_topk() {
     else {
         panic!("expected Aggregate with TopK, got {qe:?}");
     };
-    assert_eq!(reduction.expect_reduce().len(), 1);
+    assert_eq!(reduction.expect_value().expect_reduce().len(), 1);
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::TopK { k: 5, .. }]
+        [Slot::Value(AggIntent::TopK { k: Slot::Value(5) })]
     ));
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -641,7 +692,10 @@ fn topk_over_sum_is_value_weighted_heavy_hitter_topk() {
     else {
         panic!("expected Aggregate (sum_over_time) under TopK, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
         NonASAPOp::TimeRange { .. }
@@ -680,7 +734,7 @@ fn topk_over_avg_is_generic_sort_limit() {
     // intervening Partition.
     assert!(
         matches!(child.expect_non_asap(), NonASAPOp::Aggregate { reduction, measures, .. }
-            if reduction == &Reduction::PerEntity && matches!(measures.as_slice(), [AggIntent::Avg { .. }])),
+            if reduction == &Reduction::PerEntity && matches!(measures.as_slice(), [Slot::Value(AggIntent::Avg { .. })])),
         "expected bare per-series Avg aggregate under Sort, got {child:?}"
     );
 }
@@ -692,7 +746,10 @@ fn ungrouped_topk_over_sum_is_heavy_hitter() {
     assert!(has_intent(&qe, |i| matches!(i, AggIntent::Sum { .. })));
     assert!(has_intent(&qe, |i| matches!(
         i,
-        AggIntent::TopK { k: 5, .. }
+        AggIntent::TopK {
+            k: Slot::Value(5),
+            ..
+        }
     )));
 }
 
@@ -754,7 +811,7 @@ fn topk_count_output_schema_carries_group_key() {
     );
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::TopK { k: 5, .. }]
+        [Slot::Value(AggIntent::TopK { k: Slot::Value(5) })]
     ));
     // Inner Count aggregate is visible with its TimeRange child.
     let NonASAPOp::Aggregate {
@@ -763,7 +820,10 @@ fn topk_count_output_schema_carries_group_key() {
     else {
         panic!("expected inner Aggregate{{Count}}, got {child:?}");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
     assert!(matches!(
         child.expect_non_asap(),
         NonASAPOp::TimeRange { .. }
@@ -786,10 +846,10 @@ fn binary_op_division() {
     };
     assert_eq!(*op, BinaryOpKind::Arithmetic(ArithmeticOpKind::Div));
     assert!(
-        matches!(lhs.expect_non_asap(), NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [AggIntent::Rate]))
+        matches!(lhs.expect_non_asap(), NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [Slot::Value(AggIntent::Rate)]))
     );
     assert!(
-        matches!(rhs.expect_non_asap(), NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [AggIntent::Rate]))
+        matches!(rhs.expect_non_asap(), NonASAPOp::Aggregate { measures, .. } if matches!(measures.as_slice(), [Slot::Value(AggIntent::Rate)]))
     );
 }
 
@@ -881,7 +941,7 @@ fn collect_intents(e: &OperatorNode, out: &mut Vec<AggIntent>) {
         NonASAPOp::Aggregate {
             measures, child, ..
         } => {
-            out.extend(measures.iter().cloned());
+            out.extend(measures.iter().map(|m| m.expect_value().clone()));
             collect_intents(child, out);
         }
         NonASAPOp::TimeRange { child, .. }
@@ -932,15 +992,18 @@ fn without_grouping_lowers_to_the_exclusion_form() {
     else {
         panic!("expected an Aggregate, got {qe:?}");
     };
-    let by = reduction.expect_reduce();
+    let by = reduction.expect_value().expect_reduce();
     assert!(by.is_without());
     assert_eq!(by.keys().len(), 1, "excluded `instance`");
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     // The inner per-series rate is preserved (label-preserving) under the outer
     // cross-series `without` reduction.
     assert!(
         matches!(child.expect_non_asap(), NonASAPOp::Aggregate { measures, .. }
-        if matches!(measures.as_slice(), [AggIntent::Rate]))
+        if matches!(measures.as_slice(), [Slot::Value(AggIntent::Rate)]))
     );
     assert!(!qe.schema.clone().closed);
 }
@@ -953,12 +1016,18 @@ fn fractional_topk_k_truncates_toward_zero() {
     let q = lower("topk(2.7, count_over_time(m[1m]))");
     assert!(has_intent(&q, |i| matches!(
         i,
-        AggIntent::TopK { k: 2, .. }
+        AggIntent::TopK {
+            k: Slot::Value(2),
+            ..
+        }
     )));
     let q = lower("bottomk(2.5, up)");
     assert!(matches!(
         q.expect_non_asap(),
-        NonASAPOp::Limit { n: Some(2), .. }
+        NonASAPOp::Limit {
+            n: Some(Slot::Value(2)),
+            ..
+        }
     ));
 }
 
@@ -976,7 +1045,9 @@ fn topk_k_below_one_is_an_empty_limit() {
     ] {
         let root = lower(q);
         let NonASAPOp::Limit {
-            n: Some(0), child, ..
+            n: Some(Slot::Value(0)),
+            child,
+            ..
         } = root.expect_non_asap()
         else {
             panic!("{q}: expected an empty Limit, got {root:?}");
@@ -1143,6 +1214,7 @@ fn batch_lowers_each_entry_and_reads_per_query_accuracy() {
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
             optional_query_count: 0,
+            holes: Vec::new(),
         },
         // Range selectors only: no sample interval is needed.
         data_workload: None,
@@ -1168,6 +1240,7 @@ fn batch_rejects_non_promql_language() {
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
             optional_query_count: 0,
+            holes: Vec::new(),
         },
         data_workload: None,
     };
@@ -1197,7 +1270,7 @@ fn reducing_group_by_lowers_to_aggregate_by() {
     let q = lower("sum by (job) (http_requests_total)");
     assert!(
         matches!(q.expect_non_asap(), NonASAPOp::Aggregate { reduction, .. }
-        if reduction.expect_reduce().len() == 1)
+        if reduction.expect_value().expect_reduce().len() == 1)
     );
 
     // Reduce over a label-preserving `rate` grouped by a label → still
@@ -1205,7 +1278,7 @@ fn reducing_group_by_lowers_to_aggregate_by() {
     let q = lower("sum by (job) (rate(http_requests_total[5m]))");
     assert!(
         matches!(q.expect_non_asap(), NonASAPOp::Aggregate { reduction, .. }
-        if reduction.expect_reduce().len() == 1)
+        if reduction.expect_value().expect_reduce().len() == 1)
     );
 }
 
@@ -1330,7 +1403,7 @@ fn quantile_branches(q: &OperatorNode) -> Vec<(String, AggIntent)> {
             let NonASAPOp::Aggregate { measures, .. } = child.expect_non_asap() else {
                 panic!("expected an Aggregate under the PromqlRelabel, got {child:?}");
             };
-            (v.clone(), measures[0].clone())
+            (v.clone(), measures[0].expect_value().clone())
         })
         .collect()
 }

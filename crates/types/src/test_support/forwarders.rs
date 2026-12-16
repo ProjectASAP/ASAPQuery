@@ -109,7 +109,7 @@ pub fn population_over_selector(
             matchers: Vec::new(),
             grouping: grouping.iter().map(|label| label.to_string()).collect(),
             without: false,
-            lookback_ms: range.as_millis() as u64,
+            lookback_ms: range.expect_value().as_millis() as u64,
         }),
         max_k: match statistic {
             PopulationStatistic::TopK { k } => k,

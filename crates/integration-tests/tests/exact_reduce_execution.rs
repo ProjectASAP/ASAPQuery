@@ -5,6 +5,7 @@
 //! `without` and `count_values` workloads are in the planner's
 //! `reduce_aggregates` tests. Answers are checked against Prometheus's.
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
 use asap_executor::values::Value;
@@ -126,7 +127,7 @@ fn without_partitions_over_a_table_rank_per_kept_column() {
     }))
     .unwrap();
     let limited = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Limit {
-        n: Some(1),
+        n: Some(Slot::Value(1)),
         offset: 0,
         partition_by: GroupKeys::without(vec![3]),
         child: sorted,

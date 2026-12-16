@@ -3,6 +3,7 @@
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::stages::{Memo, OriginOfCandidateForMemoGroup};
 use asap_types::workload::DataWorkload;
@@ -21,8 +22,8 @@ fn a_smaller_topk_reads_the_largest_topk_of_the_same_input() {
             memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child: input,
-                reduction: Reduction::by(vec![]),
-                measures: vec![AggIntent::TopK { k }],
+                reduction: Slot::Value(Reduction::by(vec![])),
+                measures: vec![Slot::Value(AggIntent::TopK { k: Slot::Value(k) })],
                 output_names: vec![String::new()],
                 filters: vec![None],
                 having: None,

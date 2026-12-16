@@ -3,6 +3,7 @@ use super::*;
 use crate::accuracy::default_metric_for_root;
 use crate::ir::operator::{AggIntent, Reduction, Source};
 use crate::ir::schema::{DataType, Field, Schema};
+use crate::ir::Slot;
 use crate::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr};
 use std::rc::Rc;
 
@@ -24,9 +25,9 @@ fn aggregate(measures: Vec<AggIntent>) -> QueryRoot {
         ),
     });
     QueryRoot::Operator(node(NonASAPOp::Aggregate {
-        reduction: Reduction::by(vec![]),
+        reduction: Slot::Value(Reduction::by(vec![])),
         output_names: vec![String::new(); measures.len()],
-        measures,
+        measures: measures.into_iter().map(Slot::Value).collect(),
         filters: vec![],
         having: None,
         child: scan,
@@ -34,7 +35,10 @@ fn aggregate(measures: Vec<AggIntent>) -> QueryRoot {
 }
 
 fn quantile() -> AggIntent {
-    AggIntent::Quantile { col: None, q: 0.99 }
+    AggIntent::Quantile {
+        col: None,
+        q: Slot::Value(0.99),
+    }
 }
 
 /// A target reads and writes as a plain struct: every field but
@@ -118,8 +122,8 @@ fn a_per_entity_count_states_its_value_column_not_its_last_column() {
         ),
     });
     let count = node(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Count],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Count)],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -146,7 +150,7 @@ fn root_metric_defaults_follow_the_query_intent() {
         AccuracyMetric::ABSOLUTE
     );
     assert_eq!(
-        metric(AggIntent::TopK { k: 5 }),
+        metric(AggIntent::TopK { k: Slot::Value(5) }),
         AccuracyMetric::ABSOLUTE_STREAM_L1
     );
     assert_eq!(

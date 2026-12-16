@@ -19,6 +19,7 @@
 //! Schema: `packets(srcip, dstip, srcport, dstport, proto, time, pkt_len)`;
 //! flow / 5-tuple = `(srcip, dstip, srcport, dstport, proto)`.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog, SqlError as LoweringError};
@@ -80,7 +81,12 @@ fn intents(e: &Rc<OperatorNode>) -> Vec<AggIntent> {
     OperatorNode::reachable(e)
         .iter()
         .filter_map(|node| match op(node) {
-            NonASAPOp::Aggregate { measures, .. } => Some(measures.clone()),
+            NonASAPOp::Aggregate { measures, .. } => Some(
+                measures
+                    .iter()
+                    .map(|m| m.expect_value().clone())
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .flatten()
@@ -90,13 +96,13 @@ fn intents(e: &Rc<OperatorNode>) -> Vec<AggIntent> {
 /// The first `Aggregate`'s `(by, measures)` along the single-child spine. SQL
 /// never lowers to `Reduction::PerEntity` (it has no per-series concept), so
 /// `expect_reduce()` here is a safe, load-bearing assumption for these tests.
-fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<AggIntent>)> {
+fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggIntent>>)> {
     match op(node) {
         NonASAPOp::Aggregate {
             reduction,
             measures,
             ..
-        } => Some((reduction.expect_reduce(), measures)),
+        } => Some((reduction.expect_value().expect_reduce(), measures)),
         NonASAPOp::Project { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Dedup { child, .. }
@@ -182,7 +188,10 @@ async fn packet_count_is_count_intent() {
     let qe = lower("SELECT COUNT(*) AS total_packets FROM packets").await;
     let (by, measures) = first_aggregate(&qe).expect("expected an Aggregate");
     assert!(by.is_empty(), "global count has no grouping");
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
 }
 
 #[tokio::test]
@@ -192,7 +201,7 @@ async fn distinct_source_ips_is_cardinality() {
     let (_, measures) = first_aggregate(&qe).expect("expected an Aggregate");
     assert!(matches!(
         measures.as_slice(),
-        [AggIntent::Cardinality { .. }]
+        [Slot::Value(AggIntent::Cardinality { .. })]
     ));
 }
 
@@ -206,7 +215,7 @@ async fn multi_arg_count_distinct_flow_counts_the_whole_tuple() {
     )
     .await;
     let (_, measures) = first_aggregate(&qe).expect("expected an Aggregate");
-    let [AggIntent::Cardinality { cols, .. }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::Cardinality { cols, .. })] = measures.as_slice() else {
         panic!("expected one Cardinality measure, got {measures:?}");
     };
     assert_eq!(cols, &[0, 1, 2, 3, 4]);
@@ -223,7 +232,10 @@ async fn five_tuple_flow_group_by_binds_five_keys() {
     .await;
     let (by, measures) = first_aggregate(&qe).expect("expected an Aggregate");
     assert_eq!(by.len(), 5, "grouped by the 5-tuple");
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
 }
 
 #[tokio::test]
@@ -232,7 +244,10 @@ async fn bytes_per_source_ip_is_sum() {
     let qe = lower("SELECT srcip, SUM(pkt_len) AS bytes FROM packets GROUP BY srcip").await;
     let (by, measures) = first_aggregate(&qe).expect("expected an Aggregate");
     assert_eq!(by.len(), 1);
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
 }
 
 #[tokio::test]

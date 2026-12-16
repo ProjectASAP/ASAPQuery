@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::ir::schema::{ColumnId, DataType, Field, FieldDataType};
+use crate::ir::Slot;
 
 /// "What to compute" — the vocabulary the planner pivots on.
 ///
@@ -79,8 +80,8 @@ pub enum AggIntent<C = ColumnId> {
     /// (the sample value).
     Quantile {
         col: Option<C>,
-        #[serde(with = "crate::serde_f64")]
-        q: f64,
+        #[serde(with = "crate::ir::hole::slot_f64")]
+        q: Slot<f64>,
     },
     /// Heavy-hitter top-k. The group-by keys live on
     /// the enclosing `Aggregate.by`.
@@ -88,7 +89,7 @@ pub enum AggIntent<C = ColumnId> {
     // Unlike `Quantile`/`Cardinality`, `TopK` ranks by the *aggregate output*
     // rather than a base column, so it carries no `col` — see #13 / #25.
     TopK {
-        k: usize,
+        k: Slot<usize>,
     },
     /// Distinct count over `cols`, in argument order. One column is SQL
     /// `COUNT(DISTINCT col)`; several count distinct *tuples*
@@ -543,7 +544,7 @@ impl<C: Clone> AggIntent<C> {
             },
             AggIntent::Quantile { col: c, q } => AggIntent::Quantile {
                 col: col(c)?,
-                q: *q,
+                q: q.clone(),
             },
             AggIntent::FrequencyL2 { col: c } => AggIntent::FrequencyL2 { col: col(c)? },
             AggIntent::FrequencyEntropy { col: c } => AggIntent::FrequencyEntropy { col: col(c)? },
@@ -557,7 +558,7 @@ impl<C: Clone> AggIntent<C> {
             AggIntent::HistogramQuantile { q, le } => {
                 AggIntent::HistogramQuantile { q: *q, le: f(le)? }
             }
-            AggIntent::TopK { k } => AggIntent::TopK { k: *k },
+            AggIntent::TopK { k } => AggIntent::TopK { k: k.clone() },
             AggIntent::Rate => AggIntent::Rate,
             AggIntent::IRate => AggIntent::IRate,
             AggIntent::Increase => AggIntent::Increase,
@@ -626,14 +627,17 @@ impl<C: Clone> AggIntent<C> {
             // both inputs are non-null, and for a zero-variance input.
             AggIntent::PearsonCorr { .. } => col("corr", DataType::Float64, true),
             AggIntent::Quantile { q, .. } => col(
-                &format!("quantile_{}", quantile_suffix(*q)),
+                &match q {
+                    Slot::Value(q) => format!("quantile_{}", quantile_suffix(*q)),
+                    Slot::Hole(hole) => format!("quantile_{}", hole.0),
+                },
                 DataType::Float64,
                 false,
             ),
             // Ranked rows retain the ranked value's type; the enclosing
             // operator also preserves item identity via schema::topk.
             AggIntent::TopK { k, .. } => col(
-                &crate::ir::schema::topk::topk_output_name(*k, &[]),
+                &crate::ir::schema::topk::topk_output_name(k, &[]),
                 input.dtype.clone(),
                 input.nullable,
             ),
@@ -759,7 +763,10 @@ pub fn default_cardinality() -> AggIntent {
 
 /// Default `Quantile` intent over the sample value at φ = `q`, `accuracy = ε 0.01`.
 pub fn default_quantile(q: f64) -> AggIntent {
-    AggIntent::Quantile { col: None, q }
+    AggIntent::Quantile {
+        col: None,
+        q: Slot::Value(q),
+    }
 }
 
 #[cfg(test)]
@@ -806,9 +813,12 @@ mod tests {
             "sum"
         );
         assert_eq!(
-            AggIntent::<ColumnId>::Quantile { col: None, q: 0.99 }
-                .output_column(&v)
-                .name,
+            AggIntent::<ColumnId>::Quantile {
+                col: None,
+                q: Slot::Value(0.99)
+            }
+            .output_column(&v)
+            .name,
             "quantile_0_99"
         );
     }
@@ -871,14 +881,17 @@ mod tests {
     #[test]
     fn agg_intent_serde_roundtrip() {
         for v in [
-            AggIntent::Quantile { col: None, q: 0.99 },
+            AggIntent::Quantile {
+                col: None,
+                q: Slot::Value(0.99),
+            },
             AggIntent::Quantile {
                 col: Some(3),
-                q: 0.99,
+                q: Slot::Value(0.99),
             },
             AggIntent::Cardinality { cols: vec![2] },
             AggIntent::Cardinality { cols: vec![2, 3] },
-            AggIntent::TopK { k: 10 },
+            AggIntent::TopK { k: Slot::Value(10) },
         ] {
             let json = serde_json::to_string(&v).unwrap();
             let back: AggIntent = serde_json::from_str(&json).unwrap();

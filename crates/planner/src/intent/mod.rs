@@ -3,7 +3,9 @@
 //! own estimate of each upstream's result rows), plan it, and say how a
 //! data plane runs the plan round by round ([`IntentRound`]).
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use asap_frontend_sil::{
     sql_without_order_by_and_limit, ExclusiveChoice, HolePosition, Intent, IntentGroupLatencyBound,
@@ -17,7 +19,7 @@ use asap_types::ir::operator::AggIntent;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::expr_ir::ScalarValue;
 use asap_types::ir::schema::{DataType, FieldDataType};
-use asap_types::ir::{NonASAPOp, OperatorNode, QueryRoot, ScalarExpr};
+use asap_types::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::stages::{Lifetime, PhysicalProperties};
 use asap_types::workload::{
@@ -28,10 +30,13 @@ use asap_types::workload::{
 use serde::{Deserialize, Serialize};
 
 use crate::installable::{executor_summaries_when_unrestricted, installable_with_report};
+
+mod holes;
 use crate::{
     e2e_plan, plan_installable, CostModel, FrontendInput, InstallablePlan, PlanError,
     PlanningModels, SelectedPlanReport, SqlCatalog, UserInput,
 };
+pub use holes::{lower_intents_with_holes, IntentsWithHoles, QueryWithHoles};
 
 /// The most values one binding is planned with: a larger IN-list is
 /// refused ([`IntentError::BindingTooLarge`]).
@@ -320,7 +325,7 @@ pub async fn lower_intents(
             let upstream: Vec<&BinderFacts> = query
                 .input_variables()
                 .into_iter()
-                .map(|variable| &binders[variable])
+                .filter_map(|variable| binders.get(variable))
                 .collect();
             let own_rate = options
                 .trigger_rate_overrides
@@ -350,14 +355,23 @@ pub async fn lower_intents(
             let mut placeholder_texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
             let mut bind_slots = Vec::new();
             let mut depends_on = Vec::new();
-            for hole in &query.holes {
-                let binder = &binders[&hole.variable];
-                let position = binder.output_position;
-                let values = binder
-                    .result_rows
-                    .ok_or_else(|| IntentError::BindingSizeUnknown {
-                        variable: hole.variable.clone(),
-                    })?;
+            // The holes of bound variables first: a variable the asker binds
+            // takes its type from the query lowered with the others.
+            let mut holes: Vec<_> = query.holes.iter().collect();
+            holes.sort_by_key(|hole| !binders.contains_key(&hole.variable));
+            for hole in holes {
+                let binder = binders.get(&hole.variable);
+                let values = match binder {
+                    Some(binder) => {
+                        binder
+                            .result_rows
+                            .ok_or_else(|| IntentError::BindingSizeUnknown {
+                                variable: hole.variable.clone(),
+                            })?
+                    }
+                    // Bound by the asker: one value at each ask.
+                    None => 1,
+                };
                 if values > MAX_PLACEHOLDERS_PER_BINDING {
                     return Err(IntentError::BindingTooLarge {
                         variable: hole.variable.clone(),
@@ -372,7 +386,19 @@ pub async fn lower_intents(
                         values,
                     });
                 }
-                let column_type = Some(binder.column_type.clone());
+                let column_type = match binder {
+                    Some(binder) => binder.column_type.clone(),
+                    None => {
+                        asker_column_type(
+                            query,
+                            &hole.variable,
+                            &placeholder_texts,
+                            placeholder_count,
+                            catalog,
+                        )
+                        .await?
+                    }
+                };
                 let first = *first_placeholder
                     .entry((intent_index, hole.variable.clone()))
                     .or_insert_with(|| {
@@ -381,15 +407,16 @@ pub async fn lower_intents(
                         first
                     });
                 let (texts, placeholder_values) =
-                    placeholders(&hole.variable, column_type.as_ref(), first, values)?;
-                if !depends_on
-                    .iter()
-                    .any(|d: &VariableDependency| d.variable == hole.variable)
-                {
+                    placeholders(&hole.variable, Some(&column_type), first, values)?;
+                if let Some(binder) = binder.filter(|_| {
+                    !depends_on
+                        .iter()
+                        .any(|d: &VariableDependency| d.variable == hole.variable)
+                }) {
                     depends_on.push(VariableDependency {
                         variable: hole.variable.clone(),
                         upstream_query_id: binder.query_id.clone(),
-                        output_position: position,
+                        output_position: binder.output_position,
                     });
                 }
                 for timing_or_kept in [
@@ -431,7 +458,7 @@ pub async fn lower_intents(
                 })?;
             if query.output_variables.iter().any(Option::is_some) {
                 let estimated =
-                    memo_of_queries(&[QueryRoot::Operator(root.clone())], &[None], data)
+                    memo_of_queries(&[QueryRoot::Operator(root.clone())], &[None], data, &[])
                         .ok()
                         .and_then(|memo| memo.queries()[0].number_of_values_per_query_evaluation);
                 let names = query.result_column_names();
@@ -565,6 +592,7 @@ pub async fn lower_intents(
                 repeating_queries: Some(entries),
                 group_latency_bounds,
                 optional_query_count: 0,
+                holes: Vec::new(),
             },
             data_workload: Some(data.clone()),
         },
@@ -585,8 +613,11 @@ fn top_k_parts(root: &OperatorNode) -> Option<(usize, &OperatorNode)> {
             measures,
             child,
             ..
-        } if matches!(measures.as_slice(), [AggIntent::TopK { .. }]) => Some((
-            reduction.group_keys().map_or(0, |keys| keys.keys().len()),
+        } if matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })]) => Some((
+            reduction
+                .expect_value()
+                .group_keys()
+                .map_or(0, |keys| keys.keys().len()),
             child,
         )),
         _ => None,
@@ -639,9 +670,10 @@ fn binder_column(
         return None;
     }
     let keys = match inner.non_asap()? {
-        NonASAPOp::Aggregate { reduction, .. } => {
-            reduction.group_keys().map_or(0, |keys| keys.keys().len())
-        }
+        NonASAPOp::Aggregate { reduction, .. } => reduction
+            .expect_value()
+            .group_keys()
+            .map_or(0, |keys| keys.keys().len()),
         _ => return None,
     };
     if column >= keys {
@@ -705,6 +737,72 @@ async fn lightcone_entry(
             max_latency_ms: None,
         },
     ))
+}
+
+/// The type of `$variable`, which the asker binds (no query of the intent
+/// does), in `query`: the first of Utf8, Int64 and Float64 whose
+/// placeholder the query, lowered with `placeholder_texts` for its other
+/// variables, compares with an expression as it is, not cast to the
+/// placeholder's type. The probe is placeholder `unused`, which no other
+/// variable holds. `host = $H` over a Utf8 `host` gives Utf8.
+async fn asker_column_type(
+    query: &IntentQuery,
+    variable: &str,
+    placeholder_texts: &BTreeMap<String, Vec<String>>,
+    unused: u64,
+    catalog: &SqlCatalog,
+) -> Result<FieldDataType, IntentError> {
+    for data_type in [DataType::Utf8, DataType::Int64, DataType::Float64] {
+        let column_type = FieldDataType::Plain(data_type);
+        let (texts, values) = placeholders(variable, Some(&column_type), unused, 1)?;
+        let mut texts_with = placeholder_texts.clone();
+        texts_with.insert(variable.to_string(), texts);
+        let Ok(root) = lower_sql(&query.sql_with_placeholders(&texts_with), catalog).await else {
+            continue;
+        };
+        if compares_with(&root, &values[0]) {
+            return Ok(column_type);
+        }
+    }
+    Err(IntentError::UnsupportedVariableType {
+        variable: variable.to_string(),
+        data_type: "none of Utf8, Int64 or Float64".to_string(),
+    })
+}
+
+/// Whether a scalar expression in `root`'s tree compares an uncast
+/// expression with the literal `value`, by a comparison or an IN list.
+fn compares_with(root: &Rc<OperatorNode>, value: &ScalarValue) -> bool {
+    let literal = |expr: &ScalarExpr| matches!(expr, ScalarExpr::Literal(v) if v == value);
+    let uncast = |expr: &ScalarExpr| !matches!(expr, ScalarExpr::Cast { .. });
+    let mut pending: Vec<&ScalarExpr> = scalar_exprs_of(root);
+    while let Some(expr) = pending.pop() {
+        let found = match expr {
+            ScalarExpr::Compare { left, right, .. } => {
+                (literal(right) && uncast(left)) || (literal(left) && uncast(right))
+            }
+            ScalarExpr::InList { expr, list, .. } => uncast(expr) && list.iter().any(literal),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+        pending.extend(expr.children());
+    }
+    false
+}
+
+/// Every scalar expression of the operators in `root`'s tree.
+fn scalar_exprs_of(root: &Rc<OperatorNode>) -> Vec<&ScalarExpr> {
+    let mut exprs = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Operator::NonASAP(op) = &node.operator {
+            exprs.extend(op.scalar_exprs());
+        }
+        pending.extend(node.operator.children());
+    }
+    exprs
 }
 
 /// `values` distinct placeholders of `$variable` for a column of
@@ -908,6 +1006,7 @@ async fn plan_query_at_a_time(
                 repeating_queries: Some(vec![entry.clone()]),
                 group_latency_bounds: Vec::new(),
                 optional_query_count: 0,
+                holes: Vec::new(),
             },
             data_workload: Some(data.clone()),
         };

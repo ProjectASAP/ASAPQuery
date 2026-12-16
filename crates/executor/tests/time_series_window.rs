@@ -6,6 +6,7 @@ use asap_executor::physical_planner::{compile, promql_rows};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::{Batch, Value};
+use planner_types::ir::Slot;
 
 use planner_types::ir::operator::{Source, TimeShift};
 use planner_types::ir::scalar::{CompareOpKind, ScalarValue};
@@ -78,7 +79,7 @@ fn window_over_rows(
         .unwrap();
     }
     let range = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(width_ms),
+        range: Slot::Value(Duration::from_millis(width_ms)),
         kind,
         child,
     }))

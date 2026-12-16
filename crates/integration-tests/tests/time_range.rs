@@ -7,6 +7,7 @@
 //! (`Count`, `Sum`, `Quantile`, …) — the `Range` selector child is what marks
 //! them as per-series reductions.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -38,13 +39,13 @@ fn scan(metric: &str) -> Rc<OperatorNode> {
 
 fn range_agg(range_secs: u64, intent: AggIntent, metric: &str) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![intent],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(intent)],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
         child: node(NonASAPOp::TimeRange {
-            range: Duration::from_secs(range_secs),
+            range: Slot::Value(Duration::from_secs(range_secs)),
             kind: TimeRangeKind::Range,
             child: scan(metric),
         }),
@@ -153,7 +154,10 @@ fn q17_quantile_over_time() {
         lower("quantile_over_time(0.99, http_requests_total[5m])"),
         range_agg(
             300,
-            AggIntent::Quantile { col: None, q: 0.99 },
+            AggIntent::Quantile {
+                col: None,
+                q: Slot::Value(0.99)
+            },
             "http_requests_total",
         ),
     );

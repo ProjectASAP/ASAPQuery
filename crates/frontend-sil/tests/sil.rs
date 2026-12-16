@@ -185,8 +185,8 @@ fn rejects_holes_in_non_constant_positions() {
     }
 }
 
-/// No client parameters: a PARAM declaration is refused, and a hole no
-/// query binds is unbound.
+/// No client parameters: a PARAM declaration is refused, and a comparison
+/// with a variable no query binds is a hole the asker binds.
 #[test]
 fn rejects_a_client_parameter() {
     assert_eq!(
@@ -195,15 +195,11 @@ fn rejects_a_client_parameter() {
             variable: "theta".into()
         }
     );
-    assert_eq!(
-        error(&intent(
-            "q1: SELECT host FROM flows GROUP BY host HAVING count(*) > $theta REQUIRE EXACT;"
-        )),
-        SilError::UnboundVariable {
-            query_id: "q1".into(),
-            variable: "theta".into()
-        }
-    );
+    // A comparison with a variable no query binds: the asker binds it.
+    assert!(parse_intents(&intent(
+        "q1: SELECT host FROM flows GROUP BY host HAVING count(*) > $theta REQUIRE EXACT;"
+    ))
+    .is_ok());
 }
 
 #[test]

@@ -7,6 +7,7 @@
 mod assumed_data_fact;
 pub mod bounds;
 mod data;
+mod hole;
 pub mod parsed_workload;
 mod planning;
 mod query;
@@ -17,6 +18,7 @@ pub use data::{
     DataArrival, DataWorkload, LabelSetDistinctValues, PrometheusMetricType, Rate, SourceFacts,
     StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,
 };
+pub use hole::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
 pub use planning::{PlanningWorkload, WorkloadError};
 pub use query::{
     greatest_common_divisor, least_common_multiple, BatchEntry, DemandEstimate, DurationMs,

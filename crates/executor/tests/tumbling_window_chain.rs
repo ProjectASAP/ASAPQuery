@@ -12,6 +12,7 @@ use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{AtModifier, Reduction, TimeShift};
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::ir::schema::FieldDataType;
+use planner_types::ir::Slot;
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, TimeRangeKind};
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
@@ -41,7 +42,7 @@ fn sum() -> FieldDataType {
 
 fn range(width_ms: i64, child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(width_ms as u64),
+        range: Slot::Value(Duration::from_millis(width_ms as u64)),
         kind: TimeRangeKind::Range,
         child,
     }))

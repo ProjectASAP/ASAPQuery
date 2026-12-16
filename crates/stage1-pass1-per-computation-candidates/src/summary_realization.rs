@@ -10,6 +10,7 @@ use asap_types::ir::operator::Reduction;
 use asap_types::ir::scalar::column_resolution::{resolve_column_ref, ResolveError};
 use asap_types::ir::scalar::expr_ir::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, OperatorResultKind, Predicate, ScalarExpr};
 use asap_types::stages::{ranked_column_of_group, Memo, MemoGroupId};
 use asap_types::summary_type::{
@@ -137,11 +138,11 @@ pub(crate) fn realize_keyed_additive_summary_input(
     let counter_input = matches!(
         (measures.as_slice(), expression(memo, raw_child)),
         (
-            [AggIntent::Sum { .. }],
+            [Slot::Value(AggIntent::Sum { .. })],
             Operator::NonASAP(NonASAPOp::Aggregate { measures: derivative, .. }),
         ) if matches!(
             derivative.as_slice(),
-            [AggIntent::Rate | AggIntent::Increase | AggIntent::IRate]
+            [Slot::Value(AggIntent::Rate) | Slot::Value(AggIntent::Increase) | Slot::Value(AggIntent::IRate)]
         )
     );
     // `sum by (G) (sum_over_time(m[W]))` or `... count_over_time ...`: the
@@ -151,14 +152,14 @@ pub(crate) fn realize_keyed_additive_summary_input(
     // A raw data sample's count or a count's row weighs one.
     let counted = match &samples {
         Some((_, inner)) => matches!(inner, AggIntent::Count),
-        None => matches!(measures.as_slice(), [AggIntent::Count]),
+        None => matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)]),
     };
     let weight = match measures.as_slice() {
         _ if counted => SummaryInputExpr::Constant(1.0),
-        [AggIntent::Sum { .. }] if counter_input || samples.is_some() => {
+        [Slot::Value(AggIntent::Sum { .. })] if counter_input || samples.is_some() => {
             SummaryInputExpr::Column(ColumnRef::SampleValue)
         }
-        [AggIntent::Sum { col }] => SummaryInputExpr::Column(match col {
+        [Slot::Value(AggIntent::Sum { col })] => SummaryInputExpr::Column(match col {
             None => ColumnRef::SampleValue,
             Some(index) => match schema(memo, raw_child)
                 .fields
@@ -187,10 +188,12 @@ pub(crate) fn realize_keyed_additive_summary_input(
             .collect(),
     };
     let item = match reduction {
-        Reduction::PerEntity => SummaryInputExpr::EntityIdentity(EntityIdentity::PromqlLabelSet {
-            excluding: subpopulation_columns,
-        }),
-        Reduction::Reduce(keys) if !keys.is_without() && !keys.is_empty() => {
+        Slot::Value(Reduction::PerEntity) => {
+            SummaryInputExpr::EntityIdentity(EntityIdentity::PromqlLabelSet {
+                excluding: subpopulation_columns,
+            })
+        }
+        Slot::Value(Reduction::Reduce(keys)) if !keys.is_without() && !keys.is_empty() => {
             let Some(columns) = keys
                 .iter()
                 .map(|index| {
@@ -222,7 +225,7 @@ pub(crate) fn realize_keyed_additive_summary_input(
                 ),
             }
         }
-        Reduction::Reduce(_) => {
+        Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => {
             // Unsupported: an empty or without grouping does not identify ranked items.
             return None;
         }

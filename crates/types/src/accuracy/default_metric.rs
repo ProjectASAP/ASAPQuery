@@ -2,6 +2,7 @@
 //! the query's operators.
 
 use crate::ir::operator::AggIntent;
+use crate::ir::Slot;
 use crate::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr};
 
 use super::AccuracyMetric;
@@ -67,7 +68,7 @@ fn node_metric(node: &OperatorNode) -> Option<AccuracyMetric> {
         NonASAPOp::Aggregate { measures, .. } => {
             let mut metrics = Vec::new();
             for intent in measures {
-                match intent {
+                match intent.value()? {
                     AggIntent::Quantile { .. } | AggIntent::HistogramQuantile { .. } => {
                         return None
                     }
@@ -149,7 +150,7 @@ pub(super) fn column_metric(node: &OperatorNode, column: usize) -> Option<Accura
             measures,
             child,
             ..
-        } => match aggregate_measure_at(node, reduction, measures, child, column) {
+        } => match aggregate_measure_at(node, reduction.value()?, measures, child, column) {
             Some(AggIntent::Quantile { .. } | AggIntent::HistogramQuantile { .. }) => None,
             Some(intent) => Some(intent_metric(intent).unwrap_or(AccuracyMetric::ABSOLUTE)),
             None => Some(AccuracyMetric::ABSOLUTE),
@@ -169,7 +170,7 @@ pub(super) fn column_metric(node: &OperatorNode, column: usize) -> Option<Accura
 fn aggregate_measure_at<'a>(
     node: &OperatorNode,
     reduction: &crate::ir::operator::arguments::Reduction,
-    measures: &'a [AggIntent],
+    measures: &'a [Slot<AggIntent>],
     child: &OperatorNode,
     column: usize,
 ) -> Option<&'a AggIntent> {
@@ -179,6 +180,7 @@ fn aggregate_measure_at<'a>(
     match reduction {
         Reduction::PerEntity => {
             let [measure] = measures else { return None };
+            let measure = measure.value()?;
             let value = match measure.input_cols().first() {
                 Some(input) => *input,
                 None => resolve_column_ref(&ColumnRef::SampleValue, &child.schema).ok()?,
@@ -192,6 +194,7 @@ fn aggregate_measure_at<'a>(
                 by.len()
             };
             for measure in measures {
+                let measure = measure.value()?;
                 if let AggIntent::CountValues { label } = measure {
                     if !by.is_without()
                         && !fields[..next.min(fields.len())]

@@ -17,6 +17,7 @@
     clippy::match_wildcard_for_single_variants
 )]
 
+use asap_types::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::node::analytical::{
@@ -234,6 +235,7 @@ fn state_family<'a>(
         Payload::NonASAP(
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
+            | NonASAPOp::HoleRelation { .. }
             | NonASAPOp::Aggregate { .. }
             | NonASAPOp::Join { .. }
             | NonASAPOp::SetOp { .. }
@@ -721,7 +723,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         Payload::NonASAP(NonASAPOp::TimeRange { range, .. })
             if chain_tumbling_window_width_ms(producers).is_some() =>
         {
-            selected_tumbling_windows(range, producers)? as f64
+            selected_tumbling_windows(range.expect_value(), producers)? as f64
         }
         Payload::NonASAP(NonASAPOp::TimeRangeCover { .. }) => cover_windows
             .as_ref()
@@ -833,6 +835,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         Payload::NonASAP(
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
+            | NonASAPOp::HoleRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Join { .. }
@@ -1256,8 +1259,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 measures,
                 ..
             } => {
-                let group_count = groups(reduction)?;
-                let keys = grouping_key_count(reduction);
+                let group_count = groups(reduction.expect_value())?;
+                let keys = grouping_key_count(reduction.expect_value());
                 let out = edge(group_count)?;
                 let held = input.rows.div_ceil(group_count.max(1));
                 // Each output row folds its group's share of the source
@@ -1305,7 +1308,10 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     folded_rows_per_state: Some(
                         source_rows_input.source_rows_read() / group_count.max(1) as f64,
                     ),
-                    non_negative: !measures.is_empty() && measures.iter().all(measure_non_negative),
+                    non_negative: !measures.is_empty()
+                        && measures
+                            .iter()
+                            .all(|measure| measure_non_negative(measure.expect_value())),
                     value_magnitude_range: None,
                     distinct_values: None,
                 });
@@ -1326,10 +1332,10 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 let distinct_values = measures
                     .iter()
                     .filter_map(|measure| {
-                        if let AggIntent::Cardinality { cols } = measure {
+                        if let Slot::Value(AggIntent::Cardinality { cols }) = measure {
                             Some(cols.clone())
-                        } else if let AggIntent::FrequencyL2 { col }
-                        | AggIntent::FrequencyEntropy { col } = measure
+                        } else if let Slot::Value(AggIntent::FrequencyL2 { col })
+                        | Slot::Value(AggIntent::FrequencyEntropy { col }) = measure
                         {
                             Some(col.iter().copied().collect())
                         } else {
@@ -1355,7 +1361,10 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     group_count,
                     distinct_values,
                 )
-                .plus_terms(&carried_label_terms_per_row(&node.output_schema, reduction));
+                .plus_terms(&carried_label_terms_per_row(
+                    &node.output_schema,
+                    reduction.expect_value(),
+                ));
                 let operations_per_row = terms_per_row.operations();
                 let group_visits = visits(group_count);
                 let estimate = estimate_operator_with_terms(
@@ -1370,7 +1379,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         accumulator_bytes_per_group: measures
                             .iter()
                             .try_fold(0_u64, |total, measure| {
-                                let values = if keeps_every_value(measure) { held } else { 1 };
+                                let values = if keeps_every_value(measure.expect_value()) {
+                                    held
+                                } else {
+                                    1
+                                };
                                 total
                                     .checked_add(
                                         values
@@ -1436,7 +1449,9 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 } else {
                     estimated_groups(partition_by)?
                 };
-                let limit = n.map_or(u64::MAX, |n| (n as u64).saturating_mul(partitions));
+                let limit = n.as_ref().map_or(u64::MAX, |n| {
+                    (*n.expect_value() as u64).saturating_mul(partitions)
+                });
                 let offset = (*offset as u64).saturating_mul(partitions);
                 let out = edge(input.rows.saturating_sub(offset).min(limit))?;
                 let estimate = estimate_operator_with_terms(
@@ -1566,7 +1581,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         .and_then(|producer| producer.output_facts.state_data_span_ms)
                         .and_then(|_| {
                             range_short_of_rows_held(
-                                u64::try_from(range.as_millis()).unwrap_or(u64::MAX),
+                                u64::try_from(range.expect_value().as_millis()).unwrap_or(u64::MAX),
                                 u64::MAX,
                             )
                         }),
@@ -1594,7 +1609,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 // Unknown rate or series: no fewer than its input.
                 let retained = match kind {
                     TimeRangeKind::Range => rows_per_ms.map_or(input.rows, |rows_per_ms| {
-                        (rows_per_ms * range.as_millis() as f64).round() as u64
+                        (rows_per_ms * range.expect_value().as_millis() as f64).round() as u64
                     }),
                     TimeRangeKind::Instant => series.unwrap_or(input.rows),
                 };
@@ -1604,7 +1619,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     bytes: out.bytes.min(input.bytes),
                 };
                 // The rows it keeps span its range, at most its input's.
-                let range_ms = u64::try_from(range.as_millis()).unwrap_or(u64::MAX);
+                let range_ms = u64::try_from(range.expect_value().as_millis()).unwrap_or(u64::MAX);
                 read_raw_rows_span_ms = Some(
                     input_raw_rows_span_ms.map_or(range_ms, |input_ms| input_ms.min(range_ms)),
                 );
@@ -1612,7 +1627,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 // sources hold (`range_short_of_rows_held`).
                 read_raw_rows_short_of_range = Some(match kind {
                     TimeRangeKind::Range => range_short_of_rows_held(
-                        u64::try_from(range.as_millis()).unwrap_or(u64::MAX),
+                        u64::try_from(range.expect_value().as_millis()).unwrap_or(u64::MAX),
                         out.rows,
                     ),
                     TimeRangeKind::Instant => None,
@@ -1631,6 +1646,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 )
             }
             NonASAPOp::Values { .. }
+            | NonASAPOp::HoleRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Join { .. }
@@ -2086,7 +2102,12 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 | SketchStatistic::FrequencyEntropy
                 | SketchStatistic::Quantile { .. }
                 | SketchStatistic::PointCount { .. }
-                | SketchStatistic::Cardinality => 1,
+                | SketchStatistic::Cardinality
+                | SketchStatistic::Rank { .. }
+                | SketchStatistic::GSum
+                | SketchStatistic::Membership { .. }
+                | SketchStatistic::PartialKeySum { .. }
+                | SketchStatistic::Sample => 1,
             };
             let out = edge(
                 input
@@ -2153,6 +2174,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         Payload::ASAP(ASAPOp::SummaryMergeWindows { .. }) => narrower_states_merged_per_execution,
         Payload::NonASAP(
             NonASAPOp::Values { .. }
+            | NonASAPOp::HoleRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Aggregate { .. }

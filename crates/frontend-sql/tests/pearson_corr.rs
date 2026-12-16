@@ -1,4 +1,5 @@
 //! Correlation retains both arguments through SQL lowering and exact planning.
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog};
@@ -21,7 +22,7 @@ async fn lower(sql: &str) -> Rc<OperatorNode> {
     lower_sql(sql, &catalog()).await.unwrap()
 }
 
-fn aggregate(query: &OperatorNode) -> (&[AggIntent], &OperatorNode) {
+fn aggregate(query: &OperatorNode) -> (&[Slot<AggIntent>], &OperatorNode) {
     match query.expect_non_asap() {
         NonASAPOp::Aggregate {
             measures, child, ..
@@ -61,7 +62,7 @@ async fn corr_materializes_both_arguments() {
 async fn corr_preserves_qualified_join_inputs() {
     let query = lower("SELECT corr(a.x, b.x) FROM a JOIN b ON a.g = b.g").await;
     let (measures, child) = aggregate(&query);
-    assert_eq!(measures[0].input_cols(), vec![0, 1]);
+    assert_eq!(measures[0].expect_value().input_cols(), vec![0, 1]);
     let NonASAPOp::Project { cols, .. } = child.expect_non_asap() else {
         panic!("paired projection")
     };
@@ -76,13 +77,15 @@ async fn corr_coexists_with_grouping_having_and_other_measures() {
     let (measures, child) = aggregate(&query);
     let pair = measures
         .iter()
-        .find(|m| matches!(m, AggIntent::PearsonCorr { .. }))
+        .find(|m| matches!(m, Slot::Value(AggIntent::PearsonCorr { .. })))
         .unwrap();
     let schema = &child.schema;
-    for id in pair.input_cols() {
+    for id in pair.expect_value().input_cols() {
         assert!(id < schema.fields.len());
     }
-    assert!(measures.iter().any(|m| matches!(m, AggIntent::Sum { .. })));
+    assert!(measures
+        .iter()
+        .any(|m| matches!(m, Slot::Value(AggIntent::Sum { .. }))));
     let output = &query.schema;
     assert_eq!(output.fields[1].name, "r");
     assert_eq!(output.fields[1].dtype, DataType::Float64);
@@ -93,7 +96,10 @@ async fn corr_coexists_with_grouping_having_and_other_measures() {
 #[tokio::test]
 async fn corr_repeated_input_and_serialization() {
     let query = lower("SELECT corr(x, x) FROM a").await;
-    assert_eq!(aggregate(&query).0[0].input_cols(), vec![0, 0]);
+    assert_eq!(
+        aggregate(&query).0[0].expect_value().input_cols(),
+        vec![0, 0]
+    );
     let encoded = serde_json::to_string(&query).unwrap();
     let decoded: OperatorNode = serde_json::from_str(&encoded).unwrap();
     assert_eq!(*query, decoded);
@@ -118,7 +124,7 @@ async fn corr_rejects_unrepresented_forms() {
 async fn corr_filter_is_a_measure_filter() {
     let query = lower("SELECT corr(x, y) FILTER (WHERE g > 0) FROM a").await;
     let (measures, _) = aggregate(&query);
-    assert_eq!(measures[0].input_cols(), vec![0, 1]);
+    assert_eq!(measures[0].expect_value().input_cols(), vec![0, 1]);
     fn filters(query: &OperatorNode) -> &[Option<asap_types::ir::Predicate>] {
         match query.expect_non_asap() {
             NonASAPOp::Aggregate { filters, .. } => filters,

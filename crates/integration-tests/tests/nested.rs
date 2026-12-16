@@ -8,6 +8,7 @@
 //! both `job` and `status`:
 //!   schema = [ts(0), value(1), job(2), status(3)]
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ fn scan(metric: &str, predicates: Vec<Predicate>, labels: &[&str]) -> Rc<Operato
 
 fn instant(child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::TimeRange {
-        range: Duration::from_secs(1),
+        range: Slot::Value(Duration::from_secs(1)),
         kind: TimeRangeKind::Instant,
         child,
     })
@@ -53,7 +54,7 @@ fn instant(child: Rc<OperatorNode>) -> Rc<OperatorNode> {
 
 fn range(secs: u64, child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::TimeRange {
-        range: Duration::from_secs(secs),
+        range: Slot::Value(Duration::from_secs(secs)),
         kind: TimeRangeKind::Range,
         child,
     })
@@ -70,8 +71,8 @@ fn eq_pred(col_id: usize, value: &str) -> Predicate {
 
 fn agg(by: Vec<usize>, intent: AggIntent, child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::by(by),
-        measures: vec![intent],
+        reduction: Slot::Value(Reduction::by(by)),
+        measures: vec![Slot::Value(intent)],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
@@ -81,8 +82,8 @@ fn agg(by: Vec<usize>, intent: AggIntent, child: Rc<OperatorNode>) -> Rc<Operato
 
 fn agg_per_entity(intent: AggIntent, child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![intent],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(intent)],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
@@ -267,8 +268,8 @@ fn q39_sum_without_instance_over_rate() {
         range(300, scan("http_requests_total", vec![], &["instance"])),
     );
     let expected = node(NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(GroupKeys::without(vec![2])), // exclude `instance`
-        measures: vec![AggIntent::Sum { col: None }],
+        reduction: Slot::Value(Reduction::Reduce(GroupKeys::without(vec![2]))), // exclude `instance`
+        measures: vec![Slot::Value(AggIntent::Sum { col: None })],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,

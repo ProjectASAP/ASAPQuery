@@ -4,6 +4,7 @@ use crate::test_fixtures::aggregate_group;
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::stages::{LogicalRequirements, Memo};
 use asap_types::summary_type::{ExactKind, SketchStatistic};
@@ -100,7 +101,7 @@ fn multi_measure_candidate_joins_single_measure_groups() {
             AggIntent::Sum { col: Some(1) },
             AggIntent::Quantile {
                 col: Some(1),
-                q: 0.9,
+                q: Slot::Value(0.9),
             },
         ],
         None,

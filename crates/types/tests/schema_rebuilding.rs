@@ -1,6 +1,7 @@
 use asap_types::ir::operator::{AggIntent, Reduction, Source};
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode};
 use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
 use std::rc::Rc;
@@ -30,8 +31,8 @@ fn aggregate(child: Rc<OperatorNode>, asap: bool) -> Rc<OperatorNode> {
     } else {
         Operator::NonASAP(NonASAPOp::Aggregate {
             child,
-            reduction: Reduction::by(vec![0]),
-            measures: vec![AggIntent::Sum { col: Some(1) }],
+            reduction: Slot::Value(Reduction::by(vec![0])),
+            measures: vec![Slot::Value(AggIntent::Sum { col: Some(1) })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -119,7 +120,7 @@ fn rebuilding_updates_metadata_and_requires_new_aliases_after_arity_changes() {
     use asap_types::ir::operator::GroupKeys;
     let input = scan(DataType::Timestamp, "key");
     let original = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Limit {
-        n: Some(10),
+        n: Some(Slot::Value(10)),
         offset: 0,
         partition_by: GroupKeys::by(vec![]),
         child: input,
@@ -215,7 +216,7 @@ fn series_selector() -> Rc<OperatorNode> {
     }))
     .unwrap();
     OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: std::time::Duration::from_secs(1),
+        range: Slot::Value(std::time::Duration::from_secs(1)),
         kind: TimeRangeKind::Instant,
         child: scan,
     }))

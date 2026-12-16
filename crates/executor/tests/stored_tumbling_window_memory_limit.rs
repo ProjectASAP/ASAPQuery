@@ -11,6 +11,7 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, BatchColumn};
 use asap_executor::{Error, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
+use planner_types::ir::Slot;
 use planner_types::stages::Lifetime;
 use std::sync::Arc;
 
@@ -364,7 +365,7 @@ fn merge_over_a_stored_tumbling_window(
         node(
             3,
             Payload::NonASAP(NonASAPOp::TimeRange {
-                range: std::time::Duration::from_secs(60),
+                range: Slot::Value(std::time::Duration::from_secs(60)),
                 kind: TimeRangeKind::Range,
                 child: 2,
             }),

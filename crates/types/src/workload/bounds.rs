@@ -1,6 +1,7 @@
 //! Bounds read from the data workload: rows, groups and values per result,
 //! source rates, and confirmed weights.
 
+use crate::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -190,15 +191,16 @@ fn at_most_one_row(node: &OperatorNode) -> bool {
     match &node.operator {
         // A top-k or `count_values` returns several rows per group.
         Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction,
+            reduction: Slot::Value(reduction),
             measures,
             ..
-        }) => {
-            global(reduction)
-                && !measures
-                    .iter()
-                    .any(|m| matches!(m, AggIntent::TopK { .. } | AggIntent::CountValues { .. }))
-        }
+        }) => global(reduction) && measures.iter().all(|m| {
+            matches!(
+                m,
+                Slot::Value(measure)
+                    if !matches!(measure, AggIntent::TopK { .. } | AggIntent::CountValues { .. })
+            )
+        }),
         Operator::ASAP(ASAPOp::SummaryAgg { reduction, .. }) => global(reduction),
         // A rollup to no keys gives one state.
         Operator::ASAP(ASAPOp::SummaryMerge {
@@ -429,20 +431,20 @@ pub fn unchanged_source_columns<'a>(
             }
             // A `count_values` label named like a key replaces it.
             NonASAPOp::Aggregate {
-                reduction: Reduction::Reduce(keys),
+                reduction: Slot::Value(Reduction::Reduce(keys)),
                 measures,
                 ..
             } if !keys.is_without()
-                && !measures
-                    .iter()
-                    .any(|m| matches!(m, AggIntent::CountValues { .. })) =>
+                && measures.iter().all(|m| {
+                    matches!(m, Slot::Value(measure) if !matches!(measure, AggIntent::CountValues { .. }))
+                }) =>
             {
                 passed_on(&mut keys.keys().iter().map(|&key| Some(key)))
             }
             // A per-series reduction keeps every column but the ones it
             // reduces and the ones it names.
             NonASAPOp::Aggregate {
-                reduction: Reduction::PerEntity,
+                reduction: Slot::Value(Reduction::PerEntity),
                 measures,
                 output_names: measure_names,
                 ..
@@ -451,7 +453,7 @@ pub fn unchanged_source_columns<'a>(
                     return BTreeSet::new();
                 };
                 let mut columns = kept();
-                for measure in measures {
+                for measure in measures.iter().filter_map(Slot::value) {
                     for input in measure.input_cols() {
                         if let Some(field) = schema.fields.get(input) {
                             columns.remove(field.name.as_str());

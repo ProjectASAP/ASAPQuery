@@ -1,6 +1,7 @@
 //! One aggregate group as the rollup rule reads it ([`Member`]): its keys,
 //! selection and definition, and whether two are of one cluster.
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
 use asap_types::ir::operator::arguments::SourceColumn;
@@ -50,7 +51,7 @@ impl Member {
             }) if SummaryTypeCapability::merges_groups(summary_type) => (*child, by),
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child,
-                reduction: Reduction::Reduce(by),
+                reduction: Slot::Value(Reduction::Reduce(by)),
                 measures,
                 filters,
                 having: None,
@@ -58,7 +59,7 @@ impl Member {
             }) if filters.iter().all(Option::is_none)
                 && measures
                     .iter()
-                    .all(|measure| rolled_up(measure, 0).is_some()) =>
+                    .all(|measure| rolled_up(measure.expect_value(), 0).is_some()) =>
             {
                 (*child, by)
             }
@@ -92,7 +93,7 @@ impl Member {
                 output_names,
                 ..
             }) => {
-                *reduction = Reduction::PerEntity;
+                *reduction = Slot::Value(Reduction::PerEntity);
                 output_names.clear();
             }
             _ => return None,
@@ -228,7 +229,7 @@ fn per_series_layer(expression: &Operator<MemoGroupId>) -> bool {
     match expression {
         Operator::NonASAP(NonASAPOp::TimeRange { .. } | NonASAPOp::TimeShift { .. }) => true,
         Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
+            reduction: Slot::Value(Reduction::PerEntity),
             filters,
             having: None,
             ..
@@ -257,7 +258,7 @@ fn names_columns_by_position(operator: &Operator<Option<MemoGroupId>>) -> bool {
                 || filters.iter().any(Option::is_some)
                 || measures
                     .iter()
-                    .any(|measure| !measure.input_cols().is_empty())
+                    .any(|measure| !measure.expect_value().input_cols().is_empty())
         }
         Operator::NonASAP(NonASAPOp::TimeRange { .. } | NonASAPOp::TimeShift { .. }) => false,
         _ => true,

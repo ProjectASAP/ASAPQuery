@@ -58,6 +58,7 @@
 //! | `<selector> offset <d>` / `<selector> @ <ts>` | `TimeShift{shift}` over the selector's `Scan` — pass-through schema; a ranged selector shifts under its `TimeRange` (issue #40) |
 //! | `<selector> @ start()`/`end()` (also a subquery's) | `TimeShift{at: Start \| End}` above the selector `X`, lowered without the `@` (its offset stays in `X`), so `X` is the group of the same selector without `@` |
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -399,7 +400,7 @@ impl PromqlLowerer<'_> {
             "quantile_over_time" => Ok(Some((
                 AggIntent::Quantile {
                     col: None,
-                    q: num_arg(call, 0)?,
+                    q: Slot::Value(num_arg(call, 0)?),
                 },
                 1,
             ))),
@@ -564,7 +565,7 @@ impl PromqlLowerer<'_> {
         } else if op == token::T_QUANTILE {
             Outer::Reduce(AggIntent::Quantile {
                 col: None,
-                q: num_param(agg)?,
+                q: Slot::Value(num_param(agg)?),
             })
         } else {
             return Err(LoweringError::UnsupportedAggregateOp(format!(
@@ -627,7 +628,9 @@ impl PromqlLowerer<'_> {
                 if descending && (weighted_group_ranking || direct_counter_ranking) {
                     return Ok(outer_aggregate(
                         keys,
-                        AggIntent::TopK { k: k as usize },
+                        AggIntent::TopK {
+                            k: Slot::Value(k as usize),
+                        },
                         child,
                     ));
                 }
@@ -1105,7 +1108,9 @@ impl PromqlLowerer<'_> {
                         // A ranking always reduces (a `by`-empty TopK ranks the
                         // whole input into one ordering, never per-entity).
                         reduction: Reduction::Reduce(keys.into()),
-                        measures: vec![AggIntent::TopK { k: k as usize }],
+                        measures: vec![AggIntent::TopK {
+                            k: Slot::Value(k as usize),
+                        }],
                         // One empty name per measure keeps the intent-keyed
                         // default (`topk_{k}`), as in `outer_aggregate`.
                         output_names: vec![String::new()],

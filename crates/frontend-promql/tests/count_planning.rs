@@ -1,6 +1,7 @@
 //! Query text through summary selection: counts use observations, never value weights.
 use crate::support;
 use asap_types::accuracy::AccuracyTarget;
+use asap_types::ir::Slot;
 use support::lower_promql;
 
 // Fixtures are already selected at one instant or within one five-minute window.
@@ -22,8 +23,8 @@ fn aggregate_fixture(query: &str, series: &[Vec<f64>]) -> Vec<f64> {
     match child.expect_non_asap() {
         NonASAPOp::Scan { .. } => assert!(series.iter().all(|samples| samples.len() == 1)),
         NonASAPOp::TimeRange { range, child, .. } => {
-            assert!(matches!(range.as_secs(), 1 | 300));
-            if range.as_secs() == 1 {
+            assert!(matches!(range.expect_value().as_secs(), 1 | 300));
+            if range.expect_value().as_secs() == 1 {
                 assert!(series.iter().all(|samples| samples.len() == 1));
             }
             assert!(matches!(child.expect_non_asap(), NonASAPOp::Scan { .. }));
@@ -31,19 +32,21 @@ fn aggregate_fixture(query: &str, series: &[Vec<f64>]) -> Vec<f64> {
         other => panic!("unsupported fixture input: {other:?}"),
     }
     let aggregate = |values: &[f64]| match measures.as_slice() {
-        [AggIntent::Count] => values.len() as f64,
-        [AggIntent::Cardinality { .. }] => {
+        [Slot::Value(AggIntent::Count)] => values.len() as f64,
+        [Slot::Value(AggIntent::Cardinality { .. })] => {
             let mut distinct = values.to_vec();
             distinct.sort_by(f64::total_cmp);
             distinct.dedup();
             distinct.len() as f64
         }
-        [AggIntent::Sum { .. }] => values.iter().sum(),
+        [Slot::Value(AggIntent::Sum { .. })] => values.iter().sum(),
         other => panic!("unsupported fixture aggregate: {other:?}"),
     };
     match reduction {
-        Reduction::PerEntity => series.iter().map(|values| aggregate(values)).collect(),
-        Reduction::Reduce(_) => {
+        Slot::Value(Reduction::PerEntity) => {
+            series.iter().map(|values| aggregate(values)).collect()
+        }
+        Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => {
             assert_eq!(reduction, &Reduction::by(vec![]));
             vec![aggregate(
                 &series.iter().flatten().copied().collect::<Vec<_>>(),

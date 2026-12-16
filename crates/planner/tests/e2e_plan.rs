@@ -67,6 +67,7 @@ fn sql_workload(
             repeating_queries: repeating,
             group_latency_bounds: Vec::new(),
             optional_query_count: 0,
+            holes: Vec::new(),
         },
         // `lineitem` at rest, holding a million rows.
         data_workload: Some(DataWorkload {
@@ -324,6 +325,7 @@ async fn each_plan_carries_its_selected_root() {
             }]),
             group_latency_bounds: Vec::new(),
             optional_query_count: 0,
+            holes: Vec::new(),
         },
         // A range selector only: no sample interval is needed; 1,000 rows
         // arrive per second.
@@ -355,6 +357,7 @@ async fn scalar_roots_survive_planning_in_workload_order() {
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
                 optional_query_count: 0,
+                holes: Vec::new(),
             },
             data_workload: Some(
                 DataWorkload::sampled_every(
@@ -400,6 +403,7 @@ async fn plans_a_promql_root_series_identity_does_not_cover_over_its_labels() {
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
                 optional_query_count: 0,
+                holes: Vec::new(),
             },
             data_workload: Some(
                 DataWorkload::sampled_every(

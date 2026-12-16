@@ -24,6 +24,7 @@
 //! `topk(...)` converge without either front end special-casing the other's
 //! syntax.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1811,14 +1812,14 @@ fn lower_agg_intent(expr: &Expr) -> Result<AggIntent<ColumnRef>, LoweringError> 
                 AggSemantic::Quantile { fixed_q } => AggIntent::Quantile {
                     col: col(&agg_fn.params.args)?,
                     q: match fixed_q {
-                        Some(q) => q,
+                        Some(q) => Slot::Value(q),
                         // `WITHIN GROUP (ORDER BY x DESC)` reads the
                         // percentile from the top, as DataFusion does.
                         None => match agg_fn.params.order_by.first() {
                             Some(sort) if !sort.asc => {
-                                1.0 - extract_percentile_q(&agg_fn.params.args)?
+                                Slot::Value(1.0 - extract_percentile_q(&agg_fn.params.args)?)
                             }
-                            _ => extract_percentile_q(&agg_fn.params.args)?,
+                            _ => Slot::Value(extract_percentile_q(&agg_fn.params.args)?),
                         },
                     },
                 },

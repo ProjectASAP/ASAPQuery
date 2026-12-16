@@ -13,6 +13,7 @@ use planner_types::ir::properties::*;
 use planner_types::ir::schema::{DataType, Field, *};
 use planner_types::ir::NonASAPOp;
 use planner_types::ir::Predicate;
+use planner_types::ir::Slot;
 use planner_types::plan::materialized_view::MaterializedView;
 use planner_types::plan::physical_asap_dag::{
     EdgeRole, GroupingEdgeCompatibility, PhysicalASAPDAG, PhysicalASAPDAGEdge, PhysicalASAPDAGNode,
@@ -120,7 +121,7 @@ fn plan(
             node(
                 2,
                 PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Limit {
-                    n: Some(2),
+                    n: Some(Slot::Value(2)),
                     offset: 0,
                     partition_by: GroupKeys::by(vec![]),
                     child: 1,
@@ -555,7 +556,7 @@ fn windowed_plan(shift_ms: Option<i64>) -> PhysicalASAPDAG {
     nodes.push(node(
         2,
         NonASAPOp::TimeRange {
-            range: std::time::Duration::from_millis(5 * MINUTE_MS as u64),
+            range: Slot::Value(std::time::Duration::from_millis(5 * MINUTE_MS as u64)),
             kind: planner_types::ir::TimeRangeKind::Range,
             child: below_range,
         },
@@ -575,7 +576,7 @@ fn windowed_plan(shift_ms: Option<i64>) -> PhysicalASAPDAG {
     nodes.push(node(
         4,
         NonASAPOp::Limit {
-            n: Some(100),
+            n: Some(Slot::Value(100)),
             offset: 0,
             partition_by: GroupKeys::by(vec![]),
             child: 3,

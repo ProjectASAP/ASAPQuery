@@ -269,6 +269,8 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use crate::ir::Slot;
+
     use super::{renumber, with_promql_series_identity, SeriesIdentityError};
     use crate::ir::operator::arguments::{GroupKeys, Reduction, Source};
     use crate::ir::operator::AggIntent;
@@ -297,13 +299,13 @@ mod tests {
             ),
         });
         let instant = node(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Instant,
             child: scan,
         });
         node(NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(GroupKeys::without(vec![2])),
-            measures: vec![AggIntent::Sum { col: None }],
+            reduction: Slot::Value(Reduction::Reduce(GroupKeys::without(vec![2]))),
+            measures: vec![Slot::Value(AggIntent::Sum { col: None })],
             output_names: vec![String::new()],
             filters: vec![None],
             having,

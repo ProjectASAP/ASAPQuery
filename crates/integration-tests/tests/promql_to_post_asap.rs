@@ -6,6 +6,7 @@
 //! the summary-bound shape node by node, including the family `(Kind,
 //! Params)` committed on each edge's schema.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_integration_tests::fixtures::lower_promql;
@@ -190,7 +191,7 @@ fn value_ranked_topk_over_binary_ratio_finalizes_both_summary_operands() {
     let query = "topk(1, sum by(job)(increase(a[6h])) / sum by(job)(increase(b[6h])))";
     let root = lower_and_realize(query);
     let Some(NonASAPOp::Limit {
-        n: Some(1),
+        n: Some(Slot::Value(1)),
         offset: 0,
         child: sort,
         ..
@@ -349,7 +350,10 @@ fn execute_topk_reference(plan: &OperatorNode) -> Vec<(String, f64)> {
     ];
     let mut totals = BTreeMap::<String, f64>::new();
     for (name, job, timestamp, value) in samples {
-        if name != metric || timestamp <= 60_i64 - range.as_secs() as i64 || timestamp > 60 {
+        if name != metric
+            || timestamp <= 60_i64 - range.expect_value().as_secs() as i64
+            || timestamp > 60
+        {
             continue;
         }
         let labels = [("__name__", name), ("job", job)]
@@ -540,7 +544,7 @@ fn promql_quantile_of_rate_binds_kll_over_rate_accumulator() {
     else {
         panic!("expected TimeRange leaf, got {:?}", leaf.operator);
     };
-    assert_eq!(range.as_secs(), 300);
+    assert_eq!(range.expect_value().as_secs(), 300);
     assert!(matches!(scan.non_asap(), Some(NonASAPOp::Scan { .. })));
     assert!(
         leaf.schema

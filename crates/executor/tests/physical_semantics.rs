@@ -15,6 +15,7 @@ use planner_types::ir::schema::{DataType, Field, FieldDataType};
 use planner_types::ir::NonASAPOp;
 use planner_types::ir::Predicate;
 use planner_types::ir::ScalarExpr;
+use planner_types::ir::Slot;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload};
 use planner_types::stages::{Lifetime, StorageMedium};
 use std::sync::Arc;
@@ -811,8 +812,8 @@ fn global_extrema_bind_with_planner_derived_schema() {
         let node = PhysicalASAPDAGNode {
             id: 1,
             payload: PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Aggregate {
-                reduction: PlanReduction::Reduce(GroupKeys::by(vec![])),
-                measures: vec![measure],
+                reduction: Slot::Value(PlanReduction::Reduce(GroupKeys::by(vec![]))),
+                measures: vec![Slot::Value(measure)],
                 output_names: vec![result.name],
                 filters: vec![],
                 having: None,
@@ -1459,11 +1460,11 @@ fn measure_filters_keep_groups_without_matching_rows() {
     let plain = |t: DataType| FieldDataType::Plain(t);
     let node = planner_node(
         PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Plan::Reduce(GroupKeys::by(vec![0])),
+            reduction: Slot::Value(Plan::Reduce(GroupKeys::by(vec![0]))),
             measures: vec![
-                AggIntent::Count,
-                AggIntent::Sum { col: Some(1) },
-                AggIntent::Count,
+                Slot::Value(AggIntent::Count),
+                Slot::Value(AggIntent::Sum { col: Some(1) }),
+                Slot::Value(AggIntent::Count),
             ],
             output_names: vec!["c".into(), "s".into(), "all".into()],
             filters: vec![keep(), keep(), None],
@@ -1493,8 +1494,8 @@ fn filtered_sum_declared_non_null_is_rejected() {
     let (input, _) = filtered_input();
     let node = planner_node(
         PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Plan::Reduce(GroupKeys::by(vec![0])),
-            measures: vec![AggIntent::Sum { col: Some(1) }],
+            reduction: Slot::Value(Plan::Reduce(GroupKeys::by(vec![0]))),
+            measures: vec![Slot::Value(AggIntent::Sum { col: Some(1) })],
             output_names: vec!["s".into()],
             filters: vec![keep()],
             having: None,
@@ -1662,8 +1663,8 @@ fn exact_aggregate_node(
     PhysicalASAPDAGNode {
         id: 1,
         payload: PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Aggregate {
-            reduction: PlanReduction::Reduce(GroupKeys::by(vec![])),
-            measures: vec![measure],
+            reduction: Slot::Value(PlanReduction::Reduce(GroupKeys::by(vec![]))),
+            measures: vec![Slot::Value(measure)],
             output_names: vec![name.into()],
             filters: vec![],
             having: None,
@@ -1708,7 +1709,7 @@ fn a_global_aggregate_follows_its_input_rows_kind() {
         (
             AggIntent::Quantile {
                 col: Some(1),
-                q: 0.5,
+                q: Slot::Value(0.5),
             },
             2.0,
         ),

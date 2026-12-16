@@ -190,6 +190,7 @@ impl InputTimeAccess {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
+                | NonASAPOp::HoleRelation { .. }
                 | NonASAPOp::Filter { .. }
                 | NonASAPOp::Project { .. }
                 | NonASAPOp::Aggregate { .. }
@@ -455,6 +456,7 @@ pub fn windows_computed_from<P: TimeIndexedPlan>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::Slot;
 
     const FIVE_MINUTES: TimeWindow = TimeWindow {
         ends_before_evaluation_ms: 0,
@@ -523,8 +525,8 @@ mod tests {
             child: 0,
         });
         let aggregate = non_asap(NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
-            measures: vec![AggIntent::Rate],
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Rate)],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -563,7 +565,7 @@ mod tests {
             ),
             (
                 non_asap(NonASAPOp::TimeRange {
-                    range: Duration::from_secs(300),
+                    range: Slot::Value(Duration::from_secs(300)),
                     kind: TimeRangeKind::Range,
                     child: 0,
                 }),
@@ -627,7 +629,7 @@ mod tests {
             raw_data,
             // Read only by the walks down, which these tests do not run.
             operator: Operator::NonASAP(NonASAPOp::TimeRange {
-                range: std::time::Duration::from_secs(300),
+                range: Slot::Value(std::time::Duration::from_secs(300)),
                 kind: crate::ir::TimeRangeKind::Range,
                 child: 0,
             }),

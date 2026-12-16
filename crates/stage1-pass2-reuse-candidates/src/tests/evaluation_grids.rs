@@ -1,4 +1,5 @@
 //! Steps 4 to 6: the evaluation grid of each group, per query reaching it.
+use asap_types::ir::Slot;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -63,8 +64,8 @@ fn sum_over_time_in_a_subquery(
         memo,
         Operator::NonASAP(NonASAPOp::Aggregate {
             child: subquery,
-            reduction: Reduction::PerEntity,
-            measures: vec![AggIntent::Max { col: None }],
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Max { col: None })],
             output_names: vec![String::new()],
             filters: vec![None],
             having: None,

@@ -35,6 +35,7 @@
 //! `Err`, never panics. The pinned per-query outcomes document today's real
 //! coverage so a regression (or a future improvement) is visible, not silent.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql_dialect, SqlCatalog, SqlError as LoweringError};
@@ -214,13 +215,13 @@ async fn corpus_lowering_matches_the_pinned_per_query_outcome() {
     );
 }
 
-fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<AggIntent>)> {
+fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggIntent>>)> {
     match node.expect_non_asap() {
         NonASAPOp::Aggregate {
             reduction,
             measures,
             ..
-        } => Some((reduction.expect_reduce(), measures)),
+        } => Some((reduction.expect_value().expect_reduce(), measures)),
         NonASAPOp::Project { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Sort { child, .. }
@@ -251,7 +252,7 @@ async fn top_k_queries_are_count_grouped_by_prefix() {
             idx + 1
         );
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Count]),
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)]),
             "q{} ({label}) expected a single Count aggregate, got {measures:?}",
             idx + 1
         );

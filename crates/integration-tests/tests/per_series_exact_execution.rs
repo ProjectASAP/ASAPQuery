@@ -6,6 +6,7 @@
 //! the plan's `Scan`, as a runtime binds them, and its `TimeRange` keeps the
 //! window.
 
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -34,7 +35,7 @@ fn per_entity_plan(query: &str) -> Rc<OperatorNode> {
         matches!(
             root.non_asap(),
             Some(NonASAPOp::Aggregate {
-                reduction: Reduction::PerEntity,
+                reduction: Slot::Value(Reduction::PerEntity),
                 ..
             })
         ),
@@ -490,13 +491,15 @@ fn per_entity_distinct_count_reads_every_column() {
     schema.time_index = Some(0);
     schema.closed = true;
     let root = node(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![asap_types::ir::operator::AggIntent::Cardinality { cols: vec![1, 2] }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(
+            asap_types::ir::operator::AggIntent::Cardinality { cols: vec![1, 2] },
+        )],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
         child: node(NonASAPOp::TimeRange {
-            range: std::time::Duration::from_secs(300),
+            range: Slot::Value(std::time::Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: node(NonASAPOp::Scan {
                 source: Source::Table {

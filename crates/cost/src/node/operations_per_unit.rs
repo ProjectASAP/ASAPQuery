@@ -59,6 +59,7 @@
 
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 use asap_types::summary_type::{
     ExactKind, SamplingKind, SamplingParams, SketchParams, StatModelKind, StatModelParams,
     WaveletKind, WaveletParams,
@@ -1249,7 +1250,7 @@ pub(crate) fn estimate_terms_per_group(
 /// 28 more.
 pub(crate) fn hash_aggregate_terms_per_row(
     grouping_key_count: u64,
-    measures: &[AggIntent],
+    measures: &[Slot<AggIntent>],
     rows: u64,
     group_count: u64,
     distinct_values: u64,
@@ -1266,7 +1267,7 @@ pub(crate) fn hash_aggregate_terms_per_row(
         .iter()
         .fold(NodeCostTerms::default(), |terms, measure| {
             terms.plus_terms(&aggregate_measure_terms_per_row(
-                measure,
+                measure.expect_value(),
                 rows,
                 group_count,
                 rows_per_group,

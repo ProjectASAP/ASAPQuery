@@ -7,6 +7,7 @@ use super::*;
 use crate::ir::operator::arguments::Reduction;
 use crate::ir::schema::FieldDataType;
 use crate::ir::NonASAPOp;
+use crate::ir::Slot;
 use crate::stages::logical::group::MemoGroupAsInput;
 use crate::stages::LogicalPropertiesError;
 use crate::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic};
@@ -170,8 +171,10 @@ fn find_or_add_group_returns_an_error_for_an_expression_with_no_schema() {
         .find_or_add_group(scan("latency", &[], vec![]))
         .unwrap();
     let out_of_range = Operator::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::by(vec![9]),
-        measures: vec![crate::ir::operator::agg_intent::AggIntent::Sum { col: Some(1) }],
+        reduction: Slot::Value(Reduction::by(vec![9])),
+        measures: vec![Slot::Value(
+            crate::ir::operator::agg_intent::AggIntent::Sum { col: Some(1) },
+        )],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,

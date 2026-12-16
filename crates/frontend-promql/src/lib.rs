@@ -114,6 +114,7 @@ pub fn lower_promql_query_workload(
 
 #[cfg(test)]
 mod tests {
+    use asap_types::ir::Slot;
     use std::rc::Rc;
     use std::time::Duration;
 
@@ -148,6 +149,7 @@ mod tests {
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
                 optional_query_count: 0,
+                holes: Vec::new(),
             },
             data_workload: Some(DataWorkload {
                 arrival: DataArrival::Unknown,
@@ -173,7 +175,7 @@ mod tests {
                     NonASAPOp::Scan {
                         source: Source::TimeSeries { metric },
                         ..
-                    } => Some((metric.clone(), *range)),
+                    } => Some((metric.clone(), *range.expect_value())),
                     _ => None,
                 },
                 _ => None,
@@ -196,7 +198,7 @@ mod tests {
         };
         assert!(
             matches!(child.expect_non_asap(), NonASAPOp::TimeRange { range, kind, child }
-            if *range == Duration::from_secs(1)
+            if *range == Slot::Value(Duration::from_secs(1))
                 && *kind == TimeRangeKind::Instant
                 && matches!(child.expect_non_asap(), NonASAPOp::Scan { .. }))
         );
@@ -237,7 +239,7 @@ mod tests {
         };
         assert!(
             matches!(child.expect_non_asap(), NonASAPOp::TimeRange { range, kind, child }
-            if *range == Duration::from_secs(300)
+            if *range == Slot::Value(Duration::from_secs(300))
                 && *kind == TimeRangeKind::Range
                 && matches!(child.expect_non_asap(), NonASAPOp::Scan { .. }))
         );

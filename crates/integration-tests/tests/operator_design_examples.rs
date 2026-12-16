@@ -5,6 +5,7 @@ use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, ScalarExpr};
 use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
 use std::rc::Rc;
@@ -69,7 +70,7 @@ async fn sql_sum_projection_before_and_after_summary_rewrite() {
             ..
         }) = node.non_asap()
         {
-            let [AggIntent::Sum { col: Some(column) }] = measures.as_slice() else {
+            let [Slot::Value(AggIntent::Sum { col: Some(column) })] = measures.as_slice() else {
                 panic!()
             };
             let state = Rc::new(
@@ -79,7 +80,7 @@ async fn sql_sum_projection_before_and_after_summary_rewrite() {
                     input: SummaryUpdate::column(ColumnRef::Named(
                         child.schema.fields[*column].name.clone(),
                     )),
-                    reduction: reduction.clone(),
+                    reduction: reduction.expect_value().clone(),
                     filter: None,
                 }))
                 .unwrap(),

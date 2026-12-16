@@ -13,6 +13,7 @@ use planner_types::ir::properties::*;
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::ir::schema::{DataType, *};
 use planner_types::ir::NonASAPOp;
+use planner_types::ir::Slot;
 use planner_types::ir::{ASAPOp, TimeRangeKind};
 use planner_types::plan::physical_asap_dag::{
     EdgeRole, GroupingEdgeCompatibility, PhysicalASAPDAG, PhysicalASAPDAGEdge, PhysicalASAPDAGNode,
@@ -133,7 +134,7 @@ fn summary_projection_survives_recovery() {
             raw_node(
                 3,
                 NonASAPOp::TimeRange {
-                    range: Duration::from_secs(60),
+                    range: Slot::Value(Duration::from_secs(60)),
                     kind: TimeRangeKind::Range,
                     child: 2,
                 },

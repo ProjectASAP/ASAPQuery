@@ -1,5 +1,6 @@
 use super::*;
 use crate::ir::properties::ExecutionTiming;
+use crate::ir::Slot;
 use crate::ir::{ASAPOp, Operator};
 use crate::stages::{
     producer_satisfies_physical_requirements, CandidateForMemoGroupId, ExecutionContext, Lifetime,
@@ -108,7 +109,7 @@ fn memo() -> Memo {
         memo.add_candidate(group, candidate).unwrap();
     }
     let operator = Operator::NonASAP(NonASAPOp::TimeRange {
-        range: std::time::Duration::from_secs(300),
+        range: Slot::Value(std::time::Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: scan,
     });

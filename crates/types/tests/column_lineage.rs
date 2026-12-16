@@ -4,6 +4,7 @@
 //! matchers) is `scan_predicates_lift_and_their_states_merge` in
 //! `memo_aggregate_coverage.rs`. Then a self-join's two scans, and the
 //! lineage and sign of PromQL match-grouping labels.
+use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
 use asap_types::ir::operator::arguments::{
@@ -96,8 +97,8 @@ fn an_hll_readout_renamed_to_the_aggregate_column_is_its_candidate() {
         .unwrap();
     let g3 = memo
         .find_or_add_group(Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::by(vec![0]),
-            measures: vec![AggIntent::Cardinality { cols: vec![1] }],
+            reduction: Slot::Value(Reduction::by(vec![0])),
+            measures: vec![Slot::Value(AggIntent::Cardinality { cols: vec![1] })],
             output_names: vec!["approx_distinct(dst)".into()],
             filters: vec![],
             having: None,

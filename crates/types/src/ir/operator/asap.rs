@@ -2,6 +2,7 @@
 //! The summary type (family and algorithm) is an operator argument; θ is a
 //! candidate's logical property.
 
+use crate::ir::Slot;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -340,6 +341,11 @@ impl<I: OperatorInput> ASAPOp<I> {
                     SketchStatistic::FrequencyL2 => ("frequency_l2", DataType::Float64),
                     SketchStatistic::FrequencyEntropy => ("frequency_entropy", DataType::Float64),
                     SketchStatistic::TopK { .. } => ("topk", DataType::Utf8),
+                    SketchStatistic::Rank { .. } => ("rank", DataType::Float64),
+                    SketchStatistic::GSum => ("gsum", DataType::Float64),
+                    SketchStatistic::Membership { .. } => ("membership", DataType::Bool),
+                    SketchStatistic::PartialKeySum { .. } => ("count", DataType::Int64),
+                    SketchStatistic::Sample => ("sample", DataType::Float64),
                 };
                 if matches!(
                     summary_build(summary_input),
@@ -432,9 +438,10 @@ impl<I: OperatorInput> ASAPOp<I> {
                         }
                     };
                     let measure = match evaluation {
-                        PopulationStatistic::Quantile { q } => {
-                            AggIntent::Quantile { q: *q, col: column }
-                        }
+                        PopulationStatistic::Quantile { q } => AggIntent::Quantile {
+                            q: Slot::Value(*q),
+                            col: column,
+                        },
                         PopulationStatistic::Sum => AggIntent::Sum { col: column },
                         PopulationStatistic::Count => AggIntent::Count,
                         PopulationStatistic::Average => AggIntent::Avg { col: column },
@@ -442,8 +449,8 @@ impl<I: OperatorInput> ASAPOp<I> {
                     };
                     crate::ir::NonASAPOp::Aggregate {
                         child: source.clone(),
-                        reduction: Reduction::Reduce(keys),
-                        measures: vec![measure],
+                        reduction: Slot::Value(Reduction::Reduce(keys)),
+                        measures: vec![Slot::Value(measure)],
                         output_names: vec![String::new()],
                         filters: vec![],
                         having: None,
@@ -929,8 +936,8 @@ pub(crate) fn finalized_aggregate<J: OperatorInput>(
     })?;
     Ok(Some(NonASAPOp::Aggregate {
         child: source.clone(),
-        reduction: reduction.clone(),
-        measures: vec![measure],
+        reduction: Slot::Value(reduction.clone()),
+        measures: vec![Slot::Value(measure)],
         output_names: vec![String::new()],
         // A filtered SUM/MIN/MAX is NULL for a group without a matching
         // row.
@@ -955,7 +962,7 @@ fn finalized_schema<J: OperatorInput>(
     let value_result = match &aggregate {
         Some(aggregate @ NonASAPOp::Aggregate { reduction, .. }) => {
             let aggregate_schema = aggregate.output_schema()?;
-            match reduction {
+            match reduction.expect_value() {
                 Reduction::PerEntity => aggregate_schema
                     .column_id("value")
                     .and_then(|i| aggregate_schema.fields.get(i).cloned()),

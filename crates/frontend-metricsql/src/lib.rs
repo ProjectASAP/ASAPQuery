@@ -1,5 +1,6 @@
 //! MetricsQL AST → the name-based `UnresolvedOp` tree → the unified operator DAG.
 
+use asap_types::ir::Slot;
 use std::{rc::Rc, time::Duration};
 
 use asap_frontend_common::{resolve_root, UnresolvedOp as U, UnresolvedScalar};
@@ -229,7 +230,7 @@ impl Lowerer<'_> {
             RollupFunction::AbsentOverTime => AggIntent::AbsentOverTime,
             RollupFunction::QuantileOverTime => AggIntent::Quantile {
                 col: None,
-                q: number_arg(&function.args, 0)?,
+                q: Slot::Value(number_arg(&function.args, 0)?),
             },
             _ => {
                 return Err(unsupported(format!(
@@ -290,7 +291,7 @@ impl Lowerer<'_> {
             AggregateFunction::Group => AggIntent::Group,
             AggregateFunction::Quantile => AggIntent::Quantile {
                 col: None,
-                q: number_arg(&expr.args, 0)?,
+                q: Slot::Value(number_arg(&expr.args, 0)?),
             },
             _ => return Err(unsupported(format!("aggregate `{}`", expr.name()))),
         };

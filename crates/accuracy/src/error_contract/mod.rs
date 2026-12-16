@@ -7,6 +7,7 @@ use asap_types::ir::operator::{AggIntent, Reduction};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, ScalarExpr};
 use asap_types::stages::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::summary_type::{ExactKind, SummaryInputExpr};
@@ -95,18 +96,21 @@ pub(crate) fn error_contract(
                 ..
             } if filters.iter().all(Option::is_none)
                 && !measures.is_empty()
-                && keys_copied_from_a_source(memo, *child, reduction) =>
+                && keys_copied_from_a_source(memo, *child, reduction.expect_value()) =>
             {
                 let child_schema = &memo.groups()[child.0 as usize].group_properties.schema;
                 let mut factor: f64 = 0.0;
                 for measure in measures {
                     match measure {
-                        AggIntent::Count => {}
-                        AggIntent::Min { .. } | AggIntent::Max { .. } if extremum_metric => {
+                        Slot::Value(AggIntent::Count) => {}
+                        Slot::Value(AggIntent::Min { .. }) | Slot::Value(AggIntent::Max { .. })
+                            if extremum_metric =>
+                        {
                             factor = factor.max(1.0)
                         }
-                        AggIntent::Avg { .. } if absolute => factor = factor.max(1.0),
-                        AggIntent::Sum { col } | AggIntent::Avg { col }
+                        Slot::Value(AggIntent::Avg { .. }) if absolute => factor = factor.max(1.0),
+                        Slot::Value(AggIntent::Sum { col })
+                        | Slot::Value(AggIntent::Avg { col })
                             if metric == AccuracyMetric::Relative
                                 && col
                                     .or_else(|| {

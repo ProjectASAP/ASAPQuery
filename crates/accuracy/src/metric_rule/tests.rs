@@ -5,6 +5,7 @@ use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{CompareOpKind, ScalarValue};
+use asap_types::ir::Slot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate};
 use asap_types::stages::{MemoQuery, RootPruneReason, ValueSign};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
@@ -134,8 +135,8 @@ fn the_metric_rule_cuts_the_readout_edges_and_keeps_the_exact_division() {
         &mut memo,
         Operator::NonASAP(NonASAPOp::Aggregate {
             child: sum,
-            reduction: Reduction::by(vec![0]),
-            measures: vec![AggIntent::Avg { col: None }],
+            reduction: Slot::Value(Reduction::by(vec![0])),
+            measures: vec![Slot::Value(AggIntent::Avg { col: None })],
             output_names: vec!["avg".into()],
             filters: vec![None],
             having: None,
@@ -215,8 +216,8 @@ fn avg_of_readouts_under_a_relative_target_reads_exact_only() {
         &mut memo,
         Operator::NonASAP(NonASAPOp::Aggregate {
             child: p99.result,
-            reduction: Reduction::by(vec![]),
-            measures: vec![AggIntent::Avg { col: None }],
+            reduction: Slot::Value(Reduction::by(vec![])),
+            measures: vec![Slot::Value(AggIntent::Avg { col: None })],
             output_names: vec!["avg".into()],
             filters: vec![None],
             having: None,
@@ -263,8 +264,8 @@ fn avg_of_readouts_of_values_of_one_sign_keeps_the_ddsketch_edge() {
             &mut memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child: p99.result,
-                reduction: Reduction::by(vec![]),
-                measures: vec![AggIntent::Avg { col: None }],
+                reduction: Slot::Value(Reduction::by(vec![])),
+                measures: vec![Slot::Value(AggIntent::Avg { col: None })],
                 output_names: vec!["avg".into()],
                 filters: vec![None],
                 having: None,
@@ -364,8 +365,8 @@ fn a_sum_of_negated_or_absolute_readouts_keeps_the_ddsketch_edge() {
             &mut memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child: mapped,
-                reduction: Reduction::by(vec![]),
-                measures: vec![AggIntent::Sum { col: None }],
+                reduction: Slot::Value(Reduction::by(vec![])),
+                measures: vec![Slot::Value(AggIntent::Sum { col: None })],
                 output_names: vec!["sum".into()],
                 filters: vec![None],
                 having: None,
@@ -453,8 +454,8 @@ fn a_count_reads_its_input_in_any_metric() {
         &mut memo,
         Operator::NonASAP(NonASAPOp::Aggregate {
             child: p99.result,
-            reduction: Reduction::by(vec![]),
-            measures: vec![AggIntent::Count],
+            reduction: Slot::Value(Reduction::by(vec![])),
+            measures: vec![Slot::Value(AggIntent::Count)],
             output_names: vec!["count".into()],
             filters: vec![None],
             having: None,
@@ -496,8 +497,8 @@ fn a_counts_input_edge_from_a_readout_holds_in_a_metric_its_output_does_not_allo
         &mut memo,
         Operator::NonASAP(NonASAPOp::Aggregate {
             child: p99,
-            reduction: Reduction::by(vec![]),
-            measures: vec![AggIntent::Count],
+            reduction: Slot::Value(Reduction::by(vec![])),
+            measures: vec![Slot::Value(AggIntent::Count)],
             output_names: vec!["count".into()],
             filters: vec![None],
             having: None,

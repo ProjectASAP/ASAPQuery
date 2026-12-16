@@ -1,6 +1,7 @@
 use asap_types::ir::operator::Source;
 use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{
     ExprSemantics, NonASAPOp, OperatorNode, OperatorResultKind, Predicate, ScalarExpr,
 };
@@ -46,8 +47,8 @@ fn aggregate_output_names_match_measures() {
     use asap_types::ir::operator::{AggIntent, Reduction};
     use asap_types::test_support::forwarders::validate_non_asap_inputs;
     let aggregate = |measures: Vec<AggIntent>, output_names: Vec<String>| NonASAPOp::Aggregate {
-        reduction: Reduction::by(vec![]),
-        measures,
+        reduction: Slot::Value(Reduction::by(vec![])),
+        measures: measures.into_iter().map(Slot::Value).collect(),
         output_names,
         filters: vec![],
         having: None,

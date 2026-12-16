@@ -5,6 +5,7 @@ use asap_executor::{
     runtime::{Limits, RunContext, Scope},
     values::{Batch, Value},
 };
+use planner_types::ir::Slot;
 
 use planner_types::ir::operator::{GroupKeys, Reduction};
 use planner_types::ir::properties::*;
@@ -85,7 +86,7 @@ fn view_over_samples(family: FieldDataType, scan: usize) -> [PhysicalASAPDAGNode
         node(
             scan + 1,
             PhysicalASAPOperatorPayload::NonASAP(planner_types::ir::NonASAPOp::TimeRange {
-                range: std::time::Duration::from_secs(60),
+                range: Slot::Value(std::time::Duration::from_secs(60)),
                 kind: planner_types::ir::TimeRangeKind::Range,
                 child: scan,
             }),

@@ -27,6 +27,7 @@
 #![allow(non_snake_case)]
 
 use asap_frontend_promql::PromqlError as LoweringError;
+use asap_types::ir::Slot;
 #[path = "../../support.rs"]
 mod support;
 use std::rc::Rc;
@@ -60,7 +61,7 @@ fn intents(e: &OperatorNode) -> Vec<AggIntent> {
     let mut out = Vec::new();
     fn go(e: &OperatorNode, out: &mut Vec<AggIntent>) {
         if let Some(NonASAPOp::Aggregate { measures, .. }) = e.non_asap() {
-            out.extend(measures.iter().cloned());
+            out.extend(measures.iter().map(|m| m.expect_value().clone()));
         }
         for child in e.children() {
             go(child, out);
@@ -228,7 +229,10 @@ fn all_targets_missing_core_lowers() {
         &Reduction::by(vec![2]),
         "job grouping → col 2 in [ts, value, job]"
     );
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -316,8 +320,11 @@ fn without_grouping_lowers_to_the_exclusion_form() {
         panic!("expected a `min without` Aggregate on the LHS, got {lhs:?}");
     };
     assert!(
-        reduction.expect_reduce().is_without(),
+        reduction.expect_value().expect_reduce().is_without(),
         "grouping is the exclusion form"
     );
-    assert!(matches!(measures.as_slice(), [AggIntent::Min { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Min { .. })]
+    ));
 }

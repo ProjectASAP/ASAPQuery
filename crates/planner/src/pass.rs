@@ -13,6 +13,7 @@
 //! downstream consumers rely on.
 
 use asap_types::ir::schema::series_identity::SeriesIdentityError;
+use asap_types::ir::HoleId;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::WorkloadError;
 
@@ -35,10 +36,18 @@ impl<'a> OptimizationInput<'a> {
         Self { workload, models }
     }
 
+    /// Checks the workload, and that no query reads a hole: the planner
+    /// plans only queries whose values are all known.
     pub fn validate(&self) -> Result<(), OptimizationInputError> {
         self.workload
             .validate()
-            .map_err(OptimizationInputError::Workload)
+            .map_err(OptimizationInputError::Workload)?;
+        match self.workload.first_hole_read() {
+            Some((query_index, hole)) => {
+                Err(OptimizationInputError::HoleInQuery { query_index, hole })
+            }
+            None => Ok(()),
+        }
     }
 }
 
@@ -47,6 +56,10 @@ impl<'a> OptimizationInput<'a> {
 pub enum OptimizationInputError {
     #[error("workload: {0}")]
     Workload(WorkloadError),
+    /// Unsupported input: query `query_index` reads hole `hole`, which the
+    /// planner does not plan.
+    #[error("query {query_index} reads hole {}, which the planner does not plan", hole.0)]
+    HoleInQuery { query_index: usize, hole: HoleId },
 }
 
 // ── Output ───────────────────────────────────────────────────────────────

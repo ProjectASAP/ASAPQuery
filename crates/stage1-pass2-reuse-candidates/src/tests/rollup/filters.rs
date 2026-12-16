@@ -5,6 +5,7 @@ use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 
 use asap_types::ir::{ASAPOp, ExprSemantics, NonASAPOp, Operator, Predicate};
 use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
@@ -278,8 +279,8 @@ fn a_rejected_rollup_leaves_no_compensating_filter() {
             memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
                 child: rows,
-                reduction: Reduction::by(keys),
-                measures: vec![AggIntent::Count],
+                reduction: Slot::Value(Reduction::by(keys)),
+                measures: vec![Slot::Value(AggIntent::Count)],
                 output_names: vec!["count".into()],
                 filters: vec![None],
                 having: None,

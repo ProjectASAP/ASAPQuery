@@ -3,6 +3,7 @@
 //! over the `TimeRange` (and `TimeShift`s) over it as a candidate of the
 //! summary state group.
 
+use asap_types::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::edges::CandidateEdge;
@@ -142,7 +143,7 @@ pub(crate) fn add_chain_groups(
             let windows = add_group_computing_itself(
                 memo,
                 Operator::NonASAP(NonASAPOp::TimeRange {
-                    range: std::time::Duration::from_millis(path.window_ms),
+                    range: Slot::Value(std::time::Duration::from_millis(path.window_ms)),
                     kind: TimeRangeKind::Range,
                     child: top,
                 }),
@@ -473,7 +474,9 @@ fn chain_path(memo: &Memo, state: MemoGroupId) -> Option<ChainPath> {
     else {
         return None;
     };
-    let window_ms = u64::try_from(range.as_millis()).ok().filter(|&ms| ms > 0)?;
+    let window_ms = u64::try_from(range.expect_value().as_millis())
+        .ok()
+        .filter(|&ms| ms > 0)?;
     let (mut shifts, mut anchored_at_ms, mut rows) = (Vec::new(), None, *below);
     while let Operator::NonASAP(NonASAPOp::TimeShift { shift, child }) =
         &memo.groups()[rows.0 as usize].expression

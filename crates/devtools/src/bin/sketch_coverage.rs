@@ -52,8 +52,12 @@ fn analyze_corpus(
     let mut rejected = 0;
     let mut summaries = Vec::new();
     for (id, root) in roots {
-        let Ok(memo) = memo_of_queries(&[QueryRoot::Operator(root)], &[None], &Default::default())
-        else {
+        let Ok(memo) = memo_of_queries(
+            &[QueryRoot::Operator(root)],
+            &[None],
+            &Default::default(),
+            &[],
+        ) else {
             rejected += 1;
             continue;
         };

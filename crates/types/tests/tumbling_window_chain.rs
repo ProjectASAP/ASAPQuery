@@ -1,5 +1,6 @@
 //! A `SummaryTumblingWindowChain`: one state per window of its width, with
 //! no range and no window count (concepts doc, section 3, "Chain groups").
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -51,7 +52,7 @@ fn chain(input: Rc<OperatorNode>) -> Rc<OperatorNode> {
 #[test]
 fn a_chain_reads_an_instant_vector() {
     let ranged = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(MINUTE),
+        range: Slot::Value(Duration::from_millis(MINUTE)),
         kind: TimeRangeKind::Range,
         child: scan(),
     }))
@@ -148,7 +149,7 @@ fn five_minutes_an_hour_ago(input: Rc<OperatorNode>) -> Rc<OperatorNode> {
         child: input,
     }));
     node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(5 * MINUTE),
+        range: Slot::Value(Duration::from_millis(5 * MINUTE)),
         kind: TimeRangeKind::Range,
         child: shifted,
     }))
@@ -200,7 +201,7 @@ fn time_range_and_time_shift_select_a_chains_windows() {
     assert_eq!(selected.schema, windows.schema);
     let build = node(by_host(scan_with_host(), kll(), false));
     let over_build = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(5 * MINUTE),
+        range: Slot::Value(Duration::from_millis(5 * MINUTE)),
         kind: TimeRangeKind::Range,
         child: build,
     }))
@@ -213,7 +214,7 @@ fn time_range_and_time_shift_select_a_chains_windows() {
 #[test]
 fn an_instant_time_range_over_a_chain_is_rejected() {
     let instant = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(5 * MINUTE),
+        range: Slot::Value(Duration::from_millis(5 * MINUTE)),
         kind: TimeRangeKind::Instant,
         child: node(by_host(scan_with_host(), kll(), true)),
     }))

@@ -16,4 +16,8 @@ pub enum SchemaDerivationError {
     EmptyConcat,
     #[error("invalid per-series sample column: {0}")]
     InvalidSampleColumn(String),
+    /// An aggregate's grouping or measure is a hole, so its output columns
+    /// are known only once the hole is bound.
+    #[error("the output schema depends on hole {0}")]
+    SchemaDependsOnHole(String),
 }

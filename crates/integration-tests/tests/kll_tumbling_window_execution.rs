@@ -14,6 +14,7 @@ use asap_types::ir::operator::arguments::TimeShift;
 use asap_types::ir::operator::{GroupKeys, Reduction, Source};
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, OperatorNode, QueryRoot, TimeRangeKind};
 use asap_types::plan::materialized_view::{MaterializedView, ViewStateKey};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
@@ -85,7 +86,9 @@ fn fixture_with(k: u32) -> Fixture {
                 child: scan.clone(),
             }));
             let range = new(asap_types::ir::Operator::NonASAP(NonASAPOp::TimeRange {
-                range: std::time::Duration::from_millis(TUMBLING_WINDOW_WIDTH_MS as u64),
+                range: Slot::Value(std::time::Duration::from_millis(
+                    TUMBLING_WINDOW_WIDTH_MS as u64,
+                )),
                 kind: TimeRangeKind::Range,
                 child: shifted,
             }));

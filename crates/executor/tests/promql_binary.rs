@@ -13,6 +13,7 @@ use planner_types::ir::scalar::ArithmeticOpKind;
 use planner_types::ir::schema::{DataType, Field, FieldDataType};
 use planner_types::ir::ASAPOp;
 use planner_types::ir::BinaryOperator;
+use planner_types::ir::Slot;
 use planner_types::plan::physical_asap_dag::{
     EdgeRole, GroupingEdgeCompatibility, PhysicalASAPDAG, PhysicalASAPDAGEdge, PhysicalASAPDAGNode,
     PhysicalASAPOperatorPayload, WindowEdgeCompatibility,
@@ -384,7 +385,7 @@ fn stored_series_evaluations_support_filters_and_sets() {
                         ),
                         6 => PhysicalASAPOperatorPayload::NonASAP(
                             planner_types::ir::NonASAPOp::TimeRange {
-                                range: Duration::from_secs(60),
+                                range: Slot::Value(Duration::from_secs(60)),
                                 kind: planner_types::ir::TimeRangeKind::Range,
                                 child: 5,
                             },

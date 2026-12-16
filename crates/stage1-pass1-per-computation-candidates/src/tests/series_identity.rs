@@ -1,3 +1,4 @@
+use asap_types::ir::Slot;
 use std::time::Duration;
 
 use super::{memo_printout, quantile, selector};
@@ -68,7 +69,7 @@ fn an_open_per_series_aggregate_offers_no_renamed_readout() {
     let rows = group(
         &mut memo,
         Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: scan,
         }),

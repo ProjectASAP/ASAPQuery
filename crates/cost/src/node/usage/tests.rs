@@ -1,5 +1,6 @@
 //! Tests of [`super::node_resource_usage_and_cost`].
 
+use asap_types::ir::Slot;
 use std::time::Duration;
 
 use asap_types::ir::properties::ExecutionDataState;
@@ -72,7 +73,7 @@ fn a_merge_over_a_chain_s_windows_outputs_one_state_per_group() {
         },
     };
     let windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -154,7 +155,7 @@ fn an_operator_keeping_its_input_window_over_a_chain_or_its_windows_selects_what
         child: 0,
     }));
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -228,7 +229,7 @@ fn a_merge_over_a_chain_s_windows_is_costed_by_the_chain_s_family() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -394,7 +395,7 @@ fn a_merge_over_a_rate_chain_s_windows_is_costed_by_the_rate_accumulator() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -588,7 +589,7 @@ fn a_per_series_aggregate_costs_more_per_row_at_a_lower_sample_rate() {
     use asap_types::ir::operator::AggIntent;
     let settings = CostInputs::default();
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -605,8 +606,8 @@ fn a_per_series_aggregate_costs_more_per_row_at_a_lower_sample_rate() {
             ])
         },
         ..node(Payload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
-            measures: vec![AggIntent::Max { col: None }],
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Max { col: None })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -646,13 +647,13 @@ fn a_grouping_visits_each_group_once_per_raw_batch_of_the_declared_width() {
     use crate::node::operations_per_unit::OPERATIONS_PER_GROUP_PER_RAW_BATCH;
     use asap_types::ir::operator::AggIntent;
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Max { col: None }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Max { col: None })],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -690,7 +691,7 @@ fn a_query_time_rate_build_costs_more_per_row_at_a_lower_sample_rate() {
     let settings = CostInputs::default();
     let rate = FieldDataType::ExactAggregate(ExactKind::Counter, ExactParams::Counter);
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -837,8 +838,8 @@ fn a_grouping_counts_raw_batches_from_the_time_its_input_spans() {
     kept.output_facts.statistics.rows = 30_000;
     kept.output_facts.statistics.bytes /= 10;
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Max { col: None }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Max { col: None })],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -899,7 +900,7 @@ fn a_sort_limit_dedup_and_concat_pass_on_the_time_their_raw_rows_span() {
             child: 0,
         }),
         Payload::NonASAP(NonASAPOp::Limit {
-            n: Some(10),
+            n: Some(Slot::Value(10)),
             offset: 0,
             partition_by: GroupKeys::default(),
             child: 0,
@@ -926,8 +927,10 @@ fn a_sort_limit_dedup_and_concat_pass_on_the_time_their_raw_rows_span() {
     );
     // A concat with an input that is not raw rows outputs no raw rows.
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![asap_types::ir::operator::AggIntent::Max { col: None }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(asap_types::ir::operator::AggIntent::Max {
+            col: None,
+        })],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -998,7 +1001,7 @@ fn a_merge_reading_one_state_per_group_passes_it_through() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let window = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(10),
+        range: Slot::Value(Duration::from_secs(10)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -1105,7 +1108,7 @@ fn sql_aggregate_operations_per_row(
     let range = PhysicalASAPDAGNode {
         output_schema: schema,
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -1115,8 +1118,8 @@ fn sql_aggregate_operations_per_row(
     rows.output_facts.unchanged_columns = ["job", "region", "instance", "user_id", "value"].into();
     let names = measures.iter().map(|_| String::new()).collect();
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::by(keys),
-        measures,
+        reduction: Slot::Value(Reduction::by(keys)),
+        measures: measures.into_iter().map(Slot::Value).collect(),
         output_names: names,
         filters: vec![],
         having: None,
@@ -1268,7 +1271,7 @@ fn http_distinct_count_operations_per_row(
     let range = PhysicalASAPDAGNode {
         output_schema: schema,
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(rows / 10_000),
+            range: Slot::Value(Duration::from_secs(rows / 10_000)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -1277,8 +1280,8 @@ fn http_distinct_count_operations_per_row(
     input.output_schema = &range.output_schema;
     input.output_facts.unchanged_columns = ["region", "service", "instance", "user_id"].into();
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::by(keys),
-        measures: vec![AggIntent::Cardinality { cols: vec![4] }],
+        reduction: Slot::Value(Reduction::by(keys)),
+        measures: vec![Slot::Value(AggIntent::Cardinality { cols: vec![4] })],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -1366,7 +1369,7 @@ fn a_kmv_build_costs_per_retained_hash_it_compares() {
     let range = PhysicalASAPDAGNode {
         output_schema: schema,
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -1410,7 +1413,7 @@ fn user_id_sketch_detail(
     let range = PhysicalASAPDAGNode {
         output_schema: schema,
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -1509,7 +1512,7 @@ fn a_kmv_build_charges_its_measured_time_per_row() {
     let range = PhysicalASAPDAGNode {
         output_schema: schema,
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -1814,7 +1817,7 @@ fn query_time_memory_is_held_only_while_the_node_computes() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let input = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -1896,7 +1899,7 @@ fn a_query_time_scan_reads_what_its_consumers_read_and_keeps_its_retention() {
         }))
     };
     let instant = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(1),
+        range: Slot::Value(Duration::from_secs(1)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -2678,7 +2681,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
     )
     .unwrap();
     let mut windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(range_s),
+        range: Slot::Value(Duration::from_secs(range_s)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -2812,7 +2815,7 @@ fn a_per_series_aggregate_charges_the_labels_it_carries() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let rows = node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }));
@@ -2841,8 +2844,8 @@ fn a_per_series_aggregate_charges_the_labels_it_carries() {
     };
     let ms_per_row = |labels: &[&str]| {
         let mut aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
-            measures: vec![AggIntent::Sum { col: None }],
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Sum { col: None })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -2930,7 +2933,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             &[asap_types::ir::schema::PROMQL_SERIES_IDENTITY],
         ),
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(3_600),
+            range: Slot::Value(Duration::from_secs(3_600)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -3172,8 +3175,8 @@ fn assert_close(a: f64, b: f64, relative: f64, what: &str) {
 /// query-time per-series aggregate of `measure` over 5 min of `latency`.
 fn per_series_aggregate(measure: asap_types::ir::operator::AggIntent) -> PhysicalASAPDAGNode {
     node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![measure],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(measure)],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,
@@ -3184,7 +3187,7 @@ fn per_series_aggregate(measure: asap_types::ir::operator::AggIntent) -> Physica
 /// A 5 min `TimeRange` (its producer in [`raw_rows`]).
 fn five_minute_range() -> PhysicalASAPDAGNode {
     node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(300),
+        range: Slot::Value(Duration::from_secs(300)),
         kind: TimeRangeKind::Range,
         child: 0,
     }))
@@ -3301,7 +3304,10 @@ fn a_quantile_aggregate_keeps_its_rounding_outside_the_constants() {
     let settings = CostInputs::default();
     let data = thousand_series_sampled_every(1_000);
     let range = five_minute_range();
-    let aggregate = per_series_aggregate(AggIntent::Quantile { q: 0.99, col: None });
+    let aggregate = per_series_aggregate(AggIntent::Quantile {
+        q: Slot::Value(0.99),
+        col: None,
+    });
     let rows = || [raw_rows(&range, "latency", 300_000, 300_000)];
     let terms = crate::node_cost_terms(&aggregate, &rows(), None, &data, &settings).unwrap();
     let units = &terms.units_per_constant;
@@ -3432,7 +3438,10 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
     let range = five_minute_range();
     for measure in [
         AggIntent::Max { col: None },
-        AggIntent::Quantile { q: 0.99, col: None },
+        AggIntent::Quantile {
+            q: Slot::Value(0.99),
+            col: None,
+        },
         AggIntent::Sum { col: None },
     ] {
         let aggregate = per_series_aggregate(measure.clone());
@@ -3617,8 +3626,8 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
     }
     for keys in [vec![], vec![1]] {
         let count = node(Payload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::by(keys.clone()),
-            measures: vec![AggIntent::Cardinality { cols: vec![4] }],
+            reduction: Slot::Value(Reduction::by(keys.clone())),
+            measures: vec![Slot::Value(AggIntent::Cardinality { cols: vec![4] })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,
@@ -3834,7 +3843,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
             child: 0,
         }),
         Payload::NonASAP(NonASAPOp::Limit {
-            n: Some(10),
+            n: Some(Slot::Value(10)),
             offset: 0,
             partition_by: GroupKeys::default(),
             child: 0,
@@ -4072,7 +4081,7 @@ fn rows_of<'a>(producer: &'a PhysicalASAPDAGNode, rows: u64) -> ProducerOutput<'
 /// A one-minute `TimeRange` over node 0.
 fn one_minute_range() -> PhysicalASAPDAGNode {
     node(Payload::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(60),
+        range: Slot::Value(Duration::from_secs(60)),
         kind: TimeRangeKind::Range,
         child: 0,
     }))
@@ -4164,17 +4173,20 @@ fn aggregate_needs_every_measure() {
     let range = one_minute_range();
     let aggregate = |measures: Vec<AggIntent>| {
         node(Payload::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(GroupKeys::none()),
+            reduction: Slot::Value(Reduction::Reduce(GroupKeys::none())),
             output_names: vec![String::new(); measures.len()],
             filters: vec![None; measures.len()],
-            measures,
+            measures: measures.into_iter().map(Slot::Value).collect(),
             having: None,
             child: 0,
         }))
     };
     let both = aggregate(vec![
         AggIntent::Sum { col: None },
-        AggIntent::Quantile { col: None, q: 0.5 },
+        AggIntent::Quantile {
+            col: None,
+            q: Slot::Value(0.5),
+        },
     ]);
     let usage = node_resource_usage_and_cost(
         &both,
@@ -4274,7 +4286,7 @@ fn counter_sketch_charges_ms(shape: &CounterSketchShape) -> CounterSketchCharges
     let rows_node = PhysicalASAPDAGNode {
         output_schema: rows_schema.clone(),
         ..node(Payload::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(60),
+            range: Slot::Value(Duration::from_secs(60)),
             kind: TimeRangeKind::Range,
             child: 0,
         }))
@@ -4903,8 +4915,8 @@ fn a_negating_projection_drops_the_non_negative_fact() {
     let settings = CostInputs::default();
     let data = DataWorkload::default();
     let sums = node(Payload::NonASAP(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Sum { col: None }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Sum { col: None })],
         output_names: vec![String::new()],
         filters: vec![],
         having: None,

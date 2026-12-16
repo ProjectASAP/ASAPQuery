@@ -14,6 +14,7 @@ use super::non_asap::NonASAPOp;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OperatorKind {
     Scan,
+    HoleRelation,
     Values,
     Filter,
     Project,
@@ -56,6 +57,7 @@ impl OperatorKind {
         match operator {
             Operator::NonASAP(op) => match op {
                 NonASAPOp::Scan { .. } => Self::Scan,
+                NonASAPOp::HoleRelation { .. } => Self::HoleRelation,
                 NonASAPOp::Values { .. } => Self::Values,
                 NonASAPOp::Filter { .. } => Self::Filter,
                 NonASAPOp::Project { .. } => Self::Project,

@@ -1,0 +1,1526 @@
+//! Holes in the IR and in the memo (tests T3 to T5, T11 to T37 and T45
+//! to T48 of the holes test plan). The lowering with holes
+//! (`lower_intents_with_holes`) turns each row hole into a semi- or anti-join
+//! with a `HoleRelation` leaf and each operator hole into a
+//! `Slot::Hole`; the memo derives `reads_holes` and `binding_time` (rule
+//! R0). The planner plans `lower_intents`'s workload, and refuses a query
+//! that reads a hole.
+//!
+//! Expected values are written by hand from the SIL text and the design,
+//! never computed by the code under test. A slot is replaced by a hole
+//! through `asap_types::test_support::holes`.
+
+use asap_types::ir::Slot;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::time::Duration;
+
+use asap_frontend_promql::lower_promql_query_workload;
+use asap_frontend_sil::parse_intents;
+use asap_frontend_sql::lower_sql;
+use asap_planner::intent::{
+    lower_intents, lower_intents_with_holes, IntentPlanningOptions, IntentsWithHoles,
+    LoweredIntents, QueryWithHoles,
+};
+use asap_planner::{optimize, OptimizationInput, PlanningModels, SqlCatalog, Stage1ToStage3Pass};
+use asap_stage0_memo::memo_of_queries;
+use asap_types::ir::operator::arguments::{JoinKind, Source};
+use asap_types::ir::operator::input::OperatorInput;
+use asap_types::ir::scalar::expr_ir::CompareOpKind;
+use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::{
+    ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, OperatorResultKind, Predicate,
+    QueryRoot, ScalarExpr, TimeRangeKind,
+};
+use asap_types::stages::{BindingTime, Memo, MemoGroup, MemoGroupError, MemoGroupId};
+use asap_types::test_support::holes::{
+    hole_relation, hole_relation_id, hole_relations_in, holes_in, pointer_to, walk, with_hole,
+};
+use asap_types::workload::parsed_workload::ParsedWorkload;
+use asap_types::workload::{
+    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, WeightedValue,
+};
+use serde_json::{json, Value};
+
+// ── Fixtures ────────────────────────────────────────────────────────────
+
+/// `(ts, host, user, dst, bytes, latency, region, service)`.
+fn table_schema() -> Schema {
+    Schema::with_time_index(
+        vec![
+            Field::plain("ts", DataType::Timestamp, false),
+            Field::plain("host", DataType::Utf8, false),
+            Field::plain("user", DataType::Utf8, false),
+            Field::plain("dst", DataType::Utf8, false),
+            Field::plain("bytes", DataType::Float64, false),
+            Field::plain("latency", DataType::Float64, false),
+            Field::plain("region", DataType::Utf8, false),
+            Field::plain("service", DataType::Utf8, false),
+        ],
+        0,
+        vec![],
+    )
+}
+
+const HOST: usize = 1;
+const DST: usize = 3;
+const BYTES: usize = 4;
+/// The first column of a hole relation joined to a table: `left ++ right`.
+const WIDTH: usize = 8;
+
+/// `flows` and `auth`; `events`, whose `host` may be NULL; `packets`, with
+/// an Int64 `port` after the other columns.
+fn catalog() -> SqlCatalog {
+    let mut events = table_schema();
+    events.fields[HOST].nullable = true;
+    let mut packets = table_schema();
+    packets
+        .fields
+        .push(Field::plain("port", DataType::Int64, false));
+    SqlCatalog::new()
+        .with_table("flows", table_schema())
+        .with_table("auth", table_schema())
+        .with_table("events", events)
+        .with_table("packets", packets)
+}
+
+/// 300 hosts, 1000 users, 1000 rows a second, in both tables.
+fn data() -> DataWorkload {
+    serde_json::from_value(json!({
+        "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+        "sources": {
+            "flows": {"distinct_values_per_label": {"host": 300, "user": 1000}, "rows_held": 100_000_000},
+            "auth": {"distinct_values_per_label": {"host": 300, "user": 1000}, "rows_held": 100_000_000},
+        },
+    }))
+    .unwrap()
+}
+
+/// The design's triage intent: q1 binds `$Y` to the top 3 hosts each
+/// round, q2 counts users of those hosts.
+const TRIAGE_Q1: &str = "q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows
+    WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 3 REQUIRE EXACT;";
+const TRIAGE_Q2: &str = "q2: WITH RATE 0.1 SELECT user, count(*) FROM auth
+    WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;";
+/// `$T`: one row, the largest byte count.
+const THR_Q1: &str = "q1 EVERY 10s: ($T) := SELECT max(bytes) AS m FROM flows REQUIRE EXACT;";
+
+/// `queries` as intent `name`, every 10 s.
+fn intent_text(name: &str, queries: &str) -> String {
+    format!("INTENT {name} EVERY 10s;\n{queries}")
+}
+
+/// `text` (whole intents) lowered both ways: `lower_intents` (M1's
+/// placeholder path, which the planner still plans) and
+/// `lower_intents_with_holes`.
+async fn both(text: &str) -> (LoweredIntents, IntentsWithHoles) {
+    let intents = parse_intents(text).expect("a well-formed intent");
+    let lowered = lower_intents(
+        &intents,
+        &catalog(),
+        &data(),
+        &IntentPlanningOptions::default(),
+    )
+    .await
+    .expect("the intent lowers");
+    let with_holes = lower_intents_with_holes(&intents, &lowered, &catalog())
+        .await
+        .expect("the lowering with holes runs");
+    (lowered, with_holes)
+}
+
+async fn with_holes(name: &str, queries: &str) -> IntentsWithHoles {
+    both(&intent_text(name, queries)).await.1
+}
+
+fn query<'a>(lowered: &'a IntentsWithHoles, query_id: &str) -> &'a QueryWithHoles {
+    lowered
+        .queries
+        .iter()
+        .find(|q| q.query_id == query_id)
+        .unwrap_or_else(|| {
+            panic!(
+                "no lowered {query_id}; unsupported: {:?}",
+                lowered.unsupported
+            )
+        })
+}
+
+fn id(id: &str) -> HoleId {
+    HoleId::new(id)
+}
+
+fn ids(list: &[&str]) -> BTreeSet<HoleId> {
+    list.iter().map(|i| id(i)).collect()
+}
+
+fn host_schema() -> Schema {
+    Schema::new(vec![Field::plain("host", DataType::Utf8, false)])
+}
+
+/// Every node of `root`'s tree (operator inputs and scalar subqueries),
+/// each once per path.
+fn nodes(root: &Rc<OperatorNode>) -> Vec<Rc<OperatorNode>> {
+    let mut out = vec![root.clone()];
+    for child in root.operator.children() {
+        out.extend(nodes(child));
+    }
+    out
+}
+
+/// The semi- or anti-joins of `root` whose right input is hole relation
+/// `hole`.
+fn joins_over(root: &Rc<OperatorNode>, hole: &str) -> Vec<Rc<OperatorNode>> {
+    nodes(root)
+        .into_iter()
+        .filter(|node| match &node.operator {
+            Operator::NonASAP(NonASAPOp::Join { right, .. }) => {
+                hole_relation_id(right) == Some(id(hole))
+            }
+            _ => false,
+        })
+        .collect()
+}
+
+fn join_parts(
+    join: &OperatorNode,
+) -> (JoinKind, &ScalarExpr, &Rc<OperatorNode>, &Rc<OperatorNode>) {
+    match &join.operator {
+        Operator::NonASAP(NonASAPOp::Join {
+            kind,
+            pred,
+            left,
+            right,
+        }) => (kind.clone(), &pred.0, left, right),
+        other => panic!("not a join: {other:?}"),
+    }
+}
+
+fn column(index: usize) -> ScalarExpr {
+    ScalarExpr::Column(index)
+}
+
+fn compare(left: ScalarExpr, op: CompareOpKind, right: ScalarExpr) -> ScalarExpr {
+    ScalarExpr::Compare {
+        left: Box::new(left),
+        op,
+        right: Box::new(right),
+        semantics: ExprSemantics::Sql,
+    }
+}
+
+/// Whether `pred` is `left_column op right_column` (either way round,
+/// the operator mirrored).
+fn is_comparison(
+    pred: &ScalarExpr,
+    left_column: usize,
+    op: CompareOpKind,
+    right_column: usize,
+) -> bool {
+    let mirrored = match op.clone() {
+        CompareOpKind::Gt => CompareOpKind::Lt,
+        CompareOpKind::Lt => CompareOpKind::Gt,
+        CompareOpKind::Ge => CompareOpKind::Le,
+        CompareOpKind::Le => CompareOpKind::Ge,
+        other => other,
+    };
+    *pred == compare(column(left_column), op.clone(), column(right_column))
+        || *pred == compare(column(right_column), mirrored, column(left_column))
+}
+
+/// The memo of every query lowered with holes, with every hole they declare
+/// (each once).
+fn memo(lowered: &IntentsWithHoles) -> Memo {
+    let roots: Vec<QueryRoot> = lowered
+        .queries
+        .iter()
+        .map(|q| QueryRoot::Operator(q.root.clone()))
+        .collect();
+    memo_of(roots, &lowered.holes)
+}
+
+/// The declarations of the holes `query` reads, in table order.
+fn holes_of(lowered: &IntentsWithHoles, query: &QueryWithHoles) -> Vec<Hole> {
+    let read = query.root.reads_holes();
+    lowered
+        .holes
+        .iter()
+        .filter(|hole| read.contains(&hole.id))
+        .cloned()
+        .collect()
+}
+
+fn memo_of(roots: Vec<QueryRoot>, holes: &[Hole]) -> Memo {
+    let targets = vec![None; roots.len()];
+    let memo = memo_of_queries(&roots, &targets, &data(), holes).expect("a valid memo");
+    assert_properties_are_monotone(&memo);
+    memo
+}
+
+fn root_group(memo: &Memo, query_index: usize) -> &MemoGroup {
+    match &memo.queries()[query_index].root {
+        QueryRoot::Operator(group) => &memo.groups()[group.0 as usize],
+        QueryRoot::Scalar(_) => panic!("query {query_index} has a scalar root"),
+    }
+}
+
+fn index_of(lowered: &IntentsWithHoles, query_id: &str) -> usize {
+    lowered
+        .queries
+        .iter()
+        .position(|q| q.query_id == query_id)
+        .unwrap_or_else(|| panic!("no lowered {query_id}"))
+}
+
+/// The groups whose expression is a hole relation, or a `kind` operator.
+fn groups_of_kind<'m>(memo: &'m Memo, kind: &str) -> Vec<&'m MemoGroup> {
+    memo.groups()
+        .iter()
+        .filter(|group| {
+            let json = serde_json::to_value(&group.expression).unwrap();
+            json.pointer(&format!("/NonASAP/{kind}")).is_some()
+        })
+        .collect()
+}
+
+fn group(memo: &Memo, id: MemoGroupId) -> &MemoGroup {
+    &memo.groups()[id.0 as usize]
+}
+
+/// R0 and the union rule hold on every group (T29): its `reads_holes` is
+/// its own expression's holes unioned with its input groups', so a
+/// child's set is a subset of its parent's; its binding time is at least
+/// every input group's.
+fn assert_properties_are_monotone(memo: &Memo) {
+    for (index, g) in memo.groups().iter().enumerate() {
+        let mut expected = g.expression.own_holes();
+        for child in g.expression.children() {
+            let child = group(memo, *child);
+            expected.extend(child.group_properties.reads_holes.iter().cloned());
+            assert!(
+                child.group_properties.binding_time <= g.group_properties.binding_time,
+                "group {index}: an input binds later"
+            );
+        }
+        assert_eq!(g.group_properties.reads_holes, expected, "group {index}");
+    }
+}
+
+// ── 2.1 IR shapes ───────────────────────────────────────────────────────
+
+fn scan(table: &str) -> Rc<OperatorNode> {
+    Rc::new(
+        OperatorNode::new(Operator::NonASAP(NonASAPOp::Scan {
+            source: Source::Table {
+                table_ref: table.into(),
+            },
+            predicates: vec![],
+            schema: table_schema(),
+        }))
+        .unwrap(),
+    )
+}
+
+fn join(
+    kind: JoinKind,
+    pred: ScalarExpr,
+    left: Rc<OperatorNode>,
+    right: Rc<OperatorNode>,
+) -> Rc<OperatorNode> {
+    Rc::new(
+        OperatorNode::new(Operator::NonASAP(NonASAPOp::Join {
+            kind,
+            pred: Predicate(pred),
+            left,
+            right,
+        }))
+        .expect("the join derives a schema"),
+    )
+}
+
+/// `auth ⋉ Y on host`: `host` (1) against the hole relation's `host`,
+/// column `WIDTH` of the concatenated schema.
+fn auth_semi_join_y(y: &str) -> Rc<OperatorNode> {
+    join(
+        JoinKind::Semi,
+        compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+        scan("auth"),
+        hole_relation(y, &host_schema()),
+    )
+}
+
+/// T3. A hole relation is a leaf of its declared schema, every column
+/// non-null (the binder drops NULLs, A11), a relation, never a scan.
+#[test]
+fn a_hole_relation_is_a_leaf_of_its_declared_non_null_schema() {
+    let relation = hole_relation("triage.Y", &host_schema());
+    assert_eq!(relation.schema, host_schema());
+    assert!(relation.schema.fields.iter().all(|f| !f.nullable));
+    assert_eq!(relation.result_kind, OperatorResultKind::Relation);
+    assert!(relation.operator.children().is_empty());
+    assert_eq!(
+        OperatorNode::new(relation.operator.clone()).unwrap().schema,
+        host_schema(),
+        "the derived schema is the declared one"
+    );
+    assert!(relation.scanned_sources().is_empty());
+}
+
+/// T4. `Join{Semi, host = Y.host, Scan(auth), Y}` validates; its output is
+/// the left schema with the time index kept, so a `TimeRange` validates
+/// above it.
+#[test]
+fn a_semi_join_over_a_hole_relation_validates_under_a_time_range() {
+    let semi = auth_semi_join_y("triage.Y");
+    assert_eq!(semi.schema, table_schema());
+    assert_eq!(semi.schema.time_index, Some(0));
+    let window = Rc::new(
+        OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
+            range: Slot::Value(Duration::from_secs(600)),
+            kind: TimeRangeKind::Range,
+            child: semi,
+        }))
+        .expect("a window over the semi-join"),
+    );
+    window.validate_structure().expect("valid");
+}
+
+/// T5. The IR-only shapes (A12): a per-key threshold
+/// `host = Y.host AND bytes > Y.thresh` and a tuple IN
+/// `(host, dst) IN $Y` both validate.
+#[test]
+fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
+    let thresholds = Schema::new(vec![
+        Field::plain("host", DataType::Utf8, false),
+        Field::plain("thresh", DataType::Float64, false),
+    ]);
+    let per_key = join(
+        JoinKind::Semi,
+        ScalarExpr::BoolAnd(vec![
+            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
+        ]),
+        scan("auth"),
+        hole_relation("t.Y", &thresholds),
+    );
+    per_key.validate_structure().expect("per-key threshold");
+    let pairs = Schema::new(vec![
+        Field::plain("host", DataType::Utf8, false),
+        Field::plain("dst", DataType::Utf8, false),
+    ]);
+    let tuple = join(
+        JoinKind::Semi,
+        ScalarExpr::BoolAnd(vec![
+            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+            compare(column(DST), CompareOpKind::Eq, column(WIDTH + 1)),
+        ]),
+        scan("auth"),
+        hole_relation("t.Y", &pairs),
+    );
+    tuple.validate_structure().expect("tuple IN");
+}
+
+// ── 2.3 Lowering with holes ──────────────────────────────────────────
+
+/// T11. `host IN $Y` lowers to `Join{Semi, auth.host = Y.host, .., Y}`
+/// with no IN-list left, and `Y` is declared as a relation of `[host
+/// Utf8]`, at most 3 rows (q1's LIMIT 3), bound by q1's host column. q1's
+/// result is a top-k, `[c, host]` (M1's binder tests), so that is column 1.
+#[tokio::test]
+async fn an_in_list_hole_lowers_to_a_semi_join() {
+    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+    let q2 = query(&p, "q2");
+    let joins = joins_over(&q2.root, "triage.Y");
+    assert_eq!(joins.len(), 1, "{:#?}", q2.root);
+    let (kind, pred, left, _) = join_parts(&joins[0]);
+    assert_eq!(kind, JoinKind::Semi);
+    assert!(
+        is_comparison(pred, HOST, CompareOpKind::Eq, left.schema.fields.len()),
+        "{pred:?}"
+    );
+    assert_eq!(left.scanned_sources().len(), 1);
+    assert!(
+        !serde_json::to_string(&q2.root).unwrap().contains("InList"),
+        "an IN-list is left beside the join"
+    );
+    assert_eq!(
+        holes_of(&p, q2),
+        vec![Hole {
+            id: id("triage.Y"),
+            domain: HoleDomain::Relation {
+                schema: host_schema(),
+                max_rows: 3,
+                expected_rows: None,
+            },
+            bound_by: HoleSource::Upstream {
+                query_index: 0,
+                output_positions: vec![1],
+            },
+        }]
+    );
+    assert!(holes_of(&p, query(&p, "q1")).is_empty());
+}
+
+/// Whether `json` holds a placeholder of M1's `placeholders()`:
+/// `'__sil_…'`, `i64::MAX - i` or `1e300 + i·1e290`.
+fn holds_a_placeholder(json: &Value) -> bool {
+    let mut found = false;
+    walk(json, String::new(), &mut |_, value| match value {
+        Value::String(text) if text.contains("__sil_") => found = true,
+        Value::Number(number)
+            if number.as_i64().is_some_and(|n| n > i64::MAX - 1_000_000)
+                || number.as_f64().is_some_and(|f| f >= 1e299) =>
+        {
+            found = true
+        }
+        _ => {}
+    });
+    found
+}
+
+/// T12 (I1). No root lowered with holes of any lowering fixture holds a
+/// placeholder.
+#[tokio::test]
+async fn no_placeholder_reaches_the_ir_with_holes() {
+    for (name, text) in lowering_fixtures() {
+        let p = with_holes(name, &text).await;
+        assert!(p.unsupported.is_empty(), "{text}: {:?}", p.unsupported);
+        for q in &p.queries {
+            assert!(
+                !holds_a_placeholder(&serde_json::to_value(&q.root).unwrap()),
+                "{text}: {}",
+                q.query_id
+            );
+        }
+    }
+}
+
+/// Every supported shape of T11 to T21, as (intent name, queries).
+fn lowering_fixtures() -> Vec<(&'static str, String)> {
+    vec![
+        ("triage", format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")),
+        (
+            "triage",
+            format!(
+                "{TRIAGE_Q1}\n{}",
+                TRIAGE_Q2.replace("host IN $Y", "host NOT IN $Y")
+            ),
+        ),
+        ("thr", format!("{THR_Q1}\n{THR_GT}")),
+        ("thr", format!("{THR_Q1}\n{THR_LT_WRITTEN_LEFT}")),
+        ("thr", format!("{H_Q0}\n{H_EQ}")),
+        ("thr", format!("{THR_Q1}\n{HAVING_T}")),
+        ("triage", format!("{TRIAGE_Q1}\n{SAME_Y_TWICE}")),
+        ("w", WINDOW_CHOICE.to_string()),
+        ("w", QUANTILE_CHOICE.to_string()),
+        ("w", LIMIT_CHOICE.to_string()),
+        ("w", CHOICE_TWICE.to_string()),
+    ]
+}
+
+/// T13. `host NOT IN $Y` lowers to an anti-join over a non-null relation.
+#[tokio::test]
+async fn not_in_lowers_to_an_anti_join() {
+    let p = with_holes(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}\n{}",
+            TRIAGE_Q2.replace("host IN $Y", "host NOT IN $Y")
+        ),
+    )
+    .await;
+    let q2 = query(&p, "q2");
+    let joins = joins_over(&q2.root, "triage.Y");
+    assert_eq!(joins.len(), 1);
+    assert_eq!(join_parts(&joins[0]).0, JoinKind::Anti);
+    let relations = hole_relations_in(&q2.root);
+    assert_eq!(relations.len(), 1);
+    assert!(relations[0].2.fields.iter().all(|f| !f.nullable));
+}
+
+const THR_GT: &str = "q2: SELECT count(*) AS n FROM auth WHERE bytes > $T REQUIRE EXACT;";
+const THR_LT_WRITTEN_LEFT: &str =
+    "q2: SELECT count(*) AS n FROM auth WHERE $T < bytes REQUIRE EXACT;";
+const H_Q0: &str = "q0 EVERY 10s: ($H) := SELECT max(host) AS x FROM flows REQUIRE EXACT;";
+const H_EQ: &str = "q2: SELECT count(*) AS n FROM auth WHERE host = $H REQUIRE EXACT;";
+
+/// T14. A comparison hole is a semi-join with a one-row relation:
+/// `bytes > T.m` whichever side `$T` is written on, `host = H.x`.
+#[tokio::test]
+async fn comparison_holes_lower_to_one_row_semi_joins() {
+    for (binder, reader, hole, column_name, data_type, op, left_column) in [
+        (
+            THR_Q1,
+            THR_GT,
+            "thr.T",
+            "m",
+            DataType::Float64,
+            CompareOpKind::Gt,
+            BYTES,
+        ),
+        (
+            THR_Q1,
+            THR_LT_WRITTEN_LEFT,
+            "thr.T",
+            "m",
+            DataType::Float64,
+            CompareOpKind::Gt,
+            BYTES,
+        ),
+        (
+            H_Q0,
+            H_EQ,
+            "thr.H",
+            "x",
+            DataType::Utf8,
+            CompareOpKind::Eq,
+            HOST,
+        ),
+    ] {
+        let p = with_holes("thr", &format!("{binder}\n{reader}")).await;
+        let q2 = query(&p, "q2");
+        let joins = joins_over(&q2.root, hole);
+        assert_eq!(joins.len(), 1, "{reader}");
+        let (kind, pred, left, _) = join_parts(&joins[0]);
+        assert_eq!(kind, JoinKind::Semi);
+        assert!(
+            is_comparison(pred, left_column, op, left.schema.fields.len()),
+            "{reader}: {pred:?}"
+        );
+        assert_eq!(
+            holes_of(&p, q2)[0].domain,
+            HoleDomain::Relation {
+                schema: Schema::new(vec![Field::plain(column_name, data_type, false)]),
+                max_rows: 1,
+                expected_rows: None,
+            },
+            "{reader}"
+        );
+    }
+}
+
+const HAVING_T: &str =
+    "q2: SELECT user, count(*) AS c FROM auth GROUP BY user HAVING count(*) > $T REQUIRE EXACT;";
+
+/// T15. A hole in HAVING is a semi-join above the aggregate, over its count
+/// column, and the conjunct is gone from `having`.
+#[tokio::test]
+async fn a_having_hole_lowers_above_the_aggregate() {
+    let p = with_holes("thr", &format!("{THR_Q1}\n{HAVING_T}")).await;
+    let q2 = query(&p, "q2");
+    let joins = joins_over(&q2.root, "thr.T");
+    assert_eq!(joins.len(), 1);
+    let (kind, pred, left, _) = join_parts(&joins[0]);
+    assert_eq!(kind, JoinKind::Semi);
+    let Operator::NonASAP(NonASAPOp::Aggregate { having, .. }) = &left.operator else {
+        panic!(
+            "the join's left input is not the aggregate: {:?}",
+            left.operator
+        );
+    };
+    assert!(having.is_none(), "{having:?}");
+    // The aggregate's columns are `user`, then its one measure, the count
+    // (Int64), compared as a Float64 with `T.m`, `max(bytes)`.
+    assert_eq!(left.schema.fields.len(), 2);
+    assert_eq!(
+        *pred,
+        compare(
+            ScalarExpr::Cast {
+                expr: Box::new(column(1)),
+                to: DataType::Float64,
+                try_cast: false,
+            },
+            CompareOpKind::Gt,
+            column(2),
+        ),
+    );
+}
+
+const SAME_Y_TWICE: &str =
+    "q2: SELECT count(*) AS n FROM auth WHERE host IN $Y AND dst IN $Y REQUIRE EXACT;";
+
+/// T16. One variable read twice is two semi-joins over one relation, one
+/// declared hole.
+#[tokio::test]
+async fn one_variable_read_twice_is_one_hole_relation() {
+    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{SAME_Y_TWICE}")).await;
+    let q2 = query(&p, "q2");
+    assert_eq!(joins_over(&q2.root, "triage.Y").len(), 2);
+    assert_eq!(
+        holes_of(&p, q2)
+            .iter()
+            .map(|h| h.id.clone())
+            .collect::<Vec<_>>(),
+        vec![id("triage.Y")]
+    );
+}
+
+/// T17 (A1, I8). A hole under `OR`, and a choice over a predicate, are
+/// reported unsupported with a reason, and `lower_intents` (what the
+/// planner plans) is unchanged.
+#[tokio::test]
+async fn unsupported_shapes_are_reported_and_planning_is_unchanged() {
+    let text = intent_text(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}
+             q2: SELECT count(*) AS n FROM auth WHERE host IN $Y OR user = 'a' REQUIRE EXACT;
+             q3: SELECT count(*) AS n FROM auth WHERE {{host = 'a': 0.5, host = 'b': 0.5}} REQUIRE EXACT;"
+        ),
+    );
+    let intents = parse_intents(&text).expect("a well-formed intent");
+    let options = IntentPlanningOptions::default();
+    let before = lower_intents(&intents, &catalog(), &data(), &options)
+        .await
+        .unwrap();
+    let (lowered, p) = both(&text).await;
+    assert_eq!(lowered, before);
+    let unsupported: BTreeSet<&str> = p.unsupported.iter().map(|(q, _)| q.as_str()).collect();
+    assert_eq!(unsupported, BTreeSet::from(["q2", "q3"]));
+    assert!(p.unsupported.iter().all(|(_, reason)| !reason.is_empty()));
+    assert!(p.queries.iter().all(|q| q.query_id == "q1"));
+}
+
+/// Whether JSON `pointer` is field `field` of an aggregate's measure
+/// (`.../Aggregate/measures/<i>/<field>`: `AggIntent` is tagged by `kind`).
+fn is_measure_field(pointer: &str, field: &str) -> bool {
+    let parts: Vec<&str> = pointer.rsplitn(4, '/').collect();
+    parts.len() == 4
+        && parts[0] == field
+        && parts[1].parse::<usize>().is_ok()
+        && parts[2] == "measures"
+        && parts[3].ends_with("/Aggregate")
+}
+
+const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
+    WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4} GROUP BY host REQUIRE EXACT;";
+
+fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
+    Hole {
+        id: id(hole),
+        domain: HoleDomain::Choice {
+            alternatives: alternatives
+                .into_iter()
+                .map(|(value, probability)| WeightedValue { value, probability })
+                .collect(),
+        },
+        bound_by: HoleSource::Asker,
+    }
+}
+
+/// T18. A window choice is one query whose `TimeRange.range` is the hole
+/// `q5.c0`, a choice of 300 s (0.6) and 3600 s (0.4), bound by the asker.
+#[tokio::test]
+async fn a_window_choice_lowers_to_a_time_range_hole() {
+    let p = with_holes("w", WINDOW_CHOICE).await;
+    assert_eq!(p.queries.len(), 1);
+    let q5 = query(&p, "q5");
+    let holes = holes_in(&q5.root);
+    assert_eq!(holes.len(), 1, "{holes:?}");
+    assert!(holes[0].0.ends_with("/TimeRange/range"), "{holes:?}");
+    assert_eq!(holes[0].1, id("q5.c0"));
+    assert_eq!(
+        holes_of(&p, q5),
+        vec![choice(
+            "q5.c0",
+            vec![
+                (HoleValue::WindowRange(Duration::from_secs(300)), 0.6),
+                (HoleValue::WindowRange(Duration::from_secs(3600)), 0.4),
+            ]
+        )]
+    );
+}
+
+const QUANTILE_CHOICE: &str =
+    "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS p
+    FROM flows REQUIRE EXACT;";
+
+/// T19. A quantile-level choice is a hole in `Quantile.q`, not in the
+/// measure as a whole.
+#[tokio::test]
+async fn a_quantile_level_choice_lowers_to_a_q_hole() {
+    let p = with_holes("w", QUANTILE_CHOICE).await;
+    let q6 = query(&p, "q6");
+    let holes = holes_in(&q6.root);
+    assert_eq!(holes.len(), 1, "{holes:?}");
+    assert!(is_measure_field(&holes[0].0, "q"), "{holes:?}");
+    assert_eq!(
+        holes_of(&p, q6),
+        vec![choice(
+            "q6.c0",
+            vec![
+                (HoleValue::QuantileLevel(0.5), 0.3),
+                (HoleValue::QuantileLevel(0.99), 0.7),
+            ]
+        )]
+    );
+}
+
+const LIMIT_CHOICE: &str = "q7 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host
+    ORDER BY c DESC LIMIT {3: 0.5, 10: 0.5} REQUIRE EXACT;";
+
+/// T20 (A6). A LIMIT choice over a count ranking is a hole in `TopK.k`
+/// (canonicalize turns the ranking into a top-k), 3 or 10 rows.
+#[tokio::test]
+async fn a_limit_choice_lowers_to_a_top_k_hole() {
+    let p = with_holes("w", LIMIT_CHOICE).await;
+    let q7 = query(&p, "q7");
+    let holes = holes_in(&q7.root);
+    assert_eq!(holes.len(), 1, "{holes:?}");
+    assert!(is_measure_field(&holes[0].0, "k"), "{holes:?}");
+    assert_eq!(
+        holes_of(&p, q7),
+        vec![choice(
+            "q7.c0",
+            vec![
+                (HoleValue::RowCount(3), 0.5),
+                (HoleValue::RowCount(10), 0.5)
+            ]
+        )]
+    );
+}
+
+const CHOICE_TWICE: &str =
+    "q8 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS b,
+    approx_percentile_cont(latency, {0.5: 0.3, 0.99: 0.7}) AS l FROM flows REQUIRE EXACT;";
+
+/// T21. One choice written twice (equal text) is one hole read by two
+/// slots.
+#[tokio::test]
+async fn a_choice_written_twice_is_one_hole() {
+    let p = with_holes("w", CHOICE_TWICE).await;
+    let q8 = query(&p, "q8");
+    let holes = holes_in(&q8.root);
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes
+        .iter()
+        .all(|(pointer, hole)| is_measure_field(pointer, "q") && *hole == id("q8.c0")));
+    assert_eq!(holes_of(&p, q8).len(), 1);
+}
+
+/// T22 (A2). An aggregate-function choice and a group-key choice change the
+/// output schema: unsupported, and the expansion into alternatives is unchanged.
+#[tokio::test]
+async fn aggregate_and_group_key_choices_stay_unsupported() {
+    let (lowered, p) = both(&intent_text(
+        "w",
+        "q4 EVERY 10s: SELECT host, {count: 0.4, approx_distinct: 0.6}(dst) AS v FROM flows GROUP BY host
+             REQUIRE ERROR rel <= 0.05;
+         q9 EVERY 10s: SELECT {region: 0.5, (region, service): 0.5}, sum(bytes) AS b
+             FROM flows GROUP BY {region: 0.5, (region, service): 0.5} REQUIRE EXACT;",
+    ))
+    .await;
+    for written in ["q4", "q9"] {
+        let reason = p
+            .unsupported
+            .iter()
+            .find(|(q, _)| q == written)
+            .map(|(_, reason)| reason.as_str())
+            .unwrap_or_else(|| panic!("{written} is not reported"));
+        assert!(
+            reason.contains("schema depends on the choice"),
+            "{written}: {reason}"
+        );
+    }
+    let lowered_ids: Vec<&str> = lowered
+        .intent_rounds
+        .iter()
+        .flat_map(|round| &round.queries)
+        .map(|q| q.query_id.as_str())
+        .collect();
+    assert_eq!(lowered_ids, ["q4#0", "q4#1", "q9#0", "q9#1"]);
+}
+
+/// T23 (A3). `$Y` bound in two intents is two holes, `a.Y` and `b.Y`, and
+/// two hole relation groups in the memo over both.
+#[tokio::test]
+async fn variables_are_scoped_by_intent() {
+    let one = |name: &str| intent_text(name, &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}"));
+    let text = format!(
+        "{}\n{}",
+        one("a"),
+        one("b").replace("q1 ", "q3 ").replace("q2:", "q4:")
+    );
+    let (_, p) = both(&text).await;
+    let declared: BTreeSet<HoleId> = p.holes.iter().map(|h| h.id.clone()).collect();
+    assert_eq!(declared, ids(&["a.Y", "b.Y"]));
+    assert_eq!(groups_of_kind(&memo(&p), "HoleRelation").len(), 2);
+}
+
+/// T24 (A8). An upstream's output position is the binder column M1's
+/// lowering finds (`VariableDependency.output_position`), not the select
+/// position: in a top-k `[c, h]`, `$H` is column 1 and `$C` column 0.
+#[tokio::test]
+async fn an_upstream_position_is_the_binder_column() {
+    let (lowered, p) = both(&intent_text(
+        "t",
+        "q1: ($H, $C) := SELECT host AS h, count(*) AS c FROM flows
+             GROUP BY host ORDER BY c DESC LIMIT 5 REQUIRE EXACT;
+         q2: SELECT count(*) AS n FROM auth WHERE host IN $H REQUIRE EXACT;
+         q3: SELECT count(*) AS n FROM auth WHERE bytes IN $C REQUIRE EXACT;",
+    ))
+    .await;
+    for (reader, variable, position) in [("q2", "H", 1), ("q3", "C", 0)] {
+        let dependency = lowered
+            .intent_rounds
+            .iter()
+            .flat_map(|round| &round.queries)
+            .find(|q| q.query_id == reader)
+            .unwrap()
+            .depends_on
+            .iter()
+            .find(|d| d.variable == variable)
+            .unwrap()
+            .output_position;
+        assert_eq!(dependency, position);
+        assert_eq!(
+            holes_of(&p, query(&p, reader))[0].bound_by,
+            HoleSource::Upstream {
+                query_index: 0,
+                output_positions: vec![position],
+            }
+        );
+    }
+}
+
+// ── 2.4 Memo properties ─────────────────────────────────────────────────
+
+/// T25. Per hole shape, the root reads exactly the hole, every `Scan` group
+/// reads nothing, and the hole relation group reads its own id.
+#[tokio::test]
+async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
+    let cases: Vec<(&str, String, &str, &str)> = vec![
+        (
+            "triage",
+            format!("{TRIAGE_Q1}\n{TRIAGE_Q2}"),
+            "q2",
+            "triage.Y",
+        ),
+        (
+            "triage",
+            format!(
+                "{TRIAGE_Q1}\n{}",
+                TRIAGE_Q2.replace("host IN $Y", "host NOT IN $Y")
+            ),
+            "q2",
+            "triage.Y",
+        ),
+        ("thr", format!("{THR_Q1}\n{THR_GT}"), "q2", "thr.T"),
+        ("thr", format!("{H_Q0}\n{H_EQ}"), "q2", "thr.H"),
+        ("thr", format!("{THR_Q1}\n{HAVING_T}"), "q2", "thr.T"),
+        ("w", WINDOW_CHOICE.to_string(), "q5", "q5.c0"),
+        ("w", QUANTILE_CHOICE.to_string(), "q6", "q6.c0"),
+        ("w", LIMIT_CHOICE.to_string(), "q7", "q7.c0"),
+    ];
+    for (name, text, reader, hole) in cases {
+        let p = with_holes(name, &text).await;
+        let memo = memo(&p);
+        assert_eq!(
+            root_group(&memo, index_of(&p, reader))
+                .group_properties
+                .reads_holes,
+            ids(&[hole]),
+            "{text}"
+        );
+        for scan in groups_of_kind(&memo, "Scan") {
+            assert!(scan.group_properties.reads_holes.is_empty(), "{text}");
+        }
+        for relation in groups_of_kind(&memo, "HoleRelation") {
+            assert_eq!(
+                relation.group_properties.reads_holes,
+                ids(&[hole]),
+                "{text}"
+            );
+        }
+    }
+    // The IR-only shapes (T5).
+    let per_key = join(
+        JoinKind::Semi,
+        ScalarExpr::BoolAnd(vec![
+            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
+        ]),
+        scan("auth"),
+        hole_relation(
+            "t.Y",
+            &Schema::new(vec![
+                Field::plain("host", DataType::Utf8, false),
+                Field::plain("thresh", DataType::Float64, false),
+            ]),
+        ),
+    );
+    let memo = memo_of(
+        vec![QueryRoot::Operator(per_key.clone())],
+        &[relation_hole("t.Y", &per_key.operator.children()[1].schema)],
+    );
+    assert_eq!(
+        root_group(&memo, 0).group_properties.reads_holes,
+        ids(&["t.Y"])
+    );
+}
+
+/// A hole relation `id` of `schema`, up to 3 rows, bound by query 0.
+fn relation_hole(hole: &str, schema: &Schema) -> Hole {
+    Hole {
+        id: id(hole),
+        domain: HoleDomain::Relation {
+            schema: schema.clone(),
+            max_rows: 3,
+            expected_rows: None,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: (0..schema.fields.len()).collect(),
+        },
+    }
+}
+
+async fn lowered_sql(sql: &str) -> Rc<OperatorNode> {
+    lower_sql(sql, &catalog()).await.expect("the SQL lowers")
+}
+
+/// The shallowest node of `root` whose operator is `kind`.
+fn node_of_kind(root: &Rc<OperatorNode>, kind: &str) -> Rc<OperatorNode> {
+    nodes(root)
+        .into_iter()
+        .find(|node| node.operator.kind_name() == kind)
+        .unwrap_or_else(|| panic!("no {kind} in {root:#?}"))
+}
+
+/// `node` with its own slot under JSON key `key` (e.g. `range`, under the
+/// operator variant `variant`) replaced by a hole.
+fn hole_at(node: &Rc<OperatorNode>, key_path: &str, hole: &str) -> Rc<OperatorNode> {
+    let (first, rest) = key_path.split_once('/').unwrap_or((key_path, ""));
+    let base = pointer_to(node, first).unwrap_or_else(|| panic!("no {first} in {node:#?}"));
+    let pointer = if rest.is_empty() {
+        base
+    } else {
+        format!("{base}/{rest}")
+    };
+    with_hole(node, &pointer, hole)
+}
+
+/// T26. Every slot field is read by `own_holes`: a node with a hole only
+/// in that field reads exactly that hole; a hole relation reads its own
+/// id; a join over it reads nothing itself.
+#[tokio::test]
+async fn own_holes_covers_every_slot_field() {
+    let window = node_of_kind(
+        &lowered_sql("SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host").await,
+        "TimeRange",
+    );
+    let limit = node_of_kind(
+        &lowered_sql("SELECT host FROM flows LIMIT 5").await,
+        "Limit",
+    );
+    let quantile = node_of_kind(
+        &lowered_sql("SELECT approx_percentile_cont(bytes, 0.5) AS p FROM flows").await,
+        "Aggregate",
+    );
+    let top_k =
+        lowered_sql("SELECT host, count(*) AS c FROM flows GROUP BY host ORDER BY c DESC LIMIT 3")
+            .await;
+    let top_k = nodes(&top_k)
+        .into_iter()
+        .find(|n| {
+            serde_json::to_value(n.as_ref())
+                .unwrap()
+                .pointer("/operator/NonASAP/Aggregate/measures/0/kind")
+                == Some(&json!("top_k"))
+        })
+        .expect("a top-k aggregate");
+    for (node, key_path) in [
+        (&window, "TimeRange/range"),
+        (&limit, "Limit/n"),
+        (&quantile, "Aggregate/reduction"),
+        (&quantile, "Aggregate/measures/0"),
+        (&quantile, "Aggregate/measures/0/q"),
+        (&top_k, "Aggregate/measures/0/k"),
+    ] {
+        let holed = hole_at(node, key_path, "x.c0");
+        assert_eq!(holed.operator.own_holes(), ids(&["x.c0"]), "{key_path}");
+        assert!(
+            node.operator.own_holes().is_empty(),
+            "{key_path} without a hole"
+        );
+    }
+    let semi = auth_semi_join_y("triage.Y");
+    assert!(semi.operator.own_holes().is_empty());
+    assert_eq!(
+        semi.operator.children()[1].operator.own_holes(),
+        ids(&["triage.Y"])
+    );
+}
+
+/// T27. A group reads the holes of the groups its scalars reference: the
+/// subquery's group reads `{Y}`, the root `{Y, T}`.
+#[tokio::test]
+async fn reads_holes_unions_inputs_and_scalar_subqueries() {
+    let p = with_holes(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}
+             q0 EVERY 10s: ($T) := SELECT max(bytes) AS m FROM auth REQUIRE EXACT;
+             q2: SELECT count(*) AS n FROM auth
+                 WHERE user IN (SELECT user FROM flows WHERE host IN $Y) AND bytes > $T REQUIRE EXACT;"
+        ),
+    )
+    .await;
+    let memo = memo(&p);
+    assert_eq!(
+        root_group(&memo, index_of(&p, "q2"))
+            .group_properties
+            .reads_holes,
+        ids(&["triage.Y", "triage.T"])
+    );
+    assert!(
+        memo.groups().iter().any(|g| {
+            g.group_properties.reads_holes == ids(&["triage.Y"])
+                && g.group_properties.scanned_sources.iter().all(|s| {
+                    *s == Source::Table {
+                        table_ref: "flows".into(),
+                    }
+                })
+        }),
+        "no group of the subquery reads exactly {{Y}}"
+    );
+}
+
+/// T28 (A10). Binding times: `Planning` for `VALUES`, `Ingestion` for a
+/// scan and a window over `now()`, `Round` above an upstream-bound hole,
+/// `Ask` above an asker-bound one, and `Ask` beats `Round`.
+#[tokio::test]
+async fn binding_time_is_the_latest_input() {
+    assert!(BindingTime::Planning < BindingTime::Ingestion);
+    assert!(BindingTime::Ingestion < BindingTime::Round);
+    assert!(BindingTime::Round < BindingTime::Ask);
+    let bt = |memo: &Memo, index| root_group(memo, index).group_properties.binding_time;
+
+    let values = memo_of(
+        vec![QueryRoot::Operator(lowered_sql("SELECT 1 AS one").await)],
+        &[],
+    );
+    assert_eq!(bt(&values, 0), BindingTime::Planning);
+    let scanned = memo_of(
+        vec![QueryRoot::Operator(
+            lowered_sql("SELECT host, count(*) FROM auth WHERE ts > now() - INTERVAL '10 minutes' GROUP BY host").await,
+        )],
+        &[],
+    );
+    assert_eq!(bt(&scanned, 0), BindingTime::Ingestion);
+
+    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+    let triage = memo(&p);
+    assert_eq!(bt(&triage, index_of(&p, "q2")), BindingTime::Round);
+    for scan in groups_of_kind(&triage, "Scan") {
+        assert_eq!(scan.group_properties.binding_time, BindingTime::Ingestion);
+    }
+
+    let p = with_holes("w", WINDOW_CHOICE).await;
+    assert_eq!(bt(&memo(&p), 0), BindingTime::Ask);
+
+    let both_kinds = TRIAGE_Q2.replace(
+        "INTERVAL '10 minutes'",
+        "{INTERVAL '10 minutes': 0.5, INTERVAL '1 hour': 0.5}",
+    );
+    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{both_kinds}")).await;
+    let memo = memo(&p);
+    assert_eq!(bt(&memo, index_of(&p, "q2")), BindingTime::Ask);
+    let joins = groups_of_kind(&memo, "Join");
+    assert_eq!(joins.len(), 1);
+    assert_eq!(joins[0].group_properties.binding_time, BindingTime::Round);
+}
+
+/// T29 (I4, I5). The union rule and monotone binding times hold on every
+/// group of hole-free memos too (the helper `memo_of` checks every memo of
+/// this file).
+#[tokio::test]
+async fn properties_are_monotone_on_every_group() {
+    for sql in [
+        "SELECT host, count(*) FROM auth GROUP BY host",
+        "SELECT user, count(*) FROM auth WHERE ts > now() - INTERVAL '10 minutes' AND user IN (SELECT user FROM flows) GROUP BY user",
+    ] {
+        memo_of(vec![QueryRoot::Operator(lowered_sql(sql).await)], &[]);
+    }
+    for (name, text) in lowering_fixtures() {
+        memo(&with_holes(name, &text).await);
+    }
+}
+
+/// T30 (I2). A hole-free subtree under a hole query is shared with
+/// hole-free queries: one `Scan(auth)` group reached by both, reading
+/// nothing, bound at ingestion.
+#[tokio::test]
+async fn a_hole_free_subtree_is_shared_with_hole_free_queries() {
+    let p = with_holes(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}\n{TRIAGE_Q2}\nq3 EVERY 10s: SELECT host, count(*) FROM auth GROUP BY host REQUIRE EXACT;"
+        ),
+    )
+    .await;
+    let memo = memo(&p);
+    let auth_scans: Vec<&MemoGroup> = groups_of_kind(&memo, "Scan")
+        .into_iter()
+        .filter(|g| {
+            g.group_properties.scanned_sources.contains(&Source::Table {
+                table_ref: "auth".into(),
+            })
+        })
+        .collect();
+    assert_eq!(auth_scans.len(), 1);
+    let reached: BTreeSet<usize> = auth_scans[0].reached_by_queries().iter().copied().collect();
+    assert!(reached.contains(&index_of(&p, "q2")) && reached.contains(&index_of(&p, "q3")));
+    assert!(auth_scans[0].group_properties.reads_holes.is_empty());
+    assert_eq!(
+        auth_scans[0].group_properties.binding_time,
+        BindingTime::Ingestion
+    );
+}
+
+/// T31 (I2). A subtree with a hole is shared by two queries reading it:
+/// one `auth ⋉ Y` group reached by both readers, bound each round.
+#[tokio::test]
+async fn a_subtree_with_a_hole_is_shared_by_two_queries() {
+    let hour = TRIAGE_Q2
+        .replace("q2:", "q3:")
+        .replace("INTERVAL '10 minutes'", "INTERVAL '1 hour'");
+    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}\n{hour}")).await;
+    let memo = memo(&p);
+    let joins = groups_of_kind(&memo, "Join");
+    assert_eq!(joins.len(), 1, "one auth ⋉ Y group");
+    let reached: BTreeSet<usize> = joins[0].reached_by_queries().iter().copied().collect();
+    assert!(reached.contains(&index_of(&p, "q2")) && reached.contains(&index_of(&p, "q3")));
+    assert_eq!(joins[0].group_properties.binding_time, BindingTime::Round);
+}
+
+fn expressions(memo: &Memo) -> Vec<Value> {
+    memo.groups()
+        .iter()
+        .map(|g| serde_json::to_value(&g.expression).unwrap())
+        .collect()
+}
+
+/// T32 (I2). What a hole may hold is not part of the expression: one root
+/// with `Y` declared at most 3 or at most 10 rows gives the same groups.
+#[test]
+fn hole_domains_do_not_split_groups() {
+    let root = QueryRoot::Operator(auth_semi_join_y("triage.Y"));
+    let mut small = relation_hole("triage.Y", &host_schema());
+    let mut large = small.clone();
+    if let HoleDomain::Relation { max_rows, .. } = &mut large.domain {
+        *max_rows = 10;
+    }
+    small.bound_by = HoleSource::Asker;
+    large.bound_by = HoleSource::Asker;
+    let a = memo_of(vec![root.clone()], &[small]);
+    let b = memo_of(vec![root], &[large]);
+    assert_eq!(expressions(&a), expressions(&b));
+}
+
+/// T33 (I2). Two holes with equal domains are two groups each: identity is
+/// the id, never the domain.
+#[test]
+fn different_holes_with_equal_domains_are_different_groups() {
+    let y = auth_semi_join_y("a.Y");
+    let z = auth_semi_join_y("a.Z");
+    let hole = |name: &str| Hole {
+        bound_by: HoleSource::Asker,
+        ..relation_hole(name, &host_schema())
+    };
+    let memo = memo_of(
+        vec![QueryRoot::Operator(y), QueryRoot::Operator(z)],
+        &[hole("a.Y"), hole("a.Z")],
+    );
+    assert_eq!(groups_of_kind(&memo, "HoleRelation").len(), 2);
+    assert_eq!(groups_of_kind(&memo, "Join").len(), 2);
+    assert_eq!(groups_of_kind(&memo, "Scan").len(), 1);
+}
+
+fn window_hole(hole: &str) -> Hole {
+    choice(
+        hole,
+        vec![
+            (HoleValue::WindowRange(Duration::from_secs(300)), 0.5),
+            (HoleValue::WindowRange(Duration::from_secs(3600)), 0.5),
+        ],
+    )
+}
+
+/// T34 (I2). `TimeRange{Hole(W)}` and `TimeRange{Value(5m)}` are two
+/// groups, though 5 min is one of `W`'s values.
+#[tokio::test]
+async fn a_hole_and_a_value_are_different_groups() {
+    let root = lowered_sql(
+        "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
+    )
+    .await;
+    let holed = hole_at(&root, "TimeRange/range", "w.c0");
+    let memo = memo_of(
+        vec![QueryRoot::Operator(root), QueryRoot::Operator(holed)],
+        &[window_hole("w.c0")],
+    );
+    assert_eq!(groups_of_kind(&memo, "TimeRange").len(), 2);
+}
+
+/// T35 (I6, I7). A hole no declaration names, a window hole declared as a
+/// quantile level, and a relation declared with another schema are
+/// refused.
+#[tokio::test]
+async fn undeclared_or_mistyped_holes_are_refused() {
+    let root = lowered_sql(
+        "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
+    )
+    .await;
+    let holed = QueryRoot::Operator(hole_at(&root, "TimeRange/range", "w.c0"));
+    let memo =
+        |holes: &[Hole]| memo_of_queries(std::slice::from_ref(&holed), &[None], &data(), holes);
+    assert!(
+        matches!(memo(&[]), Err(MemoGroupError::UndeclaredHole(ref h)) if *h == id("w.c0")),
+        "{:?}",
+        memo(&[]).map(|_| ())
+    );
+    let quantile = choice("w.c0", vec![(HoleValue::QuantileLevel(0.5), 1.0)]);
+    assert!(
+        matches!(memo(&[quantile]), Err(MemoGroupError::HoleKindMismatch { ref hole, .. }) if *hole == id("w.c0")),
+    );
+    let other_schema = relation_hole(
+        "triage.Y",
+        &Schema::new(vec![Field::plain("host", DataType::Int64, false)]),
+    );
+    assert!(matches!(
+        memo_of_queries(
+            &[QueryRoot::Operator(auth_semi_join_y("triage.Y"))],
+            &[None],
+            &data(),
+            &[other_schema]
+        ),
+        Err(MemoGroupError::HoleKindMismatch { .. })
+    ));
+}
+
+/// The hole-free memos T36 compares with their pre-change form: a PromQL
+/// rate, an SQL rollup, and the triage intent through M1's placeholder
+/// path (`lower_intents`' texts).
+async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
+    let promql: PlanningWorkload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "query_batch": null, "repeating_queries": [{
+            "query": "sum by (job) (rate(http_requests_total[5m]))",
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": null,
+    }))
+    .unwrap();
+    let rollup = vec![
+        QueryRoot::Operator(
+            lowered_sql("SELECT host, user, count(*) FROM auth GROUP BY host, user").await,
+        ),
+        QueryRoot::Operator(lowered_sql("SELECT host, count(*) FROM auth GROUP BY host").await),
+    ];
+    let intents =
+        parse_intents(&intent_text("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}"))).unwrap();
+    let lowered = lower_intents(
+        &intents,
+        &catalog(),
+        &data(),
+        &IntentPlanningOptions::default(),
+    )
+    .await
+    .unwrap();
+    let mut triage = Vec::new();
+    for entry in lowered.workload.query_workload.entries() {
+        triage.push(QueryRoot::Operator(lowered_sql(&entry.query.0).await));
+    }
+    vec![
+        (
+            "promql_rate",
+            lower_promql_query_workload(&promql).expect("PromQL lowers"),
+        ),
+        ("sql_rollup", rollup),
+        ("triage_placeholders", triage),
+    ]
+}
+
+const BASELINE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/holes_step2_hole_free_memos.json"
+);
+
+/// T36 (I3, I8). Memos without holes are unchanged: every group reads no
+/// hole and is bound at ingestion when it scans a source, else at
+/// planning; the groups' expressions, in id order, equal the pre-change
+/// dump in `tests/fixtures/holes_step2_hole_free_memos.json` (written from
+/// the base branch with `ASAP_WRITE_HOLES_BASELINE=1`).
+#[tokio::test]
+async fn memos_without_holes_are_unchanged() {
+    let mut memos = Vec::new();
+    let mut dump = serde_json::Map::new();
+    for (name, roots) in hole_free_roots().await {
+        let targets = vec![None; roots.len()];
+        let memo = memo_of_queries(&roots, &targets, &data(), &[]).expect("a valid memo");
+        dump.insert(name.to_string(), Value::Array(expressions(&memo)));
+        memos.push((name, memo));
+    }
+    let dump = Value::Object(dump);
+    if std::env::var_os("ASAP_WRITE_HOLES_BASELINE").is_some() {
+        std::fs::write(BASELINE, serde_json::to_string_pretty(&dump).unwrap()).unwrap();
+    }
+    let baseline: Value =
+        serde_json::from_str(&std::fs::read_to_string(BASELINE).unwrap()).unwrap();
+    assert_eq!(dump, baseline);
+    for (name, memo) in memos {
+        for (index, g) in memo.groups().iter().enumerate() {
+            assert!(
+                g.group_properties.reads_holes.is_empty(),
+                "{name} group {index}"
+            );
+            let expected = if g.group_properties.scanned_sources.is_empty() {
+                BindingTime::Planning
+            } else {
+                BindingTime::Ingestion
+            };
+            assert_eq!(
+                g.group_properties.binding_time, expected,
+                "{name} group {index}"
+            );
+        }
+        assert_properties_are_monotone(&memo);
+    }
+}
+
+// ── 2.5 The planner never plans a hole ──────────────────────────────────
+
+/// T37 (I9). A hole that reaches Stages 1 to 3 is refused with an error,
+/// never a panic and never read as a value: a semi-join over a hole
+/// relation, and a window whose range is a hole.
+#[tokio::test]
+async fn planning_a_hole_is_refused_cleanly() {
+    let window = lowered_sql(
+        "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
+    )
+    .await;
+    let roots = [
+        auth_semi_join_y("triage.Y"),
+        hole_at(&window, "TimeRange/range", "w.c0"),
+    ];
+    for root in roots {
+        let workload: PlanningWorkload = serde_json::from_value(json!({
+            "query_workload": {"language": {"sql": "datafusion_sql"}, "query_batch": null, "repeating_queries": [{
+                "query": "SELECT 1",
+                "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+                "requirements": {},
+                "predictability": {"predictable": {"known_at": null}},
+            }]},
+            "data_workload": serde_json::to_value(data()).unwrap(),
+        }))
+        .unwrap();
+        let parsed = ParsedWorkload::from_roots(workload, vec![QueryRoot::Operator(root)]).unwrap();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            optimize(
+                &Stage1ToStage3Pass,
+                OptimizationInput::new(&parsed, PlanningModels::builtin()),
+            )
+            .map(|_| ())
+        }));
+        let result = outcome.expect("planning a hole must not panic");
+        assert!(result.is_err(), "a hole was planned");
+    }
+}
+
+/// T45 (the asker case, design "Holes bound by the asker"). A row hole no
+/// query of the intent binds is bound by the asker at each ask: `host =
+/// $H` with `$H` unbound is a semi-join with a one-row relation of
+/// `[host Utf8]`, `max_rows` 1, `expected_rows` 1, bound by `Asker`, and
+/// the root's binding time is `Ask`, not `Round`. SIL refuses an unbound
+/// variable today (`SilError::UnboundVariable`).
+#[tokio::test]
+async fn an_unbound_variable_is_a_row_hole_the_asker_binds() {
+    let p = with_holes(
+        "a",
+        "q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H REQUIRE EXACT;",
+    )
+    .await;
+    let q2 = query(&p, "q2");
+    let joins = joins_over(&q2.root, "a.H");
+    assert_eq!(joins.len(), 1);
+    let (kind, pred, left, _) = join_parts(&joins[0]);
+    assert_eq!(kind, JoinKind::Semi);
+    assert!(
+        is_comparison(pred, HOST, CompareOpKind::Eq, left.schema.fields.len()),
+        "{pred:?}"
+    );
+    assert_eq!(
+        holes_of(&p, q2),
+        vec![Hole {
+            id: id("a.H"),
+            domain: HoleDomain::Relation {
+                schema: host_schema(),
+                max_rows: 1,
+                expected_rows: Some(1),
+            },
+            bound_by: HoleSource::Asker,
+        }]
+    );
+    let memo = memo(&p);
+    assert_eq!(
+        root_group(&memo, 0).group_properties.binding_time,
+        BindingTime::Ask
+    );
+}
+
+/// T47. `host NOT IN $Y` over a `host` that may be NULL also keeps
+/// `host IS NOT NULL`: SQL drops a row whose `host` is NULL, which the
+/// anti-join on `host = Y.host` alone would keep.
+#[tokio::test]
+async fn not_in_over_a_nullable_column_drops_its_nulls() {
+    let p = with_holes(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}\nq2: SELECT count(*) AS n FROM events WHERE host NOT IN $Y REQUIRE EXACT;"
+        ),
+    )
+    .await;
+    let q2 = query(&p, "q2");
+    let joins = joins_over(&q2.root, "triage.Y");
+    assert_eq!(joins.len(), 1);
+    assert_eq!(join_parts(&joins[0]).0, JoinKind::Anti);
+    let not_null = ScalarExpr::IsNotNull(Box::new(column(HOST)));
+    let held = nodes(&q2.root).iter().any(|node| match &node.operator {
+        Operator::NonASAP(NonASAPOp::Scan { predicates, .. }) => predicates
+            .iter()
+            .any(|p| p.0.conjuncts().contains(&not_null)),
+        Operator::NonASAP(NonASAPOp::Filter { pred, .. }) => pred.0.conjuncts().contains(&not_null),
+        _ => false,
+    });
+    assert!(held, "{:#?}", q2.root);
+}
+
+/// T48. A variable the asker binds takes the type of the expression it is
+/// compared with, even when another variable's Int64 placeholders stand in
+/// the same query: `bytes > $H` gives a Float64 relation `[bytes]`.
+#[tokio::test]
+async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
+    let p = with_holes(
+        "a",
+        "q1 EVERY 10s: ($P, _) := SELECT port, count(*) AS c FROM packets
+             GROUP BY port ORDER BY c DESC LIMIT 3 REQUIRE EXACT;
+         q2: SELECT count(*) AS n FROM packets WHERE port IN $P AND bytes > $H REQUIRE EXACT;",
+    )
+    .await;
+    let q2 = query(&p, "q2");
+    let asker = holes_of(&p, q2)
+        .into_iter()
+        .find(|hole| hole.id == id("a.H"))
+        .expect("the asker's hole");
+    assert_eq!(
+        asker.domain,
+        HoleDomain::Relation {
+            schema: Schema::new(vec![Field::plain("bytes", DataType::Float64, false)]),
+            max_rows: 1,
+            expected_rows: Some(1),
+        }
+    );
+    assert_eq!(asker.bound_by, HoleSource::Asker);
+}

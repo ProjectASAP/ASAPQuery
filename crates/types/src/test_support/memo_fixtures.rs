@@ -3,6 +3,7 @@
 //! `memo_aggregate_coverage`) and the stage crates' tests build their
 //! examples from. The builders that add them to a memo are in
 //! [`memo_builders`](super::memo_builders).
+use crate::ir::Slot;
 use std::time::Duration;
 
 use crate::ir::operator::arguments::{
@@ -77,7 +78,7 @@ pub fn filter(pred: ScalarExpr<MemoGroupId>, child: MemoGroupId) -> Operator<Mem
 /// `TimeRange[width_ms]`: a PromQL range `[w]`.
 pub fn range(width_ms: i64, child: MemoGroupId) -> Operator<MemoGroupId> {
     Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(width_ms as u64),
+        range: Slot::Value(Duration::from_millis(width_ms as u64)),
         kind: TimeRangeKind::Range,
         child,
     })
@@ -134,9 +135,9 @@ pub fn aggregate_with(
         filters.clear();
     }
     Operator::NonASAP(NonASAPOp::Aggregate {
-        reduction,
+        reduction: Slot::Value(reduction),
         output_names: vec![String::new(); measures.len()],
-        measures,
+        measures: measures.into_iter().map(Slot::Value).collect(),
         filters,
         having,
         child,

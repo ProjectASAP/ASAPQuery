@@ -6,6 +6,7 @@
 //! operator and are NOT resolved to column ids — the schema resolver does not
 //! see them.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ fn node(op: NonASAPOp) -> Rc<OperatorNode> {
 
 fn scan(metric: &str, labels: &[&str]) -> Rc<OperatorNode> {
     node(NonASAPOp::TimeRange {
-        range: Duration::from_secs(1),
+        range: Slot::Value(Duration::from_secs(1)),
         kind: TimeRangeKind::Instant,
         child: source_scan(metric, labels),
     })
@@ -49,13 +50,13 @@ fn source_scan(metric: &str, labels: &[&str]) -> Rc<OperatorNode> {
 
 fn rate_agg(metric: &str) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Rate],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Rate)],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
         child: node(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: source_scan(metric, &[]),
         }),
@@ -64,8 +65,8 @@ fn rate_agg(metric: &str) -> Rc<OperatorNode> {
 
 fn sum_by_job(metric: &str) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::by(vec![2]),
-        measures: vec![AggIntent::Sum { col: None }],
+        reduction: Slot::Value(Reduction::by(vec![2])),
+        measures: vec![Slot::Value(AggIntent::Sum { col: None })],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
@@ -291,6 +292,9 @@ fn q36_sum_of_negation_nests() {
     else {
         panic!()
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Sum { .. }]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Sum { .. })]
+    ));
     assert!(matches!(child.expect_non_asap(), NonASAPOp::Project { .. }));
 }

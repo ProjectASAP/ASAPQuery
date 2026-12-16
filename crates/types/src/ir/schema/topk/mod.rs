@@ -5,7 +5,7 @@ use crate::ir::operator::Reduction;
 use crate::ir::scalar::column_resolution::{resolve_column_ref, ResolveError};
 use crate::ir::scalar::{ColumnRef, ProjectItem};
 use crate::ir::schema::{ColumnId, DataType, FieldDataType, PROMQL_SERIES_IDENTITY};
-use crate::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
+use crate::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr, Slot};
 
 /// The column a top-k ranks `child` by. Over a one-measure grouped
 /// aggregate (the SQL heavy-hitter shape and PromQL `topk(k, sum by ..)`) it
@@ -62,11 +62,14 @@ fn ranked_source<I: OperatorInput>(child: &I) -> RankedSource {
                 return RankedSource::OneRowPerItem(reduction)
             }
             Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction,
+                reduction: Slot::Value(reduction),
                 measures,
                 ..
             }) if measures.len() == 1 => {
-                if matches!(measures[0], crate::ir::operator::AggIntent::TopK { .. }) {
+                if matches!(
+                    measures[0],
+                    Slot::Value(crate::ir::operator::AggIntent::TopK { .. })
+                ) {
                     return RankedSource::TopK(reduction);
                 }
                 return RankedSource::OneRowPerItem(reduction);
@@ -129,13 +132,17 @@ pub(crate) fn exact_topk_unique_keys<I: OperatorInput>(
 }
 
 /// The name of a top-k aggregate's ranked value column: the aggregate's
-/// first output name if it gives a non-empty one, else `topk_{k}`.
-pub(crate) fn topk_output_name(k: usize, output_names: &[String]) -> String {
+/// first output name if it gives a non-empty one, else `topk_{k}`, or
+/// `topk_{hole}` when `k` is a hole.
+pub(crate) fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> String {
     output_names
         .first()
         .filter(|name| !name.is_empty())
         .cloned()
-        .unwrap_or_else(|| format!("topk_{k}"))
+        .unwrap_or_else(|| match k {
+            Slot::Value(k) => format!("topk_{k}"),
+            Slot::Hole(hole) => format!("topk_{}", hole.0),
+        })
 }
 
 /// Ordered projection of ranked rows: partition keys, ranked value, then

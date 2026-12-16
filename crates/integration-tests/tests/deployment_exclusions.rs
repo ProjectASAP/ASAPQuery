@@ -19,6 +19,7 @@ use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::properties::ExecutionTiming::{self, IngestionTime, QueryTime};
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode};
 use asap_types::stages::{PhysicalProperties, PruneReason, SearchSpacePruning};
@@ -413,8 +414,8 @@ fn excluding_every_kll_size_selects_a_plan_without_kll() {
         );
         assert!(matches!(
             &plan.nodes[2].payload,
-            Operator::NonASAP(NonASAPOp::Aggregate { reduction: Reduction::PerEntity, measures, .. })
-                if measures == &[AggIntent::Quantile { col: None, q: 0.99 }]
+            Operator::NonASAP(NonASAPOp::Aggregate { reduction: Slot::Value(Reduction::PerEntity), measures, .. })
+                if measures == &[AggIntent::Quantile { col: None, q: Slot::Value(0.99) }]
         ));
         assert_eq!(builds(plan), vec![]);
         assert_cost(selection, 0.072584);
@@ -662,7 +663,7 @@ fn excluding_rate_state_alone_rebuilds_it_as_an_aggregate_unless_its_measure_is_
     );
     assert!(matches!(
         &plan.nodes[2].payload,
-        Operator::NonASAP(NonASAPOp::Aggregate { reduction: Reduction::PerEntity, measures, .. })
+        Operator::NonASAP(NonASAPOp::Aggregate { reduction: Slot::Value(Reduction::PerEntity), measures, .. })
             if measures == &[AggIntent::Rate]
     ));
     assert_cost(selection, 0.447669);

@@ -15,6 +15,7 @@
 //!   1. **Totality**: every query returns `Ok` or a clean `Err`, never panics.
 //!   2. **Coverage ratchet**: all 43 lower today.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql_dialect, SqlCatalog, SqlError as LoweringError};
@@ -190,13 +191,13 @@ async fn every_clickbench_query_lowers() {
 
 /// The first `Aggregate` along the single-child spine. A front-end DAG never
 /// holds an ASAP node.
-fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<AggIntent>)> {
+fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggIntent>>)> {
     match node.expect_non_asap() {
         NonASAPOp::Aggregate {
             reduction,
             measures,
             ..
-        } => Some((reduction.expect_reduce(), measures)),
+        } => Some((reduction.expect_value().expect_reduce(), measures)),
         NonASAPOp::Project { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Sort { child, .. }
@@ -218,7 +219,7 @@ async fn distinct_user_counts_are_cardinality_over_user_id() {
             first_aggregate(&qe).unwrap_or_else(|| panic!("q{case} expected an Aggregate"));
         assert_eq!(*keys, GroupKeys::by(by), "q{case} grouping");
         assert!(
-            matches!(measures.as_slice(), [AggIntent::Cardinality { cols, .. }]
+            matches!(measures.as_slice(), [Slot::Value(AggIntent::Cardinality { cols, .. })]
                 if cols == &[column("UserID")]),
             "q{case} expected one Cardinality over UserID, got {measures:?}"
         );
@@ -238,13 +239,16 @@ async fn top_search_phrases_canonicalize_to_top_k() {
         panic!("q13 expected a TopK Aggregate at the root, got {qe:?}");
     };
     assert!(
-        matches!(measures.as_slice(), [AggIntent::TopK { k: 10, .. }]),
+        matches!(
+            measures.as_slice(),
+            [Slot::Value(AggIntent::TopK { k: Slot::Value(10) })]
+        ),
         "q13 expected TopK(10), got {measures:?}"
     );
     let (keys, inner) = first_aggregate(child).expect("q13 expected a per-phrase Aggregate");
     assert_eq!(*keys, GroupKeys::by(vec![column("SearchPhrase")]));
     assert!(
-        matches!(inner.as_slice(), [AggIntent::Count]),
+        matches!(inner.as_slice(), [Slot::Value(AggIntent::Count)]),
         "q13 expected a per-phrase Count, got {inner:?}"
     );
 }

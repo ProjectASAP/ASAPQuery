@@ -11,6 +11,7 @@
 use crate::support;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::AggIntent;
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, OperatorNode};
 use asap_types::workload::bounds::declared_non_negative;
 use asap_types::workload::{DurationMs, PrometheusMetricType, SourceFacts};
@@ -28,8 +29,8 @@ fn quantile_kind(qe: &OperatorNode) -> Option<&'static str> {
         } => measures
             .iter()
             .find_map(|i| match i {
-                AggIntent::HistogramQuantile { .. } => Some("HQ"),
-                AggIntent::Quantile { .. } => Some("Q"),
+                Slot::Value(AggIntent::HistogramQuantile { .. }) => Some("HQ"),
+                Slot::Value(AggIntent::Quantile { .. }) => Some("Q"),
                 _ => None,
             })
             .or_else(|| quantile_kind(child)),

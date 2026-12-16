@@ -8,6 +8,7 @@
 //! G5  Filter(job = "web")(G1);  G6 TimeRange[1m](G5);  G7 SummaryAgg[KLL](G6)
 //! G8  Filter(job = "api" ∧ a + b > 10)(G1);  G9 TimeRange[1m](G8);  G10 SummaryAgg[KLL](G9)
 //! ```
+use asap_types::ir::Slot;
 use std::ops::Bound;
 
 use asap_types::ir::operator::arguments::{AtModifier, Reduction, SourceColumn};
@@ -555,8 +556,8 @@ fn counter_states_merge_over_windows_disjoint_in_time() {
 fn an_exact_aggregate_has_coverage() {
     let sum_by_job = |child| {
         Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::by(vec![JOB]),
-            measures: vec![AggIntent::Sum { col: Some(1) }],
+            reduction: Slot::Value(Reduction::by(vec![JOB])),
+            measures: vec![Slot::Value(AggIntent::Sum { col: Some(1) })],
             output_names: vec![String::new()],
             filters: vec![],
             having: None,

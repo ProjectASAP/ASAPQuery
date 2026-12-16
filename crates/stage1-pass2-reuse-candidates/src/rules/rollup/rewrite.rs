@@ -5,6 +5,7 @@
 use crate::rules::candidates::{add_candidates_per_input_parameters, add_group_computing_itself};
 use crate::Pass2RuleError;
 use asap_types::ir::operator::{AggIntent, Reduction};
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
@@ -80,7 +81,7 @@ pub(super) fn rollup_from(
             let Some(measures) = measures
                 .iter()
                 .enumerate()
-                .map(|(index, measure)| rolled_up(measure, fine.keys.len() + index))
+                .map(|(index, measure)| rolled_up(measure.expect_value(), fine.keys.len() + index))
                 .collect::<Option<Vec<_>>>()
             else {
                 return Ok(());
@@ -96,8 +97,8 @@ pub(super) fn rollup_from(
                 .map(|field| field.name.clone())
                 .collect();
             Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction: Reduction::by(group_by),
-                measures,
+                reduction: Slot::Value(Reduction::by(group_by)),
+                measures: measures.into_iter().map(Slot::Value).collect(),
                 output_names,
                 filters: vec![None; filters.len()],
                 having: None,

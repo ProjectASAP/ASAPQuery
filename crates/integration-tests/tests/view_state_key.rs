@@ -3,6 +3,7 @@
 //! window and its θ. Refresh mode, retention and storage medium do not
 //! enter, and neither do the nodes below the view. The plan id
 //! (`PhysicalASAPDAG::plan_id`) names one installed plan.
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_executor::physical_planner::test_support::{set_build_parameters, views_at};
@@ -52,7 +53,7 @@ fn chain_dag(width_ms: u64) -> (PhysicalASAPDAG, usize, usize) {
         tumbling_window_width_ms: width_ms,
     }));
     let range = new(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: std::time::Duration::from_millis(5 * MINUTE_MS),
+        range: Slot::Value(std::time::Duration::from_millis(5 * MINUTE_MS)),
         kind: TimeRangeKind::Range,
         child: chain,
     }));

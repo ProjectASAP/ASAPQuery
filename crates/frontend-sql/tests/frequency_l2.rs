@@ -5,6 +5,7 @@ use asap_frontend_sql::test_support::lower_unresolved;
 use asap_frontend_sql::{lower_sql, SqlCatalog};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, OperatorNode};
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ fn has_l2(node: &OperatorNode) -> bool {
     if let Some(NonASAPOp::Aggregate { measures, .. }) = node.non_asap() {
         if measures
             .iter()
-            .any(|m| matches!(m, AggIntent::FrequencyL2 { .. }))
+            .any(|m| matches!(m, Slot::Value(AggIntent::FrequencyL2 { .. })))
         {
             return true;
         }
@@ -82,7 +83,10 @@ async fn frequency_l2_preserves_accuracy_target() {
     let NonASAPOp::Aggregate { measures, .. } = left.expect_non_asap() else {
         panic!("aggregate");
     };
-    assert!(matches!(&measures[0], AggIntent::FrequencyL2 { .. }));
+    assert!(matches!(
+        &measures[0],
+        Slot::Value(AggIntent::FrequencyL2 { .. })
+    ));
 }
 
 /// An approximate L2 estimate never decides whether SQL returns NULL: the
@@ -99,7 +103,10 @@ async fn frequency_empty_input_guard_uses_an_exact_count() {
     let NonASAPOp::Aggregate { measures, .. } = right.expect_non_asap() else {
         panic!("count");
     };
-    assert!(matches!(measures.as_slice(), [AggIntent::Count]));
+    assert!(matches!(
+        measures.as_slice(),
+        [Slot::Value(AggIntent::Count)]
+    ));
 }
 
 /// #509 Example 2 over `flows(ts, src_ip)` with its one-minute window: Q2
@@ -130,7 +137,7 @@ async fn example2_queries_lower_to_frequency_intents() {
     assert!(
         q2.children().iter().any(|join| join.children().iter().any(
             |aggregate| matches!(aggregate.non_asap(), Some(NonASAPOp::Aggregate { measures, .. })
-                if matches!(measures[..], [AggIntent::FrequencyEntropy { col: Some(1), .. }]))
+                if matches!(measures[..], [Slot::Value(AggIntent::FrequencyEntropy { col: Some(1), .. })]))
         )),
         "{q2:#?}"
     );

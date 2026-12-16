@@ -37,6 +37,7 @@
 //! [`ResourceUsage`]: crate::ResourceUsage
 //! [`ResourceSpeed`]: crate::ResourceSpeed
 
+use asap_types::ir::Slot;
 use std::mem::discriminant;
 
 use asap_types::ir::operator::AggIntent;
@@ -402,10 +403,13 @@ fn at_series_count(entries: &[&OperatorCost], series: Option<u64>) -> Option<Uni
 pub(crate) fn aggregate_lookup(
     table: &MeasuredOperationCosts,
     phase: ExecutionTiming,
-    measures: &[AggIntent],
+    measures: &[Slot<AggIntent>],
     series: Option<u64>,
 ) -> Option<UnitPrice> {
-    let mut names: Vec<String> = measures.iter().map(AggIntent::kind_name).collect();
+    let mut names: Vec<String> = measures
+        .iter()
+        .map(|measure| measure.expect_value().kind_name())
+        .collect();
     names.sort();
     // The entries of one class at `series`: interpolated by series count
     // when they name one ([`at_series_count`]), else the first.
@@ -454,7 +458,7 @@ pub(crate) fn aggregate_lookup(
         outside_measured_scale: false,
     };
     for measure in measures {
-        let name = measure.kind_name();
+        let name = measure.expect_value().kind_name();
         let find = |for_phase: Option<ExecutionTiming>| -> Vec<&OperatorCost> {
             table
                 .operators

@@ -4,6 +4,7 @@ use asap_types::accuracy::AccuracyScope;
 use asap_types::ir::operator::arguments::{PromQLVectorSetOpKind, Reduction};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, QueryRoot};
 use asap_types::stages::{MemoQuery, ValueSign};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
@@ -669,8 +670,8 @@ fn a_readout_group_holding_a_reduction_splits_over_the_readout_values_below_it()
     );
     let sum_of_readouts = Operator::NonASAP(NonASAPOp::Aggregate {
         child: per_series,
-        reduction: Reduction::by(vec![]),
-        measures: vec![AggIntent::Sum { col: None }],
+        reduction: Slot::Value(Reduction::by(vec![])),
+        measures: vec![Slot::Value(AggIntent::Sum { col: None })],
         output_names: vec!["quantile".into()],
         filters: vec![],
         having: None,

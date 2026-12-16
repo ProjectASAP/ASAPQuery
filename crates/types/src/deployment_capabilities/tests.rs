@@ -8,6 +8,7 @@ use crate::ir::operator::OperatorKind;
 use crate::ir::properties::ExecutionTiming::{self, IngestionTime, QueryTime};
 use crate::ir::scalar::ColumnRef;
 use crate::ir::schema::{FieldDataType, Schema};
+use crate::ir::Slot;
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
 use crate::stages::{Lifetime, PhysicalProperties, StorageMedium};
 use crate::summary_type::{
@@ -58,9 +59,9 @@ fn scan() -> Operator<usize> {
 /// An `Aggregate` of `measures` with `reduction` over child 0.
 fn aggregate(reduction: Reduction, measures: Vec<AggIntent>) -> Operator<usize> {
     Operator::NonASAP(NonASAPOp::Aggregate {
-        reduction,
+        reduction: Slot::Value(reduction),
         output_names: vec![String::new(); measures.len()],
-        measures,
+        measures: measures.into_iter().map(Slot::Value).collect(),
         filters: vec![],
         having: None,
         child: 0,
@@ -323,7 +324,10 @@ fn aggregate_measure_matches_an_aggregate_computing_it() {
     };
     assert!(matches(
         &quantile,
-        &per_series(AggIntent::Quantile { col: None, q: 0.99 }),
+        &per_series(AggIntent::Quantile {
+            col: None,
+            q: Slot::Value(0.99)
+        }),
         qt_none()
     ));
 }

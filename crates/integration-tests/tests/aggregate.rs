@@ -8,6 +8,7 @@
 //! positional `ColumnId`s. Single-stat PromQL aggregates always get
 //! `output_names: [""]` (no alias) and `having: None`.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -39,13 +40,13 @@ fn scan(metric: &str, labels: &[&str]) -> Rc<OperatorNode> {
 
 fn agg(by: Vec<usize>, intent: AggIntent, child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(NonASAPOp::Aggregate {
-        reduction: Reduction::by(by),
-        measures: vec![intent],
+        reduction: Slot::Value(Reduction::by(by)),
+        measures: vec![Slot::Value(intent)],
         output_names: vec!["".into()],
         filters: vec![],
         having: None,
         child: node(NonASAPOp::TimeRange {
-            range: Duration::from_secs(1),
+            range: Slot::Value(Duration::from_secs(1)),
             kind: TimeRangeKind::Instant,
             child,
         }),
@@ -178,7 +179,10 @@ fn q10_quantile_cross_series() {
         lower("quantile(0.99, http_requests_total)"),
         agg(
             vec![],
-            AggIntent::Quantile { col: None, q: 0.99 },
+            AggIntent::Quantile {
+                col: None,
+                q: Slot::Value(0.99)
+            },
             scan("http_requests_total", &[]),
         ),
     );

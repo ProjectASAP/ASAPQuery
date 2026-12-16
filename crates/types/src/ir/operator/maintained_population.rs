@@ -1,5 +1,6 @@
 //! Language-independent maintained populations and their evaluations.
 //! Resource limits, ingestion placement and data structures belong to the executor.
+use crate::ir::Slot;
 use serde::{Deserialize, Serialize};
 
 use crate::ir::operator::input::OperatorInput;
@@ -69,7 +70,7 @@ impl CurrentSeriesInput {
                 kind: TimeRangeKind::Instant,
                 child,
             }) if self.lookback_ms > 0
-                && range == std::time::Duration::from_millis(self.lookback_ms) =>
+                && range == Slot::Value(std::time::Duration::from_millis(self.lookback_ms)) =>
             {
                 child
             }

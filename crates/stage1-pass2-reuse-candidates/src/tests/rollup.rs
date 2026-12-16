@@ -7,6 +7,7 @@ mod measures;
 
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, Predicate, TimeRangeKind};
 use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::test_support::memo_builders::*;
@@ -17,7 +18,7 @@ pub(super) fn instant(memo: &mut Memo, scan: MemoGroupId) -> MemoGroupId {
     group(
         memo,
         Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(1),
+            range: Slot::Value(Duration::from_secs(1)),
             kind: TimeRangeKind::Instant,
             child: scan,
         }),

@@ -6,6 +6,7 @@ use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::{DataType, FieldDataType};
+use asap_types::ir::Slot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate, ScalarExpr};
 use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{
@@ -19,7 +20,10 @@ use asap_types::workload::DataWorkload;
 /// so no way besides the plain exact aggregate.
 #[test]
 fn a_quantile_outside_the_unit_interval_offers_no_summary() {
-    let choices = ways_to_compute_intent(&AggIntent::Quantile { col: None, q: 1.5 });
+    let choices = ways_to_compute_intent(&AggIntent::Quantile {
+        col: None,
+        q: Slot::Value(1.5),
+    });
     assert!(choices.is_empty());
 }
 
@@ -33,8 +37,8 @@ fn keyed_heap_input_refuses_a_filtered_count() {
         group(
             &mut memo,
             Operator::NonASAP(NonASAPOp::Aggregate {
-                reduction: Reduction::by(vec![2]),
-                measures: vec![AggIntent::Count],
+                reduction: Slot::Value(Reduction::by(vec![2])),
+                measures: vec![Slot::Value(AggIntent::Count)],
                 output_names: vec![String::new()],
                 filters: vec![filter],
                 having: None,
@@ -94,7 +98,10 @@ fn summary_candidates_keep_the_hand_written_lists() {
     let cardinality = |cols: Vec<usize>| AggIntent::Cardinality { cols };
     let cases = [
         (
-            AggIntent::Quantile { col: None, q: 0.99 },
+            AggIntent::Quantile {
+                col: None,
+                q: Slot::Value(0.99),
+            },
             vec![S::KLL, S::DDSketch],
         ),
         (cardinality(vec![]), vec![S::HLL, S::KMV, S::UnivMon]),
@@ -103,7 +110,7 @@ fn summary_candidates_keep_the_hand_written_lists() {
         (AggIntent::FrequencyL2 { col: None }, vec![S::UnivMon]),
         (AggIntent::FrequencyEntropy { col: None }, vec![S::UnivMon]),
         (
-            AggIntent::TopK { k: 10 },
+            AggIntent::TopK { k: Slot::Value(10) },
             vec![S::CountMinSketchWithHeap, S::CountSketchWithHeap],
         ),
         (AggIntent::Count, vec![S::CountMinSketch, S::UnivMon]),
@@ -119,7 +126,7 @@ fn summary_candidates_keep_the_hand_written_lists() {
 /// so a top-k is offered only the heap variants, whose rows have one.
 #[test]
 fn an_algorithm_without_the_readout_is_not_offered() {
-    let top_k = AggIntent::TopK { k: 10 };
+    let top_k = AggIntent::TopK { k: Slot::Value(10) };
     let statistic = SketchStatistic::TopK { k: 10 };
     let answers = |algorithm| {
         SummaryTypeCapability::of(&FieldDataType::Sketch(algorithm)).answers(&statistic)

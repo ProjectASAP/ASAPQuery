@@ -4,6 +4,7 @@
 //! exact-only.
 use crate::planning_common::promql_pass2;
 use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::stages::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::summary_type::SketchAlgorithm;
@@ -102,7 +103,7 @@ fn a_dead_candidate_makes_no_group_exact_only() {
             matches!(
                 memo.groups()[group.0 as usize].expression,
                 Operator::NonASAP(NonASAPOp::Aggregate { ref measures, .. })
-                    if matches!(measures[..], [asap_types::ir::operator::AggIntent::Quantile { .. }])
+                    if matches!(measures[..], [Slot::Value(asap_types::ir::operator::AggIntent::Quantile { .. })])
             )
         })
         .expect("the quantile group");

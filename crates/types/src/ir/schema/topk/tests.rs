@@ -1,3 +1,4 @@
+use crate::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -37,22 +38,22 @@ fn exact_topk_and_heap_readout_derive_the_same_unique_keys() {
     })))
     .unwrap();
     let window = node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_secs(60),
+        range: Slot::Value(Duration::from_secs(60)),
         kind: TimeRangeKind::Range,
         child: rows,
     }));
     let per_series = node(Operator::NonASAP(NonASAPOp::Aggregate {
         child: Rc::clone(&window),
-        reduction: Reduction::PerEntity,
-        measures: vec![AggIntent::Sum { col: None }],
+        reduction: Slot::Value(Reduction::PerEntity),
+        measures: vec![Slot::Value(AggIntent::Sum { col: None })],
         output_names: vec![String::new()],
         filters: vec![None],
         having: None,
     }));
     let exact = node(Operator::NonASAP(NonASAPOp::Aggregate {
         child: per_series,
-        reduction: Reduction::by(vec![2]),
-        measures: vec![AggIntent::TopK { k: 10 }],
+        reduction: Slot::Value(Reduction::by(vec![2])),
+        measures: vec![Slot::Value(AggIntent::TopK { k: Slot::Value(10) })],
         output_names: vec![String::new()],
         filters: vec![None],
         having: None,

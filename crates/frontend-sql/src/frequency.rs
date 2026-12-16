@@ -16,6 +16,7 @@ use asap_types::ir::operator::{
 };
 use asap_types::ir::scalar::{ArithmeticOpKind, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::DataType;
+use asap_types::ir::Slot;
 use asap_types::ir::{
     ExprSemantics, NonASAPOp, Operator, OperatorNode, Predicate, ProjectItem, ScalarExpr,
 };
@@ -109,7 +110,7 @@ fn frequency_l2_rewrite(root: &Rc<OperatorNode>) -> Option<Rc<OperatorNode>> {
         return None;
     }
     let NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(keys),
+        reduction: Slot::Value(Reduction::Reduce(keys)),
         measures,
         filters,
         having: None,
@@ -122,7 +123,7 @@ fn frequency_l2_rewrite(root: &Rc<OperatorNode>) -> Option<Rc<OperatorNode>> {
     if keys.is_without() || !keys.keys().is_empty() || any_measure_filtered(filters) {
         return None;
     }
-    let [AggIntent::Sum { col: Some(col) }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::Sum { col: Some(col) })] = measures.as_slice() else {
         return None;
     };
     let (product, inner) = expand(ScalarExpr::Column(*col), Rc::clone(child))?;
@@ -158,7 +159,7 @@ fn frequency_l2_rewrite(root: &Rc<OperatorNode>) -> Option<Rc<OperatorNode>> {
 // Both frequency rules require a complete, unfiltered count per non-NULL identity.
 fn grouped_unit_count(node: &Rc<OperatorNode>) -> Option<(usize, Rc<OperatorNode>)> {
     let NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(keys),
+        reduction: Slot::Value(Reduction::Reduce(keys)),
         measures,
         filters,
         having: None,
@@ -171,7 +172,7 @@ fn grouped_unit_count(node: &Rc<OperatorNode>) -> Option<(usize, Rc<OperatorNode
     let [key] = keys.keys() else {
         return None;
     };
-    let [AggIntent::Count] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::Count)] = measures.as_slice() else {
         return None;
     };
     let field = child.schema.fields.get(*key)?;
@@ -238,7 +239,7 @@ fn frequency_entropy_rewrite(root: &Rc<OperatorNode>) -> Option<Rc<OperatorNode>
         return None;
     }
     let NonASAPOp::Aggregate {
-        reduction: Reduction::Reduce(keys),
+        reduction: Slot::Value(Reduction::Reduce(keys)),
         measures,
         filters,
         having: None,
@@ -251,7 +252,7 @@ fn frequency_entropy_rewrite(root: &Rc<OperatorNode>) -> Option<Rc<OperatorNode>
     if keys.is_without() || !keys.keys().is_empty() || any_measure_filtered(filters) {
         return None;
     }
-    let [AggIntent::Sum { col: Some(col) }] = measures.as_slice() else {
+    let [Slot::Value(AggIntent::Sum { col: Some(col) })] = measures.as_slice() else {
         return None;
     };
     let (product, window) = expand(ScalarExpr::Column(*col), Rc::clone(child))?;
@@ -341,7 +342,7 @@ fn sql_frequency_result(
     };
     let aggregate = |measure, name: &str| {
         OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(GroupKeys::none()),
+            reduction: Slot::Value(Reduction::Reduce(GroupKeys::none())),
             measures: vec![measure],
             output_names: vec![name.into()],
             filters: vec![],
@@ -350,8 +351,8 @@ fn sql_frequency_result(
         }))
         .ok()
     };
-    let statistic = aggregate(measure, name)?;
-    let count = aggregate(AggIntent::Count, "population_count")?;
+    let statistic = aggregate(Slot::Value(measure), name)?;
+    let count = aggregate(Slot::Value(AggIntent::Count), "population_count")?;
     let child = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Join {
         kind: JoinKind::Cross,
         pred: Predicate(ScalarExpr::Literal(ScalarValue::Boolean(true))),

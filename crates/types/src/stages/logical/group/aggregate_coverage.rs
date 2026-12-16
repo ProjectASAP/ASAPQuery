@@ -20,6 +20,7 @@
 //! `definition` as a residual, so two states are merged only when they
 //! compute the same thing over disjoint rows.
 
+use crate::ir::Slot;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
@@ -192,7 +193,7 @@ pub(super) fn aggregate_coverage<'m>(
             let offset_ms = i64::try_from(*offset_ms).map_err(|_| CoverageError::NoCoverage)?;
             of_window_selection(
                 &Operator::NonASAP(NonASAPOp::TimeRange {
-                    range: *range,
+                    range: Slot::Value(*range),
                     kind: TimeRangeKind::Range,
                     child: narrowest,
                 }),
@@ -268,9 +269,10 @@ pub(super) fn aggregate_coverage<'m>(
                 if reads_sample_value {
                     // `finalized_aggregate` made this kind's measure with
                     // this readout, so one exists without a column too.
-                    measures[0] = kind
-                        .measure(None, *counter_readout)
-                        .expect("a measure for this kind and readout");
+                    measures[0] = Slot::Value(
+                        kind.measure(None, *counter_readout)
+                            .expect("a measure for this kind and readout"),
+                    );
                 }
                 // No filter list when unfiltered.
                 filters.retain(Option::is_some);
@@ -782,7 +784,7 @@ fn time_constraint<C>(links: &[Operator<C>]) -> Option<Constraint> {
     for link in links {
         match link {
             Operator::NonASAP(NonASAPOp::TimeRange { range, kind, .. }) => {
-                if *kind != TimeRangeKind::Range || width.replace(*range).is_some() {
+                if *kind != TimeRangeKind::Range || width.replace(*range.value()?).is_some() {
                     return None;
                 }
             }

@@ -1,3 +1,4 @@
+use asap_types::ir::Slot;
 use std::time::Duration;
 
 use super::{quantile, topk};
@@ -80,7 +81,7 @@ fn a_readout_an_open_group_cannot_rename_adds_nothing() {
     let rows = group(
         &mut memo,
         Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_secs(300),
+            range: Slot::Value(Duration::from_secs(300)),
             kind: TimeRangeKind::Range,
             child: scanned,
         }),

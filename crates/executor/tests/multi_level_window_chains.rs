@@ -12,6 +12,7 @@ use asap_executor::values::{Batch, Value};
 use planner_types::ir::operator::Reduction;
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::ir::schema::FieldDataType;
+use planner_types::ir::Slot;
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, TimeRangeKind};
 use planner_types::plan::materialized_view::MaterializedView;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
@@ -190,18 +191,18 @@ fn plan(built: Built) -> Plan {
         levels: vec![wide.clone(), narrow.clone()],
     })));
     let flat = finalized_merge(node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(HOUR_MS as u64),
+        range: Slot::Value(Duration::from_millis(HOUR_MS as u64)),
         kind: TimeRangeKind::Range,
         child: narrow.clone(),
     })));
     let direct = finalized_merge(node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(HOUR_MS as u64),
+        range: Slot::Value(Duration::from_millis(HOUR_MS as u64)),
         kind: TimeRangeKind::Range,
         child: direct_wide.clone(),
     })));
     let newest = |level: &Rc<OperatorNode>| {
         finalized_merge(node(Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Duration::from_millis(WIDE_MS as u64),
+            range: Slot::Value(Duration::from_millis(WIDE_MS as u64)),
             kind: TimeRangeKind::Range,
             child: level.clone(),
         })))
@@ -566,7 +567,7 @@ fn levels_plan(built: Built, level_widths_ms: &[i64]) -> Levels {
         levels: nodes_narrowest_first.iter().rev().cloned().collect(),
     })));
     let flat = finalized_merge(node(Operator::NonASAP(NonASAPOp::TimeRange {
-        range: Duration::from_millis(HOUR_MS as u64),
+        range: Slot::Value(Duration::from_millis(HOUR_MS as u64)),
         kind: TimeRangeKind::Range,
         child: nodes_narrowest_first[0].clone(),
     })));

@@ -212,7 +212,7 @@ pub(super) fn time_range_window(id: NodeId, graph: &CompileGraph<'_>) -> Option<
     };
     Some(TimeWindow {
         ends_before_evaluation_ms: shift_back_ms_below(graph, id)?,
-        length_ms: u64::try_from(range.as_millis()).ok()?,
+        length_ms: u64::try_from(range.expect_value().as_millis()).ok()?,
     })
 }
 
@@ -344,7 +344,7 @@ pub(super) fn counter_window(
                 below = dependencies.get(&input).and_then(|d| d.first()).copied();
             }
             let back = offset
-                .checked_add(millis(range.as_millis())?)
+                .checked_add(millis(range.expect_value().as_millis())?)
                 .ok_or_else(|| invalid("counter window overflows Int64"))?;
             windows.insert((offset, back));
             continue;

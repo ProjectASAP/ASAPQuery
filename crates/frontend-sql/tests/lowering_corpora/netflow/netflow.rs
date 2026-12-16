@@ -4,6 +4,7 @@
 //! aggregate over a netflow table, a time predicate, optional grouping,
 //! optional `ORDER BY`/`LIMIT`, plus the nested aggregate shape.
 
+use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog};
@@ -135,7 +136,7 @@ fn assert_expected(qe: &Rc<OperatorNode>, expected: Expected, case_no: usize) {
             );
             assert!(
                 measures.iter()
-                    .any(|agg| matches!(agg, AggIntent::Quantile { q: actual, .. } if (*actual - q).abs() < 1e-9)),
+                    .any(|agg| matches!(agg, Slot::Value(AggIntent::Quantile { q: actual, .. }) if (*actual.expect_value() - q).abs() < 1e-9)),
                 "q{case_no} expected Quantile({q}), got {measures:?}"
             );
         }
@@ -196,13 +197,13 @@ fn op(node: &OperatorNode) -> &NonASAPOp {
     node.expect_non_asap()
 }
 
-fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<AggIntent>)> {
+fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggIntent>>)> {
     match op(node) {
         NonASAPOp::Aggregate {
             reduction,
             measures,
             ..
-        } => Some((reduction.expect_reduce(), measures)),
+        } => Some((reduction.expect_value().expect_reduce(), measures)),
         NonASAPOp::Project { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Dedup { child, .. }
@@ -225,7 +226,7 @@ fn has_topk(qe: &Rc<OperatorNode>, k: usize) -> bool {
         matches!(
             op(node),
             NonASAPOp::Aggregate { measures, .. }
-                if measures.iter().any(|agg| matches!(agg, AggIntent::TopK { k: actual, .. } if *actual == k))
+                if measures.iter().any(|agg| matches!(agg, Slot::Value(AggIntent::TopK { k: actual, .. }) if *actual == k))
         )
     })
 }
@@ -244,7 +245,8 @@ fn aggregate_by_with(
             ..
         } = op(node)
         {
-            found |= *reduction.expect_reduce() == expected_by && measures.iter().any(&pred);
+            found |= *reduction.expect_value().expect_reduce() == expected_by
+                && measures.iter().any(|m| pred(m.expect_value()));
         }
     });
     found
@@ -254,7 +256,7 @@ fn all_intents(qe: &Rc<OperatorNode>) -> Vec<AggIntent> {
     let mut intents = Vec::new();
     visit(qe, &mut |node| {
         if let NonASAPOp::Aggregate { measures, .. } = op(node) {
-            intents.extend(measures.iter().cloned());
+            intents.extend(measures.iter().map(|m| m.expect_value().clone()));
         }
     });
     intents

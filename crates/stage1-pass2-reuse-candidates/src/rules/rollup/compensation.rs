@@ -65,12 +65,8 @@ pub(super) fn selecting_columns(
 }
 
 /// The AND of `conjuncts` (at least one).
-pub(super) fn conjunction(mut conjuncts: Vec<ScalarExpr<MemoGroupId>>) -> Predicate<MemoGroupId> {
-    Predicate(if conjuncts.len() == 1 {
-        conjuncts.remove(0)
-    } else {
-        ScalarExpr::BoolAnd(conjuncts)
-    })
+pub(super) fn conjunction(conjuncts: Vec<ScalarExpr<MemoGroupId>>) -> Predicate<MemoGroupId> {
+    Predicate(ScalarExpr::conjunction(conjuncts))
 }
 
 /// The predicate selecting the rows whose column `at` meets `constraint`,

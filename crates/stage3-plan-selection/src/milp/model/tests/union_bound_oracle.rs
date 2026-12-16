@@ -30,6 +30,7 @@
 //! (a per-value query on a readout with a query over a shape reading it),
 //! under the whole-result, per-value and record-share scopes.
 
+use asap_types::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet};
 
 use asap_accuracy::{readout_levels, ErrorMetricsOfMemo, NoMeasuredGuarantees};
@@ -267,7 +268,7 @@ fn evaluate(
             .map(|series| (Key::Series(series), [(v, series)].into()))
             .collect(),
         Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::PerEntity,
+            reduction: Slot::Value(Reduction::PerEntity),
             ..
         }) => series_of_group()
             .into_iter()
@@ -278,7 +279,7 @@ fn evaluate(
             .filter(|(key, _)| matches!(key, Key::Series((0, _))))
             .collect(),
         Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Reduction::Reduce(by),
+            reduction: Slot::Value(Reduction::Reduce(by)),
             ..
         }) => {
             let mut out = Values::new();
