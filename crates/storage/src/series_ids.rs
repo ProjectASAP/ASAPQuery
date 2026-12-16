@@ -245,4 +245,32 @@ mod tests {
         assert_ne!(a.metric_key(), unnamed.metric_key());
         assert_eq!(&*unnamed.metric, "");
     }
+
+    /// Label sets that differ only in where a value ends, or in quotes and
+    /// escapes, are different series, and each identity text reads back
+    /// as exactly its labels: the identity is the label map's JSON, not a
+    /// joined `name=value;` text.
+    #[test]
+    fn values_holding_separators_are_different_series() {
+        let sets: [&[(&str, &str)]; 7] = [
+            &[("__name__", "m_sep"), ("a", "b"), ("c", "d")],
+            &[("__name__", "m_sep"), ("a", "b;c=d")],
+            &[("__name__", "m_sep"), ("a", "b;c=d;")],
+            &[("__name__", "m_sep"), ("a", "b"), ("c", "d;")],
+            &[("__name__", "m_sep"), ("a", r#"b", c="d"#)],
+            &[("__name__", "m_sep"), ("a", "b\\"), ("c", "d")],
+            &[("__name__", "m_sep"), ("a", "line\nbreak \u{85} \u{4e16}")],
+        ];
+        let series: Vec<&Series> = sets.iter().map(|set| intern_pairs(set)).collect();
+        let ids: std::collections::BTreeSet<u32> = series.iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), sets.len());
+        for (series, set) in series.iter().zip(sets) {
+            let want: BTreeMap<String, String> = set
+                .iter()
+                .map(|(n, v)| (n.to_string(), v.to_string()))
+                .collect();
+            assert_eq!(*labels_of_identity(&series.identity).unwrap(), want);
+            assert_eq!(by_identity(&series.identity).unwrap().id, series.id);
+        }
+    }
 }

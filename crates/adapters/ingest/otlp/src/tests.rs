@@ -1208,3 +1208,100 @@ fn lineage_attributes_are_decoded_and_checked() {
     ))
     .contains("asap.sequence"));
 }
+
+/// The label sets of the collector's series-key vectors
+/// (`asap-precompute-rs/tests/golden/series-keys.json` in
+/// ASAPCollector-public, copied as is): their values hold the old key's
+/// separators (`;`, `=`), quotes, backslashes, controls, the empty text
+/// and non-ASCII runes. Only those whose names are already Prometheus label
+/// names and whose values are not empty, so each set is its own label set
+/// here too (`a.b` becomes `a_b`, and an empty value is no label).
+fn collector_key_label_sets() -> Vec<Vec<(String, String)>> {
+    let vectors: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../testdata/collector-series-keys.json")).unwrap();
+    vectors
+        .iter()
+        .map(|vector| {
+            vector["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pair| {
+                    let text = |i: usize| pair[i].as_str().unwrap().to_string();
+                    (text(0), text(1))
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|set| {
+            !set.is_empty()
+                && set.iter().all(|(name, value)| {
+                    label_name(name).as_deref() == Some(name) && !value.is_empty()
+                })
+        })
+        .collect()
+}
+
+/// State points whose labels differ only in where a value ends (`a=b, c=d`
+/// and `a="b;c=d"`), or in quotes and escapes, are different series of their
+/// view, each with exactly its labels: the decoder groups states by the
+/// label map, not by a joined text, as the collector keys its series.
+#[test]
+fn states_whose_values_hold_separators_are_different_series() {
+    let sets = collector_key_label_sets();
+    assert!(sets.len() >= 10, "{sets:?}");
+    let points = sets
+        .iter()
+        .enumerate()
+        .map(|(i, set)| {
+            let attributes = set.iter().map(|(name, value)| text(name, value)).collect();
+            state_point(attributes, &[i as u8], 1)
+        })
+        .collect();
+    let body = encode(&request(vec![view_metric(
+        "data",
+        1,
+        view_metadata(1, VIEW_KEY),
+        points,
+    )]));
+    let views = decoded(&body).unwrap().view_states.views;
+    let series = &views[0].series;
+    assert_eq!(series.len(), sets.len());
+    for (i, (series, set)) in series.iter().zip(&sets).enumerate() {
+        let mut want: LabelSet = set.iter().cloned().collect();
+        want.insert("__name__".into(), "data".into());
+        want.insert("job".into(), "api-gateway".into());
+        assert_eq!(series.labels, want);
+        assert_eq!(series.records[0].asapv1, [i as u8]);
+    }
+}
+
+/// Raw samples of those label sets are as many series, each with its labels.
+#[test]
+fn samples_whose_values_hold_separators_are_different_series() {
+    let sets = collector_key_label_sets();
+    let points = sets
+        .iter()
+        .map(|set| {
+            let attributes = set.iter().map(|(name, value)| text(name, value)).collect();
+            number_point(attributes, NANOS, number_data_point::Value::AsDouble(1.0))
+        })
+        .collect();
+    let samples = decode(&encode(&request(vec![gauge("data", points)])));
+    let got: Vec<Labels> = samples.into_iter().map(|point| point.labels).collect();
+    let want: Vec<Labels> = sets
+        .iter()
+        .map(|set| {
+            let mut pairs = set.clone();
+            pairs.extend(
+                [("__name__", "data"), ("job", "api-gateway")].map(|(n, v)| (n.into(), v.into())),
+            );
+            labels(
+                &pairs
+                    .iter()
+                    .map(|(n, v)| (n.as_str(), v.as_str()))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(got, want);
+}
