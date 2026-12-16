@@ -46,6 +46,9 @@ use crate::ingestion::{ClockReading, ClosedWindow, Computed, DagIndex, Ingestion
 /// a window's end, with no state arriving, it closes on the clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectorViewOptions {
+    /// The plan the views were cut from (`PhysicalASAPDAG::plan_id()`):
+    /// installing another plan is refused. `None`: not checked.
+    pub plan_id: Option<String>,
     pub views: BTreeSet<PhysicalASAPNodeId>,
     /// While no state arrives, a window closes once its end plus this has
     /// passed on the monotonic clock, counted from the newest state's
@@ -59,8 +62,22 @@ impl Default for CollectorViewOptions {
     /// end, and 2 s are allowed for clock skew.
     fn default() -> Self {
         Self {
+            plan_id: None,
             views: BTreeSet::new(),
             idle_close_ms: 8_000,
+        }
+    }
+}
+
+impl From<&common::CollectorViewsFile> for CollectorViewOptions {
+    /// The collector views a collector-views file lists, of its plan.
+    /// The file does not carry the collector's close delay: windows close
+    /// on the clock after the default allowance.
+    fn from(file: &common::CollectorViewsFile) -> Self {
+        Self {
+            plan_id: Some(file.plan_id.clone()),
+            views: file.outputs.iter().copied().collect(),
+            ..Self::default()
         }
     }
 }
@@ -646,6 +663,7 @@ mod tests {
         let views = plan.materialized_views().unwrap();
         let chain = views[0].node_id;
         let collector = CollectorViewOptions {
+            plan_id: None,
             views: BTreeSet::from([chain]),
             ..CollectorViewOptions::default()
         };
@@ -696,6 +714,7 @@ mod tests {
         let views = plan.materialized_views().unwrap();
         let chain = views[0].node_id;
         let options = CollectorViewOptions {
+            plan_id: None,
             views: BTreeSet::from([chain]),
             ..CollectorViewOptions::default()
         };

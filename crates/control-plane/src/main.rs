@@ -1,16 +1,39 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use asap_planner::PlanningWorkload;
+use asap_planner::{InstallablePlan, PlanningWorkload};
 use clap::Parser;
-use control_plane::{plan_workload, save_plan, save_report, DeploymentInputs};
+use control_plane::collector_views::{collector_sub_dag, CollectorCapabilities};
+use control_plane::{load_plan, plan_workload, save_plan, save_report, DeploymentInputs};
 
-/// Plan a workload with ASAPPlanner and write the selected plan.
+/// Plan a workload with ASAPPlanner and write the selected plan; or, with
+/// `--plan`, read a plan written before. With `--collector-capabilities`,
+/// also write the part of the plan the collector runs
+/// (`--emit-collector-views`).
 #[derive(Parser)]
 struct Args {
     /// Planner `PlanningWorkload` (JSON).
-    #[arg(long)]
-    workload: PathBuf,
+    #[arg(long, required_unless_present = "plan", requires = "out")]
+    workload: Option<PathBuf>,
+    /// A plan this command wrote before, in place of planning `--workload`:
+    /// only its collector views are written.
+    #[arg(
+        long,
+        requires = "collector_capabilities",
+        conflicts_with_all = [
+            "workload", "out", "report", "deployment_capabilities", "cost_inputs",
+            "measured_operation_costs", "ignore_accuracy_guarantees",
+        ]
+    )]
+    plan: Option<PathBuf>,
+    /// What the collector runs (`asap_sketches --print-capabilities`):
+    /// the views it can build in place of the data plane.
+    #[arg(long, requires = "emit_collector_views")]
+    collector_capabilities: Option<PathBuf>,
+    /// Where to write the collector-views file the collector and the data
+    /// plane (`--collector-views`) load.
+    #[arg(long, requires = "collector_capabilities")]
+    emit_collector_views: Option<PathBuf>,
     /// Planner `DeploymentCapabilities` (JSON); defaults to what this
     /// backend's data plane executes and keeps.
     #[arg(long)]
@@ -32,7 +55,7 @@ struct Args {
     ignore_accuracy_guarantees: bool,
     /// Where to write the plan the data plane installs.
     #[arg(long)]
-    out: PathBuf,
+    out: Option<PathBuf>,
     /// Where to write Stage 3's report of the selected plan: its cost and
     /// predicted resource usage, per node and per query.
     #[arg(long)]
@@ -50,7 +73,37 @@ fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
-    let workload: PlanningWorkload = read_json(&args.workload)?;
+    let plan = match (&args.plan, &args.workload, &args.out) {
+        (Some(path), _, _) => load_plan(path)?,
+        (None, Some(workload), Some(out)) => plan(&args, workload, out)?,
+        _ => anyhow::bail!("give --plan, or --workload and --out"),
+    };
+    if let (Some(capabilities), Some(out)) =
+        (&args.collector_capabilities, &args.emit_collector_views)
+    {
+        let text = std::fs::read_to_string(capabilities)
+            .with_context(|| format!("reading {}", capabilities.display()))?;
+        let capabilities = CollectorCapabilities::from_json(&text)
+            .with_context(|| format!("parsing {}", capabilities.display()))?;
+        let (file, not_on_collector) = collector_sub_dag(&plan, &capabilities)?;
+        let text = serde_json::to_string_pretty(&file)?;
+        std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
+        for (node, reason) in &not_on_collector {
+            println!("not on the collector: node {node}: {reason:?}");
+        }
+        println!(
+            "wrote {} (collector views {:?}, backend reads raw {:?})",
+            out.display(),
+            file.outputs,
+            file.backend_reads_raw,
+        );
+    }
+    Ok(())
+}
+
+/// Plans `workload` as the arguments say and writes the plan to `out`.
+fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallablePlan> {
+    let workload: PlanningWorkload = read_json(workload)?;
     let mut inputs = DeploymentInputs::default();
     if let Some(path) = &args.deployment_capabilities {
         // The file's fields over this backend's own capabilities: a field it
@@ -72,7 +125,7 @@ fn main() -> anyhow::Result<()> {
     }
     inputs.ignore_accuracy_guarantees = args.ignore_accuracy_guarantees;
     let (plan, report) = plan_workload(&workload, &inputs)?;
-    save_plan(&plan, &args.out)?;
+    save_plan(&plan, out)?;
     if let Some(path) = &args.report {
         save_report(&report, path)?;
     }
@@ -81,9 +134,9 @@ fn main() -> anyhow::Result<()> {
     }
     println!(
         "wrote {} ({} queries, {} nodes)",
-        args.out.display(),
+        out.display(),
         plan.query_texts.len(),
         plan.dag.nodes.len()
     );
-    Ok(())
+    Ok(plan)
 }
