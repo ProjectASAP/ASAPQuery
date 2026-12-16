@@ -15,6 +15,7 @@ mod plan;
 mod query_engine;
 mod query_request;
 mod query_result;
+mod summary_state;
 mod view_states;
 
 pub use collector_views_file::CollectorViewsFile;
@@ -26,6 +27,7 @@ pub use query_result::{
     Answer, InstantVector, InstantVectorElement, QueryResult, RangeVector, RangeVectorElement,
     ResultSample, Sample, Table, TableValue,
 };
+pub use summary_state::holds_order_sensitive_state;
 pub use view_states::{
     frame_lineage, unframe_lineage, view_identity, CollectorSeriesStates, CollectorViewStates,
     StateKind, ViewStateBatch, ViewStateKey, ViewStateRecord, LINEAGE_FRAME_V1,

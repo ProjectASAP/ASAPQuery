@@ -20,22 +20,20 @@ use asap_planner::{
     DeploymentCapabilities, ExecutionTiming, InstallablePlan, InstallablePlanError,
     PhysicalASAPDAG, PhysicalASAPNodeId, SupportedSummary, INSTALLABLE_PLAN_WIRE_VERSION,
 };
-use asap_types::deployment_capabilities::CandidateDescription;
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::kind::OperatorKind;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
-use asap_types::stages::PhysicalProperties;
-use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
+use asap_types::summary_type::{ExactKind, SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 use common::CollectorViewsFile;
 use serde::Deserialize;
 
-/// The `capabilities_version` this control plane reads. Version 2 reads
-/// `executor` with the planner's semantics in full, exact accumulators
-/// included; version 1 meant sketches only, with the same JSON.
-const CAPABILITIES_VERSION: u32 = 2;
+/// The `capabilities_version` this control plane reads (3: exact
+/// accumulators are placeable only when listed in `exact_accumulators`;
+/// see docs/design/collector-sketch-ingest.md §1).
+const CAPABILITIES_VERSION: u32 = 3;
 
 /// What `asap_sketches --print-capabilities` prints: what the collector can
 /// run, in the planner's vocabulary, each capability stated once.
@@ -47,6 +45,10 @@ pub struct CollectorCapabilities {
     /// Comparisons of a label column with a `Utf8` literal the collector
     /// evaluates, for every operator that takes a predicate.
     pub predicate_ops: Vec<CompareOpKind>,
+    /// The exact accumulators a collector view builds, by the planner's
+    /// kind names (`Sum`, `Count`, `Min`, `Max`). Absent: none.
+    #[serde(default)]
+    pub exact_accumulators: Vec<ExactKind>,
     pub operators: Vec<OperatorCapability>,
     pub placement: Placement,
     /// The longest time after a window's end before the collector emits it.
@@ -60,7 +62,8 @@ pub struct CollectorExecutor {
     pub supported_summaries: Vec<CollectorSummary>,
     /// Every other field, with the planner's serde (unknown fields
     /// refused); its own `supported_summaries` is `None`. The rule reads
-    /// the exclusions they expand into for exact accumulator builds.
+    /// none of them: exact accumulators are placed by
+    /// `exact_accumulators` alone.
     pub rest: DeploymentCapabilities,
 }
 
@@ -203,21 +206,6 @@ pub enum NotOnCollector {
     OrderSensitive,
 }
 
-/// Whether `node`'s output holds a state whose value depends on the order
-/// of its samples (`rate`/`increase`'s counter, `irate`'s last two).
-fn order_sensitive(node: &PhysicalASAPDAGNode) -> bool {
-    node.output_schema.fields.iter().any(|field| {
-        matches!(
-            field.dtype,
-            FieldDataType::ExactAggregate(
-                asap_types::summary_type::ExactKind::Counter
-                    | asap_types::summary_type::ExactKind::IRate,
-                _
-            )
-        )
-    })
-}
-
 /// Errors reading the capabilities.
 #[derive(Debug, thiserror::Error)]
 pub enum CapabilitiesError {
@@ -283,7 +271,7 @@ pub fn collector_sub_dag(
     let mut reasons: BTreeMap<PhysicalASAPNodeId, NotOnCollector> = BTreeMap::new();
     for &id in &index.bottom_up {
         let node = index.nodes[&id];
-        let reason = order_sensitive(node)
+        let reason = common::holds_order_sensitive_state(&node.output_schema)
             .then_some(NotOnCollector::OrderSensitive)
             .or_else(|| {
                 within_capabilities(node, &index, capabilities)
@@ -617,7 +605,7 @@ fn within_summaries(
     let algorithm = match summary_type {
         FieldDataType::Sketch(algorithm) => algorithm,
         FieldDataType::ExactAggregate(..) => {
-            return within_exact(summary_type, input, node, capabilities)
+            return within_exact(summary_type, input, capabilities)
         }
         _ => return Err(format!("summary {summary_type:?}")),
     };
@@ -650,20 +638,25 @@ fn within_summaries(
     Ok(())
 }
 
-/// An exact accumulator build (`Sum`, `Count`, `Min`, ...) within the
-/// capabilities. The planner's `DeploymentCapabilities` lists no exact
-/// family: every one is supported unless an exclusion its fields expand
-/// into rules it out (`counter_semantics` rules out the counter states,
-/// `state_not_mergeable_across_windows` a family's chains, and
-/// `excluded_candidates` anything). So the build is within them when none
-/// of those exclusions matches the node, and it reads each sample's value,
-/// the one input the collector folds into an exact state.
+/// An exact accumulator build within the capabilities: its kind is in
+/// `exact_accumulators`, the one statement of which exact accumulators a
+/// collector builds, and it reads each sample's value (the one input the
+/// collector folds into an exact state). The planner's exclusions in
+/// `executor` are not read for it.
 fn within_exact(
     summary_type: &FieldDataType,
     input: &SummaryUpdate,
-    node: &PhysicalASAPDAGNode,
     capabilities: &CollectorCapabilities,
 ) -> Result<(), String> {
+    let declared = matches!(
+        summary_type,
+        FieldDataType::ExactAggregate(kind, _) if capabilities.exact_accumulators.contains(kind)
+    );
+    if !declared {
+        return Err(format!(
+            "summary {summary_type:?}, not in exact_accumulators"
+        ));
+    }
     let reads_sample_value = matches!(
         input,
         SummaryUpdate {
@@ -674,26 +667,7 @@ fn within_exact(
     if !reads_sample_value {
         return Err(format!("input {input:?} of {summary_type:?}"));
     }
-    let candidate = CandidateDescription {
-        operator: &node.payload,
-        parameters: node.parameters.as_ref(),
-        physical_properties: PhysicalProperties::new(node.output_state.timing, node.lifetime)
-            .map_err(|e| e.to_string())?,
-        read_summary_type: None,
-    };
-    match capabilities
-        .executor
-        .rest
-        .exclusions()
-        .into_iter()
-        .find(|excluded| excluded.exclusion.matches(&candidate))
-    {
-        Some(excluded) => Err(format!(
-            "summary {summary_type:?}, excluded by {}",
-            excluded.source
-        )),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// A predicate the collector evaluates: a conjunction of comparisons of a

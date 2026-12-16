@@ -74,8 +74,9 @@
 //! `<source metric>.asap_view.<node_id>`, with a state point whose lineage
 //! frame is missing (a bare ASAPv1 state), of another version, or
 //! disagrees with itself (a full is sequence 0, a delta's base is its
-//! sequence less one), or that has a `sketch.envelope` point outside such a
-//! metric, is refused ([`OtlpError::ViewIdentity`]).
+//! sequence less one), is refused ([`OtlpError::ViewIdentity`]). A
+//! `sketch.envelope` point outside such a metric is rejected alone and
+//! counted in [`Decoded::rejected_points`].
 //!
 //! # Decoding
 //!
@@ -154,28 +155,51 @@ impl From<RemoteWriteError> for OtlpError {
     }
 }
 
+/// The largest decompression buffer a decoder keeps between requests
+/// (one per ingest thread): collector requests arrive every few seconds,
+/// so a larger one costs one allocation per request instead of memory
+/// held on every thread.
+const KEPT_DECOMPRESSED_BYTES: usize = 4 * 1024 * 1024;
+
 /// A decoded request.
 #[derive(Debug, PartialEq)]
 pub struct Decoded<S> {
     /// The samples, in request order.
     pub samples: Vec<S>,
-    /// Data points refused, which the reply reports as rejected: the points
-    /// of sums with DELTA temporality.
-    pub rejected_points: u64,
+    /// Points of sums with DELTA temporality, refused.
+    pub delta_sum_points_rejected: u64,
+    /// Points with a `sketch.envelope` under a metric whose metadata names
+    /// no view (a sketch exporter sent here), refused.
+    pub sketch_points_without_view: u64,
     /// The collector view states, by view and series, in request order.
     pub view_states: ViewStateBatch,
 }
 
 impl<S> Decoded<S> {
+    /// Data points refused, which the reply reports as rejected: each
+    /// reason's count.
+    pub fn rejected_points(&self) -> u64 {
+        self.delta_sum_points_rejected + self.sketch_points_without_view
+    }
+
     /// Why points were rejected, for the reply; `None` when none were.
     pub fn rejection_message(&self) -> Option<String> {
-        (self.rejected_points > 0).then(|| {
-            format!(
-                "{} data points of sums with DELTA aggregation temporality were rejected: \
-                 only cumulative sums are ingested",
-                self.rejected_points
-            )
-        })
+        let delta = self.delta_sum_points_rejected;
+        let mut reasons = Vec::new();
+        if delta > 0 {
+            reasons.push(format!(
+                "{delta} data points of sums with DELTA aggregation temporality were rejected: \
+                 only cumulative sums are ingested"
+            ));
+        }
+        if self.sketch_points_without_view > 0 {
+            reasons.push(format!(
+                "{} data points with {ENVELOPE_ATTRIBUTE} under a metric whose metadata names \
+                 no view were rejected",
+                self.sketch_points_without_view
+            ));
+        }
+        (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 }
 
@@ -239,9 +263,9 @@ impl<B: SampleBuilder> Decoder<B> {
         } else {
             walk(body, caches, builder, options, limits)
         };
-        // An unusually large request's buffer is not kept, whether or not it
-        // decoded, as the Remote Write decoder does.
-        if decompressed.capacity() > prometheus_remote_write::KEPT_DECOMPRESSED_BYTES {
+        // A buffer over [`KEPT_DECOMPRESSED_BYTES`] is not kept, whether or
+        // not it decoded.
+        if decompressed.capacity() > KEPT_DECOMPRESSED_BYTES {
             *decompressed = Vec::new();
         }
         decoded
@@ -277,7 +301,8 @@ fn walk<B: SampleBuilder>(
             // Room for one sample per 50 encoded bytes, about one gauge
             // point with a few short attributes.
             samples: Vec::with_capacity(request.len() / 50),
-            rejected_points: 0,
+            delta_sum_points_rejected: 0,
+            sketch_points_without_view: 0,
             view_states: ViewStateBatch::default(),
         },
     };
@@ -533,7 +558,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 continue;
             };
             if delta_sum {
-                self.decoded.rejected_points += 1;
+                self.decoded.delta_sum_points_rejected += 1;
             } else {
                 self.point(resource, name, kind, metric_ids, point, &mut previous)?;
             }
@@ -714,7 +739,8 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .find(|(key, value)| is_sketch_payload(key, value))
         {
             if *key == ENVELOPE_ATTRIBUTE {
-                return Err(not_a_view(name));
+                // Not a view's state: rejected alone, counted.
+                self.decoded.sketch_points_without_view += 1;
             }
             return Ok(None);
         }
@@ -878,17 +904,6 @@ impl<B: SampleBuilder> Walk<'_, B> {
             kind,
         });
         Ok(())
-    }
-}
-
-/// The error of a `sketch.envelope` point under a metric naming no view.
-#[cold]
-fn not_a_view(name: &str) -> OtlpError {
-    OtlpError::ViewIdentity {
-        metric: name.to_string(),
-        reason: format!(
-            "a point has {ENVELOPE_ATTRIBUTE}, but the metric's metadata names no view"
-        ),
     }
 }
 

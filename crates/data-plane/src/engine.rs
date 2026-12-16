@@ -378,7 +378,7 @@ impl EngineOptions {
     /// The options of the precompute engine.
     pub(crate) fn precompute(&self) -> PrecomputeOptions {
         PrecomputeOptions {
-            ingestion: self.ingestion,
+            ingestion: self.ingestion.clone(),
             run_memory_limit_bytes: self.run_memory_limit_bytes,
             max_queued_samples: self.max_queued_samples,
             max_precompute_backlog: self.max_precompute_backlog,

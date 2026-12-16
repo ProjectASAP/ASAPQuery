@@ -1,0 +1,122 @@
+{
+  "about": "OTLP (resource attributes, point attributes) -> Prometheus label set, as Prometheus' OTLP receiver translates them by default. The same table is a golden test in the collector (asap-precompute-rs/tests/golden/otlp-prometheus-labels.json) and in ASAPQuery-backend (crates/adapters/ingest/otlp); edit both together. labels: sorted by name, without __name__. Attribute values are text.",
+  "cases": [
+    {
+      "name": "plain point attributes are labels",
+      "resource": [],
+      "attributes": [["region", "us"], ["service", "api"]],
+      "labels": [["region", "us"], ["service", "api"]]
+    },
+    {
+      "name": "service.name gives job",
+      "resource": [["service.name", "checkout"]],
+      "attributes": [["region", "us"]],
+      "labels": [["job", "checkout"], ["region", "us"]]
+    },
+    {
+      "name": "service.namespace prefixes job",
+      "resource": [["service.namespace", "shop"], ["service.name", "checkout"]],
+      "attributes": [],
+      "labels": [["job", "shop/checkout"]]
+    },
+    {
+      "name": "service.namespace without service.name gives no job",
+      "resource": [["service.namespace", "shop"]],
+      "attributes": [],
+      "labels": []
+    },
+    {
+      "name": "service.instance.id gives instance",
+      "resource": [["service.name", "checkout"], ["service.instance.id", "pod-7"]],
+      "attributes": [],
+      "labels": [["instance", "pod-7"], ["job", "checkout"]]
+    },
+    {
+      "name": "resource job wins over a point attribute job",
+      "resource": [["service.name", "checkout"]],
+      "attributes": [["job", "other"]],
+      "labels": [["job", "checkout"]]
+    },
+    {
+      "name": "empty service.name gives no job",
+      "resource": [["service.name", ""]],
+      "attributes": [["job", "kept"]],
+      "labels": [["job", "kept"]]
+    },
+    {
+      "name": "non-promoted resource attributes are not labels",
+      "resource": [["host.name", "h1"]],
+      "attributes": [["region", "us"]],
+      "labels": [["region", "us"]]
+    },
+    {
+      "name": "dots become underscores",
+      "resource": [],
+      "attributes": [["http.method", "GET"], ["http.status_code", "200"]],
+      "labels": [["http_method", "GET"], ["http_status_code", "200"]]
+    },
+    {
+      "name": "an empty value is no label",
+      "resource": [],
+      "attributes": [["a", ""], ["b", "x"]],
+      "labels": [["b", "x"]]
+    },
+    {
+      "name": "names escaping to one label join values with ; in name order",
+      "resource": [],
+      "attributes": [["a_b", "y"], ["a.b", "x"]],
+      "labels": [["a_b", "x;y"]]
+    },
+    {
+      "name": "a joined empty value still adds its separator",
+      "resource": [],
+      "attributes": [["a.b", "x"], ["a_b", ""]],
+      "labels": [["a_b", "x;"]]
+    },
+    {
+      "name": "an empty first value leaves the label to the next name",
+      "resource": [],
+      "attributes": [["a.b", ""], ["a_b", "y"]],
+      "labels": [["a_b", "y"]]
+    },
+    {
+      "name": "a leading digit gets key_, a single leading underscore key",
+      "resource": [],
+      "attributes": [["0abc", "d"], ["_foo", "u"], ["__bar", "w"]],
+      "labels": [["__bar", "w"], ["key_0abc", "d"], ["key_foo", "u"]]
+    },
+    {
+      "name": "names that are empty or only underscores once escaped are dropped",
+      "resource": [],
+      "attributes": [["", "e"], ["___", "u"], ["...", "d"], ["a", "kept"]],
+      "labels": [["a", "kept"]]
+    },
+    {
+      "name": "non-ASCII characters become underscores",
+      "resource": [],
+      "attributes": [["aü", "x"]],
+      "labels": [["a_", "x"]]
+    },
+    {
+      "name": "promoted resource attributes are labels",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", "prod"], ["host.name", "h1"]],
+      "attributes": [["region", "us"]],
+      "labels": [["deployment_environment", "prod"], ["region", "us"]]
+    },
+    {
+      "name": "a point attribute wins over a promoted resource attribute",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", "prod"]],
+      "attributes": [["deployment_environment", "dev"]],
+      "labels": [["deployment_environment", "dev"]]
+    },
+    {
+      "name": "an empty promoted resource attribute is no label",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", ""]],
+      "attributes": [],
+      "labels": []
+    }
+  ]
+}

@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use super::{
     body, common, data_plane, metric, no_forward, outcome_line as outcome, post, query_time_ms,
-    samples, State, JOBS, RANGE_MS,
+    reading_no_raw_metric, samples, State, JOBS, RANGE_MS,
 };
 
 const QUERIES: [&str; 5] = [
@@ -96,8 +96,8 @@ fn plan() -> (InstallablePlan, BTreeMap<usize, Kind>, i64) {
     (plan, chains, width_ms)
 }
 
-/// The state of `kind` over `samples` in the executor's view layout:
-/// little-endian 8-byte words. `Sum`: sum, compensation, seen; `Count`:
+/// The state of `kind` over `samples` on the wire ([`framed`]): the
+/// executor's view layout, little-endian 8-byte words. `Sum`: sum, compensation, seen; `Count`:
 /// count; `Min`/`Max`: present, value.
 fn record(kind: Kind, samples: &[(i64, f64)]) -> Vec<u8> {
     let values = samples.iter().map(|(_, v)| *v);
@@ -108,7 +108,25 @@ fn record(kind: Kind, samples: &[(i64, f64)]) -> Vec<u8> {
         Kind::Min => vec![present, values.fold(f64::INFINITY, f64::min).to_bits()],
         Kind::Max => vec![present, values.fold(f64::NEG_INFINITY, f64::max).to_bits()],
     };
-    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    let record: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    framed(1, kind.code(), &record)
+}
+
+/// The wire form of an exact state: format version, kind, record.
+fn framed(version: u8, kind: u8, record: &[u8]) -> Vec<u8> {
+    [&[version, kind][..], record].concat()
+}
+
+impl Kind {
+    /// The kind byte of the wire form: 0 `Sum`, 1 `Count`, 2 `Min`, 3 `Max`.
+    fn code(self) -> u8 {
+        match self {
+            Kind::Sum => 0,
+            Kind::Count => 1,
+            Kind::Min => 2,
+            Kind::Max => 3,
+        }
+    }
 }
 
 /// A data plane whose collector builds every chain of `chains`, on a
@@ -126,6 +144,7 @@ fn collector_data_plane(
             views: chains.keys().copied().collect(),
             ..CollectorViewOptions::default()
         },
+        ingestion: reading_no_raw_metric(),
         clock: WallClock::manual(time_ms + 1_000),
         ..no_forward(0)
     };
@@ -397,17 +416,40 @@ async fn equal_bytes_corrections_with_distinct_sequences_both_merge() {
     );
 }
 
-/// Bytes that are not a record of the view's family (a `Min` record sent
-/// to the `Sum` view, or three bytes) are rejected as `decode`.
+/// Bytes that are not a state of the view's family (a `Min` record sent
+/// to the `Sum` view, three bytes, a `Sum` record without the header, of
+/// format version 2, or framed as a `Max`; a `Max` state sent to the `Min`
+/// view, a record of the same size) are rejected as `decode`.
 #[tokio::test(flavor = "multi_thread")]
 async fn bytes_that_are_not_the_views_record_are_rejected() {
     let (plan, chains, width_ms) = plan();
     let time_ms = query_time_ms();
     let (app, state) = collector_data_plane(&plan, &chains, time_ms);
     let sum = *chains.iter().find(|(_, k)| **k == Kind::Sum).unwrap().0;
+    let min = *chains.iter().find(|(_, k)| **k == Kind::Min).unwrap().0;
+    let sum_record = record(Kind::Sum, &[(time_ms, 1.0)])[2..].to_vec();
+    let max_state = record(Kind::Max, &[(time_ms, 1.0)]);
+    let one = State {
+        job: "a",
+        end_ms: time_ms,
+        asapv1: max_state,
+        epoch: 6,
+        sequence: 0,
+    };
+    assert_eq!(post(&app, body(&plan, min, width_ms, &[one])).await, 1);
+    assert_eq!(
+        metric(
+            &state,
+            &format!("asap_collector_states_rejected_total{{view=\"{min}\",reason=\"decode\"}}")
+        ),
+        1.0
+    );
     for (epoch, bytes) in [
         (1, record(Kind::Min, &[(time_ms, 1.0)])),
         (2, vec![1, 2, 3]),
+        (3, sum_record.clone()),
+        (4, framed(2, Kind::Sum.code(), &sum_record)),
+        (5, framed(1, Kind::Max.code(), &sum_record)),
     ] {
         let one = State {
             job: "a",
@@ -423,6 +465,6 @@ async fn bytes_that_are_not_the_views_record_are_rejected() {
             &state,
             &format!("asap_collector_states_rejected_total{{view=\"{sum}\",reason=\"decode\"}}")
         ),
-        2.0
+        5.0
     );
 }

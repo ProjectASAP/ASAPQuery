@@ -383,7 +383,7 @@ impl PrecomputeEngine {
             &plan.dag,
             &views,
             groups,
-            self.options.ingestion,
+            self.options.ingestion.clone(),
             limits,
             &self.options.collector,
         )?;

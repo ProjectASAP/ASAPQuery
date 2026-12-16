@@ -40,7 +40,7 @@ use otlp::proto::metrics::v1::{
 };
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
-use precompute::ingestion::IngestionOptions;
+use precompute::ingestion::{IngestionOptions, RawMetrics};
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::Value;
 use tower::ServiceExt;
@@ -131,6 +131,15 @@ fn no_forward(stream_start_ms: i64) -> EngineOptions {
     }
 }
 
+/// [`no_forward`]'s ingestion, storing no metric's raw samples: the
+/// collector views' metric is read only by them.
+fn reading_no_raw_metric() -> IngestionOptions {
+    IngestionOptions {
+        raw_metrics: RawMetrics::Listed(BTreeSet::new()),
+        ..no_forward(0).ingestion
+    }
+}
+
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
     let plan = serde_json::to_string(plan).unwrap();
     let state =
@@ -149,6 +158,7 @@ fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<Dat
             views: BTreeSet::from([node]),
             ..CollectorViewOptions::default()
         },
+        ingestion: reading_no_raw_metric(),
         ..no_forward(0)
     };
     data_plane(plan, options)
@@ -169,6 +179,7 @@ fn collector_data_plane_on(
             views: BTreeSet::from([node]),
             ..CollectorViewOptions::default()
         },
+        ingestion: reading_no_raw_metric(),
         clock: clock.clone(),
         view_dir: view_dir.map(Path::to_path_buf),
         ..no_forward(0)
@@ -809,6 +820,7 @@ async fn windows_of_a_stopped_collector_close_by_the_clock() {
             views: BTreeSet::from([node]),
             ..CollectorViewOptions::default()
         },
+        ingestion: reading_no_raw_metric(),
         clock: clock.clone(),
         ..no_forward(0)
     };
@@ -954,6 +966,10 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
         &plan,
         EngineOptions {
             collector,
+            ingestion: IngestionOptions {
+                raw_metrics: RawMetrics::of_views_file(&file),
+                ..no_forward(0).ingestion
+            },
             ..no_forward(0)
         },
     );
@@ -999,6 +1015,7 @@ fn a_collector_views_file_of_another_plan_is_refused() {
             views: BTreeSet::from([node]),
             ..CollectorViewOptions::default()
         },
+        ingestion: reading_no_raw_metric(),
         ..no_forward(0)
     };
     let plan = serde_json::to_string(&plan).unwrap();

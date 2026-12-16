@@ -124,10 +124,9 @@ fn a_leaf_sketch_chain_is_the_collector_view() {
     }
 }
 
-/// `sum_over_time` is an exact `Sum` chain. The planner's capabilities
-/// list no exact family: each is supported unless an exclusion rules it
-/// out, and the collector's exclude only the counter states. So the chain
-/// is the collector view, and the backend no longer reads `data` raw.
+/// `sum_over_time` is an exact `Sum` chain. The capabilities declare `Sum`
+/// in `exact_accumulators`, so the chain is the collector view, and the
+/// backend no longer reads `data` raw.
 #[test]
 fn a_leaf_exact_chain_is_the_collector_view() {
     let plan = plan(&["sum_over_time(data[1m])"], false);
@@ -175,22 +174,24 @@ fn exact_and_sketch_views_of_one_metric_all_go_to_the_collector() {
     assert_eq!(file.backend_reads_raw, [("data".to_string(), false)].into());
 }
 
-/// An exact family an exclusion of the capabilities rules out stays in
-/// the backend, with the exclusion as the reason, and its metric is read
-/// raw.
+/// An exact accumulator is placed on the collector only when its kind is
+/// in `exact_accumulators`; without the field the collector declares none.
 #[test]
-fn an_excluded_exact_family_stays_in_the_backend() {
+fn an_undeclared_exact_accumulator_stays_in_the_backend() {
     let plan = plan(&["sum_over_time(data[1m])"], false);
     let mut no_sum = capabilities();
-    no_sum["executor"]["excluded_candidates"] = json!([{"summary_family": {"exact": "Sum"}}]);
-    let (file, reasons) = collector_sub_dag(&plan, &parse(&no_sum)).unwrap();
-    assert!(file.outputs.is_empty());
-    assert!(matches!(
-        reason(&reasons, chain(&plan)),
-        Some(NotOnCollector::NotInCapabilities(what))
-            if what.contains("ExactAggregate") && what.contains("excluded_candidates[0]")
-    ));
-    assert_eq!(file.backend_reads_raw, [("data".to_string(), true)].into());
+    no_sum["exact_accumulators"] = json!(["Count", "Min", "Max"]);
+    let mut none = capabilities();
+    none.as_object_mut().unwrap().remove("exact_accumulators");
+    for capabilities in [no_sum, none] {
+        let (file, reasons) = collector_sub_dag(&plan, &parse(&capabilities)).unwrap();
+        assert!(file.outputs.is_empty(), "{capabilities}");
+        assert!(matches!(
+            reason(&reasons, chain(&plan)),
+            Some(NotOnCollector::NotInCapabilities(what)) if what.contains("Sum")
+        ));
+        assert_eq!(file.backend_reads_raw, [("data".to_string(), true)].into());
+    }
 }
 
 /// A sketch, a parameter range or a predicate op the collector lacks
@@ -350,7 +351,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 #[test]
 fn unknown_capabilities_are_refused() {
     let mut newer = capabilities();
-    newer["capabilities_version"] = json!(3);
+    newer["capabilities_version"] = json!(4);
     assert!(CollectorCapabilities::from_json(&newer.to_string()).is_err());
     let mut unknown = capabilities();
     unknown["operators"][0]["reductions_typo"] = json!([]);

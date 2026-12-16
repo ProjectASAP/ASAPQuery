@@ -256,10 +256,17 @@ impl ArrivedState {
             },
             None => match self.kind {
                 StateKind::Full => {
-                    lineages.push(Lineage {
+                    let lineage = Lineage {
                         epoch: self.epoch,
                         last_sequence: self.sequence,
-                    });
+                    };
+                    // Almost always the series' one lineage: exact
+                    // capacity, not `push`'s first four.
+                    if lineages.is_empty() {
+                        *lineages = vec![lineage];
+                    } else {
+                        lineages.push(lineage);
+                    }
                     Applies::Merged
                 }
                 StateKind::Delta { .. } => Applies::Ahead,
@@ -304,25 +311,52 @@ struct CollectorView {
 enum StateDecoder {
     /// A sketch: `asap_sketchlib`'s ASAPv1 bytes.
     Asapv1(Asapv1Decoder),
-    /// An exact accumulator (`Sum`, `Count`, `Min`, `Max`) of this family:
-    /// its one record in the executor's view layout
-    /// (`StateColumn::view_bytes`), the bytes this data plane stores the
-    /// state as.
-    ViewLayout(FieldDataType),
+    /// An exact accumulator of `family` (`Sum`, `Count`, `Min`, `Max`,
+    /// `kind`): format version [`EXACT_STATE_FORMAT_V1`], the kind byte
+    /// ([`exact_state_kind_byte`]), then its one record in the executor's
+    /// view layout (`StateColumn::view_bytes`).
+    ViewLayout {
+        family: FieldDataType,
+        kind: ExactKind,
+    },
+}
+
+/// The format version an exact state's bytes start with:
+/// `[version][kind][record]`, the record in the executor's view layout
+/// (`StateColumn::view_bytes`).
+const EXACT_STATE_FORMAT_V1: u8 = 1;
+
+/// The kind byte of an exact state's bytes: 0 `Sum`, 1 `Count`, 2 `Min`,
+/// 3 `Max`; `None` for a kind a collector sends no state of.
+fn exact_state_kind_byte(kind: ExactKind) -> Option<u8> {
+    match kind {
+        ExactKind::Sum => Some(0),
+        ExactKind::Count => Some(1),
+        ExactKind::Min => Some(2),
+        ExactKind::Max => Some(3),
+        _ => None,
+    }
 }
 
 impl StateDecoder {
     /// The state `bytes` encode; `None` when they are not one state of the
-    /// view's kernel (another sketch, a record of another size, a presence
-    /// word other than 0 or 1).
+    /// view's kernel (another sketch; for an exact state, another format
+    /// version or kind, a record of another size, a presence word other
+    /// than 0 or 1).
     fn decode(&self, bytes: &[u8]) -> Option<Arc<dyn AggregateCore>> {
         match self {
             Self::Asapv1(decoder) => decoder.decode(bytes),
-            Self::ViewLayout(family) => {
-                let end = u32::try_from(bytes.len()).ok()?;
+            Self::ViewLayout { family, kind } => {
+                let [EXACT_STATE_FORMAT_V1, found, ref record @ ..] = *bytes else {
+                    return None;
+                };
+                if Some(found) != exact_state_kind_byte(*kind) {
+                    return None;
+                }
+                let end = u32::try_from(record.len()).ok()?;
                 let column = StateColumn::from_views(
                     family.clone(),
-                    Buffer::from(bytes.to_vec()),
+                    Buffer::from(record.to_vec()),
                     ScalarBuffer::from(vec![0, end]),
                 )
                 .ok()?;
@@ -391,15 +425,22 @@ impl CollectorViews {
                 create_planner_accumulator(summary_type, node.parameters.as_ref(), input)
                     .map_err(fail)?
                     .snapshot_accumulator();
+            // An order-sensitive state (a counter's, an instant rate's) is
+            // not merged from collector partials.
+            if common::holds_order_sensitive_state(&node.output_schema) {
+                return Err(fail(format!(
+                    "its {summary_type:?} state depends on sample order"
+                )));
+            }
             let decoder = match summary_type {
-                // An order-sensitive state (a counter's, an instant
-                // rate's) is not merged from collector partials.
-                FieldDataType::ExactAggregate(
-                    ExactKind::Sum | ExactKind::Count | ExactKind::Min | ExactKind::Max,
-                    _,
-                ) => StateDecoder::ViewLayout(summary_type.clone()),
                 FieldDataType::ExactAggregate(kind, _) => {
-                    return Err(fail(format!("its {kind:?} state depends on sample order")))
+                    if exact_state_kind_byte(*kind).is_none() {
+                        return Err(fail(format!("a collector sends no {kind:?} state")));
+                    }
+                    StateDecoder::ViewLayout {
+                        family: summary_type.clone(),
+                        kind: *kind,
+                    }
                 }
                 _ => StateDecoder::Asapv1(
                     Asapv1Decoder::of_state(&*template)
@@ -957,10 +998,15 @@ impl Staging {
         if !staged.is_empty() {
             let lineages = self.committed.entry(key).or_default();
             for state in &staged {
-                lineages
-                    .entry(state.series.id)
-                    .or_default()
-                    .extend(&state.lineages);
+                // Kept for the view's retention: exact capacity.
+                match lineages.entry(state.series.id) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(state.lineages.clone());
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        entry.get_mut().extend(&state.lineages)
+                    }
+                }
             }
         }
         staged
@@ -994,7 +1040,7 @@ mod tests {
     use storage::store::ViewStore;
 
     use super::*;
-    use crate::ingestion::IngestionOptions;
+    use crate::ingestion::{IngestionOptions, RawMetrics};
 
     /// The ingestion of a one-chain plan whose chain a collector builds,
     /// and the chain's window width.
@@ -1475,6 +1521,67 @@ mod tests {
         );
     }
 
+    /// With collector views, the metrics read raw are those the
+    /// collector-views file says the backend reads raw, not recomputed
+    /// from the plan: `data`, read only by the collector's chain, is read
+    /// raw when the file says so, and not when it does not.
+    #[test]
+    fn the_metrics_read_raw_are_the_files() {
+        let plan = one_query_plan("sum_over_time(data[1m])", false);
+        let views = plan.materialized_views().unwrap();
+        let chain = views[0].node_id;
+        for read_raw in [true, false] {
+            let file = common::CollectorViewsFile {
+                planner_wire_version: 16,
+                plan_id: plan.dag.plan_id(),
+                backend_reads_raw: BTreeMap::from([
+                    ("data".to_string(), read_raw),
+                    ("other".to_string(), false),
+                ]),
+                window_close_delay_ms: 3_000,
+                outputs: vec![chain],
+                dag: plan.dag.clone(),
+            };
+            let (ingestion, _) = Ingestion::new(
+                &plan.dag,
+                &views,
+                plan.ingestion_refresh_groups().unwrap(),
+                IngestionOptions {
+                    raw_metrics: RawMetrics::of_views_file(&file),
+                    ..IngestionOptions::default()
+                },
+                asap_executor::runtime::Limits { max_bytes: 1 << 30 },
+                &CollectorViewOptions::from(&file),
+            )
+            .unwrap();
+            assert_eq!(ingestion.late_raw_data().reads("data"), read_raw);
+            assert!(!ingestion.late_raw_data().reads("other"));
+        }
+    }
+
+    /// A collector-views file that leaves out a metric a node off the
+    /// collector scans is refused at install: that node's windows would be
+    /// built from no samples.
+    #[test]
+    fn a_file_missing_a_metric_the_backend_scans_is_refused() {
+        let plan = one_query_plan("sum_over_time(data[1m])", false);
+        let views = plan.materialized_views().unwrap();
+        let error = Ingestion::new(
+            &plan.dag,
+            &views,
+            plan.ingestion_refresh_groups().unwrap(),
+            IngestionOptions {
+                raw_metrics: RawMetrics::Listed(BTreeSet::new()),
+                ..IngestionOptions::default()
+            },
+            asap_executor::runtime::Limits { max_bytes: 1 << 30 },
+            &CollectorViewOptions::default(),
+        )
+        .err()
+        .expect("refused");
+        assert!(error.to_string().contains("data"), "{error}");
+    }
+
     /// An exact collector view (`sum_over_time`'s `Sum` chain) is
     /// installed; its states are decoded from the executor's view layout
     /// (sum, compensation, seen as little-endian words), merge by addition,
@@ -1500,16 +1607,34 @@ mod tests {
         .unwrap();
         let collector = CollectorViews::new(&plan.dag, &ingestion, &precompute, 0).unwrap();
         let view = &collector.views[&chain];
-        let sum = |value: f64| -> Vec<u8> {
+        let record = |value: f64| -> Vec<u8> {
             [value.to_bits(), 0, 1]
                 .iter()
                 .flat_map(|w: &u64| w.to_le_bytes())
                 .collect()
         };
+        // The wire form: format version 1, kind 0 (`Sum`), the record.
+        let framed = |version: u8, kind: u8, record: &[u8]| -> Vec<u8> {
+            [&[version, kind][..], record].concat()
+        };
+        let sum = |value: f64| framed(1, 0, &record(value));
         let first = view.decoder.decode(&sum(7.5)).expect("a Sum record");
         let second = view.decoder.decode(&sum(2.5)).expect("a Sum record");
-        assert!(view.decoder.decode(&sum(1.0)[..16]).is_none());
+        assert!(view.decoder.decode(&sum(1.0)[..18]).is_none());
         assert!(view.decoder.decode(&[1, 2, 3]).is_none());
+        assert!(view.decoder.decode(&record(1.0)).is_none(), "no header");
+        assert!(
+            view.decoder.decode(&framed(2, 0, &record(1.0))).is_none(),
+            "version 2"
+        );
+        for kind in [1, 2, 3, 4] {
+            assert!(
+                view.decoder
+                    .decode(&framed(1, kind, &record(1.0)))
+                    .is_none(),
+                "kind {kind}"
+            );
+        }
         let merged: Arc<dyn AggregateCore> = Arc::from(first.merge_with(&*second).unwrap());
         let staged = vec![Staged {
             series: intern_pairs(&[("__name__", "data"), ("job", "exact-unit")]),
@@ -1525,7 +1650,10 @@ mod tests {
         };
         let batch = ran.remove(0).1.remove(0);
         let states = batch.state_column(view.state_column).unwrap();
-        assert_eq!(states.view_bytes(0).unwrap().as_ref(), sum(10.0).as_slice());
+        assert_eq!(
+            states.view_bytes(0).unwrap().as_ref(),
+            record(10.0).as_slice()
+        );
     }
 
     /// A grouped query's chain keeps the grouping labels beside the series

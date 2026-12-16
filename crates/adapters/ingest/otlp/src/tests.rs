@@ -70,7 +70,8 @@ fn decode_with(
                 value,
             })
             .collect(),
-        rejected_points: decoded.rejected_points,
+        delta_sum_points_rejected: decoded.delta_sum_points_rejected,
+        sketch_points_without_view: decoded.sketch_points_without_view,
         view_states: decoded.view_states,
     })
 }
@@ -542,7 +543,7 @@ fn delta_sums_are_rejected() {
         names,
         ["cumulative", "cumulative", "unspecified", "h_count"]
     );
-    assert_eq!(decoded.rejected_points, 3);
+    assert_eq!(decoded.rejected_points(), 3);
     assert!(decoded
         .rejection_message()
         .unwrap()
@@ -634,7 +635,7 @@ fn no_recorded_value_points_give_stale_markers() {
             ("s_count", ms, STALE_NAN_BITS),
         ]
     );
-    assert_eq!(decoded.rejected_points, 0);
+    assert_eq!(decoded.rejected_points(), 0);
     assert_eq!(decoded.rejection_message(), None);
 }
 
@@ -1118,9 +1119,8 @@ fn states_group_by_view_then_series() {
     );
 }
 
-/// A view identity missing in part or not parsing, a view point without
-/// `sketch.envelope`, and a `sketch.envelope` point under a metric naming
-/// no view refuse the whole request.
+/// A view identity missing in part or not parsing, and a view point
+/// without `sketch.envelope`, refuse the whole request.
 #[test]
 fn a_bad_view_identity_refuses_the_request() {
     let point = || vec![state_point(vec![text("region", "a")], &[1], 1)];
@@ -1148,13 +1148,6 @@ fn a_bad_view_identity_refuses_the_request() {
     .contains("sketch.envelope"));
     let misnamed = view_metric("data", 2, view_metadata(1, VIEW_KEY), point());
     assert!(refused(misnamed).contains("asap_view.1"));
-    let unnamed = metric(
-        "data",
-        Data::Summary(Summary {
-            data_points: point(),
-        }),
-    );
-    assert!(refused(unnamed).contains("names no view"));
     let mut no_epoch = view_metadata(1, VIEW_KEY);
     no_epoch.pop();
     assert!(refused(view_metric("data", 1, no_epoch, point())).contains("asap.producer_epoch"));
@@ -1291,4 +1284,104 @@ fn samples_whose_values_hold_separators_are_different_series() {
         })
         .collect();
     assert_eq!(got, want);
+}
+
+/// A `sketch.envelope` point under a metric naming no view (a sketch
+/// exporter sent here by mistake) is rejected alone and counted; the raw
+/// samples of the same request are ingested.
+#[test]
+fn an_envelope_point_without_a_view_is_rejected_alone() {
+    let point = || vec![state_point(vec![text("region", "a")], &[1], 1)];
+    let unnamed = metric(
+        "data",
+        Data::Summary(Summary {
+            data_points: [point(), point()].concat(),
+        }),
+    );
+    let raw = gauge(
+        "data",
+        vec![number_point(
+            vec![text("region", "a")],
+            NANOS,
+            number_data_point::Value::AsDouble(1.5),
+        )],
+    );
+    let decoded = decoded(&encode(&request(vec![unnamed, raw]))).unwrap();
+    assert_eq!(decoded.samples.len(), 1);
+    assert_eq!(decoded.samples[0].value, 1.5);
+    assert_eq!(decoded.rejected_points(), 2);
+    assert_eq!(decoded.sketch_points_without_view, 2);
+    assert!(decoded.view_states.is_empty());
+    assert!(decoded
+        .rejection_message()
+        .unwrap()
+        .contains("sketch.envelope"));
+}
+
+/// The label set each OTLP point gets, over the table the collector's
+/// golden test reads too (`tests/golden/otlp-prometheus-labels.json`): a
+/// change to these rules fails here and must be made in the collector.
+#[test]
+fn labels_follow_the_shared_otlp_to_prometheus_table() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/golden/otlp-prometheus-labels.json")).unwrap();
+    let pairs = |value: &serde_json::Value| -> Vec<(String, String)> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| {
+                (
+                    pair[0].as_str().unwrap().to_string(),
+                    pair[1].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let key_values = |value: &serde_json::Value| -> Vec<KeyValue> {
+        pairs(value)
+            .iter()
+            .map(|(key, value)| text(key, value))
+            .collect()
+    };
+    let cases = table["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let options = LabelOptions {
+            promote_resource_attributes: case
+                .get("promote_resource_attributes")
+                .map(|names| {
+                    names
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|name| name.as_str().unwrap().to_string())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let body = encode(&request_with(
+            key_values(&case["resource"]),
+            vec![gauge(
+                "m",
+                vec![number_point(
+                    key_values(&case["attributes"]),
+                    NANOS,
+                    number_data_point::Value::AsDouble(1.0),
+                )],
+            )],
+        ));
+        let decoded = decode_with(&body, None, &options, &LIMITS).unwrap();
+        let [point] = &decoded.samples[..] else {
+            panic!("{}: {:?}", case["name"], decoded.samples)
+        };
+        let mut labels: Labels = point
+            .labels
+            .iter()
+            .filter(|(name, _)| name != "__name__")
+            .cloned()
+            .collect();
+        labels.sort();
+        assert_eq!(labels, pairs(&case["labels"]), "{}", case["name"]);
+    }
 }

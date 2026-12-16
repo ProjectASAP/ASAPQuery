@@ -597,7 +597,8 @@ fn value_column(schema: &Schema) -> Result<usize, Unanswered> {
 /// the value column ([`value_column`]).
 fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample>, Unanswered> {
     let value_index = value_column(schema)?;
-    let mut samples = Vec::new();
+    // Sized exactly: the result cache keeps it, and its gauge counts rows.
+    let mut samples = Vec::with_capacity(batches.iter().map(Batch::num_rows).sum());
     for row in batches.iter().flat_map(Batch::to_rows) {
         // An interned input series' shared labels, until another label
         // column (or a series the query built) needs a map of its own.

@@ -46,13 +46,11 @@ use std::sync::Arc;
 
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::operator::Source;
-use asap_executor::planner::ir::schema::FieldDataType;
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
 };
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
 use futures::executor::block_on;
@@ -66,7 +64,7 @@ use common::MAX_TIME_MS;
 use crate::collector::CollectorViewOptions;
 
 /// How ingestion treats sample times.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IngestionOptions {
     /// A window closes when the newest routed sample is this far past its end.
     pub allowed_lateness_ms: u64,
@@ -85,6 +83,34 @@ pub struct IngestionOptions {
     /// refreshed. With this margin a query up to `view_retention_margin_ms`
     /// behind the newest refreshed window is still answered.
     pub view_retention_margin_ms: u64,
+    /// The metrics whose raw samples are stored.
+    pub raw_metrics: RawMetrics,
+}
+
+/// Which metrics' raw samples the data plane stores.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RawMetrics {
+    /// Every metric a `Scan` of the plan reads: no collector builds a view.
+    #[default]
+    AllScanned,
+    /// The metrics the collector-views file marks `backend_reads_raw`; the
+    /// other metrics reach the data plane only as collector states. The
+    /// plan is refused when a node the data plane runs scans a metric not
+    /// listed, as its windows would be built from no samples.
+    Listed(BTreeSet<String>),
+}
+
+impl RawMetrics {
+    /// The metrics `file` marks read raw.
+    pub fn of_views_file(file: &common::CollectorViewsFile) -> Self {
+        Self::Listed(
+            file.backend_reads_raw
+                .iter()
+                .filter(|(_, read_raw)| **read_raw)
+                .map(|(metric, _)| metric.clone())
+                .collect(),
+        )
+    }
 }
 
 impl Default for IngestionOptions {
@@ -94,6 +120,7 @@ impl Default for IngestionOptions {
             max_future_ms: 5 * 60_000,
             stream_start_ms: None,
             view_retention_margin_ms: 60_000,
+            raw_metrics: RawMetrics::AllScanned,
         }
     }
 }
@@ -173,21 +200,8 @@ struct RefreshGroupRun {
     /// For each of its views, the groups that read it.
     readers: Vec<Vec<usize>>,
     /// Its windows are computed again, not merged, when late samples come
-    /// ([`order_sensitive`]).
+    /// ([`common::holds_order_sensitive_state`]).
     recomputes: bool,
-}
-
-/// Whether a view of `schema` holds a state whose merge depends on the
-/// order of the samples merged (a counter's resets, an instant rate's last
-/// two samples): merging a late sample's state into it would differ from
-/// the state of the samples in time order.
-fn order_sensitive(schema: &asap_executor::values::SchemaRef) -> bool {
-    schema.fields.iter().any(|field| {
-        matches!(
-            field.dtype,
-            FieldDataType::ExactAggregate(ExactKind::Counter | ExactKind::IRate, _)
-        )
-    })
 }
 
 /// One refresh group's windows.
@@ -397,7 +411,7 @@ impl Ingestion {
             let recomputes = ids.iter().any(|&id| {
                 compiled
                     .output_schema(id as u64)
-                    .is_ok_and(|schema| order_sensitive(&schema))
+                    .is_ok_and(|schema| common::holds_order_sensitive_state(&schema))
             });
             runs.push(RefreshGroupRun {
                 views,
@@ -434,7 +448,19 @@ impl Ingestion {
             .fold(MAX_PANE_WIDTH_MS, gcd);
         // The `Scan`s the query run reads: below the roots, outside views.
         let view_ids: HashSet<PhysicalASAPNodeId> = views.iter().map(|v| v.node_id).collect();
-        let scanned_metrics = index.scanned_metrics_here(dag, &collector.views);
+        let scanned_metrics = match &options.raw_metrics {
+            RawMetrics::AllScanned => storage::store::scanned_metrics(&dag.nodes),
+            RawMetrics::Listed(listed) => {
+                let needed = index.metrics_scanned_off(dag, &collector.views);
+                if let Some(missing) = needed.difference(listed).next() {
+                    return Err(IngestionError::Unsupported(format!(
+                        "a node the data plane runs scans {missing}, which the \
+                         collector-views file does not mark backend_reads_raw"
+                    )));
+                }
+                listed.clone()
+            }
+        };
         let mut query_time_lookback_ms: HashMap<String, Option<i64>> = HashMap::new();
         for scan in index.below(&dag.roots, &view_ids) {
             let node = index.nodes[&scan];
@@ -1735,7 +1761,7 @@ impl Precompute {
     ///   the window's: the window ends as if the samples had come on time
     ///   when every state's merge is a fold of its samples;
     /// - **computed again**: for a group whose states depend on the order
-    ///   of their samples ([`order_sensitive`]), and every group reading a
+    ///   of their samples ([`common::holds_order_sensitive_state`]), and every group reading a
     ///   window computed again, its run over the views as they now stand
     ///   and `raw_data`, which is then the raw data whole (late samples
     ///   included), replacing the window ([`ViewStore::replace_window`]).
@@ -1969,17 +1995,13 @@ impl<'a> DagIndex<'a> {
         seen
     }
 
-    /// The metrics a `Scan` of `dag` reads that a node not built by a
-    /// collector reads: not those only `collector_views` (and the nodes
-    /// below them) read.
-    fn scanned_metrics_here(
+    /// The metrics a `Scan` of `dag` reads for a node off the collector:
+    /// not those only `collector_views` (and the nodes below them) read.
+    fn metrics_scanned_off(
         &self,
         dag: &PhysicalASAPDAG,
         collector_views: &BTreeSet<PhysicalASAPNodeId>,
     ) -> BTreeSet<String> {
-        if collector_views.is_empty() {
-            return storage::store::scanned_metrics(&dag.nodes);
-        }
         let on_collector = self.below(
             &collector_views.iter().copied().collect::<Vec<_>>(),
             &HashSet::new(),
@@ -2021,7 +2043,7 @@ fn with_retention_margin(
 }
 
 /// `groups` with each group that mixes order-sensitive views
-/// ([`order_sensitive`]) with others run as two groups of the same window:
+/// ([`common::holds_order_sensitive_state`]) with others run as two groups of the same window:
 /// the order-sensitive views, whose windows are computed again from raw
 /// samples kept for them, and the others, which can then be built by push
 /// and keep no raw samples. The group read by the other comes first; a
@@ -2060,7 +2082,7 @@ fn split_order_sensitive_views(
             group.views.into_iter().partition(|view| {
                 compiled
                     .output_schema(view.node_id as u64)
-                    .is_ok_and(|schema| order_sensitive(&schema))
+                    .is_ok_and(|schema| common::holds_order_sensitive_state(&schema))
             });
         let reads_from = |readers: &[MaterializedView], read: &[MaterializedView]| {
             readers.iter().any(|reader| {

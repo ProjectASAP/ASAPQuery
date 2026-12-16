@@ -24,7 +24,7 @@ use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
-use precompute::ingestion::IngestionOptions;
+use precompute::ingestion::{IngestionOptions, RawMetrics};
 use storage::persist::ViewRead;
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
@@ -215,15 +215,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     let plan = std::fs::read_to_string(&args.plan)?;
-    let collector = match &args.collector_views {
+    let (collector, raw_metrics) = match &args.collector_views {
         Some(path) => {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("reading {}", path.display()))?;
             let file: common::CollectorViewsFile = serde_json::from_str(&text)
                 .with_context(|| format!("parsing {}", path.display()))?;
-            CollectorViewOptions::from(&file)
+            (
+                CollectorViewOptions::from(&file),
+                RawMetrics::of_views_file(&file),
+            )
         }
-        None => CollectorViewOptions::default(),
+        None => (CollectorViewOptions::default(), RawMetrics::AllScanned),
     };
     let forward_timeout = Duration::from_secs(args.forward_timeout_seconds);
     let mut state = DataPlane::with_options(
@@ -235,6 +238,7 @@ async fn main() -> anyhow::Result<()> {
                 max_future_ms: args.max_future_ms,
                 stream_start_ms: args.stream_start_ms,
                 view_retention_margin_ms: args.view_retention_margin_ms,
+                raw_metrics,
             },
             max_queued_samples: args.max_queued_samples,
             max_precompute_backlog: args.max_precompute_backlog,

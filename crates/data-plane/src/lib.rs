@@ -527,7 +527,8 @@ async fn write_otlp(
     drop(buffer);
     let metrics = state.engine.metrics();
     metrics.otlp_decode.record(timer);
-    let mut rejected_points = decoded.rejected_points;
+    let decode_rejected_points = decoded.rejected_points();
+    let mut rejected_points = decode_rejected_points;
     let mut message = decoded.rejection_message();
     // Before the samples: a request refused for them (503) is retried
     // whole, and its states are then duplicates, which are ignored; the
@@ -576,7 +577,7 @@ async fn write_otlp(
     // Counted once the request is accepted, so a retried 503 counts once.
     metrics
         .otlp_rejected_points
-        .fetch_add(decoded.rejected_points, Ordering::Relaxed);
+        .fetch_add(decode_rejected_points, Ordering::Relaxed);
     ([(header::CONTENT_TYPE, encoding.content_type())], reply).into_response()
 }
 
