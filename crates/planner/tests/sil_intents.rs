@@ -322,7 +322,7 @@ fn close(a: Option<f64>, b: Option<f64>) -> bool {
 
 /// L2: q2 is triggered in 40% of q1's rounds and q3 in 40% of q2's: all
 /// on q1's 10 s clock, requested at fractions 1, 0.4, 0.16 (no rounding to
-/// every k-th round); `rate` is each query's own trigger rate.
+/// every k-th round).
 #[tokio::test]
 async fn rate_propagates_and_sets_the_schedule() {
     let lowered = lowered(
@@ -331,11 +331,6 @@ async fn rate_propagates_and_sets_the_schedule() {
          q3: WITH RATE 0.4 SELECT dst, count(*) FROM flows WHERE user IN $U GROUP BY dst REQUIRE EXACT;",
     )
     .await;
-    let rates: Vec<_> = ["q1", "q2", "q3"]
-        .iter()
-        .map(|id| round_query(&lowered, id).rate)
-        .collect();
-    assert_eq!(rates, [1.0, 0.4, 0.4]);
     let schedules: Vec<_> = ["q1", "q2", "q3"]
         .iter()
         .map(|id| schedule_of(&lowered, id))
@@ -367,7 +362,6 @@ async fn rate_overrides_replace_the_texts_rate() {
     )
     .await
     .unwrap();
-    assert_eq!(round_query(&lowered, "q2").rate, 0.1);
     assert_eq!(schedule_of(&lowered, "q2"), (10_000, Some(0.1)));
     let bad = IntentPlanningOptions {
         trigger_rate_overrides: BTreeMap::from([("q9".to_string(), 0.5)]),
@@ -384,17 +378,15 @@ async fn rate_overrides_replace_the_texts_rate() {
     ));
 }
 
-/// A reader of `$Y` depends on q1's column 0 and is skipped on an empty
-/// binding; q1 is never skipped.
+/// A reader of `$Y` depends on q1's column 0 (a data plane skips it on an
+/// empty binding); q1 depends on nothing.
 #[tokio::test]
-async fn skip_if_empty_and_depends_on() {
+async fn depends_on_names_the_upstream_column() {
     let lowered = lowered(&format!("{Q1_TOP_10_HOSTS}\n{Q2_USERS_OF_Y}")).await;
     let q1 = round_query(&lowered, "q1");
-    assert!(!q1.skip_if_empty);
     assert!(q1.depends_on.is_empty());
     assert_eq!(q1.output_variables, [Some("Y".to_string()), None]);
     let q2 = round_query(&lowered, "q2");
-    assert!(q2.skip_if_empty);
     assert_eq!(q2.depends_on.len(), 1);
     assert_eq!(
         (
@@ -449,7 +441,7 @@ async fn group_latency_lowers_to_query_indices() {
         serde_json::json!([{"query_indices": [0, 1], "max_latency_ms": 15.0}])
     );
     assert_eq!(
-        lowered.intent_rounds[0].group_latency_ms[0].query_ids,
+        lowered.intent_rounds[0].group_latency_bounds[0].query_ids,
         ["q1", "q2"]
     );
 }
@@ -510,7 +502,7 @@ async fn hole_filter_never_runs_at_ingestion_and_bind_slots_name_it() {
             .iter()
             .find(|q| q.query_id == "q2")
             .unwrap();
-        assert_eq!(q2.plan_root, Some(dag.roots[q2.query_index]));
+        assert!(q2.query_index < dag.roots.len(), "{mode:?}");
         let slot = &q2.bind_slots[0];
         assert!(!slot.plan_node_ids.is_empty(), "{mode:?}");
         let mut text = String::new();
@@ -659,17 +651,28 @@ async fn intent_plan_json_round_trips() {
     }
     let round = &json["intent_rounds"][0];
     assert_eq!(round["round_interval_ms"], 10_000);
+    assert_eq!(
+        round["group_latency_bounds"][0]["query_ids"],
+        serde_json::json!(["q1", "q2"])
+    );
+    // Deleted: always 0, or derivable from the other keys.
+    for key in ["round_phase_ms", "group_latency_ms"] {
+        assert!(round.get(key).is_none(), "{key}");
+    }
     let q2 = &round["queries"][1];
     for key in [
         "query_id",
         "query_index",
-        "plan_root",
+        "output_variables",
         "depends_on",
         "bind_slots",
-        "rate",
-        "skip_if_empty",
     ] {
         assert!(q2.get(key).is_some(), "{key}");
+    }
+    // `plan_root` is `plan.dag.roots[query_index]`; `skip_if_empty` is
+    // `!depends_on.is_empty()`; `rate` was a record no reader used.
+    for key in ["plan_root", "rate", "skip_if_empty"] {
+        assert!(q2.get(key).is_none(), "{key}");
     }
     assert_eq!(q2["bind_slots"][0]["position"], "in_list");
     let back: IntentPlan = serde_json::from_value(json.clone()).unwrap();
@@ -729,14 +732,13 @@ async fn intent_rounds_has_one_entry_per_clock() {
             (
                 round.intent_name.as_str(),
                 round.round_interval_ms,
-                round.round_phase_ms,
                 round
                     .queries
                     .iter()
                     .map(|q| q.query_id.as_str())
                     .collect::<Vec<_>>(),
                 round
-                    .group_latency_ms
+                    .group_latency_bounds
                     .iter()
                     .map(|g| g.query_ids.clone())
                     .collect::<Vec<_>>(),
@@ -749,11 +751,10 @@ async fn intent_rounds_has_one_entry_per_clock() {
             (
                 "triage",
                 10_000,
-                0,
                 vec!["q1", "q2"],
                 vec![vec!["q1".to_string(), "q2".to_string()]]
             ),
-            ("triage", 60_000, 0, vec!["q3"], vec![]),
+            ("triage", 60_000, vec!["q3"], vec![]),
         ]
     );
     let indices: BTreeSet<usize> = ["q1", "q2", "q3"]
@@ -777,8 +778,8 @@ async fn rate_override_on_an_independent_query_is_refused() {
     ));
 }
 
-/// L5: the example plans; each clock's queries name their roots in the
-/// one plan.
+/// L5: the example plans; each clock's queries index roots of the one
+/// plan.
 #[tokio::test]
 async fn per_clock_intent_plans() {
     let intents = parse_intents(CLOCKS).unwrap();
@@ -793,9 +794,8 @@ async fn per_clock_intent_plans() {
     .expect("the intent plans");
     assert_eq!(planned.intent_rounds.len(), 2);
     for query in planned.intent_rounds.iter().flat_map(|r| &r.queries) {
-        assert_eq!(
-            query.plan_root,
-            planned.plan.dag.roots.get(query.query_index).copied(),
+        assert!(
+            query.query_index < planned.plan.dag.roots.len(),
             "{}",
             query.query_id
         );
@@ -1066,7 +1066,6 @@ async fn a_choice_lowers_to_exclusive_alternatives() {
         assert_eq!(alternative.choice_query_id, choice);
     }
     assert!(text_of(&lowered, "q2#1").contains("approx_distinct(dst)"));
-    assert_eq!(round_query(&lowered, "q3#1").rate, 0.5);
     assert!(round_query(&lowered, "q1").exclusive_choice.is_none());
 }
 

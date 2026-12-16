@@ -105,36 +105,28 @@ pub struct IntentPlan {
 #[serde(deny_unknown_fields)]
 pub struct IntentRound {
     pub intent_name: String,
-    /// Time between rounds, ms.
+    /// Time between rounds, ms; rounds start at multiples of it.
     pub round_interval_ms: u64,
-    /// Offset of the rounds from multiples of the interval, in ms; always 0.
-    pub round_phase_ms: u64,
     /// In the order a round runs them.
     pub queries: Vec<IntentRoundQuery>,
-    /// The intent's groups over these queries (a group is on one clock).
-    pub group_latency_ms: Vec<IntentGroupLatencyBound>,
+    /// The intent's group latency bounds over these queries (a group is
+    /// on one clock).
+    pub group_latency_bounds: Vec<IntentGroupLatencyBound>,
 }
 
-/// One query of a round.
+/// One query of a round. Its plan root is `plan.dag.roots[query_index]`;
+/// a round skips it when a variable it reads (`depends_on`) has an empty
+/// bound set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntentRoundQuery {
     pub query_id: String,
     /// Its position in `plan.query_texts` and `plan.dag.roots`.
     pub query_index: usize,
-    /// `plan.dag.roots[query_index]`; `None` before planning.
-    pub plan_root: Option<PhysicalASAPNodeId>,
     /// The variable each result column binds; `None` for `_`.
     pub output_variables: Vec<Option<String>>,
     pub depends_on: Vec<VariableDependency>,
     pub bind_slots: Vec<BindSlot>,
-    /// Its own trigger rate (`WITH RATE p` or its override; 1 for a query
-    /// reading no variable), for the record: the plan costed its requests
-    /// at `p` times its upstreams' fraction of the rounds. A data plane
-    /// ignores it and runs the query whenever its bindings are non-empty.
-    pub rate: f64,
-    /// Whether an empty bound set skips it (true iff it reads a variable).
-    pub skip_if_empty: bool,
     pub accuracy: AccuracyTarget,
     pub max_latency_ms: Option<f64>,
     /// The weighted choice it is one alternative of (`q1#0` of `q1`'s
@@ -519,12 +511,9 @@ pub async fn lower_intents(
             queries.push(IntentRoundQuery {
                 query_id: query_id.clone(),
                 query_index,
-                plan_root: None,
                 output_variables: query.output_variables.clone(),
-                skip_if_empty: !depends_on.is_empty(),
                 depends_on,
                 bind_slots,
-                rate: own_rate,
                 accuracy: query.accuracy.clone(),
                 max_latency_ms: query.max_latency_ms,
                 exclusive_choice: query.exclusive_choice.clone(),
@@ -559,9 +548,8 @@ pub async fn lower_intents(
                     clocks.push(IntentRound {
                         intent_name: intent.name.clone(),
                         round_interval_ms: query.round_interval_ms,
-                        round_phase_ms: 0,
                         queries: Vec::new(),
-                        group_latency_ms: Vec::new(),
+                        group_latency_bounds: Vec::new(),
                     });
                     clocks.len() - 1
                 }
@@ -578,7 +566,7 @@ pub async fn lower_intents(
                         .any(|q| q.query_id == bound.query_ids[0])
                 })
                 .expect("checked by the parser");
-            clock.group_latency_ms.push(bound.clone());
+            clock.group_latency_bounds.push(bound.clone());
         }
         intent_rounds.extend(clocks);
     }
@@ -918,7 +906,6 @@ pub async fn plan_intents(
     let mut intent_rounds = lowered.intent_rounds;
     for round in &mut intent_rounds {
         for query in &mut round.queries {
-            query.plan_root = plan.dag.roots.get(query.query_index).copied();
             for slot in &mut query.bind_slots {
                 slot.plan_node_ids = nodes_holding(&plan.dag, &slot.placeholder_values)?;
                 if slot.plan_node_ids.is_empty() {
