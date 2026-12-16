@@ -111,6 +111,8 @@ struct QueryWorkload {
     language: QueryLanguage,
     query_batch: Option<Vec<BatchEntry>>,
     repeating_queries: Option<Vec<RepeatingEntry>>,
+    group_latency_bounds: Vec<GroupLatencyBound>, // default empty
+    optional_query_count: usize,                    // default 0
 }
 ```
 
@@ -119,6 +121,8 @@ struct QueryWorkload {
 | `language` | Yes | Source language shared by every entry: PromQL, a SQL dialect, DataFusion, or Elastic DSL. It selects the frontend. A workload in several languages is several `PlanningWorkload`s, one per language, which `asap_planner` plans together (repeated `--workload`). |
 | `query_batch` | Optional | Finite one-time query entries. `None` means there is no batch portion. |
 | `repeating_queries` | Optional | Recurrent query entries. `None` means there is no repeating portion. |
+| `group_latency_bounds` | Optional | Bounds on the summed latency of groups of queries, each `{query_indices, max_latency_ms}` (positions in the entry stream). Only cost model 3's `lowest_mean_latency` enforces them. Example: two queries a round runs one after the other within 15 ms, `{"query_indices": [0, 1], "max_latency_ms": 15.0}`. |
+| `optional_query_count` | Optional | How many of the last entries are optional: planned with the others, so the plan may read the state their computations share, but not answered (no root, query text or cost of their own). Default 0. Example: a SIL intent's lightcone query, never issued, whose per-host state its IN-list readers read for any binding. |
 
 Both entry collections may be present. `QueryWorkload::entries()` normalizes
 them into one ordered stream: batch entries first, followed by repeating
@@ -158,7 +162,7 @@ struct RepeatingEntry {
 | Field | Required | Purpose | Why it matters / example |
 |---|---:|---|---|
 | `query` | Yes | Raw query text in `QueryWorkload.language`. | `rate(up[5m])` determines the expression to lower and plan. |
-| `demand` | Yes | A nonzero fixed interval with its evaluation phase (`fixed_interval_at`; there is no fixed interval without a phase), nonempty explicit schedule, or evidence-backed estimated rate. | A query every minute produces more expected reads over a horizon than one every hour; its phase fixes the evaluation times that tumbling-window chains must end on. |
+| `demand` | Yes | A nonzero fixed interval with its evaluation phase (`fixed_interval_at`; there is no fixed interval without a phase), nonempty explicit schedule, or evidence-backed estimated rate. A fixed interval may add `requested_fraction` (the fraction of its evaluation times a request comes, in (0, 1]; omitted: every one) and `exclusive_choice` (the name of a choice of which at most one query is requested at a time). | A query every minute produces more expected reads over a horizon than one every hour; its phase fixes the evaluation times that tumbling-window chains must end on. A query triggered in 10% of the rounds is costed at 10% of its requests; a node shared by two alternatives of one choice, each asked at 0.5, is computed at their sum, 1.0 (they are never asked together), not at the larger 0.5. |
 | `requirements` | Yes | Accuracy and response-latency requirements. | An exact dashboard query cannot use an approximate summary solely because it is cheaper. |
 | `predictability` | Yes as a field; `Unknown` is allowed | Records whether future executions are known in advance; independent of recurrence. | Current planner code does not use this field for repeating entries; set `Unknown` if no predictability claim is available. |
 

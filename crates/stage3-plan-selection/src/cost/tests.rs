@@ -165,6 +165,8 @@ fn no_execution_reading_a_producer_costs_less_than_nothing() {
         recurrence: QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
             interval: RepetitionInterval(DAY_MS as u32),
             evaluation_phase: TimestampMs(0),
+            requested_fraction: None,
+            exclusive_choice: None,
         }),
         range_evaluation: None,
     };

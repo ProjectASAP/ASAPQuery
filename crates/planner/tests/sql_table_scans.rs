@@ -541,3 +541,48 @@ async fn a_global_sql_aggregate_over_no_row_answers_one_row() {
         .map(|value| vec![vec![value.to_string()]])
     );
 }
+
+/// SUM, MIN and MAX of an Int64 column (`user_id`) kept as exact states at
+/// ingestion time (no raw data) answer each service's last 5 minutes with
+/// the type the Planner gives them (Int64, as SQL types an integer sum),
+/// computed from [`rows`].
+#[tokio::test]
+async fn exact_aggregates_of_an_int64_column_are_built_at_ingestion_time() {
+    let last_5_minutes = "FROM http WHERE ts >= now() - INTERVAL '5 minutes' GROUP BY service";
+    let queries = ["sum", "min", "max"]
+        .map(|f| format!("SELECT service, {f}(user_id) AS value {last_5_minutes}"));
+    let plan = plan_without_raw_data(&queries.each_ref().map(String::as_str), EXACT).await;
+    assert!(
+        plan.raw_data_retention().unwrap().is_empty(),
+        "no raw data at query time"
+    );
+    let answers = run_data_plane(&plan);
+    // Each service's user ids in the last 5 minutes.
+    let mut ids: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for row in rows() {
+        let (Value::Timestamp(ts), Value::Utf8(service), Value::Int64(id)) =
+            (&row[0], &row[1], &row[2])
+        else {
+            unreachable!()
+        };
+        // The window `(T - 5 min, T]`, as the other tests here count it
+        // (`COUNT(*)` over the last 5 minutes is 300).
+        if *ts > EVALUATION_MS - 5 * MINUTE_MS {
+            ids.entry(service.to_string()).or_default().push(*id);
+        }
+    }
+    let expected = |f: fn(&[i64]) -> i64| -> BTreeMap<String, String> {
+        ids.iter()
+            .map(|(service, ids)| (service.clone(), shown(&Value::Int64(f(ids)))))
+            .collect()
+    };
+    assert_eq!(by_key(answers[0].clone()), expected(|ids| ids.iter().sum()));
+    assert_eq!(
+        by_key(answers[1].clone()),
+        expected(|ids| *ids.iter().min().unwrap())
+    );
+    assert_eq!(
+        by_key(answers[2].clone()),
+        expected(|ids| *ids.iter().max().unwrap())
+    );
+}

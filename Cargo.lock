@@ -459,6 +459,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-frontend-sil"
+version = "0.1.0"
+dependencies = [
+ "asap-types",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "asap-frontend-sql"
 version = "0.1.0"
 dependencies = [
@@ -506,6 +515,7 @@ dependencies = [
  "asap-executor",
  "asap-frontend-metricsql",
  "asap-frontend-promql",
+ "asap-frontend-sil",
  "asap-frontend-sql",
  "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",

@@ -59,7 +59,8 @@ pub(crate) fn candidate_node(
 }
 
 /// The plan of `solved`, whose output `j` answers `outputs[j]` (a query and
-/// the group its root, or one operator its scalar root, reads). Nodes are
+/// the group its root, or one operator its scalar root, reads), with a root
+/// for each of the first `answered_query_count` queries. Nodes are
 /// numbered producers first. A node whose candidate has $h_v$ retains that
 /// much (`retention_ms`); one that retains rows a consumer reads unbounded
 /// has `retention_ms` `None` and keeps every row.
@@ -67,6 +68,7 @@ pub(crate) fn plan_of(
     physical: &PhysicalASAPMemoCandidates,
     solved: &SolvedSelection,
     outputs: &[(QueryId, MemoGroupId)],
+    answered_query_count: usize,
 ) -> Result<PhysicalASAPDAG, PhysicalASAPDAGValidationError> {
     let mut producer_of: HashMap<(Execution, usize), Execution> = HashMap::new();
     let mut consumers_of: BTreeMap<Execution, Vec<Execution>> = BTreeMap::new();
@@ -132,10 +134,8 @@ pub(crate) fn plan_of(
         .collect();
     let mut roots = Vec::new();
     let mut scalar_roots = Vec::new();
-    for (query, memo_query) in physical
-        .logical_candidates
-        .memo
-        .queries()
+    // An optional query (the last ones) is not answered and has no root.
+    for (query, memo_query) in physical.logical_candidates.memo.queries()[..answered_query_count]
         .iter()
         .enumerate()
     {

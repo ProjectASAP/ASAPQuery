@@ -36,7 +36,7 @@ use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::stages::MemoGroupId;
-use asap_types::workload::DataWorkload;
+use asap_types::workload::{DataWorkload, GroupLatencyBound};
 
 use super::super::accuracy::AccuracyRules;
 use super::super::dominance::{dominated_in_every_quantity, dominated_theta_families};
@@ -73,6 +73,9 @@ pub(crate) struct ClusterInputs<'a> {
     pub(crate) limits: &'a ClusterLimits,
     pub(crate) cost_inputs: &'a CostInputs,
     pub(crate) data: &'a DataWorkload,
+    /// The workload's group latency bounds: each a row
+    /// `Σ_{q ∈ group} L_q ≤ bound`.
+    pub(crate) group_latency_bounds: &'a [GroupLatencyBound],
     /// The executions of a feasible plan (cost model 1's), by position: its
     /// weighted latency bounds the optimum (T8).
     pub(crate) feasible_plan: Option<FeasiblePlan>,
@@ -97,6 +100,11 @@ pub enum ClusterLimit {
     /// Query `query`'s `max_latency_ms`.
     QueryLatencyMs {
         query: usize,
+    },
+    /// Group latency bound `group` (`QueryWorkload::group_latency_bounds`):
+    /// the summed latency of its queries.
+    GroupLatencyMs {
+        group: usize,
     },
 }
 
@@ -224,6 +232,9 @@ pub(crate) fn solve_cluster_selection(
                     query: shape.query.0,
                 });
             }
+        }
+        for group in 0..inputs.group_latency_bounds.len() {
+            limits.push(ClusterLimit::GroupLatencyMs { group });
         }
         limits
     };
@@ -749,6 +760,10 @@ fn available(inputs: &ClusterInputs<'_>, limit: ClusterLimit) -> f64 {
             .get(query)
             .and_then(|entry| entry.requirements.max_latency_ms)
             .unwrap_or(f64::INFINITY),
+        ClusterLimit::GroupLatencyMs { group } => inputs
+            .group_latency_bounds
+            .get(group)
+            .map_or(f64::INFINITY, |bound| bound.max_latency_ms),
     }
 }
 

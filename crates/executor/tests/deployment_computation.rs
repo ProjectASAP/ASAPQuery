@@ -38,6 +38,8 @@ fn lower_with(query: &str, accuracy: AccuracyTarget) -> Rc<planner_types::ir::Op
                 range_evaluation: None,
             }]),
             repeating_queries: None,
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
         },
         data_workload: Some(DataWorkload::sampled_every(
             asap_frontend_promql::promql_metric_names(query).unwrap_or_default(),

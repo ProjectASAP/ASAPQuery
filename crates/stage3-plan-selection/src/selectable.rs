@@ -28,6 +28,20 @@
 //! - An input of a consumer in $\kappa$ reads a producer, over an admissible
 //!   edge, only where the producer delivers on $\kappa$
 //!   (`PhysicalASAPMemoCandidates::delivers_on`).
+//! - A query-time result that is not materialized (`None`) is read once
+//!   per run, so in a root evaluation context it has one reader. Where
+//!   several queries of the context read its group, a consumer read by one
+//!   query $q$ alone (or $q$'s output), when every reader of the group is
+//!   an alternative of one exclusive choice
+//!   (`RepeatedDemand::FixedIntervalAt::exclusive_choice`), may instead read
+//!   a copy of it streamed for $q$ alone, in a context of its own, $\kappa_q$ (same
+//!   grid, run as often as $q$ is requested): one streamed copy per reader
+//!   instead of one result held for all. In $\kappa_q$ a `None` input is
+//!   $q$'s copy too; any other input is the one of $\kappa$.
+//!   Example: entropy and L2 over one hour of raw rows, two alternatives
+//!   asked 0.4 and 0.6 of the rounds: each reads its own streamed
+//!   `TimeRange` (0.4 and 0.6 of the rounds) instead of one `TimeRange`
+//!   held in memory every round.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -43,7 +57,9 @@ use asap_types::stages::{
     query_reads, EvaluationGrid, ExecutionContext, ExecutionContextId, MemoGroupId,
     PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId,
 };
-use asap_types::workload::{greatest_common_divisor, QueryWorkloadEntry};
+use asap_types::workload::{
+    greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry, RepeatedDemand,
+};
 
 /// A query, by index in the workload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -128,8 +144,13 @@ pub(crate) struct SelectableExecutions {
     /// evaluation grid that reach it), ascending; `None` for any other
     /// context.
     request_anchor_of_context: Vec<RequestAnchor>,
-    /// The id of each context with its request anchor.
-    context_ids: HashMap<(ExecutionContext, RequestAnchor), ExecutionContextId>,
+    /// Per context, by [`ExecutionContextId`]: the query a copy context
+    /// $\kappa_q$ streams its `None` results for, alone; `None` for any
+    /// other context.
+    streamed_for_query_of_context: Vec<Option<QueryId>>,
+    /// The id of each context with its request anchor and the query it
+    /// streams for.
+    context_ids: HashMap<(ExecutionContext, RequestAnchor, Option<QueryId>), ExecutionContextId>,
     /// Per memo group, each (query, anchor) whose walk over the memo reaches
     /// it ([`query_reads`]): the anchor of the `TimeShift` above it it is
     /// read per request below, `None` in the query's evaluation context.
@@ -149,6 +170,9 @@ pub(crate) struct SelectableExecutions {
     /// `Memo::output_groups` order, with the executions, by position, that may
     /// answer it: $z_{q,v}$ exists only for them.
     answering: Vec<(QueryId, Vec<usize>)>,
+    /// The query output references [`Self::answering`] lists, in its
+    /// order: `Memo::output_groups` of the queries the plan answers.
+    outputs: Vec<(QueryId, MemoGroupId)>,
     /// Per query, by [`QueryId`], the evaluation context it is evaluated
     /// in: `Evaluation { grid: entry.evaluation_grid() }`, no request
     /// anchor; `None` for a query with no output reference. Its answering
@@ -187,12 +211,14 @@ impl SelectableExecutions {
             reads_of_group: reads_of_groups(physical, entries, outputs),
             contexts: Vec::new(),
             request_anchor_of_context: Vec::new(),
+            streamed_for_query_of_context: Vec::new(),
             context_ids: HashMap::new(),
             executions: Vec::new(),
             edges: Vec::new(),
             edges_into: Vec::new(),
             edges_out_of: Vec::new(),
             answering: Vec::new(),
+            outputs: outputs.to_vec(),
             evaluation_context_of_query: vec![None; entries.len()],
             retained_span_ms_of_query: entries
                 .iter()
@@ -220,31 +246,50 @@ impl SelectableExecutions {
                 {
                     continue;
                 }
-                if let Some(execution) =
-                    selectable.execution_reading(physical, context, PhysicalCandidateId(v), false)
-                {
-                    executions.push(execution);
-                    if reached.insert(execution) {
-                        pending.push(execution);
+                let v = PhysicalCandidateId(v);
+                let copy = selectable.streamed_copy_context(physical, entries, context, query, v);
+                for context in std::iter::once(context).chain(copy) {
+                    if let Some(execution) =
+                        selectable.execution_reading(physical, context, v, false)
+                    {
+                        executions.push(execution);
+                        if reached.insert(execution) {
+                            pending.push(execution);
+                        }
                     }
                 }
             }
             answering.push((query, executions));
         }
         let mut edges = BTreeSet::new();
+        // Copies are offered only to alternatives of an exclusive choice:
+        // a workload without one keeps its executions (and the MILP's
+        // symmetry reduction over equivalent contexts) unchanged.
+        let any_alternative =
+            (0..entries.len()).any(|query| exclusive_choice_of(entries, QueryId(query)).is_some());
         while let Some(consumer) = pending.pop() {
             let c = consumer.candidate;
             let context = selectable.input_context(physical, entries, consumer);
+            // The one query reading the consumer, when its inputs may be
+            // copies streamed for that query alone.
+            let only_reader = (any_alternative && context == consumer.context)
+                .then(|| selectable.only_reader(physical, entries, consumer))
+                .flatten();
             for input in 0..physical.input_count(c) {
                 for &edge in physical.admissible_edges_into(c, input) {
                     let u = physical.edge(edge).producer_candidate_id;
                     let off_the_grid = physical.operator(c).reads_input_off_the_grid(input);
-                    if let Some(producer) =
-                        selectable.execution_reading(physical, context, u, off_the_grid)
-                    {
-                        edges.insert((consumer, edge, producer));
-                        if reached.insert(producer) {
-                            pending.push(producer);
+                    let copy = only_reader.filter(|_| !off_the_grid).and_then(|query| {
+                        selectable.streamed_copy_context(physical, entries, context, query, u)
+                    });
+                    for context in std::iter::once(context).chain(copy) {
+                        if let Some(producer) =
+                            selectable.execution_reading(physical, context, u, off_the_grid)
+                        {
+                            edges.insert((consumer, edge, producer));
+                            if reached.insert(producer) {
+                                pending.push(producer);
+                            }
                         }
                     }
                 }
@@ -290,15 +335,100 @@ impl SelectableExecutions {
         context: ExecutionContext,
         request_anchor: RequestAnchor,
     ) -> ExecutionContextId {
+        self.context_id_streamed_for(context, request_anchor, None)
+    }
+
+    /// [`Self::context_id`] of the context streaming for `streamed_for`
+    /// alone ([`Self::streamed_for_query_of_context`]) when given.
+    fn context_id_streamed_for(
+        &mut self,
+        context: ExecutionContext,
+        request_anchor: RequestAnchor,
+        streamed_for: Option<QueryId>,
+    ) -> ExecutionContextId {
         let id = ExecutionContextId(self.contexts.len());
         *self
             .context_ids
-            .entry((context, request_anchor.clone()))
+            .entry((context, request_anchor.clone(), streamed_for))
             .or_insert_with(|| {
                 self.contexts.push(context);
                 self.request_anchor_of_context.push(request_anchor);
+                self.streamed_for_query_of_context.push(streamed_for);
                 id
             })
+    }
+
+    /// The queries of root evaluation context `context` whose walk
+    /// reaches `group` there.
+    fn readers_in_context(
+        &self,
+        entries: &[QueryWorkloadEntry],
+        context: ExecutionContextId,
+        group: MemoGroupId,
+    ) -> Vec<usize> {
+        let ExecutionContext::Evaluation { grid } = self.contexts[context.0] else {
+            return Vec::new();
+        };
+        queries_of_context(
+            grid.period_ms,
+            self.readers_of(group, |anchor| anchor.is_none()),
+            entries,
+        )
+    }
+
+    /// The one query reading `consumer`, an execution in a root evaluation
+    /// context, there; `None` when it has several or none.
+    fn only_reader(
+        &self,
+        physical: &PhysicalASAPMemoCandidates,
+        entries: &[QueryWorkloadEntry],
+        consumer: Execution,
+    ) -> Option<QueryId> {
+        if !self.is_root_evaluation_context(consumer.context) {
+            return None;
+        }
+        let group = physical.physical_candidates[consumer.candidate.0]
+            .logical_candidate_id
+            .group;
+        match self.readers_in_context(entries, consumer.context, group)[..] {
+            [query] => Some(QueryId(query)),
+            _ => None,
+        }
+    }
+
+    /// $\kappa_q$, the context streaming for `query` alone in root
+    /// evaluation context `context`, when `u` is a query-time result that
+    /// is not materialized (one reader per context) whose group several
+    /// queries read there, all alternatives of `query`'s exclusive choice
+    /// ([`exclusive_choice_of`]): `query`'s own streamed copy of `u` runs
+    /// in it.
+    fn streamed_copy_context(
+        &mut self,
+        physical: &PhysicalASAPMemoCandidates,
+        entries: &[QueryWorkloadEntry],
+        context: ExecutionContextId,
+        query: QueryId,
+        u: PhysicalCandidateId,
+    ) -> Option<ExecutionContextId> {
+        let candidate = &physical.physical_candidates[u.0];
+        let choice = exclusive_choice_of(entries, query)?;
+        if !candidate.physical_properties.has_one_reader_per_context()
+            || !self.is_root_evaluation_context(context)
+        {
+            return None;
+        }
+        // Only where every reader is an alternative of `query`'s choice:
+        // any other reader keeps the hold-or-share choice of before.
+        let readers =
+            self.readers_in_context(entries, context, candidate.logical_candidate_id.group);
+        if readers.len() < 2
+            || readers
+                .iter()
+                .any(|&reader| exclusive_choice_of(entries, QueryId(reader)) != Some(choice))
+        {
+            return None;
+        }
+        Some(self.context_id_streamed_for(self.contexts[context.0], None, Some(query)))
     }
 
     /// The execution of producer `u` a consumer whose inputs run in
@@ -335,6 +465,12 @@ impl SelectableExecutions {
             self.context_id(ExecutionContext::Materialized(u), None)
         } else if properties.timing() == ExecutionTiming::IngestionTime {
             self.context_id(ExecutionContext::EVERY_ARRIVING_ROW, None)
+        } else if self.streamed_for_query_of_context[context.0].is_some()
+            && !properties.has_one_reader_per_context()
+        {
+            // In a copy context only `None` results are the query's own
+            // copies; a held one is the root evaluation context's.
+            self.context_id(self.contexts[context.0], None)
         } else {
             context
         };
@@ -447,6 +583,13 @@ impl SelectableExecutions {
     pub(crate) fn is_root_evaluation_context(&self, id: ExecutionContextId) -> bool {
         matches!(self.contexts[id.0], ExecutionContext::Evaluation { .. })
             && self.request_anchor_of_context[id.0].is_none()
+            && self.streamed_for_query_of_context[id.0].is_none()
+    }
+
+    /// For a context $\kappa_q$ that streams `None` results for one query
+    /// alone, that query; `None` for any other context.
+    pub(crate) fn streamed_for_query(&self, id: ExecutionContextId) -> Option<QueryId> {
+        self.streamed_for_query_of_context[id.0]
     }
 
     /// The context with id `id`.
@@ -486,6 +629,19 @@ impl SelectableExecutions {
     /// may answer it, in `Memo::output_groups` order.
     pub(crate) fn answering(&self) -> &[(QueryId, Vec<usize>)] {
         &self.answering
+    }
+
+    /// Each query output reference the plan answers, in
+    /// [`Self::answering`] order: the query, the group its operator root
+    /// (or one operator of its scalar root) reads, and the executions, by
+    /// position, that may answer it.
+    pub(crate) fn answered_outputs(
+        &self,
+    ) -> impl Iterator<Item = (QueryId, MemoGroupId, &[usize])> + '_ {
+        self.outputs
+            .iter()
+            .zip(&self.answering)
+            .map(|(&(query, group), (_, executions))| (query, group, executions.as_slice()))
     }
 
     /// Every read of an execution's rows, as (the execution read, by
@@ -566,4 +722,19 @@ fn reads_of_groups(
         |_| false,
         entries,
     )
+}
+
+/// The exclusive choice query `query` is one alternative of
+/// (`RepeatedDemand::FixedIntervalAt::exclusive_choice`), if any: asked in
+/// some rounds only, never with its choice's other alternatives, so a
+/// result only they share is better streamed once per alternative than
+/// held.
+fn exclusive_choice_of(entries: &[QueryWorkloadEntry], query: QueryId) -> Option<&str> {
+    match entries.get(query.0).map(|entry| &entry.recurrence) {
+        Some(QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+            exclusive_choice: Some(choice),
+            ..
+        })) => Some(choice.as_str()),
+        _ => None,
+    }
 }

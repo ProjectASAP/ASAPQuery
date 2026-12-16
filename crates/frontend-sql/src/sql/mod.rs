@@ -1353,10 +1353,17 @@ fn float_literal(expr: &Expr) -> Option<f64> {
 /// parsing — before physical planning could ever ask this UDAF for an
 /// `Accumulator`, so `accumulator` is unreachable for every catalog entry.
 fn clickhouse_builtin_stub_udaf(name: &'static str, arity: Arity) -> AggregateUDF {
+    // `entropy` is in bits; the other builtins' results are counts or a
+    // selected value DataFusion never types further.
+    let return_type = if name == "entropy" {
+        ArrowDataType::Float64
+    } else {
+        ArrowDataType::Int64
+    };
     AggregateUDF::from(SimpleAggregateUDF::new_with_signature(
         name,
         arity_to_signature(arity),
-        ArrowDataType::Int64,
+        return_type,
         Arc::new(move |_| {
             // ponytail: dead code by construction (see doc comment above) —
             // a real accumulator would just reimplement whatever native
@@ -1706,6 +1713,18 @@ fn lower_agg_intent(expr: &Expr) -> Result<AggIntent<ColumnRef>, LoweringError> 
             // is in that table (issue #232).
             if let Some(intent) = lower_arg_selector(&name, &agg_fn.params.args)? {
                 return Ok(intent);
+            }
+            // `entropy(col)`: a `PassThrough` builtin too. DISTINCT would make
+            // every frequency 1, so it is refused like any other reducer's.
+            if name == "entropy" {
+                if agg_fn.params.distinct {
+                    return Err(LoweringError::UnsupportedAggregate(
+                        "DISTINCT entropy".into(),
+                    ));
+                }
+                return Ok(AggIntent::FrequencyEntropy {
+                    col: Some(reducer_col(&name, &agg_fn.params.args)?),
+                });
             }
             let semantic = asap_sql_function_catalog::lookup_native(&name)
                 .ok_or_else(|| LoweringError::UnsupportedAggregate(name.clone()))?;

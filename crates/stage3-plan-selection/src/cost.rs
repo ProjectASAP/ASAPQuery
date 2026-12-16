@@ -952,6 +952,10 @@ pub(crate) fn execution_quantities(
 /// ([`asap_cost::plan::execution_demand::executions_per_second`]); in the
 /// ingestion pipeline, once per second of arriving rows.
 ///
+/// In a context streaming for one query alone
+/// (`SelectableExecutions::streamed_for_query`), as often as that query
+/// runs.
+///
 /// Example: queries every 10 s, 10 s and 30 s reaching a scan: 1/10 per
 /// second in the 10 s context, 1/30 in the 30 s one.
 pub(crate) fn executions_per_second(
@@ -978,25 +982,35 @@ pub(crate) fn executions_per_second(
             .collect()
     };
     let rate = match selectable.context(execution.context) {
-        ExecutionContext::Evaluation { grid } => match selectable.request_anchor(execution.context)
-        {
-            Some((at, queries)) => context_executions_per_second(
-                Some(at),
-                entries_of(queries.iter().map(|query| query.0).collect()),
+        ExecutionContext::Evaluation { grid } => {
+            // The queries the execution runs for: a copy context's one
+            // query, a request context's queries, or those on the grid
+            // whose walk reaches its group.
+            let (at, queries) = match (
+                selectable.streamed_for_query(execution.context),
+                selectable.request_anchor(execution.context),
+            ) {
+                (Some(query), _) => (None, vec![query.0]),
+                (None, Some((at, queries))) => {
+                    (Some(at), queries.iter().map(|query| query.0).collect())
+                }
+                (None, None) => (
+                    None,
+                    queries_of_context(
+                        grid.period_ms,
+                        selectable
+                            .readers_of(group_of(execution.candidate), |anchor| anchor.is_none()),
+                        entries,
+                    ),
+                ),
+            };
+            context_executions_per_second(
+                at,
+                entries_of(queries),
                 answer_cache,
                 non_repeating_query_horizon_seconds,
-            ),
-            None => context_executions_per_second(
-                None,
-                entries_of(queries_of_context(
-                    grid.period_ms,
-                    selectable.readers_of(group_of(execution.candidate), |anchor| anchor.is_none()),
-                    entries,
-                )),
-                answer_cache,
-                non_repeating_query_horizon_seconds,
-            ),
-        },
+            )
+        }
         ExecutionContext::Materialized(m) => {
             let properties = physical.physical_candidates[m.0].physical_properties;
             rate_of_materialized(

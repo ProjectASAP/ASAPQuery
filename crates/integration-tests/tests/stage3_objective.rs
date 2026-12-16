@@ -1209,3 +1209,99 @@ fn the_objective_is_the_plan_cost_on_a_group_left_join_of_two_hour_increases() {
         objective_and_plan_cost(&w, &CostInputs::default(), true),
     );
 }
+
+/// `query` every 60 s requested at `fraction` of the rounds, one
+/// alternative of the exclusive choice `group` when given.
+fn alternative(query: &str, fraction: f64, group: Option<&str>) -> serde_json::Value {
+    let mut entry = requested(query, 60_000, None);
+    entry["demand"]["fixed_interval_at"]["requested_fraction"] = serde_json::json!(fraction);
+    if let Some(group) = group {
+        entry["demand"]["fixed_interval_at"]["exclusive_choice"] = serde_json::json!(group);
+    }
+    entry
+}
+
+/// The plan's `TimeRange` nodes, each with its lifetime and how many of
+/// the plan's queries read it.
+fn time_ranges_with_lifetime_and_readers(plan: &PhysicalASAPDAG) -> Vec<(Lifetime, usize)> {
+    plan.nodes
+        .iter()
+        .filter(|node| {
+            matches!(
+                node.payload,
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::TimeRange { .. })
+            )
+        })
+        .map(|node| {
+            let readers = plan
+                .roots
+                .iter()
+                .filter(|&&root| {
+                    let mut pending = vec![root];
+                    let mut seen = vec![root];
+                    while let Some(id) = pending.pop() {
+                        if id == node.id {
+                            return true;
+                        }
+                        for edge in plan.edges.iter().filter(|edge| edge.consumer == id) {
+                            if !seen.contains(&edge.producer) {
+                                seen.push(edge.producer);
+                                pending.push(edge.producer);
+                            }
+                        }
+                    }
+                    false
+                })
+                .count();
+            (node.lifetime, readers)
+        })
+        .collect()
+}
+
+/// Two exclusive alternatives (exact entropy at 0.4 of the rounds, exact
+/// L2 at 0.6, one asked per round) over one hour of raw `m`: a shared
+/// `TimeRange` held for both runs every round anyway (0.4 + 0.6) and holds
+/// an hour of rows, so the plan streams one `TimeRange` per alternative,
+/// each read once and held by none; Stage 3's objective is `plan_cost` of
+/// that plan.
+#[test]
+fn exclusive_alternatives_stream_one_time_range_each() {
+    let w = over_m(vec![
+        alternative("entropy_over_time(m[1h])", 0.4, Some("q")),
+        alternative("l2_over_time(m[1h])", 0.6, Some("q")),
+    ]);
+    let (plan, objective_and_plan_cost) =
+        selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+    assert_equal("exclusive alternatives", objective_and_plan_cost);
+    assert_eq!(
+        time_ranges_with_lifetime_and_readers(&plan),
+        [(Lifetime::None, 1), (Lifetime::None, 1)],
+        "{plan:#?}"
+    );
+}
+
+/// Two queries every round over one hour of raw `m`, not alternatives of
+/// a choice: no streamed copy per query is offered (the plan is the one
+/// selected before copies existed), the objective is `plan_cost` of the
+/// plan, and a streamed `TimeRange` is read by one query.
+#[test]
+fn the_objective_is_the_plan_cost_with_a_streamed_copy_per_reader() {
+    for rows_per_second in [1_000.0, 100_000.0] {
+        let mut w = over_m(vec![
+            alternative("entropy_over_time(m[1h])", 1.0, None),
+            alternative("l2_over_time(m[1h])", 1.0, None),
+        ]);
+        if let Some(data) = w.data_workload.as_mut() {
+            data.arrival = serde_json::from_value(
+                serde_json::json!({"ingesting": {"rows_per_second": rows_per_second}}),
+            )
+            .unwrap();
+        }
+        let (plan, objective_and_plan_cost) =
+            selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+        assert_equal("streamed or held", objective_and_plan_cost);
+        for (lifetime, readers) in time_ranges_with_lifetime_and_readers(&plan) {
+            assert!(lifetime != Lifetime::None || readers == 1, "{plan:#?}");
+        }
+    }
+}

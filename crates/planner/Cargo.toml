@@ -18,6 +18,7 @@ asap-types = { path = "../types" }
 asap-cost = { path = "../cost" }
 asap-stage3-plan-selection = { path = "../stage3-plan-selection" }
 asap-frontend-sql = { path = "../frontend-sql" }
+asap-frontend-sil = { path = "../frontend-sil" }
 asap-frontend-promql = { path = "../frontend-promql" }
 asap-frontend-metricsql = { path = "../frontend-metricsql" }
 asap-stage0-memo = { path = "../stage0-memo" }

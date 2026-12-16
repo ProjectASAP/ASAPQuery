@@ -49,6 +49,8 @@ pub use run::{
     SelectionError, Stage1ToStage3Pass,
 };
 
+pub mod intent;
+
 mod installable;
 pub use installable::{
     assumed_data_facts, installable_plan_of, plan_installable, selected_plan_report,

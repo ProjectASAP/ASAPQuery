@@ -16,6 +16,7 @@ mod exact_reduce_execution;
 mod filtered_aggregates;
 mod finer_aggregate_reuse;
 mod frontend_timestamps;
+mod group_latency;
 mod independent_plan_seed;
 mod joint_search_equivalence;
 mod kll_tumbling_window_execution;

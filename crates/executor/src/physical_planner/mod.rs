@@ -1258,7 +1258,7 @@ fn bind_operation(
                 FieldDataType::ExactAggregate(kind, _) => *kind,
                 _ => return Err(invalid("exact finalization requires exact state")),
             };
-            Operator::evaluation(
+            let evaluation = Operator::evaluation(
                 input.clone(),
                 state,
                 SummaryEvaluation::Exact(ExactEvaluation {
@@ -1267,7 +1267,22 @@ fn bind_operation(
                     lookback_ms: None,
                     offset_ms: 0,
                 }),
-            )
+            )?;
+            // A sum, min or max is Int64 where the Planner types it so (SQL
+            // over an Int64 column), Float64 otherwise; the value replaces
+            // the state column in place.
+            let declared_whole = node.output_schema.fields.get(state).map(|f| &f.dtype)
+                == Some(&FieldDataType::Plain(DataType::Int64));
+            match statistic {
+                planner_types::summary_type::ExactKind::Sum
+                | planner_types::summary_type::ExactKind::Min
+                | planner_types::summary_type::ExactKind::Max
+                    if declared_whole =>
+                {
+                    evaluation.with_whole_exact_value()
+                }
+                _ => Ok(evaluation),
+            }
         }
 
         Payload::NonASAP(operator) => match operator {

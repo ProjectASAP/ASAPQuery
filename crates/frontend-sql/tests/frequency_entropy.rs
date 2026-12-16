@@ -78,3 +78,120 @@ async fn entropy_accuracy_and_population_guard_are_separate() {
     };
     assert!(matches!(measures.as_slice(), [AggIntent::Count]));
 }
+
+// ── `entropy(col)`: the native aggregate function ─────────────────────────
+
+use asap_types::ir::operator::Reduction;
+
+/// `packets(src_ip Int64, src_p24 Int64, dst_port Int64, proto Utf8)`.
+fn packets() -> SqlCatalog {
+    SqlCatalog::new().with_table(
+        "packets",
+        Schema::new(vec![
+            Field::plain("src_ip", DataType::Int64, false),
+            Field::plain("src_p24", DataType::Int64, false),
+            Field::plain("dst_port", DataType::Int64, true),
+            Field::plain("proto", DataType::Utf8, false),
+        ]),
+    )
+}
+
+/// The first entropy aggregate under `node`: its grouping key names and the
+/// name of the column whose values it counts.
+fn entropy_aggregate(node: &OperatorNode) -> Option<(Vec<String>, String)> {
+    if let Some(NonASAPOp::Aggregate {
+        reduction: Reduction::Reduce(keys),
+        measures,
+        child,
+        ..
+    }) = node.non_asap()
+    {
+        for measure in measures {
+            if let AggIntent::FrequencyEntropy { col: Some(col) } = measure {
+                let name = |i: &usize| child.schema.fields[*i].name.clone();
+                return Some((keys.keys().iter().map(name).collect(), name(col)));
+            }
+        }
+    }
+    node.children()
+        .iter()
+        .find_map(|child| entropy_aggregate(child))
+}
+
+/// `entropy(dst_port)` grouped by `src_p24` is one frequency-entropy
+/// aggregate keyed by `src_p24`; its output is a Float64 (bits).
+#[tokio::test]
+async fn entropy_function_lowers_grouped() {
+    let root = lower_sql(
+        "SELECT src_p24, entropy(dst_port) AS h FROM packets GROUP BY src_p24",
+        &packets(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        entropy_aggregate(&root),
+        Some((vec!["src_p24".into()], "dst_port".into()))
+    );
+    let fields: Vec<_> = root
+        .schema
+        .fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.plain_dtype().cloned()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("src_p24", Some(DataType::Int64)),
+            ("h", Some(DataType::Float64))
+        ]
+    );
+}
+
+/// Ungrouped, and grouped with a HAVING on the entropy, both lower.
+#[tokio::test]
+async fn entropy_function_lowers_ungrouped_and_in_having() {
+    let ungrouped = lower_sql("SELECT entropy(dst_port) FROM packets", &packets())
+        .await
+        .unwrap();
+    assert_eq!(
+        entropy_aggregate(&ungrouped),
+        Some((vec![], "dst_port".into()))
+    );
+    let having = lower_sql(
+        "SELECT src_p24, entropy(dst_port) AS h FROM packets \
+         GROUP BY src_p24 HAVING entropy(dst_port) < 2.0 ORDER BY h ASC LIMIT 10",
+        &packets(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        entropy_aggregate(&having),
+        Some((vec!["src_p24".into()], "dst_port".into()))
+    );
+}
+
+/// An expression argument is counted as a derived column, not dropped.
+#[tokio::test]
+async fn entropy_function_over_an_expression_materializes_it() {
+    let root = lower_sql(
+        "SELECT proto, entropy(src_ip / 256) FROM packets GROUP BY proto",
+        &packets(),
+    )
+    .await
+    .unwrap();
+    let (keys, col) = entropy_aggregate(&root).expect("an entropy aggregate");
+    assert_eq!(keys, ["proto"]);
+    assert_ne!(col, "src_ip", "the identity is src_ip / 256, not src_ip");
+}
+
+/// `DISTINCT` would make every frequency 1; other arities have no meaning.
+#[tokio::test]
+async fn entropy_function_refuses_distinct_and_other_arities() {
+    for sql in [
+        "SELECT entropy(DISTINCT dst_port) FROM packets",
+        "SELECT entropy(dst_port, src_ip) FROM packets",
+        "SELECT entropy() FROM packets",
+    ] {
+        assert!(lower_sql(sql, &packets()).await.is_err(), "{sql}");
+    }
+}

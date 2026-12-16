@@ -65,6 +65,8 @@ fn promql(query: &str) -> QueryRoot {
                 range_evaluation: None,
             }]),
             repeating_queries: None,
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
         },
         data_workload: Some(DataWorkload::sampled_every(
             asap_frontend_promql::promql_metric_names(query).unwrap_or_default(),
@@ -396,6 +398,8 @@ async fn avg_as_sum_and_count(
     let (plan, _) = asap_stage3_plan_selection::select_plan(
         &without_candidates(physical, own),
         &[single_query_entry(accuracy())],
+        &[],
+        0,
         &declared_data(&exact),
         &asap_cost::CostInputs::default(),
         asap_types::deployment_capabilities::FinalResultsCache::NotCached,

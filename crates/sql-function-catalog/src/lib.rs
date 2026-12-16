@@ -292,6 +292,15 @@ pub const CLICKHOUSE_BUILTINS: &[ClickHouseBuiltin] = &[
         arity: Arity::Exact(2),
         rewrite: RewriteKind::PassThrough,
     },
+    // entropy(col) -- Shannon entropy in bits of the value frequencies of
+    // `col` (ClickHouse's `entropy`; NULL values skipped). No native
+    // DataFusion aggregate computes it, so `lower_agg_intent` builds
+    // `AggIntent::FrequencyEntropy` from the name directly.
+    ClickHouseBuiltin {
+        name: "entropy",
+        arity: Arity::Exact(1),
+        rewrite: RewriteKind::PassThrough,
+    },
 ];
 
 /// Aggregate function names DataFusion's own planner resolves out of the box
@@ -528,6 +537,15 @@ mod tests {
             assert_eq!(found.rewrite, b.rewrite);
         }
         assert_eq!(lookup_clickhouse_builtin("not_a_real_function"), None);
+    }
+
+    /// `entropy(col)`: one identity column, no native shape to become; the
+    /// frontend lowers the name itself to a frequency-entropy intent.
+    #[test]
+    fn entropy_is_a_one_argument_pass_through_builtin() {
+        let entropy = lookup_clickhouse_builtin("entropy").expect("entropy is listed");
+        assert_eq!(entropy.arity, Arity::Exact(1));
+        assert_eq!(entropy.rewrite, RewriteKind::PassThrough);
     }
 
     #[test]

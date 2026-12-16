@@ -11,5 +11,6 @@ mod exact_only_reads;
 mod metricsql_workloads;
 mod reduce_aggregates;
 mod runtime_install;
+mod sil_intents;
 mod sql_table_scans;
 mod summary_sharing;

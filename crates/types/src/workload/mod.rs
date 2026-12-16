@@ -20,7 +20,7 @@ pub use data::{
 pub use planning::{PlanningWorkload, WorkloadError};
 pub use query::{
     greatest_common_divisor, least_common_multiple, BatchEntry, DemandEstimate, DurationMs,
-    Predictability, Query, QueryLanguage, QueryRecurrence, QueryRequirements, QueryWorkload,
-    QueryWorkloadEntry, RangeEvaluation, RepeatedDemand, RepeatingEntry, RepetitionInterval,
-    SqlDialect, TimestampMs,
+    GroupLatencyBound, Predictability, Query, QueryLanguage, QueryRecurrence, QueryRequirements,
+    QueryWorkload, QueryWorkloadEntry, RangeEvaluation, RepeatedDemand, RepeatingEntry,
+    RepetitionInterval, SqlDialect, TimestampMs,
 };

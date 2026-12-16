@@ -1,8 +1,7 @@
 //! The one equality that makes two expressions one memo group, and two
 //! candidates of a group one candidate: typed equality of the operator, its
-//! arguments and input groups, confirmed by equal serializations
-//! ([`same_value`]; [`same_serialized_expression`] with each side's
-//! serialization computed once). [`Memo::find_or_add_group`] looks a group up
+//! arguments and input groups, confirmed by equal canonical forms
+//! ([`same_value`], [`same_expression`]). [`Memo::find_or_add_group`] looks a group up
 //! by it, Stage 0 included, and [`Memo::add_candidate`] finds a duplicate by
 //! it. Parameters θ are not an argument of any operator (they are a
 //! candidate's `LogicalProperties`), so builds of one family over one input
@@ -12,66 +11,59 @@
 //! [`Memo::add_candidate`]: super::Memo::add_candidate
 
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 
 use super::MemoGroupId;
+use crate::canonical_form::{canonical_hash, same_canonical_form, FloatBits};
 use crate::ir::Operator;
 use crate::stages::CandidateForMemoGroup;
 
-/// The canonical JSON of `expression` (operator, arguments and input
-/// groups), serialized once per expression: what [`expression_hash`] hashes
-/// and [`same_serialized_expression`] compares.
-pub(super) fn serialized_expression(expression: &Operator<MemoGroupId>) -> String {
-    serde_json::to_string(expression).expect("an expression over memo groups serializes")
-}
-
-/// A hash consistent with [`same_serialized_expression`], used only to
-/// narrow the groups compared: SipHash over the expression's
-/// [`serialized_expression`]. A non-finite `f64` serializes as `null`,
-/// which only widens one bucket; [`same_serialized_expression`] decides.
-pub(super) fn expression_hash(serialized: &str) -> u64 {
+/// A hash consistent with [`same_expression`], used only to narrow the
+/// groups compared: SipHash over the expression's canonical form
+/// (`crate::canonical_form`, signed zeros apart, every NaN one value).
+pub(super) fn expression_hash(expression: &Operator<MemoGroupId>) -> u64 {
     let mut hasher = DefaultHasher::new();
-    serialized.hash(&mut hasher);
+    canonical_hash(expression, FloatBits::SignedZeros, &mut hasher);
     hasher.finish()
 }
 
-/// Whether `left` and `right` are one expression: typed equality (operator,
-/// arguments and input groups) confirmed by equal serializations (each
-/// side's [`serialized_expression`], computed once by the caller), as
-/// [`same_value`] decides it.
-pub(super) fn same_serialized_expression(
-    (left, left_serialized): (&Operator<MemoGroupId>, &str),
-    (right, right_serialized): (&Operator<MemoGroupId>, &str),
-) -> bool {
-    left == right && left_serialized == right_serialized
+/// Whether `left` and `right` are one expression (operator, arguments and
+/// input groups), as [`same_value`] decides it.
+pub(super) fn same_expression(left: &Operator<MemoGroupId>, right: &Operator<MemoGroupId>) -> bool {
+    same_value(left, right)
 }
 
-/// Typed equality, confirmed by equal serializations: numeric `PartialEq`
-/// alone conflates signed zeros, and `SketchParams`' equality omits the
-/// recorded error and failure probability. The serialized check is
-/// additional evidence, never a replacement for typed equality (JSON maps
-/// non-finite floats to `null`).
+/// Typed equality, confirmed by equal canonical forms
+/// (`crate::canonical_form`, [`FloatBits::SignedZeros`]): numeric
+/// `PartialEq` alone conflates signed zeros. The canonical form is
+/// additional evidence, never a replacement for typed equality, which
+/// rejects every NaN. Together they tell signed zeros apart and accept no
+/// NaN (`crate::canonical_form`'s policy).
 pub(super) fn same_value<T: PartialEq + serde::Serialize>(left: &T, right: &T) -> bool {
-    left == right
-        && match (serde_json::to_string(left), serde_json::to_string(right)) {
-            (Ok(left), Ok(right)) => left == right,
-            _ => false,
-        }
+    left == right && same_canonical_form(left, right, FloatBits::SignedZeros)
 }
 
 /// Whether `left` and `right` are one candidate of a group: the same
 /// input requirements, so two readouts of one state with different required
-/// accuracy are two candidates (compared first: it is cheap and tells
-/// readout copies apart), and the same expression and logical properties
-/// (parameters), each by [`same_value`] (typed equality first, serialized
-/// only when typed-equal).
+/// accuracy are two candidates, and the same expression and logical
+/// properties (parameters), each by [`same_value`]. Every typed comparison
+/// runs before any canonical form is written: candidates of one group
+/// mostly share their operator and differ in θ, and typed `==` on θ tells
+/// them apart without writing the operator's canonical form.
 pub(super) fn same_candidate(left: &CandidateForMemoGroup, right: &CandidateForMemoGroup) -> bool {
+    let (left_parameters, right_parameters) = (
+        &left.logical_properties.parameters,
+        &right.logical_properties.parameters,
+    );
     left.input_requirements == right.input_requirements
-        && same_value(&left.expression.operator, &right.expression.operator)
-        && same_value(
-            &left.logical_properties.parameters,
-            &right.logical_properties.parameters,
+        && left.expression.operator == right.expression.operator
+        && left_parameters == right_parameters
+        && same_canonical_form(
+            &left.expression.operator,
+            &right.expression.operator,
+            FloatBits::SignedZeros,
         )
+        && same_canonical_form(left_parameters, right_parameters, FloatBits::SignedZeros)
 }
 
 #[cfg(test)]

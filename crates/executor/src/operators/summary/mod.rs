@@ -353,18 +353,22 @@ impl Operator {
     }
 }
 /// Whether a per-group build of `family` takes values of `dtype`: every
-/// family takes Float64; an exact count any type (it counts values); a
-/// sketch also takes Int64 (a numeric sketch as its exact Float64, a
+/// family takes Float64; an exact count any type (it counts values); an
+/// exact sum, min or max also Int64 (SQL integer columns; each value as its
+/// exact Float64, refused beyond ±2^53); a sketch also takes Int64 (a numeric sketch as its exact Float64, a
 /// distinct count as an integer item); a distinct count (KMV, HLL) also
 /// takes Utf8, and UnivMon Utf8 and Bool.
 fn accepts_update_type(family: &SummaryFamilyType, dtype: &DataType) -> bool {
     use planner_types::summary_type::{ExactKind, SketchAlgorithm as A};
     let SummaryFamilyType::Sketch(kind) = family else {
-        return *dtype == DataType::Float64
-            || matches!(
-                family,
-                SummaryFamilyType::ExactAggregate(ExactKind::Count, _)
-            );
+        return match family {
+            SummaryFamilyType::ExactAggregate(ExactKind::Count, _) => true,
+            SummaryFamilyType::ExactAggregate(
+                ExactKind::Sum | ExactKind::Min | ExactKind::Max,
+                _,
+            ) => matches!(dtype, DataType::Float64 | DataType::Int64),
+            _ => *dtype == DataType::Float64,
+        };
     };
     match dtype {
         DataType::Float64 | DataType::Int64 => true,
@@ -390,6 +394,34 @@ impl Operator {
                 "a whole distinct count requires a cardinality evaluation",
             ));
         };
+        let mut fields = self.output.fields.clone();
+        let nullable = fields[*state].nullable;
+        fields[*state] = result_field("value", DataType::Int64, nullable);
+        self.output = schema(fields);
+        Ok(self)
+    }
+}
+
+impl Operator {
+    /// This exact SUM, MIN or MAX evaluation ([`Self::evaluation`] of an
+    /// exact family) with an Int64 value, as SQL types the aggregate of an
+    /// Int64 column. Execution refuses a value that is not a whole number
+    /// within ±2^53 (beyond it the state's Float64 is not exact).
+    pub fn with_whole_exact_value(mut self) -> Result<Self, Error> {
+        use planner_types::summary_type::ExactKind;
+        let Kind::Evaluation {
+            state,
+            query: SummaryEvaluation::Exact(evaluation),
+        } = &self.kind
+        else {
+            return Err(invalid("a whole exact value requires an exact evaluation"));
+        };
+        if !matches!(
+            evaluation.statistic,
+            ExactKind::Sum | ExactKind::Min | ExactKind::Max
+        ) {
+            return Err(invalid("a whole exact value requires a sum, min or max"));
+        }
         let mut fields = self.output.fields.clone();
         let nullable = fields[*state].nullable;
         fields[*state] = result_field("value", DataType::Int64, nullable);
@@ -1420,7 +1452,12 @@ fn evaluate_states(
         if nullable && record.is_empty_sum() {
             return Ok(None);
         }
-        if integral {
+        if integral
+            && matches!(
+                states.family(),
+                SummaryFamilyType::ExactAggregate(planner_types::summary_type::ExactKind::Count, _)
+            )
+        {
             let count = record.count().ok_or_else(|| {
                 Error::Operator("exact count state lacks an integer count".into())
             })?;
@@ -1437,6 +1474,16 @@ fn evaluate_states(
             .evaluation(evaluation.counter_readout, range_ms)
             .map_err(|e| Error::Operator(e.to_string()))?
         {
+            // An Int64 sum, min or max (`with_whole_exact_value`): its
+            // Float64 is exact only as a whole number within ±2^53.
+            Some(value) if integral => {
+                if value.fract() != 0.0 || value.abs() > 9.007_199_254_740_992e15 {
+                    return Err(Error::Operator(format!(
+                        "exact value {value} is not an Int64 within ±2^53"
+                    )));
+                }
+                Ok(Some(Value::Int64(value as i64)))
+            }
             Some(value) => Ok(Some(Value::Float64(value))),
             None if nullable => Ok(None),
             None => Err(Error::Operator("empty exact population".into())),

@@ -363,7 +363,20 @@ impl StateColumnUpdater {
                         states[index].update(*value, timestamp_ms);
                     }
                     (ScalarState::Count(_), _) => states[index].update(0.0, timestamp_ms),
-                    _ => return Err(operator_error("summary update requires Float64")),
+                    // An Int64 (a SQL integer column's sum, min or max) as
+                    // its exact Float64; beyond ±2^53 it has none.
+                    (_, Value::Int64(value)) if value.unsigned_abs() <= 1 << 53 => {
+                        let value = *value as f64;
+                        super::factory::exact_accumulator_input(*kind, value)
+                            .map_err(operator_error)?;
+                        states[index].update(value, timestamp_ms);
+                    }
+                    (_, Value::Int64(_)) => {
+                        return Err(operator_error(
+                            "an Int64 summary update beyond 2^53 has no exact Float64",
+                        ))
+                    }
+                    _ => return Err(operator_error("summary update requires Float64 or Int64")),
                 }
             }
             GroupStates::Sketches(states) => {

@@ -92,10 +92,38 @@ pub enum WorkloadError {
     /// `rows_per_second`) that is negative or not finite.
     #[error("rate must be finite and non-negative, got {0}")]
     InvalidRate(f64),
+    /// Bad input: a fixed interval's `requested_fraction` outside (0, 1].
+    #[error("requested fraction must be in (0, 1], got {0}")]
+    InvalidRequestedFraction(f64),
+    /// Bad input: the alternatives of exclusive choice `exclusive_choice`
+    /// are on different intervals or phases, or their requested fractions
+    /// (an omitted one being 1) add to more than 1.
+    #[error("exclusive choice {exclusive_choice}: {reason}")]
+    InvalidExclusiveChoice {
+        exclusive_choice: String,
+        reason: String,
+    },
     /// Bad input: a query's `max_latency_ms` that is negative or not
     /// finite.
     #[error("response latency must be finite and non-negative, got {0} ms")]
     InvalidLatency(f64),
+    /// Bad input: group latency bound `group_index` names no query, a
+    /// query twice, or a position past the workload's `query_count`.
+    #[error(
+        "group latency bound {group_index} must name each of its queries once, by a position below {query_count}"
+    )]
+    InvalidGroupLatencyQueries {
+        /// Its position in `group_latency_bounds`.
+        group_index: usize,
+        /// The workload's query count.
+        query_count: usize,
+    },
+    /// Bad input: `optional_query_count` is larger than the query count.
+    #[error("{optional_query_count} optional queries, but the workload has {query_count} queries")]
+    TooManyOptionalQueries {
+        optional_query_count: usize,
+        query_count: usize,
+    },
     /// Bad input: a source's stream norm bound that is negative or not
     /// finite.
     #[error("a stream norm must be finite and non-negative, got {0}")]
@@ -176,6 +204,8 @@ mod tests {
                     demand: RepeatedDemand::FixedIntervalAt {
                         interval: RepetitionInterval(10_000),
                         evaluation_phase: TimestampMs(0),
+                        requested_fraction: None,
+                        exclusive_choice: None,
                     },
                     requirements: QueryRequirements {
                         accuracy: AccuracyTarget::max_error(0.01).failure_probability(0.001),
@@ -184,6 +214,8 @@ mod tests {
                     predictability: Predictability::Predictable { known_at: None },
                     range_evaluation: None,
                 }]),
+                group_latency_bounds: Vec::new(),
+                optional_query_count: 0,
             },
             data_workload: Some(DataWorkload {
                 arrival: DataArrival::Ingesting {

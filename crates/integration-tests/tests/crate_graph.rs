@@ -59,6 +59,7 @@ fn role_of(name: &str) -> Option<Role> {
         }
         "asap-frontend-promql"
         | "asap-frontend-sql"
+        | "asap-frontend-sil"
         | "asap-frontend-metricsql"
         | "asap-stage0-memo"
         | "asap-stage1-pass1-per-computation-candidates"

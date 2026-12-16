@@ -158,3 +158,55 @@ fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
         assert_eq!(records, mixed, "{kind:?}");
     }
 }
+
+/// An exact SUM, MIN or MAX state takes an Int64 value column (SQL's integer
+/// columns), each value as its exact Float64: per series 1+4, 2+5, 3+6.
+#[test]
+fn exact_states_take_int64_values() {
+    let schema: SchemaRef = Arc::new(Schema {
+        fields: vec![
+            field("series", DataType::Utf8),
+            field("value", DataType::Int64),
+        ],
+        time_index: None,
+        unique_keys: vec![],
+        closed: false,
+    });
+    let rows = (1..=6)
+        .map(|i: i64| vec![Value::Utf8(format!("s{}", i % 3).into()), Value::Int64(i)])
+        .collect();
+    let batch = Batch::try_new(schema.clone(), rows).unwrap();
+    for (kind, params, expected) in [
+        (ExactKind::Sum, ExactParams::Sum, [9.0, 5.0, 7.0]),
+        (ExactKind::Min, ExactParams::Min, [3.0, 1.0, 2.0]),
+        (ExactKind::Max, ExactParams::Max, [6.0, 4.0, 5.0]),
+    ] {
+        let family = FieldDataType::ExactAggregate(kind, params);
+        let build =
+            Operator::per_group_summary_build(schema.clone(), family, None, 1, None, vec![0])
+                .unwrap_or_else(|e| panic!("{kind:?} over Int64: {e}"));
+        let states = run(build, vec![batch.clone()]);
+        let evaluation = Operator::evaluation(
+            states[0].schema().clone(),
+            1,
+            SummaryEvaluation::Exact(ExactEvaluation {
+                statistic: kind,
+                counter_readout: None,
+                lookback_ms: None,
+                offset_ms: 0,
+            }),
+        )
+        .unwrap();
+        let mut values: Vec<(String, f64)> = run(evaluation, states)
+            .iter()
+            .flat_map(|b| b.to_rows())
+            .map(|row| match (&row[0], &row[1]) {
+                (Value::Utf8(s), Value::Float64(v)) => (s.to_string(), *v),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        values.sort_by(|a, b| a.0.cmp(&b.0));
+        let values: Vec<f64> = values.into_iter().map(|(_, v)| v).collect();
+        assert_eq!(values, expected, "{kind:?}");
+    }
+}

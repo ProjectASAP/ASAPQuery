@@ -51,13 +51,14 @@ target.
 | Shared IR | `asap-types` | The unified operator IR (`ir`: one `OperatorNode` before and after ASAP optimization), schemas, workloads, guarantees, the types one stage hands the next (`stages`) and exported plan data (`plan`) |
 | Front-end common | `frontend-common` | Name-based `UnresolvedOp` tree shared by the front ends, and `resolve_root` into the operator IR |
 | Query frontends | `frontend-sql`, `frontend-promql`, `frontend-metricsql` | Stage 0, lowering: parse source languages and produce canonical Pre-ASAP queries |
+| Intent frontend | `frontend-sil` | Parse and check SIL intents (queries whose results bind the holes of later queries, run in rounds); the planner facade (`asap_planner::intent`) lowers them to a SQL workload and plans it |
 | Stage 0 hash-consing | `stage0-memo` | Stage 0, hash-consing: the memo groups of the workload's query roots |
 | Logical ASAP-aware optimization | `stage1-pass1-per-computation-candidates`, `stage1-pass2-reuse-candidates` | Stage 1: per-computation candidates (Pass 1), ASAP-aware CSE (Pass 2) |
 | Physical ASAP-aware optimization | `stage2-physical-optimization` | Stage 2: each logical candidate's timing and lifetime, the physical edges and the pruned alternatives |
 | Plan selection | `stage3-plan-selection` | Stage 3: accuracy and latency checks, costing and selection; builds the selected `PhysicalASAPDAG` |
 | Shared accuracy model | `accuracy` (`asap-accuracy`) | Per-algorithm estimators, each operator's error contract, the deployment's measured accuracy (`AccuracyEvidence`) |
 | Shared cost model | `cost` (`asap-cost`) | Resource-usage estimation and the cost models (`CostInputs`, `CostModel`, `plan_cost`) |
-| Planner facade | `planner` | `e2e_plan`, `plan_installable` and `run_planning`: calls Stage 0 to Stage 3 in turn (no stage calls another); `installable_plan_of` |
+| Planner facade | `planner` | `e2e_plan`, `plan_installable` and `run_planning`: calls Stage 0 to Stage 3 in turn (no stage calls another); `installable_plan_of`; `intent::plan_intents` plans SIL intents in one of three modes |
 | Executor | `executor` | Stage 4: runs a `PhysicalASAPDAG` over `asap_sketchlib` summaries; no stage crate depends on it |
 | Command line | `planner-cli` | `asap_planner`: a workload's stages as text or as the Plan Viewer document; its end-to-end and snapshot tests |
 | Developer inspection | `devtools` | Corpus coverage tools, the planner fuzzer, the benchmark lane |

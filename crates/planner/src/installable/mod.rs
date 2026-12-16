@@ -290,12 +290,19 @@ impl From<InstallableDagError> for InstallablePlanError {
 /// installation compiles the selected plan, and one the executor cannot run
 /// returns `PlanError::Installable` with
 /// [`InstallablePlanError::MaterializedViewNotExecutable`] or
-/// [`InstallablePlanError::QueryRunNotExecutable`].
+/// [`InstallablePlanError::QueryRunNotExecutable`]. The workload's optional
+/// queries (`QueryWorkload::optional_query_count`, the last ones) are not
+/// answered: the plan, its query texts and its report cover the others.
 pub async fn plan_installable(
     input: UserInput<'_>,
 ) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
     let capabilities = executor_summaries_when_unrestricted(input.models.deployment_capabilities);
-    let entries: Vec<_> = input.workload.query_workload.entries().collect();
+    // The plan answers the queries but the optional ones, which come last.
+    let query_workload = &input.workload.query_workload;
+    let entries: Vec<_> = query_workload
+        .entries()
+        .take(query_workload.answered_query_count())
+        .collect();
     let models = input.models.with_deployment_capabilities(&capabilities);
     let input = UserInput {
         workload: input.workload,
@@ -305,19 +312,32 @@ pub async fn plan_installable(
     let data = input.workload.data_workload.clone().unwrap_or_default();
     let cost_inputs = input.models.cost_inputs;
     let output = e2e_plan(input).await?;
-    let (cost, _) = asap_cost::plan_cost(&output.plan, &entries, &data, cost_inputs).map_err(
-        |(node_id, error)| {
+    let (installable, mut report) =
+        installable_with_report(output.plan, &entries, &data, cost_inputs)?;
+    report.optimality_gap = output.optimality_gap;
+    Ok((installable, report))
+}
+
+/// `plan` (the selected DAG of a workload whose entries are `entries`)
+/// installable, with its cost report under `cost_inputs`: the last step of
+/// [`plan_installable`], also run on a DAG built from several planner runs
+/// (intent planning's query-at-a-time mode).
+pub(crate) fn installable_with_report(
+    plan: PhysicalASAPDAG,
+    entries: &[QueryWorkloadEntry],
+    data: &DataWorkload,
+    cost_inputs: &asap_cost::CostInputs,
+) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
+    let (cost, _) =
+        asap_cost::plan_cost(&plan, entries, data, cost_inputs).map_err(|(node_id, error)| {
             PlanError::Installable(InstallablePlanError::PlanCostFailed {
                 node_id,
                 reason: error.to_string(),
             })
-        },
-    )?;
-    let assumed_data_facts = assumed_data_facts(&output.plan, &cost, &data);
-    let installable = installable_plan_of(output.plan, &entries).map_err(PlanError::Installable)?;
-    let mut report = selected_plan_report(&cost, assumed_data_facts);
-    report.optimality_gap = output.optimality_gap;
-    Ok((installable, report))
+        })?;
+    let assumed_data_facts = assumed_data_facts(&plan, &cost, data);
+    let installable = installable_plan_of(plan, entries).map_err(PlanError::Installable)?;
+    Ok((installable, selected_plan_report(&cost, assumed_data_facts)))
 }
 
 /// The installable plan of `plan`, the plan Stage 3 built for a workload
@@ -471,7 +491,7 @@ impl InstallablePlan {
 
 /// `declared` with `supported_summaries` set to the executor's families
 /// when the caller left them unrestricted (`None`).
-fn executor_summaries_when_unrestricted(
+pub(crate) fn executor_summaries_when_unrestricted(
     declared: &DeploymentCapabilities,
 ) -> DeploymentCapabilities {
     let mut capabilities = declared.clone();

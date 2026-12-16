@@ -37,6 +37,8 @@ fn workload_of(queries: &[(&str, u32)], accuracy: AccuracyTarget) -> PlanningWor
                         demand: RepeatedDemand::FixedIntervalAt {
                             interval: RepetitionInterval(interval),
                             evaluation_phase: TimestampMs(0),
+                            requested_fraction: None,
+                            exclusive_choice: None,
                         },
                         requirements: QueryRequirements {
                             accuracy: accuracy.clone(),
@@ -47,6 +49,8 @@ fn workload_of(queries: &[(&str, u32)], accuracy: AccuracyTarget) -> PlanningWor
                     })
                     .collect(),
             ),
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
         },
         data_workload: Some(DataWorkload {
             arrival: DataArrival::Ingesting {
@@ -266,6 +270,8 @@ fn example2() -> (PlanningWorkload, asap_frontend_sql::SqlCatalog) {
                         demand: RepeatedDemand::FixedIntervalAt {
                             interval: RepetitionInterval(10_000),
                             evaluation_phase: TimestampMs(0),
+                            requested_fraction: None,
+                            exclusive_choice: None,
                         },
                         requirements: QueryRequirements {
                             accuracy: AccuracyTarget::max_error(epsilon).failure_probability(delta),
@@ -276,6 +282,8 @@ fn example2() -> (PlanningWorkload, asap_frontend_sql::SqlCatalog) {
                     })
                     .collect(),
             ),
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
         },
         // SQL needs no sample interval; `flows` holds 10,000,000 groups
         // (one per source IP).

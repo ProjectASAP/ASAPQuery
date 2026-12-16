@@ -161,9 +161,28 @@ fn every(interval_ms: u32) -> QueryWorkloadEntry {
         recurrence: QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
             interval: RepetitionInterval(interval_ms),
             evaluation_phase: TimestampMs(0),
+            requested_fraction: None,
+            exclusive_choice: None,
         }),
         range_evaluation: None,
     }
+}
+
+/// `count` queries on a 10 s grid, the alternatives of one exclusive
+/// choice, each asked in `1 / count` of the rounds.
+fn alternatives_every_10s(count: usize) -> Vec<QueryWorkloadEntry> {
+    (0..count)
+        .map(|_| {
+            let mut entry = every(10_000);
+            entry.recurrence = QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+                interval: RepetitionInterval(10_000),
+                evaluation_phase: TimestampMs(0),
+                requested_fraction: Some(1.0 / count as f64),
+                exclusive_choice: Some("choice".into()),
+            });
+            entry
+        })
+        .collect()
 }
 
 /// What the MILP is built over for `physical` and `entries`, with every
@@ -326,7 +345,13 @@ fn selects_the_producer_whose_own_and_edge_costs_are_lowest() {
     assert_eq!(solved.edges[0].edge, edge(&physical, 1, 2));
     assert_eq!(solved.outputs[0].candidate, PhysicalCandidateId(2));
 
-    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
+    let plan = plan_of(
+        &physical,
+        &solved,
+        &output_groups(&physical),
+        physical.logical_candidates.memo.queries().len(),
+    )
+    .unwrap();
     assert_eq!(plan.roots, vec![1]);
     assert_eq!(plan.edges.len(), 1);
     assert_eq!((plan.edges[0].producer, plan.edges[0].consumer), (0, 1));
@@ -387,6 +412,128 @@ fn a_query_time_result_that_is_not_materialized_has_one_consumer_per_context() {
     assert_eq!(solved.unwrap_err(), SelectionMilpError::Infeasible);
 }
 
+/// The scan of `a_query_time_result_that_is_not_materialized_has_one_consumer_per_context`
+/// read by two alternatives of one exclusive choice: each may read its own
+/// streamed copy of the scan's `None` candidate (cost 1 each, in its copy
+/// context), so the optimum streams twice (2) rather than read the
+/// `OneEvaluation` candidate (cost 10), holds it when that costs 1.5, and
+/// without it still has a plan.
+#[test]
+fn alternatives_may_each_read_a_streamed_copy_of_a_shared_result() {
+    let mut memo = empty_memo();
+    let m = scan(&mut memo);
+    let last_5m = range(&mut memo, 300, m);
+    let last_1m = range(&mut memo, 60, m);
+    query(&mut memo, last_5m, None);
+    query(&mut memo, last_1m, None);
+    let physical = physical(
+        memo,
+        &[
+            (own_candidate(m), NONE),
+            (own_candidate(last_5m), NONE),
+            (own_candidate(last_1m), NONE),
+            (own_candidate(m), ONE_EVALUATION),
+        ],
+    );
+    let entries = alternatives_every_10s(2);
+    let (solved, _) = solve(&physical, &entries, &[1.0, 1.0, 1.0, 10.0], &[], &[]);
+    assert_eq!(candidates(&solved.unwrap()), vec![0, 0, 1, 2]);
+    let (solved, _) = solve(&physical, &entries, &[1.0, 1.0, 1.0, 1.5], &[], &[]);
+    assert_eq!(candidates(&solved.unwrap()), vec![1, 2, 3]);
+    let without_one_evaluation = PhysicalASAPMemoCandidates::new(
+        physical.logical_candidates.clone(),
+        physical.physical_candidates[..3].to_vec(),
+        physical
+            .edges()
+            .map(|(_, edge)| edge)
+            .filter(|edge| edge.producer_candidate_id.0 < 3)
+            .collect(),
+        vec![],
+    );
+    let (solved, _) = solve(
+        &without_one_evaluation,
+        &entries,
+        &[1.0, 1.0, 1.0],
+        &[],
+        &[],
+    );
+    assert_eq!(candidates(&solved.unwrap()), vec![0, 0, 1, 2]);
+}
+
+/// An alternative and a query outside its choice reading one scan: no
+/// streamed copy is offered (not every reader is an alternative of one
+/// choice), so the scan is shared as before: its `OneEvaluation`
+/// candidate read by both (cost 10) is the only plan.
+#[test]
+fn a_result_also_read_outside_the_choice_gets_no_streamed_copy() {
+    let mut memo = empty_memo();
+    let m = scan(&mut memo);
+    let last_5m = range(&mut memo, 300, m);
+    let last_1m = range(&mut memo, 60, m);
+    query(&mut memo, last_5m, None);
+    query(&mut memo, last_1m, None);
+    let physical = physical(
+        memo,
+        &[
+            (own_candidate(m), NONE),
+            (own_candidate(last_5m), NONE),
+            (own_candidate(last_1m), NONE),
+            (own_candidate(m), ONE_EVALUATION),
+        ],
+    );
+    let mut entries = alternatives_every_10s(2);
+    entries[1] = every(10_000);
+    let (solved, _) = solve(&physical, &entries, &[1.0, 1.0, 1.0, 10.0], &[], &[]);
+    assert_eq!(candidates(&solved.unwrap()), vec![1, 2, 3]);
+}
+
+/// Without exclusive alternatives no streamed copy is offered: `m[5m]` and
+/// `m[10m]` every 10 s and the same two every 20 s, the scan offered
+/// `None` and `OneEvaluation`, have exactly the executions they had
+/// before copies existed (one per candidate and context), and the 20 s
+/// context still shares the 10 s one's variables.
+#[test]
+fn without_alternatives_no_copy_is_offered_and_equivalent_contexts_stay_shared() {
+    let mut memo = empty_memo();
+    let m = scan(&mut memo);
+    let last_5m = range(&mut memo, 300, m);
+    let last_10m = range(&mut memo, 600, m);
+    for _ in 0..2 {
+        query(&mut memo, last_5m, None);
+        query(&mut memo, last_10m, None);
+    }
+    let physical = physical(
+        memo,
+        &[
+            (own_candidate(m), NONE),
+            (own_candidate(m), ONE_EVALUATION),
+            (own_candidate(last_5m), NONE),
+            (own_candidate(last_10m), NONE),
+        ],
+    );
+    let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
+    let (selectable, costs) =
+        selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0], &[], &[]);
+    // Two contexts, each running all four candidates once.
+    assert_eq!(selectable.executions().len(), 8);
+    let inputs = SelectionInputs {
+        physical: &physical,
+        entries: &entries,
+        selectable: &selectable,
+        costs: &costs,
+        kept_query_time_results: None,
+        answer_cache: None,
+    };
+    let shared = copies_in_equivalent_contexts(&inputs, &[true; 8], None);
+    let copies = shared
+        .original_of_execution
+        .iter()
+        .enumerate()
+        .filter(|(index, original)| index != *original)
+        .count();
+    assert_eq!(copies, 4);
+}
+
 /// The same two queries every 10 s and every 15 s: two contexts, each
 /// running the scan that is not materialized once for its own query
 /// (cost 1 each), cheaper than one `OneEvaluation` run (cost 10), which
@@ -424,7 +571,13 @@ fn a_result_that_is_not_materialized_runs_once_per_context_that_reads_it() {
         .map(|execution| execution.context)
         .collect();
     assert_ne!(scan_contexts[0], scan_contexts[1]);
-    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
+    let plan = plan_of(
+        &physical,
+        &solved,
+        &output_groups(&physical),
+        physical.logical_candidates.memo.queries().len(),
+    )
+    .unwrap();
     assert_eq!(plan.nodes.len(), 4);
     assert_eq!(contexts.executions().len(), 6);
 }
@@ -474,7 +627,13 @@ fn a_materialized_chain_runs_once_and_retains_what_its_consumers_read_back() {
         solved.retention_ms.get(&PhysicalCandidateId(1)),
         Some(&300_000)
     );
-    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
+    let plan = plan_of(
+        &physical,
+        &solved,
+        &output_groups(&physical),
+        physical.logical_candidates.memo.queries().len(),
+    )
+    .unwrap();
     let chain_node = plan
         .nodes
         .iter()
@@ -758,7 +917,13 @@ fn acyclicity_forbids_two_groups_reading_each_other() {
         selected == vec![0, 1, 4] || selected == vec![0, 2, 3],
         "{selected:?}"
     );
-    plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
+    plan_of(
+        &physical,
+        &solved,
+        &output_groups(&physical),
+        physical.logical_candidates.memo.queries().len(),
+    )
+    .unwrap();
 }
 
 /// x08's shape: `max by (job)(count_over_time(m[1m]))`. Path A (scan and

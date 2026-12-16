@@ -7,10 +7,12 @@
 //! the column profile, so they are wider: per-column statistics, column pairs,
 //! slices, and, in the `ml` workloads, distances between two tables.
 //!
-//! sidra's own functions (`entropy`, `cramers_v`, `tvd_similarity`, ...;
-//! sidra's `workload/udf/`) are left as calls, not expanded into the SQL
-//! sidra runs them as. None is a DataFusion built-in, so each such query is
-//! rejected as an unknown function; the pins below record which function.
+//! sidra's own functions (`cramers_v`, `tvd_similarity`, ...; sidra's
+//! `workload/udf/`) are left as calls, not expanded into the SQL sidra runs
+//! them as. None is a DataFusion built-in, so each such query is rejected as
+//! an unknown function; the pins below record which function. `entropy(col)`
+//! lowers: the planner's SQL frontend has it as an aggregate (Shannon
+//! entropy in bits of the value frequencies).
 //!
 //! Two guarantees per workload:
 //!   1. **Totality**: every query returns `Ok` or a clean `SqlError`, never
@@ -118,7 +120,7 @@ async fn gate_basic() {
     .await;
 }
 
-/// `tpch_gate_complex_rich`: 92 of 124 lower; the rest call a sidra UDF or `covar_pop`.
+/// `tpch_gate_complex_rich`: 101 of 124 lower; the rest call a sidra UDF or `covar_pop`.
 #[tokio::test]
 async fn gate_complex() {
     check(
@@ -129,15 +131,6 @@ async fn gate_complex() {
             ("UG-Distribution-044", "unsupported aggregate: covar_pop"),
             ("UG-Distribution-042", "Invalid function 'cramers_v'"),
             ("UG-Distribution-045", "Invalid function 'cramers_v'"),
-            ("UG-Distribution-019", "Invalid function 'entropy'"),
-            ("UG-Distribution-023", "Invalid function 'entropy'"),
-            ("UG-Distribution-029", "Invalid function 'entropy'"),
-            ("UG-Distribution-032", "Invalid function 'entropy'"),
-            ("US-Distribution-005", "Invalid function 'entropy'"),
-            ("US-Distribution-006", "Invalid function 'entropy'"),
-            ("US-Distribution-007", "Invalid function 'entropy'"),
-            ("US-Distribution-009", "Invalid function 'entropy'"),
-            ("US-Distribution-010", "Invalid function 'entropy'"),
             ("UG-Distribution-014", "Invalid function 'gini_impurity'"),
             ("UG-Distribution-022", "Invalid function 'gini_impurity'"),
             ("UG-Distribution-031", "Invalid function 'gini_impurity'"),
@@ -166,7 +159,7 @@ async fn gate_complex() {
     .await;
 }
 
-/// `tpch_gate_distribution_rich`: 51 of 78 lower; the rest call a sidra UDF.
+/// `tpch_gate_distribution_rich`: 55 of 78 lower; the rest call a sidra UDF.
 #[tokio::test]
 async fn gate_distribution() {
     check(
@@ -175,10 +168,6 @@ async fn gate_distribution() {
         78,
         &[
             ("UG-Distribution-051", "Invalid function 'cramers_v'"),
-            ("UG-Distribution-021", "Invalid function 'entropy'"),
-            ("UG-Distribution-027", "Invalid function 'entropy'"),
-            ("UG-Distribution-036", "Invalid function 'entropy'"),
-            ("UG-Distribution-040", "Invalid function 'entropy'"),
             ("UG-Distribution-016", "Invalid function 'gini_impurity'"),
             ("UG-Distribution-026", "Invalid function 'gini_impurity'"),
             ("UG-Distribution-029", "Invalid function 'gini_impurity'"),
@@ -221,7 +210,7 @@ async fn gate_slice() {
     .await;
 }
 
-/// `tpch_ml_basic_rich`: 56 of 70 lower; the rest call a sidra UDF or `variance_pop`.
+/// `tpch_ml_basic_rich`: 59 of 70 lower; the rest call a sidra UDF or `variance_pop`.
 #[tokio::test]
 async fn ml_basic() {
     check(
@@ -231,9 +220,6 @@ async fn ml_basic() {
         &[
             ("UG-Distribution-034", "Invalid function 'cramers_v'"),
             ("UG-Distribution-036", "Invalid function 'cramers_v'"),
-            ("UG-Distribution-020", "Invalid function 'entropy'"),
-            ("UG-Distribution-022", "Invalid function 'entropy'"),
-            ("UG-Distribution-031", "Invalid function 'entropy'"),
             ("UG-Distribution-017", "Invalid function 'gini_impurity'"),
             ("UG-Distribution-015", "Invalid function 'mode_frequency'"),
             ("UG-Distribution-018", "Invalid function 'mode_frequency'"),
@@ -254,7 +240,7 @@ async fn ml_basic() {
     .await;
 }
 
-/// `tpch_ml_complex_rich`: 75 of 147 lower; the rest call a sidra UDF or `variance_pop`.
+/// `tpch_ml_complex_rich`: 86 of 147 lower; the rest call a sidra UDF or `variance_pop`.
 #[tokio::test]
 async fn ml_complex() {
     check(
@@ -270,17 +256,6 @@ async fn ml_complex() {
             ("UG-Distribution-027", "Invalid function 'cramers_v'"),
             ("UG-Distribution-029", "Invalid function 'cramers_v'"),
             ("BG-Distribution-012", "Invalid function 'cv'"),
-            ("BG-Distribution-001", "Invalid function 'entropy'"),
-            ("BG-Distribution-010", "Invalid function 'entropy'"),
-            ("BG-Distribution-013", "Invalid function 'entropy'"),
-            ("BG-Distribution-018", "Invalid function 'entropy'"),
-            ("BS-Distribution-001", "Invalid function 'entropy'"),
-            ("UG-Distribution-015", "Invalid function 'entropy'"),
-            ("UG-Distribution-017", "Invalid function 'entropy'"),
-            ("UG-Distribution-025", "Invalid function 'entropy'"),
-            ("US-Distribution-001", "Invalid function 'entropy'"),
-            ("US-Distribution-002", "Invalid function 'entropy'"),
-            ("US-Distribution-005", "Invalid function 'entropy'"),
             (
                 "BG-Distribution-045",
                 "Invalid function 'generalized_jaccard'",

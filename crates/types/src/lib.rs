@@ -28,6 +28,7 @@
 //!
 //! No execution logic lives in this crate.
 pub mod accuracy;
+pub mod canonical_form;
 pub mod deployment_capabilities;
 pub mod ir;
 pub mod plan;

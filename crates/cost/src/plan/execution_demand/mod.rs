@@ -46,9 +46,21 @@ pub struct ScheduleGroup {
     pub schedule: Schedule,
 }
 
-/// One fixed (interval, phase) schedule's queries: each step in ms they
-/// use with the longest span in ms at that step, and the queries.
-type FixedSchedule = (BTreeMap<u64, u64>, Vec<usize>);
+/// The queries of one fixed (interval, phase) schedule.
+#[derive(Default)]
+struct FixedSchedule<'r> {
+    /// Each step in ms its queries use, with the longest span in ms at
+    /// that step; once per request is the interval with span 0.
+    longest_span_ms_by_step_ms: BTreeMap<u64, u64>,
+    /// The queries, as positions in the query list.
+    queries: Vec<usize>,
+    /// The largest fraction of the schedule's times any query outside an
+    /// exclusive choice is requested at.
+    largest_requested_fraction: f64,
+    /// Per exclusive choice, the sum of its alternatives' requested
+    /// fractions.
+    requested_fraction_sum_by_exclusive_choice: BTreeMap<&'r str, f64>,
+}
 
 /// The groups of `queries` evaluated together (each a recurrence with its
 /// range evaluation), in the order [`evaluation_rate`] adds them: fixed
@@ -63,16 +75,18 @@ type FixedSchedule = (BTreeMap<u64, u64>, Vec<usize>);
 /// intervals or phases are different groups (an over-estimate for intervals
 /// whose instants coincide, e.g. every 20 s and every 30 s meet every 60 s);
 /// each estimated rate is its own group.
+/// A fixed group is computed at the largest `requested_fraction` of its
+/// queries' times (all of them when none gives one), the alternatives of
+/// one exclusive choice (`exclusive_choice`, one of them asked a time)
+/// counting as one query at the sum of their fractions, at most 1.
 /// One-off, scheduled and unknown queries form one batch group: the most
 /// evaluations among them, spread over `non_repeating_query_horizon_seconds`.
 pub fn schedule_groups<'r>(
     queries: impl IntoIterator<Item = (&'r QueryRecurrence, Option<RangeEvaluation>)>,
     non_repeating_query_horizon_seconds: f64,
 ) -> Result<Vec<ScheduleGroup>, AnalyticalCostError> {
-    // Per interval in ms and phase in ms on it, each step in ms its queries
-    // use and the longest span in ms at that step, with the queries; once
-    // per request is the interval with span 0.
-    let mut by_schedule: BTreeMap<(u32, u64), FixedSchedule> = BTreeMap::new();
+    // Per interval in ms and phase in ms on it, its queries.
+    let mut by_schedule: BTreeMap<(u32, u64), FixedSchedule<'r>> = BTreeMap::new();
     let mut estimated = Vec::new();
     let mut invocations = 0.0_f64;
     let mut non_repeating = Vec::new();
@@ -84,6 +98,8 @@ pub fn schedule_groups<'r>(
             QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
                 interval,
                 evaluation_phase,
+                requested_fraction,
+                exclusive_choice,
             }) => {
                 if interval.0 == 0 {
                     return Err(AnalyticalCostError::InvalidRecurrence);
@@ -94,11 +110,32 @@ pub fn schedule_groups<'r>(
                     .map_or((u64::from(interval.0), 0), |range| {
                         (range.step_ms, range.span_ms)
                     });
-                let (longest_span_ms_by_step_ms, members) =
-                    by_schedule.entry((interval.0, phase_ms)).or_default();
-                let longest_span_ms = longest_span_ms_by_step_ms.entry(step_ms).or_default();
+                let schedule = by_schedule.entry((interval.0, phase_ms)).or_default();
+                // A node read by queries requested at different fractions of
+                // one schedule's times is computed at the largest: the
+                // others' requests (a dependent query's, below its upstream
+                // requested every time) fall on times it is computed anyway.
+                // Exclusive alternatives are asked at different times, so
+                // their fractions add.
+                let requested = requested_fraction.unwrap_or(1.0);
+                match exclusive_choice {
+                    Some(choice) => {
+                        *schedule
+                            .requested_fraction_sum_by_exclusive_choice
+                            .entry(choice.as_str())
+                            .or_default() += requested
+                    }
+                    None => {
+                        schedule.largest_requested_fraction =
+                            schedule.largest_requested_fraction.max(requested)
+                    }
+                }
+                let longest_span_ms = schedule
+                    .longest_span_ms_by_step_ms
+                    .entry(step_ms)
+                    .or_default();
                 *longest_span_ms = (*longest_span_ms).max(span_ms);
-                members.push(query);
+                schedule.queries.push(query);
             }
             QueryRecurrence::Repeated(RepeatedDemand::EstimatedRate(estimate)) => {
                 let rate = estimate.expected_rate.0;
@@ -129,14 +166,21 @@ pub fn schedule_groups<'r>(
     }
     let mut groups: Vec<ScheduleGroup> = by_schedule
         .into_iter()
-        .map(
-            |((interval_ms, _), (longest_span_ms_by_step_ms, queries))| ScheduleGroup {
-                queries,
+        .map(|((interval_ms, _), schedule)| {
+            let fraction = schedule
+                .requested_fraction_sum_by_exclusive_choice
+                .values()
+                .fold(schedule.largest_requested_fraction, |largest, &sum| {
+                    largest.max(sum.min(1.0))
+                });
+            ScheduleGroup {
+                queries: schedule.queries,
                 evaluations_per_second: 1_000.0 / f64::from(interval_ms)
-                    * distinct_instants_per_request(&longest_span_ms_by_step_ms),
+                    * fraction
+                    * distinct_instants_per_request(&schedule.longest_span_ms_by_step_ms),
                 schedule: Schedule::FixedInterval,
-            },
-        )
+            }
+        })
         .collect();
     groups.extend(estimated);
     if !non_repeating.is_empty() {

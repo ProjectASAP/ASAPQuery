@@ -16,8 +16,9 @@ use crate::ir::operator::arguments::Reduction;
 use crate::ir::operator::asap::summary_type_of_operator;
 use crate::ir::operator::{AggIntent, OperatorKind};
 use crate::ir::properties::ExecutionTiming;
+use crate::ir::scalar::expr_ir::ScalarValue;
 use crate::ir::schema::FieldDataType;
-use crate::ir::{ASAPOp, NonASAPOp, Operator};
+use crate::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
 use crate::stages::PhysicalProperties;
 use crate::summary_type::{
     SketchAlgorithm, SketchParameterRange, SketchParams, StatisticKind, SummaryFamily,
@@ -66,6 +67,14 @@ pub struct CandidateExclusion {
     /// this sketch algorithm.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readout: Option<SketchReadout>,
+    /// Matches a candidate whose own scalar expressions (a `Scan`'s
+    /// predicates, a `Filter`'s or `Join`'s predicate, a state build's
+    /// filter, any non-ASAP operator's expressions) hold this literal.
+    /// With `{"timing": "ingestion_time"}` it keeps a predicate on a value
+    /// known only at query time out of precomputed work: a SIL intent's
+    /// placeholder `'__sil_Y_0'` of `host IN $Y`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reads_constant: Option<ScalarValue>,
 }
 
 /// A statistic read from a sketch algorithm's state, e.g. a quantile from
@@ -137,6 +146,11 @@ impl CandidateExclusion {
                         .parameters
                         .is_some_and(|parameters| range.contains(parameters))
             }))
+            && passes(
+                self.reads_constant
+                    .as_ref()
+                    .map(|value| reads_constant(operator, value)),
+            )
             && passes(self.readout.map(|readout| match operator {
                 Operator::ASAP(ASAPOp::SummaryEstimate { query, .. }) => {
                     query.kind() == readout.statistic
@@ -264,6 +278,21 @@ impl CandidateExclusion {
         .into_iter()
         .filter_map(|(field, operators)| Some((field, operators?)))
         .collect()
+    }
+}
+
+/// Whether `operator`'s own scalar expressions hold the literal `value`.
+fn reads_constant<C>(operator: &Operator<C>, value: &ScalarValue) -> bool {
+    fn holds<C>(expr: &ScalarExpr<C>, value: &ScalarValue) -> bool {
+        matches!(expr, ScalarExpr::Literal(literal) if literal == value)
+            || expr.children().into_iter().any(|child| holds(child, value))
+    }
+    match operator {
+        Operator::NonASAP(op) => op.scalar_exprs().into_iter().any(|e| holds(e, value)),
+        Operator::ASAP(
+            ASAPOp::SummaryAgg { filter, .. } | ASAPOp::SummaryTumblingWindowChain { filter, .. },
+        ) => filter.iter().any(|predicate| holds(&predicate.0, value)),
+        Operator::ASAP(_) => false,
     }
 }
 

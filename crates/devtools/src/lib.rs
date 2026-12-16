@@ -44,6 +44,8 @@ pub fn lower_promql_with_sample_interval(
                 range_evaluation: None,
             }]),
             repeating_queries: None,
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
         },
         data_workload: Some(DataWorkload::sampled_every(
             asap_frontend_promql::promql_metric_names(query)?,

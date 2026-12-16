@@ -4,13 +4,14 @@
 
 use super::super::tests::kll_k;
 use super::super::*;
+use super::{expression_hash, same_expression, same_value};
 use crate::ir::operator::arguments::{GroupKeys, Reduction, Source};
 use crate::ir::operator::AggIntent;
 use crate::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
 use crate::ir::scalar::{ProjectItem, SortKey};
 use crate::ir::schema::{DataType, Field, FieldDataType, Schema};
 use crate::ir::{ExprSemantics, NonASAPOp, Predicate, ScalarExpr};
-use crate::summary_type::SketchAlgorithm;
+use crate::summary_type::{SketchAlgorithm, SketchParams};
 use crate::test_support::memo_builders::try_candidate;
 use crate::test_support::memo_fixtures::{aggregate_with, scan, state};
 
@@ -382,4 +383,95 @@ fn signed_zero_and_non_finite_literals_are_different_groups() {
         assert!(!one_group(literal(a), literal(b)), "{a} and {b}");
     }
     assert!(one_group(literal(f64::INFINITY), literal(f64::INFINITY)));
+}
+
+/// The decision hash-consing made with JSON text: typed equality
+/// confirmed by equal JSON.
+fn json_decision<T: PartialEq + serde::Serialize>(left: &T, right: &T) -> bool {
+    left == right
+        && match (serde_json::to_string(left), serde_json::to_string(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+}
+
+/// On every pair of expressions over one scan (literals of every float
+/// class, quantiles, filters, limits, sorts), [`same_expression`] decides
+/// as typed equality confirmed by JSON did, and expressions it calls one
+/// have one [`expression_hash`]; so do candidates' θ under [`same_value`].
+#[test]
+fn same_expression_decides_as_json_did() {
+    let mut memo = Memo::new(&DataWorkload::default());
+    let scan = memo.find_or_add_group(service_scan()).unwrap();
+    let mut expressions = Vec::new();
+    for value in [
+        0.0,
+        -0.0,
+        1.0,
+        0.1 + 0.2,
+        0.3,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ] {
+        expressions.push(Operator::NonASAP(NonASAPOp::Project {
+            cols: vec![ProjectItem {
+                alias: Some("v".into()),
+                expr: ScalarExpr::Literal(ScalarValue::Float64(value)),
+            }],
+            child: scan,
+        }));
+        let filter = Predicate(ScalarExpr::Compare {
+            left: Box::new(ScalarExpr::Column(3)),
+            op: CompareOpKind::Gt,
+            right: Box::new(ScalarExpr::Literal(ScalarValue::Float64(value))),
+            semantics: ExprSemantics::Sql,
+        });
+        expressions.push(aggregate_with(
+            Reduction::by(vec![1]),
+            vec![(
+                AggIntent::Quantile {
+                    col: Some(2),
+                    q: 0.5,
+                },
+                Some(filter),
+            )],
+            None,
+            scan,
+        ));
+        expressions.push(aggregate_with(
+            Reduction::by(vec![]),
+            vec![(
+                AggIntent::Quantile {
+                    col: Some(2),
+                    q: value,
+                },
+                None,
+            )],
+            None,
+            scan,
+        ));
+    }
+    expressions.push(unordered_limit(scan));
+    expressions.push(service_scan());
+    let copies = expressions.clone();
+    for left in &expressions {
+        for right in &copies {
+            let same = same_expression(left, right);
+            assert_eq!(same, json_decision(left, right), "{left:?} vs {right:?}");
+            if same {
+                assert_eq!(expression_hash(left), expression_hash(right));
+            }
+        }
+    }
+    let alphas = [0.01, 0.010000000000000002, 0.0, -0.0];
+    for left in alphas {
+        for right in alphas {
+            let (left, right) = (
+                SketchParams::DDSketch { alpha: left },
+                SketchParams::DDSketch { alpha: right },
+            );
+            assert_eq!(same_value(&left, &right), json_decision(&left, &right));
+        }
+    }
 }

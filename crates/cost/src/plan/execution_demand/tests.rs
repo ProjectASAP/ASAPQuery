@@ -6,6 +6,8 @@ fn fixed(interval: u32, phase: u64) -> QueryRecurrence {
     QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
         interval: RepetitionInterval(interval),
         evaluation_phase: TimestampMs(phase),
+        requested_fraction: None,
+        exclusive_choice: None,
     })
 }
 
@@ -556,4 +558,81 @@ fn a_query_time_node_runs_at_the_steps_a_request_computes() {
     close(rate(one_evaluation, answers), 4.0 / 20.0);
     close(rate(across, None), 1.0 / 20.0);
     close(rate(across, answers), 1.0 / 20.0);
+}
+
+/// K1: a fixed interval requested at a fraction of its evaluation times
+/// is evaluated at that fraction of the interval's rate; on one schedule
+/// with a query requested every time, every time (the larger).
+#[test]
+fn requested_fraction_scales_the_evaluation_rate() {
+    let sampled = QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+        interval: RepetitionInterval(10_000),
+        evaluation_phase: TimestampMs(0),
+        requested_fraction: Some(0.1),
+        exclusive_choice: None,
+    });
+    close(
+        evaluation_rate([(&sampled, None)], 3600.0).unwrap(),
+        0.1 / 10.0,
+    );
+    let every = fixed(10_000, 0);
+    close(
+        evaluation_rate([(&sampled, None), (&every, None)], 3600.0).unwrap(),
+        1.0 / 10.0,
+    );
+}
+
+/// A fixed interval requested at `fraction` of its times, one alternative
+/// of the exclusive choice `group` when given.
+fn alternative(fraction: f64, group: Option<&str>) -> QueryRecurrence {
+    QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+        interval: RepetitionInterval(10_000),
+        evaluation_phase: TimestampMs(0),
+        requested_fraction: Some(fraction),
+        exclusive_choice: group.map(str::to_string),
+    })
+}
+
+/// Exclusive alternatives (one of them asked per round, each with its
+/// fraction) add: a node both read is computed at 0.3 + 0.7 of the
+/// rounds, not at the larger 0.7. Without the marker the readers are
+/// nested (a dependent below its upstream) and the larger stays.
+#[test]
+fn exclusive_alternatives_add_their_fractions() {
+    let (a, b) = (alternative(0.3, Some("q1")), alternative(0.7, Some("q1")));
+    close(
+        evaluation_rate([(&a, None), (&b, None)], 3600.0).unwrap(),
+        1.0 / 10.0,
+    );
+    let (a, b) = (alternative(0.3, None), alternative(0.7, None));
+    close(
+        evaluation_rate([(&a, None), (&b, None)], 3600.0).unwrap(),
+        0.7 / 10.0,
+    );
+}
+
+/// One choice's sum is one reader among the others on its schedule: the
+/// largest of the sum (0.2 + 0.3) and an independent reader (0.4), or of
+/// two choices' sums; a sum above 1 is capped at every round.
+#[test]
+fn an_exclusive_choice_is_one_reader_at_its_summed_fraction() {
+    let (a, b, other) = (
+        alternative(0.2, Some("q1")),
+        alternative(0.3, Some("q1")),
+        alternative(0.4, None),
+    );
+    close(
+        evaluation_rate([(&a, None), (&b, None), (&other, None)], 3600.0).unwrap(),
+        0.5 / 10.0,
+    );
+    let (c, d) = (alternative(0.25, Some("q2")), alternative(0.5, Some("q2")));
+    close(
+        evaluation_rate([(&a, None), (&b, None), (&c, None), (&d, None)], 3600.0).unwrap(),
+        0.75 / 10.0,
+    );
+    let (e, f) = (alternative(0.6, Some("q3")), alternative(0.7, Some("q3")));
+    close(
+        evaluation_rate([(&e, None), (&f, None)], 3600.0).unwrap(),
+        1.0 / 10.0,
+    );
 }

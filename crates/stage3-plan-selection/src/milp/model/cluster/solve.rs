@@ -456,6 +456,13 @@ pub(super) fn build_and_solve(
         }
         latencies.push(latency);
     }
+    // Each group's summed latency within its bound.
+    for (group, bound) in inputs.group_latency_bounds.iter().enumerate() {
+        if active.contains(&ClusterLimit::GroupLatencyMs { group }) {
+            let summed = group_latency(shapes, &latencies, &bound.query_indices);
+            rows.push(constraint!(summed <= bound.max_latency_ms));
+        }
+    }
     families.push(("latency (reads, edge reads, F, L)", problem.len()));
     let latency_rows = rows.len();
     // The cluster's limits.
@@ -529,6 +536,11 @@ pub(super) fn build_and_solve(
             .iter()
             .position(|shape| shape.query.0 == query)
             .map_or_else(Expression::default, |at| Expression::from(latencies[at])),
+        Objective::Limit(ClusterLimit::GroupLatencyMs { group }) => group_latency(
+            shapes,
+            &latencies,
+            &inputs.group_latency_bounds[group].query_indices,
+        ),
     };
     let scale = objective_scale(largest_coefficient(&goal));
     let accuracy_count = accuracy_rows.len();
@@ -673,6 +685,21 @@ pub(super) fn build_and_solve(
         constraint_count,
         solve_ms,
     })
+}
+
+/// The summed latency of the queries at `query_indices` (workload
+/// positions): their latency variables, by their shapes' queries.
+fn group_latency(
+    shapes: &[QueryShape],
+    latencies: &[Variable],
+    query_indices: &[usize],
+) -> Expression {
+    shapes
+        .iter()
+        .zip(latencies)
+        .filter(|(shape, _)| query_indices.contains(&shape.query.0))
+        .map(|(_, &latency)| Expression::from(latency))
+        .sum()
 }
 
 #[cfg(test)]
