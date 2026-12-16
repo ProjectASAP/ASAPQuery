@@ -222,7 +222,8 @@ async fn main() -> anyhow::Result<()> {
             let file: common::CollectorViewsFile = serde_json::from_str(&text)
                 .with_context(|| format!("parsing {}", path.display()))?;
             (
-                CollectorViewOptions::from(&file),
+                CollectorViewOptions::try_from(&file)
+                    .with_context(|| format!("reading {}", path.display()))?,
                 RawMetrics::of_views_file(&file),
             )
         }

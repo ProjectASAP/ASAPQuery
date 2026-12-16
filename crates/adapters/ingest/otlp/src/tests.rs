@@ -454,7 +454,11 @@ fn attribute_names_are_escaped_as_prometheus_does() {
         ("...", None),
         ("", None),
     ] {
-        assert_eq!(label_name(name).as_deref(), label, "{name:?}");
+        assert_eq!(
+            asap_collector_contract::prometheus_labels::label_name(name).as_deref(),
+            label,
+            "{name:?}"
+        );
     }
     let body = encode(&request_with(
         vec![],
@@ -968,7 +972,15 @@ fn view_metadata(node: i64, key: &str) -> Vec<KeyValue> {
 /// exports one: the series' attributes and `sketch.envelope`, the state
 /// `state_bytes` behind a full's sequence frame (sequence 0).
 fn state_point(attributes: Vec<KeyValue>, state_bytes: &[u8], count: u64) -> SummaryDataPoint {
-    framed_point(attributes, &common::frame_sequence(0, state_bytes), count)
+    framed_point(
+        attributes,
+        &StateSequence {
+            producer_epoch: 0,
+            sequence: 0,
+        }
+        .frame(state_bytes),
+        count,
+    )
 }
 
 /// [`state_point`] with `envelope` as the `sketch.envelope` bytes as is.
@@ -1164,7 +1176,11 @@ fn sequence_frames_are_decoded_and_checked() {
     };
     let state_bytes = b"ASAPv1\x01state".to_vec();
     let views = decoded(&encode(&request(vec![with_envelope(
-        common::frame_sequence(3, &state_bytes),
+        StateSequence {
+            producer_epoch: 0,
+            sequence: 3,
+        }
+        .frame(&state_bytes),
     )])))
     .unwrap()
     .view_states
@@ -1214,7 +1230,8 @@ fn collector_key_label_sets() -> Vec<Vec<(String, String)>> {
         .filter(|set| {
             !set.is_empty()
                 && set.iter().all(|(name, value)| {
-                    label_name(name).as_deref() == Some(name) && !value.is_empty()
+                    prometheus_labels::label_name(name).as_deref() == Some(name)
+                        && !value.is_empty()
                 })
         })
         .collect()
@@ -1317,13 +1334,15 @@ fn an_envelope_point_without_a_view_is_rejected_alone() {
         .contains("sketch.envelope"));
 }
 
-/// The label set each OTLP point gets, over the table the collector's
-/// golden test reads too (`tests/golden/otlp-prometheus-labels.json`): a
-/// change to these rules fails here and must be made in the collector.
+/// The label set each OTLP point gets, over the shared contract crate's
+/// golden table, which the collector's test reads too: the raw path's
+/// decoding around the shared rules keeps them.
 #[test]
 fn labels_follow_the_shared_otlp_to_prometheus_table() {
-    let table: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/golden/otlp-prometheus-labels.json")).unwrap();
+    let table: serde_json::Value = serde_json::from_str(
+        asap_collector_contract::prometheus_labels::GOLDEN_OTLP_PROMETHEUS_LABELS,
+    )
+    .unwrap();
     let pairs = |value: &serde_json::Value| -> Vec<(String, String)> {
         value
             .as_array()

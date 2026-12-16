@@ -38,6 +38,8 @@ http-body-util = "0.1"
 
 [dev-dependencies]
 data_plane = { path = ".", features = ["test-hooks"] }
+# Collector states framed as the collector frames them.
+asap-collector-contract.workspace = true
 # Plans and IR the tests and the micro benchmarks build.
 asap-planner.workspace = true
 asap-executor.workspace = true

@@ -64,7 +64,7 @@
 //! time_unix_nano]`, its state bytes (ASAPv1 for a sketch, a framed record
 //! for an exact accumulator) in the `sketch.envelope` attribute behind its
 //! sequence frame (its sequence, and full or delta: §8,
-//! [`common::unframe_sequence`]; the sending collector's
+//! [`asap_collector_contract::StateSequence::unframe`]; the sending collector's
 //! `asap.producer_epoch` is metric metadata). Resource,
 //! scope and the other point attributes give the series' labels as for a
 //! sample, `__name__` being the metric's name before `.asap_view.`. They are
@@ -88,16 +88,17 @@
 //! compare (or a hash); only a new one is translated and interned.
 
 use std::borrow::Cow;
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::Read;
 
-use common::view_identity::{
-    ENVELOPE_ATTRIBUTE, NAME_INFIX, NODE_ID, PLAN_ID, PRODUCER_EPOCH, VIEW_STATE_KEY,
+use asap_collector_contract::metadata::{
+    view_metric_name, ENVELOPE_ATTRIBUTE, NODE_ID, PLAN_ID, PRODUCER_EPOCH, VIEW_NAME_INFIX,
+    VIEW_STATE_KEY,
 };
+use asap_collector_contract::{prometheus_labels, StateSequence};
 use common::{
-    unframe_sequence, CollectorSeriesStates, CollectorViewStates, LabelSet, ViewStateBatch,
-    ViewStateKey, ViewStateRecord,
+    CollectorSeriesStates, CollectorViewStates, LabelSet, StateKind, ViewStateBatch, ViewStateKey,
+    ViewStateRecord,
 };
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
@@ -323,12 +324,11 @@ fn gunzip<'a>(body: &[u8], max_bytes: usize, out: &'a mut Vec<u8>) -> Result<&'a
     Ok(out)
 }
 
-/// The labels a resource gives each of its series.
+/// The labels a resource gives each of its series
+/// ([`asap_collector_contract::prometheus_labels::ResourceLabels`]: `job`,
+/// `instance` and the promoted attributes), and their bytes.
 struct ResourceLabels {
-    job: Option<String>,
-    instance: Option<String>,
-    /// The promoted attributes, by label name.
-    promoted: Vec<(String, String)>,
+    labels: prometheus_labels::ResourceLabels,
     /// These labels' bytes, the start of each of the resource's cache keys.
     key_prefix: Vec<u8>,
 }
@@ -336,53 +336,35 @@ struct ResourceLabels {
 impl ResourceLabels {
     /// The labels of the encoded `Resource` `resource`.
     fn new(resource: &[u8], options: &LabelOptions) -> Result<Self, OtlpError> {
-        let mut name = None;
-        let mut namespace = None;
-        let mut instance = None;
-        let mut promoted = BTreeMap::new();
+        let mut attributes = Vec::new();
         let mut reader = Reader::new(resource);
         while let Some((field, value)) = reader.field()? {
             let (1, Value::Bytes(attribute)) = (field, value) else {
                 continue;
             };
-            let (key, value) = key_value(attribute)?;
-            match key {
-                "service.name" => name = Some(value.text().into_owned()),
-                "service.namespace" => namespace = Some(value.text().into_owned()),
-                "service.instance.id" => instance = Some(value.text().into_owned()),
-                _ => {}
-            }
-            if options.promote_resource_attributes.iter().any(|p| p == key)
-                && !value.text().is_empty()
-            {
-                if let Some(label) = label_name(key) {
-                    promoted.insert(label.into_owned(), value.text().into_owned());
-                }
-            }
+            attributes.push(key_value(attribute)?);
         }
-        let job = name.map(|name| match namespace {
-            Some(namespace) => format!("{namespace}/{name}"),
-            None => name,
-        });
-        let job = job.filter(|job| !job.is_empty());
-        let instance = instance.filter(|instance| !instance.is_empty());
-        let promoted: Vec<(String, String)> = promoted.into_iter().collect();
+        // Borrowed for string values: only another value type's text is
+        // allocated.
+        let texts: Vec<(&str, std::borrow::Cow<'_, str>)> = attributes
+            .iter()
+            .map(|(key, value)| (*key, value.text()))
+            .collect();
+        let labels = prometheus_labels::ResourceLabels::new(
+            texts.iter().map(|(key, text)| (*key, text.as_ref())),
+            &options.promote_resource_attributes,
+        );
         let mut key_prefix = Vec::new();
-        for text in [job.as_deref(), instance.as_deref()] {
+        for text in [labels.job.as_deref(), labels.instance.as_deref()] {
             push_length_prefixed(&mut key_prefix, text.unwrap_or(""));
         }
-        for (label, value) in &promoted {
+        for (label, value) in &labels.promoted {
             push_length_prefixed(&mut key_prefix, label);
             push_length_prefixed(&mut key_prefix, value);
         }
         // Ends the resource's part of a key: no label name is empty.
         push_length_prefixed(&mut key_prefix, "");
-        Ok(Self {
-            job,
-            instance,
-            promoted,
-            key_prefix,
-        })
+        Ok(Self { labels, key_prefix })
     }
 }
 
@@ -522,7 +504,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
         };
         if let Some(view) = view {
             let source_metric = name
-                .split_once(NAME_INFIX)
+                .split_once(VIEW_NAME_INFIX)
                 .map_or(name, |(source, _)| source);
             let mut reader = Reader::new(data);
             while let Some((field, value)) = reader.field()? {
@@ -744,10 +726,10 @@ impl<B: SampleBuilder> Walk<'_, B> {
             }
             return Ok(None);
         }
-        let labels = series_labels(resource, &format!("{name}{suffix}"), &mut pairs);
+        let labels = series_labels(resource, &format!("{name}{suffix}"), &pairs);
         let labels: Vec<(&str, &str)> = labels
             .iter()
-            .map(|(name, value)| (name.as_ref(), value.as_str()))
+            .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         let series = self.builder.intern(&labels);
         self.series.insert(key, series);
@@ -794,11 +776,11 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .parse()
             .map_err(|e| refused(format!("{PRODUCER_EPOCH}: {e}")))?;
         if !name
-            .strip_suffix(&node_id.to_string())
-            .is_some_and(|source| source.ends_with(NAME_INFIX) && source.len() > NAME_INFIX.len())
+            .strip_suffix(&view_metric_name("", node_id as u64))
+            .is_some_and(|source| !source.is_empty())
         {
             return Err(refused(format!(
-                "the name is not <source metric>{NAME_INFIX}{node_id}"
+                "the name is not <source metric>{VIEW_NAME_INFIX}{node_id}"
             )));
         }
         let views = &mut self.decoded.view_states.views;
@@ -869,18 +851,23 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 reason: format!("a point has no {ENVELOPE_ATTRIBUTE} bytes"),
             });
         };
-        let (sequence, kind, state_bytes) =
-            unframe_sequence(envelope).map_err(|reason| OtlpError::ViewIdentity {
+        let (sequence, state_bytes) =
+            StateSequence::unframe(envelope).map_err(|reason| OtlpError::ViewIdentity {
                 metric: name.to_string(),
                 reason: format!("{ENVELOPE_ATTRIBUTE}: {reason}"),
             })?;
+        // The frame checked that a full is sequence 0 and a delta's base
+        // the sequence before.
+        let kind = match sequence.checked_sub(1) {
+            None => StateKind::Full,
+            Some(base_sequence) => StateKind::Delta { base_sequence },
+        };
         if self.decoded.samples.len() >= self.max_points {
             return Err(OtlpError::TooManyPoints(self.point_limit));
         }
         self.max_points -= 1;
-        let labels: LabelSet = series_labels(resource, source_metric, &mut pairs)
+        let labels: LabelSet = series_labels(resource, source_metric, &pairs)
             .into_iter()
-            .map(|(name, value)| (name.into_owned(), value))
             .collect();
         let series = &mut self.decoded.view_states.views[view].series;
         let index = *self
@@ -978,78 +965,24 @@ fn utf8(bytes: &[u8]) -> Result<&str, OtlpError> {
     std::str::from_utf8(bytes).map_err(|e| OtlpError::Protobuf(format!("string is not UTF-8: {e}")))
 }
 
-/// A series' labels, sorted by name: the point's `attributes` (sorted
-/// here), then the resource's promoted attributes where no attribute gave
-/// the label, then `job` and `instance` from the resource, then
-/// `__name__`, as Prometheus' `createAttributes` merges them.
+/// A series' labels, sorted by name: its resource's and point
+/// `attributes`' labels by the shared OTLP -> Prometheus rules
+/// ([`prometheus_labels::ResourceLabels::series_labels`]), and `__name__`.
 fn series_labels(
     resource: &ResourceLabels,
     name: &str,
-    attributes: &mut [(&str, AttributeValue)],
-) -> Vec<(Cow<'static, str>, String)> {
-    attributes.sort_by(|a, b| a.0.cmp(b.0));
-    let mut labels: BTreeMap<Cow<'static, str>, String> = BTreeMap::new();
-    for (key, value) in attributes.iter() {
-        let Some(label) = label_name(key) else {
-            continue;
-        };
-        match labels.entry(Cow::Owned(label.into_owned())) {
-            Entry::Occupied(mut joined) => {
-                joined.get_mut().push(';');
-                joined.get_mut().push_str(&value.text());
-            }
-            Entry::Vacant(_) if value.text().is_empty() => {}
-            Entry::Vacant(entry) => {
-                entry.insert(value.text().into_owned());
-            }
-        }
-    }
-    for (label, value) in &resource.promoted {
-        labels
-            .entry(Cow::Owned(label.clone()))
-            .or_insert_with(|| value.clone());
-    }
-    if let Some(job) = &resource.job {
-        labels.insert(Cow::Borrowed("job"), job.clone());
-    }
-    if let Some(instance) = &resource.instance {
-        labels.insert(Cow::Borrowed("instance"), instance.clone());
-    }
-    labels.insert(Cow::Borrowed("__name__"), name.to_string());
-    labels.into_iter().collect()
-}
-
-/// An OTLP attribute name as a Prometheus label name, as Prometheus' OTLP
-/// receiver escapes it by default (`otlptranslator.LabelNamer` with UTF-8
-/// names off, `label_name_underscore_sanitization: true` and
-/// `label_name_preserve_multiple_underscores: true`): each character other
-/// than an ASCII letter or digit becomes `_`; then a name that starts with
-/// a digit gets `key_` before it, and one that starts with a single `_`
-/// gets `key`. `None` for a name Prometheus refuses: empty, or only
-/// underscores once escaped.
-pub(crate) fn label_name(name: &str) -> Option<Cow<'_, str>> {
-    let first = *name.as_bytes().first()?;
-    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let label = if name.chars().all(valid) && !first.is_ascii_digit() && !single_underscore(name) {
-        Cow::Borrowed(name)
-    } else {
-        let escaped: String = name
-            .chars()
-            .map(|c| if valid(c) { c } else { '_' })
-            .collect();
-        if escaped.as_bytes()[0].is_ascii_digit() {
-            Cow::Owned(format!("key_{escaped}"))
-        } else if single_underscore(&escaped) {
-            Cow::Owned(format!("key{escaped}"))
-        } else {
-            Cow::Owned(escaped)
-        }
-    };
-    (!label.bytes().all(|b| b == b'_')).then_some(label)
-}
-
-fn single_underscore(name: &str) -> bool {
-    name.starts_with('_') && !name.starts_with("__")
+    attributes: &[(&str, AttributeValue)],
+) -> Vec<(String, String)> {
+    let texts: Vec<(&str, Cow<'_, str>)> = attributes
+        .iter()
+        .map(|(key, value)| (*key, value.text()))
+        .collect();
+    let mut labels = resource
+        .labels
+        .series_labels(texts.iter().map(|(key, value)| (*key, value.as_ref())));
+    let at = labels.partition_point(|(label, _)| label.as_str() < "__name__");
+    labels.insert(at, ("__name__".to_string(), name.to_string()));
+    labels
 }
 
 /// How an OTLP/HTTP request's body is encoded, by its `Content-Type`; the

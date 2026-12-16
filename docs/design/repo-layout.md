@@ -131,14 +131,14 @@ Rules:
 ```text
 crate          depends on
 -------------  --------------------------------------------------
-control-plane  asap-planner
-adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, and whose protobuf reader and series cache otlp reuses)
-precompute     common, storage, internal-metrics, asap-executor
+control-plane  asap-planner, asap-collector-contract (capabilities, collector-views file)
+adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, and whose protobuf reader and series cache otlp reuses); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
+precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header)
 storage        internal-metrics, asap-executor, asap_sketchlib
 query          common, storage, internal-metrics, asap-executor
-common         asap-planner and asap-types (plan types; asap-planner itself builds on the executor)
+common         asap-planner and asap-types (plan types; asap-planner itself builds on the executor), asap-collector-contract (`CollectorViewsFile`)
 internal-metrics  nothing in this workspace (a leaf)
-data-plane     common, precompute, storage, query, internal-metrics, every adapter (wiring only)
+data-plane     common, precompute, storage, query, internal-metrics, every adapter (wiring only), asap-collector-contract (collector-views file)
 ```
 
 - `common` depends on ASAPPlanner's plan types only (`InstallablePlan`,

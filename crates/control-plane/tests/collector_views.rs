@@ -5,7 +5,9 @@
 use std::path::Path;
 
 use asap_planner::{InstallablePlan, PhysicalASAPNodeId};
-use control_plane::collector_views::{collector_sub_dag, CollectorCapabilities, NotOnCollector};
+use control_plane::collector_views::{
+    capabilities_from_json, collector_sub_dag, CollectorCapabilities, NotOnCollector,
+};
 use control_plane::{plan_workload, DeploymentInputs};
 use serde_json::{json, Value};
 
@@ -16,7 +18,7 @@ fn capabilities() -> Value {
 }
 
 fn parse(capabilities: &Value) -> CollectorCapabilities {
-    CollectorCapabilities::from_json(&capabilities.to_string()).unwrap()
+    capabilities_from_json(&capabilities.to_string()).unwrap()
 }
 
 /// A deployment without multi-level window chains, unless `levels`.
@@ -332,7 +334,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
     let (file, _) = collector_sub_dag(&plan, &parse(&declared)).unwrap();
     let text = serde_json::to_string(&file).unwrap();
     let read: common::CollectorViewsFile = serde_json::from_str(&text).unwrap();
-    assert_eq!(read.window_close_delay_ms, 2500);
+    assert_eq!(read.window_close_delay_ms, Some(2500));
     // Equal as written (the nodes' in-memory provenance is not in the file).
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
     let installed = plan.materialized_views().unwrap();
@@ -352,10 +354,10 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 fn unknown_capabilities_are_refused() {
     let mut newer = capabilities();
     newer["capabilities_version"] = json!(4);
-    assert!(CollectorCapabilities::from_json(&newer.to_string()).is_err());
+    assert!(capabilities_from_json(&newer.to_string()).is_err());
     let mut unknown = capabilities();
     unknown["operators"][0]["reductions_typo"] = json!([]);
-    assert!(CollectorCapabilities::from_json(&unknown.to_string()).is_err());
+    assert!(capabilities_from_json(&unknown.to_string()).is_err());
     for (operator, limits) in [
         (2, json!({"reductions": ["PerEnity"]})),
         (0, json!({"reductions": ["PerEntity"]})),
@@ -366,7 +368,7 @@ fn unknown_capabilities_are_refused() {
             wrong["operators"][operator][limit] = value.clone();
         }
         assert!(
-            CollectorCapabilities::from_json(&wrong.to_string()).is_err(),
+            capabilities_from_json(&wrong.to_string()).is_err(),
             "{limits}"
         );
     }
@@ -375,7 +377,7 @@ fn unknown_capabilities_are_refused() {
         .as_array_mut()
         .unwrap()
         .push(json!({"kind": "Filter"}));
-    assert!(CollectorCapabilities::from_json(&twice.to_string()).is_err());
+    assert!(capabilities_from_json(&twice.to_string()).is_err());
 }
 
 /// A view whose states depend on the order of their samples (a counter's,

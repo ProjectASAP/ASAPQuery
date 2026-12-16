@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asap_collector_contract::exact_state::{exact_kind_byte, unframe_exact_state};
 use asap_executor::arrow::buffer::{Buffer, ScalarBuffer};
 use asap_executor::planner::ir::schema::FieldDataType;
 use asap_executor::planner::ir::{ASAPOp, Operator};
@@ -94,19 +95,23 @@ impl Default for CollectorViewOptions {
     }
 }
 
-impl From<&common::CollectorViewsFile> for CollectorViewOptions {
+impl TryFrom<&common::CollectorViewsFile> for CollectorViewOptions {
+    type Error = anyhow::Error;
+
     /// The collector views a collector-views file lists, of its plan;
     /// windows close on the clock after the collector's declared close
     /// delay plus the skew allowance, and a record is held for its base
-    /// as long.
-    fn from(file: &common::CollectorViewsFile) -> Self {
-        Self {
+    /// as long. Errs for a file without `window_close_delay_ms` (the
+    /// collector reads such a file; the control plane always writes it).
+    fn try_from(file: &common::CollectorViewsFile) -> anyhow::Result<Self> {
+        let window_close_delay_ms = file.window_close_delay_ms.ok_or_else(|| {
+            anyhow::anyhow!("the collector-views file has no window_close_delay_ms")
+        })?;
+        Ok(Self {
             plan_id: Some(file.plan_id.clone()),
             views: file.outputs.iter().copied().collect(),
-            close_wait_ms: file
-                .window_close_delay_ms
-                .saturating_add(CLOCK_SKEW_ALLOWANCE_MS),
-        }
+            close_wait_ms: window_close_delay_ms.saturating_add(CLOCK_SKEW_ALLOWANCE_MS),
+        })
     }
 }
 
@@ -306,31 +311,14 @@ struct CollectorView {
 enum StateDecoder {
     /// A sketch: `asap_sketchlib`'s ASAPv1 bytes.
     Asapv1(Asapv1Decoder),
-    /// An exact accumulator of `family` (`Sum`, `Count`, `Min`, `Max`,
-    /// `kind`): format version [`EXACT_STATE_FORMAT_V1`], the kind byte
-    /// ([`exact_state_kind_byte`]), then its one record in the executor's
-    /// view layout (`StateColumn::view_bytes`).
+    /// An exact accumulator (`Sum`, `Count`, `Min`, `Max`) of `family`:
+    /// the shared contract's exact state header for `kind`
+    /// ([`asap_collector_contract::exact_state`]), then its one record in
+    /// the executor's view layout (`StateColumn::view_bytes`).
     ViewLayout {
         family: FieldDataType,
         kind: ExactKind,
     },
-}
-
-/// The format version an exact state's bytes start with:
-/// `[version][kind][record]`, the record in the executor's view layout
-/// (`StateColumn::view_bytes`).
-const EXACT_STATE_FORMAT_V1: u8 = 1;
-
-/// The kind byte of an exact state's bytes: 0 `Sum`, 1 `Count`, 2 `Min`,
-/// 3 `Max`; `None` for a kind a collector sends no state of.
-fn exact_state_kind_byte(kind: ExactKind) -> Option<u8> {
-    match kind {
-        ExactKind::Sum => Some(0),
-        ExactKind::Count => Some(1),
-        ExactKind::Min => Some(2),
-        ExactKind::Max => Some(3),
-        _ => None,
-    }
 }
 
 impl StateDecoder {
@@ -342,12 +330,7 @@ impl StateDecoder {
         match self {
             Self::Asapv1(decoder) => decoder.decode(bytes),
             Self::ViewLayout { family, kind } => {
-                let [EXACT_STATE_FORMAT_V1, found, ref record @ ..] = *bytes else {
-                    return None;
-                };
-                if Some(found) != exact_state_kind_byte(*kind) {
-                    return None;
-                }
+                let record = unframe_exact_state(*kind, bytes).ok()?;
                 let end = u32::try_from(record.len()).ok()?;
                 let column = StateColumn::from_views(
                     family.clone(),
@@ -430,7 +413,7 @@ impl CollectorViews {
             }
             let decoder = match summary_type {
                 FieldDataType::ExactAggregate(kind, _) => {
-                    if exact_state_kind_byte(*kind).is_none() {
+                    if exact_kind_byte(*kind).is_none() {
                         return Err(fail(format!("a collector sends no {kind:?} state")));
                     }
                     StateDecoder::ViewLayout {
@@ -1556,11 +1539,11 @@ mod tests {
             planner_wire_version: 16,
             plan_id: plan.dag.plan_id(),
             backend_reads_raw: BTreeMap::new(),
-            window_close_delay_ms: 3_000,
+            window_close_delay_ms: Some(3_000),
             outputs: Vec::new(),
             dag: plan.dag.clone(),
         };
-        let options = CollectorViewOptions::from(&file);
+        let options = CollectorViewOptions::try_from(&file).unwrap();
         assert_eq!(options.close_wait_ms, 5_000);
         assert_eq!(CollectorViewOptions::default().close_wait_ms, 8_000);
     }
@@ -1582,7 +1565,7 @@ mod tests {
                     ("data".to_string(), read_raw),
                     ("other".to_string(), false),
                 ]),
-                window_close_delay_ms: 3_000,
+                window_close_delay_ms: Some(3_000),
                 outputs: vec![chain],
                 dag: plan.dag.clone(),
             };
@@ -1595,7 +1578,7 @@ mod tests {
                     ..IngestionOptions::default()
                 },
                 asap_executor::runtime::Limits { max_bytes: 1 << 30 },
-                &CollectorViewOptions::from(&file),
+                &CollectorViewOptions::try_from(&file).unwrap(),
             )
             .unwrap();
             assert_eq!(ingestion.late_raw_data().reads("data"), read_raw);

@@ -10,6 +10,8 @@ edition.workspace = true
 test-hooks = []
 
 [dependencies]
+# The exact state header collector states carry.
+asap-collector-contract.workspace = true
 asap-executor.workspace = true
 common.workspace = true
 internal_metrics.workspace = true

@@ -1,6 +1,7 @@
 //! Which part of the installed plan the collector runs
 //! (docs/design/collector-sketch-ingest.md, §1 and §2): the collector's
-//! declared capabilities ([`CollectorCapabilities`]), the bottom-up rule
+//! declared capabilities ([`CollectorCapabilities`], the shared collector
+//! contract crate's), the bottom-up rule
 //! that assigns plan nodes to it ([`collector_sub_dag`]), and the
 //! collector-views file both the collector and the data plane load
 //! ([`common::CollectorViewsFile`]).
@@ -17,8 +18,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use asap_planner::{
-    DeploymentCapabilities, ExecutionTiming, InstallablePlan, InstallablePlanError,
-    PhysicalASAPDAG, PhysicalASAPNodeId, SupportedSummary, INSTALLABLE_PLAN_WIRE_VERSION,
+    ExecutionTiming, InstallablePlan, InstallablePlanError, PhysicalASAPDAG, PhysicalASAPNodeId,
+    INSTALLABLE_PLAN_WIRE_VERSION,
 };
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::kind::OperatorKind;
@@ -26,164 +27,44 @@ use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
-use asap_types::summary_type::{ExactKind, SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
+use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 use common::CollectorViewsFile;
-use serde::Deserialize;
 
-/// The `capabilities_version` this control plane reads (3: exact
-/// accumulators are placeable only when listed in `exact_accumulators`;
-/// see docs/design/collector-sketch-ingest.md §1).
-const CAPABILITIES_VERSION: u32 = 3;
+/// What the collector declares it can run (`--print-capabilities`), as the
+/// shared collector contract crate defines it.
+pub use asap_collector_contract::capabilities::{
+    CollectorCapabilities, CollectorSummary, ExecutorCapabilities, OperatorCapability,
+    ParameterRange, PartitionedBy, Placement, SummaryInputKind, CAPABILITIES_VERSION,
+};
 
-/// What `asap_sketches --print-capabilities` prints: what the collector can
-/// run, in the planner's vocabulary, each capability stated once.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CollectorCapabilities {
-    pub capabilities_version: u32,
-    pub executor: CollectorExecutor,
-    /// Comparisons of a label column with a `Utf8` literal the collector
-    /// evaluates, for every operator that takes a predicate.
-    pub predicate_ops: Vec<CompareOpKind>,
-    /// The exact accumulators a collector view builds, by the planner's
-    /// kind names (`Sum`, `Count`, `Min`, `Max`). Absent: none.
-    #[serde(default)]
-    pub exact_accumulators: Vec<ExactKind>,
-    pub operators: Vec<OperatorCapability>,
-    pub placement: Placement,
-    /// The longest time after a window's end before the collector emits it.
-    pub window_close_delay_ms: u64,
-}
-
-/// `executor`: the planner's `DeploymentCapabilities` with its serde,
-/// except that each `supported_summaries` entry is a [`CollectorSummary`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct CollectorExecutor {
-    pub supported_summaries: Vec<CollectorSummary>,
-    /// Every other field, with the planner's serde (unknown fields
-    /// refused); its own `supported_summaries` is `None`. The rule reads
-    /// none of them: exact accumulators are placed by
-    /// `exact_accumulators` alone.
-    pub rest: DeploymentCapabilities,
-}
-
-/// By hand, not `#[serde(flatten)]`: `DeploymentCapabilities` denies
-/// unknown fields, which a flattened struct cannot.
-impl<'de> Deserialize<'de> for CollectorExecutor {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
-        let mut fields = serde_json::Map::deserialize(deserializer)?;
-        let summaries = fields
-            .remove("supported_summaries")
-            .ok_or_else(|| D::Error::missing_field("supported_summaries"))?;
-        Ok(Self {
-            supported_summaries: serde_json::from_value(summaries).map_err(D::Error::custom)?,
-            rest: serde_json::from_value(serde_json::Value::Object(fields))
-                .map_err(D::Error::custom)?,
-        })
+/// `Err` for a limit of `operator` that does not apply to its kind or
+/// names no variant.
+fn check_operator(operator: &OperatorCapability) -> Result<(), String> {
+    let summary_build = matches!(
+        operator.kind,
+        OperatorKind::SummaryTumblingWindowChain | OperatorKind::SummaryAgg
+    );
+    if !operator.sources.is_empty() && operator.kind != OperatorKind::Scan {
+        return Err(format!("sources on {:?}", operator.kind));
     }
-}
-
-/// An entry of `executor.supported_summaries`: the planner's
-/// `SupportedSummary`, unchanged, and what only the collector states.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CollectorSummary {
-    pub summary: SupportedSummary,
-    pub input: SummaryInputKind,
-    /// The ranges of θ's parameters the collector accepts, by name.
-    pub parameters: BTreeMap<String, ParameterRange>,
-}
-
-/// What a summary is built from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SummaryInputKind {
-    /// Each sample's value: `{"item": null, "weight": {"Column": "SampleValue"}}`.
-    Value,
-    /// One label column as the item.
-    Label,
-}
-
-/// A parameter's accepted range; an absent bound does not bind.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParameterRange {
-    pub gt: Option<f64>,
-    pub ge: Option<f64>,
-    pub lt: Option<f64>,
-    pub le: Option<f64>,
-}
-
-impl ParameterRange {
-    fn contains(&self, value: f64) -> bool {
-        self.gt.is_none_or(|bound| value > bound)
-            && self.ge.is_none_or(|bound| value >= bound)
-            && self.lt.is_none_or(|bound| value < bound)
-            && self.le.is_none_or(|bound| value <= bound)
+    if !operator.reductions.is_empty() && !summary_build {
+        return Err(format!("reductions on {:?}", operator.kind));
     }
-}
-
-/// One operator the collector runs, with the limits of that operator only.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OperatorCapability {
-    pub kind: OperatorKind,
-    /// `Scan`: the source variants it reads, e.g. `TimeSeries`.
-    #[serde(default)]
-    pub sources: Vec<String>,
-    /// `SummaryTumblingWindowChain` and `SummaryAgg`: the `Reduction`
-    /// variants it builds (`PerEntity`, `Reduce`).
-    #[serde(default)]
-    pub reductions: Vec<String>,
-}
-
-impl OperatorCapability {
-    /// `Err` for a limit that does not apply to its kind or names no
-    /// variant.
-    fn check(&self) -> Result<(), String> {
-        let summary_build = matches!(
-            self.kind,
-            OperatorKind::SummaryTumblingWindowChain | OperatorKind::SummaryAgg
-        );
-        if !self.sources.is_empty() && self.kind != OperatorKind::Scan {
-            return Err(format!("sources on {:?}", self.kind));
-        }
-        if !self.reductions.is_empty() && !summary_build {
-            return Err(format!("reductions on {:?}", self.kind));
-        }
-        if let Some(unknown) = self
-            .sources
-            .iter()
-            .find(|s| !["TimeSeries", "Table"].contains(&s.as_str()))
-        {
-            return Err(format!("unknown source {unknown}"));
-        }
-        if let Some(unknown) = self
-            .reductions
-            .iter()
-            .find(|r| !["PerEntity", "Reduce"].contains(&r.as_str()))
-        {
-            return Err(format!("unknown reduction {unknown}"));
-        }
-        Ok(())
+    if let Some(unknown) = operator
+        .sources
+        .iter()
+        .find(|s| !["TimeSeries", "Table"].contains(&s.as_str()))
+    {
+        return Err(format!("unknown source {unknown}"));
     }
-}
-
-/// How series are partitioned across collector instances.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Placement {
-    pub partitioned_by: PartitionedBy,
-}
-
-/// `"series"`: all samples of one series reach one instance.
-/// `{"labels": [..]}`: all series with equal values of those labels do.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PartitionedBy {
-    Series,
-    Labels(Vec<String>),
+    if let Some(unknown) = operator
+        .reductions
+        .iter()
+        .find(|r| !["PerEntity", "Reduce"].contains(&r.as_str()))
+    {
+        return Err(format!("unknown reduction {unknown}"));
+    }
+    Ok(())
 }
 
 /// Why a node is not on the collector, for the command's report.
@@ -217,32 +98,35 @@ pub enum CapabilitiesError {
     Operators(String),
 }
 
-impl CollectorCapabilities {
-    /// The capabilities in `text` (JSON); refuses a version this control
-    /// plane does not know.
-    pub fn from_json(text: &str) -> Result<Self, CapabilitiesError> {
-        let capabilities: Self = serde_json::from_str(text)?;
-        if capabilities.capabilities_version != CAPABILITIES_VERSION {
-            return Err(CapabilitiesError::Version(
-                capabilities.capabilities_version,
-            ));
-        }
-        let mut kinds = BTreeSet::new();
-        for operator in &capabilities.operators {
-            operator.check().map_err(CapabilitiesError::Operators)?;
-            if !kinds.insert(format!("{:?}", operator.kind)) {
-                return Err(CapabilitiesError::Operators(format!(
-                    "{:?} listed twice",
-                    operator.kind
-                )));
-            }
-        }
-        Ok(capabilities)
+/// The capabilities in `text` (JSON); refuses a version this control plane
+/// does not know, and an operator listed twice or with a limit that does
+/// not apply to it.
+pub fn capabilities_from_json(text: &str) -> Result<CollectorCapabilities, CapabilitiesError> {
+    let capabilities: CollectorCapabilities = serde_json::from_str(text)?;
+    if capabilities.capabilities_version != CAPABILITIES_VERSION {
+        return Err(CapabilitiesError::Version(
+            capabilities.capabilities_version,
+        ));
     }
+    let mut kinds = BTreeSet::new();
+    for operator in &capabilities.operators {
+        check_operator(operator).map_err(CapabilitiesError::Operators)?;
+        if !kinds.insert(format!("{:?}", operator.kind)) {
+            return Err(CapabilitiesError::Operators(format!(
+                "{:?} listed twice",
+                operator.kind
+            )));
+        }
+    }
+    Ok(capabilities)
+}
 
-    fn operator(&self, kind: OperatorKind) -> Option<&OperatorCapability> {
-        self.operators.iter().find(|op| op.kind == kind)
-    }
+/// The entry of operator `kind` in the capabilities, if listed.
+fn operator(
+    capabilities: &CollectorCapabilities,
+    kind: OperatorKind,
+) -> Option<&OperatorCapability> {
+    capabilities.operators.iter().find(|op| op.kind == kind)
 }
 
 /// The installed plan's collector sub-DAG, as the collector-views file
@@ -380,7 +264,7 @@ pub fn collector_sub_dag(
         planner_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
         plan_id: dag.plan_id(),
         backend_reads_raw,
-        window_close_delay_ms: capabilities.window_close_delay_ms,
+        window_close_delay_ms: Some(capabilities.window_close_delay_ms),
         outputs,
         dag: sub_dag,
     };
@@ -496,17 +380,15 @@ impl<'a> Index<'a> {
 /// Rule (a): `node`'s operator is listed, with its arguments within that
 /// entry's limits and `predicate_ops`, any sketch it builds or reads
 /// within `executor.supported_summaries`, and any exact accumulator it
-/// builds not excluded by `executor` ([`within_exact`]). `Err` names what
-/// is not.
+/// builds listed in `exact_accumulators` ([`within_exact`]). `Err` names
+/// what is not.
 fn within_capabilities(
     node: &PhysicalASAPDAGNode,
     index: &Index,
     capabilities: &CollectorCapabilities,
 ) -> Result<(), String> {
     let kind = OperatorKind::of(&node.payload);
-    let operator = capabilities
-        .operator(kind)
-        .ok_or_else(|| format!("operator {kind:?}"))?;
+    let operator = operator(capabilities, kind).ok_or_else(|| format!("operator {kind:?}"))?;
     let predicate = |predicate: &ScalarExpr<PhysicalASAPNodeId>| {
         literal_comparisons_only(predicate, &capabilities.predicate_ops)
     };
