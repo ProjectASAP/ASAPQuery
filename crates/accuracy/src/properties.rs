@@ -473,7 +473,8 @@ proptest! {
                 summary_input,
                 &FieldDataType::Sketch(algorithm),
                 parameters,
-                &statistic,
+                statistic.kind(),
+                Some(&statistic),
                 RequiredAccuracy {
                     metric,
                     max_error,

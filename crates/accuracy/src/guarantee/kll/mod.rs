@@ -9,8 +9,16 @@ use asap_types::summary_type::KLL_MAX_K;
 /// for a `k` above the library's cap or a probability outside (0, 1].
 pub(super) fn guarantee(
     params: &SketchParams,
+    kind: StatisticKind,
     failure_probability: f64,
 ) -> Option<AccuracyGuarantee> {
+    // A quantile is off by a share of the ranks; a rank (a count of the
+    // values at most, or above, a threshold) by that share of the stream,
+    // ε · N, an absolute error in multiples of its L1 norm.
+    let metric = match kind {
+        StatisticKind::Rank => AccuracyMetric::ABSOLUTE_STREAM_L1,
+        _ => AccuracyMetric::Rank,
+    };
     let SketchParams::Kll { k } = params else {
         return None;
     };
@@ -20,7 +28,7 @@ pub(super) fn guarantee(
     let delta = failure_probability.min(KLL_CALIBRATED_FAILURE_PROBABILITY);
     let scale = delta_scale(delta)?;
     Some(super::bounded_guarantee(
-        AccuracyMetric::Rank,
+        metric,
         kll_rank_error_99(*k) * scale,
         ProbabilityExpr::Constant { value: delta },
     ))

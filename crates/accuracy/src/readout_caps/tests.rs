@@ -5,7 +5,7 @@ use asap_types::ir::operator::arguments::{PromQLVectorSetOpKind, Reduction};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::Slot;
-use asap_types::ir::{NonASAPOp, QueryRoot};
+use asap_types::ir::{NonASAPOp, Operator, QueryRoot};
 use asap_types::stages::{MemoQuery, ValueSign};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
 use asap_types::test_support::memo_builders::{

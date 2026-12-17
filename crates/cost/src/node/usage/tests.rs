@@ -5303,3 +5303,73 @@ fn a_key_selection_on_an_undeclared_key_keeps_every_row_and_says_so() {
         }]
     );
 }
+
+/// A per-binding readout reads one estimate per binding row from the state
+/// the row selects: over one Count-Min and 3 bound rows it outputs 3 rows
+/// and is charged 3 readouts, not one per state.
+#[test]
+fn a_per_binding_readout_reads_one_estimate_per_binding_row() {
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::HoleId;
+    use asap_types::summary_type::StatisticKind;
+    let settings = CostInputs::default();
+    let data = DataWorkload::default();
+    let cms = SketchParams::Cms {
+        width: 1360,
+        depth: 5,
+    };
+    let states = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![Field::new(
+            "state",
+            FieldDataType::Sketch(asap_types::summary_type::SketchAlgorithm::CountMinSketch),
+            false,
+        )]),
+        ..node(Payload::ASAP(ASAPOp::SummaryMerge {
+            children: vec![0],
+            group_by: None,
+        }))
+    };
+    let binding = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
+        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
+            id: HoleId::new("triage.Y"),
+            schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
+        }))
+    };
+    let readout = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![
+            Field::plain("host", DataType::Utf8, false),
+            Field::plain("count", DataType::Int64, false),
+        ]),
+        ..node(Payload::ASAP(ASAPOp::SummaryJoin {
+            outer: 1,
+            inner: 0,
+            partition_keys: vec![],
+            query: StatisticKind::ItemFrequency,
+            parameter: 0,
+        }))
+    };
+    let usage = node_resource_usage_and_cost(
+        &readout,
+        &[
+            produced_rows(&states, 1, 27_200, &["auth"], StateFamily::Sketch(&cms)),
+            produced_rows(&binding, 3, 16, &[], StateFamily::None),
+        ],
+        (1, 1.0),
+        None,
+        None,
+        &data,
+        &settings,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(usage.output_facts.statistics.rows, 3);
+    assert!(
+        usage
+            .cost
+            .detail
+            .starts_with("read 3 bindings from 1 states"),
+        "{}",
+        usage.cost.detail
+    );
+}

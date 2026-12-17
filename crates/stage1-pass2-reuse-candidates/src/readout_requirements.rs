@@ -79,15 +79,20 @@ fn write_levels(
     readout: CandidateForMemoGroupId,
     levels: &[RequiredAccuracy],
 ) -> Result<(), Pass2RuleError> {
-    let requirement = |level: RequiredAccuracy| {
-        vec![LogicalRequirements {
-            required_accuracy: Some(level),
-        }]
-    };
     let Some((&first, further)) = levels.split_first() else {
         return Ok(());
     };
     let unset = memo.candidate(readout).clone();
+    // The level is on the state input, the first; a per-binding readout's
+    // binding rows have none.
+    let inputs = unset.input_requirements.len();
+    let requirement = |level: RequiredAccuracy| {
+        let mut requirements = vec![LogicalRequirements::default(); inputs];
+        requirements[0] = LogicalRequirements {
+            required_accuracy: Some(level),
+        };
+        requirements
+    };
     memo.set_candidate_input_requirements(readout, requirement(first));
     for &level in further {
         let mut copy = unset.clone();

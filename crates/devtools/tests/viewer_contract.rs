@@ -234,8 +234,9 @@ fn asap_samples() -> Vec<ASAPOp<()>> {
         ASAPOp::SummaryJoin {
             outer: (),
             inner: (),
-            key: 0,
-            summary_type: family,
+            partition_keys: vec![],
+            query: asap_types::summary_type::StatisticKind::ItemFrequency,
+            parameter: 0,
         },
         ASAPOp::Extension {
             child: (),

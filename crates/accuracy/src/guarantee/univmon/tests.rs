@@ -22,7 +22,7 @@ fn univmon(heap_size: u32, rows: u32, cols: u32, layers: u8) -> SketchParams {
 }
 
 fn l2(params: &SketchParams) -> Option<AccuracyGuarantee> {
-    guarantee(params, &SketchStatistic::FrequencyL2)
+    guarantee(params, StatisticKind::FrequencyL2)
 }
 
 /// The general collision bound `9/(8w)` applies off powers of two: a
@@ -61,15 +61,8 @@ fn univmon_past_twenty_rows_is_not_hash_independent() {
 #[test]
 fn total_is_exact_and_entropy_uncertified() {
     let params = univmon(54_000, 1, 1, MAX_LAYERS);
-    let total = guarantee(
-        &params,
-        &SketchStatistic::PointCount {
-            key: asap_types::ir::scalar::expr_ir::ColumnRef::SampleValue,
-            value: None,
-        },
-    )
-    .unwrap();
+    let total = guarantee(&params, StatisticKind::Total).unwrap();
     assert_eq!(total.spec.error.evaluate(), Some(0.0));
     assert_eq!(total.spec.failure_probability.evaluate(), Some(0.0));
-    assert!(guarantee(&BASELINE, &SketchStatistic::FrequencyEntropy).is_none());
+    assert!(guarantee(&BASELINE, StatisticKind::FrequencyEntropy).is_none());
 }

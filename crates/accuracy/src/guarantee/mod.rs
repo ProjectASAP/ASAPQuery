@@ -2,7 +2,7 @@
 use asap_types::accuracy::{AccuracyGuarantee, AccuracyMetric, BoundExpr, ProbabilityExpr};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::stages::ValueSign;
-use asap_types::summary_type::{SketchParams, SketchStatistic};
+use asap_types::summary_type::{Readout, SketchParams, SketchStatistic, StatisticKind};
 
 use asap_types::summary_type::SummaryTypeCapability;
 
@@ -31,17 +31,17 @@ use binomial::binomial_upper_tail;
 /// each subpopulation's state, so it has that state's guarantee.
 fn guarantee_of_parameters(
     params: &SketchParams,
-    query: &SketchStatistic,
+    kind: StatisticKind,
     failure_probability: f64,
     state_sign: Option<ValueSign>,
     max_distinct_per_evaluation: Option<u64>,
 ) -> Option<AccuracyGuarantee> {
     match params {
-        SketchParams::Kll { .. } => kll::guarantee(params, failure_probability),
+        SketchParams::Kll { .. } => kll::guarantee(params, kind, failure_probability),
         SketchParams::Kmv { .. } => cardinality::guarantee(params, failure_probability),
         SketchParams::Hydra(hydra) => guarantee_of_parameters(
             &hydra.per_subpopulation(),
-            query,
+            kind,
             failure_probability,
             state_sign,
             max_distinct_per_evaluation,
@@ -54,14 +54,14 @@ fn guarantee_of_parameters(
         SketchParams::CountSketch { .. } | SketchParams::CountSketchWithHeap { .. } => {
             count_sketch::guarantee(params)
         }
-        SketchParams::UnivMon { .. } => univmon::guarantee(params, query),
+        SketchParams::UnivMon { .. } => univmon::guarantee(params, kind),
     }
 }
 
 /// The guarantee [`theoretical_guarantee`] gives, before it checks that θ
 /// fails at most `failure_probability` rarely: its metric, and whether its
 /// failure probability is known at all. `None` when the summary type does
-/// not answer `statistic` or has no error model for it. `state_sign` is
+/// not answer a statistic of `kind` or has no error model for it. `state_sign` is
 /// the sign of the values the read state was updated with
 /// (`GroupProperties::state_column_sign`), which DDSketch's guarantee
 /// reads; `max_distinct_per_evaluation` is the source's declared distinct
@@ -71,19 +71,20 @@ fn guarantee_of_parameters(
 pub(crate) fn guarantee_before_failure_probability_check(
     summary_type: &FieldDataType,
     parameters: &SketchParams,
-    statistic: &SketchStatistic,
+    kind: StatisticKind,
     failure_probability: f64,
     state_sign: Option<ValueSign>,
     max_distinct_per_evaluation: Option<u64>,
 ) -> Option<AccuracyGuarantee> {
-    if !matches!(summary_type, FieldDataType::Sketch(_))
-        || !SummaryTypeCapability::of(summary_type).answers(statistic)
-    {
+    let answers = SummaryTypeCapability::readout_capabilities(summary_type)
+        .iter()
+        .any(|readout| readout.readout == Readout::Statistic(kind));
+    if !matches!(summary_type, FieldDataType::Sketch(_)) || !answers {
         return None;
     }
     guarantee_of_parameters(
         parameters,
-        statistic,
+        kind,
         failure_probability,
         state_sign,
         max_distinct_per_evaluation,
@@ -129,10 +130,31 @@ pub fn theoretical_guarantee(
     state_sign: Option<ValueSign>,
     max_distinct_per_evaluation: Option<u64>,
 ) -> Option<AccuracyGuarantee> {
+    theoretical_guarantee_of_kind(
+        summary_type,
+        parameters,
+        statistic.kind(),
+        failure_probability,
+        state_sign,
+        max_distinct_per_evaluation,
+    )
+}
+
+/// [`theoretical_guarantee`] of a statistic of `kind`: the guarantee
+/// depends on the statistic's kind, not its parameter (a quantile's `q`, an
+/// item).
+pub(crate) fn theoretical_guarantee_of_kind(
+    summary_type: &FieldDataType,
+    parameters: &SketchParams,
+    kind: StatisticKind,
+    failure_probability: f64,
+    state_sign: Option<ValueSign>,
+    max_distinct_per_evaluation: Option<u64>,
+) -> Option<AccuracyGuarantee> {
     guarantee_before_failure_probability_check(
         summary_type,
         parameters,
-        statistic,
+        kind,
         failure_probability,
         state_sign,
         max_distinct_per_evaluation,

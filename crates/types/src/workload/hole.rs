@@ -28,9 +28,12 @@ pub struct Hole {
 /// The values a hole may hold.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum HoleDomain {
-    /// A row hole: a relation of `schema` (every column non-null: the
-    /// binder drops NULLs), at most `max_rows` rows per binding.
-    /// `host IN $Y`, `(host, port) IN $Y`, `bytes > $T` (one row).
+    /// A row hole: a set of distinct rows of `schema` (every column
+    /// non-null: the binder drops NULLs and duplicates, as SQL's `IN`
+    /// reads a set), at most `max_rows` rows per binding. `host IN $Y`,
+    /// `(host, port) IN $Y`, `bytes > $T` (one row). Example: q1's top 3
+    /// `(host, user)` pairs binding `host` give at most 3 distinct hosts,
+    /// each once.
     Relation {
         schema: Schema,
         max_rows: u64,
@@ -70,7 +73,8 @@ pub enum HoleValue {
 pub enum HoleSource {
     /// Each round, from the result of query `query_index`
     /// (`QueryWorkload::entries` order, before the reader), the columns
-    /// at `output_positions` of its plan root's output.
+    /// at `output_positions` of its plan root's output: their distinct
+    /// non-null rows (the binder dedupes them).
     Upstream {
         query_index: usize,
         output_positions: Vec<usize>,

@@ -131,7 +131,12 @@ fn a_ddsketch_quantile_is_certified_only_over_values_of_one_sign() {
         let theoretical = theoretical_guarantee(&ddsketch, &alpha, &quantile, 0.01, sign, None);
         assert_eq!(theoretical.is_some(), certified, "{sign:?}");
         let before_check = guarantee_before_failure_probability_check(
-            &ddsketch, &alpha, &quantile, 0.01, sign, None,
+            &ddsketch,
+            &alpha,
+            quantile.kind(),
+            0.01,
+            sign,
+            None,
         )
         .unwrap();
         assert_eq!(before_check.spec.accuracy_metric, AccuracyMetric::Relative);

@@ -21,10 +21,7 @@ use super::*;
 /// lets a shape state one `(ε, δ)`: the columns give `ε`, the rows `δ`.
 const L2_ROW_FAILURE: f64 = 0.1;
 
-pub(super) fn guarantee(
-    params: &SketchParams,
-    query: &SketchStatistic,
-) -> Option<AccuracyGuarantee> {
+pub(super) fn guarantee(params: &SketchParams, kind: StatisticKind) -> Option<AccuracyGuarantee> {
     let SketchParams::UnivMon {
         sketch_rows,
         sketch_cols,
@@ -34,9 +31,9 @@ pub(super) fn guarantee(
     else {
         return None;
     };
-    match query {
-        SketchStatistic::PointCount { value: None, .. } => Some(AccuracyGuarantee::exact()),
-        SketchStatistic::FrequencyL2 if hash_independent(*sketch_rows, *sketch_cols, *layers) => {
+    match kind {
+        StatisticKind::Total => Some(AccuracyGuarantee::exact()),
+        StatisticKind::FrequencyL2 if hash_independent(*sketch_rows, *sketch_cols, *layers) => {
             Some(super::bounded_guarantee(
                 AccuracyMetric::Relative,
                 l2_relative_error(*sketch_cols)?,

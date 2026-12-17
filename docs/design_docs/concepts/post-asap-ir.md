@@ -59,6 +59,23 @@ Implemented:
   state. Over a `TimeRange`
   over a tumbling-window chain it merges the windows that range selects. The timing pass does
   not place it yet (`ExecutionDataStateError::UnimplementedOperator`).
+- `SummaryJoin { outer, inner, partition_keys, query, parameter }`: the
+  per-binding readout of a query with a hole (holes rule R3). For each row of
+  `outer` (the binding rows, a hole relation), it reads one count from the
+  state of `inner` that the row selects (`partition_keys`, pairs of an `outer`
+  column and a state partition column; empty for one state), at the readout
+  parameter in the row's `parameter` column: `ItemFrequency`, the count of the
+  row's item, or `Rank`, the count of values above the row's threshold (a
+  KLL's exact count minus its rank at it). Output: the binding row's columns,
+  then the count. Example: `count(*) … WHERE host IN $Y` is the sum of
+  `SummaryJoin { inner: Count-Min over host, outer: Dedup(Y by host),
+  partition_keys: [], query: ItemFrequency, parameter: 0 }`. A relation
+  hole holds distinct rows (the binder dedupes them, as SQL's `IN` reads a
+  set), but a `$Y` of `(host, user)` may still bind a host twice: the
+  readout reads `$Y` deduplicated by the bound key, so its sum counts each
+  bound key once, as the semi-join counts a row once. A threshold is read
+  from a one-row hole only, or per value of the equal columns at the
+  lowest threshold (`min(thresh)` by host).
 
 Reserved (migrated but unimplemented; schema derivation rejects them with
 `UNIMPLEMENTED_ASAP_OP` and the timing pass with `UnimplementedOperator`):
@@ -67,8 +84,6 @@ Reserved (migrated but unimplemented; schema derivation rejects them with
   the selected representation.
 - `SummaryDelete`: delete a key from summary state when the representation supports
   deletion.
-- `SummaryJoin`: combine summary states for join estimation; this is distinct
-  from joining ordinary rows.
 - `Extension`: a deployment-defined operator.
 
 The earlier draft listed `SummaryCreate` and `SummaryInsert`. These are not

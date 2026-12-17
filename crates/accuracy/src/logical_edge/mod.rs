@@ -9,12 +9,15 @@ use asap_types::ir::{ASAPOp, Operator};
 use asap_types::stages::{
     CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy, RootPruneReason,
 };
-use asap_types::summary_type::{MergedError, SketchParams, SketchStatistic, SummaryTypeCapability};
+use asap_types::summary_type::{
+    MergedError, Readout, SketchParams, SketchStatistic, StatisticKind, SummaryTypeCapability,
+};
 
 use crate::guarantee::{
-    guarantee_before_failure_probability_check, holds_at_failure_probability, theoretical_guarantee,
+    guarantee_before_failure_probability_check, holds_at_failure_probability,
+    theoretical_guarantee_of_kind,
 };
-use crate::readout::sketch_readout;
+use crate::readout::{readout_state_input, sketch_readout, SketchReadout};
 use crate::{AccuracyEvidence, ErrorMetricsOfMemo};
 
 /// Small relative tolerance for comparing an evaluated bound against a
@@ -92,9 +95,11 @@ impl ErrorMetricsOfMemo {
                 })
             }
         };
-        let Operator::ASAP(ASAPOp::SummaryEstimate { summary_input, .. }) =
-            consumer_candidate.expression.operator
-        else {
+        // A readout's state input is its first; a per-binding readout's
+        // second input (its binding rows) is read like any other input.
+        let state_input =
+            readout_state_input(&consumer_candidate.expression.operator).filter(|_| input == 0);
+        let Some(summary_input) = state_input else {
             let Some(producer_metric) = self.readout_error_metric(producer) else {
                 return Ok(());
             };
@@ -104,15 +109,21 @@ impl ErrorMetricsOfMemo {
             };
         };
         let producer_candidate = memo.candidate(producer);
-        let (Some((summary_type, statistic)), Some(parameters)) = (
+        let (Some(readout), Some(parameters)) = (
             sketch_readout(memo, consumer_candidate),
             producer_candidate.logical_properties.parameters(),
         ) else {
             // An exact state reads exactly.
             return Ok(());
         };
-        let summary_type = &summary_type;
-        if let (SketchStatistic::TopK { k }, Some(heap_size)) = (statistic, heap_size(parameters)) {
+        let SketchReadout {
+            summary_type,
+            kind,
+            statistic,
+        } = &readout;
+        if let (Some(SketchStatistic::TopK { k }), Some(heap_size)) =
+            (statistic, heap_size(parameters))
+        {
             if (heap_size as usize) < *k {
                 return Err(RootPruneReason::HeapSmallerThanTopK {
                     consumer,
@@ -123,8 +134,9 @@ impl ErrorMetricsOfMemo {
         }
         let required = consumer_candidate.input_requirements[input].required_accuracy;
         let failure_probability = required.map_or(1.0, |required| required.failure_probability);
-        let measured =
-            evidence.measured_guarantee(summary_type, parameters, statistic, failure_probability);
+        let measured = statistic.and_then(|statistic| {
+            evidence.measured_guarantee(summary_type, parameters, statistic, failure_probability)
+        });
         let allowed = self.error_metrics_allowed_on_input_edge(consumer, input);
         // The theoretical guarantee before its failure-probability check,
         // computed once for both checks below, over the sign of the values
@@ -134,7 +146,7 @@ impl ErrorMetricsOfMemo {
                 guarantee_before_failure_probability_check(
                     summary_type,
                     parameters,
-                    statistic,
+                    *kind,
                     failure_probability,
                     memo.groups()[summary_input.0 as usize]
                         .group_properties
@@ -168,7 +180,7 @@ impl ErrorMetricsOfMemo {
         );
         let keeps = !merged
             || matches!(
-                SummaryTypeCapability::of(summary_type).merged_error(statistic),
+                merged_error(summary_type, *kind),
                 Some(MergedError::Exact | MergedError::AsIfBuiltOverUnion)
             );
         let guarantee = measured.or_else(|| {
@@ -179,16 +191,20 @@ impl ErrorMetricsOfMemo {
         // The other levels of a quantile-level choice the readout stands
         // for, each checked as the edge from a build checks one.
         let meets_other_levels = || {
+            let Some(statistic) = statistic else {
+                return true;
+            };
             self.statistics_held_for(consumer.group, statistic)
                 .iter()
-                .filter(|&held| held != statistic)
+                .filter(|&held| held != *statistic)
                 .all(|held| {
                     build_meets_level(
                         memo,
                         summary_input,
                         summary_type,
                         parameters,
-                        held,
+                        held.kind(),
+                        Some(held),
                         required,
                         evidence,
                     )
@@ -206,35 +222,51 @@ impl ErrorMetricsOfMemo {
     }
 }
 
+/// The error of a statistic of `kind` read from a merged state of
+/// `summary_type`; `None` when the type has no sound merge or does not
+/// answer it.
+fn merged_error(summary_type: &FieldDataType, kind: StatisticKind) -> Option<MergedError> {
+    SummaryTypeCapability::of(summary_type).merge_inputs?;
+    SummaryTypeCapability::readout_capabilities(summary_type)
+        .into_iter()
+        .find(|readout| readout.readout == Readout::Statistic(kind))
+        .map(|readout| readout.merged_error)
+}
+
 /// Whether a state of `summary_type` built with `parameters` meets readout
-/// level `required` for `statistic`, as the edge from the build checks it
+/// level `required` for a statistic of `kind` (`statistic`, with its
+/// parameter, when one is read), as the edge from the build checks it
 /// ([`ErrorMetricsOfMemo::edge_meets_logical_requirements`]): its guarantee
-/// at the required failure probability (`evidence`'s measurement, else the
-/// theoretical one over the sign and distinct bound of the state group
-/// `summary_input`) is in the required metric and within the required
-/// error. A KLL build of k = 1404 meets rank error 0.0025 at δ = 0.01, not
-/// at δ = 0.00125.
+/// at the required failure probability (`evidence`'s measurement of
+/// `statistic`, else the theoretical one over the sign and distinct bound
+/// of the state group `summary_input`) is in the required metric and within
+/// the required error. A KLL build of k = 1404 meets rank error 0.0025 at δ
+/// = 0.01, not at δ = 0.00125.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_meets_level(
     memo: &Memo,
     summary_input: MemoGroupId,
     summary_type: &FieldDataType,
     parameters: &SketchParams,
-    statistic: &SketchStatistic,
+    kind: StatisticKind,
+    statistic: Option<&SketchStatistic>,
     required: RequiredAccuracy,
     evidence: &dyn AccuracyEvidence,
 ) -> bool {
-    let guarantee = evidence
-        .measured_guarantee(
-            summary_type,
-            parameters,
-            statistic,
-            required.failure_probability,
-        )
-        .or_else(|| {
-            theoretical_guarantee(
+    let guarantee = statistic
+        .and_then(|statistic| {
+            evidence.measured_guarantee(
                 summary_type,
                 parameters,
                 statistic,
+                required.failure_probability,
+            )
+        })
+        .or_else(|| {
+            theoretical_guarantee_of_kind(
+                summary_type,
+                parameters,
+                kind,
                 required.failure_probability,
                 memo.groups()[summary_input.0 as usize]
                     .group_properties

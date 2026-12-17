@@ -17,8 +17,10 @@ use crate::ir::scalar::column_resolution::resolve_column_ref;
 use crate::ir::schema::aggregate_schema::{aggregate_output, OutputColumnSource};
 use crate::ir::schema::{ColumnId, DataType, Field, FieldDataType, Schema};
 use crate::ir::SchemaDerivationError;
-use crate::summary_type::SummaryTypeCapability;
-use crate::summary_type::{CounterReadout, SketchStatistic, SummaryInputExpr, SummaryUpdate};
+use crate::summary_type::{
+    CounterReadout, SketchStatistic, StatisticKind, SummaryInputExpr, SummaryUpdate,
+};
+use crate::summary_type::{Readout, SummaryTypeCapability};
 
 /// Why an ASAP operator cannot be used yet.
 pub const UNIMPLEMENTED_ASAP_OP: &str =
@@ -130,11 +132,31 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
         summary_input: C,
         key: ColumnId,
     },
+    /// A per-binding readout (holes rule R3): for each row of `outer`, one
+    /// count read from the state of `inner` that row selects, at the
+    /// readout parameter taken from the row's `parameter` column. Output:
+    /// `outer`'s columns, then the count. Example: `count(*) … WHERE host
+    /// IN $Y` over one Count-Min over `host` reads `ItemFrequency` once per
+    /// row of `Y`, the item being that row's `host`; `count(*) … WHERE
+    /// bytes > $T` over one KLL over `bytes` reads `Rank` at `$T`'s row,
+    /// the count of values above the threshold (the KLL's exact count n
+    /// minus its rank at it).
     SummaryJoin {
+        /// The binding rows: a hole relation, or rows over it.
         outer: C,
+        /// The states: `SummaryAgg` rows, one per value of their partition
+        /// columns.
         inner: C,
-        key: ColumnId,
-        summary_type: FieldDataType,
+        /// Pairs of (`outer` column, `inner` partition column) selecting
+        /// each outer row's state; empty when `inner` holds one state.
+        partition_keys: Vec<(ColumnId, ColumnId)>,
+        /// What is read from the selected state: `ItemFrequency` (the
+        /// count of the row's item) or `Rank` (the count of values above
+        /// the row's threshold).
+        query: StatisticKind,
+        /// The `outer` column that binds the readout parameter: the item of
+        /// `ItemFrequency`, the threshold of `Rank`.
+        parameter: ColumnId,
     },
     Extension {
         child: C,
@@ -162,7 +184,8 @@ impl<C> ASAPOp<C> {
                 vec![summary_input]
             }
             SummarySubtract { left, right } => vec![left, right],
-            SummaryJoin { outer, inner, .. } => vec![outer, inner],
+            // The states first: a readout's state input is its first.
+            SummaryJoin { outer, inner, .. } => vec![inner, outer],
             SummaryMerge { children, .. } => children.iter().collect(),
         }
     }
@@ -248,13 +271,15 @@ impl<C> ASAPOp<C> {
             SummaryJoin {
                 outer,
                 inner,
-                key,
-                summary_type: family,
+                partition_keys,
+                query,
+                parameter,
             } => SummaryJoin {
                 outer: f(outer),
                 inner: f(inner),
-                key: *key,
-                summary_type: family.clone(),
+                partition_keys: partition_keys.clone(),
+                query: *query,
+                parameter: *parameter,
             },
             Extension { child, name } => Extension {
                 child: f(child),
@@ -295,10 +320,6 @@ impl<I: OperatorInput> ASAPOp<I> {
                 ..
             }
             | ASAPOp::SummaryTumblingWindowChain {
-                summary_type: family,
-                ..
-            }
-            | ASAPOp::SummaryJoin {
                 summary_type: family,
                 ..
             } => Some(family),
@@ -485,10 +506,19 @@ impl<I: OperatorInput> ASAPOp<I> {
                     (None, _) => input.clone(),
                 }
             }
-            SummarySubtract { .. }
-            | SummaryDelete { .. }
-            | SummaryJoin { .. }
-            | Extension { .. } => return Err(Self::unimplemented()),
+            SummaryJoin { outer, .. } => {
+                self.validate_inputs()?;
+                // A count of an item, or of values above a threshold.
+                let mut schema = outer.schema().clone();
+                schema
+                    .fields
+                    .push(Field::plain("count", DataType::Int64, false));
+                schema.unique_keys.clear();
+                schema
+            }
+            SummarySubtract { .. } | SummaryDelete { .. } | Extension { .. } => {
+                return Err(Self::unimplemented())
+            }
         })
     }
 
@@ -502,8 +532,11 @@ impl<I: OperatorInput> ASAPOp<I> {
             | SummaryMerge { .. }
             | SummarySubtract { .. }
             | SummaryDelete { .. }
-            | SummaryJoin { .. }
             | Extension { .. } => OperatorResultKind::State,
+            SummaryJoin { outer, .. } => match outer.result_kind() {
+                OperatorResultKind::State => OperatorResultKind::Relation,
+                kind => kind,
+            },
             SummaryEstimate { summary_input, .. } => source_kind(summary_input),
             FinalizeExactAccumulator { child, .. } | EvaluatePopulation { child, .. } => {
                 source_kind(child)
@@ -695,6 +728,39 @@ impl<I: OperatorInput> ASAPOp<I> {
                     return Err(SchemaDerivationError::InvalidScalarSignature(
                         "population input differs from its membership contract".into(),
                     ));
+                }
+                Ok(())
+            }
+            SummaryJoin {
+                outer,
+                inner,
+                partition_keys,
+                query,
+                parameter,
+            } => {
+                needs_state(inner, "SummaryJoin")?;
+                let invalid =
+                    |message: &str| SchemaDerivationError::InvalidScalarSignature(message.into());
+                let answers = inner.schema().fields.iter().any(|field| {
+                    !field.is_plain()
+                        && SummaryTypeCapability::readout_capabilities(&field.dtype)
+                            .iter()
+                            .any(|readout| readout.readout == Readout::Statistic(*query))
+                });
+                if !answers || !matches!(query, StatisticKind::ItemFrequency | StatisticKind::Rank)
+                {
+                    return Err(invalid(
+                        "per-binding readout does not match its summary type",
+                    ));
+                }
+                let outer_width = outer.schema().fields.len();
+                let inner_fields = &inner.schema().fields;
+                if *parameter >= outer_width
+                    || partition_keys.iter().any(|&(o, i)| {
+                        o >= outer_width || !inner_fields.get(i).is_some_and(|f| f.is_plain())
+                    })
+                {
+                    return Err(invalid("per-binding readout column outside its inputs"));
                 }
                 Ok(())
             }

@@ -19,15 +19,22 @@ use crate::rules::candidates::{
 };
 use crate::Pass2RuleError;
 use asap_types::ir::operator::arguments::JoinKind;
+use asap_types::ir::operator::AggIntent;
 use asap_types::ir::operator::Reduction;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
-use asap_types::ir::scalar::ColumnRef;
-use asap_types::ir::schema::ColumnId;
-use asap_types::ir::{ASAPOp, HoleId, NonASAPOp, Operator, Predicate, ScalarExpr};
+use asap_types::ir::scalar::{ColumnRef, ScalarValue};
+use asap_types::ir::schema::{ColumnId, FieldDataType};
+use asap_types::ir::{
+    ASAPOp, HoleId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr, Slot,
+};
 use asap_types::stages::{
     listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
 };
-use asap_types::summary_type::{absorbed_holes, HoleRead, HoleShape, StateAtCut, SummaryInputExpr};
+use asap_types::summary_type::{
+    absorbed_holes, HoleRead, HoleShape, SketchAlgorithm, StateAtCut, StatisticKind,
+    SummaryInputExpr, SummaryUpdate,
+};
+use asap_types::workload::HoleDomain;
 
 /// A column of a join's left input and a column of its hole relation.
 type ColumnPair = (ColumnId, ColumnId);
@@ -39,6 +46,10 @@ type ColumnPair = (ColumnId, ColumnId);
 struct HoleJoin {
     kind: JoinKind,
     pairs: Vec<ColumnPair>,
+    /// A threshold conjunct `left > right` (left column, hole relation
+    /// column): a per-binding rank readout serves it (R2), key selection
+    /// does not.
+    threshold: Option<ColumnPair>,
     relation: MemoGroupId,
     hole: HoleId,
 }
@@ -98,6 +109,9 @@ pub(crate) fn add_key_selection_candidates(
         let Some(lifted) = lifted_rows(memo, child) else {
             continue;
         };
+        if lifted.joins.iter().any(|join| join.threshold.is_some()) {
+            continue;
+        }
         let mut partitions: Vec<ColumnId> = group_keys.clone();
         for join in &lifted.joins {
             for &(left, _) in &join.pairs {
@@ -344,8 +358,8 @@ pub(crate) fn add_key_selections_over_panes(
 }
 
 /// The semi- or anti-join `operator` with a hole relation on column
-/// equalities ([`HoleJoin`]), and its left input; `None` for any other
-/// operator.
+/// equalities and at most one threshold ([`HoleJoin`]), and its left
+/// input; `None` for any other operator.
 fn hole_join(memo: &Memo, operator: &Operator<MemoGroupId>) -> Option<(HoleJoin, MemoGroupId)> {
     let Operator::NonASAP(NonASAPOp::Join {
         kind: kind @ (JoinKind::Semi | JoinKind::Anti),
@@ -366,10 +380,12 @@ fn hole_join(memo: &Memo, operator: &Operator<MemoGroupId>) -> Option<(HoleJoin,
         .schema
         .fields
         .len();
+    let (pairs, threshold) = split_join_predicate(&pred.0, left_width)?;
     Some((
         HoleJoin {
             kind: kind.clone(),
-            pairs: equi_pairs(&pred.0, left_width)?,
+            pairs,
+            threshold,
             relation: *right,
             hole: id.clone(),
         },
@@ -420,39 +436,360 @@ fn lifted_rows(memo: &Memo, rows: MemoGroupId) -> Option<LiftedRows> {
     })
 }
 
-/// The pairs (left column, right column) of a conjunction of column
-/// equalities between a left input of `left_width` columns and the right
-/// one, right columns counted from the right input's first; `None` for any
-/// other predicate (a threshold `bytes > Y.thresh`).
-fn equi_pairs<C>(pred: &ScalarExpr<C>, left_width: usize) -> Option<Vec<ColumnPair>> {
+/// A join predicate as its column equalities (left column, right column)
+/// and at most one threshold `left > right` (also written `right < left`),
+/// right columns counted from the right input's first; `None` for any
+/// other predicate.
+fn split_join_predicate<C>(
+    pred: &ScalarExpr<C>,
+    left_width: usize,
+) -> Option<(Vec<ColumnPair>, Option<ColumnPair>)> {
     let conjuncts: Vec<&ScalarExpr<C>> = match pred {
         ScalarExpr::BoolAnd(conjuncts) => conjuncts.iter().collect(),
         conjunct => vec![conjunct],
     };
-    conjuncts
-        .into_iter()
-        .map(|conjunct| match conjunct {
-            ScalarExpr::Compare {
-                left,
-                op: CompareOpKind::Eq,
-                right,
-                ..
-            } => match (left.as_ref(), right.as_ref()) {
-                (ScalarExpr::Column(a), ScalarExpr::Column(b))
-                    if *a < left_width && *b >= left_width =>
-                {
-                    Some((*a, *b - left_width))
+    let mut pairs = Vec::new();
+    let mut threshold = None;
+    for conjunct in conjuncts {
+        let ScalarExpr::Compare {
+            left, op, right, ..
+        } = conjunct
+        else {
+            return None;
+        };
+        let (ScalarExpr::Column(a), ScalarExpr::Column(b)) = (left.as_ref(), right.as_ref()) else {
+            return None;
+        };
+        let (a, b) = (*a, *b);
+        match op {
+            CompareOpKind::Eq if a < left_width && b >= left_width => {
+                pairs.push((a, b - left_width))
+            }
+            CompareOpKind::Eq if b < left_width && a >= left_width => {
+                pairs.push((b, a - left_width))
+            }
+            CompareOpKind::Gt if a < left_width && b >= left_width && threshold.is_none() => {
+                threshold = Some((a, b - left_width))
+            }
+            CompareOpKind::Lt if b < left_width && a >= left_width && threshold.is_none() => {
+                threshold = Some((b, a - left_width))
+            }
+            _ => return None,
+        }
+    }
+    Some((pairs, threshold))
+}
+
+/// Adds, to every `count(*)` aggregate whose rows reach static rows
+/// through row-wise layers and one semi-join with a hole relation, the sum
+/// of one per-binding readout per bound row (holes rule R3, `SummaryJoin`)
+/// over a state kept over the static rows:
+/// - on equalities alone (`host IN $Y`): a Count-Min over the hole's
+///   column, read for each row's item (`ItemFrequency`);
+/// - with a threshold (`bytes > $T`, per host `host = Y.host AND bytes >
+///   Y.thresh`): a KLL over the threshold's column per value of the equal
+///   columns, read for the count of values above each row's threshold
+///   (`Rank`).
+///
+/// The group's keys must be among the hole's equal columns (R7: the
+/// readout lists only the bound rows' keys). Example: `count(*) … WHERE
+/// host IN $Y` is `sum(count)` over `SummaryJoin { inner: Count-Min over
+/// host, outer: Dedup(Y by host), partition_keys: [], query: ItemFrequency,
+/// parameter: 0 }`, read as `coalesce(sum, 0)`: a global sum is NULL over
+/// no bound row, where `count(*)` is 0.
+pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), Pass2RuleError> {
+    for index in 0..memo.groups().len() {
+        let group = MemoGroupId(index as u32);
+        let (child, group_keys, output_names) = match &memo.groups()[index].expression {
+            Operator::NonASAP(NonASAPOp::Aggregate {
+                child,
+                reduction: Slot::Value(Reduction::Reduce(by)),
+                measures,
+                output_names,
+                filters,
+                having: None,
+            }) if !by.is_without()
+                && matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)])
+                && filters.iter().all(Option::is_none)
+                && !reads_no_hole(memo, *child) =>
+            {
+                (*child, by.keys().to_vec(), output_names.clone())
+            }
+            _ => continue,
+        };
+        let Some(lifted) = lifted_rows(memo, child) else {
+            continue;
+        };
+        let [join] = lifted.joins.as_slice() else {
+            continue;
+        };
+        if join.kind != JoinKind::Semi {
+            continue;
+        }
+        // R7: each group key is a column the hole binds, listed by its rows.
+        let Some(outer_keys) = group_keys
+            .iter()
+            .map(|key| {
+                join.pairs
+                    .iter()
+                    .find(|(left, _)| left == key)
+                    .map(|&(_, right)| right)
+            })
+            .collect::<Option<Vec<ColumnId>>>()
+        else {
+            continue;
+        };
+        let names = column_names(memo, child);
+        let (summary_type, input, partitions, query, parameter) = match join.threshold {
+            None => {
+                let [(item, item_in_relation)] = join.pairs.as_slice() else {
+                    continue;
+                };
+                (
+                    SketchAlgorithm::CountMinSketch,
+                    SummaryUpdate {
+                        item: Some(SummaryInputExpr::Column(ColumnRef::Named(
+                            names[*item].clone(),
+                        ))),
+                        weight: SummaryInputExpr::Constant(1.0),
+                    },
+                    Vec::new(),
+                    StatisticKind::ItemFrequency,
+                    *item_in_relation,
+                )
+            }
+            Some((value, threshold_in_relation)) => {
+                let mut partitions: Vec<ColumnId> = Vec::new();
+                for &(left, _) in &join.pairs {
+                    if !partitions.contains(&left) {
+                        partitions.push(left);
+                    }
                 }
-                (ScalarExpr::Column(a), ScalarExpr::Column(b))
-                    if *b < left_width && *a >= left_width =>
-                {
-                    Some((*b, *a - left_width))
+                (
+                    SketchAlgorithm::KLL,
+                    SummaryUpdate::column(ColumnRef::Named(names[value].clone())),
+                    partitions,
+                    StatisticKind::Rank,
+                    threshold_in_relation,
+                )
+            }
+        };
+        let (shape, hole_columns) = match join.threshold {
+            None => (
+                HoleShape::KeyValue,
+                join.pairs
+                    .iter()
+                    .map(|&(left, _)| names[left].clone())
+                    .collect(),
+            ),
+            Some((value, _)) => (HoleShape::Threshold, vec![names[value].clone()]),
+        };
+        let state_at_cut = StateAtCut {
+            summary_type: FieldDataType::Sketch(summary_type),
+            partition_columns: partitions.iter().map(|&c| names[c].clone()).collect(),
+            item_columns: input.item.as_ref().map(named_columns).unwrap_or_default(),
+            value_column: named_columns(&input.weight).into_iter().next(),
+        };
+        let hole = HoleRead {
+            hole: join.hole.clone(),
+            shape,
+            columns: hole_columns,
+        };
+        let group_columns: BTreeSet<String> =
+            group_keys.iter().map(|&k| names[k].clone()).collect();
+        if !absorbed_holes(&state_at_cut, &group_columns, &[hole], None).contains(&join.hole) {
+            continue;
+        }
+        let rows = static_rows_group(memo, &lifted)?;
+        let Some(states) = state_group_with_listed_builds(
+            memo,
+            Operator::ASAP(ASAPOp::SummaryAgg {
+                child: rows,
+                summary_type: FieldDataType::Sketch(summary_type),
+                input,
+                reduction: Reduction::by(partitions.clone()),
+                filter: None,
+            }),
+        )?
+        else {
+            continue;
+        };
+        // The binding rows the readout reads, one count per row:
+        // - each bound item once (`Dedup` by the item's column): a relation
+        //   hole holds distinct rows, but a `$Y` of `(host, user)` binding
+        //   `host` may hold a host twice, and the semi-join counts a row
+        //   once however many rows of `$Y` match it;
+        // - a single threshold only from a one-row `$T` (the count above
+        //   one threshold; over several, a row counts once for the lowest);
+        // - per value of the equal columns, the lowest threshold
+        //   (`min(thresh)` by host): a row counts once if it is above any.
+        let relation_width = memo.groups()[join.relation.0 as usize]
+            .group_properties
+            .schema
+            .fields
+            .len();
+        let identity: Vec<ColumnId> = (0..relation_width).collect();
+        let (outer_operator, outer_of_relation, partition_keys, parameter) = match join.threshold {
+            None => (
+                Some(Operator::NonASAP(NonASAPOp::Dedup {
+                    cols: vec![parameter],
+                    child: join.relation,
+                })),
+                identity,
+                Vec::new(),
+                parameter,
+            ),
+            Some(_) if join.pairs.is_empty() => {
+                let one_row = matches!(
+                    memo.hole(&join.hole).map(|hole| &hole.domain),
+                    Some(HoleDomain::Relation { max_rows: 1, .. })
+                );
+                if !one_row {
+                    continue;
                 }
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
+                (None, identity, Vec::new(), parameter)
+            }
+            Some(_) => {
+                // Outer row: the equal columns in pair order, then the
+                // lowest threshold; partition `p` of the states is their
+                // column `p`.
+                let keys: Vec<ColumnId> = join.pairs.iter().map(|&(_, right)| right).collect();
+                let mut outer_of_relation = vec![usize::MAX; relation_width];
+                for (position, &right) in keys.iter().enumerate() {
+                    outer_of_relation[right] = position;
+                }
+                let partition_keys = join
+                    .pairs
+                    .iter()
+                    .enumerate()
+                    .map(|(position, &(left, _))| {
+                        let partition = partitions.iter().position(|&p| p == left).unwrap_or(left);
+                        (position, partition)
+                    })
+                    .collect();
+                (
+                    Some(Operator::NonASAP(NonASAPOp::Aggregate {
+                        child: join.relation,
+                        reduction: Slot::Value(Reduction::by(keys.clone())),
+                        measures: vec![Slot::Value(AggIntent::Min {
+                            col: Some(parameter),
+                        })],
+                        output_names: vec![column_names(memo, join.relation)[parameter].clone()],
+                        filters: Vec::new(),
+                        having: None,
+                    })),
+                    outer_of_relation,
+                    partition_keys,
+                    keys.len(),
+                )
+            }
+        };
+        let outer = match outer_operator {
+            Some(operator) => {
+                add_group_computing_itself(memo, operator, OriginOfCandidateForMemoGroup::Lift)?
+            }
+            None => join.relation,
+        };
+        let outer_keys: Vec<ColumnId> = outer_keys
+            .iter()
+            .map(|&right| outer_of_relation[right])
+            .collect();
+        // A readout reads no θ of its own: the one candidate has none (as
+        // a `SummaryEstimate`'s), whatever θ its states are built with.
+        let readout_expression = Operator::ASAP(ASAPOp::SummaryJoin {
+            inner: states,
+            outer,
+            partition_keys,
+            query,
+            parameter,
+        });
+        let mut readout = memo.find_or_add_group(readout_expression.clone())?;
+        if memo.groups()[readout.0 as usize].candidates.is_empty() {
+            add_candidate_if_output_matches(
+                memo,
+                readout,
+                readout_expression,
+                None,
+                OriginOfCandidateForMemoGroup::Lift,
+            )?;
+        }
+        let estimate = memo.groups()[outer.0 as usize]
+            .group_properties
+            .schema
+            .fields
+            .len();
+        // A group the exact aggregate returns has a row; a bound key with
+        // no row has none, where the readout counts 0.
+        if !outer_keys.is_empty() {
+            readout = add_group_computing_itself(
+                memo,
+                Operator::NonASAP(NonASAPOp::Filter {
+                    pred: Predicate(ScalarExpr::Compare {
+                        left: Box::new(ScalarExpr::Column(estimate)),
+                        op: CompareOpKind::Gt,
+                        right: Box::new(ScalarExpr::Literal(ScalarValue::Int64(0))),
+                        semantics: asap_types::ir::ExprSemantics::Sql,
+                    }),
+                    child: readout,
+                }),
+                OriginOfCandidateForMemoGroup::Lift,
+            )?;
+        }
+        let sum = Operator::NonASAP(NonASAPOp::Aggregate {
+            child: readout,
+            reduction: Slot::Value(Reduction::by(outer_keys)),
+            measures: vec![Slot::Value(AggIntent::Sum {
+                col: Some(estimate),
+            })],
+            output_names,
+            filters: Vec::new(),
+            having: None,
+        });
+        if add_candidate_if_output_matches(
+            memo,
+            group,
+            sum.clone(),
+            None,
+            OriginOfCandidateForMemoGroup::Lift,
+        )?
+        .is_some()
+        {
+            continue;
+        }
+        // A global sum is NULL over no bound row, where `count(*)` is 0.
+        let summed = add_group_computing_itself(memo, sum, OriginOfCandidateForMemoGroup::Lift)?;
+        let summed_names = column_names(memo, summed);
+        let last = summed_names.len() - 1;
+        let cols = summed_names
+            .into_iter()
+            .enumerate()
+            .map(|(column, name)| ProjectItem {
+                alias: Some(name),
+                expr: if column == last {
+                    ScalarExpr::FunctionCall {
+                        name: "coalesce".into(),
+                        args: vec![
+                            ScalarExpr::Column(column),
+                            ScalarExpr::Literal(ScalarValue::Int64(0)),
+                        ],
+                    }
+                } else {
+                    ScalarExpr::Column(column)
+                },
+            })
+            .collect();
+        add_candidate_if_output_matches(
+            memo,
+            group,
+            Operator::NonASAP(NonASAPOp::Project {
+                cols,
+                child: summed,
+            }),
+            None,
+            OriginOfCandidateForMemoGroup::Lift,
+        )?;
+    }
+    Ok(())
 }
 
 /// `left = right` for each pair, as one conjunction.

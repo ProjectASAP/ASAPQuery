@@ -203,7 +203,7 @@ fn has_deterministic_guarantee(
     guarantee_before_failure_probability_check(
         summary_type,
         parameters,
-        statistic,
+        statistic.kind(),
         1.0,
         Some(ValueSign::NonNegative),
         None,
@@ -232,7 +232,7 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
         if failure_probability.is_nan() || failure_probability <= 0.0 {
             return None;
         }
-        let metric = readout_error_metric(summary_type, statistic)?;
+        let metric = readout_error_metric(summary_type, statistic.kind())?;
         // Look the entry up first: the deterministic-guarantee check below
         // computes a theoretical guarantee, so it runs only for a θ that
         // has an entry.

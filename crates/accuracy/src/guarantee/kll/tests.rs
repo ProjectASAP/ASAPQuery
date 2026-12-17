@@ -3,7 +3,13 @@ use super::*;
 /// A hand-built `k` above the library's cap gives no guarantee.
 #[test]
 fn a_k_above_the_library_cap_gives_no_guarantee() {
-    let g = |k| guarantee(&SketchParams::Kll { k }, KLL_CALIBRATED_FAILURE_PROBABILITY);
+    let g = |k| {
+        guarantee(
+            &SketchParams::Kll { k },
+            StatisticKind::Quantile,
+            KLL_CALIBRATED_FAILURE_PROBABILITY,
+        )
+    };
     assert!(g(KLL_MAX_K).is_some());
     assert!(g(KLL_MAX_K + 1).is_none());
 }

@@ -555,10 +555,16 @@ fn asap_columns(op: &ASAPOp<Input<'_>>, output: &Schema) -> Vec<ColumnProperties
         }),
         MaintainPopulation { child, .. } => columns_of(child),
         EvaluatePopulation { child, .. } if output == child.schema() => columns_of(child),
+        // A per-binding readout copies its binding rows' columns, then
+        // computes its estimate.
+        SummaryJoin { outer, .. } => {
+            let mut columns = columns_of(outer);
+            columns.extend(all_computed(output.fields.len() - columns.len()));
+            columns
+        }
         EvaluatePopulation { .. }
         | SummarySubtract { .. }
         | SummaryDelete { .. }
-        | SummaryJoin { .. }
         | Extension { .. } => all_computed(output.fields.len()),
     }
 }

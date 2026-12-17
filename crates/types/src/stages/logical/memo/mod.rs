@@ -160,6 +160,12 @@ impl Memo {
     /// query's values `n_q` (`workload::bounds::values_per_result`): `GROUP
     /// BY dst` with 300 `dst` values declared returns up to 300.
     pub fn max_values_per_evaluation(&self, group: MemoGroupId) -> Option<u64> {
+        // A per-binding readout: one value per binding row.
+        if let Operator::ASAP(ASAPOp::SummaryJoin { .. }) =
+            &self.groups[group.0 as usize].expression
+        {
+            return self.max_rows_per_evaluation(group);
+        }
         let (keys, input) = self.keys_of_values(group)?;
         let by_keys = match keys {
             // PromQL has no join: a vector binary operator returns at most
@@ -251,9 +257,12 @@ impl Memo {
         let facts = |source: &Source| {
             series_facts(&self.source_facts, source_name(source)).map(|(facts, _)| facts)
         };
-        let Operator::NonASAP(op) = &self.groups[group.0 as usize].expression else {
+        let op = match &self.groups[group.0 as usize].expression {
+            Operator::NonASAP(op) => op,
+            // A per-binding readout returns one row per binding row.
+            Operator::ASAP(ASAPOp::SummaryJoin { outer, .. }) => return rows(outer),
             // A state, readout or merge: its rows are not its input's.
-            return None;
+            Operator::ASAP(_) => return None,
         };
         match op {
             NonASAPOp::Scan { source, .. } => facts(source)?.rows_held,

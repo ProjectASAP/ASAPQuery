@@ -38,16 +38,16 @@ const TRIAGE_Q2_TOP_K: &str = "q2: WITH RATE 0.1 SELECT user, count(*) AS c FROM
 
 /// Passes 1 and 2 over the triage intent with q2 = `q2`, every query
 /// under `target`.
-async fn triage(q2: &str, target: AccuracyTarget) -> LogicalASAPMemoCandidates {
+pub(super) async fn triage(q2: &str, target: AccuracyTarget) -> LogicalASAPMemoCandidates {
     let lowered = with_holes("triage", &format!("{TRIAGE_Q1}\n{q2}")).await;
     sized(&lowered, target, &data(), &NoMeasuredGuarantees)
 }
 
-fn expression(memo: &Memo, group: MemoGroupId) -> &Operator<MemoGroupId> {
+pub(super) fn expression(memo: &Memo, group: MemoGroupId) -> &Operator<MemoGroupId> {
     &memo.groups()[group.0 as usize].expression
 }
 
-fn names(memo: &Memo, group: MemoGroupId) -> Vec<String> {
+pub(super) fn names(memo: &Memo, group: MemoGroupId) -> Vec<String> {
     memo.groups()[group.0 as usize]
         .group_properties
         .schema
@@ -57,7 +57,7 @@ fn names(memo: &Memo, group: MemoGroupId) -> Vec<String> {
         .collect()
 }
 
-fn reads_holes(memo: &Memo, group: MemoGroupId) -> bool {
+pub(super) fn reads_holes(memo: &Memo, group: MemoGroupId) -> bool {
     !memo.groups()[group.0 as usize]
         .group_properties
         .reads_holes
@@ -69,14 +69,14 @@ fn reads_holes(memo: &Memo, group: MemoGroupId) -> bool {
 /// built over. A `SummaryAgg`, or a `TimeRange` over a
 /// `SummaryTumblingWindowChain` (the key selection below the pane merge).
 #[derive(Debug, Clone, PartialEq)]
-struct FineState {
-    summary_type: FieldDataType,
-    partition_columns: BTreeSet<String>,
-    rows: MemoGroupId,
-    over_panes: bool,
+pub(super) struct FineState {
+    pub(super) summary_type: FieldDataType,
+    pub(super) partition_columns: BTreeSet<String>,
+    pub(super) rows: MemoGroupId,
+    pub(super) over_panes: bool,
 }
 
-fn fine_state(memo: &Memo, group: MemoGroupId) -> Option<FineState> {
+pub(super) fn fine_state(memo: &Memo, group: MemoGroupId) -> Option<FineState> {
     let (operator, over_panes) = match expression(memo, group) {
         Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) => (expression(memo, *child), true),
         operator => (operator, false),
@@ -118,13 +118,13 @@ fn fine_state(memo: &Memo, group: MemoGroupId) -> Option<FineState> {
 /// `SummaryMerge { group_by }` (when it merges) over semi- or anti-joins
 /// with hole relations over the fine state.
 #[derive(Debug, Clone)]
-struct KeySelection {
-    candidate: CandidateForMemoGroupId,
+pub(super) struct KeySelection {
+    pub(super) candidate: CandidateForMemoGroupId,
     /// The `SummaryMerge`'s `group_by`, by name; `None` without a merge.
-    merged_by: Option<Vec<String>>,
+    pub(super) merged_by: Option<Vec<String>>,
     /// Each join's kind and hole, outermost first.
-    joins: Vec<(JoinKind, HoleId)>,
-    fine: MemoGroupId,
+    pub(super) joins: Vec<(JoinKind, HoleId)>,
+    pub(super) fine: MemoGroupId,
 }
 
 fn lift_candidates(memo: &Memo) -> Vec<CandidateForMemoGroupId> {
@@ -144,7 +144,7 @@ fn lift_candidates(memo: &Memo) -> Vec<CandidateForMemoGroupId> {
         .collect()
 }
 
-fn key_selections(memo: &Memo) -> Vec<KeySelection> {
+pub(super) fn key_selections(memo: &Memo) -> Vec<KeySelection> {
     lift_candidates(memo)
         .into_iter()
         .filter_map(|candidate| {
@@ -188,11 +188,11 @@ fn key_selections(memo: &Memo) -> Vec<KeySelection> {
         .collect()
 }
 
-fn set(columns: &[&str]) -> BTreeSet<String> {
+pub(super) fn set(columns: &[&str]) -> BTreeSet<String> {
     columns.iter().map(|c| c.to_string()).collect()
 }
 
-fn exact_count() -> FieldDataType {
+pub(super) fn exact_count() -> FieldDataType {
     FieldDataType::exact(ExactKind::Count)
 }
 
@@ -200,7 +200,7 @@ fn exact_count() -> FieldDataType {
 /// joins `joins` and reads a fine state of `summary_type` partitioned by
 /// `partitions`, over rows that read no hole, below or above the pane
 /// merge as `over_panes` says.
-fn has_key_selection(
+pub(super) fn has_key_selection(
     memo: &Memo,
     merged_by: Option<&[&str]>,
     joins: &[(JoinKind, &str)],
@@ -230,7 +230,7 @@ fn has_key_selection(
     })
 }
 
-fn describe(memo: &Memo) -> String {
+pub(super) fn describe(memo: &Memo) -> String {
     format!(
         "{:#?}",
         key_selections(memo)
@@ -281,7 +281,7 @@ fn measure_by_user_over(
     )
 }
 
-fn pruned(logical: &LogicalASAPMemoCandidates) -> BTreeSet<CandidateForMemoGroupId> {
+pub(super) fn pruned(logical: &LogicalASAPMemoCandidates) -> BTreeSet<CandidateForMemoGroupId> {
     logical.pruned.iter().map(|p| p.candidate).collect()
 }
 

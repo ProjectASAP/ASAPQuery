@@ -7,9 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget, ReadoutValueCounts};
 use asap_types::ir::schema::FieldDataType;
-use asap_types::ir::{ASAPOp, Operator};
 use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy};
-use asap_types::summary_type::parameter_list;
+use asap_types::summary_type::{parameter_list, SketchStatistic, StatisticKind};
 
 use crate::estimate_dependence::{
     input_error_reaches_output, inputs_read_value_by_value, ranks_by_estimate,
@@ -17,7 +16,7 @@ use crate::estimate_dependence::{
 };
 use crate::logical_edge::build_meets_level;
 use crate::metric_rule::{query_roots_with_target, ErrorContractPerMetric};
-use crate::readout::sketch_readout;
+use crate::readout::{readout_state_input, sketch_readout};
 use crate::{AccuracyEvidence, ErrorMetricsOfMemo};
 
 /// The error grid of the readouts of a query that combines several
@@ -274,27 +273,34 @@ fn builds_meeting(
         .iter()
         .filter_map(|&readout| {
             let candidate = memo.candidate(readout);
-            let Operator::ASAP(ASAPOp::SummaryEstimate { summary_input, .. }) =
-                candidate.expression.operator
-            else {
-                return None;
+            let summary_input = readout_state_input(&candidate.expression.operator)?;
+            let read = sketch_readout(memo, candidate)?;
+            // Each statistic the readout holds for: a `SummaryEstimate`'s
+            // levels of a quantile-level choice, or a per-binding readout's
+            // kind alone.
+            let held: Vec<(StatisticKind, Option<SketchStatistic>)> = match read.statistic {
+                Some(statistic) => error_metrics
+                    .statistics_held_for(readout.group, statistic)
+                    .iter()
+                    .map(|held| (held.kind(), Some(held.clone())))
+                    .collect(),
+                None => vec![(read.kind, None)],
             };
-            let (summary_type, statistic) = sketch_readout(memo, candidate)?;
-            let held = error_metrics.statistics_held_for(readout.group, statistic);
-            Some((summary_input, summary_type, held))
+            Some((summary_input, read.summary_type, held))
         })
         .flat_map(|(summary_input, summary_type, held)| {
             let FieldDataType::Sketch(algorithm) = summary_type else {
                 unreachable!("a sketch readout reads a sketch state")
             };
             parameter_list(algorithm).iter().map(move |parameters| {
-                held.iter().all(|statistic| {
+                held.iter().all(|(kind, statistic)| {
                     build_meets_level(
                         memo,
                         summary_input,
                         &summary_type,
                         parameters,
-                        statistic,
+                        *kind,
+                        statistic.as_ref(),
                         level,
                         evidence,
                     )

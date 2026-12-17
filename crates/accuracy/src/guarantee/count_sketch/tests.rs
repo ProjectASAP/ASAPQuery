@@ -29,17 +29,9 @@ fn count_sketch_uses_an_l2_guarantee() {
         width: 30_000,
         depth: 47,
     };
-    let guarantee = guarantee_of_parameters(
-        &count_sketch,
-        &SketchStatistic::PointCount {
-            key: asap_types::ir::scalar::expr_ir::ColumnRef::SampleValue,
-            value: Some("1".into()),
-        },
-        1.0,
-        None,
-        None,
-    )
-    .expect("CountSketch has a parameter-derived L2 guarantee");
+    let guarantee =
+        guarantee_of_parameters(&count_sketch, StatisticKind::ItemFrequency, 1.0, None, None)
+            .expect("CountSketch has a parameter-derived L2 guarantee");
     assert_eq!(
         guarantee.spec.accuracy_metric,
         AccuracyMetric::ABSOLUTE_STREAM_L2

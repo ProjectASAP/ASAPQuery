@@ -19,7 +19,7 @@ The LogicalASAPDAG will share/reuse the NonASAP operator and ScalarExpr nodes in
 | `SummaryMerge` | state × N → state | implemented (#560: identical schemas); coverage check in #646; rollup with `group_by` |
 | `SummarySubtract` | state × state → state | reserved |
 | `SummaryDelete` | state → state without one key | reserved |
-| `SummaryJoin` | state × state → state | reserved |
+| `SummaryJoin` | state × binding rows → value per row | implemented: the per-binding readout of a hole (§5.8) |
 | `Extension` | state → state, named by an extension | reserved |
 
 §5 walks through each of them.
@@ -921,7 +921,6 @@ These operators exist in the code so that plans can name them, but the planner c
 |---|---|---|
 | `SummarySubtract` | `left`, `right` | remove one state from another, e.g. a window minus its oldest part. Same `definition`; the right selection must be inside the left |
 | `SummaryDelete` | `summary_input`, `key` | remove the entries for one key |
-| `SummaryJoin` | `outer`, `inner`, `key`, `family` | combine two states into a new one, e.g. to estimate a join's size |
 | `Extension` | `child`, `name` | a state operator named by the deployment |
 
 `SummarySubtract`, for a family that allows it (e.g. an exact `Sum`):
@@ -932,6 +931,35 @@ left       (──────────────────────�
 right      (───────────────────]
 result                         (───────────────────]
 ```
+
+### 5.8 `SummaryJoin`: state × binding rows → value per row
+
+The per-binding readout of a query with a hole (holes rule R3). For each row of
+`outer` (the binding rows, a hole relation), it reads one count from the state
+of `inner` that the row selects, at the readout parameter in the row's
+`parameter` column:
+
+| Field | Holds |
+|---|---|
+| `partition_keys` | pairs of an `outer` column and a state partition column selecting the row's state; empty when `inner` holds one state |
+| `query` | `ItemFrequency`: the count of the row's item; `Rank`: the count of values above the row's threshold (a KLL's exact count minus its rank at it) |
+| `parameter` | the `outer` column binding the item or the threshold |
+
+Output: `outer`'s columns, then the count (`count`, Int64); one row per binding
+row. Its states are its first input, so a readout's state input is the first
+for both readouts. Example: `count(*) … WHERE bytes > $T` reads one KLL over
+`bytes` at `$T`'s one row; per host, `host = Y.host AND bytes > Y.thresh` reads
+the KLL kept for each row's host (`partition_keys: [(0, host)]`) at its
+`thresh` (`parameter: 1`). Its error is one bound row's readout's: the
+guarantee does not depend on the bound value.
+
+Each bound key is read once by construction, as the semi-join it replaces
+counts a row once. A relation hole holds distinct rows (the binder dedupes
+them), but a `$Y` of `(host, user)` binding `host` may still hold a host twice,
+so the readout's binding rows are `$Y` deduplicated by the bound key (an item),
+or the lowest threshold by key (`min(thresh)` by host, since a row above any of
+a host's thresholds counts once). A threshold without equal columns is read
+only from a one-row hole.
 
 ## 6. Key code interfaces
 
@@ -1038,6 +1066,14 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
         /// goes into one output state. `None` keeps the input's groups.
         group_by: Option<Vec<ColumnId>>,
     },
+    // The per-binding readout (§5.8).
+    SummaryJoin {
+        outer: C,               // the binding rows (a hole relation)
+        inner: C,               // the states, one per partition value
+        partition_keys: Vec<(ColumnId, ColumnId)>,  // (outer column, state partition column)
+        query: StatisticKind,   // ItemFrequency or Rank (the count above a threshold)
+        parameter: ColumnId,    // the outer column binding the item or the threshold
+    },
     // Reserved: migrated but unimplemented.
     SummarySubtract {
         left: C,                // the state to subtract from
@@ -1046,12 +1082,6 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
     SummaryDelete {
         summary_input: C,       // the state
         key: ColumnId,          // the key column whose entries are removed
-    },
-    SummaryJoin {
-        outer: C,               // one input state
-        inner: C,               // the other input state
-        key: ColumnId,          // the join key column
-        summary_type: FieldDataType,  // the summary type of the result
     },
     Extension {
         child: C,               // the input

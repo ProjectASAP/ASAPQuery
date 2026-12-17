@@ -63,7 +63,8 @@ pub enum Pass2RuleError {
 /// Stage 1, Pass 2 (concepts doc, section 3, "Stage 1, Pass 2"), in order:
 /// 1. rollup from the finest common group;
 /// 2. top-k reuse, then key selection over the states of groups with
-///    holes (`lift`: rules R1 and R4 of the holes design);
+///    holes and per-binding readouts (`lift`: rules R1, R3 and R4 of the
+///    holes design);
 /// 3. reach, caps and readout requirements;
 /// 4. dead-candidate elimination over the logical edges;
 /// 5. chain groups for the surviving state groups (and each key selection
@@ -98,6 +99,7 @@ pub fn generate_logical_asap_memo_candidates(
     rollup::add_rollup_candidates(&mut memo)?;
     topk::add_topk_candidates(&mut memo)?;
     let key_selections = lift::add_key_selection_candidates(&mut memo)?;
+    lift::add_per_binding_readout_candidates(&mut memo)?;
     let topological_order = |memo: &Memo| {
         memo.topological_order()
             .ok_or(Pass2RuleError::CyclicDependencies)

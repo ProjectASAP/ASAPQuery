@@ -79,10 +79,10 @@ fn a_stored_time_shift_over_a_chain_reads_the_chain_unbounded() {
 /// A global merge (`group_by: Some([])`) of summary states built from a SQL
 /// table's rows reads a `Relation`, so it keeps SQL's one row over no input
 /// rows, also when another summary operator sits between the build and the
-/// merge: `SummaryMerge([]) ← SummarySubtract ← SummaryAgg ← Scan(t)` and
-/// the same with `SummaryJoin`, and over a key selection (a semi-join of
-/// the states with a hole relation), which may select no state: the merge
-/// returns SQL's one row (a count of 0). Over a PromQL series scan the same tree
+/// merge: `SummaryMerge([]) ← SummarySubtract ← SummaryAgg ← Scan(t)`, and
+/// over a key selection (a semi-join of the states with a hole relation),
+/// which may select no state: the merge returns SQL's one row (a count of
+/// 0). Over a PromQL series scan the same tree
 /// reads an instant vector (no row over an empty vector).
 #[test]
 fn a_global_merge_reads_the_rows_its_states_were_built_from() {
@@ -121,12 +121,6 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
             left: build.clone(),
             right: build.clone(),
         }));
-        let join = node(IrOperator::ASAP(ASAPOp::SummaryJoin {
-            outer: build.clone(),
-            inner: build.clone(),
-            key: 0,
-            summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
-        }));
         // The states of the keys a hole relation binds: possibly none.
         let selected = node(IrOperator::NonASAP(NonASAPOp::Join {
             kind: planner_types::ir::operator::arguments::JoinKind::Semi,
@@ -139,7 +133,7 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
                 schema: Schema::default(),
             })),
         }));
-        for states in [subtract, join, selected] {
+        for states in [subtract, selected] {
             let merge = OperatorNode::with_schema(
                 IrOperator::ASAP(ASAPOp::SummaryMerge {
                     children: vec![states.clone()],

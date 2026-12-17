@@ -223,9 +223,11 @@ fn state_family<'a>(
                 Some(family) => family,
             }
         }
-        Payload::ASAP(ASAPOp::SummaryEstimate { .. } | ASAPOp::FinalizeExactAccumulator { .. }) => {
-            producer_family.unwrap_or(StateFamily::None)
-        }
+        Payload::ASAP(
+            ASAPOp::SummaryEstimate { .. }
+            | ASAPOp::FinalizeExactAccumulator { .. }
+            | ASAPOp::SummaryJoin { .. },
+        ) => producer_family.unwrap_or(StateFamily::None),
         // A `Filter` or `Project` outputting states passes them on as they
         // are: an estimate reading them is costed by their family.
         Payload::NonASAP(NonASAPOp::Filter { .. } | NonASAPOp::Project { .. })
@@ -261,7 +263,6 @@ fn state_family<'a>(
             | ASAPOp::EvaluatePopulation { .. }
             | ASAPOp::SummarySubtract { .. }
             | ASAPOp::SummaryDelete { .. }
-            | ASAPOp::SummaryJoin { .. }
             | ASAPOp::Extension { .. },
         ) => StateFamily::None,
     })
@@ -279,6 +280,20 @@ fn hole_relation_rows(hole: &Hole) -> Option<u64> {
             ..
         } => Some(expected_rows.unwrap_or(*max_rows)),
         HoleDomain::Choice { .. } => None,
+    }
+}
+
+/// How the states an estimate reads (its first producer's) were last
+/// written: a merge leaves a KLL's levels sorted; a state built by updates
+/// (a `SummaryAgg`, a chain's window) is sorted when read.
+fn state_last_written_by(producers: &[ProducerOutput<'_>]) -> StateLastWrittenBy {
+    match producers.first() {
+        Some(producer) if producer.output_facts.states_last_merged => StateLastWrittenBy::Merge {
+            input_rows: producer.output_facts.state_input_rows,
+        },
+        producer => StateLastWrittenBy::Updates {
+            input_rows: producer.and_then(|producer| producer.output_facts.state_input_rows),
+        },
     }
 }
 
@@ -2153,20 +2168,29 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 format!("merge {states} states into {group_count}"),
             )
         }
+        // A per-binding readout reads one estimate per binding row (its
+        // second input) from the state that row selects (its first).
+        Payload::ASAP(ASAPOp::SummaryJoin { .. }) => {
+            let bindings = producers
+                .get(1)
+                .map_or(1, |outer| outer.output_facts.statistics.rows);
+            (
+                edge(bindings)?,
+                Ok(charged(
+                    estimate_terms_per_group(
+                        family,
+                        input_state_bytes(),
+                        state_last_written_by(producers),
+                    )
+                    .times(bindings as f64),
+                    0,
+                    0,
+                )),
+                format!("read {bindings} bindings from {} states", input.rows),
+            )
+        }
         Payload::ASAP(ASAPOp::SummaryEstimate { query, .. }) => {
-            // A merge leaves a KLL's levels sorted; a state built by
-            // updates (a `SummaryAgg`, a chain's window) is sorted when read.
-            let written_by = match producers.first() {
-                Some(producer) if producer.output_facts.states_last_merged => {
-                    StateLastWrittenBy::Merge {
-                        input_rows: producer.output_facts.state_input_rows,
-                    }
-                }
-                producer => StateLastWrittenBy::Updates {
-                    input_rows: producer
-                        .and_then(|producer| producer.output_facts.state_input_rows),
-                },
-            };
+            let written_by = state_last_written_by(producers);
             let per_group = match query {
                 SketchStatistic::TopK { k } => *k as u64,
                 SketchStatistic::FrequencyL2
@@ -2212,7 +2236,6 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             | ASAPOp::EvaluatePopulation { .. }
             | ASAPOp::SummarySubtract { .. }
             | ASAPOp::SummaryDelete { .. }
-            | ASAPOp::SummaryJoin { .. }
             | ASAPOp::Extension { .. },
         ) => (
             edge(input.rows)?,
@@ -2275,9 +2298,10 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             | ASAPOp::SummaryTumblingWindowChain { .. }
             | ASAPOp::SummarySubtract { .. }
             | ASAPOp::SummaryDelete { .. }
-            | ASAPOp::SummaryJoin { .. }
             | ASAPOp::Extension { .. },
         ) => input.rows,
+        // One readout per binding row.
+        Payload::ASAP(ASAPOp::SummaryJoin { .. }) => out.rows,
     };
     let mut detail = detail;
     // A node with an entry takes its measured time, scanning included;
