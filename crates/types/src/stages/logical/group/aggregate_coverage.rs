@@ -213,6 +213,24 @@ pub(super) fn aggregate_coverage<'m>(
         }) if operator.output_kind() == OperatorResultKind::State => {
             of_key_selection(kind, pred, left, right)
         }
+        // Key-selecting filter over a chain's windows: their coverage, its
+        // selection narrowed by the predicate's constraints.
+        Operator::NonASAP(NonASAPOp::Filter { pred, child })
+            if operator.output_kind() == OperatorResultKind::State
+                && matches!(
+                    child.operator(),
+                    Operator::NonASAP(
+                        NonASAPOp::TimeRange { .. }
+                            | NonASAPOp::TimeShift { .. }
+                            | NonASAPOp::TimeRangeCover { .. }
+                    )
+                ) =>
+        {
+            let coverage = stored_coverage(child)
+                .cloned()
+                .ok_or(CoverageError::NoCoverage)?;
+            narrowed_by(coverage, pred, &child.group_properties().column_lineage)
+        }
         Operator::NonASAP(_) => match selected_build(operator)? {
             Some(build) => of_summary_agg(&build),
             None => Err(CoverageError::NoCoverage),
@@ -343,6 +361,29 @@ fn of_key_selection<'m>(
             right: Some(right.group_id),
         }),
     );
+    Ok(coverage)
+}
+
+/// `coverage` with each box narrowed by `pred`'s conjuncts, each a
+/// constraint on a source column of the states' rows (`lineage`); no
+/// coverage when a conjunct is not one or a box would select nothing it
+/// can state. Example: `host IN (h0, h1)` over the windows of a (host,
+/// user) count adds `host IN (h0, h1)` to the windows' selection.
+fn narrowed_by<C>(
+    mut coverage: AggregateCoverage,
+    pred: &Predicate<C>,
+    lineage: &[ColumnLineage],
+) -> Result<AggregateCoverage, CoverageError> {
+    let lineage: Vec<Option<ColumnLineage>> = lineage.iter().cloned().map(Some).collect();
+    for conjunct in pred.0.conjuncts() {
+        let (column, constraint) = constraint_of(conjunct).ok_or(CoverageError::NoCoverage)?;
+        let column = source_column(&lineage, column).ok_or(CoverageError::NoCoverage)?;
+        for selection in &mut coverage.selection {
+            let combined = combined_with(selection.columns.get(&column), constraint.clone())
+                .ok_or(CoverageError::NoCoverage)?;
+            selection.columns.insert(column.clone(), combined);
+        }
+    }
     Ok(coverage)
 }
 

@@ -481,11 +481,11 @@ fn try_lower_subquery_conjunct(
         return Ok(None);
     };
     let conjuncts = pred.conjuncts();
-    let Some(idx) = conjuncts.iter().position(is_join_conjunct) else {
+    let Some(idx) = conjuncts.iter().position(|c| is_join_conjunct(c)) else {
         return Ok(None);
     };
     let left_width = child.schema.fields.len();
-    let (kind, subquery, join_pred) = match &conjuncts[idx] {
+    let (kind, subquery, join_pred) = match conjuncts[idx] {
         // Uncorrelated by construction (the IR's `Exists` carries no outer
         // column references), so the join condition is unconditionally true.
         ScalarExpr::Exists { subquery, negated } => {
@@ -521,7 +521,7 @@ fn try_lower_subquery_conjunct(
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != idx)
-        .map(|(_, c)| c.clone())
+        .map(|(_, c)| (*c).clone())
         .collect();
     let rest = match rest.len() {
         0 => return Ok(Some(join)),

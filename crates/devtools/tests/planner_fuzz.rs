@@ -305,8 +305,10 @@ fn smaller_topk_witness_costs_over_the_same_input() {
 }
 
 /// (l): a filtered share of a grouped rate reads the rate from q's result
-/// (ASAPWorkloads #12); the plain graft cannot cost (its numerator is an
-/// unplanned raw rate), so the witness planned with the operand must.
+/// (ASAPWorkloads #12): a witness builds and costs. The numerator's label
+/// matcher keeps its share of the rows (IN-list selectivity), so the plain
+/// graft over the raw rate of that one label value can be the cheapest, and
+/// the witness plans with the operand costed.
 #[test]
 fn ratio_witness_costs_over_the_shared_rate() {
     let q = promql(
@@ -316,7 +318,7 @@ fn ratio_witness_costs_over_the_shared_rate() {
     );
     assert!(matches!(
         witness_of(Relation::BinaryOverResult, generated(q, false)),
-        Witness::GraftWithOperand { .. }
+        Witness::GraftWithOperand { .. } | Witness::Graft { .. }
     ));
 }
 

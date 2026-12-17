@@ -4,7 +4,7 @@
 //!
 //! | Family | Variables | Constraints |
 //! |---|---|---|
-//! | baseline (section 3) over execution contexts (section 5) | $x_{\kappa,v}$ (with $x^{\mathrm{mat}}_v = x_{\mathrm{Materialized}(v),v}$), $y_{\kappa,u,c,i}$, $z_{q,v}$, $t$, $r_s$ ([`SelectionVariables`]) | (A) [`input_satisfaction_constraints`], (B) [`producer_selection_constraints`], (C)/(D) [`query_coverage_constraints`], (E) [`acyclicity_constraints`], (F) and one consumer per context of a query-time result that is not materialized [`use_constraints`], each source's raw data on disk once [`selection_cost_terms`]; (G), (H): $y$ exists only on admissible edges where the producer delivers on the consumer's context |
+//! | baseline (section 3) over execution contexts (section 5) | $x_{\kappa,v}$ (with $x^{\mathrm{mat}}_v = x_{\mathrm{Materialized}(v),v}$), $y_{\kappa,u,c,i}$, $z_{q,v}$, $t$, $r_s$ ([`SelectionVariables`]) | (A) [`input_satisfaction_constraints`], (B) [`producer_selection_constraints`], (C)/(D) [`query_coverage_constraints`], (E) [`acyclicity_constraints`], (F) and one consumer per context of a query-time result that is not materialized [`use_constraints`], each source's raw data kept once [`selection_cost_terms`]; (G), (H): $y$ exists only on admissible edges where the producer delivers on the consumer's context |
 //! | retention (section 5) | $h_v$, held as a share of its longest need ([`super::retention::RetentionShare`]) | (R) [`super::retention::retention_constraints`] |
 //! | result and answer caches (`cost-terms-from-calibration.md`, section 2) | $t$, $b$, $H$, $w_{q,e}$ | [`super::kept_results::kept_result_terms`] |
 //! | resident windows under a window cache (`cost-terms-from-calibration.md`, section 1) | $r_v$, held as a share of the most windows any kept read keeps | (W) [`super::retention::resident_window_terms`] |
@@ -89,10 +89,10 @@ pub(crate) struct SelectionVariables {
     /// times a share in $[0, 1]$, for a candidate with a retention cost and
     /// an execution kept ([`retention_variables`]).
     pub(super) h: BTreeMap<PhysicalCandidateId, RetentionShare>,
-    /// Per raw-data source a query-time scan keeps on disk at a cost: the
+    /// Per raw-data source a query-time scan keeps at a cost: the
     /// cost per second of keeping it, at least each selected scan's,
     /// scaled by the objective's scale ([`selection_cost_terms`]).
-    raw_data_on_disk: BTreeMap<Source, Variable>,
+    raw_data_kept: BTreeMap<Source, Variable>,
     /// $a_{q,e}$: query $q$'s selected path reads execution $e$, where
     /// (X) needs it ([`exact_only_variables`]).
     read_by_query: BTreeMap<(QueryId, usize), Variable>,
@@ -175,9 +175,9 @@ fn selection_variables(
         .map(|&size| (size > 1).then(|| problem.add(variable().min(0).max((size - 1) as f64))))
         .collect();
     let h = retention_variables(inputs, kept, problem);
-    let mut raw_data_on_disk = BTreeMap::new();
+    let mut raw_data_kept = BTreeMap::new();
     for source in inputs.costs.raw_data_source.values() {
-        raw_data_on_disk
+        raw_data_kept
             .entry(source.clone())
             .or_insert_with(|| problem.add(variable().min(0)));
     }
@@ -188,7 +188,7 @@ fn selection_variables(
         z,
         t,
         h,
-        raw_data_on_disk,
+        raw_data_kept,
         read_by_query,
     }
 }
@@ -312,7 +312,7 @@ fn use_constraints(
         .collect()
 }
 
-/// One row that keeps a source's raw data on disk, unscaled: ($r_s$,
+/// One row that keeps a source's raw data, unscaled: ($r_s$,
 /// coefficient, variable) for $r_s \ge$ coefficient × variable.
 pub(super) type RawDataRow = (Variable, f64, Variable);
 
@@ -321,13 +321,13 @@ pub(super) type RawDataRow = (Variable, f64, Variable);
 /// each retention cost ($\pi_v h_v$, over [`RetentionShare::share`]) of a
 /// candidate that is not a query-time
 /// scan, and the rows ($r_s$, coefficient, variable) that keep each
-/// source's raw data on disk once, for the selected scan that keeps the
+/// source's raw data once, for the selected scan that keeps the
 /// most: $r_s \ge \pi_v h_v$ for each query-time `Scan` $v$ of source $s$
 /// with $h_v$ (and $\pi_v > 0$), $r_s \ge d_v x_{\kappa,v}$ for each kept
 /// execution of one without, $d_v$ its cost per second of the raw data it
 /// keeps retaining everything, and $r_s \ge d_e w_e$ for each read $e$
 /// (edge $y$ or output $z$) of a scan whose raw data is not linear in its
-/// retention ([`ExecutionCosts::raw_data_reads`]). `raw_data_on_disk_of`
+/// retention ([`ExecutionCosts::raw_data_reads`]). `raw_data_kept_of`
 /// gives source $s$'s $r_s$: cost model 1's one objective holds it in
 /// [`SelectionVariables`]; cost model 3 adds one per quantity.
 pub(super) fn selection_cost_terms<'c>(
@@ -335,7 +335,7 @@ pub(super) fn selection_cost_terms<'c>(
     costs: &'c ExecutionCosts,
     variables: &SelectionVariables,
     kept: &[bool],
-    mut raw_data_on_disk_of: impl FnMut(&'c Source) -> Variable,
+    mut raw_data_kept_of: impl FnMut(&'c Source) -> Variable,
 ) -> (Vec<(f64, Variable)>, Vec<RawDataRow>) {
     let mut terms: Vec<(f64, Variable)> = Vec::new();
     for (index, &x) in variables.x.iter().enumerate() {
@@ -374,13 +374,13 @@ pub(super) fn selection_cost_terms<'c>(
     let mut scans: Vec<(&PhysicalCandidateId, &Source)> = costs.raw_data_source.iter().collect();
     scans.sort_unstable_by_key(|(v, _)| **v);
     for (v, source) in scans {
-        let r = raw_data_on_disk_of(source);
+        let r = raw_data_kept_of(source);
         if let Some(h) = variables.h.get(v) {
             let per_retained_second = cost_per_retained_second(v);
             if per_retained_second > 0.0 {
                 raw_data_rows.push((r, per_retained_second * h.longest_need_s, h.share));
             }
-        } else if let Some(&d) = costs.unbounded_raw_data_on_disk_cost_per_second.get(v) {
+        } else if let Some(&d) = costs.unbounded_raw_data_kept_cost_per_second.get(v) {
             for &index in executions_of.get(v).into_iter().flatten() {
                 raw_data_rows.push((r, d, variables.x[index]));
             }
@@ -392,11 +392,7 @@ pub(super) fn selection_cost_terms<'c>(
                 .variable(read.execution, &variables.y, &variables.z),
             read.raw_data_kept > 0.0,
         ) {
-            raw_data_rows.push((
-                raw_data_on_disk_of(&read.source),
-                read.raw_data_kept,
-                reader,
-            ));
+            raw_data_rows.push((raw_data_kept_of(&read.source), read.raw_data_kept, reader));
         }
     }
     (terms, raw_data_rows)
@@ -763,7 +759,7 @@ pub(crate) fn solve_selection_reporting_lp_bound(
     // query-time scan's retention is in its source's r_s.
     let (mut terms, raw_data_rows) =
         selection_cost_terms(inputs.selectable, costs, &variables, &kept, |source| {
-            variables.raw_data_on_disk[source]
+            variables.raw_data_kept[source]
         });
     terms.extend(resident_terms);
     terms.extend(kept_terms);
@@ -788,13 +784,13 @@ pub(crate) fn solve_selection_reporting_lp_bound(
     .into_iter()
     .flatten()
     .collect();
-    // The raw data on disk is scaled by its rows ([`selection_cost_terms`]).
+    // The raw data kept is scaled by its rows ([`selection_cost_terms`]).
     let objective: Expression = terms
         .iter()
         .map(|&(cost, v)| cost * scale * v)
         .chain(
             variables
-                .raw_data_on_disk
+                .raw_data_kept
                 .values()
                 .map(|&r| Expression::from(r)),
         )
@@ -942,7 +938,7 @@ fn lp_relaxation_objective(mut model: highs::Model) -> Option<f64> {
 /// `SelectableExecutions::executions`) and edges (`edges`, by position in
 /// `SelectableExecutions::edges`), the retention they and the query
 /// outputs `answering` (by execution position) need
-/// ([`least_retention_ms`]), and each source's raw data on disk at its
+/// ([`least_retention_ms`]), and each source's raw data kept at its
 /// largest selected scan; with that retention.
 pub(crate) fn selection_cost_per_second(
     inputs: &SelectionInputs<'_>,
@@ -952,13 +948,13 @@ pub(crate) fn selection_cost_per_second(
 ) -> (f64, HashMap<PhysicalCandidateId, u64>) {
     let costs = inputs.costs;
     let retention_ms = least_retention_ms(inputs, edges.iter().copied(), answering.iter().copied());
-    let mut raw_data_on_disk: BTreeMap<&Source, f64> = BTreeMap::new();
+    let mut raw_data_kept: BTreeMap<&Source, f64> = BTreeMap::new();
     let mut retention_cost_per_second = 0.0;
     for (&v, &ms) in &retention_ms {
         let cost = costs.retention_cost_per_second(v, ms);
         match costs.raw_data_source.get(&v) {
             Some(source) => {
-                let kept = raw_data_on_disk.entry(source).or_default();
+                let kept = raw_data_kept.entry(source).or_default();
                 *kept = kept.max(cost);
             }
             None => retention_cost_per_second += cost,
@@ -968,9 +964,9 @@ pub(crate) fn selection_cost_per_second(
         let v = inputs.selectable.executions()[index].candidate;
         if let (Some(source), Some(&cost)) = (
             costs.raw_data_source.get(&v),
-            costs.unbounded_raw_data_on_disk_cost_per_second.get(&v),
+            costs.unbounded_raw_data_kept_cost_per_second.get(&v),
         ) {
-            let kept = raw_data_on_disk.entry(source).or_default();
+            let kept = raw_data_kept.entry(source).or_default();
             *kept = kept.max(cost);
         }
     }
@@ -981,7 +977,7 @@ pub(crate) fn selection_cost_per_second(
             .reader
             .is_selected(read.execution, &selected_edges, &selected_outputs)
         {
-            let kept = raw_data_on_disk.entry(&read.source).or_default();
+            let kept = raw_data_kept.entry(&read.source).or_default();
             *kept = kept.max(read.raw_data_kept);
         }
     }
@@ -994,7 +990,7 @@ pub(crate) fn selection_cost_per_second(
             .filter_map(|&position| costs.per_edge[position])
             .sum::<f64>()
         + retention_cost_per_second
-        + raw_data_on_disk.values().sum::<f64>()
+        + raw_data_kept.values().sum::<f64>()
         + resident_windows_quantity(costs, inputs.selectable, edges, answering)
         + kept_results_quantity(inputs, costs, selected, answering, &retention_ms);
     (cost, retention_ms)

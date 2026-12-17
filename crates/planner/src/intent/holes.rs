@@ -375,7 +375,7 @@ fn rewrite(
             let (joins, kept) = split(
                 predicates
                     .iter()
-                    .flat_map(|p| p.0.conjuncts().to_vec())
+                    .flat_map(|p| p.0.conjuncts().into_iter().cloned())
                     .collect(),
                 &schema,
                 holes,
@@ -392,7 +392,11 @@ fn rewrite(
             joined(scan, joins, holes)
         }
         Operator::NonASAP(NonASAPOp::Filter { pred, child }) => {
-            let (joins, kept) = split(pred.0.conjuncts().to_vec(), &child.schema, holes);
+            let (joins, kept) = split(
+                pred.0.conjuncts().into_iter().cloned().collect(),
+                &child.schema,
+                holes,
+            );
             let joined = joined(child, joins, holes);
             match kept.len() {
                 0 => joined,
@@ -410,7 +414,11 @@ fn rewrite(
             having: Some(having),
             child,
         }) => {
-            let (joins, kept) = split(having.0.conjuncts().to_vec(), &node.schema, holes);
+            let (joins, kept) = split(
+                having.0.conjuncts().into_iter().cloned().collect(),
+                &node.schema,
+                holes,
+            );
             let aggregate = with_schema(Operator::NonASAP(NonASAPOp::Aggregate {
                 reduction,
                 measures,

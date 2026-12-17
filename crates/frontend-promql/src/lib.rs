@@ -158,6 +158,7 @@ mod tests {
                     ("other".to_string(), sampled(30_000)),
                 ]
                 .into(),
+                heaviest_value_placeholders: Vec::new(),
             }),
         }
     }
@@ -312,6 +313,7 @@ mod tests {
                 ("u".to_string(), typed(None)),
             ]
             .into(),
+            heaviest_value_placeholders: Vec::new(),
         };
         let warnings = |query: &str| metric_type_warnings(query, &data).unwrap();
         assert_eq!(
@@ -352,6 +354,7 @@ mod tests {
                 ("g".to_string(), typed(PrometheusMetricType::Gauge)),
             ]
             .into(),
+            heaviest_value_placeholders: Vec::new(),
         };
         let warnings = |query: &str| metric_type_warnings(query, &data).unwrap();
         assert_eq!(

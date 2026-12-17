@@ -59,7 +59,7 @@
 
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
-use asap_types::ir::Slot;
+use asap_types::ir::{ScalarExpr, Slot};
 use asap_types::summary_type::{
     ExactKind, SamplingKind, SamplingParams, SketchParams, StatModelKind, StatModelParams,
     WaveletKind, WaveletParams,
@@ -68,6 +68,79 @@ use asap_types::summary_type::{
 use crate::node::cost_terms::{CostConstant, NodeCostTerms};
 use crate::node::state_bytes::StateInputRows;
 use crate::StateFamily;
+
+/// A row a scan reads from the reference executor's store, beside its
+/// bytes (priced apart, `ResourceSpeed::ms_per_scanned_byte`): the store
+/// hands each batch on whole, so a row costs its batch's share, 0.2 ns in
+/// batches of 10,000 rows and 1.9 ns in batches of 1,000 (2,000,000 rows
+/// of 1,000 to 100,000 series, median of 5 runs on one idle core; the
+/// series count does not change it). A deployment whose store finds and
+/// decodes each series pays per row and per series, which its measured
+/// cost file gives (`OperatorCost::ns_per_series`).
+pub(crate) const SCAN_OPERATIONS_PER_ROW: f64 = 1.0;
+
+/// Per row a filter, or a scan's predicates, reads: evaluating the
+/// predicate and building the kept rows' batch, beside the values it
+/// compares (`FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE`). Fitted with
+/// it on the reference executor over 2,000,000 rows in batches of 10,000:
+/// a one-value IN-list measures 3.5 ns per row, ten values 25.7, a hundred
+/// 244 (a filter node and a scan's predicate alike); in batches of 1,000
+/// each costs about 10 ns per row more.
+pub(crate) const FILTER_OPERATIONS_PER_ROW: f64 = 1.0;
+
+/// Per value a filter compares each row with: an IN-list's values, an
+/// equality's one (see `FILTER_OPERATIONS_PER_ROW`; fitted 2.4).
+pub(crate) const FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE: f64 = 2.4;
+
+/// The operations one row read costs a filter, or a scan's predicates,
+/// evaluating `predicates` (their conjunction): `FILTER_OPERATIONS_PER_ROW`
+/// and `FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE` per value each row is
+/// compared with ([`compared_values`]). None without a predicate. Example:
+/// `host IN (10 values)` costs 1 + 10 x 2.4 = 25 per row.
+pub(crate) fn filter_terms_per_row<'e, C: 'e, Col: 'e>(
+    predicates: impl IntoIterator<Item = &'e ScalarExpr<C, Col>>,
+) -> NodeCostTerms {
+    let mut predicates = predicates.into_iter().peekable();
+    if predicates.peek().is_none() {
+        return NodeCostTerms::default();
+    }
+    let values: f64 = predicates.map(compared_values).sum();
+    let terms = NodeCostTerms::of(CostConstant::FilterOperationsPerRow, 1.0);
+    match values > 0.0 {
+        true => terms.plus(CostConstant::FilterOperationsPerRowPerComparedValue, values),
+        false => terms,
+    }
+}
+
+/// The values a row is compared with evaluating `predicate`: an IN-list's
+/// values, one per comparison, null test or subquery membership, summed
+/// over a conjunction or disjunction; a literal, a column or a computed
+/// value compares nothing.
+fn compared_values<C, Col>(predicate: &ScalarExpr<C, Col>) -> f64 {
+    match predicate {
+        ScalarExpr::InList { list, .. } => list.len() as f64,
+        ScalarExpr::Compare { .. }
+        | ScalarExpr::IsNull(_)
+        | ScalarExpr::IsNotNull(_)
+        | ScalarExpr::InSubquery { .. }
+        | ScalarExpr::Exists { .. } => 1.0,
+        ScalarExpr::BoolAnd(items) | ScalarExpr::BoolOr(items) => {
+            items.iter().map(compared_values).sum()
+        }
+        ScalarExpr::Not(inner) => compared_values(inner),
+        ScalarExpr::Column(_)
+        | ScalarExpr::Literal(_)
+        | ScalarExpr::Negative { .. }
+        | ScalarExpr::Cast { .. }
+        | ScalarExpr::FunctionCall { .. }
+        | ScalarExpr::Arithmetic { .. }
+        | ScalarExpr::Case { .. }
+        | ScalarExpr::CurrentTimestamp
+        | ScalarExpr::EvalTimestamp
+        | ScalarExpr::PromqlScalarFromVector(_)
+        | ScalarExpr::ScalarSubquery(_) => 0.0,
+    }
+}
 
 /// A row kept by a time range over raw rows, or a state read by a time
 /// range over a chain's tumbling windows: 9–16 ns per row (median 11) over
@@ -380,7 +453,7 @@ fn cache_miss_fraction(entries: f64, entries_in_cache: f64) -> f64 {
 /// The expected distinct values among `draws` uniform draws from a column
 /// of `values` values: `values · (1 − e^(−draws / values))`. Example:
 /// 12,000 rows of 1,000,000 users hold 11,929 distinct users.
-fn expected_distinct_values(draws: f64, values: f64) -> f64 {
+pub(crate) fn expected_distinct_values(draws: f64, values: f64) -> f64 {
     -values * (-draws / values).exp_m1()
 }
 

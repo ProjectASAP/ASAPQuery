@@ -429,11 +429,16 @@ pub(crate) fn estimate_operator_with_terms(
             OperatorStatistics::Scan {
                 source_read_bytes, ..
             },
-        ) => ResourceEstimate::new(
-            left.rows as f64,
-            per_row_width(left.rows, left.bytes)?,
-            *source_read_bytes,
-        ),
+        ) => {
+            let terms = NodeCostTerms::of(CostConstant::ScanOperationsPerRow, left.rows as f64);
+            let estimate = ResourceEstimate::new(
+                terms.operations(),
+                per_row_width(left.rows, left.bytes)?,
+                *source_read_bytes,
+            );
+            named_terms = Some(terms);
+            estimate
+        }
         (
             PhysicalOperator::Filter {
                 predicate_operations_per_row,

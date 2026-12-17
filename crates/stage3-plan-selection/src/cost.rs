@@ -43,9 +43,10 @@
 //! allows. Retention is linear in that amount: $\pi_v$ is what retaining
 //! one more output (a window, or a second) costs there, and $W^{\mathrm{mat}}_v$ of a
 //! materialized candidate is its cost less $\pi_v h_v$. A query-time
-//! scan's retention is raw data on disk, kept once per source for the
-//! selected scan that keeps the most: $r_s \ge \pi_v h_v$
-//! ([`asap_cost::raw_data_disk_cost_per_second`]). A candidate one of whose
+//! scan's retention is raw data, on disk or in memory as the data plane
+//! keeps it, kept once per source for the selected scan that keeps the
+//! most: $r_s \ge \pi_v h_v$
+//! ([`asap_cost::raw_data_cost_per_second`]). A candidate one of whose
 //! consumers reads it unbounded (a `Scan` read whole, a `TimeShift`
 //! anchored with `@`) has no $h_v$: it is costed retaining everything.
 
@@ -56,8 +57,9 @@ use asap_cost::plan::execution_demand::{
     context_executions_per_second, executions_per_second as rate_of_materialized,
 };
 use asap_cost::{
-    node_resource_usage_and_cost, output_interval_ms, raw_data_disk_cost_per_second, AnswerCache,
-    CachedViewWindows, CostInputs, NodeResourceUsageAndCost, ProducerOutput, RawRowsShortOfRange,
+    keep_columns_restricted_in, node_resource_usage_and_cost, output_interval_ms,
+    raw_data_cost_per_second, AnswerCache, CachedViewWindows, CostInputs, NodeResourceUsageAndCost,
+    ProducerOutput, RawRowsShortOfRange,
 };
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -68,7 +70,7 @@ use asap_types::plan::physical_asap_dag::{
 };
 use asap_types::stages::{
     queries_of_context, EvaluationGrid, ExecutionContext, Lifetime, Memo, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId,
+    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId, StorageMedium,
 };
 use asap_types::workload::{DataWorkload, Hole, QueryWorkloadEntry};
 
@@ -125,9 +127,9 @@ pub(crate) struct ExecutionCosts {
     /// keeps the most, as `plan_cost` charges it ($r_s$).
     pub(crate) raw_data_source: HashMap<PhysicalCandidateId, Source>,
     /// The cost per second of the raw data a query-time `Scan` without
-    /// $h_v$ keeps on disk, retaining everything.
-    pub(crate) unbounded_raw_data_on_disk_cost_per_second: HashMap<PhysicalCandidateId, f64>,
-    /// Each read of a query-time `Scan` whose raw data on disk is not
+    /// $h_v$ keeps, retaining everything.
+    pub(crate) unbounded_raw_data_kept_cost_per_second: HashMap<PhysicalCandidateId, f64>,
+    /// Each read of a query-time `Scan` whose raw data kept is not
     /// linear in its retention, with what that read alone keeps: such a
     /// scan keeps `min(rows per second × retention, rows the source holds)`
     /// (`asap_cost`), so its $\pi_v$ is 0 and its raw data is charged per
@@ -192,7 +194,7 @@ impl ExecutionCosts {
     }
 }
 
-/// A read of a query-time `Scan` whose raw data on disk is not linear in
+/// A read of a query-time `Scan` whose raw data kept is not linear in
 /// its retention ([`ExecutionCosts::raw_data_reads`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RawDataRead {
@@ -210,7 +212,7 @@ pub(crate) struct RawDataRead {
 
 /// A candidate costed at a rate (`execution_quantities`'s `cost_reading`;
 /// its `at_rate` per execution): its own quantity and a query-time scan's
-/// raw data on disk apart ([`quantity_of`]), the executions per second it
+/// raw data kept apart ([`quantity_of`]), the executions per second it
 /// was costed at, and the bytes of results it keeps and of its output,
 /// which the result and answer caches hold.
 struct QuantityAtRate {
@@ -594,7 +596,7 @@ pub(crate) fn execution_quantities(
     // what one more Δ ms of retention (one more output; a retention is a
     // whole number of outputs) costs, per second retained, at its
     // retention's largest; its whole own cost when it is materialized, its
-    // raw data on disk for a query-time scan (each of its runs reads what
+    // raw data kept for a query-time scan (each of its runs reads what
     // it reads at that retention, ρ_κ c_{κ,v}).
     let mut retention_cost_per_retained_second = HashMap::new();
     for (&v, &most_read_ms) in &most_read_ms {
@@ -634,9 +636,9 @@ pub(crate) fn execution_quantities(
         }
     }
     // Each query-time scan's source and, without $h_v$, the raw data it
-    // keeps on disk retaining everything.
+    // keeps, retaining everything.
     let mut raw_data_source = HashMap::new();
-    let mut unbounded_raw_data_on_disk_cost_per_second = HashMap::new();
+    let mut unbounded_raw_data_kept_cost_per_second = HashMap::new();
     for v in (0..count)
         .filter(|&v| query_time_scan[v])
         .map(PhysicalCandidateId)
@@ -653,7 +655,7 @@ pub(crate) fn execution_quantities(
                 .as_ref()
                 .map(|inputs| cost(v, &nodes[v.0], inputs, 1.0))
             {
-                unbounded_raw_data_on_disk_cost_per_second.insert(v, at_rate.raw_data);
+                unbounded_raw_data_kept_cost_per_second.insert(v, at_rate.raw_data);
             }
         }
     }
@@ -840,7 +842,7 @@ pub(crate) fn execution_quantities(
         newest_output_retention_ms,
         least_retention_ms_per_execution: Vec::new(),
         raw_data_source,
-        unbounded_raw_data_on_disk_cost_per_second,
+        unbounded_raw_data_kept_cost_per_second,
         raw_data_reads,
         short_of_source_rows,
         resident_reads: Vec::new(),
@@ -1178,6 +1180,12 @@ fn logical_output<'a: 'b, 'b, 'c>(
             .output_facts
             .unchanged_columns
             .retain(|column| usage.output_facts.unchanged_columns.contains(column));
+        // A column restricted by every candidate, at the most values any
+        // keeps: the baseline is the most any outputs.
+        keep_columns_restricted_in(
+            &mut known.output_facts.kept_values_per_column,
+            &usage.output_facts.kept_values_per_column,
+        );
     }
     output
 }
@@ -1238,7 +1246,7 @@ fn ingestion_window_ms(
 }
 
 /// A candidate's `quantity` from its usage: its own, and a query-time
-/// scan's raw data on disk apart ([`cost_per_second`]).
+/// scan's raw data kept apart ([`cost_per_second`]).
 fn quantity_of(
     quantity: Quantity,
     usage: &NodeResourceUsageAndCost<'_>,
@@ -1256,6 +1264,13 @@ fn quantity_of(
             false => usage.work_ms_per_execution / 1_000.0,
         };
         (asap_cost::ingest_threads_building_copies(cost_inputs, own_cores) - 1) as f64
+    };
+    // A query-time scan's raw data, where the data plane keeps it.
+    let raw_bytes_in = |medium: StorageMedium| -> f64 {
+        match usage.raw_scan {
+            Some((_, bytes)) if cost_inputs.data_plane_execution.raw_data_medium == medium => bytes,
+            Some(_) | None => 0.0,
+        }
     };
     Ok(match quantity {
         Quantity::CostPerSecond => return cost_per_second(usage, cost_inputs),
@@ -1285,18 +1300,18 @@ fn quantity_of(
         Quantity::PeakMemoryBytes => (
             usage.cost.memory_and_disk.peak_memory_bytes as f64
                 + copies() * usage.maintained.unwrap_or(0) as f64,
-            0.0,
+            raw_bytes_in(StorageMedium::Memory),
         ),
         Quantity::DiskBytes => (
             usage.cost.memory_and_disk.disk_bytes as f64,
-            usage.raw_scan.map_or(0.0, |(_, bytes)| bytes),
+            raw_bytes_in(StorageMedium::Disk),
         ),
     })
 }
 
 /// A candidate's cost per second from its usage under cost model 1: its
-/// own, and the raw data a query-time scan keeps on disk
-/// ([`asap_cost::raw_data_disk_cost_per_second`]).
+/// own, and the raw data a query-time scan keeps
+/// ([`asap_cost::raw_data_cost_per_second`]).
 fn cost_per_second(
     usage: &NodeResourceUsageAndCost<'_>,
     cost_inputs: &CostInputs,
@@ -1306,7 +1321,7 @@ fn cost_per_second(
         .cost_per_second
         .ok_or("the selection MILP costs under cost model 1 only")?;
     let raw_data = match usage.raw_scan {
-        Some((_, bytes)) => raw_data_disk_cost_per_second(bytes, cost_inputs)
+        Some((_, bytes)) => raw_data_cost_per_second(bytes, cost_inputs)
             .ok_or("the selection MILP costs under cost model 1 only")?,
         None => 0.0,
     };

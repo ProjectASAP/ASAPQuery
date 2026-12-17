@@ -43,6 +43,7 @@ fn workload(language: QueryLanguage, query: &str) -> PlanningWorkload {
                 },
             )]
             .into(),
+            heaviest_value_placeholders: Vec::new(),
         }),
     }
 }

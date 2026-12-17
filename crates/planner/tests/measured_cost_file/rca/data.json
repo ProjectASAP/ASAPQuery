@@ -1,0 +1,46 @@
+{
+ "arrival": {
+  "ingesting": {
+   "rows_per_second": 30000,
+   "max_out_of_order_ms": 2000
+  }
+ },
+ "sources": {
+  "requests": {
+   "series_count": 10000,
+   "sample_interval": 500,
+   "distinct_values_per_label": {
+    "service": 500,
+    "node": 10000
+   },
+   "rows_held": 6000000,
+   "column_signs": {
+    "value": "non_negative"
+   },
+   "column_magnitudes": {
+    "value": {
+     "min_abs": 1.0,
+     "max_abs": 100000.0
+    }
+   }
+  },
+  "node_metrics": {
+   "series_count": 10000,
+   "sample_interval": 1000,
+   "distinct_values_per_label": {
+    "service": 500,
+    "node": 10000
+   },
+   "rows_held": 3000000,
+   "column_signs": {
+    "value": "non_negative"
+   },
+   "column_magnitudes": {
+    "value": {
+     "min_abs": 1.0,
+     "max_abs": 1000.0
+    }
+   }
+  }
+ }
+}

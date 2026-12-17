@@ -22,7 +22,7 @@ pub struct SearchSpacePruning {
     /// Read once, its `None` form does all the `OneEvaluation` one does at
     /// no more cost: the only `OneEvaluation` medium offered is memory,
     /// which holds at least what `None` holds while its one consumer runs;
-    /// retention and raw data on disk are charged alike to both forms, and
+    /// retention and raw data kept are charged alike to both forms, and
     /// kept results to `OneEvaluation` only; and `None` delivers on every
     /// context. Readers are
     /// counted per logical consumer: an optimal plan never selects two

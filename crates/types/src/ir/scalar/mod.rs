@@ -144,11 +144,13 @@ impl ScalarExpr {
 }
 
 impl<C, Col> ScalarExpr<C, Col> {
-    /// If this expression is a `BoolAnd`, its elements; otherwise `self` alone.
-    pub fn conjuncts(&self) -> &[Self] {
+    /// The conjuncts of this expression: the items of a `BoolAnd`, those of
+    /// nested `BoolAnd`s flattened (`a AND (b AND c)` gives `a`, `b`, `c`);
+    /// otherwise `self` alone.
+    pub fn conjuncts(&self) -> Vec<&Self> {
         match self {
-            ScalarExpr::BoolAnd(v) => v.as_slice(),
-            _ => std::slice::from_ref(self),
+            ScalarExpr::BoolAnd(items) => items.iter().flat_map(Self::conjuncts).collect(),
+            _ => vec![self],
         }
     }
 
@@ -907,6 +909,19 @@ mod tests {
             name: name.into(),
             args,
         }
+    }
+
+    /// `a AND (b AND c)` has the conjuncts `a`, `b` and `c`; an expression
+    /// that is not an `AND` is its own one conjunct.
+    #[test]
+    fn nested_ands_flatten_into_one_list_of_conjuncts() {
+        let (a, b, c) = (int(1), int(2), int(3));
+        let nested = ScalarExpr::BoolAnd(vec![
+            a.clone(),
+            ScalarExpr::BoolAnd(vec![b.clone(), c.clone()]),
+        ]);
+        assert_eq!(nested.conjuncts(), vec![&a, &b, &c]);
+        assert_eq!(a.conjuncts(), vec![&a]);
     }
 
     fn int(v: i64) -> ScalarExpr {

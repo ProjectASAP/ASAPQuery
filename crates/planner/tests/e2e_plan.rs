@@ -80,6 +80,7 @@ fn sql_workload(
                 },
             )]
             .into(),
+            heaviest_value_placeholders: Vec::new(),
         }),
     }
 }

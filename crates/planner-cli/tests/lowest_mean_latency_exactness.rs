@@ -216,7 +216,7 @@ fn the_measured_workloads_keep_their_optimum_in_a_bounded_model() {
             format!("{snapshots}/distinct-two-forms.json"),
             "raw-retained",
             false,
-            36.7112080558,
+            36.711207989,
             DISTINCT_VARIABLES,
             DISTINCT_ROWS,
         ),

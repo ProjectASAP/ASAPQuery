@@ -103,7 +103,24 @@ fn a_finest_common_group_no_query_asks_for_serves_both() {
         }),
     )
     .expect("Filter(host = \"xxx\", G*)");
-    assert_eq!(candidates_of(memo, filter).len(), listed);
+    // The filter over G* per θ, and per θ the merge by G*'s keys over the
+    // same filter below G*'s window merge (`filter_below_window_merge`).
+    let (filters, below_merge): (Vec<_>, Vec<_>) =
+        candidates_of(memo, filter).iter().partition(|c| {
+            matches!(
+                c.expression.operator,
+                Operator::NonASAP(NonASAPOp::Filter { .. })
+            )
+        });
+    assert_eq!(filters.len(), listed);
+    assert_eq!(below_merge.len(), listed);
+    assert!(below_merge.iter().all(|c| matches!(
+        c.expression.operator,
+        Operator::ASAP(ASAPOp::SummaryMerge {
+            group_by: Some(_),
+            ..
+        })
+    )));
     assert_eq!(
         merges(by_job),
         vec![

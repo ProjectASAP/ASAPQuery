@@ -32,7 +32,7 @@ use crate::selectable::{QueryId, SelectableExecutions};
 /// same θ through the same producers, and (F) holds: a `OneEvaluation`
 /// $b$'s is the looser $x \le$ uses, and a None $b$'s, uses $= x$, holds
 /// because the execution it replaces, selected, is used at least once (its
-/// own (F)) and at most once. A candidate with $h_v$ or raw data on disk is
+/// own (F)) and at most once. A candidate with $h_v$ or raw data kept is
 /// never left out so, its retention depending on its own readers.
 ///
 /// Examples: a `SummaryAgg` KLL build read by one readout in a context,
@@ -84,7 +84,7 @@ fn input_of(inputs: &SelectionInputs<'_>, position: usize) -> usize {
 /// each is no worse than the other, the None one is left out), so the
 /// twins of a class are never all left out, and "no worse" being
 /// transitive, every execution left out has a kept one no worse than it.
-/// A candidate with $h_v$ or raw data on disk is never
+/// A candidate with $h_v$ or raw data kept is never
 /// left out, its retention depending on its own readers.
 pub(crate) fn dominated_in_every_quantity(
     inputs: &SelectionInputs<'_>,
@@ -225,7 +225,7 @@ pub(crate) fn dominated_in_every_quantity(
 /// kept. Among families equal both ways the first dominates, so each
 /// dominated family has an undominated dominator. Pruning single
 /// executions by θ instead is not safe: a readout's more accurate chain
-/// is a family, not one execution. Families with $h_v$ or raw data on disk
+/// is a family, not one execution. Families with $h_v$ or raw data kept
 /// are never left out.
 pub(crate) fn dominated_theta_families(
     inputs: &SelectionInputs<'_>,

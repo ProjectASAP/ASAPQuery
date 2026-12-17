@@ -196,10 +196,10 @@ fn an_ingestion_time_scan_feeding_chains_of_two_widths_is_charged_once_per_secon
 }
 
 /// The same objective as `plan_cost` with per-request overhead and disk
-/// charged: a raw-data source two query-time scans read is kept on disk
+/// charged: a raw-data source two query-time scans read is kept
 /// once, at the larger read, and each query request pays its overhead.
 #[test]
-fn the_objective_includes_request_overhead_and_charges_raw_data_on_disk_once_per_source() {
+fn the_objective_includes_request_overhead_and_charges_raw_data_kept_once_per_source() {
     let settings = overhead_and_disk_costs();
     let workloads = [
         (
@@ -296,7 +296,7 @@ fn disk_only_costs() -> CostInputs {
 /// scale on the raw-data variable's objective coefficient instead, the
 /// solver dropped the unscaled coefficients and could select either.
 #[test]
-fn raw_data_on_disk_costing_less_than_the_solver_tolerance_still_steers_selection() {
+fn raw_data_kept_costing_less_than_the_solver_tolerance_still_steers_selection() {
     let w = workload(&[
         ("sum_over_time(m[5m] offset 30m)", 60_000, ""),
         ("sum_over_time(m[5m])", 60_000, ""),
@@ -1305,4 +1305,62 @@ fn the_objective_is_the_plan_cost_with_a_streamed_copy_per_reader() {
             assert!(lifetime != Lifetime::None || readers == 1, "{plan:#?}");
         }
     }
+}
+
+/// Default unit costs for a deployment that keeps the raw rows its
+/// query-time scans read in memory, at `raw_data_bytes_per_row` bytes each
+/// (`DataPlaneExecution::raw_data_medium`).
+fn raw_data_in_memory(raw_data_bytes_per_row: Option<f64>) -> CostInputs {
+    let mut settings = CostInputs::default();
+    settings.data_plane_execution.raw_data_medium = asap_types::stages::StorageMedium::Memory;
+    settings.data_plane_execution.raw_data_bytes_per_row = raw_data_bytes_per_row;
+    settings
+}
+
+/// Whether `plan` scans raw data at query time.
+fn scans_raw_data(plan: &PhysicalASAPDAG) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.output_state.timing == ExecutionTiming::QueryTime
+            && matches!(
+                node.payload,
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::Scan { .. })
+            )
+    })
+}
+
+/// A deployment keeping raw rows in memory at 64 bytes per row (twice the
+/// 32 bytes a decoded row of `m` takes). The plan Stage 3 selects for
+/// `count_over_time(m[1m])` every minute (1,000 rows per second of `m`,
+/// raw data kept) under the default costs scans a minute of raw rows,
+/// 60,000 rows kept on disk (1,920,000 bytes); costed for the in-memory
+/// deployment it keeps them as memory, 60,000 x 64 = 3,840,000 bytes, and
+/// nothing on disk. At the memory byte cost that scan is no longer the
+/// cheapest: Stage 3 selects a plan that keeps no raw data, and its
+/// objective is that plan's `plan_cost`.
+#[test]
+fn raw_data_kept_in_memory_is_charged_as_memory_at_its_bytes_per_row() {
+    let w = workload(&[("count_over_time(m[1m])", 60_000, "")]);
+    let entries: Vec<_> = w.query_workload.entries().collect();
+    let data = w.data_workload.clone().unwrap();
+    let (scanning, _) = selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+    assert!(scans_raw_data(&scanning), "{scanning:#?}");
+    let usage = |settings: &CostInputs| {
+        asap_cost::plan_cost(&scanning, &entries, &data, settings, &[])
+            .unwrap()
+            .0
+            .usage
+    };
+    let on_disk = usage(&CostInputs::default());
+    assert_eq!(on_disk.disk_bytes, 1_920_000, "{on_disk:?}");
+    let in_memory = raw_data_in_memory(Some(64.0));
+    let kept_in_memory = usage(&in_memory);
+    assert_eq!(kept_in_memory.disk_bytes, 0, "{kept_in_memory:?}");
+    let raw_bytes = kept_in_memory.average_memory_bytes - on_disk.average_memory_bytes;
+    assert!(
+        (raw_bytes - 3_840_000.0).abs() <= 0.02 * 3_840_000.0,
+        "raw rows in memory: {raw_bytes} bytes"
+    );
+    let (selected, costs) = selected_plan_objective_and_plan_cost(&w, &in_memory, true);
+    assert_equal("raw in memory", costs);
+    assert!(!scans_raw_data(&selected), "{selected:#?}");
 }

@@ -5,6 +5,7 @@
 
 use crate::node::analytical::AnalyticalCostError;
 use crate::MeasuredOperationCosts;
+use asap_types::stages::StorageMedium;
 
 /// [`PlanCost::source`](crate::PlanCost::source) when every node is priced from the formulas.
 pub const COST_SOURCE: &str = "analytical-cost-v2 (illustrative statistics)";
@@ -290,6 +291,15 @@ pub struct DataPlaneExecution {
     /// `job`, `region` and `service` holds 4 + 4 × 4 = 20 bytes beside its
     /// state.
     pub key_bytes_per_label_column: u64,
+    /// Where the data plane keeps the raw rows its query-time scans read:
+    /// `Disk` (default), charged at the disk byte cost, or `Memory`,
+    /// charged at the memory byte cost.
+    pub raw_data_medium: StorageMedium,
+    /// The bytes one raw row takes where the data plane keeps it, as
+    /// measured on the deployment; `None` (default): the row's decoded
+    /// width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_data_bytes_per_row: Option<f64>,
 }
 
 /// The default [`DataPlaneExecution::state_offset_bytes_per_row`]: a `u32`.
@@ -369,6 +379,8 @@ impl Default for DataPlaneExecution {
             answer_cache: None,
             state_offset_bytes_per_row: DEFAULT_STATE_OFFSET_BYTES_PER_ROW,
             key_bytes_per_label_column: DEFAULT_KEY_BYTES_PER_LABEL_COLUMN,
+            raw_data_medium: StorageMedium::Disk,
+            raw_data_bytes_per_row: None,
         }
     }
 }
@@ -379,8 +391,17 @@ impl DataPlaneExecution {
         *self == Self::default()
     }
 
-    /// Bad input: a thread count of 0, or a utilisation outside (0, 1].
+    /// Bad input: a thread count of 0, a utilisation outside (0, 1], or a
+    /// `raw_data_bytes_per_row` that is not finite and positive.
     fn validate(&self) -> Result<(), AnalyticalCostError> {
+        if let Some(bytes) = self.raw_data_bytes_per_row {
+            if !(bytes.is_finite() && bytes > 0.0) {
+                return Err(AnalyticalCostError::InvalidCalibration(
+                    "data_plane_execution.raw_data_bytes_per_row",
+                    bytes,
+                ));
+            }
+        }
         for (name, threads) in [
             (
                 "data_plane_execution.ingest_threads",

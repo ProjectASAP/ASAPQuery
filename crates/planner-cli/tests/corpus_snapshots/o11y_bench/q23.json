@@ -40,15 +40,15 @@
       }
     ],
     "cost": {
-      "cost_per_second": 6.13693659388,
-      "cpu_core_seconds_per_second": 0.0056336645,
+      "cost_per_second": 6.14033659388,
+      "cpu_core_seconds_per_second": 0.0056370645,
       "per_node": {
         "0": {
-          "cost_per_second": 0.0058,
+          "cost_per_second": 0.0092,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 5.8e-6,
+          "cpu_core_seconds_per_second": 9.2e-6,
           "detail": "scan 1000 samples; x 1.0000/s",
-          "ingest_cpu_core_seconds_per_second": 5.8e-6,
+          "ingest_cpu_core_seconds_per_second": 9.2e-6,
           "multiplier": 1,
           "operator": "Scan",
           "priced_outside_measured_scale": false,
@@ -131,7 +131,7 @@
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
         "average_memory_bytes": 4026176.75107,
-        "cpu_ops_per_second": 5628864.5,
+        "cpu_ops_per_second": 5632264.5,
         "disk_bytes": 0,
         "latency_per_query": [
           {
@@ -148,7 +148,7 @@
         "precompute_load": 0.000025,
         "recommended_configuration": {
           "ingest": {
-            "predicted_busy_thread_seconds_per_second": 0.0001068,
+            "predicted_busy_thread_seconds_per_second": 0.0001102,
             "recommended_threads": 1
           },
           "precompute": {

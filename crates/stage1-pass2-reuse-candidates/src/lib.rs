@@ -129,6 +129,7 @@ pub fn generate_logical_asap_memo_candidates(
         &edges_before_chains,
     )?;
     lift::add_key_selections_over_panes(&mut memo, &key_selections)?;
+    rules::filter_below_window_merge::add_filters_below_window_merges(&mut memo)?;
     let order = topological_order(&memo)?;
     let evaluation_grid_of_group =
         evaluation_grids(&evaluation_period_ms_per_query(&memo, entries));

@@ -1,0 +1,86 @@
+{
+ "language": {
+  "sql": "datafusion_sql"
+ },
+ "query_batch": null,
+ "repeating_queries": [
+  {
+   "query": "SELECT host, count(*) AS c FROM flows WHERE ts > now() - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 10",
+   "demand": {
+    "fixed_interval_at": {
+     "interval": 10000,
+     "evaluation_phase": 0
+    }
+   },
+   "requirements": {
+    "accuracy": {
+     "accuracy_metric": "relative",
+     "max_error": 0.05,
+     "failure_probability": 0.05,
+     "accuracy_scope": "whole_result"
+    },
+    "max_latency_ms": 1000.0
+   },
+   "predictability": {
+    "predictable": {
+     "known_at": null
+    }
+   }
+  },
+  {
+   "query": "SELECT user, count(*) AS c FROM auth WHERE host IN ({in_list}) AND ts > now() - INTERVAL '10 minutes' GROUP BY user",
+   "demand": {
+    "fixed_interval_at": {
+     "interval": 10000,
+     "evaluation_phase": 0
+    }
+   },
+   "requirements": {
+    "accuracy": {
+     "accuracy_metric": "relative",
+     "max_error": 0.05,
+     "failure_probability": 0.05,
+     "accuracy_scope": "whole_result"
+    },
+    "max_latency_ms": 1000.0
+   },
+   "predictability": {
+    "predictable": {
+     "known_at": null
+    }
+   }
+  },
+  {
+   "query": "SELECT host, user, count(*) AS c FROM auth WHERE ts > now() - INTERVAL '10 minutes' GROUP BY host, user",
+   "demand": {
+    "fixed_interval_at": {
+     "interval": 4294960000,
+     "evaluation_phase": 0
+    }
+   },
+   "requirements": {
+    "accuracy": {
+     "accuracy_metric": "relative",
+     "max_error": 0.05,
+     "failure_probability": 0.05,
+     "accuracy_scope": "whole_result"
+    },
+    "max_latency_ms": null
+   },
+   "predictability": {
+    "predictable": {
+     "known_at": null
+    }
+   }
+  }
+ ],
+ "group_latency_bounds": [
+  {
+   "query_indices": [
+    0,
+    1
+   ],
+   "max_latency_ms": 2000.0
+  }
+ ]
+}

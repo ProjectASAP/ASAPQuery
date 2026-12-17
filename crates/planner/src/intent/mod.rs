@@ -4,7 +4,7 @@
 //! data plane runs the plan round by round ([`IntentRound`]).
 
 use asap_types::ir::Slot;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use asap_frontend_sil::{
@@ -22,6 +22,7 @@ use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::stages::{Lifetime, PhysicalProperties};
+use asap_types::workload::{bounds::source_name, AssumedDataFact, DataFactAssumption};
 use asap_types::workload::{
     DataWorkload, GroupLatencyBound, PlanningWorkload, Predictability, Query, QueryLanguage,
     QueryRequirements, QueryWorkload, QueryWorkloadEntry, RepeatedDemand, RepeatingEntry,
@@ -172,7 +173,13 @@ pub struct BindSlot {
 /// plan node ids.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoweredIntents {
+    /// The queries, and the data they are planned with: the caller's, with
+    /// the heaviest-value placeholders the lowering adds.
     pub workload: PlanningWorkload,
+    /// What the lowering assumes of the data (cost only), each once: a
+    /// binding of the heaviest values ranked over another source than the
+    /// query reading it.
+    pub assumed_data_facts: Vec<AssumedDataFact>,
     pub lightcone_query_indices: Vec<usize>,
     pub intent_rounds: Vec<IntentRound>,
     /// The hole guard: for each bind slot, no candidate holding its first
@@ -258,6 +265,12 @@ struct BinderFacts {
     output_position: usize,
     column_type: FieldDataType,
     requested_fraction: f64,
+    /// Whether it keeps the top k by count (a count-ranked `ORDER BY …
+    /// DESC LIMIT k`, [`binds_heaviest_values`]): its values are the heaviest of
+    /// their column.
+    binds_heaviest_values: bool,
+    /// The sources its query reads (`flows` for a top-k over `flows`).
+    sources: BTreeSet<String>,
 }
 
 /// Lower `intents` over `catalog`'s tables and `data`'s facts: each query
@@ -307,6 +320,11 @@ pub async fn lower_intents(
     // readers of one variable share its placeholders.
     let mut first_placeholder: BTreeMap<(usize, String), u64> = BTreeMap::new();
     let mut placeholder_count = 0u64;
+    // The data facts the lowering assumes, each once.
+    let mut assumed_data_facts: Vec<AssumedDataFact> = Vec::new();
+    // Every placeholder of each binding of the heaviest values, after those
+    // the caller lists.
+    let mut heaviest_value_placeholders = data.heaviest_value_placeholders.clone();
     for (intent_index, intent) in intents.iter().enumerate() {
         // Each variable's binder, by variable name.
         let mut binders: BTreeMap<String, BinderFacts> = BTreeMap::new();
@@ -347,6 +365,9 @@ pub async fn lower_intents(
             let mut placeholder_texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
             let mut bind_slots = Vec::new();
             let mut depends_on = Vec::new();
+            // The bound variables of the heaviest values it reads, with
+            // the sources their binders rank.
+            let mut heaviest_binders: Vec<(String, BTreeSet<String>)> = Vec::new();
             // The holes of bound variables first: a variable the asker binds
             // takes its type from the query lowered with the others.
             let mut holes: Vec<_> = query.holes.iter().collect();
@@ -427,6 +448,16 @@ pub async fn lower_intents(
                         hole_exclusions.push(timing_or_kept);
                     }
                 }
+                // An `IN $Y` or a `= $Y` of a top-1 reads them as an
+                // `IN`-list; another comparison reads no value set.
+                if let Some(binder) = binder.filter(|binder| binder.binds_heaviest_values) {
+                    heaviest_binders.push((hole.variable.clone(), binder.sources.clone()));
+                    for placeholder in &placeholder_values {
+                        if !heaviest_value_placeholders.contains(placeholder) {
+                            heaviest_value_placeholders.push(placeholder.clone());
+                        }
+                    }
+                }
                 placeholder_texts.insert(hole.variable.clone(), texts);
                 if !bind_slots
                     .iter()
@@ -448,6 +479,24 @@ pub async fn lower_intents(
                     query_id: query_id.clone(),
                     source,
                 })?;
+            // A binding of the heaviest values of another source's column:
+            // costed as this query's sources' heaviest values, an
+            // assumption (cost only).
+            let sources = sources_read(&root);
+            for (variable, ranked_sources) in heaviest_binders.drain(..) {
+                if ranked_sources != sources {
+                    let fact = AssumedDataFact {
+                        sources: sources.iter().cloned().collect(),
+                        assumption: DataFactAssumption::HeaviestValuesOfAnotherSource {
+                            variable,
+                            ranked_sources: ranked_sources.into_iter().collect(),
+                        },
+                    };
+                    if !assumed_data_facts.contains(&fact) {
+                        assumed_data_facts.push(fact);
+                    }
+                }
+            }
             if query.output_variables.iter().any(Option::is_some) {
                 let estimated =
                     memo_of_queries(&[QueryRoot::Operator(root.clone())], &[None], data, &[])
@@ -484,6 +533,8 @@ pub async fn lower_intents(
                             output_position,
                             column_type: fields[output_position].dtype.clone(),
                             requested_fraction,
+                            binds_heaviest_values: binds_heaviest_values(&root, output_position),
+                            sources: sources.clone(),
                         },
                     );
                 }
@@ -572,6 +623,10 @@ pub async fn lower_intents(
     }
     let lightcone_query_indices = (entries.len()..entries.len() + lightcones.len()).collect();
     entries.extend(lightcones);
+    let lowered_data = DataWorkload {
+        heaviest_value_placeholders,
+        ..data.clone()
+    };
     Ok(LoweredIntents {
         workload: PlanningWorkload {
             query_workload: QueryWorkload {
@@ -582,8 +637,9 @@ pub async fn lower_intents(
                 optional_query_count: 0,
                 holes: Vec::new(),
             },
-            data_workload: Some(data.clone()),
+            data_workload: Some(lowered_data),
         },
+        assumed_data_facts,
         lightcone_query_indices,
         intent_rounds,
         hole_exclusions,
@@ -609,6 +665,72 @@ fn top_k_parts(root: &OperatorNode) -> Option<(usize, &OperatorNode)> {
             child,
         )),
         _ => None,
+    }
+}
+
+/// Whether the result column at `output_position` of `root` holds its
+/// column's heaviest values: `root` is a top-k without a partition, ranked
+/// by the row count of an aggregate grouped by that one column, over every
+/// row of its source in the window (no filter but a time range). Example:
+/// `SELECT host, count(*) AS c FROM flows WHERE ts > … GROUP BY host ORDER
+/// BY c DESC LIMIT 10` binding `host`. A ranking by a sum, by several keys
+/// (`GROUP BY host, user`) or over filtered rows (`WHERE dst = 'db'`) is
+/// not.
+fn binds_heaviest_values(root: &OperatorNode, output_position: usize) -> bool {
+    let Some((0, ranked)) = top_k_parts(root) else {
+        return false;
+    };
+    let Some(NonASAPOp::Aggregate {
+        reduction,
+        measures,
+        child,
+        ..
+    }) = ranked.non_asap()
+    else {
+        return false;
+    };
+    let one_key = reduction
+        .expect_value()
+        .group_keys()
+        .is_some_and(|keys| keys.keys().len() == 1);
+    // The top-k's columns: the ranked value, then the inner aggregate's key.
+    let binds_the_key = output_position == 1;
+    one_key
+        && binds_the_key
+        && matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)])
+        && reads_every_row(child)
+}
+
+/// The sources (tables) `node` and the operators below it scan.
+fn sources_read(node: &OperatorNode) -> BTreeSet<String> {
+    let mut sources = BTreeSet::new();
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if let Some(NonASAPOp::Scan { source, .. }) = node.non_asap() {
+            sources.insert(source_name(source).to_string());
+        }
+        stack.extend(node.children().into_iter().map(|child| child.as_ref()));
+    }
+    sources
+}
+
+/// Whether `node` passes on every row of its source within a time range:
+/// a scan without predicates under time ranges, shifts and projections of
+/// plain columns only.
+fn reads_every_row(node: &OperatorNode) -> bool {
+    match node.non_asap() {
+        Some(NonASAPOp::Scan { predicates, .. }) => predicates.is_empty(),
+        Some(NonASAPOp::TimeRange { child, .. } | NonASAPOp::TimeShift { child, .. }) => {
+            reads_every_row(child)
+        }
+        // A projection of plain columns only: a computed column may stand
+        // for another than the one ranked.
+        Some(NonASAPOp::Project { cols, child }) => {
+            cols.iter()
+                .all(|col| matches!(col.expr, ScalarExpr::Column(_)))
+                && reads_every_row(child)
+        }
+        _ => false,
     }
 }
 
@@ -855,14 +977,13 @@ pub async fn plan_intents(
             .await
         }
     };
-    let (lowered, (plan, report)) = match options.mode {
+    let (lowered, (plan, mut report)) = match options.mode {
         IntentPlanningMode::QueryAtATime => {
             let mut capabilities = models.deployment_capabilities.clone();
             capabilities
                 .excluded_candidates
                 .extend(lowered.hole_exclusions.iter().cloned());
-            let planned =
-                plan_query_at_a_time(&lowered, catalog, data, models, &capabilities).await?;
+            let planned = plan_query_at_a_time(&lowered, catalog, models, &capabilities).await?;
             (lowered, planned)
         }
         IntentPlanningMode::IntentOnDemandHoles => {
@@ -903,6 +1024,11 @@ pub async fn plan_intents(
             }
         }
     };
+    for fact in &lowered.assumed_data_facts {
+        if !report.assumed_data_facts.contains(fact) {
+            report.assumed_data_facts.push(fact.clone());
+        }
+    }
     let mut intent_rounds = lowered.intent_rounds;
     for round in &mut intent_rounds {
         for query in &mut round.queries {
@@ -973,11 +1099,12 @@ fn better(
 async fn plan_query_at_a_time(
     lowered: &LoweredIntents,
     catalog: &SqlCatalog,
-    data: &DataWorkload,
     models: PlanningModels<'_>,
     capabilities: &asap_types::deployment_capabilities::DeploymentCapabilities,
 ) -> Result<(InstallablePlan, SelectedPlanReport), IntentError> {
     let capabilities = executor_summaries_when_unrestricted(capabilities);
+    // The lowered data: the caller's with the heaviest-value bindings.
+    let data = lowered.workload.data_workload.clone().unwrap_or_default();
     let entries: Vec<RepeatingEntry> = lowered
         .workload
         .query_workload
@@ -1015,7 +1142,7 @@ async fn plan_query_at_a_time(
     Ok(installable_with_report(
         concatenated(dags),
         &all,
-        data,
+        &data,
         models.cost_inputs,
         &[],
     )?)

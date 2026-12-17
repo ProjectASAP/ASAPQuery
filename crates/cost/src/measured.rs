@@ -149,6 +149,12 @@ pub struct OperatorCost {
     /// per-group output row as a 360th of it per state; at 5 states per
     /// group that row is under-charged.
     pub ns_per_unit: f64,
+    /// For a `Scan`: CPU nanoseconds per series it visits in one
+    /// computation, beside `ns_per_unit` per sample: a store holding raw
+    /// rows by series finds and decodes each series it reads once per
+    /// read. Default 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ns_per_series: f64,
     /// CPU nanoseconds per computation of the node, whatever its units:
     /// per evaluation at query time, per second of arriving rows at
     /// ingestion time. Default 0.
@@ -204,6 +210,8 @@ pub enum StateFamily<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnitPrice {
     pub ns_per_unit: f64,
+    /// CPU ns per series a scan visits (`OperatorCost::ns_per_series`).
+    pub ns_per_series: f64,
     pub ns_per_invocation: f64,
     pub memory_bytes_per_state: Option<f64>,
     /// File bytes per state's row (`OperatorCost::stored_bytes_per_state`).
@@ -213,6 +221,29 @@ pub struct UnitPrice {
     /// Whether the node's series count is outside the measured series
     /// counts, so the nearest scale's price was taken.
     pub outside_measured_scale: bool,
+}
+
+impl UnitPrice {
+    /// The price between `low` and `high`: each number mixed by `mix` (a
+    /// state's bytes only when both give them), inside the measured scale.
+    fn mixed(low: &UnitPrice, high: &UnitPrice, mix: impl Fn(f64, f64) -> f64) -> UnitPrice {
+        let mix_both = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| mix(a, b));
+        UnitPrice {
+            ns_per_unit: mix(low.ns_per_unit, high.ns_per_unit),
+            ns_per_series: mix(low.ns_per_series, high.ns_per_series),
+            ns_per_invocation: mix(low.ns_per_invocation, high.ns_per_invocation),
+            memory_bytes_per_state: mix_both(
+                low.memory_bytes_per_state,
+                high.memory_bytes_per_state,
+            ),
+            stored_bytes_per_state: mix_both(
+                low.stored_bytes_per_state,
+                high.stored_bytes_per_state,
+            ),
+            ns_per_state_emitted: mix(low.ns_per_state_emitted, high.ns_per_state_emitted),
+            outside_measured_scale: false,
+        }
+    }
 }
 
 /// The price of `operator` at `phase` on `family`, for a node whose
@@ -318,20 +349,7 @@ pub fn lookup_at_scale(
             let at = (target.ln() - size(low).ln()) / (size(high).ln() - size(low).ln());
             let (low, high) = (price_of(low), price_of(high));
             let mix = |a: f64, b: f64| a + (b - a) * at;
-            Some(UnitPrice {
-                ns_per_unit: mix(low.ns_per_unit, high.ns_per_unit),
-                ns_per_invocation: mix(low.ns_per_invocation, high.ns_per_invocation),
-                memory_bytes_per_state: low
-                    .memory_bytes_per_state
-                    .zip(high.memory_bytes_per_state)
-                    .map(|(a, b)| mix(a, b)),
-                stored_bytes_per_state: low
-                    .stored_bytes_per_state
-                    .zip(high.stored_bytes_per_state)
-                    .map(|(a, b)| mix(a, b)),
-                ns_per_state_emitted: mix(low.ns_per_state_emitted, high.ns_per_state_emitted),
-                outside_measured_scale: false,
-            })
+            Some(UnitPrice::mixed(&low, &high, mix))
         }
         (Some(nearest), _) | (None, Some(nearest)) => Some(price_of(nearest)),
         (None, None) => None,
@@ -376,20 +394,7 @@ fn at_series_count(entries: &[&OperatorCost], series: Option<u64>) -> Option<Uni
                 false => a + (b - a) * at,
             };
             let (low, high) = (price_of(low), price_of(high));
-            Some(UnitPrice {
-                ns_per_unit: mix(low.ns_per_unit, high.ns_per_unit),
-                ns_per_invocation: mix(low.ns_per_invocation, high.ns_per_invocation),
-                memory_bytes_per_state: low
-                    .memory_bytes_per_state
-                    .zip(high.memory_bytes_per_state)
-                    .map(|(a, b)| mix(a, b)),
-                stored_bytes_per_state: low
-                    .stored_bytes_per_state
-                    .zip(high.stored_bytes_per_state)
-                    .map(|(a, b)| mix(a, b)),
-                ns_per_state_emitted: mix(low.ns_per_state_emitted, high.ns_per_state_emitted),
-                outside_measured_scale: false,
-            })
+            Some(UnitPrice::mixed(&low, &high, mix))
         }
         (Some(nearest), None) | (None, Some(nearest)) => nearest_outside(nearest),
         (None, None) => None,
@@ -451,6 +456,7 @@ pub(crate) fn aggregate_lookup(
     }
     let mut total = UnitPrice {
         ns_per_unit: 0.0,
+        ns_per_series: 0.0,
         ns_per_invocation: 0.0,
         memory_bytes_per_state: None,
         stored_bytes_per_state: None,
@@ -476,6 +482,7 @@ pub(crate) fn aggregate_lookup(
         }
         let entry = priced(entries)?;
         total.ns_per_unit += entry.ns_per_unit;
+        total.ns_per_series += entry.ns_per_series;
         total.ns_per_invocation += entry.ns_per_invocation;
         total.ns_per_state_emitted += entry.ns_per_state_emitted;
         total.outside_measured_scale |= entry.outside_measured_scale;
@@ -486,6 +493,7 @@ pub(crate) fn aggregate_lookup(
 fn price_of(entry: &OperatorCost) -> UnitPrice {
     UnitPrice {
         ns_per_unit: entry.ns_per_unit,
+        ns_per_series: entry.ns_per_series,
         ns_per_invocation: entry.ns_per_invocation,
         memory_bytes_per_state: entry.memory_bytes_per_state,
         stored_bytes_per_state: entry.stored_bytes_per_state,
@@ -542,6 +550,10 @@ pub(crate) fn validate(
     }
     for (index, entry) in table.operators.iter().enumerate() {
         check("measured_operation_costs.ns_per_unit", entry.ns_per_unit)?;
+        check(
+            "measured_operation_costs.ns_per_series",
+            entry.ns_per_series,
+        )?;
         check(
             "measured_operation_costs.ns_per_invocation",
             entry.ns_per_invocation,

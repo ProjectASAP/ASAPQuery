@@ -1504,8 +1504,10 @@ async fn not_in_over_a_nullable_column_drops_its_nulls() {
     let held = nodes(&q2.root).iter().any(|node| match &node.operator {
         Operator::NonASAP(NonASAPOp::Scan { predicates, .. }) => predicates
             .iter()
-            .any(|p| p.0.conjuncts().contains(&not_null)),
-        Operator::NonASAP(NonASAPOp::Filter { pred, .. }) => pred.0.conjuncts().contains(&not_null),
+            .any(|p| p.0.conjuncts().contains(&&not_null)),
+        Operator::NonASAP(NonASAPOp::Filter { pred, .. }) => {
+            pred.0.conjuncts().contains(&&not_null)
+        }
         _ => false,
     });
     assert!(held, "{:#?}", q2.root);

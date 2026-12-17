@@ -1,0 +1,10 @@
+{
+ "requests": [
+  "service",
+  "node"
+ ],
+ "node_metrics": [
+  "service",
+  "node"
+ ]
+}

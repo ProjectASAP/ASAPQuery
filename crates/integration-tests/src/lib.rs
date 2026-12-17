@@ -153,6 +153,7 @@ pub mod planning {
                 max_out_of_order_ms: None,
             },
             sources,
+            heaviest_value_placeholders: Vec::new(),
         }
     }
 
@@ -402,6 +403,7 @@ pub mod planning {
                     exact,
                     measure: None,
                     ns_per_unit: 0.0,
+                    ns_per_series: 0.0,
                     ns_per_invocation: 0.0,
                     memory_bytes_per_state: None,
                     stored_bytes_per_state: None,

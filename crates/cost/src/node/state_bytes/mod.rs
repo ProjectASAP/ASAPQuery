@@ -193,7 +193,7 @@ impl StateInputRows {
             .map(|rows| ((rows - 1e-9 * rows.abs().max(1.0)).ceil().max(1.0)) as u64)
     }
 
-    /// Whether `other` folds what this does: the same rows once rounded,
+    /// Whether `other` folds what this does: the same rows once rounded up,
     /// sign, magnitude range and distinct values. Candidates of one input
     /// group computing the same states fold the same.
     pub fn folds_the_same_as(&self, other: &Self) -> bool {

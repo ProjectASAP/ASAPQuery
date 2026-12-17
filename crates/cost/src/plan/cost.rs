@@ -2,7 +2,7 @@
 //! ([`node_resource_usage_and_cost`]), then the plan's usage, latency and
 //! cost ([`plan_cost`]). Stage 3 costs its candidates with the same
 //! function and rules (`executions_per_second`, `RefreshWindow::computed_from`,
-//! `read_back_ms`, [`raw_data_disk_cost_per_second`],
+//! `read_back_ms`, [`raw_data_cost_per_second`],
 //! [`request_overhead_cost_per_second`]), so its objective is the
 //! `plan_cost` of the plan it selects.
 
@@ -37,7 +37,7 @@ use asap_types::plan::physical_asap_dag::{
     PhysicalASAPOperatorPayload as Payload,
 };
 use asap_types::plan::time_window::{read_back_ms, windows_readers_need};
-use asap_types::stages::{anchor_is_evaluation_time, Lifetime};
+use asap_types::stages::{anchor_is_evaluation_time, Lifetime, StorageMedium};
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
     greatest_common_divisor, AssumedDataFact, DataWorkload, Hole, QueryWorkloadEntry,
@@ -335,8 +335,8 @@ pub fn plan_cost(
     // Each node's work in ms on one core: one computation at query time,
     // one second of arriving rows at ingestion time.
     let mut work_ms: HashMap<PhysicalASAPNodeId, f64> = HashMap::new();
-    // The raw data query-time scans read, retained on disk: per source, the
-    // largest scan's (bytes, node).
+    // The raw data query-time scans read, retained where the data plane
+    // keeps it: per source, the largest scan's (bytes, node).
     let mut raw_data: HashMap<&Source, (f64, PhysicalASAPNodeId)> = HashMap::new();
     // Each in-memory ingestion-time state's bytes per window (what it keeps
     // for one window, its output or an exact aggregate's values).
@@ -415,16 +415,28 @@ pub fn plan_cost(
     }
     for (bytes, id) in raw_data.into_values() {
         let node = per_node.get_mut(&id).expect("every node is measured");
-        node.memory_and_disk.disk_bytes = node
-            .memory_and_disk
-            .disk_bytes
-            .saturating_add(bytes.round() as u64);
-        node.detail += &format!("; keeps {bytes:.0} bytes of raw data on disk");
-        if let (Some(cost), Some(disk_cost)) = (
+        match settings.data_plane_execution.raw_data_medium {
+            StorageMedium::Disk => {
+                node.memory_and_disk.disk_bytes = node
+                    .memory_and_disk
+                    .disk_bytes
+                    .saturating_add(bytes.round() as u64);
+                node.detail += &format!("; keeps {bytes:.0} bytes of raw data on disk");
+            }
+            StorageMedium::Memory => {
+                node.memory_and_disk.average_memory_bytes += bytes;
+                node.memory_and_disk.peak_memory_bytes = node
+                    .memory_and_disk
+                    .peak_memory_bytes
+                    .saturating_add(bytes.round() as u64);
+                node.detail += &format!("; keeps {bytes:.0} bytes of raw data in memory");
+            }
+        }
+        if let (Some(cost), Some(raw_data_cost)) = (
             &mut node.cost_per_second,
-            raw_data_disk_cost_per_second(bytes, settings),
+            raw_data_cost_per_second(bytes, settings),
         ) {
-            *cost += disk_cost;
+            *cost += raw_data_cost;
         }
     }
     // With k ingest workers, each of the k − 1 beyond the first builds its
@@ -929,14 +941,18 @@ pub fn request_overhead_cost_per_second(
     }
 }
 
-/// Cost model 1's cost per second of keeping `bytes` of raw data on disk;
-/// `None` under cost models 2 and 3. A plan keeps each source once, for its
-/// scan that keeps the most ([`plan_cost`]).
-pub fn raw_data_disk_cost_per_second(bytes: f64, settings: &CostInputs) -> Option<f64> {
-    settings
-        .cost_model
-        .per_node_unit_costs()
-        .map(|unit_cost| unit_cost.cost_per_disk_byte_second * bytes)
+/// Cost model 1's cost per second of keeping `bytes` of raw data where the
+/// data plane keeps it (`DataPlaneExecution::raw_data_medium`): at the
+/// disk byte cost on disk, at the memory byte cost in memory; `None` under
+/// cost models 2 and 3. A plan keeps each source once, for its scan that
+/// keeps the most ([`plan_cost`]).
+pub fn raw_data_cost_per_second(bytes: f64, settings: &CostInputs) -> Option<f64> {
+    settings.cost_model.per_node_unit_costs().map(|unit_cost| {
+        match settings.data_plane_execution.raw_data_medium {
+            StorageMedium::Disk => unit_cost.cost_per_disk_byte_second * bytes,
+            StorageMedium::Memory => unit_cost.cost_per_memory_byte_second * bytes,
+        }
+    })
 }
 
 /// The window a query-time `Scan` `node` of `dag` reads per execution: the
