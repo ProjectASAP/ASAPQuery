@@ -163,6 +163,7 @@ pub struct DemandEstimate {
 ///     evaluation_phase: TimestampMs(0),
 ///     requested_fraction: None,
 ///     exclusive_choice: None,
+///     alternative_index: None,
 /// };
 /// let scheduled = RepeatedDemand::Scheduled(vec![
 ///     TimestampMs(100_000),
@@ -187,18 +188,50 @@ pub enum RepeatedDemand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requested_fraction: Option<f64>,
         /// The name of the exclusive choice this query is one alternative
-        /// of; `None`: none. At each evaluation time at most one query of
-        /// a choice is requested (an uncertain operator mined from
-        /// history: `count` or `distinct` or `quantile(0.99)`), each with
-        /// probability its `requested_fraction`, so a node several of them
-        /// read is computed at the sum of their fractions (at most 1),
-        /// not the largest. The queries of one choice share their interval
-        /// and phase, and their fractions add to at most 1.
+        /// of; `None`: none. At each evaluation time at most one
+        /// alternative of a choice is requested (an uncertain operator
+        /// mined from history: `count` or `distinct` or `quantile(0.99)`),
+        /// each with probability its `requested_fraction`. Without an
+        /// `alternative_index` each query is its own alternative; with one,
+        /// the queries of one index are one alternative, asked together. A
+        /// node several of them read is computed at the sum over its
+        /// alternatives of the largest fraction among each alternative's
+        /// readers ([`exclusive_choice_fraction`]), not the largest overall.
+        /// The queries of one choice share their interval and phase, and
+        /// that sum over all of them is at most 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exclusive_choice: Option<String>,
+        /// Which alternative of `exclusive_choice` this query is, when the
+        /// choice is read by several queries (a SIL named choice): queries
+        /// of one index are asked in the same rounds, queries of different
+        /// indices never. `None`: each query of the choice is an
+        /// alternative of its own (asked alone).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alternative_index: Option<usize>,
     },
     Scheduled(Vec<TimestampMs>),
     EstimatedRate(DemandEstimate),
+}
+
+/// The fraction of times an exclusive choice is asked, from each reader's
+/// alternative index and requested fraction: readers of one index are
+/// asked together, at the largest of their fractions; different indices,
+/// and readers without one, are asked at different times, so they add.
+/// `[(Some(0), 0.6), (Some(0), 0.6), (Some(1), 0.4)]` is 1.0; `[(None, 0.3),
+/// (None, 0.7)]` is 1.0.
+pub fn exclusive_choice_fraction(readers: &[(Option<usize>, f64)]) -> f64 {
+    let mut largest_by_index: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut unindexed = 0.0;
+    for &(index, fraction) in readers {
+        match index {
+            Some(index) => {
+                let largest = largest_by_index.entry(index).or_default();
+                *largest = largest.max(fraction);
+            }
+            None => unindexed += fraction,
+        }
+    }
+    unindexed + largest_by_index.values().sum::<f64>()
 }
 
 /// Normalized execution recurrence shared by batch and repeating workload
@@ -220,6 +253,7 @@ pub enum RepeatedDemand {
 ///         evaluation_phase: TimestampMs(0),
 ///         requested_fraction: None,
 ///         exclusive_choice: None,
+///         alternative_index: None,
 ///     },
 /// );
 /// ```
@@ -403,6 +437,7 @@ pub struct BatchEntry {
 ///         evaluation_phase: TimestampMs(0),
 ///         requested_fraction: None,
 ///         exclusive_choice: None,
+///         alternative_index: None,
 ///     },
 ///     requirements: QueryRequirements::default(),
 ///     predictability: Predictability::Predictable { known_at: None },
@@ -445,6 +480,7 @@ pub struct RepeatingEntry {
 ///             evaluation_phase: TimestampMs(0),
 ///             requested_fraction: None,
 ///             exclusive_choice: None,
+///             alternative_index: None,
 ///         },
 ///     ),
 ///     range_evaluation: None,
@@ -668,21 +704,34 @@ impl QueryWorkload {
 
     pub(crate) fn validate(&self) -> Result<(), WorkloadError> {
         // Per exclusive choice, its alternatives' (interval, phase) and
-        // the sum of their fractions.
-        let mut exclusive_choices: BTreeMap<String, ((u32, u64), f64)> = BTreeMap::new();
+        // each reader's alternative index and fraction.
+        type Readers = Vec<(Option<usize>, f64)>;
+        let mut exclusive_choices: BTreeMap<String, ((u32, u64), Readers)> = BTreeMap::new();
         for entry in self.entries() {
             validate_entry(&entry)?;
+            if let QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+                exclusive_choice: None,
+                alternative_index: Some(index),
+                ..
+            }) = &entry.recurrence
+            {
+                return Err(WorkloadError::InvalidExclusiveChoice {
+                    exclusive_choice: String::new(),
+                    reason: format!("alternative {index} of no exclusive choice"),
+                });
+            }
             if let QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
                 interval,
                 evaluation_phase,
                 requested_fraction,
                 exclusive_choice: Some(choice),
+                alternative_index,
             }) = &entry.recurrence
             {
                 let schedule = (interval.0, evaluation_phase.0 % u64::from(interval.0));
-                let (first_schedule, sum) = exclusive_choices
+                let (first_schedule, readers) = exclusive_choices
                     .entry(choice.clone())
-                    .or_insert((schedule, 0.0));
+                    .or_insert((schedule, Vec::new()));
                 let invalid = |reason: String| WorkloadError::InvalidExclusiveChoice {
                     exclusive_choice: choice.clone(),
                     reason,
@@ -693,8 +742,9 @@ impl QueryWorkload {
                         first_schedule.0, first_schedule.1, schedule.0, schedule.1
                     )));
                 }
-                *sum += requested_fraction.unwrap_or(1.0);
-                if *sum > 1.0 + 1e-9 {
+                readers.push((*alternative_index, requested_fraction.unwrap_or(1.0)));
+                let sum = exclusive_choice_fraction(readers);
+                if sum > 1.0 + 1e-9 {
                     return Err(invalid(format!(
                         "the alternatives' requested fractions add to {sum}, more than 1"
                     )));
@@ -867,6 +917,7 @@ mod tests {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             })
             .fixed_interval_ms(),
             Some(10_000)
@@ -877,6 +928,7 @@ mod tests {
                 evaluation_phase: TimestampMs(5_000),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             })
             .fixed_interval_ms(),
             Some(60_000)
@@ -887,6 +939,7 @@ mod tests {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             })
             .fixed_interval_ms(),
             None
@@ -956,6 +1009,7 @@ mod tests {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             },
             requirements: QueryRequirements::default(),
             predictability: Predictability::Predictable { known_at: None },
@@ -1012,6 +1066,7 @@ mod tests {
                 evaluation_phase: TimestampMs(phase_ms),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             })
         };
         // Refreshes every 30 s at phase 0 and steps every 60 s: evaluations
@@ -1120,6 +1175,7 @@ mod tests {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             },
             requirements: QueryRequirements::default(),
             predictability: Predictability::Predictable { known_at: None },
@@ -1231,6 +1287,7 @@ mod tests {
             evaluation_phase: TimestampMs(0),
             requested_fraction: Some(0.1),
             exclusive_choice: None,
+            alternative_index: None,
         });
         assert_eq!(sampled.fixed_interval_ms(), Some(10_000));
         assert_eq!(sampled.evaluation_grid_ms(None), Some(10_000));
@@ -1239,6 +1296,7 @@ mod tests {
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         };
         assert_eq!(
             serde_json::to_value(&every).unwrap(),
@@ -1281,6 +1339,7 @@ mod tests {
                 evaluation_phase: TimestampMs(phase),
                 requested_fraction: fraction,
                 exclusive_choice: Some("q1".into()),
+                alternative_index: None,
             },
             requirements: QueryRequirements::default(),
             predictability: Predictability::Unknown,
@@ -1320,6 +1379,62 @@ mod tests {
         }
     }
 
+    /// N6. The readers of a named choice: per alternative index the largest
+    /// fraction counts, and those add to at most 1. Two readers of each of
+    /// two alternatives (0.6, 0.6, 0.4, 0.4) are accepted; 0.7 and 0.4 are
+    /// refused; one index on two intervals is refused. The index reads and
+    /// writes in the JSON, left out when `None`.
+    #[test]
+    fn a_named_choice_sums_its_alternatives_not_its_readers() {
+        let reader = |index: usize, interval: u32, fraction: f64| RepeatingEntry {
+            query: Query("reader".into()),
+            demand: RepeatedDemand::FixedIntervalAt {
+                interval: RepetitionInterval(interval),
+                evaluation_phase: TimestampMs(0),
+                requested_fraction: Some(fraction),
+                exclusive_choice: Some("ddos.W".into()),
+                alternative_index: Some(index),
+            },
+            requirements: QueryRequirements::default(),
+            predictability: Predictability::Unknown,
+            range_evaluation: None,
+        };
+        let validate = |entries: Vec<RepeatingEntry>| {
+            let mut workload = base_workload();
+            workload.repeating_queries = Some(entries);
+            workload.validate()
+        };
+        assert_eq!(
+            validate(vec![
+                reader(0, 10_000, 0.6),
+                reader(1, 10_000, 0.4),
+                reader(0, 10_000, 0.6),
+                reader(1, 10_000, 0.4),
+            ]),
+            Ok(())
+        );
+        for refused in [
+            vec![reader(0, 10_000, 0.7), reader(1, 10_000, 0.4)],
+            vec![reader(0, 10_000, 0.6), reader(0, 60_000, 0.6)],
+        ] {
+            assert!(validate(refused.clone()).is_err(), "{refused:?}");
+        }
+        // An index names an alternative of a choice: none without one.
+        let mut orphan = reader(0, 10_000, 0.6);
+        if let RepeatedDemand::FixedIntervalAt {
+            exclusive_choice, ..
+        } = &mut orphan.demand
+        {
+            *exclusive_choice = None;
+        }
+        assert!(validate(vec![orphan]).is_err());
+        let json = serde_json::json!({"fixed_interval_at": {
+            "interval": 10_000, "evaluation_phase": 0, "requested_fraction": 0.6,
+            "exclusive_choice": "ddos.W", "alternative_index": 0}});
+        let read: RepeatedDemand = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), json);
+    }
+
     /// K3: a requested fraction outside (0, 1] is refused.
     #[test]
     fn requested_fraction_out_of_range_is_refused() {
@@ -1332,6 +1447,7 @@ mod tests {
                     evaluation_phase: TimestampMs(0),
                     requested_fraction: Some(fraction),
                     exclusive_choice: None,
+                    alternative_index: None,
                 },
                 requirements: QueryRequirements::default(),
                 predictability: Predictability::Unknown,
@@ -1370,6 +1486,7 @@ mod tests {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: None,
                 exclusive_choice: None,
+                alternative_index: None,
             })
         };
         let dashboard = entry(every(15_000), Some(hour_at_15s));

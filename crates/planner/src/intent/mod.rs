@@ -277,6 +277,19 @@ struct BinderFacts {
     binds_heaviest_values: bool,
     /// The sources its query reads (`flows` for a top-k over `flows`).
     sources: BTreeSet<String>,
+    /// The named choice (`W`) the binder is an alternative of, if any: its
+    /// readers take the same alternative.
+    choice_variable: Option<String>,
+}
+
+/// The alternative of a named choice `query` takes (`$W`'s index), 0 for a
+/// query reading none: the key of the binders it binds and reads.
+fn named_alternative(query: &IntentQuery) -> usize {
+    query
+        .exclusive_choice
+        .as_ref()
+        .filter(|choice| choice.choice_variable.is_some())
+        .map_or(0, |choice| choice.alternative_index)
 }
 
 /// Lower `intents` over `catalog`'s tables and `data`'s facts: each query
@@ -334,16 +347,24 @@ pub async fn lower_intents(
     // the caller lists.
     let mut heaviest_value_placeholders = data.heaviest_value_placeholders.clone();
     for (intent_index, intent) in intents.iter().enumerate() {
-        // Each variable's binder, by variable name.
-        let mut binders: BTreeMap<String, BinderFacts> = BTreeMap::new();
+        // Each variable's binder, by variable name and the alternative of
+        // the named choice it binds under (0 for none): `q3#1` reads `$U`
+        // from `q1#1`.
+        let mut binders: BTreeMap<(String, usize), BinderFacts> = BTreeMap::new();
         let mut queries = Vec::new();
         for query in &intent.queries {
             let query_id = query.query_id.clone();
+            let alternative = named_alternative(query);
+            let binder_of = |variable: &str| {
+                binders
+                    .get(&(variable.to_string(), alternative))
+                    .or_else(|| binders.get(&(variable.to_string(), 0)))
+            };
             // Its variables' upstream binders.
             let upstream: Vec<&BinderFacts> = query
                 .input_variables()
                 .into_iter()
-                .filter_map(|variable| binders.get(variable))
+                .filter_map(binder_of)
                 .collect();
             let own_rate = options
                 .trigger_rate_overrides
@@ -351,17 +372,28 @@ pub async fn lower_intents(
                 .copied()
                 .unwrap_or(query.trigger_rate);
             // Dependents of one upstream fire together, so the smallest
-            // upstream fraction bounds a query's; an
-            // alternative of a choice is asked at its probability of that.
-            let choice_probability = query
+            // upstream fraction bounds a query's; an alternative of a choice
+            // is asked at its probability of that. An upstream that is the
+            // same alternative of the same named choice runs only in the
+            // rounds taking it, so its fraction counts given the
+            // alternative: `q3#0` reading `q1#0` (0.6) and `q5` (0.5) is
+            // 0.6 × min(0.6 / 0.6, 0.5) = 0.3.
+            let (choice_probability, choice_variable) = query
                 .exclusive_choice
                 .as_ref()
-                .map_or(1.0, |choice| choice.probability);
+                .map_or((1.0, None), |choice| {
+                    (choice.probability, choice.choice_variable.as_ref())
+                });
             let requested_fraction = own_rate
                 * choice_probability
                 * upstream
                     .iter()
-                    .map(|binder| binder.requested_fraction)
+                    .map(|binder| match choice_variable {
+                        Some(_) if binder.choice_variable.as_ref() == choice_variable => {
+                            binder.requested_fraction / choice_probability
+                        }
+                        _ => binder.requested_fraction,
+                    })
                     .fold(1.0, f64::min);
             let interval_ms = u32::try_from(query.round_interval_ms).map_err(|_| {
                 IntentError::IntervalTooLong {
@@ -379,9 +411,9 @@ pub async fn lower_intents(
             // The holes of bound variables first: a variable the asker binds
             // takes its type from the query lowered with the others.
             let mut holes: Vec<_> = query.holes.iter().collect();
-            holes.sort_by_key(|hole| !binders.contains_key(&hole.variable));
+            holes.sort_by_key(|hole| binder_of(&hole.variable).is_none());
             for hole in holes {
-                let binder = binders.get(&hole.variable);
+                let binder = binder_of(&hole.variable);
                 let values = match binder {
                     Some(binder) => {
                         binder
@@ -560,7 +592,7 @@ pub async fn lower_intents(
                         variable: variable.clone(),
                     })?;
                     binders.insert(
-                        variable.clone(),
+                        (variable.clone(), alternative),
                         BinderFacts {
                             query_id: query_id.clone(),
                             result_rows: estimated.or(query.declared_result_rows),
@@ -569,6 +601,10 @@ pub async fn lower_intents(
                             requested_fraction,
                             binds_heaviest_values: binds_heaviest_values(&root, output_position),
                             sources: sources.clone(),
+                            choice_variable: query
+                                .exclusive_choice
+                                .as_ref()
+                                .and_then(|choice| choice.choice_variable.clone()),
                         },
                     );
                 }
@@ -578,10 +614,16 @@ pub async fn lower_intents(
                 query_text,
                 interval_ms,
                 (requested_fraction < 1.0).then_some(requested_fraction),
-                query
-                    .exclusive_choice
-                    .as_ref()
-                    .map(|choice| choice.choice_query_id.clone()),
+                query.exclusive_choice.as_ref().map(|choice| {
+                    match &choice.choice_variable {
+                        // One choice of the intent, read by several queries.
+                        Some(variable) => (
+                            format!("{}.{variable}", intent.name),
+                            Some(choice.alternative_index),
+                        ),
+                        None => (choice.choice_query_id.clone(), None),
+                    }
+                }),
                 QueryRequirements {
                     accuracy: query.accuracy.clone(),
                     max_latency_ms: query.max_latency_ms,
@@ -918,14 +960,16 @@ fn binder_column(
 
 /// A query every `interval_ms` at phase 0, known in advance, requested at
 /// `requested_fraction` of those times (`None`: all), one alternative of
-/// the exclusive choice `exclusive_choice` when given.
+/// the exclusive choice `exclusive_choice` when given: the choice's name
+/// and, for a named choice, the alternative's index.
 fn repeating_entry(
     sql: String,
     interval_ms: u32,
     requested_fraction: Option<f64>,
-    exclusive_choice: Option<String>,
+    exclusive_choice: Option<(String, Option<usize>)>,
     requirements: QueryRequirements,
 ) -> RepeatingEntry {
+    let (exclusive_choice, alternative_index) = exclusive_choice.unzip();
     RepeatingEntry {
         query: Query(sql),
         demand: RepeatedDemand::FixedIntervalAt {
@@ -933,6 +977,7 @@ fn repeating_entry(
             evaluation_phase: TimestampMs(0),
             requested_fraction,
             exclusive_choice,
+            alternative_index: alternative_index.flatten(),
         },
         requirements,
         predictability: Predictability::Predictable { known_at: None },

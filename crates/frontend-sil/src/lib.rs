@@ -53,6 +53,18 @@
 //!     GROUP BY {region: 0.5, (region, service): 0.5} REQUIRE EXACT;
 //! ```
 //!
+//! A choice read by several queries is declared once in the intent and
+//! read by name; in a round every reader takes the same alternative
+//! (`q1#0` with `q3#0`):
+//!
+//! ```text
+//! $W := {5m: 0.6, 1h: 0.4};
+//! q1 EVERY 10s: ($U) := KEYS ~100 SELECT user, count(*) AS c FROM flows
+//!     WHERE ts > $now - $W GROUP BY user ORDER BY c DESC LIMIT 100 REQUIRE EXACT;
+//! q3: SELECT host, count(*) AS c FROM flows WHERE user IN $U AND ts > $now - $W
+//!     GROUP BY host REQUIRE EXACT;
+//! ```
+//!
 //! Choices are the structural free variables (aggregate, quantile level,
 //! window range, grouping keys over a declared set); one written twice
 //! with the same text (the grouping keys in SELECT and GROUP BY) is one
@@ -80,6 +92,11 @@ pub struct Intent {
     pub queries: Vec<IntentQuery>,
     /// `GROUP (…) LATENCY <= d` statements, in source order.
     pub group_latency_bounds: Vec<IntentGroupLatencyBound>,
+    /// `$W := {5m: 0.6, 1h: 0.4};` statements, in source order: each named
+    /// choice's variable (without `$`) and its alternatives, each value's
+    /// text as written and its probability. Every query reading `$W` takes
+    /// the same alternative in a round.
+    pub declared_choices: Vec<(String, Vec<(String, f64)>)>,
 }
 
 /// One query of an intent.
@@ -129,15 +146,23 @@ pub struct IntentQuery {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExclusiveChoice {
-    /// The id of the query as written (`q1`): the choice's name.
+    /// The id of the query as written (`q1`): its alternatives are
+    /// `q1#0`, `q1#1`. For a choice written in place it is also the
+    /// choice's name; a named choice is named by `choice_variable`.
     pub choice_query_id: String,
+    /// The named choice (`W` of `$W := {…}`) whose alternative this query
+    /// takes, shared with every other query reading it; `None` for a
+    /// choice written in place, the query's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_variable: Option<String>,
     /// Its position among the choice's alternatives asked with a positive
     /// probability (its id is `{choice_query_id}#{alternative_index}`).
     pub alternative_index: usize,
     /// The chance it is the alternative asked in a round, in (0, 1]: the
     /// product of the probabilities of the alternatives it takes, one per
-    /// choice in the text; the probabilities of one choice's queries add to
-    /// at most 1.
+    /// in-place choice in the text, or the named choice's declared one.
+    /// Per choice, the probabilities of its distinct alternatives add to at
+    /// most 1 (the readers of one named alternative share one).
     pub probability: f64,
 }
 
@@ -222,9 +247,17 @@ pub enum SilError {
     /// Two queries with one id.
     #[error("query id {query_id} is used twice")]
     DuplicateQueryId { query_id: String },
+    /// Bad input: a named choice `$variable := {…}` declared twice, with a
+    /// probability outside [0, 1], probabilities adding to more than 1 or
+    /// all 0, or values not all durations or all numbers.
+    #[error("$${variable} := {{…}}: {message}")]
+    InvalidChoiceDeclaration { variable: String, message: String },
     /// A weighted choice whose probabilities are outside [0, 1], add to
-    /// more than 1 or are all 0, one in a query that binds variables, or
-    /// one whose alternatives read different variables.
+    /// more than 1 or are all 0, one written in place in a query that binds
+    /// variables, or one whose alternatives read different variables; a
+    /// named choice in a row position (`host IN $W`), read with another
+    /// choice in one query, or a reader of a variable bound under a named
+    /// choice that does not read that choice.
     #[error("query {query_id}: {message}")]
     InvalidChoice { query_id: String, message: String },
 }

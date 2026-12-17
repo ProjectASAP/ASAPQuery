@@ -209,18 +209,29 @@ fn count_reads_readout(memo: &Memo, readout: MemoGroupId) -> bool {
     })
 }
 
-/// `count(*)` over `TimeRange(10m, auth ⋉ relation on pred)`, as SIL lowers
-/// it.
-fn global_count_over(pred: ScalarExpr, relation: Rc<OperatorNode>) -> Rc<OperatorNode> {
-    let semi = join(JoinKind::Semi, pred, scan("auth"), relation);
-    let window = Rc::new(
-        OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
-            range: Slot::Value(Duration::from_secs(600)),
-            kind: TimeRangeKind::Range,
-            child: semi,
-        }))
-        .expect("a window over the semi-join"),
-    );
+/// `count(*)` over `auth ⋉ relation on pred` within 10 minutes:
+/// `TimeRange(10m, auth) ⋉ relation` as SIL lowers it when
+/// `join_above_window`, else `TimeRange(10m, auth ⋉ relation)`. The rules
+/// take either.
+fn global_count_over(
+    pred: ScalarExpr,
+    relation: Rc<OperatorNode>,
+    join_above_window: bool,
+) -> Rc<OperatorNode> {
+    let windowed = |child| {
+        Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
+                range: Slot::Value(Duration::from_secs(600)),
+                kind: TimeRangeKind::Range,
+                child,
+            }))
+            .expect("a window"),
+        )
+    };
+    let window = match join_above_window {
+        true => join(JoinKind::Semi, pred, windowed(scan("auth")), relation),
+        false => windowed(join(JoinKind::Semi, pred, scan("auth"), relation)),
+    };
     Rc::new(
         OperatorNode::new(Operator::NonASAP(NonASAPOp::Aggregate {
             reduction: Slot::Value(Reduction::by(vec![])),
@@ -364,51 +375,54 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
         Field::plain("host", DataType::Utf8, false),
         Field::plain("thresh", DataType::Float64, false),
     ]);
-    let root = global_count_over(
-        ScalarExpr::BoolAnd(vec![
-            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
-        ]),
-        hole_relation("t.Y", &thresholds),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(absolute(0.01))],
-        &[relation_hole("t.Y", &thresholds)],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    let memo = &logical.memo;
-    let readouts = per_binding_readouts(memo);
-    let rank = readouts
-        .iter()
-        .find(|readout| readout.query == StatisticKind::Rank)
-        .unwrap_or_else(|| panic!("no Rank readout: {readouts:#?}"));
-    let (summary_type, partitions, item) = state_of(memo, rank.inner).expect("a state");
-    assert_eq!(summary_type, FieldDataType::Sketch(SketchAlgorithm::KLL));
-    assert_eq!(partitions, vec!["host".to_string()]);
-    assert!(item.contains("bytes"), "{item}");
-    let inner_names = names(memo, rank.inner);
-    assert_eq!(rank.partition_keys.len(), 1);
-    let (outer_column, inner_column) = rank.partition_keys[0];
-    assert_eq!(outer_column, 0, "Y.host");
-    assert_eq!(inner_names[inner_column], "host");
-    assert_eq!(rank.parameter, 1, "the lowest threshold of the row's host");
-    assert!(!reads_holes(memo, rank.inner));
-    // Per host, the lowest of its thresholds: a row above any counts once.
-    assert!(
-        matches!(
-            expression(memo, rank.outer),
-            Operator::NonASAP(NonASAPOp::Aggregate { measures, .. })
-                if matches!(measures.as_slice(), [Slot::Value(AggIntent::Min { .. })])
-        ),
-        "{:?}",
-        expression(memo, rank.outer)
-    );
-    assert!(
-        count_reads_readout(memo, rank.candidate.group),
-        "the count group does not read the readout"
-    );
+    for join_above_window in [true, false] {
+        let root = global_count_over(
+            ScalarExpr::BoolAnd(vec![
+                compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+                compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
+            ]),
+            hole_relation("t.Y", &thresholds),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(absolute(0.01))],
+            &[relation_hole("t.Y", &thresholds)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        let memo = &logical.memo;
+        let readouts = per_binding_readouts(memo);
+        let rank = readouts
+            .iter()
+            .find(|readout| readout.query == StatisticKind::Rank)
+            .unwrap_or_else(|| panic!("no Rank readout: {readouts:#?}"));
+        let (summary_type, partitions, item) = state_of(memo, rank.inner).expect("a state");
+        assert_eq!(summary_type, FieldDataType::Sketch(SketchAlgorithm::KLL));
+        assert_eq!(partitions, vec!["host".to_string()]);
+        assert!(item.contains("bytes"), "{item}");
+        let inner_names = names(memo, rank.inner);
+        assert_eq!(rank.partition_keys.len(), 1);
+        let (outer_column, inner_column) = rank.partition_keys[0];
+        assert_eq!(outer_column, 0, "Y.host");
+        assert_eq!(inner_names[inner_column], "host");
+        assert_eq!(rank.parameter, 1, "the lowest threshold of the row's host");
+        assert!(!reads_holes(memo, rank.inner));
+        // Per host, the lowest of its thresholds: a row above any counts once.
+        assert!(
+            matches!(
+                expression(memo, rank.outer),
+                Operator::NonASAP(NonASAPOp::Aggregate { measures, .. })
+                    if matches!(measures.as_slice(), [Slot::Value(AggIntent::Min { .. })])
+            ),
+            "{:?}",
+            expression(memo, rank.outer)
+        );
+        assert!(
+            count_reads_readout(memo, rank.candidate.group),
+            "the count group does not read the readout"
+        );
+    }
 }
 
 /// T87. A threshold without equal columns is read only from a one-row
@@ -418,45 +432,49 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
 #[test]
 fn a_threshold_over_several_rows_is_refused() {
     let thresholds = Schema::new(vec![Field::plain("thresh", DataType::Float64, false)]);
-    let root = global_count_over(
-        compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
-        hole_relation("t.T", &thresholds),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(absolute(0.01))],
-        &[relation_hole("t.T", &thresholds)],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    assert!(
-        per_binding_readouts(&logical.memo).is_empty(),
-        "{:#?}",
-        per_binding_readouts(&logical.memo)
-    );
-    // Its twin: from a one-row `$T`, the count above `$T` is read.
-    let one_row = Hole {
-        domain: HoleDomain::Relation {
-            schema: thresholds.clone(),
-            max_rows: 1,
-            expected_rows: None,
-        },
-        ..relation_hole("t.T", &thresholds)
-    };
-    let root = global_count_over(
-        compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
-        hole_relation("t.T", &thresholds),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(absolute(0.01))],
-        &[one_row],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    assert!(per_binding_readouts(&logical.memo)
-        .iter()
-        .any(|readout| readout.query == StatisticKind::Rank));
+    for join_above_window in [true, false] {
+        let root = global_count_over(
+            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
+            hole_relation("t.T", &thresholds),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(absolute(0.01))],
+            &[relation_hole("t.T", &thresholds)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        assert!(
+            per_binding_readouts(&logical.memo).is_empty(),
+            "{:#?}",
+            per_binding_readouts(&logical.memo)
+        );
+        // Its twin: from a one-row `$T`, the count above `$T` is read.
+        let one_row = Hole {
+            domain: HoleDomain::Relation {
+                schema: thresholds.clone(),
+                max_rows: 1,
+                expected_rows: None,
+            },
+            ..relation_hole("t.T", &thresholds)
+        };
+        let root = global_count_over(
+            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
+            hole_relation("t.T", &thresholds),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(absolute(0.01))],
+            &[one_row],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        assert!(per_binding_readouts(&logical.memo)
+            .iter()
+            .any(|readout| readout.query == StatisticKind::Rank));
+    }
 }
 
 /// T88. With `$Y` of `(host, user)` and `host = Y.host`, a host bound
@@ -468,31 +486,34 @@ fn a_binding_is_deduplicated_by_its_bound_key() {
         Field::plain("host", DataType::Utf8, false),
         Field::plain("user", DataType::Utf8, false),
     ]);
-    let root = global_count_over(
-        compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-        hole_relation("t.Y", &pairs),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(absolute(0.01))],
-        &[relation_hole("t.Y", &pairs)],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    let memo = &logical.memo;
-    let readout = per_binding_readouts(memo)
-        .into_iter()
-        .find(|readout| readout.query == StatisticKind::ItemFrequency)
-        .expect("a per-binding readout");
-    assert_eq!(readout.parameter, 0, "the item is Y.host");
-    assert!(
-        matches!(
-            expression(memo, readout.outer),
-            Operator::NonASAP(NonASAPOp::Dedup { cols, .. }) if cols == &vec![0]
-        ),
-        "{:?}",
-        expression(memo, readout.outer)
-    );
+    for join_above_window in [true, false] {
+        let root = global_count_over(
+            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+            hole_relation("t.Y", &pairs),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(absolute(0.01))],
+            &[relation_hole("t.Y", &pairs)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        let memo = &logical.memo;
+        let readout = per_binding_readouts(memo)
+            .into_iter()
+            .find(|readout| readout.query == StatisticKind::ItemFrequency)
+            .expect("a per-binding readout");
+        assert_eq!(readout.parameter, 0, "the item is Y.host");
+        assert!(
+            matches!(
+                expression(memo, readout.outer),
+                Operator::NonASAP(NonASAPOp::Dedup { cols, .. }) if cols == &vec![0]
+            ),
+            "{:?}",
+            expression(memo, readout.outer)
+        );
+    }
 }
 
 /// T86. A binder whose bound column repeats (q1's top 3 `(host, user)`

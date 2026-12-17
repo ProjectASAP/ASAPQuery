@@ -34,10 +34,15 @@
 //!   query $q$ alone (or $q$'s output), when every reader of the group is
 //!   an alternative of one exclusive choice
 //!   (`RepeatedDemand::FixedIntervalAt::exclusive_choice`), may instead read
-//!   a copy of it streamed for $q$ alone, in a context of its own, $\kappa_q$ (same
-//!   grid, run as often as $q$ is requested): one streamed copy per reader
-//!   instead of one result held for all. In $\kappa_q$ a `None` input is
-//!   $q$'s copy too; any other input is the one of $\kappa$.
+//!   a copy of it streamed for $q$ alone, in a context of its own, $\kappa_q$
+//!   (same grid, run as often as $q$ is requested): one streamed copy per
+//!   reader instead of one result held for all. Readers of one alternative
+//!   of a named choice (one `alternative_index`) are asked in the same
+//!   rounds, so their copies run together: each is costed at its own
+//!   reader's fraction, as it runs. One copy shared by them would have two
+//!   readers in a run, which a result not held cannot serve. In $\kappa_q$ a
+//!   `None` input is $q$'s copy too; any other input is the one of
+//!   $\kappa$.
 //!   Example: entropy and L2 over one hour of raw rows, two alternatives
 //!   asked 0.4 and 0.6 of the rounds: each reads its own streamed
 //!   `TimeRange` (0.4 and 0.6 of the rounds) instead of one `TimeRange`
@@ -401,7 +406,7 @@ impl SelectableExecutions {
     /// is not materialized (one reader per context) whose group several
     /// queries read there, all alternatives of `query`'s exclusive choice
     /// ([`exclusive_choice_of`]): `query`'s own streamed copy of `u` runs
-    /// in it.
+    /// in it (one per reader, also for readers of one alternative).
     fn streamed_copy_context(
         &mut self,
         physical: &PhysicalASAPMemoCandidates,
@@ -726,9 +731,9 @@ fn reads_of_groups(
 
 /// The exclusive choice query `query` is one alternative of
 /// (`RepeatedDemand::FixedIntervalAt::exclusive_choice`), if any: asked in
-/// some rounds only, never with its choice's other alternatives, so a
-/// result only they share is better streamed once per alternative than
-/// held.
+/// some rounds only, never with its choice's other alternatives (only with
+/// the queries of its own `alternative_index`), so a result only they
+/// share may be better streamed once per reader than held.
 fn exclusive_choice_of(entries: &[QueryWorkloadEntry], query: QueryId) -> Option<&str> {
     match entries.get(query.0).map(|entry| &entry.recurrence) {
         Some(QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {

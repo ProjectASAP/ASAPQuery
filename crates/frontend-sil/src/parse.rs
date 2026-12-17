@@ -6,6 +6,10 @@
 //!             [ WITH RATE number ] [ KEYS '~' integer ]
 //!             [ PROMQL ] text REQUIRE accuracy [ ',' LATENCY '<=' duration ]
 //!             -- text: SQL, or PromQL after PROMQL
+//! choice_decl ::= '$' name ':=' '{' value ':' number (',' value ':' number)* '}'
+//!             -- an intent-level choice: the asker picks one value per round,
+//!             -- read as $name wherever a duration or number stands, by
+//!             -- every query of the intent
 //! binder  ::= '$' name | '_'
 //! choice  ::= '{' text ':' number (',' text ':' number)* '}'   (anywhere in sql)
 //!             -- a free variable over a declared set; written twice (same
@@ -34,6 +38,7 @@ use crate::{
 pub(crate) const NOW: &str = "now";
 
 pub(crate) fn parse_program(text: &str) -> Result<Vec<Intent>, SilError> {
+    let mut declared = choice_declarations(text)?.into_iter();
     let mut intents: Vec<Intent> = Vec::new();
     let mut start = 0;
     let mut ends = statement_ends(text);
@@ -71,7 +76,14 @@ pub(crate) fn parse_program(text: &str) -> Result<Vec<Intent>, SilError> {
                 round_interval_ms,
                 queries: Vec::new(),
                 group_latency_bounds: Vec::new(),
+                declared_choices: declared.next().unwrap_or_default(),
             });
+            continue;
+        }
+        if is_choice_declaration(statement, &toks) {
+            if intents.is_empty() {
+                return Err(syntax(0, "a statement before the first INTENT"));
+            }
             continue;
         }
         if first.is_word(statement, "PARAM") {
@@ -90,12 +102,13 @@ pub(crate) fn parse_program(text: &str) -> Result<Vec<Intent>, SilError> {
                 .group_latency_bounds
                 .push(parse_group(statement, &toks).map_err(|(at, m)| syntax(at, &m))?);
         } else {
-            intent
-                .queries
-                .extend(parse_query(statement, &toks).map_err(|error| match error {
+            let queries = parse_query(statement, &toks, &intent.declared_choices).map_err(
+                |error| match error {
                     QueryError::Syntax(at, message) => syntax(at, &message),
                     QueryError::Sil(error) => error,
-                })?);
+                },
+            )?;
+            intent.queries.extend(queries);
         }
     }
     // Ids as written: a query with a choice once, whatever its alternatives.
@@ -116,6 +129,174 @@ pub(crate) fn parse_program(text: &str) -> Result<Vec<Intent>, SilError> {
         check_intent(intent)?;
     }
     Ok(intents)
+}
+
+/// A declared choice: its variable and each alternative's value text and
+/// probability (`W`, `[("5m", 0.6), ("1h", 0.4)]`).
+type DeclaredChoice = (String, Vec<(String, f64)>);
+
+/// Whether `toks` are a choice declaration, `$W := {…}`.
+fn is_choice_declaration(statement: &str, toks: &[Token]) -> bool {
+    matches!(toks, [variable, assign, ..]
+        if variable.kind == TokenKind::Variable && assign.is(statement, ":="))
+}
+
+/// Each intent's choice declarations (`$W := {5m: 0.6, 1h: 0.4};`), in
+/// intent order, so a query may read a choice declared after it.
+fn choice_declarations(text: &str) -> Result<Vec<Vec<DeclaredChoice>>, SilError> {
+    let mut intents: Vec<Vec<DeclaredChoice>> = Vec::new();
+    let mut start = 0;
+    let mut ends = statement_ends(text);
+    ends.push(text.len());
+    for end in ends {
+        let statement = &text[start..end];
+        let offset = start;
+        start = end + 1;
+        let toks = tokens(statement);
+        if toks.first().is_some_and(|t| t.is_word(statement, "INTENT")) {
+            intents.push(Vec::new());
+        } else if is_choice_declaration(statement, &toks) {
+            let Some(declared) = intents.last_mut() else {
+                continue;
+            };
+            let (variable, alternatives) =
+                parse_choice_declaration(statement, &toks).map_err(|error| match error {
+                    QueryError::Syntax(at, message) => SilError::Syntax {
+                        offset: offset + at,
+                        message,
+                    },
+                    QueryError::Sil(error) => error,
+                })?;
+            if declared.iter().any(|(known, _)| *known == variable) {
+                return Err(SilError::InvalidChoiceDeclaration {
+                    variable,
+                    message: "declared twice".into(),
+                });
+            }
+            declared.push((variable, alternatives));
+        }
+    }
+    Ok(intents)
+}
+
+/// `$W := {value: probability, …}`: the values all durations (`5m`) or all
+/// numbers (`10`), the probabilities in [0, 1] adding to at most 1, not all
+/// 0. Alternatives of probability 0 are dropped.
+fn parse_choice_declaration(statement: &str, toks: &[Token]) -> Result<DeclaredChoice, QueryError> {
+    let variable = toks[0].text(statement)[1..].to_string();
+    if variable.eq_ignore_ascii_case(NOW) {
+        return Err(QueryError::Sil(SilError::ReservedVariable {
+            query_id: "the declaration".into(),
+            variable,
+        }));
+    }
+    let invalid = |message: String| {
+        QueryError::Sil(SilError::InvalidChoiceDeclaration {
+            variable: variable.clone(),
+            message,
+        })
+    };
+    let expected = || {
+        QueryError::Syntax(
+            toks[0].range.start,
+            format!("expected ${variable} := {{value: probability, …}}"),
+        )
+    };
+    let [open, entries @ .., close] = &toks[2..] else {
+        return Err(expected());
+    };
+    if !open.is(statement, "{") || !close.is(statement, "}") || entries.is_empty() {
+        return Err(expected());
+    }
+    let mut alternatives = Vec::new();
+    for entry in entries.split(|t| t.is(statement, ",")) {
+        let [value, colon, first, ..] = entry else {
+            return Err(expected());
+        };
+        if !colon.is(statement, ":") {
+            return Err(expected());
+        }
+        let value = value.text(statement).to_string();
+        let probability_text = &statement[first.range.start..entry[entry.len() - 1].range.end];
+        let probability: f64 = probability_text.parse().map_err(|_| {
+            invalid(format!(
+                "the probability {probability_text} of {value} is not a number"
+            ))
+        })?;
+        if !(0.0..=1.0).contains(&probability) {
+            return Err(invalid(format!(
+                "the probability {probability_text} of {value} is not in [0, 1]"
+            )));
+        }
+        alternatives.push((value, probability));
+    }
+    let mut values: Vec<ChoiceValue> = Vec::new();
+    for (text, _) in &alternatives {
+        let value = choice_value(text).ok_or_else(|| {
+            invalid(format!(
+                "{text} is not a duration in ms, s, m or h (5m) or a finite number (10)"
+            ))
+        })?;
+        if value == ChoiceValue::Duration(0.0) {
+            return Err(invalid(format!("{text} is an empty window")));
+        }
+        if values.contains(&value) {
+            return Err(invalid(format!(
+                "{text} is the value of another alternative"
+            )));
+        }
+        values.push(value);
+    }
+    let is_duration = |value: &ChoiceValue| matches!(value, ChoiceValue::Duration(_));
+    if values
+        .iter()
+        .any(|value| is_duration(value) != is_duration(&values[0]))
+    {
+        return Err(invalid(
+            "its values must be of one kind: all durations (5m) or all numbers (10)".into(),
+        ));
+    }
+    let total: f64 = alternatives.iter().map(|(_, p)| p).sum();
+    if total > 1.0 + 1e-9 {
+        return Err(invalid(format!(
+            "its probabilities add to {total}, more than 1"
+        )));
+    }
+    alternatives.retain(|(_, p)| *p > 0.0);
+    if alternatives.is_empty() {
+        return Err(invalid("no alternative is ever asked".into()));
+    }
+    Ok((variable, alternatives))
+}
+
+/// A declared choice's value: a duration in ms or a number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ChoiceValue {
+    Duration(f64),
+    Number(f64),
+}
+
+/// `5m` as a duration of 300 000 ms, `10` or `0.99` as a number; `None`
+/// for neither (an unknown unit such as `1d`, `inf`, `NaN`).
+fn choice_value(text: &str) -> Option<ChoiceValue> {
+    match duration_ms(text) {
+        Some(ms) => Some(ChoiceValue::Duration(ms)),
+        None => text
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .map(ChoiceValue::Number),
+    }
+}
+
+/// `value` of a declared choice written in a query of `language`: a
+/// duration as an SQL `INTERVAL` of seconds, or as written in PromQL; a
+/// number as written.
+fn choice_value_text(value: &str, language: &QueryLanguage) -> String {
+    match (duration_ms(value), language) {
+        (Some(ms), QueryLanguage::SQL(_)) => format!("INTERVAL '{} seconds'", ms / 1000.0),
+        _ => value.to_string(),
+    }
 }
 
 /// A positive duration token in whole ms.
@@ -191,7 +372,11 @@ enum QueryError {
 
 /// The query of one statement, or one per combination of the alternatives
 /// of its choices ([`alternatives_of`]).
-fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, QueryError> {
+fn parse_query(
+    statement: &str,
+    toks: &[Token],
+    declared_choices: &[DeclaredChoice],
+) -> Result<Vec<IntentQuery>, QueryError> {
     let syntax = |at: usize, message: &str| QueryError::Syntax(at, message.to_string());
     let Some(id) = toks.first().filter(|t| t.kind == TokenKind::Word) else {
         return Err(syntax(0, "expected `id:`"));
@@ -301,12 +486,52 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
     let text_template = &statement[sql_start..toks[require - 1].range.end];
     let (accuracy, max_latency_ms) = parse_require(statement, &toks[require + 1..])
         .map_err(|m| syntax(toks[require].range.start, &m))?;
-    let alternatives =
+    let in_place =
         alternatives_of(&query_id, text_template, &language).map_err(|error| match error {
             QueryError::Syntax(at, message) => QueryError::Syntax(sql_start + at, message),
             error => error,
         })?;
-    if alternatives[0].1.is_some() && !output_variables.is_empty() {
+    let invalid_choice = |message: &str| {
+        QueryError::Sil(SilError::InvalidChoice {
+            query_id: query_id.clone(),
+            message: message.into(),
+        })
+    };
+    // A named choice read: one alternative per declared value, each with
+    // `$W` written as its value.
+    let (alternatives, choice_variable) =
+        match named_choices_read(text_template, declared_choices).as_slice() {
+            [] => (in_place, None),
+            [(variable, values)] => {
+                if in_place[0].1.is_some() {
+                    return Err(invalid_choice(
+                        "a query reads one choice: a named choice and one written in place \
+                         are not supported together",
+                    ));
+                }
+                if let Some(message) = choice_in_a_row_position(text_template, variable) {
+                    return Err(invalid_choice(&message));
+                }
+                let alternatives = values
+                    .iter()
+                    .map(|(value, probability)| {
+                        let text = with_variable_as(
+                            text_template,
+                            variable,
+                            &choice_value_text(value, &language),
+                        );
+                        (text, Some(*probability))
+                    })
+                    .collect();
+                (alternatives, Some(variable.clone()))
+            }
+            _ => {
+                return Err(invalid_choice(
+                    "a query reads one choice: two named choices are not supported together",
+                ))
+            }
+        };
+    if alternatives[0].1.is_some() && choice_variable.is_none() && !output_variables.is_empty() {
         return Err(QueryError::Sil(SilError::InvalidChoice {
             query_id,
             message: "a query with a choice binds no variable: its readers would not \
@@ -339,6 +564,7 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
         }
         let exclusive_choice = probability.map(|probability| ExclusiveChoice {
             choice_query_id: query_id.clone(),
+            choice_variable: choice_variable.clone(),
             alternative_index: index,
             probability,
         });
@@ -360,6 +586,82 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
         });
     }
     Ok(queries)
+}
+
+/// The declared choices `text` reads (`$W`), each once, in text order.
+fn named_choices_read<'d>(text: &str, declared: &'d [DeclaredChoice]) -> Vec<&'d DeclaredChoice> {
+    let mut read: Vec<&DeclaredChoice> = Vec::new();
+    for token in tokens(text) {
+        if token.kind != TokenKind::Variable {
+            continue;
+        }
+        let name = &token.text(text)[1..];
+        if let Some(choice) = declared.iter().find(|(variable, _)| variable == name) {
+            if !read.iter().any(|known| known.0 == choice.0) {
+                read.push(choice);
+            }
+        }
+    }
+    read
+}
+
+/// Why `$variable`, a choice, stands where a row hole would: as an IN-list
+/// item (`host IN $W`, `x IN ($W, 3)`) or as a whole comparison operand
+/// (`bytes > $W`); `None` when it does not. Inside an arithmetic operand of
+/// a comparison it is a value (`$now - $W < ts`).
+fn choice_in_a_row_position(text: &str, variable: &str) -> Option<String> {
+    let toks = tokens(text);
+    let comparison = |t: Option<&Token>| {
+        t.is_some_and(|t| t.kind == TokenKind::Operator && COMPARISONS.contains(&t.text(text)))
+    };
+    let arithmetic = |t: Option<&Token>| {
+        t.is_some_and(|t| t.kind == TokenKind::Operator && !COMPARISONS.contains(&t.text(text)))
+    };
+    // The token before the parenthesis enclosing `index`, if any.
+    let before_enclosing = |index: usize| {
+        let mut depth = 0i32;
+        for j in (0..index).rev() {
+            if toks[j].is(text, ")") {
+                depth += 1;
+            } else if toks[j].is(text, "(") {
+                if depth == 0 {
+                    return j.checked_sub(1).map(|p| &toks[p]);
+                }
+                depth -= 1;
+            }
+        }
+        None
+    };
+    toks.iter().enumerate().find_map(|(index, token)| {
+        if token.kind != TokenKind::Variable || token.text(text)[1..] != *variable {
+            return None;
+        }
+        let previous = index.checked_sub(1).map(|p| &toks[p]);
+        let next = toks.get(index + 1);
+        let in_list = previous.is_some_and(|t| t.is_word(text, "IN"))
+            || before_enclosing(index).is_some_and(|t| t.is_word(text, "IN"));
+        let operand = (comparison(previous) || comparison(next))
+            && !arithmetic(previous)
+            && !arithmetic(next);
+        (in_list || operand).then(|| {
+            format!("${variable} is a choice, one value per round, not a row hole to compare with")
+        })
+    })
+}
+
+/// `text` with each `$variable` token written as `value`.
+fn with_variable_as(text: &str, variable: &str, value: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for token in tokens(text) {
+        if token.kind == TokenKind::Variable && token.text(text)[1..] == *variable {
+            out.push_str(&text[at..token.range.start]);
+            out.push_str(value);
+            at = token.range.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 /// One weighted choice of a query's text: its byte range (`{` to `}`) and
@@ -715,19 +1017,71 @@ fn promql_holes_of(query_id: &str, text: &str) -> Result<Vec<Hole>, SilError> {
 
 /// Checks one intent and puts its queries in round order.
 fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
-    let mut binder: BTreeMap<String, String> = BTreeMap::new();
+    // Each variable's binders: one query, or one alternative per index of
+    // the named choice it binds under (`q1#0`, `q1#1` binding `$U` under
+    // `$W`), with that choice.
+    let mut binder: BTreeMap<String, (Option<String>, BTreeMap<usize, String>)> = BTreeMap::new();
     for query in &intent.queries {
+        let named = query
+            .exclusive_choice
+            .as_ref()
+            .and_then(|choice| Some((choice.choice_variable.clone()?, choice.alternative_index)));
         for variable in query.output_variables.iter().flatten() {
-            if let Some(first) = binder.insert(variable.clone(), query.query_id.clone()) {
+            if intent
+                .declared_choices
+                .iter()
+                .any(|(declared, _)| declared == variable)
+            {
+                return Err(SilError::VariableBoundTwice {
+                    variable: variable.clone(),
+                    first: "the declaration".into(),
+                    second: query.query_id.clone(),
+                });
+            }
+            let named_variable = named.as_ref().map(|(choice, _)| choice.clone());
+            let index = named.as_ref().map_or(0, |(_, index)| *index);
+            let (choice, alternatives) = binder
+                .entry(variable.clone())
+                .or_insert_with(|| (named_variable.clone(), BTreeMap::new()));
+            // A second binder: another query, or one of another choice.
+            let first = match *choice == named_variable {
+                true => alternatives.get(&index),
+                false => alternatives.values().next(),
+            };
+            if let Some(first) = first.cloned() {
                 return Err(SilError::VariableBoundTwice {
                     variable: variable.clone(),
                     first,
                     second: query.query_id.clone(),
                 });
             }
+            alternatives.insert(index, query.query_id.clone());
         }
     }
-    // Each query's upstream queries, by position.
+    // The query binding `variable` for `query`: under a named choice, the
+    // binder's alternative of the same index, which `query` must read too.
+    let bound_by = |variable: &str, query: &IntentQuery| -> Result<Option<String>, SilError> {
+        let Some((choice, alternatives)) = binder.get(variable) else {
+            return Ok(None);
+        };
+        let index = match choice {
+            None => 0,
+            Some(choice) => match &query.exclusive_choice {
+                Some(own) if own.choice_variable.as_ref() == Some(choice) => own.alternative_index,
+                _ => {
+                    return Err(SilError::InvalidChoice {
+                        query_id: query.query_id.clone(),
+                        message: format!(
+                            "it reads ${variable}, bound under the choice ${choice}, so it must \
+                             read ${choice} too and take the same alternative"
+                        ),
+                    })
+                }
+            },
+        };
+        Ok(alternatives.get(&index).cloned())
+    };
+    // Each query's upstream queries, by position and by id.
     let position: BTreeMap<String, usize> = intent
         .queries
         .iter()
@@ -735,12 +1089,17 @@ fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
         .map(|(i, q)| (q.query_id.clone(), i))
         .collect();
     let mut upstream: Vec<BTreeSet<usize>> = Vec::new();
+    let mut upstream_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for query in &intent.queries {
         let mut set = BTreeSet::new();
         for variable in query.input_variables() {
-            match binder.get(variable) {
+            match bound_by(variable, query)? {
                 Some(bound_by) => {
                     set.insert(position[bound_by.as_str()]);
+                    upstream_ids
+                        .entry(query.query_id.clone())
+                        .or_default()
+                        .insert(bound_by);
                 }
                 // No query binds it: the asker gives one value at each ask,
                 // so it may stand only where one value does.
@@ -783,7 +1142,31 @@ fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
         .into_iter()
         .map(|q| queries[q].take().unwrap())
         .collect();
-    resolve_intervals(intent, &binder)?;
+    resolve_intervals(intent, &upstream_ids)?;
+    // The readers of one named choice take one alternative a round, so
+    // they run on one clock.
+    let mut clock_of_choice: BTreeMap<&str, u64> = BTreeMap::new();
+    for query in &intent.queries {
+        let Some(choice) = &query.exclusive_choice else {
+            continue;
+        };
+        let Some(variable) = &choice.choice_variable else {
+            continue;
+        };
+        let clock = *clock_of_choice
+            .entry(variable.as_str())
+            .or_insert(query.round_interval_ms);
+        if clock != query.round_interval_ms {
+            return Err(SilError::InvalidChoice {
+                query_id: choice.choice_query_id.clone(),
+                message: format!(
+                    "it reads ${variable} every {} ms, another reader every {clock} ms; the \
+                     readers of one choice take one alternative a round, so they run on one clock",
+                    query.round_interval_ms
+                ),
+            });
+        }
+    }
     let interval_of: BTreeMap<&str, u64> = intent
         .queries
         .iter()
@@ -844,7 +1227,7 @@ fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
 /// dependent query's upstreams' common interval.
 fn resolve_intervals(
     intent: &mut Intent,
-    binder: &BTreeMap<String, String>,
+    upstream_ids: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<(), SilError> {
     let invalid = |query_id: &str, message: String| SilError::InvalidInterval {
         query_id: query_id.to_string(),
@@ -852,11 +1235,10 @@ fn resolve_intervals(
     };
     let mut resolved: BTreeMap<String, u64> = BTreeMap::new();
     for query in &mut intent.queries {
-        let upstreams: BTreeSet<&str> = query
-            .input_variables()
-            .into_iter()
-            .filter_map(|variable| binder.get(variable).map(String::as_str))
-            .collect();
+        let upstreams: BTreeSet<&str> = upstream_ids
+            .get(&query.query_id)
+            .map(|ids| ids.iter().map(String::as_str).collect())
+            .unwrap_or_default();
         let interval = if upstreams.is_empty() {
             match (query.round_interval_ms, intent.round_interval_ms) {
                 (0, Some(default)) => default,

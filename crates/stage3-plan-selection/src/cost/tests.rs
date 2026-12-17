@@ -168,6 +168,7 @@ fn no_execution_reading_a_producer_costs_less_than_nothing() {
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         }),
         range_evaluation: None,
     };

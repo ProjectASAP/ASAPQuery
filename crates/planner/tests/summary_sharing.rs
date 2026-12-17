@@ -51,6 +51,7 @@ fn repeating(query: &str, epsilon: f64) -> RepeatingEntry {
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         },
         requirements: requirements(query, epsilon),
         predictability: Predictability::Unknown,

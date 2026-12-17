@@ -163,6 +163,7 @@ fn every(interval_ms: u32) -> QueryWorkloadEntry {
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         }),
         range_evaluation: None,
     }
@@ -179,6 +180,7 @@ fn alternatives_every_10s(count: usize) -> Vec<QueryWorkloadEntry> {
                 evaluation_phase: TimestampMs(0),
                 requested_fraction: Some(1.0 / count as f64),
                 exclusive_choice: Some("choice".into()),
+                alternative_index: None,
             });
             entry
         })

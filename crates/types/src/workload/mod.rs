@@ -21,8 +21,8 @@ pub use data::{
 pub use hole::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
 pub use planning::{PlanningWorkload, WorkloadError};
 pub use query::{
-    greatest_common_divisor, least_common_multiple, BatchEntry, DemandEstimate, DurationMs,
-    GroupLatencyBound, Predictability, Query, QueryLanguage, QueryRecurrence, QueryRequirements,
-    QueryWorkload, QueryWorkloadEntry, RangeEvaluation, RepeatedDemand, RepeatingEntry,
-    RepetitionInterval, SqlDialect, TimestampMs,
+    exclusive_choice_fraction, greatest_common_divisor, least_common_multiple, BatchEntry,
+    DemandEstimate, DurationMs, GroupLatencyBound, Predictability, Query, QueryLanguage,
+    QueryRecurrence, QueryRequirements, QueryWorkload, QueryWorkloadEntry, RangeEvaluation,
+    RepeatedDemand, RepeatingEntry, RepetitionInterval, SqlDialect, TimestampMs,
 };

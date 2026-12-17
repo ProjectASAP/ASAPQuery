@@ -1140,9 +1140,16 @@ async fn binding_time_is_the_latest_input() {
     let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{both_kinds}")).await;
     let memo = memo(&p);
     assert_eq!(bt(&memo, index_of(&p, "q2")), BindingTime::Ask);
+    // The join with `$Y` sits above the window, whose range the asker
+    // picks, so it binds at the later of the two: each ask.
     let joins = groups_of_kind(&memo, "Join");
     assert_eq!(joins.len(), 1);
-    assert_eq!(joins[0].group_properties.binding_time, BindingTime::Round);
+    assert_eq!(joins[0].group_properties.binding_time, BindingTime::Ask);
+    let relations = groups_of_kind(&memo, "HoleRelation");
+    assert_eq!(
+        relations[0].group_properties.binding_time,
+        BindingTime::Round
+    );
 }
 
 /// T29 (I4, I5). The union rule and monotone binding times hold on every
@@ -1192,20 +1199,39 @@ async fn a_hole_free_subtree_is_shared_with_hole_free_queries() {
     );
 }
 
-/// T31 (I2). A subtree with a hole is shared by two queries reading it:
-/// one `auth ⋉ Y` group reached by both readers, bound each round.
+/// T31 (I2). Two readers of one hole over different windows (10 minutes and
+/// 1 hour) share the scan and the hole relation; the semi-join sits above
+/// each window, so there is one join group per window, each bound each
+/// round. (Before the join moved above the window, both shared one
+/// `auth ⋉ Y` group; the window it now sits on is shared with readers
+/// without the hole instead.)
 #[tokio::test]
-async fn a_subtree_with_a_hole_is_shared_by_two_queries() {
+async fn a_hole_shared_by_two_windows_shares_its_scan_and_relation() {
     let hour = TRIAGE_Q2
         .replace("q2:", "q3:")
         .replace("INTERVAL '10 minutes'", "INTERVAL '1 hour'");
     let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}\n{hour}")).await;
     let memo = memo(&p);
     let joins = groups_of_kind(&memo, "Join");
-    assert_eq!(joins.len(), 1, "one auth ⋉ Y group");
-    let reached: BTreeSet<usize> = joins[0].reached_by_queries().iter().copied().collect();
-    assert!(reached.contains(&index_of(&p, "q2")) && reached.contains(&index_of(&p, "q3")));
-    assert_eq!(joins[0].group_properties.binding_time, BindingTime::Round);
+    assert_eq!(joins.len(), 2, "one auth ⋉ Y group per window");
+    assert!(joins
+        .iter()
+        .all(|join| join.group_properties.binding_time == BindingTime::Round));
+    for shared in [
+        groups_of_kind(&memo, "HoleRelation"),
+        groups_of_kind(&memo, "Scan")
+            .into_iter()
+            .filter(|g| {
+                g.group_properties.scanned_sources.contains(&Source::Table {
+                    table_ref: "auth".into(),
+                })
+            })
+            .collect(),
+    ] {
+        assert_eq!(shared.len(), 1);
+        let reached: BTreeSet<usize> = shared[0].reached_by_queries().iter().copied().collect();
+        assert!(reached.contains(&index_of(&p, "q2")) && reached.contains(&index_of(&p, "q3")));
+    }
 }
 
 fn expressions(memo: &Memo) -> Vec<Value> {
@@ -1591,6 +1617,7 @@ pub(super) fn passes_1_and_2(
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         },
         requirements: QueryRequirements::default(),
         predictability: Predictability::Predictable { known_at: None },

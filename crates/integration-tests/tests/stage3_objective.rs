@@ -1281,6 +1281,33 @@ fn exclusive_alternatives_stream_one_time_range_each() {
     );
 }
 
+/// Two queries per alternative of one named choice over one hour of raw `m`
+/// (exact entropy and L2 at alternative 0, 0.4 of the rounds; exact median
+/// and p90 at alternative 1, 0.6): the readers of one alternative are asked
+/// together, so a `TimeRange` they share is held, and a streamed one (not
+/// held) is read by one query; Stage 3's objective is `plan_cost` of the
+/// plan, whose shared node is costed at 0.4 + 0.6 of the rounds.
+#[test]
+fn readers_of_one_named_alternative_are_costed_as_planned() {
+    let named = |query: &str, fraction: f64, index: usize| {
+        let mut entry = alternative(query, fraction, Some("i.W"));
+        entry["demand"]["fixed_interval_at"]["alternative_index"] = serde_json::json!(index);
+        entry
+    };
+    let w = over_m(vec![
+        named("entropy_over_time(m[1h])", 0.4, 0),
+        named("l2_over_time(m[1h])", 0.4, 0),
+        named("quantile_over_time(0.5, m[1h])", 0.6, 1),
+        named("quantile_over_time(0.9, m[1h])", 0.6, 1),
+    ]);
+    let (plan, objective_and_plan_cost) =
+        selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+    assert_equal("named alternatives", objective_and_plan_cost);
+    for (lifetime, readers) in time_ranges_with_lifetime_and_readers(&plan) {
+        assert!(lifetime != Lifetime::None || readers == 1, "{plan:#?}");
+    }
+}
+
 /// Two queries every round over one hour of raw `m`, not alternatives of
 /// a choice: no streamed copy per query is offered (the plan is the one
 /// selected before copies existed), the objective is `plan_cost` of the

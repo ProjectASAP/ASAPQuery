@@ -240,34 +240,48 @@ pub(super) fn describe(memo: &Memo) -> String {
     )
 }
 
-/// `count(*) BY user` (column 2) over `TimeRange(10m, auth ⋉ Y)`, with
-/// the semi-join predicate `pred` against `relation`, as SIL lowers it.
-fn count_by_user_over(pred: ScalarExpr, relation: Rc<OperatorNode>) -> Rc<OperatorNode> {
+/// `count(*) BY user` (column 2) over `auth ⋉ Y` within 10 minutes, with
+/// the semi-join predicate `pred` against `relation`
+/// ([`measure_by_user_over`]).
+fn count_by_user_over(
+    pred: ScalarExpr,
+    relation: Rc<OperatorNode>,
+    join_above_window: bool,
+) -> Rc<OperatorNode> {
     measure_by_user_over(
         AggIntent::Count,
         Slot::Value(Duration::from_secs(600)),
         pred,
         relation,
+        join_above_window,
     )
 }
 
-/// `measure` by `user` (column 2) over `TimeRange(range, auth ⋉ relation
-/// on pred)`.
+/// `measure` by `user` (column 2) over `auth ⋉ relation on pred` within
+/// `range`: `TimeRange(range, auth) ⋉ relation` as SIL lowers it when
+/// `join_above_window`, else `TimeRange(range, auth ⋉ relation)`. The
+/// rules take either.
 fn measure_by_user_over(
     measure: AggIntent,
     range: Slot<Duration>,
     pred: ScalarExpr,
     relation: Rc<OperatorNode>,
+    join_above_window: bool,
 ) -> Rc<OperatorNode> {
-    let semi = join(JoinKind::Semi, pred, scan("auth"), relation);
-    let window = Rc::new(
-        OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
-            range,
-            kind: TimeRangeKind::Range,
-            child: semi,
-        }))
-        .expect("a window over the semi-join"),
-    );
+    let windowed = |child| {
+        Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
+                range: range.clone(),
+                kind: TimeRangeKind::Range,
+                child,
+            }))
+            .expect("a window"),
+        )
+    };
+    let window = match join_above_window {
+        true => join(JoinKind::Semi, pred, windowed(scan("auth")), relation),
+        false => windowed(join(JoinKind::Semi, pred, scan("auth"), relation)),
+    };
     Rc::new(
         OperatorNode::new(Operator::NonASAP(NonASAPOp::Aggregate {
             reduction: Slot::Value(Reduction::by(vec![2])),
@@ -448,32 +462,35 @@ fn a_two_column_hole_selects_by_both_columns() {
         Field::plain("host", DataType::Utf8, false),
         Field::plain("dst", DataType::Utf8, false),
     ]);
-    let root = count_by_user_over(
-        ScalarExpr::BoolAnd(vec![
-            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-            compare(column(DST), CompareOpKind::Eq, column(WIDTH + 1)),
-        ]),
-        asap_types::test_support::holes::hole_relation("t.Y", &pairs),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(AccuracyTarget::exact())],
-        &[relation_hole("t.Y", &pairs)],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    assert!(
-        has_key_selection(
-            &logical.memo,
-            Some(&["user"]),
-            &[(JoinKind::Semi, "t.Y")],
-            &exact_count(),
-            &["host", "user", "dst"],
-            false,
-        ),
-        "{}",
-        describe(&logical.memo)
-    );
+    for join_above_window in [true, false] {
+        let root = count_by_user_over(
+            ScalarExpr::BoolAnd(vec![
+                compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+                compare(column(DST), CompareOpKind::Eq, column(WIDTH + 1)),
+            ]),
+            asap_types::test_support::holes::hole_relation("t.Y", &pairs),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(AccuracyTarget::exact())],
+            &[relation_hole("t.Y", &pairs)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        assert!(
+            has_key_selection(
+                &logical.memo,
+                Some(&["user"]),
+                &[(JoinKind::Semi, "t.Y")],
+                &exact_count(),
+                &["host", "user", "dst"],
+                false,
+            ),
+            "{}",
+            describe(&logical.memo)
+        );
+    }
 }
 
 /// T74. Key selection follows the capability check. (a) A distinct count
@@ -511,25 +528,28 @@ async fn key_selection_follows_the_capability_check() {
         Field::plain("host", DataType::Utf8, false),
         Field::plain("thresh", DataType::Float64, false),
     ]);
-    let root = count_by_user_over(
-        ScalarExpr::BoolAnd(vec![
-            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
-        ]),
-        asap_types::test_support::holes::hole_relation("t.Y", &thresholds),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(AccuracyTarget::exact())],
-        &[relation_hole("t.Y", &thresholds)],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    assert!(
-        key_selections(&logical.memo).is_empty(),
-        "{}",
-        describe(&logical.memo)
-    );
+    for join_above_window in [true, false] {
+        let root = count_by_user_over(
+            ScalarExpr::BoolAnd(vec![
+                compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+                compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
+            ]),
+            asap_types::test_support::holes::hole_relation("t.Y", &thresholds),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(AccuracyTarget::exact())],
+            &[relation_hole("t.Y", &thresholds)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        assert!(
+            key_selections(&logical.memo).is_empty(),
+            "{}",
+            describe(&logical.memo)
+        );
+    }
 }
 
 /// T75. The cut lifts a semi-join over row-wise operators only. (a) SIL
@@ -775,19 +795,22 @@ async fn every_candidate_of_the_triage_example_has_the_legality_its_table_gives(
 #[test]
 fn a_cut_whose_static_rows_read_a_hole_is_refused() {
     let hosts = Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
-    let root = measure_by_user_over(
-        AggIntent::Count,
-        Slot::Hole(HoleId::new("t.w")),
-        compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-        asap_types::test_support::holes::hole_relation("t.Y", &hosts),
-    );
-    let logical = passes_1_and_2(
-        &[QueryRoot::Operator(root)],
-        &[Some(AccuracyTarget::exact())],
-        &[relation_hole("t.Y", &hosts), window_hole("t.w")],
-        &data(),
-        &NoMeasuredGuarantees,
-    );
-    let memo = &logical.memo;
-    assert!(key_selections(memo).is_empty(), "{}", describe(memo));
+    for join_above_window in [true, false] {
+        let root = measure_by_user_over(
+            AggIntent::Count,
+            Slot::Hole(HoleId::new("t.w")),
+            compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
+            asap_types::test_support::holes::hole_relation("t.Y", &hosts),
+            join_above_window,
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(root)],
+            &[Some(AccuracyTarget::exact())],
+            &[relation_hole("t.Y", &hosts), window_hole("t.w")],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        let memo = &logical.memo;
+        assert!(key_selections(memo).is_empty(), "{}", describe(memo));
+    }
 }

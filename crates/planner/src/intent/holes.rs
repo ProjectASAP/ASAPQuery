@@ -221,7 +221,16 @@ impl Lowering {
         let root = match rewritten.as_slice() {
             [root] => root.clone(),
             _ => {
-                let choice = HoleId::new(format!("{written_id}.c0"));
+                // A named choice is one hole of the intent, whatever query
+                // reads it (`ddos.W`); one written in place is the query's.
+                let choice = match alternatives[0]
+                    .exclusive_choice
+                    .as_ref()
+                    .and_then(|choice| choice.choice_variable.as_ref())
+                {
+                    Some(variable) => HoleId::new(format!("{intent}.{variable}")),
+                    None => HoleId::new(format!("{written_id}.c0")),
+                };
                 let (root, values) = anti_unify(&rewritten, &choice)?;
                 holes.push(Hole {
                     id: choice,
@@ -455,10 +464,57 @@ fn rewrite(
             }));
             joined(aggregate, joins, holes.holes)?
         }
+        // A hole join below a window moves above it, so the window is the
+        // one a reader without the hole has too.
+        operator @ Operator::NonASAP(NonASAPOp::TimeRange { .. } | NonASAPOp::TimeShift { .. }) => {
+            above_hole_joins(operator, node.schema.clone())
+        }
         operator => with_schema(operator),
     };
     rewritten.insert(Rc::as_ptr(node), result.clone());
     Ok(result)
+}
+
+/// `window` (a `TimeRange` or `TimeShift` of schema `schema`) with the hole
+/// joins directly below it moved above it: `TimeRange(Semi(x, H))` is
+/// `Semi(TimeRange(x), H)`. A semi- or anti-join with a hole relation only
+/// drops rows, by columns the window keeps, and the window only drops or
+/// shifts rows by time, so they commute; a join reading the time index
+/// stays below.
+fn above_hole_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
+    let child = window.children()[0].clone();
+    let Operator::NonASAP(NonASAPOp::Join {
+        kind,
+        pred,
+        left,
+        right,
+    }) = &child.operator
+    else {
+        return Rc::new(OperatorNode::with_schema(window, schema));
+    };
+    let hole_join = matches!(kind, JoinKind::Semi | JoinKind::Anti)
+        && matches!(
+            right.operator,
+            Operator::NonASAP(NonASAPOp::HoleRelation { .. })
+        )
+        && left
+            .schema
+            .time_index
+            .is_none_or(|time| !pred.0.columns_referenced().contains(&time));
+    if !hole_join {
+        return Rc::new(OperatorNode::with_schema(window, schema));
+    }
+    let below = above_hole_joins(window.map_children(|_| left.clone()), schema);
+    let joined_schema = below.schema.clone();
+    Rc::new(OperatorNode::with_schema(
+        Operator::NonASAP(NonASAPOp::Join {
+            kind: kind.clone(),
+            pred: pred.clone(),
+            left: below,
+            right: right.clone(),
+        }),
+        joined_schema,
+    ))
 }
 
 /// One conjunct comparing with a query parameter, turned into a join: the
@@ -835,4 +891,66 @@ fn slot_values(
         }
     };
     values.iter().map(value).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use asap_types::ir::operator::arguments::Source;
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    use asap_types::ir::TimeRangeKind;
+    use asap_types::test_support::holes::hole_relation;
+
+    use super::*;
+
+    /// S3. A hole join whose predicate reads the time index (`ts = T.t`)
+    /// stays below the window: the window would drop rows the join keeps.
+    /// One on another column (`host = Y.host`) moves above it.
+    #[test]
+    fn a_join_reading_the_time_index_stays_below_the_window() {
+        let schema = Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("host", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        );
+        let scan = Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::Scan {
+                source: Source::Table {
+                    table_ref: "auth".into(),
+                },
+                predicates: vec![],
+                schema: schema.clone(),
+            }))
+            .unwrap(),
+        );
+        for (column, relation, moves) in [
+            (0, Field::plain("t", DataType::Timestamp, false), false),
+            (1, Field::plain("host", DataType::Utf8, false), true),
+        ] {
+            let join = Rc::new(
+                OperatorNode::new(Operator::NonASAP(NonASAPOp::Join {
+                    kind: JoinKind::Semi,
+                    pred: Predicate(ScalarExpr::Compare {
+                        left: Box::new(ScalarExpr::Column(column)),
+                        op: CompareOpKind::Eq,
+                        right: Box::new(ScalarExpr::Column(2)),
+                        semantics: ExprSemantics::Sql,
+                    }),
+                    left: scan.clone(),
+                    right: hole_relation("t.X", &Schema::new(vec![relation])),
+                }))
+                .unwrap(),
+            );
+            let window = Operator::NonASAP(NonASAPOp::TimeRange {
+                range: asap_types::ir::Slot::Value(Duration::from_secs(600)),
+                kind: TimeRangeKind::Range,
+                child: join.clone(),
+            });
+            let lowered = above_hole_joins(window, join.schema.clone());
+            let on_top = matches!(lowered.operator, Operator::NonASAP(NonASAPOp::Join { .. }));
+            assert_eq!(on_top, moves, "column {column}");
+        }
+    }
 }

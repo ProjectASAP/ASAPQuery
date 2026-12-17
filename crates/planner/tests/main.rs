@@ -15,6 +15,7 @@ mod reduce_aggregates;
 mod runtime_install;
 mod sil_holes;
 mod sil_intents;
+mod sil_named_choices;
 mod sil_promql_free_variables;
 mod sil_query_parameters;
 mod sql_table_scans;

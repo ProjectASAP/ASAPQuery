@@ -97,6 +97,7 @@ fn entry_json(sql: &str) -> Value {
             evaluation_phase: TimestampMs(0),
             requested_fraction: None,
             exclusive_choice: None,
+            alternative_index: None,
         },
         requirements: QueryRequirements::default(),
         predictability: Predictability::Predictable { known_at: None },

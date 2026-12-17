@@ -9,6 +9,7 @@ fn fixed(interval: u32, phase: u64) -> QueryRecurrence {
         evaluation_phase: TimestampMs(phase),
         requested_fraction: None,
         exclusive_choice: None,
+        alternative_index: None,
     })
 }
 
@@ -572,6 +573,7 @@ fn requested_fraction_scales_the_evaluation_rate() {
         evaluation_phase: TimestampMs(0),
         requested_fraction: Some(0.1),
         exclusive_choice: None,
+        alternative_index: None,
     });
     close(
         evaluation_rate([(&sampled, None)], 3600.0).unwrap(),
@@ -592,7 +594,47 @@ fn alternative(fraction: f64, group: Option<&str>) -> QueryRecurrence {
         evaluation_phase: TimestampMs(0),
         requested_fraction: Some(fraction),
         exclusive_choice: group.map(str::to_string),
+        alternative_index: None,
     })
+}
+
+/// A reader of alternative `index` of the named choice `ddos.W`, requested
+/// at `fraction` of its times.
+fn named_alternative(fraction: f64, index: usize) -> QueryRecurrence {
+    QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {
+        interval: RepetitionInterval(10_000),
+        evaluation_phase: TimestampMs(0),
+        requested_fraction: Some(fraction),
+        exclusive_choice: Some("ddos.W".into()),
+        alternative_index: Some(index),
+    })
+}
+
+/// N5. Readers of one alternative of a named choice are asked together: a
+/// node `q1#0` and `q3#0` (0.6 each) both read is computed at 0.6, not 1.2;
+/// one `q1#0` (0.6) and `q3#1` (0.4) read is computed at 1.0. A reader at
+/// a lower fraction of the same alternative (q3 triggered 0.1 of q1's
+/// rounds: 0.06) adds nothing to 0.6.
+#[test]
+fn readers_of_one_alternative_are_computed_once() {
+    let (q1_0, q3_0, q3_1) = (
+        named_alternative(0.6, 0),
+        named_alternative(0.6, 0),
+        named_alternative(0.4, 1),
+    );
+    close(
+        evaluation_rate([(&q1_0, None), (&q3_0, None)], 3600.0).unwrap(),
+        0.6 / 10.0,
+    );
+    close(
+        evaluation_rate([(&q1_0, None), (&q3_1, None)], 3600.0).unwrap(),
+        1.0 / 10.0,
+    );
+    let triggered = named_alternative(0.06, 0);
+    close(
+        evaluation_rate([(&q1_0, None), (&triggered, None)], 3600.0).unwrap(),
+        0.6 / 10.0,
+    );
 }
 
 /// Exclusive alternatives (one of them asked per round, each with its

@@ -241,6 +241,7 @@ mod tests {
                         evaluation_phase: TimestampMs(0),
                         requested_fraction: None,
                         exclusive_choice: None,
+                        alternative_index: None,
                     },
                     requirements: QueryRequirements {
                         accuracy: AccuracyTarget::max_error(0.01).failure_probability(0.001),
