@@ -83,7 +83,7 @@ pub(super) const WIDTH: usize = 8;
 
 /// `flows` and `auth`; `events`, whose `host` may be NULL; `packets`, with
 /// an Int64 `port` after the other columns.
-fn catalog() -> SqlCatalog {
+pub(super) fn catalog() -> SqlCatalog {
     let mut events = table_schema();
     events.fields[HOST].nullable = true;
     let mut packets = table_schema();
@@ -120,7 +120,7 @@ pub(super) const THR_Q1: &str =
     "q1 EVERY 10s: ($T) := SELECT max(bytes) AS m FROM flows REQUIRE EXACT;";
 
 /// `queries` as intent `name`, every 10 s.
-fn intent_text(name: &str, queries: &str) -> String {
+pub(super) fn intent_text(name: &str, queries: &str) -> String {
     format!("INTENT {name} EVERY 10s;\n{queries}")
 }
 
@@ -147,7 +147,7 @@ pub(super) async fn with_holes(name: &str, queries: &str) -> IntentsWithHoles {
     both(&intent_text(name, queries)).await.1
 }
 
-fn query<'a>(lowered: &'a IntentsWithHoles, query_id: &str) -> &'a QueryWithHoles {
+pub(super) fn query<'a>(lowered: &'a IntentsWithHoles, query_id: &str) -> &'a QueryWithHoles {
     lowered
         .queries
         .iter()
@@ -160,7 +160,7 @@ fn query<'a>(lowered: &'a IntentsWithHoles, query_id: &str) -> &'a QueryWithHole
         })
 }
 
-fn id(id: &str) -> HoleId {
+pub(super) fn id(id: &str) -> HoleId {
     HoleId::new(id)
 }
 
@@ -168,13 +168,13 @@ fn ids(list: &[&str]) -> BTreeSet<HoleId> {
     list.iter().map(|i| id(i)).collect()
 }
 
-fn host_schema() -> Schema {
+pub(super) fn host_schema() -> Schema {
     Schema::new(vec![Field::plain("host", DataType::Utf8, false)])
 }
 
 /// Every node of `root`'s tree (operator inputs and scalar subqueries),
 /// each once per path.
-fn nodes(root: &Rc<OperatorNode>) -> Vec<Rc<OperatorNode>> {
+pub(super) fn nodes(root: &Rc<OperatorNode>) -> Vec<Rc<OperatorNode>> {
     let mut out = vec![root.clone()];
     for child in root.operator.children() {
         out.extend(nodes(child));
@@ -184,7 +184,7 @@ fn nodes(root: &Rc<OperatorNode>) -> Vec<Rc<OperatorNode>> {
 
 /// The semi- or anti-joins of `root` whose right input is hole relation
 /// `hole`.
-fn joins_over(root: &Rc<OperatorNode>, hole: &str) -> Vec<Rc<OperatorNode>> {
+pub(super) fn joins_over(root: &Rc<OperatorNode>, hole: &str) -> Vec<Rc<OperatorNode>> {
     nodes(root)
         .into_iter()
         .filter(|node| match &node.operator {
@@ -196,7 +196,7 @@ fn joins_over(root: &Rc<OperatorNode>, hole: &str) -> Vec<Rc<OperatorNode>> {
         .collect()
 }
 
-fn join_parts(
+pub(super) fn join_parts(
     join: &OperatorNode,
 ) -> (JoinKind, &ScalarExpr, &Rc<OperatorNode>, &Rc<OperatorNode>) {
     match &join.operator {
@@ -254,7 +254,7 @@ fn memo(lowered: &IntentsWithHoles) -> Memo {
 }
 
 /// The declarations of the holes `query` reads, in table order.
-fn holes_of(lowered: &IntentsWithHoles, query: &QueryWithHoles) -> Vec<Hole> {
+pub(super) fn holes_of(lowered: &IntentsWithHoles, query: &QueryWithHoles) -> Vec<Hole> {
     let read = query.root.reads_holes();
     lowered
         .holes

@@ -258,6 +258,32 @@ impl SqlLowerer<'_> {
                 })
             }
 
+            // `$n`, typed by DataFusion from the expression it is compared
+            // with (`host IN ($1)`: Utf8).
+            Expr::Placeholder(placeholder) => {
+                let number = placeholder
+                    .id
+                    .strip_prefix('$')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| {
+                        LoweringError::UnsupportedFeature(format!(
+                            "query parameter {}: only $1, $2, … are",
+                            placeholder.id
+                        ))
+                    })?;
+                let field = placeholder.field.as_ref().ok_or_else(|| {
+                    LoweringError::UnsupportedFeature(format!(
+                        "query parameter {}: its type is not inferred from a comparison",
+                        placeholder.id
+                    ))
+                })?;
+                Ok(Unresolved::QueryParameter {
+                    number,
+                    data_type: super::types::arrow_to_dtype(field.data_type())?,
+                })
+            }
+
             other => Err(LoweringError::UnsupportedFeature(format!(
                 "expression: {}",
                 other

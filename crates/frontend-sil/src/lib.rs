@@ -226,7 +226,34 @@ impl IntentQuery {
     /// `IN (v, …)` and each comparison hole as its one value, the values
     /// being SQL literal texts from `placeholders[x]`.
     pub fn sql_with_placeholders(&self, placeholders: &BTreeMap<String, Vec<String>>) -> String {
-        parse::substitute(&self.sql_template, &self.holes, placeholders)
+        parse::substitute(&self.sql_template, &self.holes, |hole| {
+            let values = placeholders
+                .get(&hole.variable)
+                .unwrap_or_else(|| panic!("no placeholders for ${}", hole.variable));
+            match hole.position {
+                HolePosition::InList => format!("({})", values.join(", ")),
+                HolePosition::Comparison => values[0].clone(),
+            }
+        })
+    }
+
+    /// The query's SQL with `$now` as `now()` and each hole as a query
+    /// parameter, numbered from 1 in text order, as in a prepared
+    /// statement: `col IN $x` as `col IN ($n)`, a comparison hole as `$n`.
+    /// Also returns the variable each parameter reads: `$n` reads the
+    /// `n - 1`th. `host IN $H AND n > $theta` is `host IN ($1) AND n > $2`
+    /// with `["H", "theta"]`.
+    pub fn sql_with_query_parameters(&self) -> (String, Vec<String>) {
+        let mut variables = Vec::new();
+        let sql = parse::substitute(&self.sql_template, &self.holes, |hole| {
+            variables.push(hole.variable.clone());
+            let parameter = format!("${}", variables.len());
+            match hole.position {
+                HolePosition::InList => format!("({parameter})"),
+                HolePosition::Comparison => parameter,
+            }
+        });
+        (sql, variables)
     }
 
     /// The query's lightcone (`col IN $x` dropped, `col` added to the keys,

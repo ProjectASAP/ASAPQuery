@@ -137,6 +137,7 @@ fn compared_values<C, Col>(predicate: &ScalarExpr<C, Col>) -> f64 {
         | ScalarExpr::Case { .. }
         | ScalarExpr::CurrentTimestamp
         | ScalarExpr::EvalTimestamp
+        | ScalarExpr::QueryParameter { .. }
         | ScalarExpr::PromqlScalarFromVector(_)
         | ScalarExpr::ScalarSubquery(_) => 0.0,
     }

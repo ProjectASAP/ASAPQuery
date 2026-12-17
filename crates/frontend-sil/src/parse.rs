@@ -808,11 +808,11 @@ fn resolve_intervals(
     Ok(())
 }
 
-/// `sql` with `$now` as `now()` and each hole as its placeholders.
+/// `sql` with `$now` as `now()` and each hole as `replacement(hole)`.
 pub(crate) fn substitute(
     sql: &str,
     holes: &[Hole],
-    placeholders: &BTreeMap<String, Vec<String>>,
+    mut replacement: impl FnMut(&Hole) -> String,
 ) -> String {
     let mut out = String::new();
     let mut at = 0;
@@ -821,23 +821,18 @@ pub(crate) fn substitute(
             continue;
         }
         let name = &token.text(sql)[1..];
-        let replacement = if name.eq_ignore_ascii_case(NOW) {
+        let text = if name.eq_ignore_ascii_case(NOW) {
             "now()".to_string()
         } else {
-            let hole = holes
-                .iter()
-                .find(|hole| hole.byte_range == token.range)
-                .expect("every variable token is a hole");
-            let values = placeholders
-                .get(&hole.variable)
-                .unwrap_or_else(|| panic!("no placeholders for ${}", hole.variable));
-            match hole.position {
-                HolePosition::InList => format!("({})", values.join(", ")),
-                HolePosition::Comparison => values[0].clone(),
-            }
+            replacement(
+                holes
+                    .iter()
+                    .find(|hole| hole.byte_range == token.range)
+                    .expect("every variable token is a hole"),
+            )
         };
         out.push_str(&sql[at..token.range.start]);
-        out.push_str(&replacement);
+        out.push_str(&text);
         at = token.range.end;
     }
     out.push_str(&sql[at..]);
@@ -952,7 +947,7 @@ pub(crate) fn lightcone(sql: &str, holes: &[Hole]) -> Option<String> {
             out.push_str(column_text);
         }
     }
-    Some(substitute(&out, &[], &BTreeMap::new()))
+    Some(substitute(&out, &[], |_| unreachable!("no hole")))
 }
 
 /// The output name of each top-level select-list item of `sql`: its alias

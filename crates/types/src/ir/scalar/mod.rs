@@ -95,6 +95,14 @@ pub enum ScalarExpr<C = Rc<OperatorNode>, Col = ColumnId> {
     CurrentTimestamp,
     /// PromQL `time()`: the evaluation instant as Unix seconds (`Float64`).
     EvalTimestamp,
+    /// Query parameter `$number` (numbered from 1), as in a prepared
+    /// statement, of the type inferred from the expression it is compared
+    /// with. A SIL free variable: the lowering with holes replaces it by a
+    /// join with its hole's relation, so a planned query never holds one.
+    QueryParameter {
+        number: usize,
+        data_type: DataType,
+    },
     /// PromQL `scalar(v)`: the single sample of an instant vector, NaN
     /// otherwise. The referenced operator is a real plan dependency.
     PromqlScalarFromVector(C),
@@ -169,6 +177,7 @@ impl<C, Col> ScalarExpr<C, Col> {
             | ScalarExpr::Literal(_)
             | ScalarExpr::CurrentTimestamp
             | ScalarExpr::EvalTimestamp
+            | ScalarExpr::QueryParameter { .. }
             | ScalarExpr::PromqlScalarFromVector(_)
             | ScalarExpr::ScalarSubquery(_)
             | ScalarExpr::Exists { .. } => vec![],
@@ -298,6 +307,10 @@ impl<C, Col> ScalarExpr<C, Col> {
             ScalarExpr::Literal(v) => ScalarExpr::Literal(v.clone()),
             ScalarExpr::CurrentTimestamp => ScalarExpr::CurrentTimestamp,
             ScalarExpr::EvalTimestamp => ScalarExpr::EvalTimestamp,
+            ScalarExpr::QueryParameter { number, data_type } => ScalarExpr::QueryParameter {
+                number: *number,
+                data_type: data_type.clone(),
+            },
             ScalarExpr::PromqlScalarFromVector(node) => {
                 ScalarExpr::PromqlScalarFromVector(f(node)?)
             }
@@ -466,6 +479,7 @@ impl<C: OperatorInput> ScalarExpr<C> {
         Ok(match self {
             ScalarExpr::CurrentTimestamp => (DataType::Timestamp, false),
             ScalarExpr::EvalTimestamp => (DataType::Float64, false),
+            ScalarExpr::QueryParameter { data_type, .. } => (data_type.clone(), false),
             ScalarExpr::Column(id) => match schema.fields.get(*id) {
                 Some(c) => match c.plain_dtype() {
                     Some(dtype) => (dtype.clone(), c.nullable),

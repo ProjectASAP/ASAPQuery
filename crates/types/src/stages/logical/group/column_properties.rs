@@ -611,6 +611,7 @@ pub(super) fn project_lineage<C>(
             | ScalarExpr::Case { .. }
             | ScalarExpr::CurrentTimestamp
             | ScalarExpr::EvalTimestamp
+            | ScalarExpr::QueryParameter { .. }
             | ScalarExpr::PromqlScalarFromVector(_)
             | ScalarExpr::ScalarSubquery(_)
             | ScalarExpr::Exists { .. }
@@ -654,6 +655,7 @@ fn expression_sign<C>(expr: &ScalarExpr<C>, input: &[ValueSign]) -> ValueSign {
         | ScalarExpr::Case { .. }
         | ScalarExpr::CurrentTimestamp
         | ScalarExpr::EvalTimestamp
+        | ScalarExpr::QueryParameter { .. }
         | ScalarExpr::PromqlScalarFromVector(_)
         | ScalarExpr::ScalarSubquery(_)
         | ScalarExpr::Exists { .. }

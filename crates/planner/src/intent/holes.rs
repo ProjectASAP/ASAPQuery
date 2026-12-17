@@ -1,16 +1,18 @@
 //! Lowering an intent with its holes in the IR ([`lower_intents_with_holes`]):
 //! each row hole becomes a semi- or anti-join with a `HoleRelation` leaf,
 //! and a weighted choice becomes one query whose differing operator field
-//! is a `Slot::Hole`. No placeholder is left in the result.
+//! is a `Slot::Hole`. No query parameter is left in the result.
 //!
-//! The lowering starts from `lower_intents`' workload: each query's text
-//! with placeholders, lowered to IR, then rewritten. A placeholder
-//! conjunct becomes a join where the conjunct stood: above a `Scan` whose
-//! predicates held it, in place of a `Filter` conjunct, or above an
-//! `Aggregate` whose `HAVING` held it. The alternatives of a choice are
-//! anti-unified: they must be equal everywhere but at slot positions
-//! (`TimeRange.range`, `Limit.n`, `Quantile.q`, `TopK.k`), and each
-//! position that differs becomes the choice's hole.
+//! Each query's text is written with its holes as query parameters
+//! (`host IN ($1)`, `count(*) > $2`), lowered to IR, then rewritten:
+//! parameter `$n` is found by its number, never by a value. A conjunct
+//! comparing with a parameter becomes a join where the conjunct stood:
+//! above a `Scan` whose predicates held it, in place of a `Filter`
+//! conjunct, or above an `Aggregate` whose `HAVING` held it. The
+//! alternatives of a choice are anti-unified: they must be equal
+//! everywhere but at slot positions (`TimeRange.range`, `Limit.n`,
+//! `Quantile.q`, `TopK.k`), and each position that differs becomes the
+//! choice's hole.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -19,7 +21,7 @@ use std::time::Duration;
 use asap_frontend_sil::{Intent, IntentQuery};
 use asap_frontend_sql::lower_sql;
 use asap_types::ir::operator::arguments::JoinKind;
-use asap_types::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
+use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{
     ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, Predicate, ScalarExpr,
@@ -27,12 +29,12 @@ use asap_types::ir::{
 use asap_types::workload::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
 use serde_json::Value;
 
-use super::{BindSlot, IntentError, IntentRoundQuery, LoweredIntents};
+use super::{IntentError, IntentRoundQuery, LoweredIntents};
 use crate::SqlCatalog;
 
 /// The intents' queries lowered with their holes in the IR (the lowering
 /// with holes): row holes as semi- or anti-joins with a `HoleRelation`
-/// leaf, operator holes as `Slot::Hole`, and no placeholder anywhere.
+/// leaf, operator holes as `Slot::Hole`, and no query parameter anywhere.
 /// `plan_intents` plans [`lower_intents`](super::lower_intents)'s workload,
 /// not this one.
 #[derive(Debug, Clone)]
@@ -58,9 +60,10 @@ pub struct QueryWithHoles {
     pub root: Rc<OperatorNode>,
 }
 
-/// Lower `intents` with their holes in the IR, reading each query's text
-/// with placeholders, its bind slots and its binder's result column from
-/// `lowered` ([`lower_intents`](super::lower_intents)' output). Hole ids
+/// Lower `intents` with their holes in the IR: each query's text with query
+/// parameters ([`IntentQuery::sql_with_query_parameters`]), its holes'
+/// sizes and binders read from `lowered`
+/// ([`lower_intents`](super::lower_intents)' output). Hole ids
 /// are `{intent}.{variable}` for a row hole and `{query}.c0` for a
 /// query's choice (one choice per query). A query `lower_sql` fails to
 /// lower is an error; a shape the lowering with holes does not support is
@@ -70,12 +73,6 @@ pub async fn lower_intents_with_holes(
     lowered: &LoweredIntents,
     catalog: &SqlCatalog,
 ) -> Result<IntentsWithHoles, IntentError> {
-    let texts: Vec<String> = lowered
-        .workload
-        .query_workload
-        .entries()
-        .map(|entry| entry.query.0)
-        .collect();
     let round_queries: BTreeMap<&str, &IntentRoundQuery> = lowered
         .intent_rounds
         .iter()
@@ -108,17 +105,19 @@ pub async fn lower_intents_with_holes(
             let mut roots = Vec::new();
             for query in &alternatives {
                 let round_query = round_queries[query.query_id.as_str()];
-                let root = lower_sql(&texts[round_query.query_index], catalog)
-                    .await
-                    .map_err(|source| IntentError::Lowering {
-                        query_id: query.query_id.clone(),
-                        source,
-                    })?;
+                let (sql, parameters) = query.sql_with_query_parameters();
+                let root =
+                    lower_sql(&sql, catalog)
+                        .await
+                        .map_err(|source| IntentError::Lowering {
+                            query_id: query.query_id.clone(),
+                            source,
+                        })?;
                 lowering
                     .written_ids
                     .insert(query.query_id.clone(), written_id.clone());
                 lowering.roots.insert(query.query_id.clone(), root.clone());
-                roots.push((root, round_query));
+                roots.push((root, round_query, parameters));
             }
             match lowering.query_with_holes(&intent.name, &written_id, &alternatives, &roots) {
                 Ok((query, holes)) => {
@@ -149,9 +148,9 @@ pub async fn lower_intents_with_holes(
 /// The state of one [`lower_intents_with_holes`] call.
 struct Lowering {
     result: IntentsWithHoles,
-    /// Each lowered query's root with placeholders, by its id in
+    /// Each lowered query's root with query parameters, by its id in
     /// `lower_intents` (`q1`, `q3#0`): a binder's result column names a
-    /// hole relation's column.
+    /// hole relation's column and gives its type.
     roots: BTreeMap<String, Rc<OperatorNode>>,
     /// Each lowered query's written query id (`q3` for `q3#0`).
     written_ids: BTreeMap<String, String>,
@@ -159,25 +158,54 @@ struct Lowering {
 
 impl Lowering {
     /// The written query `written_id` of intent `intent` from its
-    /// alternatives' roots with placeholders, and the holes it reads, or why
-    /// it is not supported.
+    /// alternatives' roots with query parameters (each with the variable
+    /// each parameter reads), and the holes it reads, or why it is not
+    /// supported.
     fn query_with_holes(
         &self,
         intent: &str,
         written_id: &str,
         alternatives: &[&IntentQuery],
-        roots: &[(Rc<OperatorNode>, &IntentRoundQuery)],
+        roots: &[(Rc<OperatorNode>, &IntentRoundQuery, Vec<String>)],
     ) -> Result<(QueryWithHoles, Vec<Hole>), String> {
         let mut holes = Vec::new();
         let mut rewritten = Vec::new();
-        for (root, round_query) in roots {
-            let mut row_holes = round_query
-                .bind_slots
+        for (root, round_query, parameters) in roots {
+            let mut variables: Vec<&String> = Vec::new();
+            for variable in parameters {
+                if !variables.contains(&variable) {
+                    variables.push(variable);
+                }
+            }
+            let parameter_types = parameter_types(root);
+            let mut row_holes = variables
                 .iter()
-                .map(|slot| self.row_hole(intent, slot, round_query))
+                .map(|variable| {
+                    // Its first parameter's type, which SQL inferred.
+                    let first = parameters
+                        .iter()
+                        .position(|v| v == *variable)
+                        .expect("listed");
+                    let parameter_type = parameter_types.get(&(first + 1)).cloned();
+                    self.row_hole(intent, variable, round_query, parameter_type)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
-            let root = rewrite(root, &mut row_holes, &mut HashMap::new())?;
-            if holds_a_placeholder(&root, &row_holes) {
+            // Parameter `$n`'s hole is `row_holes[hole_of_parameter[n - 1]]`.
+            let hole_of_parameter: Vec<usize> = parameters
+                .iter()
+                .map(|variable| {
+                    variables
+                        .iter()
+                        .position(|v| *v == variable)
+                        .expect("listed")
+                })
+                .collect();
+            let mut holes_of_query = QueryRowHoles {
+                holes: &mut row_holes,
+                hole_of_parameter: &hole_of_parameter,
+            };
+            let root = rewrite(root, &mut holes_of_query, &mut HashMap::new())?;
+            if holds_a_parameter(&root) {
                 return Err("a hole stands where no semi-join can replace it: \
                             under OR or NOT, or outside a WHERE or HAVING conjunct"
                     .to_string());
@@ -222,24 +250,27 @@ impl Lowering {
         Ok((query, holes))
     }
 
-    /// The row hole of `slot` in `round_query`: bound by the binder its
-    /// dependency names, else by the asker.
+    /// The row hole of `$variable` in `round_query`: bound by the binder its
+    /// dependency names, of the binder's column's type, else by the asker,
+    /// of `parameter_type`, its first parameter's (the type SQL inferred
+    /// from the expression it is compared with).
     fn row_hole(
         &self,
         intent: &str,
-        slot: &BindSlot,
+        variable: &str,
         round_query: &IntentRoundQuery,
+        parameter_type: Option<DataType>,
     ) -> Result<RowHole, String> {
-        let data_type = match &slot.placeholder_values[0] {
-            ScalarValue::Utf8(_) => DataType::Utf8,
-            ScalarValue::Int64(_) => DataType::Int64,
-            ScalarValue::Float64(_) => DataType::Float64,
-            other => return Err(format!("a placeholder of type {other:?}")),
-        };
+        let max_rows = round_query
+            .bind_slots
+            .iter()
+            .find(|slot| slot.variable == variable)
+            .expect("each variable a query reads has a bind slot")
+            .planned_value_count;
         let binder = match round_query
             .depends_on
             .iter()
-            .find(|dependency| dependency.variable == slot.variable)
+            .find(|dependency| dependency.variable == variable)
         {
             Some(dependency) => {
                 let written = &self.written_ids[&dependency.upstream_query_id];
@@ -249,12 +280,14 @@ impl Lowering {
                     .iter()
                     .position(|query| &query.query_id == written)
                     .ok_or_else(|| format!("its binder {written} is not supported"))?;
-                let column = self.roots[&dependency.upstream_query_id].schema.fields
-                    [dependency.output_position]
-                    .name
-                    .clone();
+                let field = &self.roots[&dependency.upstream_query_id].schema.fields
+                    [dependency.output_position];
+                let data_type = field
+                    .plain_dtype()
+                    .ok_or_else(|| format!("${variable}'s binder column is not a plain value"))?;
                 Some((
-                    column,
+                    field.name.clone(),
+                    data_type.clone(),
                     HoleSource::Upstream {
                         query_index,
                         output_positions: vec![dependency.output_position],
@@ -263,28 +296,30 @@ impl Lowering {
             }
             None => None,
         };
-        let (column, bound_by) = match binder {
-            Some((column, source)) => (Some(column), source),
-            None => (None, HoleSource::Asker),
+        let (column, data_type, bound_by) = match binder {
+            Some((column, data_type, source)) => (Some(column), data_type, source),
+            None => (
+                None,
+                parameter_type.ok_or_else(|| format!("${variable}'s type is not inferred"))?,
+                HoleSource::Asker,
+            ),
         };
         Ok(RowHole {
-            id: HoleId::new(format!("{intent}.{}", slot.variable)),
-            placeholders: slot.placeholder_values.clone(),
+            id: HoleId::new(format!("{intent}.{variable}")),
             data_type,
             column,
             bound_by,
-            max_rows: slot.planned_value_count,
+            max_rows,
         })
     }
 }
 
-/// A row hole of one query: the placeholders `lower_intents` put for it,
-/// and what declares it. `column` is the binder's result column name; for
-/// a hole the asker binds, the name of the column it is first compared
-/// with.
+/// A row hole of one query and what declares it. `column` and `data_type`
+/// are the binder's result column's name and type; for a hole the asker
+/// binds, the name of the column it is first compared with (`None` until
+/// then) and its first parameter's type.
 struct RowHole {
     id: HoleId,
-    placeholders: Vec<ScalarValue>,
     data_type: DataType,
     column: Option<String>,
     bound_by: HoleSource,
@@ -326,30 +361,21 @@ impl RowHole {
             bound_by: self.bound_by.clone(),
         }
     }
-
-    /// Whether `expr`, cast or not, is one of the hole's placeholders.
-    fn is_placeholder(&self, expr: &ScalarExpr) -> bool {
-        let mut expr = expr;
-        while let ScalarExpr::Cast { expr: inner, .. } = expr {
-            expr = inner;
-        }
-        let ScalarExpr::Literal(literal) = expr else {
-            return false;
-        };
-        self.placeholders
-            .iter()
-            .any(|placeholder| match (placeholder, literal) {
-                (ScalarValue::Int64(a), ScalarValue::Float64(b)) => *a as f64 == *b,
-                (a, b) => a == b,
-            })
-    }
 }
 
-/// `node` with every placeholder conjunct of `holes` replaced by a semi- or
-/// anti-join with the hole's relation, each shared node rewritten once.
+/// The row holes of one query and the hole each query parameter reads:
+/// parameter `$n` reads `holes[hole_of_parameter[n - 1]]`.
+struct QueryRowHoles<'a> {
+    holes: &'a mut [RowHole],
+    hole_of_parameter: &'a [usize],
+}
+
+/// `node` with every conjunct comparing with a query parameter of `holes`
+/// replaced by a semi- or anti-join with its hole's relation, each shared
+/// node rewritten once.
 fn rewrite(
     node: &Rc<OperatorNode>,
-    holes: &mut [RowHole],
+    holes: &mut QueryRowHoles,
     rewritten: &mut HashMap<*const OperatorNode, Rc<OperatorNode>>,
 ) -> Result<Rc<OperatorNode>, String> {
     if let Some(done) = rewritten.get(&Rc::as_ptr(node)) {
@@ -389,7 +415,7 @@ fn rewrite(
                 predicates,
                 schema,
             }));
-            joined(scan, joins, holes)
+            joined(scan, joins, holes.holes)?
         }
         Operator::NonASAP(NonASAPOp::Filter { pred, child }) => {
             let (joins, kept) = split(
@@ -397,7 +423,7 @@ fn rewrite(
                 &child.schema,
                 holes,
             );
-            let joined = joined(child, joins, holes);
+            let joined = joined(child, joins, holes.holes)?;
             match kept.len() {
                 0 => joined,
                 _ => with_schema(Operator::NonASAP(NonASAPOp::Filter {
@@ -427,7 +453,7 @@ fn rewrite(
                 having: (!kept.is_empty()).then(|| Predicate(ScalarExpr::conjunction(kept))),
                 child,
             }));
-            joined(aggregate, joins, holes)
+            joined(aggregate, joins, holes.holes)?
         }
         operator => with_schema(operator),
     };
@@ -435,27 +461,29 @@ fn rewrite(
     Ok(result)
 }
 
-/// One placeholder conjunct turned into a join: the hole (by index), the
-/// join kind, and the predicate over `left ++ relation`, with the
-/// relation's column standing where the placeholder stood.
+/// One conjunct comparing with a query parameter, turned into a join: the
+/// parameter's hole (by index), the join kind, and the comparison, with
+/// the relation's column standing where the parameter stood.
 struct HoleJoin {
     hole: usize,
     kind: JoinKind,
-    /// The expression compared with the hole, over the left input.
+    /// The expression compared with the parameter, over the left input.
     compared: ScalarExpr,
+    /// The parameter's type: the one SQL inferred from `compared`.
+    parameter_type: DataType,
     op: CompareOpKind,
-    /// Whether the hole was the left operand (`$T < bytes`).
+    /// Whether the parameter was the left operand (`$T < bytes`).
     hole_on_left: bool,
 }
 
-/// `exprs`, conjuncts over `input`, split into the ones that are a
-/// comparison or IN list with one hole's placeholders, as joins, and the
+/// `exprs`, conjuncts over `input`, split into the ones that compare with
+/// one query parameter (`col IN ($n)` or `col op $n`), as joins, and the
 /// others. `x NOT IN $Y` also keeps `x IS NOT NULL` when `x` may be NULL:
 /// SQL drops such a row, which an anti-join on `x = Y.y` would keep.
 fn split(
     exprs: Vec<ScalarExpr>,
     input: &Schema,
-    holes: &[RowHole],
+    holes: &QueryRowHoles,
 ) -> (Vec<HoleJoin>, Vec<ScalarExpr>) {
     let mut joins = Vec::new();
     let mut kept = Vec::new();
@@ -479,63 +507,69 @@ fn split(
     (joins, kept)
 }
 
-/// The one hole of `holes` whose placeholders `matches` accepts; `None` when
-/// none does, or several do (two Int64 placeholders a cast to Float64
-/// made equal), which leaves the conjunct a placeholder and the query
-/// unsupported.
-fn the_hole(holes: &[RowHole], matches: impl Fn(&RowHole) -> bool) -> Option<usize> {
-    let mut found = (0..holes.len()).filter(|&index| matches(&holes[index]));
-    let first = found.next()?;
-    found.next().is_none().then_some(first)
-}
-
-fn hole_join(expr: &ScalarExpr, holes: &[RowHole]) -> Option<HoleJoin> {
-    let holds = |e: &ScalarExpr| holes.iter().any(|hole| contains_placeholder(e, hole));
-    match expr {
+/// `expr` as a join when it is `x [NOT] IN ($n)` or `x op $n` (either
+/// side) with `x` holding no parameter; `None` otherwise, which leaves a
+/// parameter in the query and the query unsupported.
+fn hole_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<HoleJoin> {
+    let parameter = |expr: &ScalarExpr| match expr {
+        ScalarExpr::QueryParameter { number, data_type } => Some((
+            *holes.hole_of_parameter.get(number.checked_sub(1)?)?,
+            data_type.clone(),
+        )),
+        _ => None,
+    };
+    let (hole, parameter_type, compared, op, kind, hole_on_left) = match expr {
         ScalarExpr::InList {
             expr: compared,
             list,
             negated,
         } => {
-            let hole = the_hole(holes, |hole| {
-                !list.is_empty() && list.iter().all(|item| hole.is_placeholder(item))
-            })?;
-            (!holds(compared)).then(|| HoleJoin {
+            let [item] = list.as_slice() else {
+                return None;
+            };
+            let (hole, parameter_type) = parameter(item)?;
+            let kind = if *negated {
+                JoinKind::Anti
+            } else {
+                JoinKind::Semi
+            };
+            (
                 hole,
-                kind: if *negated {
-                    JoinKind::Anti
-                } else {
-                    JoinKind::Semi
-                },
-                compared: (**compared).clone(),
-                op: CompareOpKind::Eq,
-                hole_on_left: false,
-            })
+                parameter_type,
+                compared,
+                CompareOpKind::Eq,
+                kind,
+                false,
+            )
         }
         ScalarExpr::Compare {
             left, op, right, ..
-        } => {
-            let on = |side: &ScalarExpr| the_hole(holes, |hole| hole.is_placeholder(side));
-            let (hole, compared, hole_on_left) = match (on(left), on(right)) {
-                (None, Some(hole)) => (hole, left, false),
-                (Some(hole), None) => (hole, right, true),
-                _ => return None,
-            };
-            (!holds(compared)).then(|| HoleJoin {
-                hole,
-                kind: JoinKind::Semi,
-                compared: (**compared).clone(),
-                op: op.clone(),
-                hole_on_left,
-            })
-        }
-        _ => None,
-    }
+        } => match (parameter(left), parameter(right)) {
+            (None, Some((hole, t))) => (hole, t, left, op.clone(), JoinKind::Semi, false),
+            (Some((hole, t)), None) => (hole, t, right, op.clone(), JoinKind::Semi, true),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!expr_holds_a_parameter(compared)).then(|| HoleJoin {
+        hole,
+        kind,
+        compared: (**compared).clone(),
+        parameter_type,
+        op,
+        hole_on_left,
+    })
 }
 
-/// `left` under one join per `joins`, innermost first.
-fn joined(left: Rc<OperatorNode>, joins: Vec<HoleJoin>, holes: &mut [RowHole]) -> Rc<OperatorNode> {
-    joins.into_iter().fold(left, |left, join| {
+/// `left` under one join per `joins`, innermost first. A hole whose type
+/// differs from its parameter's is compared as SQL would: an Int64 side
+/// cast to Float64; any other pair is not supported.
+fn joined(
+    left: Rc<OperatorNode>,
+    joins: Vec<HoleJoin>,
+    holes: &mut [RowHole],
+) -> Result<Rc<OperatorNode>, String> {
+    joins.into_iter().try_fold(left, |left, join| {
         let hole = &mut holes[join.hole];
         if hole.column.is_none() {
             hole.column = match &join.compared {
@@ -543,13 +577,31 @@ fn joined(left: Rc<OperatorNode>, joins: Vec<HoleJoin>, holes: &mut [RowHole]) -
                 _ => None,
             };
         }
+        let hole_type = hole.data_type.clone();
+        let as_float = |expr: ScalarExpr| ScalarExpr::Cast {
+            expr: Box::new(expr),
+            to: DataType::Float64,
+            try_cast: false,
+        };
         let relation_column = ScalarExpr::Column(left.schema.fields.len());
+        let (compared, relation_column) = match (&join.parameter_type, &hole_type) {
+            (a, b) if a == b => (join.compared, relation_column),
+            (DataType::Float64, DataType::Int64) => (join.compared, as_float(relation_column)),
+            (DataType::Int64, DataType::Float64) => (as_float(join.compared), relation_column),
+            (parameter_type, hole_type) => {
+                return Err(format!(
+                    "hole {} of type {hole_type:?} is compared with an expression of type \
+                     {parameter_type:?}",
+                    hole.id.0
+                ))
+            }
+        };
         let (lhs, rhs) = match join.hole_on_left {
-            true => (relation_column, join.compared),
-            false => (join.compared, relation_column),
+            true => (relation_column, compared),
+            false => (compared, relation_column),
         };
         let schema = left.schema.clone();
-        Rc::new(OperatorNode::with_schema(
+        Ok(Rc::new(OperatorNode::with_schema(
             Operator::NonASAP(NonASAPOp::Join {
                 kind: join.kind,
                 pred: Predicate(ScalarExpr::Compare {
@@ -562,24 +614,35 @@ fn joined(left: Rc<OperatorNode>, joins: Vec<HoleJoin>, holes: &mut [RowHole]) -
                 right: hole.relation(),
             }),
             schema,
-        ))
+        )))
     })
 }
 
-fn contains_placeholder(expr: &ScalarExpr, hole: &RowHole) -> bool {
-    hole.is_placeholder(expr)
-        || expr
-            .children()
-            .into_iter()
-            .any(|child| contains_placeholder(child, hole))
+/// Whether `expr` or one of its sub-expressions is a query parameter.
+fn expr_holds_a_parameter(expr: &ScalarExpr) -> bool {
+    matches!(expr, ScalarExpr::QueryParameter { .. })
+        || expr.children().into_iter().any(expr_holds_a_parameter)
 }
 
-/// Whether any scalar expression in `root`'s tree still holds a
-/// placeholder of `holes`.
-fn holds_a_placeholder(root: &Rc<OperatorNode>, holes: &[RowHole]) -> bool {
+/// The type of each query parameter in `root`'s tree, by number.
+fn parameter_types(root: &Rc<OperatorNode>) -> BTreeMap<usize, DataType> {
+    let mut types = BTreeMap::new();
+    let mut pending: Vec<&ScalarExpr> = super::scalar_exprs_of(root);
+    while let Some(expr) = pending.pop() {
+        if let ScalarExpr::QueryParameter { number, data_type } = expr {
+            types.insert(*number, data_type.clone());
+        }
+        pending.extend(expr.children());
+    }
+    types
+}
+
+/// Whether any scalar expression in `root`'s tree still holds a query
+/// parameter.
+fn holds_a_parameter(root: &Rc<OperatorNode>) -> bool {
     super::scalar_exprs_of(root)
         .into_iter()
-        .any(|expr| holes.iter().any(|hole| contains_placeholder(expr, hole)))
+        .any(expr_holds_a_parameter)
 }
 
 /// One tree from the alternatives `roots` of a choice: equal to each

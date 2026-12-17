@@ -155,6 +155,34 @@ impl<'a> SqlLowerer<'a> {
         let plan = state.statement_to_plan(statement).await?;
         let rewriter = ApplyFunctionRewrites::new(vec![Arc::new(ClickHouseBuiltinRewrite)]);
         let plan = rewriter.analyze(plan, &ctx.state().options())?;
+        // DataFusion types a query parameter (`$1`) from the expression it is
+        // compared with, but not in HAVING: type the rest over each node's
+        // inputs (`count(*) > $1` as Int64). A plan without one is unchanged.
+        let mut holds_a_placeholder = false;
+        plan.apply_with_subqueries(|node| {
+            node.apply_expressions(|expr| {
+                expr.apply(|nested| {
+                    holds_a_placeholder |= matches!(nested, Expr::Placeholder(_));
+                    Ok(TreeNodeRecursion::Continue)
+                })
+            })
+        })?;
+        let plan = match holds_a_placeholder {
+            false => plan,
+            true => {
+                plan.transform_up_with_subqueries(|node| {
+                    let mut schema = DFSchema::empty();
+                    for input in node.inputs() {
+                        schema.merge(input.schema());
+                    }
+                    node.map_expressions(|expr| {
+                        let (expr, _) = expr.infer_placeholder_types(&schema)?;
+                        Ok(Transformed::yes(expr))
+                    })
+                })?
+                .data
+            }
+        };
         // Output schemas omit predicate and nested-expression types. Check the
         // typed SQL plan before lowering erases fixed-duration units.
         plan.apply_with_subqueries(|node| {
