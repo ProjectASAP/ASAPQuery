@@ -61,6 +61,7 @@ use asap_cost::{
 };
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
+use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
@@ -69,7 +70,7 @@ use asap_types::stages::{
     queries_of_context, EvaluationGrid, ExecutionContext, Lifetime, Memo, MemoGroupId,
     PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId,
 };
-use asap_types::workload::{DataWorkload, QueryWorkloadEntry};
+use asap_types::workload::{DataWorkload, Hole, QueryWorkloadEntry};
 
 use crate::plan::candidate_node;
 use crate::resident_windows::{resident_reads, ResidentRead};
@@ -1201,6 +1202,17 @@ fn cost_node<'a>(
         ExecutionTiming::QueryTime => scan_read_ms,
         ExecutionTiming::IngestionTime => ingestion_window_ms(physical, v),
     };
+    // The hole a hole relation reads, from the memo's hole table.
+    let holes: Vec<Hole> = match &node.payload {
+        Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) => physical
+            .logical_candidates
+            .memo
+            .hole(id)
+            .cloned()
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
     node_resource_usage_and_cost(
         node,
         inputs,
@@ -1209,6 +1221,7 @@ fn cost_node<'a>(
         evaluation_grid,
         data,
         cost_inputs,
+        &holes,
     )
 }
 

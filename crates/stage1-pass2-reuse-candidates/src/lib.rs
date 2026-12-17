@@ -41,7 +41,7 @@ use dead_candidates::eliminate_dead_candidates;
 use edges::candidate_edges;
 use evaluation_grids::{evaluation_grids, evaluation_period_ms_per_query};
 use readout_requirements::set_readout_requirements;
-use rules::{chains, rollup, topk};
+use rules::{chains, lift, rollup, topk};
 use threshold_theta::cut_edges_of_dominated_thetas;
 
 /// Why Pass 2 failed on a memo: a rule built an expression the node rules
@@ -62,10 +62,12 @@ pub enum Pass2RuleError {
 
 /// Stage 1, Pass 2 (concepts doc, section 3, "Stage 1, Pass 2"), in order:
 /// 1. rollup from the finest common group;
-/// 2. top-k reuse;
+/// 2. top-k reuse, then key selection over the states of groups with
+///    holes (`lift`: rules R1 and R4 of the holes design);
 /// 3. reach, caps and readout requirements;
 /// 4. dead-candidate elimination over the logical edges;
-/// 5. chain groups for the surviving state groups, then the edges and
+/// 5. chain groups for the surviving state groups (and each key selection
+///    again over their panes), then the edges and
 ///    dead-candidate elimination again over the memo with them (a merge
 ///    whose θ serves no consumer);
 /// 6. the logical edges between the surviving candidates, with
@@ -95,6 +97,7 @@ pub fn generate_logical_asap_memo_candidates(
     let mut memo = pass1;
     rollup::add_rollup_candidates(&mut memo)?;
     topk::add_topk_candidates(&mut memo)?;
+    let key_selections = lift::add_key_selection_candidates(&mut memo)?;
     let topological_order = |memo: &Memo| {
         memo.topological_order()
             .ok_or(Pass2RuleError::CyclicDependencies)
@@ -123,6 +126,7 @@ pub fn generate_logical_asap_memo_candidates(
         &candidates_of(&before_chains),
         &edges_before_chains,
     )?;
+    lift::add_key_selections_over_panes(&mut memo, &key_selections)?;
     let order = topological_order(&memo)?;
     let evaluation_grid_of_group =
         evaluation_grids(&evaluation_period_ms_per_query(&memo, entries));

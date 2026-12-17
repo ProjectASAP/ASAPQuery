@@ -52,7 +52,11 @@ Implemented:
   schemas (same family, parameters and grouping) into the state of their
   union; its coverage check rejects inputs whose selections overlap. With
   `group_by` (a rollup) the output is keyed by those input group columns, and
-  each output state merges the input states of its key. Over a `TimeRange`
+  each output state merges the input states of its key. With `group_by: []`
+  over states built from a relation (a SQL global aggregate), it returns one
+  row even over no input state: the empty state, read as SQL's global
+  aggregate over no row (a count of 0), as when a key selection selects no
+  state. Over a `TimeRange`
   over a tumbling-window chain it merges the windows that range selects. The timing pass does
   not place it yet (`ExecutionDataStateError::UnimplementedOperator`).
 
@@ -72,6 +76,16 @@ separate variants. `SummaryAgg` describes the state-producing
 computation and its update input. Stage 2 (physical ASAP-aware optimization) decides
 whether and when that state is maintained. Physical binding and runtime
 execution implement the actual build and update operations. Not every summary family supports incremental maintenance.
+
+A semi- or anti-join of summary states with a hole relation (a query's
+bound rows, such as `$Y`), on the states' key columns only, selects whole
+states: its output is still state, keeps the states' unique keys, and a
+`SummaryMerge` may read it. This is how a state kept without the hole serves
+a query that reads it (the key selection of the holes design): the exact
+counts kept by `(user, host)` semi-joined with `$Y` on `host`, merged by
+`user`, answer `count(*) … WHERE host IN $Y GROUP BY user`. A join with
+anything else, or on a state column, still requires its inputs read out
+first.
 
 ## Exact work and composition
 

@@ -474,7 +474,8 @@ fn chain_path(memo: &Memo, state: MemoGroupId) -> Option<ChainPath> {
     else {
         return None;
     };
-    let window_ms = u64::try_from(range.expect_value().as_millis())
+    // A window-range hole has no fixed width to chain.
+    let window_ms = u64::try_from(range.value()?.as_millis())
         .ok()
         .filter(|&ms| ms > 0)?;
     let (mut shifts, mut anchored_at_ms, mut rows) = (Vec::new(), None, *below);

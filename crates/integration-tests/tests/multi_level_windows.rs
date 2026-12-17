@@ -46,6 +46,7 @@ fn cost_of(plan: &InstallablePlan) -> asap_cost::PlanCost {
         &entries,
         &workload.data_workload.clone().unwrap(),
         &CostInputs::default(),
+        &[],
     )
     .unwrap()
     .0
@@ -315,7 +316,7 @@ async fn a_cover_is_charged_on_its_readers_grid() {
         dag: dag.clone(),
         query_texts: vec![],
     };
-    let cost = plan_cost(&plan.dag, &entries, &data, &CostInputs::default())
+    let cost = plan_cost(&plan.dag, &entries, &data, &CostInputs::default(), &[])
         .unwrap()
         .0;
     let mut charged: Vec<&str> = nodes_where(&plan, |operator| {

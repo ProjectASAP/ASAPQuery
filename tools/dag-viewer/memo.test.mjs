@@ -44,7 +44,7 @@ test('the fixture is a valid memo; a document without one has nothing to check',
 });
 
 test('every candidate origin the planner emits is accepted, multi_level_windows included', () => {
-  for (const origin of ['pass1', 'tumbling_windows', 'multi_level_windows', 'rollup', 'top_k_reuse']) {
+  for (const origin of ['pass1', 'tumbling_windows', 'multi_level_windows', 'rollup', 'top_k_reuse', 'lift']) {
     const memo = fixture();
     memo.steps[1].groups[4].candidates[0].origin = origin;
     const counts = {};

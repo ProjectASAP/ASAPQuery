@@ -193,7 +193,7 @@ use asap_types::stages::{
     SearchSpacePruning,
 };
 use asap_types::workload::{
-    DataArrival, DataWorkload, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,
+    DataArrival, DataWorkload, Hole, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,
 };
 use serde_json::{json, Value};
 
@@ -319,6 +319,10 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     }
     let (catalog, table_names) = sql_catalog(&tables)?;
     let (described, roots, entries, data) = lowered_together(&workloads, &catalog, &table_names)?;
+    let holes: Vec<Hole> = workloads
+        .iter()
+        .flat_map(|(_, workload)| workload.query_workload.holes.iter().cloned())
+        .collect();
     // Plan with the executor's summary families when the deployment declares
     // none.
     if deployment_capabilities.supported_summaries.is_none() {
@@ -371,7 +375,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             .map_err(|e| format!("--cost-inputs: {e}"))?;
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
         let plan = InstallablePlan::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
-        let (cost, _) = asap_cost::plan_cost(&plan.dag, &entries, &data, &cost_inputs)
+        let (cost, _) = asap_cost::plan_cost(&plan.dag, &entries, &data, &cost_inputs, &holes)
             .map_err(|(node, e)| format!("--price-plan {path}: node {node}: {e}"))?;
         let facts = assumed_data_facts(&plan.dag, &cost, &data);
         let report = asap_planner::selected_plan_report(&cost, facts);
@@ -397,7 +401,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         .as_ref()
         .ok()
         .and_then(|run| run.run.selection.as_ref().ok())
-        .and_then(|(plan, _)| asap_cost::plan_cost(plan, &entries, &data, &cost_inputs).ok())
+        .and_then(|(plan, _)| {
+            asap_cost::plan_cost(plan, &entries, &data, &cost_inputs, &holes).ok()
+        })
         .map(|(cost, _)| cost);
     // The plan report `plan_installable` returns beside the plan.
     let selected_plan_report = result

@@ -43,6 +43,7 @@ use crate::{
     CalibrationFit, CostInputs, NodeCostSource, OperatorKind, COST_SOURCE, MEASURED_COST_SOURCE,
     MIXED_COST_SOURCE,
 };
+use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::tumbling_window_chain::mean_cover_windows_per_level;
 use asap_types::ir::operator::{AggIntent, GroupKeys, Reduction, Source};
 use asap_types::ir::properties::ExecutionTiming;
@@ -65,6 +66,7 @@ use asap_types::workload::bounds::{
 use asap_types::workload::{
     AssumedDataFact, DataArrival, DataFactAssumption, DataWorkload, ONE_SECOND_MS,
 };
+use asap_types::workload::{Hole, HoleDomain};
 
 /// One node's cost per second of wall time, with how it was measured. A
 /// node is one operator node of the candidate's physical plan DAG
@@ -263,6 +265,21 @@ fn state_family<'a>(
             | ASAPOp::Extension { .. },
         ) => StateFamily::None,
     })
+}
+
+/// The rows a hole relation returns per evaluation, from its declaration
+/// `hole`: its expected rows, else its row bound (`HoleDomain::Relation`);
+/// `None` for a choice. No producer feeds the leaf, so its cost reads them
+/// from the hole table. Example: `$Y`, q1's top 3 hosts, returns 3.
+fn hole_relation_rows(hole: &Hole) -> Option<u64> {
+    match &hole.domain {
+        HoleDomain::Relation {
+            max_rows,
+            expected_rows,
+            ..
+        } => Some(expected_rows.unwrap_or(*max_rows)),
+        HoleDomain::Choice { .. } => None,
+    }
 }
 
 /// The family of the states merge `node` outputs: its θ for a sketch, else
@@ -596,6 +613,11 @@ pub fn output_interval_ms<C>(payload: &Operator<C>, window_ms: Option<u64>) -> u
 /// every 15 s 30.05.
 ///
 /// [`executions_per_second`]: crate::plan::execution_demand::executions_per_second
+///
+/// `holes` is the workload's hole table (`QueryWorkload::holes`): a hole
+/// relation returns the rows its declaration expects (`expected_rows`,
+/// else `max_rows`), as no producer feeds the leaf.
+#[allow(clippy::too_many_arguments)]
 pub fn node_resource_usage_and_cost<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
@@ -604,6 +626,7 @@ pub fn node_resource_usage_and_cost<'a>(
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
     settings: &'a CostInputs,
+    holes: &[Hole],
 ) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError> {
     node_usage_and_cost_terms(
         node,
@@ -613,6 +636,7 @@ pub fn node_resource_usage_and_cost<'a>(
         evaluation_grid,
         data,
         settings,
+        holes,
     )
     .map(|(usage, _)| usage)
 }
@@ -621,6 +645,7 @@ pub fn node_resource_usage_and_cost<'a>(
 /// execution ([`crate::node_cost_terms`]). The formula CPU is computed from
 /// those terms, so the two cannot drift; the terms are taken before a
 /// measured entry or the calibration factor replaces or scales it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn node_usage_and_cost_terms<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
@@ -629,6 +654,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
     settings: &'a CostInputs,
+    holes: &[Hole],
 ) -> Result<(NodeResourceUsageAndCost<'a>, NodeCostTerms), AnalyticalCostError> {
     // How the executor runs the plan; its row layout sets what a
     // per-series state's row holds beside its state.
@@ -1642,6 +1668,17 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 // state on as it is, its row holding only its own columns
                 // beside it: a `Project` dropping a label drops its bytes.
                 let out = match (operator, producers.first()) {
+                    // A hole relation returns its declared rows.
+                    (NonASAPOp::HoleRelation { id, .. }, _) => {
+                        match holes
+                            .iter()
+                            .find(|hole| &hole.id == id)
+                            .and_then(hole_relation_rows)
+                        {
+                            Some(rows) => edge(rows)?,
+                            None => input,
+                        }
+                    }
                     (NonASAPOp::Filter { .. } | NonASAPOp::Project { .. }, Some(producer))
                         if outputs_states(&node.output_schema) =>
                     {
@@ -1662,6 +1699,62 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                                         ),
                                 )
                                 .ok_or(AnalyticalCostError::Overflow)?,
+                        }
+                    }
+                    // A semi- or anti-join with a hole relation keeps the
+                    // rows of the bound keys: of `left`'s rows, the share
+                    // the bound rows are of the key's declared distinct
+                    // values (`|Y| / distinct(C)`, at most all), or its
+                    // complement. Unknown distinct values keep them all.
+                    (NonASAPOp::Join { kind, pred, .. }, Some(left))
+                        if matches!(kind, JoinKind::Semi | JoinKind::Anti)
+                            && matches!(
+                                producers.get(1).map(|right| right.payload),
+                                Some(Payload::NonASAP(NonASAPOp::HoleRelation { .. }))
+                            ) =>
+                    {
+                        let bound_rows = producers[1].output_facts.statistics.rows as f64;
+                        let left_fields = &left.output_schema.fields;
+                        let key_columns: Vec<&str> = pred
+                            .0
+                            .columns_referenced()
+                            .into_iter()
+                            .filter(|&column| column < left_fields.len())
+                            .map(|column| left_fields[column].name.as_str())
+                            .collect();
+                        // A key's declared distinct values hold only for a
+                        // source column the rows pass on unchanged.
+                        let unchanged = &left.output_facts.unchanged_columns;
+                        let distinct = key_columns.iter().try_fold(1_u64, |product, column| {
+                            let column = unchanged.contains(*column).then_some(*column);
+                            Some(product.saturating_mul(declared_distinct_values(column)?))
+                        });
+                        match distinct.filter(|&distinct| distinct > 0) {
+                            Some(distinct) => {
+                                let share = (bound_rows / distinct as f64).min(1.0);
+                                let share = if *kind == JoinKind::Anti {
+                                    1.0 - share
+                                } else {
+                                    share
+                                };
+                                let rows = (input.rows as f64 * share).round() as u64;
+                                EdgeStatistics {
+                                    rows,
+                                    bytes: rows.saturating_mul(input.bytes_per_row()),
+                                }
+                            }
+                            None => {
+                                assumed_data_facts.push(AssumedDataFact {
+                                    sources: sources.iter().map(|s| s.to_string()).collect(),
+                                    assumption: DataFactAssumption::HoleKeyDistinctValues {
+                                        columns: key_columns
+                                            .iter()
+                                            .map(|column| column.to_string())
+                                            .collect(),
+                                    },
+                                });
+                                input
+                            }
                         }
                     }
                     _ => input,

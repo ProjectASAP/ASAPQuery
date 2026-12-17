@@ -94,8 +94,13 @@ impl Memo {
         }
     }
 
-    /// The declaration of hole `id`, from the hole table the memo was
-    /// built with; `None` for a hole it does not declare.
+    /// The hole table the memo was built with, in id order.
+    pub fn holes(&self) -> impl Iterator<Item = &Hole> {
+        self.holes.values()
+    }
+
+    /// The declaration of hole `id`, from the hole table the memo was built
+    /// with; `None` for a hole it does not declare.
     pub fn hole(&self, id: &HoleId) -> Option<&Hole> {
         self.holes.get(id)
     }

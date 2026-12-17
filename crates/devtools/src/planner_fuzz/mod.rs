@@ -521,8 +521,14 @@ impl Planner {
         }
         .map_err(|e| e.to_string())?;
         let (plan, _) = run.run.selection.map_err(|e| format!("selection: {e}"))?;
-        let (cost, _) = plan_cost(&plan, &entries, &data, &cost_inputs)
-            .map_err(|(node, e)| format!("plan cost, node {node}: {e}"))?;
+        let (cost, _) = plan_cost(
+            &plan,
+            &entries,
+            &data,
+            &cost_inputs,
+            &planning.query_workload.holes,
+        )
+        .map_err(|(node, e)| format!("plan cost, node {node}: {e}"))?;
         let cost_per_second = cost
             .cost_per_second
             .ok_or("no cost per second (cost model 3)")?;
@@ -656,8 +662,14 @@ impl Planner {
         }
         let dag = PhysicalASAPDAG::new(nodes, operator_roots, scalar_roots)
             .map_err(|e| format!("witness: {e}"))?;
-        let (cost, _) = plan_cost(&dag, &entries, &workload.data, &self.cost_inputs())
-            .map_err(|(node, e)| format!("witness: node {node}: {e}"))?;
+        let (cost, _) = plan_cost(
+            &dag,
+            &entries,
+            &workload.data,
+            &self.cost_inputs(),
+            &workload.planning_workload().query_workload.holes,
+        )
+        .map_err(|(node, e)| format!("witness: node {node}: {e}"))?;
         let cost_per_second = cost
             .cost_per_second
             .ok_or("no cost per second (cost model 3)")?;

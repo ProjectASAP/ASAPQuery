@@ -312,8 +312,13 @@ pub async fn plan_installable(
     let data = input.workload.data_workload.clone().unwrap_or_default();
     let cost_inputs = input.models.cost_inputs;
     let output = e2e_plan(input).await?;
-    let (installable, mut report) =
-        installable_with_report(output.plan, &entries, &data, cost_inputs)?;
+    let (installable, mut report) = installable_with_report(
+        output.plan,
+        &entries,
+        &data,
+        cost_inputs,
+        &query_workload.holes,
+    )?;
     report.optimality_gap = output.optimality_gap;
     Ok((installable, report))
 }
@@ -327,14 +332,16 @@ pub(crate) fn installable_with_report(
     entries: &[QueryWorkloadEntry],
     data: &DataWorkload,
     cost_inputs: &asap_cost::CostInputs,
+    holes: &[asap_types::workload::Hole],
 ) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
-    let (cost, _) =
-        asap_cost::plan_cost(&plan, entries, data, cost_inputs).map_err(|(node_id, error)| {
+    let (cost, _) = asap_cost::plan_cost(&plan, entries, data, cost_inputs, holes).map_err(
+        |(node_id, error)| {
             PlanError::Installable(InstallablePlanError::PlanCostFailed {
                 node_id,
                 reason: error.to_string(),
             })
-        })?;
+        },
+    )?;
     let assumed_data_facts = assumed_data_facts(&plan, &cost, data);
     let installable = installable_plan_of(plan, entries).map_err(PlanError::Installable)?;
     Ok((installable, selected_plan_report(&cost, assumed_data_facts)))

@@ -28,7 +28,7 @@ use thiserror::Error;
 
 use super::column_properties::{project_lineage, ColumnLineage};
 use super::MemoGroupAsInput;
-use crate::ir::operator::arguments::{AtModifier, Reduction, SourceColumn, TimeShift};
+use crate::ir::operator::arguments::{AtModifier, JoinKind, Reduction, SourceColumn, TimeShift};
 use crate::ir::operator::asap::{finalized_aggregate, selected_from, summary_agg_layout, ASAPOp};
 use crate::ir::operator::input::{InputOrTemporaryBuild, OperatorInput};
 use crate::ir::operator::node::{Operator, OperatorResultKind};
@@ -205,6 +205,14 @@ pub(super) fn aggregate_coverage<'m>(
         Operator::ASAP(ASAPOp::SummaryMergeWindows { child, .. }) => stored_coverage(child)
             .cloned()
             .ok_or(CoverageError::NoCoverage),
+        Operator::NonASAP(NonASAPOp::Join {
+            kind,
+            pred,
+            left,
+            right,
+        }) if operator.output_kind() == OperatorResultKind::State => {
+            of_key_selection(kind, pred, left, right)
+        }
         Operator::NonASAP(_) => match selected_build(operator)? {
             Some(build) => of_summary_agg(&build),
             None => Err(CoverageError::NoCoverage),
@@ -281,6 +289,61 @@ pub(super) fn aggregate_coverage<'m>(
         }
         Operator::ASAP(_) => Err(CoverageError::NoCoverage),
     }
+}
+
+/// The coverage of a semi- or anti-join keeping the states of `left` whose
+/// keys a hole relation `right` binds (holes rule R4): `left`'s, with the
+/// join, over the rows the states are built from, as the first operator
+/// below the build. So `SummaryAgg(by (host, user))(TimeRange(10m, auth))`
+/// semi-joined with `Y` on `host` covers what `SummaryAgg(by (host,
+/// user))(TimeRange(10m, auth ⋉ Y))` does, and regrouped by `user` what
+/// the count by `user` over the hosts in `Y` does.
+fn of_key_selection<'m>(
+    kind: &JoinKind,
+    pred: &Predicate<MemoGroupAsInput<'m>>,
+    left: &MemoGroupAsInput<'m>,
+    right: &MemoGroupAsInput<'m>,
+) -> Result<AggregateCoverage, CoverageError> {
+    let mut coverage = stored_coverage(left)
+        .cloned()
+        .ok_or(CoverageError::NoCoverage)?;
+    let rows = build_input(left).ok_or(CoverageError::NoCoverage)?;
+    let state_fields = &left.schema().fields;
+    let row_fields = &rows.schema().fields;
+    let mut unmapped = None;
+    // A state key column is the input column of the same name; a hole
+    // relation column follows the rows' columns.
+    let rows_pred = pred.0.map_columns(&mut |column| {
+        if column >= state_fields.len() {
+            return row_fields.len() + column - state_fields.len();
+        }
+        row_fields
+            .iter()
+            .position(|field| field.name == state_fields[column].name)
+            .unwrap_or_else(|| {
+                unmapped = Some(column);
+                column
+            })
+    });
+    if let Some(key) = unmapped {
+        return Err(CoverageError::NotAGroupKey { key });
+    }
+    // The join is the first operator below the build (the definition's
+    // first unlifted operator).
+    let below_the_build = 1.min(coverage.definition.unlifted_operators.len());
+    coverage.definition.unlifted_operators.insert(
+        below_the_build,
+        Operator::NonASAP(NonASAPOp::Join {
+            kind: kind.clone(),
+            pred: Predicate(
+                rows_pred
+                    .map_operator_refs(&mut |input: &MemoGroupAsInput<'m>| Some(input.group_id)),
+            ),
+            left: None,
+            right: Some(right.group_id),
+        }),
+    );
+    Ok(coverage)
 }
 
 /// For a `Filter` that keeps whole states of a grouped `SummaryAgg` by
@@ -434,8 +497,13 @@ fn regrouped(
     let mapped = keys
         .iter()
         .map(|&key| {
+            // The group key of the same lineage: a state's keys in their
+            // order, after a chain's `window_end`.
             let column = match reduction {
-                Reduction::Reduce(by) if !by.is_without() => by.keys().get(key).copied(),
+                Reduction::Reduce(by) if !by.is_without() => by.keys().iter().copied().find(|&c| {
+                    state.column_lineage.get(key).is_some()
+                        && state.column_lineage.get(key) == rows_lineage.get(c)
+                }),
                 // A per-series state keeps its input's columns in place.
                 Reduction::PerEntity => Some(key),
                 Reduction::Reduce(_) => None,

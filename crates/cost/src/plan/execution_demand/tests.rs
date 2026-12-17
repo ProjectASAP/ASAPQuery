@@ -514,6 +514,7 @@ fn an_ingestion_time_reader_of_raw_rows_kept_at_ingestion_reads_one_batch() {
             &entries(&[fixed(60_000, 0)], None),
             &data,
             &crate::CostInputs::default(),
+            &[],
         )
         .unwrap();
         cost.per_node[&1].cost_per_second.unwrap()
@@ -635,5 +636,82 @@ fn an_exclusive_choice_is_one_reader_at_its_summed_fraction() {
     close(
         evaluation_rate([(&e, None), (&f, None)], 3600.0).unwrap(),
         1.0 / 10.0,
+    );
+}
+
+/// A hole relation is costed at its declared rows, wherever the plan is
+/// costed (`plan_cost` reads them from the hole table it is given): the
+/// `Dedup` over `$Y` passes the expected 2 rows when `expected_rows` is
+/// declared, else `max_rows` 3, and the 1-row default only without the
+/// declaration.
+#[test]
+fn plan_cost_reads_a_hole_relations_declared_rows() {
+    use asap_types::ir::schema::{DataType, Field, Schema};
+    use asap_types::ir::HoleId;
+    use asap_types::workload::{DataWorkload, Hole, HoleDomain, HoleSource};
+    let hosts = Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
+    let query_time = ExecutionTiming::QueryTime;
+    let dag = PhysicalASAPDAG::new(
+        vec![
+            node(
+                0,
+                Operator::NonASAP(NonASAPOp::HoleRelation {
+                    id: HoleId::new("triage.Y"),
+                    schema: hosts.clone(),
+                }),
+                query_time,
+                Lifetime::None,
+            ),
+            node(
+                1,
+                Operator::NonASAP(NonASAPOp::Dedup {
+                    cols: vec![0],
+                    child: 0,
+                }),
+                query_time,
+                Lifetime::None,
+            ),
+        ],
+        vec![1],
+        vec![],
+    )
+    .unwrap();
+    let hole = |expected_rows| Hole {
+        id: HoleId::new("triage.Y"),
+        domain: HoleDomain::Relation {
+            schema: hosts.clone(),
+            max_rows: 3,
+            expected_rows,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: vec![1],
+        },
+    };
+    let dedup_detail = |holes: &[Hole]| {
+        let (cost, _) = crate::plan_cost(
+            &dag,
+            &entries(&[fixed(10_000, 0)], None),
+            &DataWorkload::default(),
+            &crate::CostInputs::default(),
+            holes,
+        )
+        .unwrap();
+        cost.per_node[&1].detail.clone()
+    };
+    assert!(
+        dedup_detail(&[hole(Some(2))]).contains("pass 2 rows"),
+        "{}",
+        dedup_detail(&[hole(Some(2))])
+    );
+    assert!(
+        dedup_detail(&[hole(None)]).contains("pass 3 rows"),
+        "{}",
+        dedup_detail(&[hole(None)])
+    );
+    assert!(
+        dedup_detail(&[]).contains("pass 1 rows"),
+        "{}",
+        dedup_detail(&[])
     );
 }

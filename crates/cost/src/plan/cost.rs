@@ -40,7 +40,7 @@ use asap_types::plan::time_window::{read_back_ms, windows_readers_need};
 use asap_types::stages::{anchor_is_evaluation_time, Lifetime};
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
-    greatest_common_divisor, AssumedDataFact, DataWorkload, QueryWorkloadEntry,
+    greatest_common_divisor, AssumedDataFact, DataWorkload, Hole, QueryWorkloadEntry,
 };
 
 /// One candidate's usage and cost over the whole workload: `usage` is
@@ -169,11 +169,15 @@ pub struct RecommendedThreads {
 /// `entries[q]` says how often query `q` runs and how many steps each run
 /// evaluates; the formulas are scaled by `settings.frozen_calibration_factor`
 /// (1 when unset).
+///
+/// `holes` is the workload's hole table (`QueryWorkload::holes`), from
+/// which a hole relation's rows are costed.
 pub fn plan_cost(
     dag: &PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
     data: &DataWorkload,
     settings: &CostInputs,
+    holes: &[Hole],
 ) -> Result<(PlanCost, CalibrationFit), (PhysicalASAPNodeId, AnalyticalCostError)> {
     let nodes = &node_map(dag);
     let first = dag.nodes.first().map(|n| n.id).unwrap_or_default();
@@ -304,6 +308,7 @@ pub fn plan_cost(
             evaluation_grid_of(node.id),
             data,
             settings,
+            holes,
         )
         .map_err(|error| (node.id, error))?;
         if let Some(unstored) = one_batch_nodes.get(&node.id) {
@@ -315,6 +320,7 @@ pub fn plan_cost(
                 evaluation_grid_of(node.id),
                 data,
                 settings,
+                holes,
             )
             .map_err(|error| (node.id, error))?;
             one_batch.insert(node.id, batch);

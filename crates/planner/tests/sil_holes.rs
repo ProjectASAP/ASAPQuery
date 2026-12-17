@@ -75,11 +75,11 @@ fn table_schema() -> Schema {
     )
 }
 
-const HOST: usize = 1;
-const DST: usize = 3;
-const BYTES: usize = 4;
+pub(super) const HOST: usize = 1;
+pub(super) const DST: usize = 3;
+pub(super) const BYTES: usize = 4;
 /// The first column of a hole relation joined to a table: `left ++ right`.
-const WIDTH: usize = 8;
+pub(super) const WIDTH: usize = 8;
 
 /// `flows` and `auth`; `events`, whose `host` may be NULL; `packets`, with
 /// an Int64 `port` after the other columns.
@@ -98,7 +98,7 @@ fn catalog() -> SqlCatalog {
 }
 
 /// 300 hosts, 1000 users, 1000 rows a second, in both tables.
-fn data() -> DataWorkload {
+pub(super) fn data() -> DataWorkload {
     serde_json::from_value(json!({
         "arrival": {"ingesting": {"rows_per_second": 1000.0}},
         "sources": {
@@ -111,12 +111,13 @@ fn data() -> DataWorkload {
 
 /// The design's triage intent: q1 binds `$Y` to the top 3 hosts each
 /// round, q2 counts users of those hosts.
-const TRIAGE_Q1: &str = "q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows
+pub(super) const TRIAGE_Q1: &str = "q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows
     WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 3 REQUIRE EXACT;";
-const TRIAGE_Q2: &str = "q2: WITH RATE 0.1 SELECT user, count(*) FROM auth
+pub(super) const TRIAGE_Q2: &str = "q2: WITH RATE 0.1 SELECT user, count(*) FROM auth
     WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;";
 /// `$T`: one row, the largest byte count.
-const THR_Q1: &str = "q1 EVERY 10s: ($T) := SELECT max(bytes) AS m FROM flows REQUIRE EXACT;";
+pub(super) const THR_Q1: &str =
+    "q1 EVERY 10s: ($T) := SELECT max(bytes) AS m FROM flows REQUIRE EXACT;";
 
 /// `queries` as intent `name`, every 10 s.
 fn intent_text(name: &str, queries: &str) -> String {
@@ -142,7 +143,7 @@ async fn both(text: &str) -> (LoweredIntents, IntentsWithHoles) {
     (lowered, with_holes)
 }
 
-async fn with_holes(name: &str, queries: &str) -> IntentsWithHoles {
+pub(super) async fn with_holes(name: &str, queries: &str) -> IntentsWithHoles {
     both(&intent_text(name, queries)).await.1
 }
 
@@ -209,11 +210,11 @@ fn join_parts(
     }
 }
 
-fn column(index: usize) -> ScalarExpr {
+pub(super) fn column(index: usize) -> ScalarExpr {
     ScalarExpr::Column(index)
 }
 
-fn compare(left: ScalarExpr, op: CompareOpKind, right: ScalarExpr) -> ScalarExpr {
+pub(super) fn compare(left: ScalarExpr, op: CompareOpKind, right: ScalarExpr) -> ScalarExpr {
     ScalarExpr::Compare {
         left: Box::new(left),
         op,
@@ -321,7 +322,7 @@ fn assert_properties_are_monotone(memo: &Memo) {
 
 // ── 2.1 IR shapes ───────────────────────────────────────────────────────
 
-fn scan(table: &str) -> Rc<OperatorNode> {
+pub(super) fn scan(table: &str) -> Rc<OperatorNode> {
     Rc::new(
         OperatorNode::new(Operator::NonASAP(NonASAPOp::Scan {
             source: Source::Table {
@@ -334,7 +335,7 @@ fn scan(table: &str) -> Rc<OperatorNode> {
     )
 }
 
-fn join(
+pub(super) fn join(
     kind: JoinKind,
     pred: ScalarExpr,
     left: Rc<OperatorNode>,
@@ -612,7 +613,7 @@ async fn comparison_holes_lower_to_one_row_semi_joins() {
     }
 }
 
-const HAVING_T: &str =
+pub(super) const HAVING_T: &str =
     "q2: SELECT user, count(*) AS c FROM auth GROUP BY user HAVING count(*) > $T REQUIRE EXACT;";
 
 /// T15. A hole in HAVING is a semi-join above the aggregate, over its count
@@ -973,7 +974,7 @@ async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
 }
 
 /// A hole relation `id` of `schema`, up to 3 rows, bound by query 0.
-fn relation_hole(hole: &str, schema: &Schema) -> Hole {
+pub(super) fn relation_hole(hole: &str, schema: &Schema) -> Hole {
     Hole {
         id: id(hole),
         domain: HoleDomain::Relation {
@@ -1250,7 +1251,7 @@ fn different_holes_with_equal_domains_are_different_groups() {
     assert_eq!(groups_of_kind(&memo, "Scan").len(), 1);
 }
 
-fn window_hole(hole: &str) -> Hole {
+pub(super) fn window_hole(hole: &str) -> Hole {
     choice(
         hole,
         vec![
@@ -1543,7 +1544,7 @@ async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
 /// Pass 1 and Pass 2 (every listed θ) over the memo of `lowered`, each query
 /// with accuracy target `target` (the one its `REQUIRE` clause states),
 /// over `data`, with the deployment's measured accuracy `evidence`.
-fn sized(
+pub(super) fn sized(
     lowered: &IntentsWithHoles,
     target: AccuracyTarget,
     data: &DataWorkload,
@@ -1554,7 +1555,7 @@ fn sized(
 }
 
 /// [`sized`] with one target per query of `lowered`, in its order.
-fn sized_with_targets(
+pub(super) fn sized_with_targets(
     lowered: &IntentsWithHoles,
     targets: &[AccuracyTarget],
     data: &DataWorkload,
@@ -1566,7 +1567,20 @@ fn sized_with_targets(
         .map(|q| QueryRoot::Operator(q.root.clone()))
         .collect();
     let targets: Vec<Option<AccuracyTarget>> = targets.iter().cloned().map(Some).collect();
-    let memo = memo_of_queries(&roots, &targets, data, &lowered.holes).expect("a valid memo");
+    passes_1_and_2(&roots, &targets, &lowered.holes, data, evidence)
+}
+
+/// Pass 1 and Pass 2 (every listed θ) over the memo of `roots` with
+/// `targets` and hole table `holes`, over `data`, with `evidence`; every
+/// query every 10 s.
+pub(super) fn passes_1_and_2(
+    roots: &[QueryRoot],
+    targets: &[Option<AccuracyTarget>],
+    holes: &[Hole],
+    data: &DataWorkload,
+    evidence: &dyn AccuracyEvidence,
+) -> LogicalASAPMemoCandidates {
+    let memo = memo_of_queries(roots, targets, data, holes).expect("a valid memo");
     let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
     let entry = QueryWorkloadEntry::from(&RepeatingEntry {
         query: Query("q".into()),
@@ -1595,7 +1609,7 @@ fn sized_with_targets(
 }
 
 /// The parameters of every build Pass 2 keeps (not pruned).
-fn kept_parameters(logical: &LogicalASAPMemoCandidates) -> Vec<SketchParams> {
+pub(super) fn kept_parameters(logical: &LogicalASAPMemoCandidates) -> Vec<SketchParams> {
     let pruned: BTreeSet<_> = logical.pruned.iter().map(|p| p.candidate).collect();
     logical
         .memo

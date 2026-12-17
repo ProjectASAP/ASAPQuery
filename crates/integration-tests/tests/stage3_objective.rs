@@ -76,7 +76,7 @@ fn selected_plan_objective_and_plan_cost_with(
     let roots = lower_promql_roots(workload).unwrap();
     let run = run_planning_stages_over(roots, &entries, &data, models).unwrap();
     let (plan, selection) = run.run.selection.as_ref().expect("a plan is selected");
-    let (cost, _) = asap_cost::plan_cost(plan, &entries, &data, settings).unwrap();
+    let (cost, _) = asap_cost::plan_cost(plan, &entries, &data, settings, &[]).unwrap();
     (
         plan.clone(),
         (
@@ -314,7 +314,8 @@ fn raw_data_on_disk_costing_less_than_the_solver_tolerance_still_steers_selectio
     let (scanning, _) = selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
     let entries: Vec<_> = w.query_workload.entries().collect();
     let data = w.data_workload.clone().unwrap();
-    let (scanning_cost, _) = asap_cost::plan_cost(&scanning, &entries, &data, &settings).unwrap();
+    let (scanning_cost, _) =
+        asap_cost::plan_cost(&scanning, &entries, &data, &settings, &[]).unwrap();
     let scanning_cost = scanning_cost.cost_per_second.unwrap();
     assert!(
         (1e-10..1e-8).contains(&scanning_cost),
@@ -833,7 +834,7 @@ fn the_objective_is_the_plan_cost_on_a_scalar_operand() {
     let mut edges_reversed = plan.clone();
     edges_reversed.edges.reverse();
     let cost_of = |plan| {
-        asap_cost::plan_cost(plan, &entries, &data, &settings)
+        asap_cost::plan_cost(plan, &entries, &data, &settings, &[])
             .unwrap()
             .0
             .cost_per_second

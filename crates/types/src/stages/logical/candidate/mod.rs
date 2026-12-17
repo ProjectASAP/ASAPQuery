@@ -118,6 +118,9 @@ pub enum OriginOfCandidateForMemoGroup {
     Rollup,
     /// A top-k read from another group's ranking.
     TopKReuse,
+    /// A group with holes computed from a state kept over a static input
+    /// (the lift rule's cut, R1): key selection over a finer state (R4).
+    Lift,
 }
 
 /// $e_v = \operatorname{op}_v(G_{v,1}, \dots, G_{v,n})$: one operator, with

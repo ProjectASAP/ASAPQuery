@@ -214,7 +214,7 @@ pub mod planning {
         data: &DataWorkload,
         settings: &asap_cost::CostInputs,
     ) -> f64 {
-        let (cost, _) = asap_cost::plan_cost(plan, entries, data, settings).unwrap();
+        let (cost, _) = asap_cost::plan_cost(plan, entries, data, settings, &[]).unwrap();
         cost.cost_per_second.expect("cost model 1 or 2")
     }
 

@@ -910,6 +910,7 @@ Rejected: counter states (`Rate`, `Increase`), which merge consecutive windows o
 **Other uses of coverage.** The planner also uses coverage to read or reuse a state without merging:
 
 - **Slice:** from a `by[region, job]` state, a query for `region = 'us'` by job reads only the `us` groups ✓. A query for `value < 50` ✗: `value` is not a grouping column, and a sketch cannot be filtered after it is built.
+- **Key selection:** a semi- or anti-join of summary states with a hole relation, on the states' key columns only, keeps or drops whole states, so its output is still state with the states' unique keys (`selects_states_by_join`), and a merge may read it (`selected_from`). Its coverage is the states' with the join, over the rows they are built from, as the first operator below the build in `unlifted_operators`: from the exact counts kept by `(user, host)` over the last 10 minutes of `auth`, the semi-join with `$Y` on `host` covers what the counts over `auth ⋉ Y` do, and the merge by `user` above it what `count(*) … WHERE host IN $Y GROUP BY user` does.
 - **Reuse:** a stored state answers a query when the definitions are equal and the query's rows are all in the state, with any difference covered by a slice. A stored `by[region, job]` state over `(t − 5m, t]` answers p99 by job over the last 5 minutes for `region = 'us'` ✓, but not over the last 1 minute ✗: time is not a grouping column, so minutes 2–5 cannot be taken out.
 
 ### 5.7 Reserved operators (not implemented)

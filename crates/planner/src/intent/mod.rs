@@ -1011,11 +1011,13 @@ async fn plan_query_at_a_time(
         dags.push(output.plan);
     }
     let all: Vec<QueryWorkloadEntry> = entries.iter().map(QueryWorkloadEntry::from).collect();
+    // Query at a time plans the placeholder texts, which read no hole.
     Ok(installable_with_report(
         concatenated(dags),
         &all,
         data,
         models.cost_inputs,
+        &[],
     )?)
 }
 

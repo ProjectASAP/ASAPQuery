@@ -43,6 +43,7 @@ const MEMO_ORIGINS = {
   multi_level_windows: { name: 'MultiLevelWindows', color: '#7a5cc4' },
   rollup: { name: 'Rollup', color: '#1d9fb0' },
   top_k_reuse: { name: 'TopKReuse', color: '#b8931c' },
+  lift: { name: 'Lift', color: '#3c8d3f' },
 };
 
 // A group with more candidates than this is drawn collapsed: one node per

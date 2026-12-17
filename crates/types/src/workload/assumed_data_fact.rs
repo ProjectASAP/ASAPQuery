@@ -50,6 +50,12 @@ pub enum DataFactAssumption {
     /// order, a counter at 100 after 120 looks like a reset and adds 100
     /// to an `increase`), or ingestion may reject the sample and fail.
     InOrderArrival,
+    /// The sources declare no `distinct_values_per_label` for `columns`,
+    /// the key columns a semi- or anti-join with a hole relation selects
+    /// by (or the rows do not pass them on unchanged from a source), so it
+    /// is costed as keeping every row of its input rather than the bound
+    /// keys' share. Cost only.
+    HoleKeyDistinctValues { columns: Vec<String> },
 }
 
 impl AssumedDataFact {
@@ -60,6 +66,7 @@ impl AssumedDataFact {
         match self.assumption {
             DataFactAssumption::DDSketchValueMagnitudeRange { .. } => false,
             DataFactAssumption::InOrderArrival => true,
+            DataFactAssumption::HoleKeyDistinctValues { .. } => false,
         }
     }
 }
@@ -104,6 +111,12 @@ impl fmt::Display for AssumedDataFact {
                 "the data arrival declares no max_out_of_order_ms, so the samples of {sources} \
                  that an ingestion-time rate, increase or irate state reads are taken to arrive \
                  in timestamp order"
+            )?,
+            DataFactAssumption::HoleKeyDistinctValues { columns } => write!(
+                f,
+                "{sources} declares no distinct_values_per_label for {}, so a semi-join with a \
+                 hole relation on it is costed as keeping every row",
+                columns.join(", ")
             )?,
         }
         if self.accuracy_target_depends_on_it() {

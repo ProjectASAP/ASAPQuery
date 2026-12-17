@@ -170,7 +170,8 @@ fn exact_query_time_cpu(query: Query, setting: Setting) -> f64 {
 fn predicted_cpu(plan: &PhysicalASAPDAG, workload: &PlanningWorkload) -> f64 {
     let entries: Vec<_> = workload.query_workload.entries().collect();
     let data = workload.data_workload.clone().unwrap();
-    let (cost, _) = asap_cost::plan_cost(plan, &entries, &data, &CostInputs::default()).unwrap();
+    let (cost, _) =
+        asap_cost::plan_cost(plan, &entries, &data, &CostInputs::default(), &[]).unwrap();
     cost.per_node
         .values()
         .map(|node| node.cpu_core_seconds_per_second)
@@ -517,6 +518,7 @@ fn quantile_rank_without_raw_data_charges_the_larger_kll_more() {
                 &entries,
                 &data,
                 &cost_inputs_without_disk_cost(),
+                &[],
             )
             .unwrap();
             cost.cost_per_second.unwrap()
@@ -777,6 +779,7 @@ fn compaction_latency_charges_each_merge_its_family_s_merge_time() {
         &entries,
         heavy.data_workload.as_ref().unwrap(),
         &CostInputs::default(),
+        &[],
     )
     .unwrap();
     // The newest window's refresh, its compaction included.
@@ -860,7 +863,7 @@ fn compaction_latency_is_zero_for_ingestion_time_nodes_holding_no_states() {
         ("time range and max", kept_at_ingestion(true)),
     ] {
         let (cost, _) =
-            asap_cost::plan_cost(&plan, &entries, data, &CostInputs::default()).unwrap();
+            asap_cost::plan_cost(&plan, &entries, data, &CostInputs::default(), &[]).unwrap();
         let ingest_ms_per_second: f64 = cost
             .per_node
             .values()

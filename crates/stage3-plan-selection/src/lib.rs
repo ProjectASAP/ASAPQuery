@@ -379,7 +379,18 @@ pub fn select_plan(
         inputs
     };
     #[cfg(debug_assertions)]
-    if let Ok((cost, _)) = asap_cost::plan_cost(&plan, entries, data, &unbounded_cache_inputs) {
+    if let Ok((cost, _)) = asap_cost::plan_cost(
+        &plan,
+        entries,
+        data,
+        &unbounded_cache_inputs,
+        &physical
+            .logical_candidates
+            .memo
+            .holes()
+            .cloned()
+            .collect::<Vec<_>>(),
+    ) {
         if let Some(optimum) = solved.milp_optimum_per_second {
             let optimum = optimum + request_overhead_cost_per_second;
             let plan_cost = cost.cost_per_second.unwrap_or(f64::NAN);
