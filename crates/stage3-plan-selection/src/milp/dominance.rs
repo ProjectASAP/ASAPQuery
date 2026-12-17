@@ -263,17 +263,13 @@ pub(crate) fn dominated_theta_families(
         .collect();
     // The families: union-find over edges between executions of one θ.
     let mut parent: Vec<usize> = (0..count).collect();
-    fn find(parent: &mut [usize], mut index: usize) -> usize {
-        while parent[index] != index {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        index
-    }
     for edge in edges {
         let (consumer, producer) = (edge.consumer, edge.producer);
         if thetas[consumer].is_some() && thetas[consumer] == thetas[producer] {
-            let (a, b) = (find(&mut parent, consumer), find(&mut parent, producer));
+            let (a, b) = (
+                union_find_root(&mut parent, consumer),
+                union_find_root(&mut parent, producer),
+            );
             parent[a] = b;
         }
     }
@@ -281,7 +277,7 @@ pub(crate) fn dominated_theta_families(
     for (index, theta) in thetas.iter().enumerate() {
         if theta.is_some() {
             families
-                .entry(find(&mut parent, index))
+                .entry(union_find_root(&mut parent, index))
                 .or_default()
                 .push(index);
         }
@@ -375,4 +371,14 @@ pub(crate) fn dominated_theta_families(
         }
     }
     dominated
+}
+
+/// The root of `index` in the union-find forest `parent` (each entry its
+/// parent, a root its own), halving the path on the way.
+pub(super) fn union_find_root(parent: &mut [usize], mut index: usize) -> usize {
+    while parent[index] != index {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    index
 }

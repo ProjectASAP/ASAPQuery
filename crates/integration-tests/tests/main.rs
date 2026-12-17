@@ -45,6 +45,7 @@ mod sql_cardinality;
 mod sql_frequency;
 mod sql_relational_execution;
 mod sql_to_post_asap;
+mod stage3_block_solve;
 mod stage3_objective;
 mod state_views;
 mod storage_costs;

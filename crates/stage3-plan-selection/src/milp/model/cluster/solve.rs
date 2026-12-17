@@ -564,23 +564,22 @@ pub(super) fn build_and_solve(
     let mut model = builder
         .try_into_inner()
         .map_err(|error| SelectionMilpError::Solver(error.to_string()))?;
-    model.set_option(
-        "mip_rel_gap",
+    let log = inputs.cost_inputs.latency_selection_checks.log_solver;
+    super::super::set_selection_solve_options(
+        &mut model,
         match stop {
             Stop::Exact => 0.0,
             Stop::GapOrNodes => STOP_RELATIVE_GAP,
         },
+        log,
+        objective == Objective::Relaxation,
     );
-    model.set_option("mip_abs_gap", 0.0);
     if stop == Stop::GapOrNodes {
         model.set_option(
             "mip_max_nodes",
             inputs.cost_inputs.latency_selection_checks.node_limit,
         );
     }
-    let log = inputs.cost_inputs.latency_selection_checks.log_solver;
-    model.set_option("output_flag", log);
-    model.set_option("log_to_console", log);
     if log {
         let mut previous = 0;
         let counts: Vec<String> = families
@@ -600,10 +599,6 @@ pub(super) fn build_and_solve(
             latency_rows - quantity_rows,
             rows_total - latency_rows,
         );
-    }
-    model.set_option("threads", 1);
-    if objective == Objective::Relaxation {
-        model.set_option("solve_relaxation", true);
     }
     if let Some(below) = improve_below {
         model.set_option("mip_max_nodes", TIE_BREAK_NODES);

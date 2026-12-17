@@ -14,7 +14,10 @@ asap-stage1-pass1-per-computation-candidates = { path = "../stage1-pass1-per-com
 asap-stage2-physical-optimization = { path = "../stage2-physical-optimization" }
 asap-accuracy = { path = "../accuracy" }
 asap-cost = { path = "../cost" }
-asap-stage3-plan-selection = { path = "../stage3-plan-selection" }
+# `test-support`: `with_selection_milp_solved_whole` and
+# `last_selection_milp_blocks_over_one_column`, for
+# `tests/stage3_block_solve.rs`.
+asap-stage3-plan-selection = { path = "../stage3-plan-selection", features = ["test-support"] }
 # The fixtures plan through the facade and the developer tools' reference
 # enumeration.
 asap-planner = { path = "../planner" }

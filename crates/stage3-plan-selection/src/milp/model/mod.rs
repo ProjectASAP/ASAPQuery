@@ -20,10 +20,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
-use good_lp::solvers::highs::highs;
-use good_lp::{
-    constraint, variable, Constraint, Expression, ProblemVariables, SolverModel, Variable,
-};
+use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
 use asap_cost::{AnswerCache, KeptQueryTimeResults};
 use asap_types::accuracy::FailureProbabilityBound;
@@ -44,8 +41,17 @@ use super::retention::{
 use super::upper_bound::dearer_than_a_feasible_plan;
 use crate::cost::ExecutionCosts;
 use crate::selectable::{Execution, QueryId, SelectableExecutions};
+use independent_blocks::{
+    blocks_to_solve, solve_by_blocks, HighsSettings, Milp, MilpSolveError,
+    MOST_BLOCK_SOLVER_THREADS,
+};
 
 pub(crate) mod cluster;
+mod independent_blocks;
+#[cfg(feature = "test-support")]
+pub use independent_blocks::{
+    last_selection_milp_blocks_over_one_column, with_selection_milp_solved_whole,
+};
 
 /// What the MILP is built over.
 #[derive(Clone, Copy)]
@@ -482,9 +488,27 @@ pub(super) fn column_of(problem: &ProblemVariables) -> HashMap<Variable, usize> 
         .collect()
 }
 
-/// The column values of a solved MILP of `variable_count` variables: all 0
-/// for an empty model (no constraint: no query reads an operator, as with
-/// literal-only scalar roots, so nothing is selected), and the solution of
+/// The HiGHS options every selection solve sets: `relative_gap` as
+/// `mip_rel_gap`, no absolute gap, one thread, HiGHS's log only when `log`,
+/// and only the LP relaxation when `relaxation`.
+pub(super) fn set_selection_solve_options(
+    model: &mut highs::Model,
+    relative_gap: f64,
+    log: bool,
+    relaxation: bool,
+) {
+    model.set_option("mip_rel_gap", relative_gap);
+    model.set_option("mip_abs_gap", 0.0);
+    model.set_option("output_flag", log);
+    model.set_option("log_to_console", log);
+    model.set_option("threads", 1);
+    if relaxation {
+        model.set_option("solve_relaxation", true);
+    }
+}
+
+/// The column values of a solved MILP (or block) of `variable_count`
+/// variables: all 0 for an empty model (no column), and the solution of
 /// a feasible plan at an optimum or at a node limit; otherwise HiGHS's
 /// status, for the caller's error.
 pub(super) fn solution_columns(
@@ -593,9 +617,12 @@ pub(crate) struct SolvedSelection {
     pub(crate) variable_count: usize,
     pub(crate) constraint_count: usize,
     pub(crate) construction_ms: u64,
-    /// The time of every HiGHS solve, summed.
+    /// The wall time of every solve of the MILP, summed; one solve runs
+    /// its independent blocks on parallel threads
+    /// ([`independent_blocks::solve_by_blocks`]).
     pub(crate) solve_ms: u64,
-    /// How many times HiGHS solved the MILP: 1, or 2 when the selection at
+    /// How many times the MILP was solved (each solve covers every block):
+    /// 1, or 2 when the selection at
     /// HiGHS's default tolerances missed an accuracy target when checked
     /// exactly and the MILP was solved again at
     /// [`LEAST_HIGHS_FEASIBILITY_TOLERANCE`].
@@ -670,7 +697,9 @@ pub(super) fn objective_scale(largest: f64) -> f64 {
 /// query-time scan is in $r_s$; $h_v$ in seconds, held as a share of its
 /// longest need, [`RetentionShare`]) under (A)–(F), [`use_constraints`],
 /// the raw-data rows of [`selection_cost_terms`], (R), (X) and (K), with HiGHS at gap 0 on one
-/// thread. The executions dearer than a feasible plan
+/// thread per independent block ([`independent_blocks`]: blocks share no
+/// variable and no row, so solving them apart finds the same optimum),
+/// up to [`MOST_BLOCK_SOLVER_THREADS`] blocks at once. The executions dearer than a feasible plan
 /// ([`dearer_than_a_feasible_plan`]) or dominated by their lifetime twin
 /// ([`dominated_by_lifetime_twin`]) are left out first (and a
 /// copy of an equivalent context shares its original's variables,
@@ -798,19 +827,21 @@ pub(crate) fn solve_selection_reporting_lp_bound(
     let variable_count = problem.len();
     let column_of = column_of(&problem);
     let constraint_count = constraints.len();
-    let mut model = problem
-        .minimise(objective)
-        .using(highs)
-        .with_all(constraints)
-        .try_into_inner()
-        .map_err(|error| SelectionMilpError::Solver(error.to_string()))?;
-    model.set_option("mip_rel_gap", 0.0);
-    model.set_option("mip_abs_gap", 0.0);
-    model.set_option("output_flag", false);
-    model.set_option("threads", 1);
+    // Solved block by block ([`independent_blocks`]): blocks share no
+    // variable and no row, so the optimum is the whole model's.
+    let milp = Milp::of(&problem, &objective, &constraints);
+    let blocks = blocks_to_solve(&milp);
+    let mut highs_settings = HighsSettings::default();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MOST_BLOCK_SOLVER_THREADS);
     let construction_ms = started.elapsed().as_millis() as u64;
     // The LP relaxation's optimum, unscaled, when asked for: solved after
-    // the MILP, on its model, so the measurement cannot change the plan.
+    // the MILP, on the same blocks, so the measurement cannot change the
+    // plan. The executions left out before the model was built are left
+    // out exactly ([`dearer_than_a_feasible_plan`],
+    // [`dominated_by_lifetime_twin`]), so it still bounds the MILP's
+    // optimum from below.
     let mut lp_bound_per_second = None;
     let selectable = inputs.selectable;
     let executions = selectable.executions();
@@ -827,33 +858,36 @@ pub(crate) fn solve_selection_reporting_lp_bound(
             .failure_probability_bound(query.0),
     };
     // The MILP's optimum, unscaled, to check against `plan_cost`.
-    let mut optimum_per_second = 0.0;
+    let mut optimum_per_second;
     let (selected, selected_edges, answering) = loop {
         let started = Instant::now();
-        let solved = model
-            .try_solve()
-            .map_err(|status| SelectionMilpError::Solver(format!("{status:?}")))?;
+        let solved = solve_by_blocks(&milp, &blocks, highs_settings, threads);
         solve_ms += started.elapsed().as_millis() as u64;
         solve_count += 1;
         use highs::HighsModelStatus;
         // No node or solution limit is set, so a feasible plan is an
         // optimum.
-        let columns: Vec<f64> = match solution_columns(&solved, variable_count) {
-            Ok(columns) => columns,
+        let columns: Vec<f64> = match solved {
+            Ok(solved) => {
+                optimum_per_second = solved.objective / scale;
+                solved.column_values
+            }
             // At LEAST_HIGHS_FEASIBILITY_TOLERANCE no plan meets every
             // target at the tighter tolerance; the first selection missed
             // this query by less than 1e-7.
-            Err(HighsModelStatus::Infeasible | HighsModelStatus::UnboundedOrInfeasible) => {
+            Err(MilpSolveError::Status(
+                HighsModelStatus::Infeasible | HighsModelStatus::UnboundedOrInfeasible,
+            )) => {
                 return Err(match missed_at_default_tolerance {
                     Some(query) => below_solver_precision(query),
                     None => SelectionMilpError::Infeasible,
                 })
             }
-            Err(other) => return Err(SelectionMilpError::Solver(format!("{other:?}"))),
+            Err(MilpSolveError::Status(other)) => {
+                return Err(SelectionMilpError::Solver(format!("{other:?}")))
+            }
+            Err(MilpSolveError::Solver(error)) => return Err(SelectionMilpError::Solver(error)),
         };
-        if solved.status() != HighsModelStatus::ModelEmpty {
-            optimum_per_second = solved.objective_value() / scale;
-        }
         let chosen = |variable: Variable| columns[column_of[&variable]] > 0.5;
         let (selected, selected_edges) = selected_executions_and_edges(&variables, chosen);
         let answering = answering_executions(selectable, &variables, chosen);
@@ -868,7 +902,17 @@ pub(crate) fn solve_selection_reporting_lp_bound(
             .map(|rules| rules.selection_meets_targets(inputs, &selected_edges, &answering))
         else {
             if report_lp_bound {
-                lp_bound_per_second = lp_relaxation_objective(solved.into()).map(|lp| lp / scale);
+                lp_bound_per_second = solve_by_blocks(
+                    &milp,
+                    &blocks,
+                    HighsSettings {
+                        relaxation: true,
+                        ..highs_settings
+                    },
+                    threads,
+                )
+                .ok()
+                .map(|relaxed| relaxed.objective / scale);
             }
             break (selected, selected_edges, answering);
         };
@@ -876,18 +920,7 @@ pub(crate) fn solve_selection_reporting_lp_bound(
             return Err(below_solver_precision(query));
         }
         missed_at_default_tolerance = Some(query);
-        // Solving the same HiGHS model again offers the first selection as
-        // a starting solution; HiGHS checks it at the tighter tolerance and
-        // drops it when it misses (as here), so it cannot bias the result.
-        model = solved.into();
-        model.set_option(
-            "primal_feasibility_tolerance",
-            LEAST_HIGHS_FEASIBILITY_TOLERANCE,
-        );
-        model.set_option(
-            "mip_feasibility_tolerance",
-            LEAST_HIGHS_FEASIBILITY_TOLERANCE,
-        );
+        highs_settings.feasibility_tolerance = Some(LEAST_HIGHS_FEASIBILITY_TOLERANCE);
     };
     let (cost_per_second_without_request_overhead, retention_ms) =
         selection_cost_per_second(inputs, &selected, &selected_edges, &answering);
@@ -920,17 +953,6 @@ pub(crate) fn solve_selection_reporting_lp_bound(
         solve_ms,
         solve_count,
     })
-}
-
-/// The LP relaxation's objective of `model` (scaled as the model is), a
-/// measurement: `None` when HiGHS fails or does not reach the optimum.
-/// The executions left out before the model was built are left out
-/// exactly ([`dearer_than_a_feasible_plan`], [`dominated_by_lifetime_twin`]),
-/// so it still bounds the MILP's optimum from below.
-fn lp_relaxation_objective(mut model: highs::Model) -> Option<f64> {
-    model.set_option("solve_relaxation", true);
-    let relaxed = model.try_solve().ok()?;
-    (relaxed.status() == highs::HighsModelStatus::Optimal).then(|| relaxed.objective_value())
 }
 
 /// The cost per second of a selection, less the request overhead every
