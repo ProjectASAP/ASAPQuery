@@ -7,6 +7,7 @@ use asap_types::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use asap_frontend_promql::{lower_promql_query_workload, PromqlError};
 use asap_frontend_sil::{
     sql_without_order_by_and_limit, ExclusiveChoice, HolePosition, Intent, IntentGroupLatencyBound,
     IntentQuery, SilError,
@@ -34,8 +35,8 @@ use crate::installable::{executor_summaries_when_unrestricted, installable_with_
 
 mod holes;
 use crate::{
-    e2e_plan, plan_installable, CostModel, FrontendInput, InstallablePlan, PlanError,
-    PlanningModels, SelectedPlanReport, SqlCatalog, UserInput,
+    e2e_plan, plan_installable, CostModel, FrontendInput, InstallablePlan, LoweringError,
+    PlanError, PlanningModels, SelectedPlanReport, SqlCatalog, UserInput,
 };
 pub use holes::{lower_intents_with_holes, IntentsWithHoles, QueryWithHoles};
 
@@ -198,7 +199,7 @@ pub enum IntentError {
     #[error("query {query_id}: {source}")]
     Lowering {
         query_id: String,
-        source: asap_frontend_sql::SqlError,
+        source: LoweringError,
     },
     /// Bad input: neither the planner nor `KEYS ~n` bounds `$variable`.
     #[error("the size of ${variable} is unknown: declare the binder's KEYS ~n or its keys' distinct values")]
@@ -247,6 +248,11 @@ pub enum IntentError {
         "query {query_id} is a standalone scalar query, which a query-at-a-time plan cannot hold"
     )]
     ScalarQueryAtATime { query_id: String },
+    /// Unsupported: a program whose queries are not all of one language
+    /// (SQL or PromQL): it plans as one workload of one language. Names the
+    /// first query of a language other than the first query's.
+    #[error("query {query_id} is not in the language of the program's first query; a program plans one language")]
+    MixedQueryLanguages { query_id: String },
     /// Internal bug: a placeholder is read before query time.
     #[error("internal: plan node {node} reads a placeholder of ${variable} before query time")]
     HoleReadBeforeQueryTime {
@@ -294,6 +300,8 @@ pub async fn lower_intents(
             |choice| choice.choice_query_id.clone(),
         )
     };
+    let language = program_language(intents)?;
+    let mut promql = promql_lowering_workload(data);
     for (query_id, rate) in &options.trigger_rate_overrides {
         let known = intents
             .iter()
@@ -419,8 +427,27 @@ pub async fn lower_intents(
                         placeholder_count += values.max(1);
                         first
                     });
-                let (texts, placeholder_values) =
-                    placeholders(&hole.variable, Some(&column_type), first, values)?;
+                let (texts, placeholder_values) = match query.language {
+                    // A label value set: the regex of the values as they are,
+                    // which the plan holds as one string.
+                    QueryLanguage::PromQL => {
+                        let (_, values) =
+                            placeholders(&hole.variable, Some(&column_type), first, values)?;
+                        let raw: Vec<String> = values
+                            .iter()
+                            .map(|value| match value {
+                                ScalarValue::Utf8(text) => Ok(text.clone()),
+                                _ => Err(IntentError::UnsupportedVariableType {
+                                    variable: hole.variable.clone(),
+                                    data_type: format!("{column_type:?} (a label is Utf8)"),
+                                }),
+                            })
+                            .collect::<Result<_, _>>()?;
+                        let regex = ScalarValue::Utf8(raw.join("|"));
+                        (raw, vec![regex])
+                    }
+                    _ => placeholders(&hole.variable, Some(&column_type), first, values)?,
+                };
                 if let Some(binder) = binder.filter(|_| {
                     !depends_on
                         .iter()
@@ -472,13 +499,8 @@ pub async fn lower_intents(
                     });
                 }
             }
-            let sql = query.sql_with_placeholders(&placeholder_texts);
-            let root = lower_sql(&sql, catalog)
-                .await
-                .map_err(|source| IntentError::Lowering {
-                    query_id: query_id.clone(),
-                    source,
-                })?;
+            let query_text = query.text_with_placeholders(&placeholder_texts);
+            let root = lower_query_text(query, &query_text, catalog, &mut promql).await?;
             // A binding of the heaviest values of another source's column:
             // costed as this query's sources' heaviest values, an
             // assumption (cost only).
@@ -502,19 +524,31 @@ pub async fn lower_intents(
                     memo_of_queries(&[QueryRoot::Operator(root.clone())], &[None], data, &[])
                         .ok()
                         .and_then(|memo| memo.queries()[0].number_of_values_per_query_evaluation);
-                let names = query.result_column_names();
+                let promql = query.language == QueryLanguage::PromQL;
+                let names = match promql {
+                    true => Vec::new(),
+                    false => query.result_column_names(),
+                };
                 // A top-k result keeps no select aliases; the query unranked
                 // (same select list over the same inner aggregate) gives them.
                 let unranked = match top_k_parts(&root) {
-                    Some(_) => lower_sql(&sql_without_order_by_and_limit(&sql), catalog)
-                        .await
-                        .ok(),
-                    None => None,
+                    Some(_) if !promql => {
+                        lower_sql(&sql_without_order_by_and_limit(&query_text), catalog)
+                            .await
+                            .ok()
+                    }
+                    _ => None,
                 };
                 let fields = &root.schema.fields;
+                // A PromQL result has no select list: its label (Utf8)
+                // columns, in order, are what binders bind.
+                let label_columns: Vec<usize> = (0..fields.len())
+                    .filter(|&c| fields[c].plain_dtype() == Some(&DataType::Utf8))
+                    .collect();
                 for (select_position, variable) in query.output_variables.iter().enumerate() {
                     let Some(variable) = variable else { continue };
                     let output_position = match names.get(select_position).cloned().flatten() {
+                        _ if promql => label_columns.get(select_position).copied(),
                         Some(name) => binder_column(&root, unranked.as_deref(), &name),
                         // An unnamed item is bound only when it is the one
                         // column of a one-item select list (`SELECT max(x)`).
@@ -541,7 +575,7 @@ pub async fn lower_intents(
             }
             let query_index = entries.len();
             entries.push(repeating_entry(
-                sql,
+                query_text,
                 interval_ms,
                 (requested_fraction < 1.0).then_some(requested_fraction),
                 query
@@ -630,7 +664,7 @@ pub async fn lower_intents(
     Ok(LoweredIntents {
         workload: PlanningWorkload {
             query_workload: QueryWorkload {
-                language: QueryLanguage::SQL(SqlDialect::DataFusionSQL),
+                language,
                 query_batch: None,
                 repeating_queries: Some(entries),
                 group_latency_bounds,
@@ -644,6 +678,87 @@ pub async fn lower_intents(
         intent_rounds,
         hole_exclusions,
     })
+}
+
+/// The one language of every query of `intents` (SQL when there is none):
+/// a program plans as one workload of one language.
+fn program_language(intents: &[Intent]) -> Result<QueryLanguage, IntentError> {
+    let mut queries = intents.iter().flat_map(|intent| &intent.queries);
+    let Some(first) = queries.next() else {
+        return Ok(QueryLanguage::SQL(SqlDialect::DataFusionSQL));
+    };
+    match queries.find(|query| query.language != first.language) {
+        Some(other) => Err(IntentError::MixedQueryLanguages {
+            query_id: other.query_id.clone(),
+        }),
+        None => Ok(first.language.clone()),
+    }
+}
+
+/// The workload a PromQL query text is lowered in
+/// ([`lower_query_text`]): `data`'s series facts, made once per lowering and
+/// its one query entry replaced per text.
+fn promql_lowering_workload(data: &DataWorkload) -> PlanningWorkload {
+    PlanningWorkload {
+        query_workload: QueryWorkload {
+            language: QueryLanguage::PromQL,
+            query_batch: None,
+            repeating_queries: None,
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
+            holes: Vec::new(),
+        },
+        data_workload: Some(data.clone()),
+    }
+}
+
+/// `text`, query `query` with its holes filled, lowered to IR: SQL over
+/// `catalog`, PromQL in `promql` ([`promql_lowering_workload`]).
+async fn lower_query_text(
+    query: &IntentQuery,
+    text: &str,
+    catalog: &SqlCatalog,
+    promql: &mut PlanningWorkload,
+) -> Result<Rc<OperatorNode>, IntentError> {
+    let failed = |source| IntentError::Lowering {
+        query_id: query.query_id.clone(),
+        source,
+    };
+    if query.language != QueryLanguage::PromQL {
+        return lower_sql(text, catalog)
+            .await
+            .map_err(|source| failed(LoweringError::Sql(source)));
+    }
+    // Any interval: lowering reads only the text and the series facts.
+    promql.query_workload.repeating_queries = Some(vec![repeating_entry(
+        text.to_string(),
+        1_000,
+        None,
+        None,
+        QueryRequirements {
+            accuracy: query.accuracy.clone(),
+            max_latency_ms: None,
+        },
+    )]);
+    match lower_promql_query_workload(promql)
+        .map_err(|source| failed(LoweringError::Promql(source)))?
+        .pop()
+    {
+        Some(QueryRoot::Operator(root)) => Ok(root),
+        _ => Err(failed(LoweringError::Promql(
+            PromqlError::UnsupportedFeature(
+                "a PromQL query of a scalar result in an intent".into(),
+            ),
+        ))),
+    }
+}
+
+/// The frontend input of a workload of `language`.
+fn frontend_input<'a>(language: &QueryLanguage, catalog: &'a SqlCatalog) -> FrontendInput<'a> {
+    match language {
+        QueryLanguage::PromQL => FrontendInput::Promql,
+        _ => FrontendInput::Sql { catalog },
+    }
 }
 
 /// The index of the ranked value column of a top-k result and the
@@ -867,7 +982,7 @@ async fn asker_column_type(
         let (texts, values) = placeholders(variable, Some(&column_type), unused, 1)?;
         let mut texts_with = placeholder_texts.clone();
         texts_with.insert(variable.to_string(), texts);
-        let Ok(root) = lower_sql(&query.sql_with_placeholders(&texts_with), catalog).await else {
+        let Ok(root) = lower_sql(&query.text_with_placeholders(&texts_with), catalog).await else {
             continue;
         };
         if compares_with(&root, &values[0]) {
@@ -971,7 +1086,7 @@ pub async fn plan_intents(
         async move {
             plan_installable(UserInput::new(
                 &workload,
-                FrontendInput::Sql { catalog },
+                frontend_input(&workload.query_workload.language, catalog),
                 models.with_deployment_capabilities(&capabilities),
             ))
             .await
@@ -1126,7 +1241,7 @@ async fn plan_query_at_a_time(
         };
         let output = e2e_plan(UserInput::new(
             &workload,
-            FrontendInput::Sql { catalog },
+            frontend_input(&workload.query_workload.language, catalog),
             models.with_deployment_capabilities(&capabilities),
         ))
         .await?;

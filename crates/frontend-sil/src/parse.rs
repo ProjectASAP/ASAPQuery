@@ -4,7 +4,8 @@
 //! intent  ::= INTENT name [ EVERY duration ]
 //! query   ::= id [ EVERY duration ] ':' [ '(' binder (',' binder)* ')' ':=' ]
 //!             [ WITH RATE number ] [ KEYS '~' integer ]
-//!             sql REQUIRE accuracy [ ',' LATENCY '<=' duration ]
+//!             [ PROMQL ] text REQUIRE accuracy [ ',' LATENCY '<=' duration ]
+//!             -- text: SQL, or PromQL after PROMQL
 //! binder  ::= '$' name | '_'
 //! choice  ::= '{' text ':' number (',' text ':' number)* '}'   (anywhere in sql)
 //!             -- a free variable over a declared set; written twice (same
@@ -22,6 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
+use asap_types::workload::{QueryLanguage, SqlDialect};
 
 use crate::lex::{statement_ends, tokens, Token, TokenKind, COMPARISONS};
 use crate::{
@@ -280,22 +282,30 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
             message: format!("rate {trigger_rate} is not in (0, 1]"),
         }));
     }
-    // SQL up to the last REQUIRE.
+    // `PROMQL` before a PromQL query's text; SQL otherwise.
+    let language = if word_at(i, "PROMQL") {
+        i += 1;
+        QueryLanguage::PromQL
+    } else {
+        QueryLanguage::SQL(SqlDialect::DataFusionSQL)
+    };
+    // The query up to the last REQUIRE.
     let require = (i..toks.len())
         .rev()
         .find(|&j| word_at(j, "REQUIRE"))
         .ok_or_else(|| syntax(statement.len(), "expected REQUIRE"))?;
     if require == i {
-        return Err(syntax(0, "expected a SQL query before REQUIRE"));
+        return Err(syntax(0, "expected a query before REQUIRE"));
     }
     let sql_start = toks[i].range.start;
-    let sql_template = &statement[sql_start..toks[require - 1].range.end];
+    let text_template = &statement[sql_start..toks[require - 1].range.end];
     let (accuracy, max_latency_ms) = parse_require(statement, &toks[require + 1..])
         .map_err(|m| syntax(toks[require].range.start, &m))?;
-    let alternatives = alternatives_of(&query_id, sql_template).map_err(|error| match error {
-        QueryError::Syntax(at, message) => QueryError::Syntax(sql_start + at, message),
-        error => error,
-    })?;
+    let alternatives =
+        alternatives_of(&query_id, text_template, &language).map_err(|error| match error {
+            QueryError::Syntax(at, message) => QueryError::Syntax(sql_start + at, message),
+            error => error,
+        })?;
     if alternatives[0].1.is_some() && !output_variables.is_empty() {
         return Err(QueryError::Sil(SilError::InvalidChoice {
             query_id,
@@ -308,8 +318,8 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
     // The variables the first alternative reads: every alternative of a
     // choice reads the same, so all run on one clock at one trigger rate.
     let mut variables_read: Option<BTreeSet<String>> = None;
-    for (index, (sql_template, probability)) in alternatives.into_iter().enumerate() {
-        let holes = holes_of(&query_id, &sql_template).map_err(QueryError::Sil)?;
+    for (index, (text_template, probability)) in alternatives.into_iter().enumerate() {
+        let holes = holes_of(&query_id, &text_template, &language).map_err(QueryError::Sil)?;
         let variables: BTreeSet<String> = holes.iter().map(|h| h.variable.clone()).collect();
         if variables_read.get_or_insert_with(|| variables.clone()) != &variables {
             return Err(QueryError::Sil(SilError::InvalidChoice {
@@ -339,7 +349,8 @@ fn parse_query(statement: &str, toks: &[Token]) -> Result<Vec<IntentQuery>, Quer
             },
             round_interval_ms,
             output_variables: output_variables.clone(),
-            sql_template,
+            language: language.clone(),
+            text_template,
             holes,
             accuracy: accuracy.clone(),
             max_latency_ms,
@@ -372,7 +383,14 @@ const MAX_ALTERNATIVES_PER_QUERY: usize = 1_000;
 /// list and in GROUP BY). Refused: an unclosed, nested or empty choice, a
 /// probability that is not a number in [0, 1], a choice whose
 /// probabilities add to more than 1, or no alternative asked.
-fn alternatives_of(query_id: &str, sql: &str) -> Result<Vec<(String, Option<f64>)>, QueryError> {
+///
+/// In PromQL, `{` starts a choice only right after `[` or `offset` (a
+/// duration); any other `{…}` is a label matcher, left as it is.
+fn alternatives_of(
+    query_id: &str,
+    sql: &str,
+    language: &QueryLanguage,
+) -> Result<Vec<(String, Option<f64>)>, QueryError> {
     let toks = tokens(sql);
     let syntax = |at: usize| {
         QueryError::Syntax(
@@ -395,6 +413,17 @@ fn alternatives_of(query_id: &str, sql: &str) -> Result<Vec<(String, Option<f64>
         }
         if !toks[i].is(sql, "{") {
             i += 1;
+            continue;
+        }
+        let at_duration = i
+            .checked_sub(1)
+            .is_some_and(|p| toks[p].is(sql, "[") || toks[p].is_word(sql, "offset"));
+        if *language == QueryLanguage::PromQL && !at_duration {
+            // A label matcher: skip to its `}`.
+            i = (i + 1..toks.len())
+                .find(|&j| toks[j].is(sql, "}"))
+                .ok_or_else(|| syntax(toks[i].range.start))?
+                + 1;
             continue;
         }
         let open = i;
@@ -582,7 +611,10 @@ fn parse_require(statement: &str, toks: &[Token]) -> Result<(AccuracyTarget, Opt
 }
 
 /// The variable holes of `sql`, each in a constant position.
-fn holes_of(query_id: &str, sql: &str) -> Result<Vec<Hole>, SilError> {
+fn holes_of(query_id: &str, sql: &str, language: &QueryLanguage) -> Result<Vec<Hole>, SilError> {
+    if *language == QueryLanguage::PromQL {
+        return promql_holes_of(query_id, sql);
+    }
     let toks = tokens(sql);
     let mut holes = Vec::new();
     for (index, token) in toks.iter().enumerate() {
@@ -623,6 +655,60 @@ fn holes_of(query_id: &str, sql: &str) -> Result<Vec<Hole>, SilError> {
             position,
             byte_range: token.range.clone(),
         });
+    }
+    Ok(holes)
+}
+
+/// The holes of a PromQL query: each label value set `=~"$x"`, the quoted
+/// value naming the variable, the hole's range the quoted text. It reads
+/// exact membership of the label's value in `$x`'s rows, not a regex. Only
+/// a quoted string right after a matcher operator is read: one elsewhere
+/// (`label_replace(v, "dst", "$1", "host", "(.*)")`) or a regex that is no
+/// variable name (`=~"$^"`) is left as written. Refused: a variable outside
+/// quotes (a metric name, a label, a function, a duration, `$now`), a
+/// variable after another matcher (`="$H"`, `!~"$H"`), and `=~"$1"`, which
+/// would read as the query parameter the lowering writes.
+fn promql_holes_of(query_id: &str, text: &str) -> Result<Vec<Hole>, SilError> {
+    let toks = tokens(text);
+    let mut holes = Vec::new();
+    let refused = |variable: &str| SilError::HoleInNonConstantPosition {
+        query_id: query_id.to_string(),
+        variable: variable.to_string(),
+    };
+    for (index, token) in toks.iter().enumerate() {
+        if token.kind == TokenKind::Variable {
+            return Err(refused(&token.text(text)[1..]));
+        }
+        let Some(variable) = (token.kind == TokenKind::Quoted)
+            .then(|| token.text(text).get(1..token.range.len() - 1))
+            .flatten()
+            .and_then(|inner| inner.strip_prefix('$'))
+        else {
+            continue;
+        };
+        let before = |offset: usize| index.checked_sub(offset).map(|p| toks[p].text(text));
+        // The matcher operator the quoted value follows, if any.
+        let matcher = match (before(2), before(1)) {
+            (Some("="), Some("~")) => "=~",
+            (Some("!"), Some("~")) => "!~",
+            (_, Some(op @ ("=" | "!="))) => op,
+            _ => continue,
+        };
+        let names_a_variable = variable.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && variable
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let a_parameter = !variable.is_empty() && variable.bytes().all(|b| b.is_ascii_digit());
+        match (matcher, names_a_variable) {
+            ("=~", true) if !variable.eq_ignore_ascii_case(NOW) => holes.push(Hole {
+                variable: variable.to_string(),
+                position: HolePosition::InList,
+                byte_range: token.range.clone(),
+            }),
+            (_, true) => return Err(refused(variable)),
+            ("=~", false) if a_parameter => return Err(refused(variable)),
+            _ => {}
+        }
     }
     Ok(holes)
 }
@@ -808,34 +894,34 @@ fn resolve_intervals(
     Ok(())
 }
 
-/// `sql` with `$now` as `now()` and each hole as `replacement(hole)`.
+/// `text` with `$now` as `now()` and each hole (a `$x` token, or a
+/// PromQL quoted `"$x"`) as `replacement(hole)`.
 pub(crate) fn substitute(
-    sql: &str,
+    text: &str,
     holes: &[Hole],
     mut replacement: impl FnMut(&Hole) -> String,
 ) -> String {
     let mut out = String::new();
     let mut at = 0;
-    for token in tokens(sql) {
-        if token.kind != TokenKind::Variable {
-            continue;
-        }
-        let name = &token.text(sql)[1..];
-        let text = if name.eq_ignore_ascii_case(NOW) {
-            "now()".to_string()
-        } else {
-            replacement(
-                holes
-                    .iter()
-                    .find(|hole| hole.byte_range == token.range)
-                    .expect("every variable token is a hole"),
-            )
+    for token in tokens(text) {
+        let replaced = match holes.iter().find(|hole| hole.byte_range == token.range) {
+            Some(hole) => replacement(hole),
+            None if token.kind == TokenKind::Variable => {
+                // Every other `$x` is a hole, checked by `holes_of`.
+                debug_assert!(
+                    token.text(text)[1..].eq_ignore_ascii_case(NOW),
+                    "{} is neither a hole nor $now",
+                    token.text(text)
+                );
+                "now()".to_string()
+            }
+            None => continue,
         };
-        out.push_str(&sql[at..token.range.start]);
-        out.push_str(&text);
+        out.push_str(&text[at..token.range.start]);
+        out.push_str(&replaced);
         at = token.range.end;
     }
-    out.push_str(&sql[at..]);
+    out.push_str(&text[at..]);
     out
 }
 

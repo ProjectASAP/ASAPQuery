@@ -105,7 +105,7 @@ fn json_of(root: &Rc<OperatorNode>) -> Value {
 #[tokio::test]
 async fn an_in_list_variable_is_a_query_parameter() {
     let q2 = written("ddos", DDOS, "q2");
-    let (sql, variables) = q2.sql_with_query_parameters();
+    let (sql, variables) = q2.text_with_query_parameters();
     assert_eq!(
         sql,
         "SELECT DISTINCT user FROM auth\n    WHERE host IN ($1) AND ts > now() - INTERVAL '1 hour'"
@@ -151,7 +151,7 @@ async fn an_in_list_variable_is_a_query_parameter() {
 async fn a_having_variable_is_numbered_after_the_where_variable() {
     let queries = BOTH_HOLES;
     let q4 = written("ddos", queries, "q4");
-    let (sql, variables) = q4.sql_with_query_parameters();
+    let (sql, variables) = q4.text_with_query_parameters();
     assert!(sql.contains("WHERE host IN ($1)"), "{sql}");
     assert!(sql.contains("HAVING count(*) > $2"), "{sql}");
     assert_eq!(variables, ["H", "theta"]);

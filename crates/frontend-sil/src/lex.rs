@@ -2,6 +2,11 @@
 //! operators, punctuation, numbers and quoted strings, each with its byte
 //! range. Quotes (`'…'`, `"…"`, doubled to escape) and `--` comments are
 //! skipped as single tokens, so a `$` or `;` inside them is not one.
+//!
+//! Not handled: a backslash escape inside quotes (`"a\"b"` ends at the
+//! escaped quote), backtick-quoted strings (PromQL raw strings), and `--`
+//! inside PromQL text (a comment here, not PromQL's `- -x`); a query using
+//! them may split or lose a token.
 
 use std::ops::Range;
 

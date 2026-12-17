@@ -54,13 +54,13 @@ fn parses_a_two_query_intent() {
             .accuracy_metric(AccuracyMetric::Rank)
     );
     assert_eq!(q1.max_latency_ms, Some(50.0));
-    assert!(q1.sql_template.trim_start().starts_with("SELECT host"));
-    assert!(q1.sql_template.trim_end().ends_with("LIMIT 10"));
+    assert!(q1.text_template.trim_start().starts_with("SELECT host"));
+    assert!(q1.text_template.trim_end().ends_with("LIMIT 10"));
     assert!(q2.output_variables.is_empty());
     assert_eq!(q2.holes.len(), 1);
     assert_eq!(q2.holes[0].variable, "Y");
     assert_eq!(q2.holes[0].position, HolePosition::InList);
-    assert_eq!(&q2.sql_template[q2.holes[0].byte_range.clone()], "$Y");
+    assert_eq!(&q2.text_template[q2.holes[0].byte_range.clone()], "$Y");
     assert_eq!(q2.accuracy, AccuracyTarget::exact());
     assert_eq!(q2.max_latency_ms, Some(100.0));
     assert_eq!(q2.trigger_rate, 1.0);
@@ -219,7 +219,7 @@ fn a_dollar_inside_a_string_is_not_a_hole() {
         "q1: SELECT count(*) FROM auth WHERE note = '$Y and REQUIRE' REQUIRE EXACT;",
     ));
     assert!(intent.queries[0].holes.is_empty());
-    assert!(intent.queries[0].sql_template.contains("'$Y and REQUIRE'"));
+    assert!(intent.queries[0].text_template.contains("'$Y and REQUIRE'"));
 }
 
 /// Either side of a comparison is a scalar position.
@@ -285,7 +285,7 @@ fn durations_take_their_units() {
 /// `$now` becomes `now()`, an IN hole a parenthesized list, a comparison
 /// hole its one literal; nothing else of the text changes.
 #[test]
-fn sql_with_placeholders_substitutes_in_lists_comparisons_and_now() {
+fn text_with_placeholders_substitutes_in_lists_comparisons_and_now() {
     let intent = one(&intent(
         "q1: ($Y) := SELECT host FROM flows GROUP BY host REQUIRE EXACT;
          q0: ($T) := SELECT max(bytes) FROM flows REQUIRE EXACT;
@@ -300,7 +300,7 @@ fn sql_with_placeholders_substitutes_in_lists_comparisons_and_now() {
         ("T".to_string(), vec!["-1e300".to_string()]),
     ]);
     assert_eq!(
-        q2.sql_with_placeholders(&placeholders).trim(),
+        q2.text_with_placeholders(&placeholders).trim(),
         "SELECT count(*) FROM auth WHERE host IN ('a', 'b', 'c') AND bytes > -1e300 AND ts > now() - INTERVAL '1 minute'"
     );
 }
@@ -516,7 +516,7 @@ fn alternatives(intent: &Intent) -> Vec<(String, f64, String)> {
             (
                 q.query_id.clone(),
                 choice.probability,
-                q.sql_template.clone(),
+                q.text_template.clone(),
             )
         })
         .collect()

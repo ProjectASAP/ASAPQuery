@@ -8,9 +8,22 @@
 //! reading a variable runs in its upstreams' rounds, when their results
 //! bind non-empty sets (its `WITH RATE p` estimates how often, for
 //! planning). [`parse_intents`] parses and checks a program; the planner
-//! facade (`asap_planner::intent`) lowers each query to SQL text with
-//! placeholder literals ([`IntentQuery::sql_with_placeholders`]) and plans
+//! facade (`asap_planner::intent`) lowers each query to its text with
+//! placeholder literals ([`IntentQuery::text_with_placeholders`]) and plans
 //! the result as an ordinary `PlanningWorkload`.
+//!
+//! A query written `PROMQL <text>` is PromQL; a program's queries are all
+//! SQL or all PromQL. A PromQL query reads a variable only as a label
+//! value set (`{host=~"$H"}`), and takes a weighted choice only as a
+//! duration (`[{5m: 0.6, 1h: 0.4}]`; after `offset` it parses and plans,
+//! and becomes a hole once the offset is a slot, #1609). `{host=~"$H"}` is
+//! exact membership of `host`'s value in `$H`'s rows, not a regex:
+//!
+//! ```text
+//! q1 EVERY 10s: ($H) := KEYS ~100 PROMQL topk(100, sum by (host) (rate(requests_total[5m])))
+//!     REQUIRE EXACT;
+//! q2: PROMQL sum by (user) (rate(logins_total{host=~"$H"}[{5m: 0.6, 1h: 0.4}])) REQUIRE EXACT;
+//! ```
 //!
 //! ```text
 //! INTENT triage;
@@ -51,6 +64,7 @@ mod lex;
 mod parse;
 
 use asap_types::accuracy::AccuracyTarget;
+use asap_types::workload::QueryLanguage;
 use serde::{Deserialize, Serialize};
 
 /// One intent: its queries in round order and its group latency bounds.
@@ -81,8 +95,12 @@ pub struct IntentQuery {
     /// The variable each result column binds, by position; `None` for `_`.
     /// Empty when the query binds nothing.
     pub output_variables: Vec<Option<String>>,
-    /// The SQL text as written, holes (`$Y`, `$now`) included.
-    pub sql_template: String,
+    /// The language of its text: SQL, or PromQL when written
+    /// `PROMQL <text>`.
+    pub language: QueryLanguage,
+    /// The query text as written (SQL, or PromQL after `PROMQL`), holes
+    /// (`$Y`, `$now`, `"$H"`) included.
+    pub text_template: String,
     /// Each hole reading a variable, in text order (`$now` is not one).
     pub holes: Vec<Hole>,
     /// `REQUIRE EXACT` or `REQUIRE ERROR m <= ε [DELTA δ]`.
@@ -130,7 +148,7 @@ pub struct Hole {
     pub variable: String,
     /// Where it stands.
     pub position: HolePosition,
-    /// Its byte range in `sql_template` (`$Y`).
+    /// Its byte range in `text_template` (`$Y`).
     pub byte_range: std::ops::Range<usize>,
 }
 
@@ -138,7 +156,8 @@ pub struct Hole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HolePosition {
-    /// `col IN $Y`: a set of values.
+    /// `col IN $Y` (SQL) or `{col=~"$Y"}` (PromQL): a set of values, of
+    /// which `col`'s must be one (exact membership; in PromQL not a regex).
     InList,
     /// One operand of a comparison (`bytes > $T`): exactly one value.
     Comparison,
@@ -177,8 +196,9 @@ pub enum SilError {
         first: String,
         second: String,
     },
-    /// A hole outside `IN $x` or a comparison operand.
-    #[error("query {query_id}: ${variable} is not in a constant position (IN list or comparison)")]
+    /// A hole outside `IN $x` or a comparison operand (SQL), or outside a
+    /// label value set `=~"$x"` (PromQL).
+    #[error("query {query_id}: ${variable} is not in a constant position (IN list, comparison or PromQL label value set)")]
     HoleInNonConstantPosition { query_id: String, variable: String },
     /// A `PARAM` declaration: a hole is bound by a query's output, or by
     /// the asker when no query binds it.
@@ -222,46 +242,56 @@ pub fn sql_without_order_by_and_limit(sql: &str) -> String {
 }
 
 impl IntentQuery {
-    /// The query's SQL with `$now` as `now()`, each `IN $x` hole as
+    /// The query's text with `$now` as `now()`, each `IN $x` hole as
     /// `IN (v, …)` and each comparison hole as its one value, the values
-    /// being SQL literal texts from `placeholders[x]`.
-    pub fn sql_with_placeholders(&self, placeholders: &BTreeMap<String, Vec<String>>) -> String {
-        parse::substitute(&self.sql_template, &self.holes, |hole| {
+    /// being SQL literal texts from `placeholders[x]`. In PromQL, a label
+    /// value set `"$x"` is the regex `"v|…"` of the values as they are,
+    /// unescaped: for the planner's sentinel values only (`__sil_H_0`, no
+    /// regex metacharacter), until the planner plans the holes themselves
+    /// (#1610).
+    pub fn text_with_placeholders(&self, placeholders: &BTreeMap<String, Vec<String>>) -> String {
+        parse::substitute(&self.text_template, &self.holes, |hole| {
             let values = placeholders
                 .get(&hole.variable)
                 .unwrap_or_else(|| panic!("no placeholders for ${}", hole.variable));
-            match hole.position {
-                HolePosition::InList => format!("({})", values.join(", ")),
-                HolePosition::Comparison => values[0].clone(),
+            match (&self.language, hole.position) {
+                (QueryLanguage::PromQL, _) => format!("\"{}\"", values.join("|")),
+                (_, HolePosition::InList) => format!("({})", values.join(", ")),
+                (_, HolePosition::Comparison) => values[0].clone(),
             }
         })
     }
 
-    /// The query's SQL with `$now` as `now()` and each hole as a query
+    /// The query's text with `$now` as `now()` and each hole as a query
     /// parameter, numbered from 1 in text order, as in a prepared
-    /// statement: `col IN $x` as `col IN ($n)`, a comparison hole as `$n`.
-    /// Also returns the variable each parameter reads: `$n` reads the
-    /// `n - 1`th. `host IN $H AND n > $theta` is `host IN ($1) AND n > $2`
-    /// with `["H", "theta"]`.
-    pub fn sql_with_query_parameters(&self) -> (String, Vec<String>) {
+    /// statement: `col IN $x` as `col IN ($n)`, a comparison hole as `$n`,
+    /// a PromQL label value set `"$x"` as `"$n"`. Also returns the variable
+    /// each parameter reads: `$n` reads the `n - 1`th.
+    /// `host IN $H AND n > $theta` is `host IN ($1) AND n > $2` with
+    /// `["H", "theta"]`.
+    pub fn text_with_query_parameters(&self) -> (String, Vec<String>) {
         let mut variables = Vec::new();
-        let sql = parse::substitute(&self.sql_template, &self.holes, |hole| {
+        let query_text = parse::substitute(&self.text_template, &self.holes, |hole| {
             variables.push(hole.variable.clone());
             let parameter = format!("${}", variables.len());
-            match hole.position {
-                HolePosition::InList => format!("({parameter})"),
-                HolePosition::Comparison => parameter,
+            match (&self.language, hole.position) {
+                (QueryLanguage::PromQL, _) => format!("\"{parameter}\""),
+                (_, HolePosition::InList) => format!("({parameter})"),
+                (_, HolePosition::Comparison) => parameter,
             }
         });
-        (sql, variables)
+        (query_text, variables)
     }
 
     /// The query's lightcone (`col IN $x` dropped, `col` added to the keys,
     /// HAVING/ORDER BY/LIMIT dropped), or `None` when it does not have
-    /// exactly one IN-list hole on a plain column; see the planner's
-    /// `IntentPlanningMode::IntentFull`.
+    /// exactly one IN-list hole on a plain column or is not SQL; see the
+    /// planner's `IntentPlanningMode::IntentFull`.
     pub fn lightcone_sql(&self) -> Option<String> {
-        parse::lightcone(&self.sql_template, &self.holes)
+        if self.language == QueryLanguage::PromQL {
+            return None;
+        }
+        parse::lightcone(&self.text_template, &self.holes)
     }
 
     /// The output name of each result column, by select-list position:
@@ -269,7 +299,7 @@ impl IntentQuery {
     /// binder's column is found by this name in the plan's result, whose
     /// columns a planner may reorder (a top-k returns its value first).
     pub fn result_column_names(&self) -> Vec<Option<String>> {
-        parse::result_column_names(&self.sql_template)
+        parse::result_column_names(&self.text_template)
     }
 
     /// The variables its holes read, each once, in text order.
