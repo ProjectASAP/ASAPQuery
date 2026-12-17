@@ -31,22 +31,26 @@
 //! - A query-time result that is not materialized (`None`) is read once
 //!   per run, so in a root evaluation context it has one reader. Where
 //!   several queries of the context read its group, a consumer read by one
-//!   query $q$ alone (or $q$'s output), when every reader of the group is
-//!   an alternative of one exclusive choice
-//!   (`RepeatedDemand::FixedIntervalAt::exclusive_choice`), may instead read
-//!   a copy of it streamed for $q$ alone, in a context of its own, $\kappa_q$
-//!   (same grid, run as often as $q$ is requested): one streamed copy per
-//!   reader instead of one result held for all. Readers of one alternative
-//!   of a named choice (one `alternative_index`) are asked in the same
-//!   rounds, so their copies run together: each is costed at its own
-//!   reader's fraction, as it runs. One copy shared by them would have two
-//!   readers in a run, which a result not held cannot serve. In $\kappa_q$ a
-//!   `None` input is $q$'s copy too; any other input is the one of
-//!   $\kappa$.
-//!   Example: entropy and L2 over one hour of raw rows, two alternatives
+//!   query $q$ alone (or $q$'s output) may instead read a copy of it
+//!   streamed for $q$ alone, in a context of its own, $\kappa_q$ (same
+//!   grid, run as often as $q$ is requested): one streamed copy per reader
+//!   instead of one result held for all. A query-time `Scan` offers such
+//!   copies to every reader; any other result only when every reader of the
+//!   group is an alternative of one exclusive choice
+//!   (`RepeatedDemand::FixedIntervalAt::exclusive_choice`). Readers of one
+//!   alternative of a named choice (one `alternative_index`) are asked in
+//!   the same rounds, so their copies run together: each is costed at its
+//!   own reader's fraction, as it runs. One copy shared by them would have
+//!   two readers in a run, which a result not held cannot serve. In
+//!   $\kappa_q$ a `None` input is $q$'s copy too; any other input is the
+//!   one of $\kappa$.
+//!   Examples: entropy and L2 over one hour of raw rows, two alternatives
 //!   asked 0.4 and 0.6 of the rounds: each reads its own streamed
 //!   `TimeRange` (0.4 and 0.6 of the rounds) instead of one `TimeRange`
-//!   held in memory every round.
+//!   held in memory every round. `metrics[1h]` asked in a tenth of the
+//!   rounds and `metrics[1m]` in every round of one 10 s grid: each streams
+//!   its own scan at its own rate, as each would planned alone, instead of
+//!   one scan of the hour held for both every round.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -267,17 +271,28 @@ impl SelectableExecutions {
             answering.push((query, executions));
         }
         let mut edges = BTreeSet::new();
-        // Copies are offered only to alternatives of an exclusive choice:
-        // a workload without one keeps its executions (and the MILP's
-        // symmetry reduction over equivalent contexts) unchanged.
-        let any_alternative =
-            (0..entries.len()).any(|query| exclusive_choice_of(entries, QueryId(query)).is_some());
+        // Copies are offered only where some may run: a query-time scan
+        // read by two or more queries of one evaluation context, or an
+        // alternative of an exclusive choice. Any other workload keeps its
+        // executions (and the MILP's symmetry reduction over equivalent
+        // contexts) unchanged, and skips looking for each consumer's one
+        // reader.
+        let offers_copies = (0..entries.len())
+            .any(|query| exclusive_choice_of(entries, QueryId(query)).is_some())
+            || (0..physical.physical_candidates.len()).any(|v| {
+                let v = PhysicalCandidateId(v);
+                physical.is_query_time_scan(v)
+                    && selectable.is_read_by_two_queries_of_one_context(
+                        entries,
+                        physical.physical_candidates[v.0].logical_candidate_id.group,
+                    )
+            });
         while let Some(consumer) = pending.pop() {
             let c = consumer.candidate;
             let context = selectable.input_context(physical, entries, consumer);
             // The one query reading the consumer, when its inputs may be
             // copies streamed for that query alone.
-            let only_reader = (any_alternative && context == consumer.context)
+            let only_reader = (offers_copies && context == consumer.context)
                 .then(|| selectable.only_reader(physical, entries, consumer))
                 .flatten();
             for input in 0..physical.input_count(c) {
@@ -381,6 +396,25 @@ impl SelectableExecutions {
         )
     }
 
+    /// Whether two or more queries on one evaluation grid read `group` in
+    /// their evaluation context (`Self::readers_of`, no request anchor).
+    ///
+    /// Example: `m[1h]` and `m[1m]` every 10 s reading the scan of `m`:
+    /// true; the same two every 10 s and every 20 s: false.
+    fn is_read_by_two_queries_of_one_context(
+        &self,
+        entries: &[QueryWorkloadEntry],
+        group: MemoGroupId,
+    ) -> bool {
+        let grids: Vec<EvaluationGrid> = self
+            .readers_of(group, |anchor| anchor.is_none())
+            .into_iter()
+            .filter_map(|query| entries.get(query))
+            .map(QueryWorkloadEntry::evaluation_grid)
+            .collect();
+        grids.iter().collect::<HashSet<_>>().len() < grids.len()
+    }
+
     /// The one query reading `consumer`, an execution in a root evaluation
     /// context, there; `None` when it has several or none.
     fn only_reader(
@@ -405,8 +439,12 @@ impl SelectableExecutions {
     /// evaluation context `context`, when `u` is a query-time result that
     /// is not materialized (one reader per context) whose group several
     /// queries read there, all alternatives of `query`'s exclusive choice
-    /// ([`exclusive_choice_of`]): `query`'s own streamed copy of `u` runs
-    /// in it (one per reader, also for readers of one alternative).
+    /// ([`exclusive_choice_of`]), or a query-time `Scan` whatever its
+    /// readers: `query`'s own streamed copy of `u` runs in it (one per
+    /// reader, also for readers of one alternative), as often as `query`.
+    /// Example: `metrics[1h]` asked in a tenth of the rounds and
+    /// `metrics[1m]` in every round each stream their own scan, at 1/100
+    /// and 1/10 per second on a 10 s grid.
     fn streamed_copy_context(
         &mut self,
         physical: &PhysicalASAPMemoCandidates,
@@ -416,20 +454,26 @@ impl SelectableExecutions {
         u: PhysicalCandidateId,
     ) -> Option<ExecutionContextId> {
         let candidate = &physical.physical_candidates[u.0];
-        let choice = exclusive_choice_of(entries, query)?;
-        if !candidate.physical_properties.has_one_reader_per_context()
+        // A query-time scan's copy reads what its one query reads, at that
+        // query's rate, as the query planned alone would.
+        let scan = physical.is_query_time_scan(u);
+        let choice = exclusive_choice_of(entries, query);
+        if (choice.is_none() && !scan)
+            || !candidate.physical_properties.has_one_reader_per_context()
             || !self.is_root_evaluation_context(context)
         {
             return None;
         }
-        // Only where every reader is an alternative of `query`'s choice:
-        // any other reader keeps the hold-or-share choice of before.
+        // Any other result only where every reader is an alternative of
+        // `query`'s choice: any other reader keeps the hold-or-share
+        // choice of before.
         let readers =
             self.readers_in_context(entries, context, candidate.logical_candidate_id.group);
         if readers.len() < 2
-            || readers
-                .iter()
-                .any(|&reader| exclusive_choice_of(entries, QueryId(reader)) != Some(choice))
+            || (!scan
+                && readers
+                    .iter()
+                    .any(|&reader| exclusive_choice_of(entries, QueryId(reader)) != choice))
         {
             return None;
         }

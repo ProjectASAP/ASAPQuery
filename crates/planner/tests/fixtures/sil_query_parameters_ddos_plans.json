@@ -11,26 +11,6 @@
         "QueryTime"
       ],
       [
-        "Aggregate",
-        "QueryTime"
-      ],
-      [
-        "Filter",
-        "QueryTime"
-      ],
-      [
-        "Project",
-        "QueryTime"
-      ],
-      [
-        "Scan",
-        "QueryTime"
-      ],
-      [
-        "TimeRange",
-        "QueryTime"
-      ],
-      [
         "Project",
         "QueryTime"
       ],
@@ -76,6 +56,26 @@
       ],
       [
         "Project",
+        "QueryTime"
+      ],
+      [
+        "Project",
+        "QueryTime"
+      ],
+      [
+        "Scan",
+        "QueryTime"
+      ],
+      [
+        "TimeRange",
+        "QueryTime"
+      ],
+      [
+        "Aggregate",
+        "QueryTime"
+      ],
+      [
+        "Filter",
         "QueryTime"
       ],
       [
