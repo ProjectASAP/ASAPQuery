@@ -132,6 +132,60 @@ struct CollectorRequest {
     committed: oneshot::Sender<i64>,
 }
 
+/// What one ingest pass's collector requests staged.
+struct StagedRequests {
+    /// Per closed window still kept, the states that merge into it late.
+    late: BTreeMap<ClosedWindow, Vec<StagedState>>,
+    /// The windows to mark incomplete: for good, or for a held record.
+    incomplete: Vec<ClosedWindow>,
+    /// Per window, how many requests repaired it: each takes back one mark
+    /// for a held record.
+    repairs: BTreeMap<ClosedWindow, u32>,
+    /// Where to answer once the requests' windows are committed.
+    committed: Vec<oneshot::Sender<i64>>,
+}
+
+/// Stages one ingest pass's collector `requests` in order, answering each
+/// with what staging did, and returns what the pass then merges, marks
+/// and answers.
+fn stage_requests(
+    requests: impl IntoIterator<Item = CollectorRequest>,
+    staging: &mut Staging,
+    ingestion: &mut Ingestion,
+    clock: &WallClock,
+    metrics: &Metrics,
+) -> StagedRequests {
+    let mut staged = StagedRequests {
+        late: BTreeMap::new(),
+        incomplete: Vec::new(),
+        repairs: BTreeMap::new(),
+        committed: Vec::new(),
+    };
+    for request in requests {
+        let outcome = staging.stage(request.arrived, ingestion, clock.read(), metrics);
+        staged.incomplete.extend(
+            staging.mark_incomplete(
+                request
+                    .incomplete_windows
+                    .into_iter()
+                    .chain(outcome.incomplete),
+                ingestion,
+                metrics,
+            ),
+        );
+        staged.incomplete.extend(outcome.marked_missing_base);
+        for window in outcome.repaired {
+            *staged.repairs.entry(window).or_default() += 1;
+        }
+        let _ = request.reply.send(outcome.report);
+        for (window, states) in outcome.late {
+            staged.late.entry(window).or_default().extend(states);
+        }
+        staged.committed.push(request.committed);
+    }
+    staged
+}
+
 /// A shard's state after its last message.
 struct ShardReport {
     shard: usize,
@@ -196,6 +250,10 @@ enum PrecomputeJob {
         samples: u64,
         /// The window is a collector view's ([`Ingestion::is_collector_group`]).
         collector: bool,
+        /// How many marks the collector view's window holds for held
+        /// records that have now all applied (`StageOutcome::repaired`):
+        /// taken back once the states merge.
+        repairs: u32,
     },
     /// A collector view's window a broken state sequence made incomplete: marked,
     /// with the windows built from it, so no query answers from them.
@@ -1302,31 +1360,19 @@ fn serve_ingest(
             ingestion.advance_idle(flushed.monotonic_ms);
         }
         // The collector states this pass took: their windows close below.
-        let mut collector_late: BTreeMap<ClosedWindow, Vec<StagedState>> = BTreeMap::new();
-        let mut collector_incomplete = Vec::new();
-        let mut collector_committed = Vec::new();
-        for request in collector_requests.drain(..) {
-            let outcome = staging.stage(
-                request.arrived,
-                &mut ingestion,
-                shared.clock.read(),
-                &shared.metrics,
-            );
-            collector_incomplete
-                .extend(staging.mark_incomplete(request.incomplete_windows, &ingestion));
-            let _ = request.reply.send(outcome.report);
-            for (window, states) in outcome.late {
-                collector_late.entry(window).or_default().extend(states);
-            }
-            collector_committed.push(request.committed);
-        }
-        // Records held past the base wait without their base: their
-        // windows are incomplete.
-        collector_incomplete.extend(staging.expire_held(
-            &ingestion,
-            shared.clock.read(),
+        let StagedRequests {
+            late: collector_late,
+            incomplete: mut collector_incomplete,
+            repairs: collector_repairs,
+            committed: collector_committed,
+        } = stage_requests(
+            collector_requests.drain(..),
+            &mut staging,
+            &mut ingestion,
+            &shared.clock,
             &shared.metrics,
-        ));
+        );
+        staging.drop_held_past_retention(&ingestion, &shared.metrics);
         // The barriers first, so a window one of them closes is not
         // counted as closed by wall-clock time.
         let mut closed = Vec::new();
@@ -1364,6 +1410,10 @@ fn serve_ingest(
             .filter(|w| ingestion.is_collector_group(w.group))
         {
             let states = staging.take(window);
+            // A record of it is held: it commits without that record.
+            if staging.mark_held_at_close(window) {
+                collector_incomplete.push(window);
+            }
             let view = collector.view_of_group(window.group);
             let outcome = if states.is_empty() {
                 outcome::EMPTY
@@ -1382,6 +1432,15 @@ fn serve_ingest(
                     let view = collector.view_of_group(group);
                     collector_states_metrics.outcome(view, outcome::EXPIRED, expired);
                 }
+            }
+        }
+        // The marks before the windows commit, so the committer publishes
+        // no window without its mark; and before the repairs queued below,
+        // so a repair takes back a mark only after every mark queued
+        // before it.
+        for &window in &collector_incomplete {
+            if jobs.send(PrecomputeJob::Incomplete { window }).is_err() {
+                break 'serve;
             }
         }
         if !queue_refreshes(
@@ -1410,6 +1469,7 @@ fn serve_ingest(
                 states: Vec::new(),
                 samples: samples.len() as u64,
                 collector: ingestion.is_collector_group(window.group),
+                repairs: 0,
             };
             if jobs.send(job).is_err() {
                 break 'serve;
@@ -1422,13 +1482,9 @@ fn serve_ingest(
                 states,
                 samples: 0,
                 collector: ingestion.is_collector_group(window.group),
+                repairs: collector_repairs.get(&window).copied().unwrap_or(0),
             };
             if jobs.send(job).is_err() {
-                break 'serve;
-            }
-        }
-        for window in collector_incomplete {
-            if jobs.send(PrecomputeJob::Incomplete { window }).is_err() {
                 break 'serve;
             }
         }
@@ -1948,9 +2004,11 @@ fn serve_precompute(
                     states,
                     samples,
                     collector,
+                    repairs,
                 }) => {
                     let pending = late.entry(window).or_default();
                     pending.collector = collector;
+                    pending.repairs += repairs;
                     if precompute.recomputes(window.group) {
                         // The raw data whole, as of the newest pass: it
                         // holds the late samples of the earlier ones.
@@ -2087,6 +2145,9 @@ struct PendingLate {
     samples: u64,
     /// The window is a collector view's.
     collector: bool,
+    /// The marks for held records the states repair: taken back once
+    /// they merge.
+    repairs: u32,
 }
 
 /// A window persisted after the views are published: its group, range,
@@ -2105,7 +2166,9 @@ type ToPersist = (
 /// and how many samples they hold) into it and into the windows built from
 /// it, and queues the changed windows to be written again. Samples whose
 /// window is no longer stored, or whose merge fails, are dropped and
-/// counted.
+/// counted. A repaired collector window's marks are taken back once its
+/// states merge ([`Precompute::merge_late`]), and kept when the merge
+/// fails.
 #[allow(clippy::too_many_arguments)]
 fn merge_late(
     precompute: &Precompute,
@@ -2122,6 +2185,7 @@ fn merge_late(
         states,
         samples,
         collector: is_collector_group,
+        repairs,
     } = pending;
     // A collector view's late states are its rows' change; a window of it
     // not stored (one before the group's first) is stored with them.
@@ -2142,6 +2206,7 @@ fn merge_late(
             views,
             is_collector_group,
             closed_through,
+            repairs,
         )
     });
     let mut stats = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
@@ -2834,6 +2899,58 @@ mod tests {
                 value: 1.0,
             })
             .collect()
+    }
+
+    /// A collector request of record `sequence` of the one series' state
+    /// sequence in the window ending `end_ms`.
+    fn collector_request(end_ms: i64, sequence: u64) -> CollectorRequest {
+        let arrived = ArrivedState {
+            group: 0,
+            node_id: 0,
+            series: storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
+            end_ms,
+            collector_instance_id: 1,
+            sequence,
+            state: Arc::new(asap_executor::summary_kernels::DDSketchAccumulator::new(
+                0.05,
+            )),
+            encoded_state_len_bytes: 100,
+        };
+        CollectorRequest {
+            arrived: vec![arrived],
+            incomplete_windows: BTreeSet::new(),
+            reply: oneshot::channel().0,
+            committed: oneshot::channel().0,
+        }
+    }
+
+    /// One pass's requests that repair a closed window twice (the base of
+    /// its held delta; another delta, held, which marks it again; that
+    /// delta's base) take back both marks: two repairs.
+    #[test]
+    fn two_repairs_of_a_window_in_one_pass_take_back_both_marks() {
+        let (mut ingestion, width) = crate::collector::tests::ingestion();
+        let (clock, metrics) = (WallClock::manual(0), Metrics::new(&[]));
+        let mut staging = Staging::default();
+        let end_ms = 100 * width;
+        let window = ClosedWindow { group: 0, end_ms };
+        let first = vec![collector_request(end_ms, 0)];
+        stage_requests(first, &mut staging, &mut ingestion, &clock, &metrics);
+        for closed in ingestion.close() {
+            staging.take(closed);
+        }
+        let held_delta = vec![collector_request(end_ms, 2)];
+        let held = stage_requests(held_delta, &mut staging, &mut ingestion, &clock, &metrics);
+        assert_eq!(held.incomplete, [window], "marked for the held delta");
+        let one_pass = vec![
+            collector_request(end_ms, 1),
+            collector_request(end_ms, 4),
+            collector_request(end_ms, 3),
+        ];
+        let repaired = stage_requests(one_pass, &mut staging, &mut ingestion, &clock, &metrics);
+        assert_eq!(repaired.incomplete, [window], "marked again for delta 4");
+        assert_eq!(repaired.repairs, BTreeMap::from([(window, 2)]));
+        assert_eq!(repaired.late.keys().copied().collect::<Vec<_>>(), [window]);
     }
 
     /// The plan installs once; samples after it are ingested; `stop` stops

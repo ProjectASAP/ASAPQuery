@@ -15,6 +15,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod exact;
+mod held_records;
 
 use common::collector_states::{
     body, joined, match_key, metric, post, text, under_key, wait_for, State,
@@ -208,7 +209,7 @@ fn reinstalled_collector_data_plane(
 }
 
 /// The default collector's close delay plus the skew allowance (8 s): how
-/// long a record waits for its base before its window is incomplete.
+/// long after a window's end it closes when no state comes.
 fn close_wait_ms() -> i64 {
     CollectorViewOptions::default().close_wait_ms as i64
 }
@@ -1379,11 +1380,11 @@ async fn open_window_deltas_answer_and_end_at_the_close_answer() {
     assert_eq!(answer, expected);
 }
 
-/// A delta whose base never came (sequence 2 after 0) is held for it; once
-/// the collector's close delay passes without it, it is not applied: the
-/// window is incomplete, and a query reading it is not answered from the
-/// plan, nor after a later full of another instance id; a query that does not
-/// read it still answers.
+/// A delta whose base never came (sequence 2 after 0) is held for it: its
+/// window, closed, is incomplete, and a query reading it is not answered
+/// from the plan, nor after a later full of another instance id (it
+/// merges, but the base is still missing); a query that does not read it
+/// still answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gap_leaves_the_window_unanswered() {
     let (plan, node, width_ms, alpha) = plan();
@@ -1408,14 +1409,6 @@ async fn a_gap_leaves_the_window_unanswered() {
     );
     assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
     common::barrier(&app, 0).await;
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
-    // The declared close delay alone (6 s) is within the skew allowance.
-    clock.set(time_ms + 1_000 + 6_000);
-    common::barrier(&app, 0).await;
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 0.0);
-    clock.set(time_ms + 1_000 + close_wait_ms());
-    common::barrier(&app, 0).await;
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let newest = common::instant_uri(QUERY, time_ms / 1000);
     let (status, _, body_text) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK, "{body_text}");
@@ -1424,7 +1417,7 @@ async fn a_gap_leaves_the_window_unanswered() {
         post(&app, body(&plan, node, width_ms, &[other_instance])).await,
         0
     );
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 2.0);
+    assert_eq!(metric(&state, &outcome_line(node, "merged_late")), 1.0);
     let (status, _, _) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK);
     let (status, _, earlier) =
@@ -1472,7 +1465,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
     assert_eq!(answer, expected);
 
     // The restarted instance's full is lost: its delta has no base, and
-    // its window is incomplete once the close delay passes.
+    // its window is incomplete.
     let clock = WallClock::manual(time_ms + 1_000);
     let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
     assert_eq!(
@@ -1482,9 +1475,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
     let delta = record(alpha, "a", time_ms, parts[2], 2, 1);
     assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
     assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
-    clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let (status, _, _) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
     assert_ne!(status, StatusCode::OK);
 }
@@ -1578,6 +1569,69 @@ async fn records_out_of_order_answer_as_in_order_ones() {
     assert_eq!(answer, expected);
 }
 
+/// A base that comes late but within retention (a collector retrying it
+/// for longer than the close delay) repairs its window: the window is
+/// refused while the base is missing, and once the base and the delta
+/// held for it apply, it answers as when the base came on time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_base_answers_as_an_on_time_base() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let expected = built_here(&plan, time_ms).await;
+    let whole = samples("a", time_ms - width_ms, time_ms);
+    assert!(whole.len() >= 3, "a window of at least three samples");
+    let parts = thirds(&whole);
+    let clock = WallClock::manual(time_ms + 1_000);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
+    let mut emitted = states(alpha, width_ms, time_ms);
+    let newest = emitted
+        .iter()
+        .position(|s| s.job == "a" && s.end_ms == time_ms)
+        .unwrap();
+    emitted[newest] = record(alpha, "a", time_ms, parts[0], 1, 0);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
+    let ahead = record(alpha, "a", time_ms, parts[2], 1, 2);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &[ahead])).await, 0);
+    assert_eq!(metric(&state, &outcome_line(node, "held")), 1.0);
+    clock.set(time_ms + 1_000 + close_wait_ms());
+    common::barrier(&app, 0).await;
+    let (status, _, refused) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_ne!(status, StatusCode::OK, "the base is missing: {refused}");
+
+    let base = record(alpha, "a", time_ms, parts[1], 1, 1);
+    assert_eq!(post(&app, body(&plan, node, width_ms, &[base])).await, 0);
+    assert_eq!(metric(&state, &outcome_line(node, "merged_late")), 2.0);
+    let (status, _, answer) = common::get(&app, &common::instant_uri(QUERY, time_ms / 1000)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, expected);
+}
+
+/// A full whose bytes are not a state of the view (rejected, `decode`)
+/// leaves its window without that series: a query reading the window is
+/// refused as incomplete, not answered from the other series alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrupt_full_makes_its_window_refused_as_incomplete() {
+    let (plan, node, width_ms, alpha) = plan();
+    let time_ms = query_time_ms();
+    let clock = WallClock::manual(time_ms + 1_000);
+    let (app, _state) = collector_data_plane_on(&plan, node, &clock, None);
+    let mut emitted = states(alpha, width_ms, time_ms);
+    let newest = emitted
+        .iter()
+        .position(|s| s.job == "a" && s.end_ms == time_ms)
+        .unwrap();
+    emitted[newest].state_bytes = vec![1, 2, 3];
+    assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 1);
+    common::barrier(&app, 0).await;
+    let (status, answer) = answer(&app, time_ms).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    let error = answer["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("is incomplete (a collector state was lost)"),
+        "{answer}"
+    );
+}
+
 /// A window marked incomplete stays incomplete after the data plane
 /// restarts over its view files: the windows it persisted are loaded and
 /// answer, but a query reading the incomplete one is still not answered
@@ -1605,9 +1659,7 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
         post(&app, body(&plan, node, width_ms, &[after_gap])).await,
         0
     );
-    clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;
-    assert_eq!(metric(&state, &outcome_line(node, "incomplete")), 1.0);
     let newest = common::instant_uri(QUERY, time_ms / 1000);
     let earlier = common::instant_uri(QUERY, earlier_ms / 1000);
     let (status, _, _) = common::get(&app, &newest).await;

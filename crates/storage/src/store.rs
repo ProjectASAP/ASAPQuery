@@ -1439,9 +1439,10 @@ pub struct ViewStore {
     /// before it, so a view with no window yet reads as empty there.
     stream_start_ms: Option<i64>,
     /// The windows marked incomplete ([`Self::mark_incomplete`]), by view
-    /// and end, while within their view's retention: a read of a range
-    /// holding one fails as a read of a missing window does.
-    incomplete: BTreeSet<(PhysicalASAPNodeId, i64)>,
+    /// and end, with how many marks each holds, while within their view's
+    /// retention: a read of a range holding one fails as a read of a
+    /// missing window does.
+    incomplete: BTreeMap<(PhysicalASAPNodeId, i64), u32>,
     /// How many windows late samples revised ([`Self::merge_late`]).
     revision: u64,
     /// Each revision of the newest [`REVISIONS_KEPT`]: the end of the
@@ -1535,7 +1536,7 @@ impl ViewStore {
         if !self.incomplete.is_empty() {
             let view = view.node_id;
             self.incomplete
-                .retain(|&(marked, end)| marked != view || end > oldest_kept_end);
+                .retain(|&(marked, end), _| marked != view || end > oldest_kept_end);
         }
     }
 
@@ -1546,8 +1547,25 @@ impl ViewStore {
     /// from it is stale. The mark goes when the window leaves the view's
     /// retention.
     pub fn mark_incomplete(&mut self, view: PhysicalASAPNodeId, end_ms: i64) {
-        if self.incomplete.insert((view, end_ms)) {
+        let marks = self.incomplete.entry((view, end_ms)).or_default();
+        *marks += 1;
+        if *marks == 1 {
             self.revised(end_ms);
+        }
+    }
+
+    /// Takes back one mark [`Self::mark_incomplete`] put on `view`'s
+    /// window ending `end_ms`: a collector view window whose missing base
+    /// came within retention, or a window built from one. The window reads
+    /// again once no mark is left on it.
+    pub fn unmark_incomplete(&mut self, view: PhysicalASAPNodeId, end_ms: i64) {
+        if let std::collections::btree_map::Entry::Occupied(mut marks) =
+            self.incomplete.entry((view, end_ms))
+        {
+            *marks.get_mut() -= 1;
+            if *marks.get() == 0 {
+                marks.remove();
+            }
         }
     }
 
@@ -1985,11 +2003,12 @@ impl ViewStore {
             return Err(missing());
         }
         let after_start = start.saturating_add(1);
-        if let Some((_, incomplete)) = (after_start <= end)
+        if let Some(&(_, incomplete)) = (after_start <= end)
             .then(|| {
                 self.incomplete
                     .range((view.node_id, after_start)..=(view.node_id, end))
                     .next()
+                    .map(|(window, _)| window)
             })
             .flatten()
         {
@@ -3021,8 +3040,8 @@ mod tests {
 
     /// A window marked incomplete (a collector state of it was lost) fails
     /// every read of a range holding it, stored or not, as a missing window
-    /// does; ranges beside it read. The mark goes once the window leaves
-    /// the view's retention.
+    /// does; ranges beside it read. It reads again once each mark is taken
+    /// back. The mark goes once the window leaves the view's retention.
     #[test]
     fn a_range_holding_an_incomplete_window_is_not_read() {
         let view: MaterializedView = serde_json::from_value(serde_json::json!({
@@ -3063,6 +3082,14 @@ mod tests {
         assert!(read(&views, (0, 10)));
         assert!(read(&views, (20, 30)));
         assert!(read(&views, (20, 20)));
+        // A second mark: taking one back leaves the window unread, taking
+        // both back reads it again.
+        views.mark_incomplete(1, 20);
+        views.unmark_incomplete(1, 20);
+        assert!(!read(&views, (10, 20)));
+        views.unmark_incomplete(1, 20);
+        assert!(read(&views, (10, 20)));
+        views.mark_incomplete(1, 20);
         // Two windows on, the window ending 20 is past retention.
         for end in [40, 50] {
             views.append(&view, (end - 10, end), Vec::new()).unwrap();

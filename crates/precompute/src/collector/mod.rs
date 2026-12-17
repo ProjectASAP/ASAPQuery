@@ -20,14 +20,18 @@
 //!    into it later: [`crate::ingestion::Precompute::merge_late`]). A
 //!    record already applied is a duplicate. A delta that comes before its
 //!    base (a collector exporting concurrently, or retrying) is held,
-//!    waiting for its base, and applied when its base is. Once one has waited the
-//!    collector's declared close delay plus the skew allowance with its
-//!    base still missing
-//!    ([`Staging::expire_held`]), its window is marked incomplete
-//!    ([`crate::ingestion::Precompute::mark_incomplete`], kept in the view
-//!    files across a restart), so no query answers from it, and its later
-//!    records are dropped. A state of a window past retention is dropped
-//!    as late.
+//!    waiting for its base while its window is kept, and applied when its
+//!    base is. A closed window with a held record (held after the window
+//!    closed, or when it closes: [`Staging::mark_held_at_close`]) is marked
+//!    incomplete ([`crate::ingestion::Precompute::mark_incomplete`], kept
+//!    in the view files across a restart), so no query answers from it;
+//!    once its held records have all applied, the mark is taken back after
+//!    the window's late states merge. One instance holds at most a fixed
+//!    number of records; one past that is dropped, and its window marked
+//!    incomplete for good. So is the window of a state of an installed
+//!    view rejected for its name or bytes, or one that does not merge; its
+//!    later records are dropped. A state of a window past retention is
+//!    dropped as late.
 //! 3. The windows a request staged close when the request ends
 //!    ([`crate::ingestion`]): their staged states become the window's rows
 //!    ([`CollectorViews::rows`]), committed by the precompute committer as
@@ -73,9 +77,7 @@ pub struct CollectorViewOptions {
     /// The collector's declared window close delay plus the clock-skew
     /// allowance, on the monotonic clock. While no state arrives, a window
     /// closes once its end plus this has passed, counted from the newest
-    /// state's window (states of it coming later merge in); a record that
-    /// came before its base is held this long before its window is marked
-    /// incomplete.
+    /// state's window (states of it coming later merge in).
     pub close_wait_ms: u64,
     /// The match keys of the collector views of the plan installed before
     /// this one: a collector instance that has not reloaded the plan still
@@ -106,8 +108,7 @@ impl Default for CollectorViewOptions {
 impl From<&CollectorViewsFile> for CollectorViewOptions {
     /// The collector views a collector-views file lists, of its plan;
     /// windows close on the clock after the collector's declared close
-    /// delay plus the skew allowance, and a record is held for its base
-    /// as long.
+    /// delay plus the skew allowance.
     fn from(file: &CollectorViewsFile) -> Self {
         Self {
             plan_id: Some(file.plan_id.clone()),
@@ -171,10 +172,10 @@ pub mod outcome {
     pub const MERGED_LATE: &str = "merged_late";
     /// Its window was past its view's retention when it arrived.
     pub const DROPPED_LATE: &str = "dropped_late";
-    /// Held for its base (counted again when applied or not).
+    /// Held for its base (counted again when applied or dropped).
     pub const HELD: &str = "held";
-    /// Not applied: its base never came within the base wait, or its
-    /// window is incomplete.
+    /// Dropped for a broken state sequence: held past the byte cap,
+    /// held for a window marked incomplete for good, or of such a window.
     pub const INCOMPLETE: &str = "incomplete";
     /// Staged for a window skipped as past the view's retention.
     pub const EXPIRED: &str = "expired";
@@ -249,8 +250,10 @@ pub(crate) struct CheckedStates {
     /// The states that pass every check, decoded.
     pub(crate) arrived: Vec<ArrivedState>,
     /// The windows of installed views that the request's rejected states
-    /// leave without a series ([`CollectorViews::incomplete_windows`]): they
-    /// are marked incomplete.
+    /// leave without a series: those sent under an old key
+    /// ([`CollectorViews::incomplete_windows`]), and those of states of an
+    /// installed view rejected for their name or bytes. They are marked
+    /// incomplete.
     pub(crate) incomplete_windows: BTreeSet<ClosedWindow>,
     /// The rejected states, by reason.
     pub(crate) report: CollectorStateIngestReport,
@@ -470,21 +473,38 @@ impl CollectorViews {
                 continue;
             };
             let view = &self.views[&node_id];
+            // Whether `record` is of one of the view's windows up to now.
+            let of_a_window = |record: &common::WindowState| {
+                let end_ms = record.window_end_ms;
+                end_ms.rem_euclid(view.width_ms) == 0
+                    && record.window_start_ms == end_ms - view.width_ms
+                    && end_ms <= now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS)
+                    && end_ms >= -MAX_TIME_MS
+            };
+            // A state rejected past the window check leaves its window
+            // without its series: the window is incomplete.
+            let window_of = |record: &common::WindowState| ClosedWindow {
+                group: view.group,
+                end_ms: record.window_end_ms,
+            };
             for series in states.series {
                 if series.series.labels().get("__name__") != Some(&view.source_metric) {
                     reject(reject::NAME, series.states.len() as u64, &|| {
                         format!("a series' __name__ is not {}", view.source_metric)
                     });
+                    incomplete_windows.extend(
+                        series
+                            .states
+                            .iter()
+                            .filter(|record| of_a_window(record))
+                            .map(window_of),
+                    );
                     continue;
                 }
                 let interned = series.series;
                 for record in series.states {
                     let end_ms = record.window_end_ms;
-                    if end_ms.rem_euclid(view.width_ms) != 0
-                        || record.window_start_ms != end_ms - view.width_ms
-                        || end_ms > now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS)
-                        || end_ms < -MAX_TIME_MS
-                    {
+                    if !of_a_window(&record) {
                         reject(reject::WINDOW, 1, &|| {
                             format!(
                                 "window ({}, {end_ms}] is not one of its {} ms windows up to now",
@@ -497,6 +517,7 @@ impl CollectorViews {
                         reject(reject::DECODE, 1, &|| {
                             "the bytes are not a state of the view's summary".into()
                         });
+                        incomplete_windows.insert(window_of(&record));
                         continue;
                     };
                     metrics
@@ -510,6 +531,7 @@ impl CollectorViews {
                         collector_instance_id,
                         sequence: record.sequence,
                         state,
+                        encoded_state_len_bytes: record.state_bytes.len(),
                     });
                 }
             }
@@ -805,7 +827,7 @@ pub(crate) mod tests {
     }
 
     /// A collector-views file's declared close delay, plus the skew
-    /// allowance, is the idle close and the base wait.
+    /// allowance, is the idle close.
     #[test]
     fn the_idle_close_is_the_files_close_delay_plus_skew() {
         let plan = one_query_plan("sum_over_time(data[1m])", false);
