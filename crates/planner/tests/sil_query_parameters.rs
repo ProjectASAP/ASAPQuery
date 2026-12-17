@@ -29,7 +29,7 @@ use super::sil_holes::{
 /// The issue's ddos intent over the test tables: q1 binds `$H` to the hosts
 /// that reached more than `$theta` destinations (`$theta` bound by the
 /// asker), q2 binds `$U` to their users, q3 counts those users' flows.
-const DDOS: &str =
+pub(super) const DDOS: &str =
     "q1 EVERY 10s: ($H, _) := KEYS ~100 SELECT host, COUNT(DISTINCT dst) AS n FROM flows
     WHERE ts > $now - INTERVAL '1 hour' GROUP BY host HAVING COUNT(DISTINCT dst) > $theta
     REQUIRE ERROR rel <= 0.05 DELTA 0.01;
@@ -179,6 +179,7 @@ async fn a_having_variable_is_numbered_after_the_where_variable() {
         schema,
         max_rows,
         expected_rows,
+        ..
     } = &theta.domain
     else {
         panic!("theta is not a relation: {theta:?}");
@@ -243,6 +244,7 @@ async fn two_int64_holes_compared_as_float64_lower_each_to_its_own_hole() {
                 schema: Schema::new(vec![Field::plain(column_name, DataType::Int64, false)]),
                 max_rows: 1,
                 expected_rows: None,
+                holds_heaviest_values: false,
             },
             "{hole}"
         );
@@ -281,6 +283,7 @@ async fn a_constant_spelling_a_sentinel_stays_a_constant() {
                 schema: host_schema(),
                 max_rows: 300,
                 expected_rows: None,
+                holds_heaviest_values: false,
             },
             bound_by: HoleSource::Upstream {
                 query_index: 0,

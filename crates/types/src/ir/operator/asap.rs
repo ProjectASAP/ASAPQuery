@@ -274,13 +274,19 @@ impl<C> ASAPOp<C> {
                 partition_keys,
                 query,
                 parameter,
-            } => SummaryJoin {
-                outer: f(outer),
-                inner: f(inner),
-                partition_keys: partition_keys.clone(),
-                query: *query,
-                parameter: *parameter,
-            },
+            } => {
+                // In `children()` order (the states first): a caller may map
+                // the children to inputs it takes in that order.
+                let inner = f(inner);
+                let outer = f(outer);
+                SummaryJoin {
+                    outer,
+                    inner,
+                    partition_keys: partition_keys.clone(),
+                    query: *query,
+                    parameter: *parameter,
+                }
+            }
             Extension { child, name } => Extension {
                 child: f(child),
                 name: name.clone(),

@@ -40,7 +40,7 @@ use asap_types::ir::{
     QueryRoot, ScalarExpr, TimeRangeKind,
 };
 use asap_types::stages::{
-    BindingTime, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroup,
+    BindingTime, CandidateForMemoGroupId, HoleServing, LogicalASAPMemoCandidates, Memo, MemoGroup,
     MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
 };
 use asap_types::summary_type::{SketchParams, SketchStatistic};
@@ -58,7 +58,7 @@ use serde_json::{json, Value};
 // ── Fixtures ────────────────────────────────────────────────────────────
 
 /// `(ts, host, user, dst, bytes, latency, region, service)`.
-fn table_schema() -> Schema {
+pub(super) fn table_schema() -> Schema {
     Schema::with_time_index(
         vec![
             Field::plain("ts", DataType::Timestamp, false),
@@ -439,7 +439,8 @@ fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
 /// T11. `host IN $Y` lowers to `Join{Semi, auth.host = Y.host, .., Y}`
 /// with no IN-list left, and `Y` is declared as a relation of `[host
 /// Utf8]`, at most 3 rows (q1's LIMIT 3), bound by q1's host column. q1's
-/// result is a top-k, `[c, host]` (M1's binder tests), so that is column 1.
+/// result is a top-k, `[c, host]` (M1's binder tests), so that is column 1;
+/// ranked by `count(*)` over every `flows` row, it holds the heaviest hosts.
 #[tokio::test]
 async fn an_in_list_hole_lowers_to_a_semi_join() {
     let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
@@ -465,6 +466,7 @@ async fn an_in_list_hole_lowers_to_a_semi_join() {
                 schema: host_schema(),
                 max_rows: 3,
                 expected_rows: None,
+                holds_heaviest_values: true,
             },
             bound_by: HoleSource::Upstream {
                 query_index: 0,
@@ -607,6 +609,7 @@ async fn comparison_holes_lower_to_one_row_semi_joins() {
                 schema: Schema::new(vec![Field::plain(column_name, data_type, false)]),
                 max_rows: 1,
                 expected_rows: None,
+                holds_heaviest_values: false,
             },
             "{reader}"
         );
@@ -706,7 +709,7 @@ fn is_measure_field(pointer: &str, field: &str) -> bool {
         && parts[3].ends_with("/Aggregate")
 }
 
-const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
+pub(super) const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
     WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4} GROUP BY host REQUIRE EXACT;";
 
 fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
@@ -981,6 +984,7 @@ pub(super) fn relation_hole(hole: &str, schema: &Schema) -> Hole {
             schema: schema.clone(),
             max_rows: 3,
             expected_rows: None,
+            holds_heaviest_values: false,
         },
         bound_by: HoleSource::Upstream {
             query_index: 0,
@@ -1499,6 +1503,7 @@ async fn an_unbound_variable_is_a_row_hole_the_asker_binds() {
                 schema: host_schema(),
                 max_rows: 1,
                 expected_rows: Some(1),
+                holds_heaviest_values: false,
             },
             bound_by: HoleSource::Asker,
         }]
@@ -1562,6 +1567,7 @@ async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
             schema: Schema::new(vec![Field::plain("bytes", DataType::Float64, false)]),
             max_rows: 1,
             expected_rows: Some(1),
+            holds_heaviest_values: false,
         }
     );
     assert_eq!(asker.bound_by, HoleSource::Asker);
@@ -1608,6 +1614,25 @@ pub(super) fn passes_1_and_2(
     data: &DataWorkload,
     evidence: &dyn AccuracyEvidence,
 ) -> LogicalASAPMemoCandidates {
+    passes_1_and_2_serving(
+        roots,
+        targets,
+        holes,
+        data,
+        evidence,
+        HoleServing::StaticStates,
+    )
+}
+
+/// [`passes_1_and_2`] with Pass 2 under `hole_serving`.
+pub(super) fn passes_1_and_2_serving(
+    roots: &[QueryRoot],
+    targets: &[Option<AccuracyTarget>],
+    holes: &[Hole],
+    data: &DataWorkload,
+    evidence: &dyn AccuracyEvidence,
+    hole_serving: HoleServing,
+) -> LogicalASAPMemoCandidates {
     let memo = memo_of_queries(roots, targets, data, holes).expect("a valid memo");
     let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
     let entry = QueryWorkloadEntry::from(&RepeatingEntry {
@@ -1633,6 +1658,7 @@ pub(super) fn passes_1_and_2(
         evidence,
         &[],
         every_theta,
+        hole_serving,
     )
     .expect("Pass 2 runs")
 }

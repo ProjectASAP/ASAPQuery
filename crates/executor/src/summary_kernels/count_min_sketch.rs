@@ -60,12 +60,17 @@ impl AggregateCore for CountMinSketchAccumulator {
     }
 
     /// A bare point count reads the total update weight: every Count-Min row
-    /// receives each update exactly once, so one row's mass survives collisions.
+    /// receives each update exactly once, so one row's mass survives
+    /// collisions. A point count of an item reads that item's estimate.
     fn estimate(&self, query: &SketchStatistic) -> Result<f64, KernelError> {
         match query {
             SketchStatistic::PointCount { value: None, .. } => {
                 Ok(self.inner.as_storage().row_slice(0).iter().sum())
             }
+            // One item's count, the item as the keyed build counted it.
+            SketchStatistic::PointCount {
+                value: Some(item), ..
+            } => Ok(self.inner.estimate(&DataInput::Str(item))),
             _ => Err(format!("{query:?} is not supported by Count-Min Sketch").into()),
         }
     }

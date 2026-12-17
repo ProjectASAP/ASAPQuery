@@ -64,7 +64,8 @@ mod row_values;
 
 /// Compile computation without opening or retaining deployment readers.
 /// Every reachable `Scan` leaf is a raw data slot, read by its `Source`; its
-/// predicates must compile over its schema. Each of `views`
+/// predicates must compile over its schema. Every reachable `HoleRelation`
+/// leaf is a hole relation slot, read by its hole from the run's bindings. Each of `views`
 /// ([`PhysicalASAPDAG::materialized_views`]) is a materialized view slot,
 /// read by its `MaterializedView`, with its node's `output_schema`; nothing
 /// below it is compiled.
@@ -221,6 +222,21 @@ fn compile_internal(
                     schema: output,
                     read_window,
                     cover_reads: cover_reads_of(id, &graph),
+                },
+            )?;
+        } else if let Payload::NonASAP(NonASAPOp::HoleRelation { id: hole, schema }) = &node.payload
+        {
+            // A hole relation slot reads the rows the run binds to its hole.
+            if *schema != node.output_schema {
+                return Err(invalid(format!(
+                    "hole relation {id}: schema differs from its output schema"
+                )));
+            }
+            physical_dag.add_hole_relation(
+                id,
+                compiled::HoleRelationSlot {
+                    hole: hole.clone(),
+                    schema: output,
                 },
             )?;
         } else if let Payload::NonASAP(NonASAPOp::Scan {
@@ -1224,6 +1240,26 @@ fn bind_operation(
             right.clone(),
             join_kind.clone(),
             &pred,
+            Arc::new(node.output_schema.clone()),
+        );
+    }
+    // A per-binding readout: the states, then the outer rows.
+    if let Payload::ASAP(ASAPOp::SummaryJoin {
+        partition_keys,
+        query,
+        parameter,
+        ..
+    }) = &node.payload
+    {
+        let [inner, outer] = inputs else {
+            return Err(invalid("a per-binding readout reads states and outer rows"));
+        };
+        return Operator::summary_join(
+            inner.clone(),
+            outer.clone(),
+            partition_keys.clone(),
+            *query,
+            *parameter,
             Arc::new(node.output_schema.clone()),
         );
     }

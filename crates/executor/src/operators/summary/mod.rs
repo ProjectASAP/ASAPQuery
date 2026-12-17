@@ -8,6 +8,9 @@ use arrow::array::{Array, BooleanArray, UInt32Array};
 use planner_types::summary_type::{MergeInputRule, SummaryTypeCapability};
 use std::num::NonZeroU32;
 
+mod join;
+pub(super) use join::execute as execute_join;
+
 /// What each input row adds to its item's count in a keyed summary build
 /// ([`Operator::per_group_keyed_summary_build`] or
 /// [`Operator::all_groups_summary_build`]). Produced by the physical planner
@@ -30,9 +33,9 @@ pub enum SummaryEvaluation {
 }
 
 impl Operator {
-    /// One keyed summary state per group (a CMS or Count Sketch with heap)
-    /// of θ `parameters`: each row adds its `row_weight` to the tuple of its
-    /// `items` values, in its group's state. A weight column must be Float64
+    /// One keyed summary state per group (a CMS or Count Sketch with heap,
+    /// or a plain CMS) of θ `parameters`: each row adds its `row_weight` to
+    /// the tuple of its `items` values, in its group's state. A weight column must be Float64
     /// or Int64, the types the kernel's `f64` weights hold; a NULL weight
     /// adds nothing.
     pub fn per_group_keyed_summary_build(
@@ -47,7 +50,7 @@ impl Operator {
         use planner_types::summary_type::SketchAlgorithm as A;
         crate::values::validate_family(&family)?;
         let SummaryFamilyType::Sketch(
-            algorithm @ (A::CountMinSketchWithHeap | A::CountSketchWithHeap),
+            algorithm @ (A::CountMinSketchWithHeap | A::CountSketchWithHeap | A::CountMinSketch),
         ) = &family
         else {
             return Err(invalid("keyed sketch required"));
@@ -55,7 +58,21 @@ impl Operator {
         let Some(theta) = &parameters else {
             return Err(invalid("a keyed sketch needs its parameters θ"));
         };
-        WeightedFrequency::configuration(algorithm, theta)?;
+        // A plain Count-Min counts its items by their text, through its own
+        // kernel; the heap families through the weighted-frequency kernel.
+        match algorithm {
+            A::CountMinSketch => {
+                crate::summary_kernels::factory::create_planner_accumulator(
+                    &family,
+                    Some(theta),
+                    &crate::summary_kernels::state_column_updater::sketch_update(&family),
+                )
+                .map_err(Error::Invalid)?;
+            }
+            _ => {
+                WeightedFrequency::configuration(algorithm, theta)?;
+            }
+        }
         validate_groups(&input, &groups)?;
         if items.is_empty() {
             return Err(invalid("keyed summary requires item columns"));

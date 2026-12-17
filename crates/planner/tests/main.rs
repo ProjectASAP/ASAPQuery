@@ -10,6 +10,7 @@ mod e2e_plan;
 mod exact_only_reads;
 mod holes_lift;
 mod holes_readouts;
+mod holes_timing;
 mod metricsql_workloads;
 mod reduce_aggregates;
 mod runtime_install;

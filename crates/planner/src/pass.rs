@@ -15,7 +15,7 @@
 use asap_types::ir::schema::series_identity::SeriesIdentityError;
 use asap_types::ir::HoleId;
 use asap_types::workload::parsed_workload::ParsedWorkload;
-use asap_types::workload::WorkloadError;
+use asap_types::workload::{HoleDomain, WorkloadError};
 
 use crate::models::PlanningModels;
 use crate::run::SelectionError;
@@ -36,18 +36,26 @@ impl<'a> OptimizationInput<'a> {
         Self { workload, models }
     }
 
-    /// Checks the workload, and that no query reads a hole: the planner
-    /// plans only queries whose values are all known.
+    /// Checks the workload, its hole table included, and that no query
+    /// reads a choice hole: the planner plans relation holes, not yet the
+    /// choices a query's value is one of.
     pub fn validate(&self) -> Result<(), OptimizationInputError> {
         self.workload
             .validate()
             .map_err(OptimizationInputError::Workload)?;
-        match self.workload.first_hole_read() {
-            Some((query_index, hole)) => {
-                Err(OptimizationInputError::HoleInQuery { query_index, hole })
+        let holes = &self.workload.query_workload().holes;
+        for (query_index, read) in self.workload.holes_read() {
+            let choice = holes.iter().find(|hole| {
+                read.contains(&hole.id) && matches!(hole.domain, HoleDomain::Choice { .. })
+            });
+            if let Some(hole) = choice {
+                return Err(OptimizationInputError::ChoiceHoleInQuery {
+                    hole: hole.id.clone(),
+                    query_index,
+                });
             }
-            None => Ok(()),
         }
+        Ok(())
     }
 }
 
@@ -56,10 +64,10 @@ impl<'a> OptimizationInput<'a> {
 pub enum OptimizationInputError {
     #[error("workload: {0}")]
     Workload(WorkloadError),
-    /// Unsupported input: query `query_index` reads hole `hole`, which the
-    /// planner does not plan.
-    #[error("query {query_index} reads hole {}, which the planner does not plan", hole.0)]
-    HoleInQuery { query_index: usize, hole: HoleId },
+    /// Unsupported input: query `query_index` reads choice hole `hole`,
+    /// which the planner does not plan yet.
+    #[error("query {query_index} reads choice hole {}, which the planner does not plan yet", hole.0)]
+    ChoiceHoleInQuery { hole: HoleId, query_index: usize },
 }
 
 // ── Output ───────────────────────────────────────────────────────────────

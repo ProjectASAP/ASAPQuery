@@ -107,6 +107,17 @@ pub(super) fn time_window_operator(
         Payload::NonASAP(NonASAPOp::TimeShift { .. }) => Some(id),
         _ => return Ok(None),
     };
+    // A semi- or anti-join keeps some of its left input's rows as they are
+    // (a hole's key selection): the range reads its left input's rows.
+    let mut below = below;
+    while let Some(Payload::NonASAP(NonASAPOp::Join {
+        kind:
+            planner_types::ir::operator::JoinKind::Semi | planner_types::ir::operator::JoinKind::Anti,
+        ..
+    })) = below.map(|node| &nodes[&node].payload)
+    {
+        below = below.and_then(|node| first_input(node, dependencies));
+    }
     let Some(below) = node_below_shifts(below, nodes, dependencies) else {
         return Ok(None);
     };

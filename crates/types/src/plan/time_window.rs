@@ -39,6 +39,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ir::operator::arguments::JoinKind;
 use crate::ir::operator::asap::ASAPOp;
 use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
@@ -187,6 +188,14 @@ impl InputTimeAccess {
             Operator::NonASAP(NonASAPOp::PromqlSubquery { .. }) => {
                 reads(InputRows::CurrentTimeOnly)
             }
+            // A semi- or anti-join keeps some of its left input's rows as
+            // they are (a hole's key selection, `host IN $Y`), so it reads
+            // the rows its readers read: `TimeRange(10m, Semi(Scan, Y))`
+            // scans the last 10 minutes.
+            Operator::NonASAP(NonASAPOp::Join {
+                kind: JoinKind::Semi | JoinKind::Anti,
+                ..
+            }) => reads(InputRows::WhatItsReadersRead),
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
@@ -532,6 +541,16 @@ mod tests {
             having: None,
             child: 0,
         });
+        // A semi- or anti-join keeps its left rows as they are, so it reads
+        // what its readers read; an inner join pairs rows at t.
+        let join = |kind| {
+            non_asap(NonASAPOp::Join {
+                kind,
+                pred: crate::ir::Predicate(crate::ir::ScalarExpr::Column(0)),
+                left: 0,
+                right: 1,
+            })
+        };
         let stored = Lifetime::AcrossEvaluations(StorageMedium::Memory);
         let once = Lifetime::OneEvaluation(StorageMedium::Memory);
         let access = |reads, shifts_back_ms| InputTimeAccess {
@@ -582,6 +601,24 @@ mod tests {
             ),
             (subquery, QueryTime, once, access(CurrentTimeOnly, 0)),
             (aggregate, IngestionTime, stored, access(CurrentTimeOnly, 0)),
+            (
+                join(JoinKind::Semi),
+                QueryTime,
+                once,
+                access(WhatItsReadersRead, 0),
+            ),
+            (
+                join(JoinKind::Anti),
+                QueryTime,
+                once,
+                access(WhatItsReadersRead, 0),
+            ),
+            (
+                join(JoinKind::Inner),
+                QueryTime,
+                once,
+                access(CurrentTimeOnly, 0),
+            ),
         ];
         for (operator, timing, lifetime, expected) in table {
             assert_eq!(

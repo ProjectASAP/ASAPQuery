@@ -879,6 +879,7 @@ fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
                 schema,
                 max_rows,
                 expected_rows,
+                ..
             } => {
                 if *max_rows == 0 {
                     return Err(invalid("max_rows is 0"));

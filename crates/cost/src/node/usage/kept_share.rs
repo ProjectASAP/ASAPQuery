@@ -75,13 +75,6 @@ pub(super) fn share_of_rows_kept<'a, C>(
         let Some(declared) = declared_values(name) else {
             continue;
         };
-        let (before, row_share_before) = kept.get(name).map_or((declared.distinct, 1.0), |kept| {
-            (
-                kept.distinct_value_count.min(declared.distinct),
-                kept.row_share,
-            )
-        });
-        let before = before.max(1);
         // Its distinct values, keyed by their text (`ScalarValue` has no
         // hash or order), so a long list costs one pass.
         let mut seen = std::collections::HashSet::with_capacity(values.len());
@@ -89,30 +82,136 @@ pub(super) fn share_of_rows_kept<'a, C>(
             .iter()
             .filter(|value| seen.insert(format!("{value:?}")))
             .collect();
-        let after = (distinct.len() as u64).min(before);
         // The heaviest values only when every value listed stands for one.
         let heaviest = !distinct.is_empty()
             && distinct
                 .iter()
                 .all(|value| heaviest_value_placeholders.contains(value));
-        let zipf_exponent = declared.zipf_exponent.filter(|_| heaviest);
-        let rows_kept_share = share_of_rows_of_values(after, before, zipf_exponent);
-        share *= rows_kept_share;
-        value_share *= share_of_rows_of_values(after, before, None);
-        kept.insert(
-            name,
-            KeptValues {
-                distinct_value_count: after,
-                row_share: row_share_before * rows_kept_share,
-            },
-        );
-        if after < before
-            && declared.zipf_exponent.is_none()
-            && !assumed_uniform_columns.contains(&name)
-        {
+        let step = narrow_column(&mut kept, name, declared, distinct.len() as u64, heaviest);
+        share *= step.rows_kept_share;
+        value_share *= step.value_share;
+        if step.assumed_uniform && !assumed_uniform_columns.contains(&name) {
             assumed_uniform_columns.push(name);
         }
     }
+    KeptShare {
+        share,
+        value_share,
+        kept_values_per_column: kept,
+        assumed_uniform_columns,
+    }
+}
+
+/// One column's narrowing: the share of its rows and of its values kept,
+/// and whether it narrows at k/N because no skew is declared.
+struct ColumnStep {
+    rows_kept_share: f64,
+    value_share: f64,
+    assumed_uniform: bool,
+}
+
+/// Narrows column `name` (declaring `declared`) to `listed` values, of the
+/// values left of it in `kept` (else all it declares), recording what is
+/// left: the heaviest values' share of the rows under the declared Zipf
+/// skew when `heaviest`, else `listed / left`. Example: 10 values of a
+/// `host` declaring 10,000 keep 0.001 of the rows; 10 more listed above
+/// them keep 10 of the 10 left, 1.0.
+fn narrow_column<'a>(
+    kept: &mut BTreeMap<&'a str, KeptValues>,
+    name: &'a str,
+    declared: DeclaredValues,
+    listed: u64,
+    heaviest: bool,
+) -> ColumnStep {
+    let (before, row_share_before) = kept.get(name).map_or((declared.distinct, 1.0), |kept| {
+        (
+            kept.distinct_value_count.min(declared.distinct),
+            kept.row_share,
+        )
+    });
+    let before = before.max(1);
+    let after = listed.min(before);
+    let zipf_exponent = declared.zipf_exponent.filter(|_| heaviest);
+    let rows_kept_share = share_of_rows_of_values(after, before, zipf_exponent);
+    kept.insert(
+        name,
+        KeptValues {
+            distinct_value_count: after,
+            row_share: row_share_before * rows_kept_share,
+        },
+    );
+    ColumnStep {
+        rows_kept_share,
+        value_share: share_of_rows_of_values(after, before, None),
+        assumed_uniform: after < before && declared.zipf_exponent.is_none(),
+    }
+}
+
+/// What a semi-join (`anti`: an anti-join) with a hole relation of
+/// `bound_rows` rows keeps of its left input's rows, equal on
+/// `key_columns`, whose distinct value tuples are `declared` (the one key
+/// column's declaration, or the columns' values multiplied without a
+/// skew). A semi-join on one column narrows it as `key IN (…)` does
+/// ([`narrow_column`]): from the values left, the heaviest keys' share
+/// under the declared skew when `holds_heaviest_values`. An anti-join
+/// keeps the rows of the keys its hole does not bind, drawn from all the
+/// declared ones, so it keeps that share of the values left too. Example:
+/// 10 bound hosts of 10,000 keep 0.001 of the rows and of the per-host
+/// states, and leave `host` 10 values; the heaviest 10 under Zipf(1) keep
+/// 0.299 of the rows and still 0.001 of the per-host states; above an
+/// IN-list of 10 hosts they keep all of its rows.
+pub(super) fn share_of_rows_of_bound_keys<'a>(
+    key_columns: &[&'a str],
+    bound_rows: u64,
+    declared: DeclaredValues,
+    holds_heaviest_values: bool,
+    anti: bool,
+    kept_values_per_column: &BTreeMap<&'a str, KeptValues>,
+) -> KeptShare<'a> {
+    let mut kept = kept_values_per_column.clone();
+    let mut assumed_uniform_columns = Vec::new();
+    let distinct = declared.distinct.max(1);
+    let bound_keys = bound_rows.min(distinct);
+    let zipf_exponent = declared.zipf_exponent.filter(|_| holds_heaviest_values);
+    let (share, value_share) = match (anti, key_columns) {
+        (false, [column]) => {
+            let step = narrow_column(
+                &mut kept,
+                column,
+                declared,
+                bound_keys,
+                holds_heaviest_values,
+            );
+            if step.assumed_uniform {
+                assumed_uniform_columns.push(*column);
+            }
+            (step.rows_kept_share, step.value_share)
+        }
+        (false, _) => (
+            share_of_rows_of_values(bound_keys, distinct, None),
+            share_of_rows_of_values(bound_keys, distinct, None),
+        ),
+        (true, _) => {
+            let share = 1.0 - share_of_rows_of_values(bound_keys, distinct, zipf_exponent);
+            let value_share = 1.0 - share_of_rows_of_values(bound_keys, distinct, None);
+            if let [column] = key_columns {
+                let (before, row_share_before) = kept.get(column).map_or((distinct, 1.0), |kept| {
+                    (kept.distinct_value_count, kept.row_share)
+                });
+                kept.insert(
+                    column,
+                    KeptValues {
+                        distinct_value_count: (before as f64 * value_share).round() as u64,
+                        row_share: row_share_before * share,
+                    },
+                );
+                if bound_keys > 0 && declared.zipf_exponent.is_none() {
+                    assumed_uniform_columns.push(*column);
+                }
+            }
+            (share, value_share)
+        }
+    };
     KeptShare {
         share,
         value_share,
@@ -127,7 +226,7 @@ pub(super) fn share_of_rows_kept<'a, C>(
 /// values' mass (0.299 for 10 of 10,000 at s = 1); else `kept / values`,
 /// rows per value uniform. Example: 10 of 10,000 hosts keep 0.001
 /// uniformly.
-fn share_of_rows_of_values(kept: u64, values: u64, zipf_exponent: Option<f64>) -> f64 {
+pub(super) fn share_of_rows_of_values(kept: u64, values: u64, zipf_exponent: Option<f64>) -> f64 {
     match zipf_exponent {
         Some(exponent) if kept < values => {
             generalized_harmonic(kept, exponent) / generalized_harmonic(values, exponent)

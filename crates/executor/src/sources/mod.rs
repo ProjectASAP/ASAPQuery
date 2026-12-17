@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 mod data_store;
 pub use data_store::{DataStore, MaterializedViewRequest, RawDataRequest};
+mod hole_relations;
+pub use hole_relations::BoundHoleRelations;
 mod memory;
 pub use memory::InMemoryDataStore;
 
@@ -50,6 +52,9 @@ enum ScanInput {
         /// evaluates it at; `None` when one reads every row.
         read_window: Option<TimeWindow>,
     },
+    /// A hole relation slot: the rows the run binds to the hole, as they
+    /// are.
+    HoleRelation { hole: planner_types::ir::HoleId },
     /// A materialized view slot: exact, never re-filtered; its states are
     /// the store's.
     MaterializedView {
@@ -111,6 +116,18 @@ impl Scan {
                 read_window,
                 cover_reads,
             },
+        }
+    }
+    /// A hole relation slot reading the rows bound to `hole`.
+    pub(crate) fn hole_relation(
+        store: Arc<dyn DataStore>,
+        hole: planner_types::ir::HoleId,
+        output: SchemaRef,
+    ) -> Self {
+        Self {
+            store,
+            output,
+            input: ScanInput::HoleRelation { hole },
         }
     }
     /// `batch` in the slot's schema; bad input when its columns differ.
@@ -179,6 +196,12 @@ impl PhysicalOperator<Batch, SchemaRef> for Scan {
                 read_window,
                 cover_reads,
             } => self.start_materialized_view(view, *read_window, cover_reads.as_deref(), context),
+            ScanInput::HoleRelation { hole } => {
+                let rows = self.store.read_hole_relation(hole, &self.output, context)?;
+                Ok(rows
+                    .map(move |batch| batch.and_then(|batch| self.to_output(batch)))
+                    .boxed_local())
+            }
         }
     }
 }

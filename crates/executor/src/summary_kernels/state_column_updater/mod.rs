@@ -73,6 +73,39 @@ enum GroupStates {
     },
 }
 
+/// The update a per-group sketch of `family` takes: a plain Count-Min
+/// counts an item (each row's key, weight 1 unless given); every other
+/// per-group sketch folds one value.
+pub(crate) fn sketch_update(family: &FieldDataType) -> SummaryUpdate {
+    match family {
+        FieldDataType::Sketch(planner_types::summary_type::SketchAlgorithm::CountMinSketch) => {
+            SummaryUpdate {
+                item: Some(planner_types::summary_type::SummaryInputExpr::Column(
+                    ColumnRef::SampleValue,
+                )),
+                weight: planner_types::summary_type::SummaryInputExpr::Constant(1.0),
+            }
+        }
+        _ => SummaryUpdate::column(ColumnRef::SampleValue),
+    }
+}
+
+/// The text a keyed sketch counts `value` under: a string as it is, a
+/// number or a boolean as it prints. A per-binding readout reads an item
+/// by the same text ([`crate::operators`]' `SummaryJoin`).
+pub(crate) fn item_text(value: &Value) -> Result<String, Error> {
+    match value {
+        Value::Utf8(text) => Ok(text.to_string()),
+        Value::Int64(n) => Ok(n.to_string()),
+        Value::Float64(x) => Ok(x.to_string()),
+        Value::Bool(b) => Ok(b.to_string()),
+        Value::Timestamp(t) => Ok(t.to_string()),
+        other => Err(operator_error(format!(
+            "a keyed sketch item cannot be {other:?}"
+        ))),
+    }
+}
+
 fn operator_error(message: impl ToString) -> Error {
     Error::Operator(message.to_string())
 }
@@ -172,12 +205,8 @@ impl StateColumnUpdater {
         family: &FieldDataType,
         parameters: Option<&SketchParams>,
     ) -> Result<Box<dyn AccumulatorUpdater>, Error> {
-        create_planner_accumulator(
-            family,
-            parameters,
-            &SummaryUpdate::column(ColumnRef::SampleValue),
-        )
-        .map_err(Error::Invalid)
+        create_planner_accumulator(family, parameters, &sketch_update(family))
+            .map_err(Error::Invalid)
     }
 
     /// The number of groups.
@@ -415,6 +444,21 @@ impl StateColumnUpdater {
             return grid
                 .count(&names[index], &item, weight)
                 .map_err(operator_error);
+        }
+        // A sketch keyed by its items' text (a plain Count-Min over `host`):
+        // the items joined by `;`, as a point count reads them.
+        if let GroupStates::Sketches(states) = &mut self.states {
+            let state = &mut states[index];
+            if !state.is_keyed() {
+                return Err(operator_error("only a keyed summary takes items"));
+            }
+            let key: Vec<String> = items.iter().map(item_text).collect::<Result<_, _>>()?;
+            let before = state.memory_usage_bytes();
+            state
+                .update_keyed(&key, weight, 0)
+                .map_err(operator_error)?;
+            self.memory_bytes = self.memory_bytes - before + state.memory_usage_bytes();
+            return Ok(());
         }
         let GroupStates::Keyed { states, .. } = &mut self.states else {
             return Err(operator_error("only a keyed summary takes items"));

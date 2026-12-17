@@ -18,7 +18,7 @@ use asap_types::ir::{OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::SearchSpacePruning;
 use asap_types::stages::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
-use asap_types::workload::{DataWorkload, GroupLatencyBound, QueryWorkloadEntry};
+use asap_types::workload::{DataWorkload, GroupLatencyBound, Hole, QueryWorkloadEntry};
 
 use crate::models::PlanningModels;
 use crate::pass::{OptimizationInput, OptimizationPass, OptimizeError, PlanOutput};
@@ -160,10 +160,11 @@ pub fn run_planning_until(
     settings: PlanSearchSettings,
     until: RunUntil,
 ) -> Result<PlanningRun, PerComputationCandidateError> {
-    run_stages(roots, entries, &[], 0, data, models, settings, until)
+    run_stages(roots, entries, &[], &[], 0, data, models, settings, until)
 }
 
-/// [`run_planning_until`], Stage 3 under `group_latency_bounds`
+/// [`run_planning_until`] over queries that read the holes `holes`
+/// declares (`QueryWorkload::holes`), Stage 3 under `group_latency_bounds`
 /// (`QueryWorkload::group_latency_bounds`) and with the last
 /// `optional_query_count` queries optional
 /// (`QueryWorkload::optional_query_count`): Stage 3 answers only the
@@ -172,6 +173,7 @@ pub fn run_planning_until(
 fn run_stages(
     roots: &[QueryRoot],
     entries: &[QueryWorkloadEntry],
+    holes: &[Hole],
     group_latency_bounds: &[GroupLatencyBound],
     optional_query_count: usize,
     data: &DataWorkload,
@@ -191,7 +193,7 @@ fn run_stages(
             (!models.ignore_accuracy_guarantees).then(|| entry.requirements.accuracy.clone())
         })
         .collect();
-    let initial = memo_of_queries(roots, &accuracy_targets, data, &[])?;
+    let initial = memo_of_queries(roots, &accuracy_targets, data, holes)?;
     let mut run = PlanningRun {
         stage0_memo: settings.inspect.then(|| initial.clone()),
         pass1_memo: None,
@@ -236,6 +238,7 @@ fn run_stages(
             models.evidence,
             &exclusions,
             settings.search_space_pruning,
+            models.hole_serving,
         );
         report.pass2_ms = elapsed_ms(started);
         let logical = logical_asap_candidates.insert(
@@ -320,6 +323,7 @@ impl OptimizationPass for Stage1ToStage3Pass {
         let run = run_stages(
             &roots,
             &entries,
+            &workload.query_workload().holes,
             &workload.query_workload().group_latency_bounds,
             workload.query_workload().optional_query_count,
             &data,

@@ -1,0 +1,693 @@
+//! Holes step 7a: the planner plans a workload whose queries read holes.
+//! Stage 2 takes each group's execution timing from its binding time, the
+//! planning modes differ by which candidates may serve a hole
+//! (`HoleServing`), a hole relation is costed by its declared rows, and the
+//! executor reads a hole relation from the rows bound to it for the run.
+//! The triage tables have 300 hosts and 1000 users (`data()`).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use asap_accuracy::NoMeasuredGuarantees;
+use asap_executor::physical_planner::compile;
+use asap_executor::runtime::{Limits, RunContext, Scope};
+use asap_executor::sources::{BoundHoleRelations, InMemoryDataStore};
+use asap_executor::values::{Batch, Value};
+use asap_planner::{
+    optimize, OptimizationInput, OptimizationInputError, OptimizeError, PlanningModels,
+    Stage1ToStage3Pass,
+};
+use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
+use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
+use asap_types::deployment_capabilities::{CandidateExclusion, DeploymentCapabilities};
+use asap_types::ir::operator::arguments::Source;
+use asap_types::ir::properties::ExecutionTiming;
+use asap_types::ir::{HoleId, NonASAPOp, QueryRoot};
+use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
+use asap_types::stages::{
+    BindingTime, HoleServing, LogicalASAPMemoCandidates, OriginOfCandidateForMemoGroup,
+    PhysicalASAPMemoCandidates, SearchSpacePruning,
+};
+use asap_types::workload::parsed_workload::ParsedWorkload;
+use asap_types::workload::{
+    DataWorkload, HoleDomain, PlanningWorkload, Predictability, Query, QueryLanguage,
+    QueryRequirements, QueryWorkload, RepeatedDemand, RepeatingEntry, RepetitionInterval,
+    SqlDialect, TimestampMs,
+};
+use futures::{executor::block_on, TryStreamExt};
+
+use super::holes_lift::triage;
+use super::sil_holes::{
+    data, passes_1_and_2_serving, table_schema, with_holes, TRIAGE_Q1, TRIAGE_Q2, WINDOW_CHOICE,
+};
+use asap_planner::intent::IntentsWithHoles;
+
+// ── Fixtures ────────────────────────────────────────────────────────────
+
+/// The Stage 2 output of the triage intent (q2 the triage q2), every
+/// query `REQUIRE EXACT`, Pass 2 with every candidate.
+async fn triage_stage2() -> PhysicalASAPMemoCandidates {
+    let logical = triage(TRIAGE_Q2, AccuracyTarget::exact()).await;
+    generate_physical_asap_memo_candidates(&logical, &data(), &[], SearchSpacePruning::default())
+}
+
+/// The groups of `logical` whose binding time is `Round` or `Ask` (they
+/// read a hole), by index.
+fn groups_reading_holes(logical: &LogicalASAPMemoCandidates) -> Vec<usize> {
+    logical
+        .memo
+        .groups()
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.group_properties.binding_time > BindingTime::Ingestion)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Every Stage 2 alternative of group `group`, kept or pruned.
+fn alternatives_of(
+    physical: &PhysicalASAPMemoCandidates,
+    group: usize,
+) -> Vec<asap_types::stages::PhysicalProperties> {
+    physical
+        .physical_candidates
+        .iter()
+        .chain(
+            physical
+                .pruned_candidates
+                .iter()
+                .map(|pruned| &pruned.candidate),
+        )
+        .filter(|candidate| candidate.logical_candidate_id.group.0 as usize == group)
+        .map(|candidate| candidate.physical_properties)
+        .collect()
+}
+
+/// `lowered`'s queries as one workload, every query every 10 s, query `i`
+/// under `targets[i]`, its hole table declared.
+fn workload_of(
+    lowered: &IntentsWithHoles,
+    targets: &[AccuracyTarget],
+    data: &DataWorkload,
+) -> ParsedWorkload {
+    let entry = |target: &AccuracyTarget| RepeatingEntry {
+        query: Query("q".into()),
+        demand: RepeatedDemand::FixedIntervalAt {
+            interval: RepetitionInterval(10_000),
+            evaluation_phase: TimestampMs(0),
+            requested_fraction: None,
+            exclusive_choice: None,
+            alternative_index: None,
+        },
+        requirements: QueryRequirements {
+            accuracy: target.clone(),
+            max_latency_ms: None,
+        },
+        predictability: Predictability::Predictable { known_at: None },
+        range_evaluation: None,
+    };
+    let workload = PlanningWorkload {
+        query_workload: QueryWorkload {
+            language: QueryLanguage::SQL(SqlDialect::DataFusionSQL),
+            query_batch: None,
+            repeating_queries: Some(targets.iter().map(entry).collect()),
+            group_latency_bounds: Vec::new(),
+            optional_query_count: 0,
+            holes: lowered.holes.clone(),
+        },
+        data_workload: Some(data.clone()),
+    };
+    let roots = lowered
+        .queries
+        .iter()
+        .map(|query| QueryRoot::Operator(query.root.clone()))
+        .collect();
+    ParsedWorkload::from_roots(workload, roots).expect("one root per query")
+}
+
+/// The selected plan of `lowered`, query `i` under `targets[i]`, over
+/// `data`, with `models`.
+fn plan_of(
+    lowered: &IntentsWithHoles,
+    targets: &[AccuracyTarget],
+    data: &DataWorkload,
+    models: PlanningModels<'_>,
+) -> PhysicalASAPDAG {
+    let parsed = workload_of(lowered, targets, data);
+    optimize(&Stage1ToStage3Pass, OptimizationInput::new(&parsed, models))
+        .expect("a workload with holes plans")
+        .plan
+}
+
+/// The triage tables at rest (no ingestion pipeline: every node runs at
+/// query time), 300 hosts and 1000 users declared.
+fn data_at_rest() -> DataWorkload {
+    serde_json::from_value(serde_json::json!({
+        "arrival": "at_rest",
+        "sources": {
+            "flows": {"distinct_values_per_label": {"host": 300, "user": 1000}, "rows_held": 1000},
+            "auth": {"distinct_values_per_label": {"host": 300, "user": 1000}, "rows_held": 1000},
+        },
+    }))
+    .unwrap()
+}
+
+/// The evaluation time of every query run.
+const EVALUATION_MS: i64 = 1_800_000_000_000;
+
+/// 12 `auth` rows in the last 10 minutes: host `h{i % 3}`, user `u{i % 4}`.
+fn auth_rows() -> Batch {
+    let schema = Arc::new(table_schema());
+    let rows = (0..12)
+        .map(|i: i64| {
+            vec![
+                Value::Timestamp(EVALUATION_MS - 60_000 * (i % 9) - 1_000),
+                Value::Utf8(format!("h{}", i % 3).into()),
+                Value::Utf8(format!("u{}", i % 4).into()),
+                Value::Utf8("d".into()),
+                Value::Float64(100.0),
+                Value::Float64(1.0),
+                Value::Utf8("r".into()),
+                Value::Utf8("s".into()),
+            ]
+        })
+        .collect();
+    Batch::try_new(schema, rows).unwrap()
+}
+
+/// The rows query `root` of `dag` answers at [`EVALUATION_MS`] over
+/// [`auth_rows`] (also bound as `flows`), with each hole of `bound` bound to
+/// its hosts (a one-column `host` relation).
+fn run_query(
+    dag: &PhysicalASAPDAG,
+    root: usize,
+    bound: &[(&str, &[&str])],
+) -> Result<Vec<Vec<Value>>, String> {
+    let roots = [dag.roots[root] as u64];
+    let compiled = compile(dag, &[], &roots).map_err(|e| e.to_string())?;
+    let table = auth_rows();
+    let mut store = InMemoryDataStore::default();
+    for name in ["auth", "flows"] {
+        store = store
+            .with_raw_data(
+                Source::Table {
+                    table_ref: name.into(),
+                },
+                table.schema().clone(),
+                vec![table.clone()],
+            )
+            .unwrap();
+    }
+    let mut store = BoundHoleRelations::new(Arc::new(store));
+    for (hole, hosts) in bound {
+        let schema =
+            dag.nodes
+                .iter()
+                .find_map(|node| match &node.payload {
+                    PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::HoleRelation {
+                        id,
+                        schema,
+                    }) if id.0 == *hole => Some(Arc::new(schema.clone())),
+                    _ => None,
+                })
+                .expect("the plan reads the hole");
+        let rows = hosts
+            .iter()
+            .map(|host| vec![Value::Utf8((*host).into())])
+            .collect();
+        store = store.bind(
+            HoleId::new(*hole),
+            vec![Batch::try_new(schema, rows).unwrap()],
+        );
+    }
+    // A run's store need not be shared across threads (its streams are
+    // local).
+    #[allow(clippy::arc_with_non_send_sync)]
+    let store = Arc::new(store);
+    let instance = compiled.instantiate(store).map_err(|e| e.to_string())?;
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: EVALUATION_MS,
+        },
+        Limits::default(),
+    )
+    .unwrap();
+    let outputs = instance
+        .execute(compiled.roots(), context)
+        .map_err(|e| e.to_string())?;
+    let mut rows = Vec::new();
+    for output in outputs {
+        for batch in block_on(output.try_collect::<Vec<_>>()).map_err(|e| e.to_string())? {
+            rows.extend(batch.to_rows());
+        }
+    }
+    rows.sort_by_key(|row| format!("{row:?}"));
+    Ok(rows)
+}
+
+// ── Stage 2: timing from binding time ───────────────────────────────────
+
+/// T93. A group that reads a hole is offered query time only: the hole
+/// relation, the semi-join of `auth` with `$Y`, the states over the bound
+/// rows and q2's root. Its value is known only each round.
+#[tokio::test]
+async fn a_group_reading_a_hole_is_offered_query_time_only() {
+    let physical = triage_stage2().await;
+    let groups = groups_reading_holes(&physical.logical_candidates);
+    assert!(!groups.is_empty(), "the triage memo reads $Y");
+    for group in groups {
+        for properties in alternatives_of(&physical, group) {
+            assert_eq!(
+                properties.timing(),
+                ExecutionTiming::QueryTime,
+                "group {group} offered {properties:?}"
+            );
+        }
+    }
+}
+
+/// T94. A group that reads a hole is never kept across evaluations: its
+/// rows change with each round's binding. It is offered within one
+/// evaluation.
+#[tokio::test]
+async fn a_group_reading_a_hole_is_not_kept_across_evaluations() {
+    let physical = triage_stage2().await;
+    let mut offered = 0;
+    for group in groups_reading_holes(&physical.logical_candidates) {
+        for properties in alternatives_of(&physical, group) {
+            offered += 1;
+            assert!(
+                !properties.is_across_evaluations(),
+                "group {group} offered {properties:?}"
+            );
+        }
+    }
+    assert!(offered > 0, "the groups reading $Y have alternatives");
+}
+
+/// T95 (guard). A state kept without the hole stays offered at ingestion
+/// time and across evaluations: the key selection's fine state, the exact
+/// count per (host, user) of `auth`, reads no hole. Its chain of panes
+/// (below the `TimeRange` the selection reads over panes) is kept at
+/// ingestion time.
+#[tokio::test]
+async fn a_static_state_below_a_hole_is_offered_ingestion_time() {
+    let physical = triage_stage2().await;
+    let memo = &physical.logical_candidates.memo;
+    let mut fine_states = Vec::new();
+    for selection in super::holes_lift::key_selections(memo) {
+        let fine = selection.fine;
+        fine_states.push(fine.0 as usize);
+        if let asap_types::ir::Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) =
+            &memo.groups()[fine.0 as usize].expression
+        {
+            fine_states.push(child.0 as usize);
+        }
+    }
+    assert!(!fine_states.is_empty(), "q2 has a key selection");
+    for &group in &fine_states {
+        assert_eq!(
+            memo.groups()[group].group_properties.binding_time,
+            BindingTime::Ingestion,
+            "fine state {group}"
+        );
+    }
+    assert!(
+        fine_states.iter().any(|&group| {
+            alternatives_of(&physical, group).iter().any(|properties| {
+                properties.timing() == ExecutionTiming::IngestionTime
+                    && properties.is_across_evaluations()
+            })
+        }),
+        "some fine state is kept at ingestion time: {fine_states:?}"
+    );
+}
+
+// ── Planning a workload with holes ──────────────────────────────────────
+
+/// T97 (inverts step 2's T37). A workload whose queries read holes, with
+/// its hole table, plans: q2's plan reads `HoleRelation(triage.Y)`, at
+/// query time and not kept across evaluations.
+#[tokio::test]
+async fn a_workload_with_holes_plans() {
+    let lowered = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+    let dag = plan_of(
+        &lowered,
+        &[AccuracyTarget::exact(), AccuracyTarget::exact()],
+        &data(),
+        PlanningModels::builtin(),
+    );
+    let relations: Vec<_> = dag
+        .nodes
+        .iter()
+        .filter(|node| {
+            matches!(
+                &node.payload,
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::HoleRelation { id, .. })
+                    if id.0 == "triage.Y"
+            )
+        })
+        .collect();
+    assert_eq!(relations.len(), 1, "{dag:#?}");
+    assert_eq!(relations[0].output_state.timing, ExecutionTiming::QueryTime);
+    assert!(!matches!(
+        relations[0].lifetime,
+        asap_types::stages::Lifetime::AcrossEvaluations(_)
+    ));
+}
+
+/// Holes step 7a (review). A query reading a choice hole (q5's window,
+/// `TimeRange.range` a choice of 5 minutes and 1 hour) is refused with
+/// `ChoiceHoleInQuery` until choice holes are planned, never a panic.
+#[tokio::test]
+async fn a_query_reading_a_choice_hole_is_refused() {
+    let lowered = with_holes("w", WINDOW_CHOICE).await;
+    let [hole] = lowered.holes.as_slice() else {
+        panic!("one hole: {:?}", lowered.holes);
+    };
+    assert!(matches!(hole.domain, HoleDomain::Choice { .. }), "{hole:?}");
+    let parsed = workload_of(&lowered, &[AccuracyTarget::exact()], &data());
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        optimize(
+            &Stage1ToStage3Pass,
+            OptimizationInput::new(&parsed, PlanningModels::builtin()),
+        )
+        .map(|_| ())
+    }))
+    .expect("a choice hole is refused, not a panic");
+    match outcome {
+        Err(OptimizeError::Input(OptimizationInputError::ChoiceHoleInQuery {
+            hole: refused,
+            query_index,
+        })) => {
+            assert_eq!(refused, hole.id);
+            assert_eq!(query_index, 0);
+        }
+        other => panic!("expected ChoiceHoleInQuery: {other:?}"),
+    }
+}
+
+/// A threshold hole in a `HAVING` (`COUNT(DISTINCT dst) > $theta`, the
+/// ddos intent's q1) lowers to a semi-join of the `Aggregate`'s rows with
+/// the one-row hole relation; the join keeps some of those rows, so it
+/// keeps their unique key (`host`), and the intent plans.
+#[tokio::test]
+async fn a_having_threshold_hole_keeps_its_aggregate_s_key_and_plans() {
+    let lowered = with_holes("ddos", super::sil_query_parameters::DDOS).await;
+    assert!(lowered.unsupported.is_empty(), "{:?}", lowered.unsupported);
+    let targets: Vec<AccuracyTarget> = lowered
+        .queries
+        .iter()
+        .map(|_| AccuracyTarget::exact())
+        .collect();
+    let dag = plan_of(&lowered, &targets, &data(), PlanningModels::builtin());
+    assert_eq!(dag.roots.len(), lowered.queries.len());
+}
+
+// ── The planning modes' switch ──────────────────────────────────────────
+
+/// T99. Under `HoleServing::QueryTimeOnly`, Pass 2 adds no candidate of
+/// origin `Lift` (no state kept without the hole serves it); under
+/// `StaticStates` the triage q2 gets its key selection.
+#[tokio::test]
+async fn on_demand_holes_keeps_no_lift_candidate() {
+    let lowered = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+    let roots: Vec<QueryRoot> = lowered
+        .queries
+        .iter()
+        .map(|query| QueryRoot::Operator(query.root.clone()))
+        .collect();
+    let targets = vec![Some(AccuracyTarget::exact()); roots.len()];
+    // Each group's candidates, each as (origin, expression), keyed by the
+    // group's name ([`group_names`]): a group both memos hold has one key
+    // in both, however Pass 2 numbered it.
+    let candidates = |serving| {
+        let logical = passes_1_and_2_serving(
+            &roots,
+            &targets,
+            &lowered.holes,
+            &data(),
+            &NoMeasuredGuarantees,
+            serving,
+        );
+        let names = group_names(&logical.memo);
+        let mut candidates = BTreeMap::new();
+        for (group, name) in logical.memo.groups().iter().zip(&names) {
+            let named: Vec<(OriginOfCandidateForMemoGroup, String)> = group
+                .candidates
+                .iter()
+                .map(|candidate| {
+                    (
+                        candidate.origin.clone(),
+                        with_group_names(&format!("{:?}", candidate.expression), &names),
+                    )
+                })
+                .collect();
+            candidates.insert(name.clone(), named);
+        }
+        candidates
+    };
+    let query_time_only = candidates(HoleServing::QueryTimeOnly);
+    let static_states = candidates(HoleServing::StaticStates);
+    let lift = |candidates: &BTreeMap<String, Vec<(OriginOfCandidateForMemoGroup, String)>>| {
+        candidates
+            .values()
+            .flatten()
+            .filter(|(origin, _)| *origin == OriginOfCandidateForMemoGroup::Lift)
+            .count()
+    };
+    assert_eq!(lift(&query_time_only), 0);
+    assert!(lift(&static_states) > 0);
+    // Every other candidate of a group both hold is the same under both
+    // (`StaticStates` also holds the groups its key selections add, the
+    // fine states and their windows).
+    for (group, candidates) in &query_time_only {
+        let not_lift = |candidates: &[(OriginOfCandidateForMemoGroup, String)]| {
+            candidates
+                .iter()
+                .filter(|(origin, _)| *origin != OriginOfCandidateForMemoGroup::Lift)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let under_static_states = static_states
+            .get(group)
+            .unwrap_or_else(|| panic!("StaticStates lacks group {group}"));
+        assert_eq!(
+            not_lift(candidates),
+            not_lift(under_static_states),
+            "group {group}"
+        );
+    }
+}
+
+/// Each group of `memo` named by its expression, each child group by its
+/// own name, so a group two memos both hold has one name in both however
+/// each numbered its groups.
+fn group_names(memo: &asap_types::stages::Memo) -> Vec<String> {
+    fn name(group: usize, memo: &asap_types::stages::Memo, names: &mut [Option<String>]) -> String {
+        if let Some(name) = &names[group] {
+            return name.clone();
+        }
+        let expression = format!("{:?}", memo.groups()[group].expression);
+        let mut children = BTreeMap::new();
+        for child in group_ids_in(&expression) {
+            children.insert(child, name(child, memo, names));
+        }
+        let named = replace_group_ids(&expression, |child| children[&child].clone());
+        names[group] = Some(named.clone());
+        named
+    }
+    let mut names = vec![None; memo.groups().len()];
+    (0..names.len())
+        .map(|group| name(group, memo, &mut names))
+        .collect()
+}
+
+/// `text` with each `MemoGroupId(i)` replaced by group i's name.
+fn with_group_names(text: &str, names: &[String]) -> String {
+    replace_group_ids(text, |group| names[group].clone())
+}
+
+/// The group ids `MemoGroupId(i)` in `text`.
+fn group_ids_in(text: &str) -> Vec<usize> {
+    let mut ids = Vec::new();
+    replace_group_ids(text, |group| {
+        ids.push(group);
+        String::new()
+    });
+    ids
+}
+
+/// `text` with each `MemoGroupId(i)` replaced by `{name(i)}`.
+fn replace_group_ids(text: &str, mut name: impl FnMut(usize) -> String) -> String {
+    const ID: &str = "MemoGroupId(";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(ID) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + ID.len()..];
+        let end = after.find(')').expect("a closed MemoGroupId");
+        out.push('{');
+        out.push_str(&name(after[..end].parse().expect("a group index")));
+        out.push('}');
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+// ── The binder's values are the heaviest ────────────────────────────────
+
+/// T104. A hole holds the heaviest values of its column when its upstream
+/// is a top-k ranked by `count(*)`, grouped by that one column, over every
+/// row of its source in the window. (a) does; a ranking by a sum (b), two
+/// keys (c), filtered rows (d) or an ordering by the key (f) do not. (e)
+/// adds a `HAVING`, which the SQL lowering keeps as `Limit(Sort(Filter(…)))`
+/// rather than a top-k, so it is not recognized either.
+#[tokio::test]
+async fn a_count_ranked_upstream_binds_the_heaviest_values() {
+    let reader = "q2: SELECT count(*) AS n FROM auth WHERE host IN $Y REQUIRE EXACT;";
+    for (binder, heaviest) in [
+        ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", true),
+        ("q1 EVERY 10s: ($Y, _) := SELECT host, sum(bytes) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", false),
+        ("q1 EVERY 10s: ($Y, _, _) := SELECT host, user, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host, user ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", false),
+        ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE dst = 'db' AND ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", false),
+        ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host HAVING count(*) > 5 ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", false),
+        ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY host LIMIT 10 REQUIRE EXACT;", false),
+    ] {
+        let lowered = with_holes("triage", &format!("{binder}\n{reader}")).await;
+        let hole = lowered
+            .holes
+            .iter()
+            .find(|hole| hole.id.0 == "triage.Y")
+            .unwrap_or_else(|| panic!("{binder}: {:?}", lowered.unsupported));
+        let HoleDomain::Relation {
+            holds_heaviest_values,
+            ..
+        } = &hole.domain
+        else {
+            panic!("$Y is a relation");
+        };
+        assert_eq!(*holds_heaviest_values, heaviest, "{binder}");
+    }
+}
+
+// ── The executor reads a bound hole relation ────────────────────────────
+
+/// T106 (executor part). The triage q2 planned at rest (every node at
+/// query time) compiles, and a run with `$Y` bound to hosts `h0` and `h1`
+/// counts the users of those hosts' rows only: of the 12 rows (host
+/// `h{i % 3}`, user `u{i % 4}`), rows 0, 1, 3, 4, 6, 7, 9, 10, which give
+/// `u0` 2, `u1` 2, `u2` 2, `u3` 2. Unbound, the run fails.
+#[tokio::test]
+async fn the_executor_reads_the_rows_bound_to_a_hole() {
+    let lowered = with_holes(
+        "triage",
+        &format!(
+            "{TRIAGE_Q1}\nq2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;"
+        ),
+    )
+    .await;
+    let dag = plan_of(
+        &lowered,
+        &[AccuracyTarget::exact(), AccuracyTarget::exact()],
+        &data_at_rest(),
+        PlanningModels::builtin(),
+    );
+    let rows = run_query(&dag, 1, &[("triage.Y", &["h0", "h1"])]).expect("q2 runs");
+    let counts: BTreeMap<String, String> = rows
+        .iter()
+        .map(|row| (format!("{:?}", row[0]), format!("{:?}", row[1])))
+        .collect();
+    let expected: BTreeMap<String, String> = ["u0", "u1", "u2", "u3"]
+        .iter()
+        .map(|user| {
+            (
+                format!("{:?}", Value::Utf8((*user).into())),
+                format!("{:?}", Value::Int64(2)),
+            )
+        })
+        .collect();
+    assert_eq!(counts, expected);
+    assert!(
+        run_query(&dag, 1, &[]).is_err(),
+        "an unbound hole is an error"
+    );
+}
+
+/// The plan of `count(*) … WHERE host = $H` (`$H` bound by the asker) under
+/// an absolute error target, with the exact counts, the key-selection
+/// merge and a count over the bound rows excluded: a per-binding readout.
+async fn per_binding_readout_plan() -> PhysicalASAPDAG {
+    let lowered = with_holes(
+        "triage",
+        "q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H AND ts > $now - INTERVAL '10 minutes' REQUIRE ERROR abs <= 0.01 DELTA 0.05;",
+    )
+    .await;
+    let exclusions: Vec<CandidateExclusion> = serde_json::from_value(serde_json::json!([
+        {"summary_family": {"exact": "Count"}},
+        {"operator": "SummaryMerge"},
+        {"aggregate_measure": "count"},
+    ]))
+    .unwrap();
+    let capabilities = DeploymentCapabilities {
+        excluded_candidates: exclusions,
+        ..DeploymentCapabilities::default()
+    };
+    plan_of(
+        &lowered,
+        &[AccuracyTarget::max_error(0.01)
+            .failure_probability(0.05)
+            .accuracy_metric(AccuracyMetric::ABSOLUTE_STREAM_L1)],
+        &data_at_rest(),
+        PlanningModels::builtin().with_deployment_capabilities(&capabilities),
+    )
+}
+
+/// T106 (per-binding readout). `count(*) … WHERE host = $H` (`$H` bound
+/// by the asker, one row) under an absolute error target, with the exact
+/// counts, the key-selection merge and a count over the bound rows
+/// excluded, plans the per-binding readout (`SummaryJoin` of `$H` with one
+/// Count-Min over `host`), which the executor runs: with `$H` = `h0` the
+/// count is 4 (rows 0, 3, 6, 9), within the Count-Min's bound.
+#[tokio::test]
+async fn the_executor_runs_a_per_binding_readout() {
+    let dag = per_binding_readout_plan().await;
+    assert!(
+        dag.nodes.iter().any(|node| matches!(
+            node.payload,
+            PhysicalASAPOperatorPayload::ASAP(asap_types::ir::ASAPOp::SummaryJoin { .. })
+        )),
+        "{dag:#?}"
+    );
+    let rows = run_query(&dag, 0, &[("triage.H", &["h0"])]).expect("q2 runs");
+    let [row] = rows.as_slice() else {
+        panic!("one row: {rows:?}");
+    };
+    let count = match &row[0] {
+        Value::Int64(n) => *n as f64,
+        Value::Float64(n) => *n,
+        other => panic!("a count: {other:?}"),
+    };
+    assert!((4.0..=4.0 + 0.01 * 12.0).contains(&count), "{count}");
+}
+
+/// T106 (per-binding readout, no state). With `$H` bound to `h9`, a host
+/// no row has, the readout finds no state and counts 0; with `$H` bound to
+/// no row, the query's `coalesce` over no readout gives 0.
+#[tokio::test]
+async fn a_per_binding_readout_of_a_missing_or_empty_binding_counts_zero() {
+    let dag = per_binding_readout_plan().await;
+    for hosts in [&["h9"][..], &[][..]] {
+        let rows = run_query(&dag, 0, &[("triage.H", hosts)]).expect("q2 runs");
+        let [row] = rows.as_slice() else {
+            panic!("one row for {hosts:?}: {rows:?}");
+        };
+        let count = match &row[0] {
+            Value::Int64(n) => *n as f64,
+            Value::Float64(n) => *n,
+            other => panic!("a count for {hosts:?}: {other:?}"),
+        };
+        assert_eq!(count, 0.0, "{hosts:?}");
+    }
+}

@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use super::arguments::{AtModifier, Source};
+use super::arguments::{AtModifier, JoinKind, Source};
 use super::asap::ASAPOp;
 use super::input::OperatorInput;
 use super::non_asap::NonASAPOp;
@@ -268,14 +268,20 @@ impl<C> Operator<C> {
     /// Whether the window its input covers is also its own, with the same
     /// length: `Filter` and `Project` keep each row and its time;
     /// `TimeShift` moves every row's time by one offset, so the window
-    /// moves but keeps its length. E.g. `Filter <- TimeRange(5m)` and
-    /// `TimeShift(1h) <- TimeRange(5m)` both cover 5 minutes;
-    /// `Aggregate <- TimeRange(5m)` combines rows, so `false`.
+    /// moves but keeps its length; a semi- or anti-join keeps some of its
+    /// left input's rows as they are. E.g. `Filter <- TimeRange(5m)`,
+    /// `TimeShift(1h) <- TimeRange(5m)` and `Semi(TimeRange(5m), Y)` all
+    /// cover 5 minutes; `Aggregate <- TimeRange(5m)` combines rows, so
+    /// `false`.
     pub fn keeps_input_window(&self) -> bool {
         match self {
             Operator::NonASAP(
                 NonASAPOp::Filter { .. } | NonASAPOp::Project { .. } | NonASAPOp::TimeShift { .. },
-            ) => true,
+            )
+            | Operator::NonASAP(NonASAPOp::Join {
+                kind: JoinKind::Semi | JoinKind::Anti,
+                ..
+            }) => true,
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
@@ -682,14 +688,27 @@ mod tests {
         }
     }
 
-    /// `Filter`, `Project` and `TimeShift` keep their input's time window;
-    /// an operator that combines rows or covers its own window does not.
+    fn join(kind: JoinKind) -> Operator<u32> {
+        Operator::NonASAP(NonASAPOp::Join {
+            kind,
+            pred: Predicate(ScalarExpr::Column(0)),
+            left: 0,
+            right: 1,
+        })
+    }
+
+    /// `Filter`, `Project`, `TimeShift` and a semi- or anti-join keep their
+    /// input's time window; an operator that combines rows (an inner join
+    /// pairs them) or covers its own window does not.
     #[test]
     fn filters_projections_and_shifts_keep_input_window() {
         let table = [
             (filter(), true),
             (project(), true),
             (time_shift_one_hour(), true),
+            (join(JoinKind::Semi), true),
+            (join(JoinKind::Anti), true),
+            (join(JoinKind::Inner), false),
             (aggregate(), false),
             (time_range_five_minutes(), false),
             (chain_one_minute(), false),

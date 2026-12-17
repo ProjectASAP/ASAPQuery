@@ -375,10 +375,12 @@ pub fn source_rows_per_ms(sources: &BTreeSet<&str>, data: &DataWorkload) -> Opti
 /// The names of `node`'s output columns that still hold one source row's
 /// label (or column) values unchanged, given each producer's: every column
 /// of a scan; through operators that keep their input's rows and columns
-/// (filter, sort, limit, dedup, time range and shift), a projection or
+/// (filter, sort, limit, dedup, time range, cover and shift, a semi- or
+/// anti-join's left rows), a projection or
 /// grouping key that passes a column on under its own name, a per-series
 /// reduction's other columns, a union's columns unchanged in every branch,
-/// and a summary's grouping columns. Any other operator (a join or binary
+/// and a summary's grouping columns (also a wider window merged from a
+/// narrower chain). Any other operator (a join or binary
 /// operator pairing rows, a relabeling, a computed column) gives none, so a
 /// declared label set never bounds values it does not describe.
 /// `producers` are each producer's output schema and unchanged columns.
@@ -422,8 +424,14 @@ pub fn unchanged_source_columns<'a>(
             | NonASAPOp::Limit { .. }
             | NonASAPOp::Dedup { .. }
             | NonASAPOp::TimeRange { .. }
+            | NonASAPOp::TimeRangeCover { .. }
             | NonASAPOp::TimeShift { .. }
-            | NonASAPOp::TimeRangeCover { .. } => kept(),
+            | NonASAPOp::Join {
+                kind:
+                    crate::ir::operator::arguments::JoinKind::Semi
+                    | crate::ir::operator::arguments::JoinKind::Anti,
+                ..
+            } => kept(),
             NonASAPOp::Project { cols, .. } => {
                 passed_on(&mut cols.iter().map(|col| match col.expr {
                     ScalarExpr::Column(input) => Some(input),

@@ -234,7 +234,7 @@ fn held_by_store(batches: &[Batch]) {
 }
 
 /// `batches`, one at a time, each charged to `context` while it is read.
-fn stream_batches<'a>(
+pub(super) fn stream_batches<'a>(
     batches: impl Iterator<Item = Result<Batch, Error>> + 'a,
     context: RunContext,
 ) -> OutputStream<'a, Batch> {

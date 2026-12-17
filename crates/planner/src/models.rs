@@ -4,6 +4,7 @@
 use asap_accuracy::{AccuracyEvidence, NoMeasuredGuarantees};
 use asap_cost::CostInputs;
 use asap_types::deployment_capabilities::DeploymentCapabilities;
+use asap_types::stages::HoleServing;
 
 static DEFAULT_COST_INPUTS: std::sync::LazyLock<CostInputs> =
     std::sync::LazyLock::new(CostInputs::default);
@@ -43,6 +44,11 @@ pub struct PlanningModels<'a> {
     /// candidates on cost alone, e.g. a benchmark of sketch plans with no
     /// analytical guarantee. Default `false`.
     pub ignore_accuracy_guarantees: bool,
+    /// Which candidates may compute a group that reads a hole: Pass 2 adds
+    /// its `Lift` candidates (states kept without the hole) only under
+    /// `StaticStates`. A SIL intent's planning mode sets it. Default
+    /// `StaticStates`.
+    pub hole_serving: HoleServing,
 }
 
 impl<'a> PlanningModels<'a> {
@@ -53,6 +59,7 @@ impl<'a> PlanningModels<'a> {
             cost_inputs: &DEFAULT_COST_INPUTS,
             deployment_capabilities: &DEFAULT_DEPLOYMENT,
             ignore_accuracy_guarantees: false,
+            hole_serving: HoleServing::default(),
         }
     }
 
@@ -65,6 +72,13 @@ impl<'a> PlanningModels<'a> {
     /// (`ignore_accuracy_guarantees`).
     pub fn with_ignore_accuracy_guarantees(mut self, ignore: bool) -> Self {
         self.ignore_accuracy_guarantees = ignore;
+        self
+    }
+
+    /// These models with `hole_serving` deciding which candidates may
+    /// compute a group that reads a hole.
+    pub fn with_hole_serving(mut self, hole_serving: HoleServing) -> Self {
+        self.hole_serving = hole_serving;
         self
     }
 

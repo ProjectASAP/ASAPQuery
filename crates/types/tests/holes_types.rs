@@ -136,6 +136,7 @@ fn y(max: u64) -> Hole {
             schema: host_schema(),
             max_rows: max,
             expected_rows: None,
+            holds_heaviest_values: false,
         },
         bound_by: HoleSource::Upstream {
             query_index: 0,
@@ -369,6 +370,7 @@ fn an_invalid_relation_domain_is_refused() {
             schema: host_schema(),
             max_rows: max,
             expected_rows: expected,
+            holds_heaviest_values: false,
         },
         bound_by: HoleSource::Upstream {
             query_index: 0,

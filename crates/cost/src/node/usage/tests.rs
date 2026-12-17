@@ -6786,6 +6786,7 @@ fn a_key_selection_merge_is_costed_per_selected_partition_and_pane() {
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
             max_rows: 3,
             expected_rows: None,
+            holds_heaviest_values: false,
         },
         bound_by: asap_types::workload::HoleSource::Upstream {
             query_index: 0,
@@ -7019,4 +7020,690 @@ fn a_per_binding_readout_reads_one_estimate_per_binding_row() {
         "{}",
         usage.cost.detail
     );
+}
+
+/// Holes step 7 (T105). A semi-join with a hole holding the heaviest
+/// values of its column (`holds_heaviest_values`: an upstream count-ranked
+/// top 10 hosts) keeps the heaviest 10 hosts' share of the rows under the
+/// column's declared Zipf(1) skew, H₁₀/H₁₀₀₀₀ = 0.2993; a hole of 10 other
+/// hosts keeps 10/10 000.
+#[test]
+fn a_semi_join_on_the_heaviest_values_keeps_their_zipf_share() {
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::{HoleId, Predicate, ScalarExpr};
+    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    let settings = CostInputs::default();
+    let data: DataWorkload = serde_json::from_value(serde_json::json!({
+        "arrival": {"ingesting": {"rows_per_second": 10000.0}},
+        "sources": {"auth": {"distinct_values_per_label": {"host": 10000},
+                             "zipf_exponent_per_label": {"host": 1.0},
+                             "rows_held": 100_000_000}},
+    }))
+    .unwrap();
+    let host = || Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
+    let hole = |holds_heaviest_values| Hole {
+        id: HoleId::new("triage.Y"),
+        domain: HoleDomain::Relation {
+            schema: host(),
+            max_rows: 10,
+            expected_rows: None,
+            holds_heaviest_values,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: vec![1],
+        },
+    };
+    let rows = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![
+            Field::plain("ts", DataType::Timestamp, false),
+            Field::plain("host", DataType::Utf8, false),
+        ]),
+        ..node(Payload::NonASAP(NonASAPOp::TimeRange {
+            range: Slot::Value(Duration::from_secs(600)),
+            kind: TimeRangeKind::Range,
+            child: 0,
+        }))
+    };
+    let binding = PhysicalASAPDAGNode {
+        output_schema: host(),
+        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
+            id: HoleId::new("triage.Y"),
+            schema: host(),
+        }))
+    };
+    let semi = PhysicalASAPDAGNode {
+        output_schema: rows.output_schema.clone(),
+        ..node(Payload::NonASAP(NonASAPOp::Join {
+            kind: asap_types::ir::operator::arguments::JoinKind::Semi,
+            pred: Predicate(ScalarExpr::Compare {
+                left: Box::new(ScalarExpr::Column(1)),
+                op: CompareOpKind::Eq,
+                right: Box::new(ScalarExpr::Column(2)),
+                semantics: asap_types::ir::ExprSemantics::Sql,
+            }),
+            left: 0,
+            right: 1,
+        }))
+    };
+    let kept = |heaviest| {
+        let hole = hole(heaviest);
+        node_resource_usage_and_cost(
+            &semi,
+            &[
+                produced_rows(&rows, 6_000_000, 24, &["auth"], StateFamily::None),
+                produced_rows(&binding, 10, 16, &[], StateFamily::None),
+            ],
+            (1, 1.0),
+            None,
+            None,
+            &data,
+            &settings,
+            std::slice::from_ref(&hole),
+        )
+        .unwrap()
+        .output_facts
+        .statistics
+        .rows
+    };
+    assert_eq!(kept(false), 6_000);
+    assert_eq!(kept(true), 1_795_517);
+}
+
+/// `$Y` (`triage.Y`), a one-column `host` relation of 10 rows bound by an
+/// upstream query, holding the heaviest hosts when `holds_heaviest_values`.
+fn host_hole_of_10(holds_heaviest_values: bool) -> asap_types::workload::Hole {
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::HoleId;
+    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    Hole {
+        id: HoleId::new("triage.Y"),
+        domain: HoleDomain::Relation {
+            schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
+            max_rows: 10,
+            expected_rows: None,
+            holds_heaviest_values,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: vec![1],
+        },
+    }
+}
+
+/// `left_schema`'s rows joined with `$Y` ([`host_hole_of_10`]) on `host`
+/// (column `host_column` of `left_schema`), as a `kind` join: the hole
+/// relation's node and the join's.
+fn joined_with_host_hole(
+    kind: asap_types::ir::operator::arguments::JoinKind,
+    left_schema: &Schema,
+    host_column: usize,
+) -> (PhysicalASAPDAGNode, PhysicalASAPDAGNode) {
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::{HoleId, Predicate, ScalarExpr};
+    let host = || Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
+    let binding = PhysicalASAPDAGNode {
+        output_schema: host(),
+        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
+            id: HoleId::new("triage.Y"),
+            schema: host(),
+        }))
+    };
+    let join = PhysicalASAPDAGNode {
+        output_schema: left_schema.clone(),
+        ..node(Payload::NonASAP(NonASAPOp::Join {
+            kind,
+            pred: Predicate(ScalarExpr::Compare {
+                left: Box::new(ScalarExpr::Column(host_column)),
+                op: CompareOpKind::Eq,
+                right: Box::new(ScalarExpr::Column(left_schema.fields.len())),
+                semantics: asap_types::ir::ExprSemantics::Sql,
+            }),
+            left: 0,
+            right: 1,
+        }))
+    };
+    (binding, join)
+}
+
+/// The states a `kind` join with `$Y` (10 hosts, the heaviest when
+/// `heaviest`) keeps of `states_count` count states of `auth` keyed by
+/// `keys`, over `data`.
+fn states_kept_by_key_selection(
+    kind: asap_types::ir::operator::arguments::JoinKind,
+    keys: &[&str],
+    states_count: u64,
+    heaviest: bool,
+    data: &DataWorkload,
+) -> u64 {
+    use asap_types::ir::schema::DataType;
+    let settings = CostInputs::default();
+    let mut fields: Vec<Field> = keys
+        .iter()
+        .map(|key| Field::plain(*key, DataType::Utf8, false))
+        .collect();
+    fields.push(Field::new(
+        "state",
+        FieldDataType::ExactAggregate(ExactKind::Count, ExactParams::Count),
+        false,
+    ));
+    let states = PhysicalASAPDAGNode {
+        output_schema: Schema::new(fields),
+        ..node(Payload::ASAP(ASAPOp::SummaryMerge {
+            children: vec![0],
+            group_by: None,
+        }))
+    };
+    let host_column = keys.iter().position(|key| *key == "host").unwrap();
+    let (binding, join) = joined_with_host_hole(kind, &states.output_schema, host_column);
+    let hole = host_hole_of_10(heaviest);
+    node_resource_usage_and_cost(
+        &join,
+        &[
+            produced_rows(
+                &states,
+                states_count,
+                40,
+                &["auth"],
+                StateFamily::Exact(&ExactKind::Count),
+            ),
+            produced_rows(&binding, 10, 16, &[], StateFamily::None),
+        ],
+        (1, 1.0),
+        None,
+        None,
+        data,
+        &settings,
+        std::slice::from_ref(&hole),
+    )
+    .unwrap()
+    .output_facts
+    .statistics
+    .rows
+}
+
+/// Holes step 7 (T105, states). A key selection over states keyed by
+/// `host` alone, `Semi(F, $Y)` over F's 10,000 count states of `auth`
+/// (one per host, Zipf(1)), keeps one state per bound host: 10 (value
+/// share 0.001) whether `$Y` holds the heaviest hosts or not, since each
+/// state is one host's however many rows it folds. `Anti(F, $Y)` keeps
+/// the other 9,990.
+#[test]
+fn a_key_selection_over_states_keeps_their_value_share() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    let data = skewed_auth(false);
+    for heaviest in [false, true] {
+        assert_eq!(
+            states_kept_by_key_selection(JoinKind::Semi, &["host"], 10_000, heaviest, &data),
+            10,
+            "semi, heaviest {heaviest}"
+        );
+        assert_eq!(
+            states_kept_by_key_selection(JoinKind::Anti, &["host"], 10_000, heaviest, &data),
+            9_990,
+            "anti, heaviest {heaviest}"
+        );
+    }
+}
+
+/// Holes step 7 (T105, states keyed beyond the key). Over `auth`'s
+/// 100,000 `(host, user)` count states (one per series), a key selection
+/// on `host` follows the filter's rule: when every series is sampled each
+/// interval, a host's share of the states is its share of the series, so
+/// the heaviest 10 hosts keep H₁₀/H₁₀₀₀₀ of them, 29,925, and 10 other
+/// hosts 100; with rows at random, the hosts' value share, 100, either way.
+#[test]
+fn a_key_selection_over_states_keyed_beyond_the_key_follows_the_filter_rule() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    let kept = |heaviest, periodic| {
+        states_kept_by_key_selection(
+            JoinKind::Semi,
+            &["host", "user"],
+            100_000,
+            heaviest,
+            &skewed_auth(periodic),
+        )
+    };
+    let heaviest_periodic = kept(true, true);
+    assert!(
+        heaviest_periodic.abs_diff(29_925) <= 1,
+        "{heaviest_periodic}"
+    );
+    assert_eq!(kept(false, true), 100);
+    assert_eq!(kept(true, false), 100);
+    assert_eq!(kept(false, false), 100);
+}
+
+/// Holes step 7 (review). `… WHERE host IN $Y … GROUP BY host`: the
+/// semi-join with `$Y` (10 bound rows) leaves 10 of `auth`'s 10,000 hosts,
+/// so the grouping by host has 10 groups, as under `host IN (10 values)`,
+/// not one per declared host the rows reach; by user, the selected series,
+/// 100,000 × 10/10,000 = 100.
+#[test]
+fn a_grouping_on_the_key_of_a_hole_has_the_bound_rows_as_groups() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    let data = auth_data(true);
+    let settings = CostInputs::default();
+    let scan = auth_scan(vec![], ExecutionTiming::QueryTime);
+    let scan_usage = node_resource_usage_and_cost(
+        &scan,
+        &[],
+        (1, 1.0),
+        Some(600_000),
+        None,
+        &data,
+        &settings,
+        &[],
+    )
+    .unwrap();
+    let (binding, semi) = joined_with_host_hole(JoinKind::Semi, &auth_schema(), HOST);
+    let hole = host_hole_of_10(false);
+    let semi_usage = node_resource_usage_and_cost(
+        &semi,
+        &[
+            produced(&scan, &scan_usage),
+            produced_rows(&binding, 10, 16, &[], StateFamily::None),
+        ],
+        (1, 1.0),
+        None,
+        None,
+        &data,
+        &settings,
+        std::slice::from_ref(&hole),
+    )
+    .unwrap();
+    let groups_by = |key: usize| {
+        let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
+            reduction: Slot::Value(Reduction::by(vec![key])),
+            measures: vec![Slot::Value(asap_types::ir::operator::AggIntent::Count)],
+            output_names: vec!["c".into()],
+            filters: vec![],
+            having: None,
+            child: 0,
+        }));
+        let usage = node_resource_usage_and_cost(
+            &aggregate,
+            &[produced(&semi, &semi_usage)],
+            (1, 1.0),
+            None,
+            None,
+            &data,
+            &settings,
+            &[],
+        )
+        .unwrap();
+        let detail = usage.cost.detail;
+        detail
+            .split(" groups")
+            .next()
+            .and_then(|head| head.rsplit(' ').next())
+            .and_then(|groups| groups.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("no group count in {detail}"))
+    };
+    assert_eq!(groups_by(HOST), 10);
+    assert_eq!(groups_by(USER), 100);
+}
+
+/// Over `data`, `Semi(input, $Y)` on `input`'s `host` (column
+/// `host_column` of `input_node`'s schema), `$Y` the heaviest 10 hosts
+/// ([`host_hole_of_10`]): the join node and its usage.
+fn heaviest_hosts_of_hole_over(
+    input_node: &'static PhysicalASAPDAGNode,
+    input: ProducerOutput<'static>,
+    host_column: usize,
+    data: &'static DataWorkload,
+) -> (
+    &'static PhysicalASAPDAGNode,
+    NodeResourceUsageAndCost<'static>,
+) {
+    use asap_types::ir::operator::arguments::JoinKind;
+    let settings = Box::leak(Box::new(CostInputs::default()));
+    let (binding, mut semi) =
+        joined_with_host_hole(JoinKind::Semi, &input_node.output_schema, host_column);
+    semi.output_state = ExecutionDataState {
+        timing: ExecutionTiming::QueryTime,
+        ..input_node.output_state
+    };
+    let (binding, semi) = (Box::leak(Box::new(binding)), Box::leak(Box::new(semi)));
+    let hole = Box::leak(Box::new(host_hole_of_10(true)));
+    let usage = node_resource_usage_and_cost(
+        semi,
+        &[
+            input,
+            produced_rows(binding, 10, 16, &[], StateFamily::None),
+        ],
+        (1, 1.0),
+        None,
+        None,
+        data,
+        settings,
+        std::slice::from_ref(hole),
+    )
+    .unwrap();
+    (semi, usage)
+}
+
+/// Over `data`, `Semi(chain, $Y)` over the count chain of `auth` by `keys`,
+/// `$Y` the heaviest 10 hosts: the chain's node and usage and the join's.
+fn heaviest_hole_over_chain(
+    keys: Vec<usize>,
+    data: &DataWorkload,
+) -> (
+    &'static PhysicalASAPDAGNode,
+    NodeResourceUsageAndCost<'static>,
+    &'static PhysicalASAPDAGNode,
+    NodeResourceUsageAndCost<'static>,
+) {
+    let settings = Box::leak(Box::new(CostInputs::default()));
+    let data: &'static DataWorkload = Box::leak(Box::new(data.clone()));
+    let scan = Box::leak(Box::new(auth_scan(vec![], ExecutionTiming::IngestionTime)));
+    let scan_usage =
+        node_resource_usage_and_cost(scan, &[], (1, 1.0), None, None, data, settings, &[]).unwrap();
+    let mut chain = auth_count_chain(keys.clone());
+    if keys == vec![HOST] {
+        chain.output_schema.fields.truncate(2);
+    }
+    let chain: &'static PhysicalASAPDAGNode = Box::leak(Box::new(chain));
+    let chain_usage = node_resource_usage_and_cost(
+        chain,
+        &[produced(scan, &scan_usage)],
+        (1, 1.0),
+        Some(10_000),
+        None,
+        data,
+        settings,
+        &[],
+    )
+    .unwrap();
+    let chain_usage: &'static NodeResourceUsageAndCost<'static> = Box::leak(Box::new(chain_usage));
+    let chain_states = produced(chain, chain_usage);
+    let host_column = chain
+        .output_schema
+        .fields
+        .iter()
+        .position(|field| field.name == "host")
+        .unwrap();
+    let (semi, semi_usage) = heaviest_hosts_of_hole_over(chain, chain_states, host_column, data);
+    (chain, chain_usage.clone(), semi, semi_usage)
+}
+
+/// The hole form of
+/// [`a_heaviest_filter_over_states_keyed_by_the_restricted_column_keeps_its_values`]:
+/// states keyed by `host` alone, one per host; a semi-join with `$Y`
+/// holding the heaviest 10 hosts keeps 10 of the 10,000 states, however
+/// many series they hold, and each kept state folds its heavier host's
+/// rows (0.2993 of the rows over 10 states, not 10/10,000 of them).
+#[test]
+fn a_heaviest_hole_over_states_keyed_by_its_key_keeps_its_values() {
+    let (_, chain, _, semi) = heaviest_hole_over_chain(vec![HOST], &skewed_auth(true));
+    assert_eq!(chain.output_facts.statistics.rows, 10_000);
+    assert_eq!(semi.output_facts.statistics.rows, 10);
+    let folded = |usage: &NodeResourceUsageAndCost<'_>| {
+        usage
+            .output_facts
+            .state_input_rows
+            .and_then(|rows| rows.folded_rows_per_state)
+            .unwrap()
+    };
+    assert_close(
+        folded(&semi) / folded(&chain),
+        0.299_253 / 0.001,
+        1e-4,
+        "the heavier hosts' rows per state",
+    );
+}
+
+/// The hole form of
+/// [`a_skewed_filter_then_a_merge_folds_what_the_filter_over_the_merge_does`]:
+/// over rows at random, the semi-join with `$Y` (the heaviest 10 hosts)
+/// of the (host, user) states, merged by (host, user), folds exactly the
+/// rows the same semi-join over the merge of every state does.
+#[test]
+fn a_heaviest_hole_then_a_merge_folds_what_the_hole_over_the_merge_does() {
+    let data: &'static DataWorkload = Box::leak(Box::new(skewed_auth(false)));
+    let settings: &'static CostInputs = Box::leak(Box::new(CostInputs::default()));
+    let (chain_node, chain, semi_node, semi_first) =
+        heaviest_hole_over_chain(vec![HOST, USER], data);
+    let merge = |group_by: Option<Vec<usize>>| PhysicalASAPDAGNode {
+        output_state: semi_node.output_state,
+        output_schema: chain_node.output_schema.clone(),
+        ..node(Payload::ASAP(ASAPOp::SummaryMerge {
+            children: vec![0],
+            group_by,
+        }))
+    };
+    let merge_by_keys = merge(Some(vec![1, 2]));
+    let semi_then_merged = node_resource_usage_and_cost(
+        &merge_by_keys,
+        &[produced(semi_node, &semi_first)],
+        (1, 1.0),
+        None,
+        None,
+        data,
+        settings,
+        &[],
+    )
+    .unwrap();
+    let merge_all: &'static PhysicalASAPDAGNode = Box::leak(Box::new(merge(None)));
+    let merged = node_resource_usage_and_cost(
+        merge_all,
+        &[produced(chain_node, &chain)],
+        (1, 1.0),
+        None,
+        None,
+        data,
+        settings,
+        &[],
+    )
+    .unwrap();
+    let merged = Box::leak(Box::new(merged));
+    let (_, merged_then_semi) =
+        heaviest_hosts_of_hole_over(merge_all, produced(merge_all, merged), 1, data);
+    let folded =
+        |usage: &NodeResourceUsageAndCost<'_>| usage.output_facts.state_input_rows.unwrap();
+    assert!(
+        folded(&semi_then_merged).folds_the_same_as(&folded(&merged_then_semi)),
+        "{:?} against {:?}",
+        folded(&semi_then_merged),
+        folded(&merged_then_semi)
+    );
+}
+
+/// The hole form of
+/// [`the_heaviest_hosts_of_periodic_series_keep_their_row_share_of_the_series`]:
+/// `auth`'s 100,000 series are each sampled every 10 s; `Semi(scan, $Y)`
+/// with `$Y` the heaviest 10 of its 10,000 hosts (Zipf(1)) keeps
+/// H_10/H_10000 = 0.29925 of the series, and `GROUP BY user` over them is
+/// bounded by those 29,925 series (the kept `host` values it records), not
+/// by the 100 uniform hosts would keep.
+#[test]
+fn the_heaviest_hosts_of_a_hole_over_periodic_series_keep_their_row_share_of_the_series() {
+    let data: &'static DataWorkload = Box::leak(Box::new(skewed_auth(true)));
+    let settings: &'static CostInputs = Box::leak(Box::new(CostInputs::default()));
+    let scan: &'static PhysicalASAPDAGNode =
+        Box::leak(Box::new(auth_scan(vec![], ExecutionTiming::QueryTime)));
+    let scan_usage = node_resource_usage_and_cost(
+        scan,
+        &[],
+        (1, 1.0),
+        Some(600_000),
+        None,
+        data,
+        settings,
+        &[],
+    )
+    .unwrap();
+    let scan_usage = Box::leak(Box::new(scan_usage));
+    let (semi, semi_usage) =
+        heaviest_hosts_of_hole_over(scan, produced(scan, scan_usage), HOST, data);
+    let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
+        reduction: Slot::Value(Reduction::by(vec![USER])),
+        measures: vec![Slot::Value(asap_types::ir::operator::AggIntent::Count)],
+        output_names: vec!["c".into()],
+        filters: vec![],
+        having: None,
+        child: 0,
+    }));
+    let usage = node_resource_usage_and_cost(
+        &aggregate,
+        &[produced(semi, &semi_usage)],
+        (1, 1.0),
+        None,
+        None,
+        data,
+        settings,
+        &[],
+    )
+    .unwrap();
+    let detail = usage.cost.detail;
+    let groups: u64 = detail
+        .split(" groups")
+        .next()
+        .and_then(|head| head.rsplit(' ').next())
+        .and_then(|groups| groups.parse().ok())
+        .unwrap_or_else(|| panic!("no group count in {detail}"));
+    assert!(groups.abs_diff(29_925) <= 1, "{groups}");
+}
+
+/// What a `kind` join of 6,000 `auth` rows (`host` declared over 10,000
+/// values in `data`, `kept_hosts` the values IN-lists or holes below left
+/// of it) with `$Y` ([`host_hole_of_10`], not the heaviest) compared by
+/// `op` keeps: its output rows and the assumptions it records.
+fn kept_by_hole_join(
+    kind: asap_types::ir::operator::arguments::JoinKind,
+    op: asap_types::ir::scalar::expr_ir::CompareOpKind,
+    kept_hosts: Option<KeptValues>,
+    data: &DataWorkload,
+) -> (u64, Vec<AssumedDataFact>) {
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::{Predicate, ScalarExpr};
+    let rows = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![
+            Field::plain("ts", DataType::Timestamp, false),
+            Field::plain("host", DataType::Utf8, false),
+        ]),
+        ..node(Payload::NonASAP(NonASAPOp::TimeRange {
+            range: Slot::Value(Duration::from_secs(600)),
+            kind: TimeRangeKind::Range,
+            child: 0,
+        }))
+    };
+    let (binding, mut join) = joined_with_host_hole(kind, &rows.output_schema, 1);
+    if let Payload::NonASAP(NonASAPOp::Join { pred, .. }) = &mut join.payload {
+        *pred = Predicate(ScalarExpr::Compare {
+            left: Box::new(ScalarExpr::Column(1)),
+            op,
+            right: Box::new(ScalarExpr::Column(2)),
+            semantics: asap_types::ir::ExprSemantics::Sql,
+        });
+    }
+    let mut left = produced_rows(&rows, 6_000, 24, &["auth"], StateFamily::None);
+    if let Some(kept) = kept_hosts {
+        left.output_facts
+            .kept_values_per_column
+            .insert("host", kept);
+    }
+    let hole = host_hole_of_10(false);
+    let inputs = [
+        left,
+        produced_rows(&binding, 10, 16, &[], StateFamily::None),
+    ];
+    let settings = CostInputs::default();
+    let usage = node_resource_usage_and_cost(
+        &join,
+        &inputs,
+        (1, 1.0),
+        None,
+        None,
+        data,
+        &settings,
+        std::slice::from_ref(&hole),
+    )
+    .unwrap();
+    (
+        usage.output_facts.statistics.rows,
+        usage.cost.assumed_data_facts,
+    )
+}
+
+/// `auth` declaring 10,000 hosts, without a skew.
+fn auth_of_10_000_hosts() -> DataWorkload {
+    serde_json::from_value(serde_json::json!({
+        "arrival": {"ingesting": {"rows_per_second": 10000.0}},
+        "sources": {"auth": {"distinct_values_per_label": {"host": 10000},
+                             "rows_held": 100_000_000}},
+    }))
+    .unwrap()
+}
+
+/// A hole semi-join narrows a column from the values already left, as an
+/// IN-list does: `host IN ('h1', …, 'h10') AND host IN $Y` over 6,000 rows
+/// of those 10 hosts keeps 10 of the 10 left, all 6,000 rows, not 10 of
+/// the declared 10,000 (6). Without anything left above, `host IN $Y`
+/// keeps 10/10,000 and records the uniform-rows assumption, as an
+/// IN-list does when no skew is declared.
+#[test]
+fn a_hole_semi_join_narrows_from_the_values_left() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    let data = auth_of_10_000_hosts();
+    let ten_hosts = KeptValues {
+        distinct_value_count: 10,
+        row_share: 0.001,
+    };
+    let (rows, _) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Eq, Some(ten_hosts), &data);
+    assert_eq!(rows, 6_000);
+    let (rows, assumed) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Eq, None, &data);
+    assert_eq!(rows, 6);
+    assert_eq!(
+        assumed,
+        vec![AssumedDataFact {
+            sources: vec!["auth".into()],
+            assumption: DataFactAssumption::UniformRowsPerValue {
+                column: "host".into(),
+            },
+        }]
+    );
+}
+
+/// `host IN $Y AND host NOT IN $Z`: over the 6,000 rows of `$Y`'s 10
+/// hosts, the anti-join with 10 hosts of the 10,000 keeps the rows of
+/// the hosts `$Z` does not hold, 1 - 10/10,000 of them (5,994), not the
+/// 10 bound keys' complement of the declared values only.
+#[test]
+fn a_hole_anti_join_after_a_semi_join_keeps_the_values_left_it_does_not_bind() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    let ten_hosts = KeptValues {
+        distinct_value_count: 10,
+        row_share: 0.001,
+    };
+    let (rows, _) = kept_by_hole_join(
+        JoinKind::Anti,
+        CompareOpKind::Eq,
+        Some(ten_hosts),
+        &auth_of_10_000_hosts(),
+    );
+    assert_eq!(rows, 5_994);
+}
+
+/// Only an equality with a hole's column selects keys: `host >= $Y`
+/// keeps every row and records no assumption (it is not `host IN $Y`),
+/// whether or not the column declares its distinct values.
+#[test]
+fn a_hole_join_on_a_comparison_other_than_equality_keeps_every_row() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    let undeclared: DataWorkload = serde_json::from_value(serde_json::json!({
+        "arrival": {"ingesting": {"rows_per_second": 10000.0}},
+        "sources": {"auth": {"rows_held": 100_000_000}},
+    }))
+    .unwrap();
+    for data in [auth_of_10_000_hosts(), undeclared] {
+        let (rows, assumed) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Ge, None, &data);
+        assert_eq!(rows, 6_000);
+        assert_eq!(assumed, vec![]);
+    }
 }

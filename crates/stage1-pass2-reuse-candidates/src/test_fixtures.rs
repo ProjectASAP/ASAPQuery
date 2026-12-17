@@ -81,7 +81,15 @@ pub fn pass2_with_evidence(
     every_theta
         .set("threshold_theta", false)
         .expect("a pruning rule");
-    generate_logical_asap_memo_candidates(memo, entries, evidence, &[], every_theta).unwrap()
+    generate_logical_asap_memo_candidates(
+        memo,
+        entries,
+        evidence,
+        &[],
+        every_theta,
+        asap_types::stages::HoleServing::default(),
+    )
+    .unwrap()
 }
 
 /// The edges into input `input` of `consumer`: each producer and α^log.

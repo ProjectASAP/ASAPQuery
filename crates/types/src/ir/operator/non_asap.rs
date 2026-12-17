@@ -920,9 +920,17 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 let l = left.schema();
                 let r = right.schema();
                 if matches!(kind, JoinKind::Semi | JoinKind::Anti) {
-                    // Selecting whole states by their keys keeps the states'
-                    // keys unique: they are a subset of `left`'s rows.
-                    let unique_keys = if selects_states_by_join(kind, left, right, pred) {
+                    // A semi- or anti-join with a hole relation keeps some of
+                    // `left`'s rows as they are (whole states selected by
+                    // their keys, or an `Aggregate`'s rows over a `HAVING`
+                    // threshold hole), so `left`'s keys stay unique. Other
+                    // semi-joins keep the earlier rule (no keys): only the
+                    // holes' lowering needs the keys, and keeping them for
+                    // every semi-join would change plans of unrelated SQL.
+                    let unique_keys = if matches!(
+                        right.operator(),
+                        Operator::NonASAP(NonASAPOp::HoleRelation { .. })
+                    ) {
                         l.unique_keys.clone()
                     } else {
                         Vec::new()
@@ -2321,5 +2329,51 @@ mod tests {
             assert_eq!(seen, children, "{operator:?}");
         }
         assert_eq!(operators[2].children(), vec![&1, &12, &11, &13]);
+    }
+
+    /// A semi- or anti-join with a hole relation keeps `left`'s unique
+    /// keys (an `Aggregate`'s `host` over a `HAVING n > $theta` hole); a
+    /// semi-join with any other relation keeps none.
+    #[test]
+    fn a_hole_semi_or_anti_join_keeps_the_left_unique_keys() {
+        let left = || {
+            node(scan(
+                vec![
+                    col("host", DataType::Utf8, false),
+                    col("n", DataType::Int64, false),
+                ],
+                None,
+                vec![vec![0]],
+            ))
+        };
+        let hole = node(NonASAPOp::HoleRelation {
+            id: HoleId::new("ddos.theta"),
+            schema: Schema::new(vec![col("theta", DataType::Int64, false)]),
+        });
+        let other = node(scan(
+            vec![col("theta", DataType::Int64, false)],
+            None,
+            vec![],
+        ));
+        let join = |kind, right: &Rc<OperatorNode>| {
+            node(NonASAPOp::Join {
+                kind,
+                pred: Predicate(ScalarExpr::Compare {
+                    left: Box::new(ScalarExpr::Column(1)),
+                    op: CompareOpKind::Gt,
+                    right: Box::new(ScalarExpr::Column(2)),
+                    semantics: ExprSemantics::Sql,
+                }),
+                left: left(),
+                right: right.clone(),
+            })
+        };
+        for kind in [JoinKind::Semi, JoinKind::Anti] {
+            assert_eq!(
+                join(kind.clone(), &hole).schema().unique_keys,
+                vec![vec![0]]
+            );
+            assert!(join(kind, &other).schema().unique_keys.is_empty());
+        }
     }
 }

@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use asap_types::ir::operator::arguments::{AtModifier, TimeShift};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::stages::{
-    CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
+    BindingTime, CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo,
+    MemoGroup, MemoGroupId,
 };
 
 /// The candidates of group `group` that Pass 2 kept.
@@ -34,11 +35,13 @@ fn kept_candidates<'a>(
 }
 
 /// Per group, by `MemoGroupId`: whether level 3 offers its candidates
-/// `IngestionTime`. It does when the group is time-independent (it does
-/// not depend on the evaluation time, as a chain does not), or when it is
-/// an input, directly or through other offered groups, of a candidate of
-/// an offered group: an ingestion-time candidate reads only ingestion-time
-/// producers.
+/// `IngestionTime`. Never when the group reads a hole (its binding time is
+/// `Round` or `Ask`: its value is known only when the round or the asker
+/// binds the hole). Otherwise it does when the group is time-independent
+/// (it does not depend on the evaluation time, as a chain does not), or
+/// when it is an input, directly or through other offered groups, of a
+/// candidate of an offered group: an ingestion-time candidate reads only
+/// ingestion-time producers.
 pub(super) fn ingestion_time_offered_per_group(
     logical: &LogicalASAPMemoCandidates,
     eliminated: &HashSet<CandidateForMemoGroupId>,
@@ -46,14 +49,14 @@ pub(super) fn ingestion_time_offered_per_group(
     let groups = logical.memo.groups();
     let mut offered: Vec<bool> = groups
         .iter()
-        .map(|group| !group.group_properties.depends_on_evaluation_time)
+        .map(|group| !group.group_properties.depends_on_evaluation_time && !reads_a_hole(group))
         .collect();
     let mut pending: Vec<usize> = (0..groups.len()).filter(|&group| offered[group]).collect();
     while let Some(group) = pending.pop() {
         for candidate in kept_candidates(logical, eliminated, group) {
             for input in candidate.expression.operator.children() {
                 let input = input.0 as usize;
-                if !offered[input] {
+                if !offered[input] && !reads_a_hole(&groups[input]) {
                     offered[input] = true;
                     pending.push(input);
                 }
@@ -63,8 +66,15 @@ pub(super) fn ingestion_time_offered_per_group(
     offered
 }
 
+/// Whether `group` reads a hole: its binding time is later than
+/// `Ingestion` (rule R0 of the holes design).
+fn reads_a_hole(group: &MemoGroup) -> bool {
+    group.group_properties.binding_time > BindingTime::Ingestion
+}
+
 /// Per group, by `MemoGroupId`: whether level 4 offers its candidates
-/// `AcrossEvaluations`. It does for a chain, for a group evaluated on a
+/// `AcrossEvaluations`. Never for a group that reads a hole: its rows
+/// change with each binding. Otherwise it does for a chain, for a group evaluated on a
 /// known grid (`evaluation_grid_of_group`) and for a time-independent
 /// group (its stored result is read wherever it is final,
 /// `PhysicalASAPMemoCandidates::delivers_on`), unless
@@ -90,6 +100,7 @@ pub(super) fn across_evaluations_offered_per_group(
                 || evaluation_grid.is_some()
                 || !group.group_properties.depends_on_evaluation_time)
                 && !read_at_absolute_time
+                && !reads_a_hole(group)
         })
         .collect()
 }

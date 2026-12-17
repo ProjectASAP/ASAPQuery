@@ -282,6 +282,14 @@ enum Kind {
         state: usize,
         query: SummaryEvaluation,
     },
+    /// A per-binding readout (built by [`Operator::summary_join`]): inputs
+    /// the states (`state` their summary column), then the outer rows.
+    SummaryJoin {
+        state: usize,
+        partition_keys: Vec<(usize, usize)>,
+        query: planner_types::summary_type::StatisticKind,
+        parameter: usize,
+    },
 }
 /// A bound operation has a fully checked input/output contract before execution.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -503,6 +511,7 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
                 | Kind::PerGroupKeyedSummaryBuild { .. }
                 | Kind::AllGroupsSummaryBuild { .. }
                 | Kind::SummaryMerge { .. }
+                | Kind::SummaryJoin { .. }
                 | Kind::VectorToScalar { .. }
                 | Kind::Absent { .. }
                 | Kind::TimeRange {
@@ -570,6 +579,7 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
             Kind::KeyedEvaluation { .. } => "SummaryEstimate",
             Kind::SummaryMerge { .. } => "SummaryMerge",
             Kind::Evaluation { .. } => "SummaryEvaluation",
+            Kind::SummaryJoin { .. } => "SummaryJoin",
         }
     }
     fn validate_context(&self, context: &RunContext) -> Result<(), Error> {
@@ -633,6 +643,7 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
             }
             Kind::Join { .. } | Kind::SemiJoin { .. } => joins::execute(self, inputs, context),
             Kind::SummaryMerge { .. } => summary::execute_merge(self, inputs, context),
+            Kind::SummaryJoin { .. } => summary::execute_join(self, inputs, context),
             Kind::PerGroupSummaryBuild { .. }
             | Kind::Evaluation { .. }
             | Kind::PerGroupKeyedSummaryBuild { .. }

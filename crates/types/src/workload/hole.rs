@@ -38,6 +38,15 @@ pub enum HoleDomain {
         schema: Schema,
         max_rows: u64,
         expected_rows: Option<u64>,
+        /// Whether the bound rows are the heaviest values of the binding
+        /// column by row count: its upstream is a count-ranked top-k
+        /// grouped by that one column over every row of its source in the
+        /// window (`ORDER BY count(*) DESC LIMIT k … GROUP BY host`). A
+        /// semi-join on them keeps the heaviest values' share of the rows
+        /// under the column's declared skew. Default false; omitted from
+        /// JSON when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        holds_heaviest_values: bool,
     },
     /// An operator hole: finitely many values, each with the probability
     /// that the asker picks it. Window ranges, quantile levels, top-k sizes.

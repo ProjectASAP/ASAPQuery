@@ -292,6 +292,25 @@ impl TryFrom<UncheckedOperator> for Operator {
                 }
             }
             Kind::Evaluation { state, query } => Operator::evaluation(input(0)?, state, query)?,
+            Kind::SummaryJoin {
+                state,
+                partition_keys,
+                query,
+                parameter,
+            } => {
+                let operator = Operator::summary_join(
+                    input(0)?,
+                    input(1)?,
+                    partition_keys,
+                    query,
+                    parameter,
+                    output.clone(),
+                )?;
+                if !matches!(operator.kind, Kind::SummaryJoin { state: s, .. } if s == state) {
+                    return Err(invalid("summary join state column differs"));
+                }
+                operator
+            }
         }
         .with_output_schema(output)?;
         if serde_json::to_value(&op.kind).map_err(|error| invalid(&error.to_string()))?

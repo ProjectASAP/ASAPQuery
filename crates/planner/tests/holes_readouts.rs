@@ -456,6 +456,7 @@ fn a_threshold_over_several_rows_is_refused() {
                 schema: thresholds.clone(),
                 max_rows: 1,
                 expected_rows: None,
+                holds_heaviest_values: false,
             },
             ..relation_hole("t.T", &thresholds)
         };

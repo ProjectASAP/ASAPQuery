@@ -33,8 +33,8 @@ use std::collections::BTreeSet;
 use asap_accuracy::{AccuracyEvidence, ErrorMetricsOfMemo};
 use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::stages::{
-    CandidateError, CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalEdge, Memo,
-    MemoGroupError, PrunedLogicalCandidate, SearchSpacePruning,
+    CandidateError, CandidateForMemoGroupId, HoleServing, LogicalASAPMemoCandidates, LogicalEdge,
+    Memo, MemoGroupError, PrunedLogicalCandidate, SearchSpacePruning,
 };
 use asap_types::workload::QueryWorkloadEntry;
 use dead_candidates::eliminate_dead_candidates;
@@ -87,19 +87,27 @@ pub enum Pass2RuleError {
 ///
 /// `entries[i]` is query `i`'s workload entry (its evaluation grid);
 /// `exclusions` are the deployment's (`DeploymentCapabilities::exclusions`),
-/// which rule 1 reads for θ ranges.
+/// which rule 1 reads for θ ranges. Under `hole_serving`
+/// `QueryTimeOnly`, step 2 adds no `lift` candidate.
 pub fn generate_logical_asap_memo_candidates(
     pass1: Memo,
     entries: &[QueryWorkloadEntry],
     evidence: &dyn AccuracyEvidence,
     exclusions: &[DeploymentExclusion],
     search_space_pruning: SearchSpacePruning,
+    hole_serving: HoleServing,
 ) -> Result<LogicalASAPMemoCandidates, Pass2RuleError> {
     let mut memo = pass1;
     rollup::add_rollup_candidates(&mut memo)?;
     topk::add_topk_candidates(&mut memo)?;
-    let key_selections = lift::add_key_selection_candidates(&mut memo)?;
-    lift::add_per_binding_readout_candidates(&mut memo)?;
+    let serves_holes_from_static_states = hole_serving == HoleServing::StaticStates;
+    let key_selections = if serves_holes_from_static_states {
+        let key_selections = lift::add_key_selection_candidates(&mut memo)?;
+        lift::add_per_binding_readout_candidates(&mut memo)?;
+        key_selections
+    } else {
+        Default::default()
+    };
     let topological_order = |memo: &Memo| {
         memo.topological_order()
             .ok_or(Pass2RuleError::CyclicDependencies)
@@ -128,7 +136,9 @@ pub fn generate_logical_asap_memo_candidates(
         &candidates_of(&before_chains),
         &edges_before_chains,
     )?;
-    lift::add_key_selections_over_panes(&mut memo, &key_selections)?;
+    if serves_holes_from_static_states {
+        lift::add_key_selections_over_panes(&mut memo, &key_selections)?;
+    }
     rules::filter_below_window_merge::add_filters_below_window_merges(&mut memo)?;
     let order = topological_order(&memo)?;
     let evaluation_grid_of_group =

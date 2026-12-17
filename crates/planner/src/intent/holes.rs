@@ -294,6 +294,10 @@ impl Lowering {
                 let data_type = field
                     .plain_dtype()
                     .ok_or_else(|| format!("${variable}'s binder column is not a plain value"))?;
+                let heaviest = super::binds_heaviest_values(
+                    &self.roots[&dependency.upstream_query_id],
+                    dependency.output_position,
+                );
                 Some((
                     field.name.clone(),
                     data_type.clone(),
@@ -301,16 +305,20 @@ impl Lowering {
                         query_index,
                         output_positions: vec![dependency.output_position],
                     },
+                    heaviest,
                 ))
             }
             None => None,
         };
-        let (column, data_type, bound_by) = match binder {
-            Some((column, data_type, source)) => (Some(column), data_type, source),
+        let (column, data_type, bound_by, holds_heaviest_values) = match binder {
+            Some((column, data_type, source, heaviest)) => {
+                (Some(column), data_type, source, heaviest)
+            }
             None => (
                 None,
                 parameter_type.ok_or_else(|| format!("${variable}'s type is not inferred"))?,
                 HoleSource::Asker,
+                false,
             ),
         };
         Ok(RowHole {
@@ -319,6 +327,7 @@ impl Lowering {
             column,
             bound_by,
             max_rows,
+            holds_heaviest_values,
         })
     }
 }
@@ -333,6 +342,9 @@ struct RowHole {
     column: Option<String>,
     bound_by: HoleSource,
     max_rows: u64,
+    /// Whether the binder's column holds its column's heaviest values
+    /// ([`super::binds_heaviest_values`]).
+    holds_heaviest_values: bool,
 }
 
 impl RowHole {
@@ -366,6 +378,7 @@ impl RowHole {
                 schema: self.schema(),
                 max_rows: self.max_rows,
                 expected_rows,
+                holds_heaviest_values: self.holds_heaviest_values,
             },
             bound_by: self.bound_by.clone(),
         }

@@ -25,7 +25,6 @@ pub(super) fn restore(dag: &PhysicalASAPDAG) -> Result<BTreeMap<NodeId, Rc<Opera
                 LogicalOperator::ASAP(
                     ASAPOp::SummarySubtract { .. }
                         | ASAPOp::SummaryDelete { .. }
-                        | ASAPOp::SummaryJoin { .. }
                         | ASAPOp::Extension { .. }
                 )
             ) {

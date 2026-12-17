@@ -272,6 +272,16 @@ pub(super) fn evaluate(
                     .collect::<Result<Vec<_>, _>>()?;
                 return Ok(Value::Float64(promql_function(name, &values)?));
             }
+            // SQL `coalesce`: the first argument that is not NULL.
+            if name.eq_ignore_ascii_case("coalesce") {
+                for arg in args {
+                    let value = evaluate(arg, row, schema, evaluation_time_ms, regexes)?;
+                    if !matches!(value, Value::Null) {
+                        return Ok(value);
+                    }
+                }
+                return Ok(Value::Null);
+            }
             if name == "promql_drop_metric_name" {
                 let Value::Utf8(encoded) =
                     evaluate(&args[0], row, schema, evaluation_time_ms, regexes)?
@@ -1159,6 +1169,7 @@ fn validate(expr: &ScalarExpr, schema: &planner_types::ir::schema::Schema) -> Re
         }
         ScalarExpr::FunctionCall { name, args } => {
             if name != "promql_drop_metric_name"
+                && !name.eq_ignore_ascii_case("coalesce")
                 && planner_types::ir::scalar::scalar_type_rules::promql_function_arity(name)
                     .is_none()
                 && name != "asap_struct_field"

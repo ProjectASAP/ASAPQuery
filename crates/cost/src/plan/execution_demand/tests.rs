@@ -724,6 +724,7 @@ fn plan_cost_reads_a_hole_relations_declared_rows() {
             schema: hosts.clone(),
             max_rows: 3,
             expected_rows,
+            holds_heaviest_values: false,
         },
         bound_by: HoleSource::Upstream {
             query_index: 0,

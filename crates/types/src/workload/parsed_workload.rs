@@ -115,17 +115,9 @@ impl ParsedWorkload {
         Ok(roots.into_iter().map(|(_, root)| root).collect())
     }
 
-    /// The first query that reads a hole (operator roots first, then scalar
-    /// roots), and the hole:
-    /// the planner plans only queries whose values are all known.
-    pub fn first_hole_read(&self) -> Option<(usize, HoleId)> {
-        self.holes_read()
-            .find_map(|(index, holes)| holes.into_iter().next().map(|hole| (index, hole)))
-    }
-
     /// Each query's entry index and the holes its root reads, operator
     /// roots first, then scalar roots.
-    fn holes_read(&self) -> impl Iterator<Item = (usize, BTreeSet<HoleId>)> + '_ {
+    pub fn holes_read(&self) -> impl Iterator<Item = (usize, BTreeSet<HoleId>)> + '_ {
         let operator_roots = self
             .operator_indices
             .iter()
