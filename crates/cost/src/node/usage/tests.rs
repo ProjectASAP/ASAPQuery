@@ -1945,87 +1945,6 @@ fn a_query_time_scan_reads_what_its_consumers_read_and_keeps_its_retention() {
     );
 }
 
-/// Raw rows materialized at ingestion time behind an offset (a
-/// `TimeShift` by 90 s over the arriving rows) keep what their
-/// `retention_ms` covers, its offset included (a 5-minute read is retained
-/// for 390 s, [`read_back_ms`]), at the source's arrival rate: 1,000 rows
-/// per second retained 390 s keep 390,000 rows, not one second's 1,000; a
-/// 690 s retention keeps 690,000.
-#[test]
-fn an_ingestion_time_view_of_raw_rows_keeps_the_rows_its_retention_covers() {
-    use asap_types::ir::schema::{DataType, Field};
-    use asap_types::workload::DurationMs;
-    let settings = CostInputs::default();
-    let mut data = DataWorkload::sampled_every(["m".to_string()], DurationMs(1_000));
-    for facts in data.sources.values_mut() {
-        facts.series_count = Some(1_000);
-    }
-    let scan = node(Payload::NonASAP(NonASAPOp::Scan {
-        source: Source::TimeSeries { metric: "m".into() },
-        predicates: vec![],
-        schema: Schema::default(),
-    }));
-    let one_second_of_rows = ProducerOutput {
-        payload: &scan.payload,
-        output_schema: &scan.output_schema,
-        output_facts: OutputFacts {
-            statistics: EdgeStatistics {
-                rows: 1_000,
-                bytes: 64_000,
-            },
-            sources: ["m"].into(),
-            family: StateFamily::None,
-            unchanged_columns: BTreeSet::new(),
-            tumbling_windows: 1.0,
-            chain_tumbling_window_width_ms: None,
-            raw_rows_span_ms: None,
-            raw_rows_per_ms: None,
-            folded_per_row: None,
-            raw_rows_short_of_range: None,
-            state_data_span_ms: None,
-            raw_rows_shifted_back_ms: 0,
-            states_last_merged: false,
-            state_input_rows: None,
-        },
-    };
-    let row_schema = Schema::new(vec![
-        Field::plain("ts", DataType::Timestamp, false),
-        Field::plain("value", DataType::Float64, false),
-    ]);
-    let kept_bytes = |retention_ms: u64| {
-        let shift = PhysicalASAPDAGNode {
-            output_state: ExecutionDataState::INGESTION_ROWS,
-            lifetime: Lifetime::AcrossEvaluations(StorageMedium::Memory),
-            retention_ms: Some(retention_ms),
-            output_schema: row_schema.clone(),
-            ..node(Payload::NonASAP(NonASAPOp::TimeShift {
-                shift: asap_types::ir::operator::arguments::TimeShift {
-                    offset_ms: 90_000,
-                    at: None,
-                },
-                child: 0,
-            }))
-        };
-        node_resource_usage_and_cost(
-            &shift,
-            std::slice::from_ref(&one_second_of_rows),
-            (1, 1.0),
-            None,
-            None,
-            &data,
-            &settings,
-        )
-        .unwrap()
-        .cost
-        .memory_and_disk
-        .peak_memory_bytes
-    };
-    let row_width_bytes = row_bytes(&row_schema);
-    assert!(row_width_bytes > 0);
-    assert_eq!(kept_bytes(390_000), 390_000 * row_width_bytes);
-    assert_eq!(kept_bytes(690_000), 690_000 * row_width_bytes);
-}
-
 /// A view materialized across evaluations without a retention is read
 /// unbounded (here `sum_over_time(m[5m] offset -5m)`: a `TimeShift` by
 /// -5 m over the arriving rows, which no retention covers), so nothing
@@ -3872,40 +3791,6 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
         None,
         &gauge,
     );
-
-    // An ingestion-time view of raw rows, kept for 390 s.
-    let mut view_data =
-        DataWorkload::sampled_every(["m".to_string()], asap_types::workload::DurationMs(1_000));
-    for facts in view_data.sources.values_mut() {
-        facts.series_count = Some(1_000);
-    }
-    let m_scan = node(metric_scan("m"));
-    let view = PhysicalASAPDAGNode {
-        output_state: ExecutionDataState::INGESTION_ROWS,
-        lifetime: Lifetime::AcrossEvaluations(StorageMedium::Memory),
-        retention_ms: Some(390_000),
-        output_schema: Schema::new(vec![
-            Field::plain("ts", DataType::Timestamp, false),
-            Field::plain("value", DataType::Float64, false),
-        ]),
-        ..node(Payload::NonASAP(NonASAPOp::TimeShift {
-            shift: asap_types::ir::operator::arguments::TimeShift {
-                offset_ms: 90_000,
-                at: None,
-            },
-            child: 0,
-        }))
-    };
-    let mut one_second_of_rows = raw_rows(&m_scan, "m", 1_000, 1_000);
-    one_second_of_rows.output_facts.statistics.bytes = 64_000;
-    one_second_of_rows.output_facts.raw_rows_span_ms = None;
-    check(
-        "ingestion-time view of raw rows",
-        &view,
-        &[one_second_of_rows],
-        None,
-        &view_data,
-    );
 }
 
 /// A refit of one constant changes the charge by its units times the
@@ -4961,4 +4846,45 @@ fn a_negating_projection_drops_the_non_negative_fact() {
     assert!(!negated.non_negative);
     assert_eq!(negated.rows_per_state(), Some(300));
     assert!(projected(ScalarExpr::Column(0)).non_negative);
+}
+
+/// A `Scan` of `m` (1,000 series sampled every second) kept at ingestion
+/// time for 390 s scans the 1,000 rows arriving each second, as the same
+/// `Scan` not kept does, and its detail says so; its readers read the
+/// 390,000 rows it keeps.
+#[test]
+fn a_scan_kept_at_ingestion_time_describes_the_rows_it_scans() {
+    use asap_types::workload::DurationMs;
+    let settings = CostInputs::default();
+    let mut data = DataWorkload::sampled_every(["m".to_string()], DurationMs(1_000));
+    for facts in data.sources.values_mut() {
+        facts.series_count = Some(1_000);
+    }
+    let usage = |lifetime: Lifetime, retention_ms: Option<u64>| {
+        let scan = PhysicalASAPDAGNode {
+            output_state: ExecutionDataState::INGESTION_ROWS,
+            lifetime,
+            retention_ms,
+            ..node(metric_scan("m"))
+        };
+        let usage =
+            node_resource_usage_and_cost(&scan, &[], (1, 1.0), None, None, &data, &settings)
+                .unwrap();
+        (
+            usage.cost.detail,
+            usage.cpu_ops_per_second,
+            usage.output_facts.statistics.rows,
+        )
+    };
+    let (kept_detail, kept_cpu_ops_per_second, kept_rows_read) = usage(
+        Lifetime::AcrossEvaluations(StorageMedium::Memory),
+        Some(390_000),
+    );
+    let (_, arriving_cpu_ops_per_second, _) = usage(Lifetime::None, None);
+    assert!(
+        kept_detail.starts_with("scan 1000 samples"),
+        "{kept_detail}"
+    );
+    assert_eq!(kept_cpu_ops_per_second, arriving_cpu_ops_per_second);
+    assert_eq!(kept_rows_read, 390_000);
 }

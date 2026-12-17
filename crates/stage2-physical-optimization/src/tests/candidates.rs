@@ -6,7 +6,7 @@ use asap_types::deployment_capabilities::{
     CandidateExclusion, DeploymentCapabilities, ExclusionSource, SupportedSummary,
 };
 use asap_types::ir::operator::arguments::{AtModifier, Reduction, Source};
-use asap_types::ir::operator::OperatorKind;
+use asap_types::ir::operator::{AggIntent, OperatorKind};
 use asap_types::ir::properties::ExecutionTiming::QueryTime;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
@@ -16,7 +16,7 @@ use asap_types::summary_type::{
     EntityIdentity, ExactKind, SketchAlgorithm, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
 use asap_types::test_support::memo_builders::{group, query, scan_group};
-use asap_types::test_support::memo_fixtures::{range, shift, state};
+use asap_types::test_support::memo_fixtures::{aggregate, range, shift, state};
 use asap_types::workload::{DataArrival, DataWorkload, SourceFacts};
 
 use super::{
@@ -31,7 +31,8 @@ use crate::test_fixtures::{
 /// Query A over ingesting data, everything retained. Time-dependent
 /// candidates (the last minute, the build over it, the merge, the windows,
 /// the readout) run only at query time; on the 60 s grid they may be
-/// materialized across evaluations. The scan and the chain are
+/// materialized across evaluations, except the last minute of raw rows,
+/// kept as the scan's raw data instead. The scan and the chain are
 /// time-independent, so ingestion time is offered too, and so is
 /// `AcrossEvaluations` without a grid: kept up to date at ingestion time,
 /// their result is final at any time (`PhysicalASAPMemoCandidates::delivers_on`). A
@@ -43,8 +44,11 @@ fn offers_each_candidate_its_timings_and_lifetimes() {
     let example = example();
     let physical = generate(&example.logical, &ingesting(None), &retaining_everything());
     let query_time = physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS]);
+    assert_eq!(
+        offered(&physical, example.last_minute),
+        physical_properties_list(&[QT_NONE, QT_ONE])
+    );
     for candidate in [
-        example.last_minute,
         example.build,
         example.merge,
         example.windows,
@@ -471,7 +475,9 @@ fn a_counter_state_runs_at_ingestion_time_over_ordered_rows() {
 
 /// `topk(5, count by (job) (m))` as a Count-Min heap keyed by `job` and
 /// weighted by the sample value: pruned in every alternative unless the
-/// data declares `m`'s values non-negative, and then offered.
+/// data declares `m`'s values non-negative, and then offered. Built over
+/// every raw row, through no window, it runs at query time only
+/// (`group::can_keep_across_evaluations`).
 #[test]
 fn a_count_min_build_needs_weights_proven_non_negative() {
     let heap = |column_signs: BTreeMap<String, ValueSign>| {
@@ -521,7 +527,7 @@ fn a_count_min_build_needs_weights_proven_non_negative() {
     assert_eq!(
         unproven,
         pruned_with(
-            &[QT_NONE, QT_ONE, QT_ACROSS, IT_ACROSS],
+            &[QT_NONE, QT_ONE],
             PruneReason::CountMinWeightsNotProvenNonNegative
         )
     );
@@ -529,10 +535,7 @@ fn a_count_min_build_needs_weights_proven_non_negative() {
         "value".to_string(),
         ValueSign::NonNegative,
     )]));
-    assert_eq!(
-        kept,
-        physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS, IT_ACROSS])
-    );
+    assert_eq!(kept, physical_properties_list(&[QT_NONE, QT_ONE]));
     assert_eq!(unproven, vec![]);
 }
 
@@ -618,4 +621,152 @@ fn a_time_independent_group_without_a_grid_is_materialized_across_evaluations() 
     );
     assert!(offered(&physical, pinned).contains(&properties(IT_NONE)));
     assert_eq!(pruned(&physical, pinned), vec![]);
+}
+
+/// `x offset 30s`: the shift's rows are the scan's raw rows, read through
+/// no window, so it is not materialized across evaluations: a runtime
+/// keeps raw rows only as the scan's raw data, and a view reading a scan
+/// outside a window cannot be refreshed
+/// (`InstallableDagError::ViewReadsUnwindowedSource`). The scan still is,
+/// at ingestion time only as kept raw data: no ingestion-time candidate
+/// reads its rows.
+#[test]
+fn a_shift_of_raw_rows_is_not_kept_across_evaluations() {
+    let mut memo = memo();
+    let scan = scan_group(&mut memo, "x", &[], vec![]);
+    let shifted = group(&mut memo, shift(30_000, None, scan));
+    let lookback = group(&mut memo, range(100, shifted));
+    query(&mut memo, lookback, None);
+    let [scan, shifted, lookback] = [scan, shifted, lookback].map(|group| candidate_id(group, 0));
+    let evaluation_grid_of_group = vec![GRID_60S; memo.groups().len()];
+    let logical = logical(
+        memo,
+        vec![
+            edge(scan, shifted, 0, true),
+            edge(shifted, lookback, 0, true),
+        ],
+        evaluation_grid_of_group,
+    );
+    let physical = generate(&logical, &ingesting(None), &retaining_everything());
+    assert_eq!(
+        offered(&physical, shifted),
+        physical_properties_list(&[QT_NONE, QT_ONE])
+    );
+    assert!(!any_across_evaluations(
+        pruned(&physical, shifted)
+            .iter()
+            .map(|(properties, _)| properties)
+    ));
+    assert_eq!(
+        offered(&physical, scan),
+        physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS, IT_ACROSS])
+    );
+}
+
+/// `count(*)` over every row of a table: the count is computed from raw
+/// rows read through no window, so neither it nor a projection of it is
+/// materialized across evaluations: no runtime refreshes a result over
+/// every row. The scan still is.
+#[test]
+fn a_result_computed_from_raw_rows_outside_a_window_is_not_kept_across_evaluations() {
+    let mut memo = memo();
+    let scan = scan_group(&mut memo, "x", &[], vec![]);
+    let count = group(
+        &mut memo,
+        aggregate(
+            Reduction::Reduce(Default::default()),
+            AggIntent::Count,
+            scan,
+        ),
+    );
+    let projected = group(
+        &mut memo,
+        Operator::NonASAP(NonASAPOp::Project {
+            cols: vec![],
+            child: count,
+        }),
+    );
+    query(&mut memo, projected, None);
+    let [scan, count, projected] = [scan, count, projected].map(|group| candidate_id(group, 0));
+    let evaluation_grid_of_group = vec![GRID_60S; memo.groups().len()];
+    let logical = logical(
+        memo,
+        vec![edge(scan, count, 0, true), edge(count, projected, 0, true)],
+        evaluation_grid_of_group,
+    );
+    let physical = generate(&logical, &ingesting(None), &retaining_everything());
+    for candidate in [count, projected] {
+        let alternatives = offered(&physical, candidate);
+        let pruned_alternatives = pruned(&physical, candidate);
+        assert!(
+            !any_across_evaluations(
+                alternatives
+                    .iter()
+                    .chain(pruned_alternatives.iter().map(|(properties, _)| properties))
+            ),
+            "{candidate:?}: {alternatives:?}"
+        );
+    }
+    assert!(offered(&physical, scan).contains(&properties(IT_ACROSS)));
+}
+
+/// A `Max` state over every raw row of `x` (a `SummaryAgg` straight over
+/// the scan), over the shifted rows of `x offset 30s`, or the last minute
+/// of raw rows itself, is not offered `AcrossEvaluations`: a summary state
+/// over every row has no window a runtime refreshes it by, and a window of
+/// raw rows is kept as the scan's raw data, not as a view. A `Max` state
+/// over the last minute is.
+#[test]
+fn no_state_over_raw_rows_outside_a_window_is_kept_across_evaluations() {
+    let mut memo = memo();
+    let scan = scan_group(&mut memo, "x", &[], vec![]);
+    let whole_stream_max = group(&mut memo, state(FieldDataType::exact(ExactKind::Max), scan));
+    let shifted = group(&mut memo, shift(30_000, None, scan));
+    let shifted_max = group(
+        &mut memo,
+        state(FieldDataType::exact(ExactKind::Max), shifted),
+    );
+    let last_minute = group(&mut memo, range(60_000, scan));
+    let last_minute_max = group(
+        &mut memo,
+        state(FieldDataType::exact(ExactKind::Max), last_minute),
+    );
+    for root in [whole_stream_max, shifted_max, last_minute_max] {
+        query(&mut memo, root, None);
+    }
+    let [scan, whole_stream_max, shifted, shifted_max, last_minute, last_minute_max] = [
+        scan,
+        whole_stream_max,
+        shifted,
+        shifted_max,
+        last_minute,
+        last_minute_max,
+    ]
+    .map(|group| candidate_id(group, 0));
+    let evaluation_grid_of_group = vec![GRID_60S; memo.groups().len()];
+    let logical = logical(
+        memo,
+        vec![
+            edge(scan, whole_stream_max, 0, true),
+            edge(scan, shifted, 0, true),
+            edge(shifted, shifted_max, 0, true),
+            edge(scan, last_minute, 0, true),
+            edge(last_minute, last_minute_max, 0, true),
+        ],
+        evaluation_grid_of_group,
+    );
+    let physical = generate(&logical, &ingesting(None), &retaining_everything());
+    for candidate in [whole_stream_max, shifted_max, last_minute] {
+        let alternatives = offered(&physical, candidate);
+        let pruned_alternatives = pruned(&physical, candidate);
+        assert!(
+            !any_across_evaluations(
+                alternatives
+                    .iter()
+                    .chain(pruned_alternatives.iter().map(|(properties, _)| properties))
+            ),
+            "{candidate:?}: {alternatives:?}"
+        );
+    }
+    assert!(any_across_evaluations(&offered(&physical, last_minute_max)));
 }

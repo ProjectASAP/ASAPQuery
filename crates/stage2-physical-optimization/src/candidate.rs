@@ -49,9 +49,10 @@ pub(super) struct OfferedPhysicalProperties {
 ///   candidate's group is time-independent or an input of one) and, for a
 ///   counter state, when its rows arrive in timestamp order or within a
 ///   known bound ([`ingestion_row_order`] is not `Unordered`);
-/// - `AcrossEvaluations` only when `across_evaluations_offered_for_group`
-///   (a chain, a group on a known grid or a time-independent group, not
-///   read under an absolute `@ T`);
+/// - `AcrossEvaluations` only when `across_evaluations_offered` (a chain,
+///   a group on a known grid or a time-independent group, not read under
+///   an absolute `@ T`, and a candidate a runtime can keep across
+///   evaluations, `group::can_keep_across_evaluations`);
 /// - (IngestionTime, None) not for a summary build (`SummaryAgg`, a chain,
 ///   `MaintainPopulation`): fed at ingestion time, it keeps its state
 ///   between batches, so it is materialized;
@@ -70,7 +71,7 @@ pub(super) fn offered_physical_properties(
     memo: &Memo,
     candidate: CandidateForMemoGroupId,
     ingestion_time_offered_for_group: bool,
-    across_evaluations_offered_for_group: bool,
+    across_evaluations_offered: bool,
     one_evaluation_offered: bool,
     data: &DataWorkload,
     exclusions: &[DeploymentExclusion],
@@ -113,7 +114,7 @@ pub(super) fn offered_physical_properties(
         }
         for lifetime in LIFETIMES {
             let across_evaluations = matches!(lifetime, Lifetime::AcrossEvaluations(_));
-            if across_evaluations && !across_evaluations_offered_for_group {
+            if across_evaluations && !across_evaluations_offered {
                 continue;
             }
             if matches!(lifetime, Lifetime::OneEvaluation(_)) && !one_evaluation_offered {

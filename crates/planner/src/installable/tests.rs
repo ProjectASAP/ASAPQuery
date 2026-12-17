@@ -59,27 +59,12 @@ async fn view_refreshes_compile_only_the_nodes_below_them() {
     );
 }
 
-/// The plan of the `sum_over_time(latency[1h])` panel as Stage 3 builds
-/// it: a chain of 10-minute windows of exact sums per `job` over
-/// `latency`, built at ingestion and retained for `chain_retention_ms`,
-/// read through `TimeRange(1h)` by a merge and its finalization at query
-/// time; and the chain's node id. With `shift_view` `(offset_ms,
-/// retention_ms)`, the `TimeRange` reads the chain through a `TimeShift`
-/// by `offset_ms`, materialized at ingestion and retained for
-/// `retention_ms`.
-fn chain_plan(
-    chain_retention_ms: Option<u64>,
-    shift_view: Option<(i64, u64)>,
-) -> (PhysicalASAPDAG, PhysicalASAPNodeId) {
-    use asap_types::ir::operator::{Reduction, Source};
-    use asap_types::ir::scalar::ColumnRef;
-    use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
-    use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, TimeRangeKind};
-    use asap_types::plan::physical_asap_dag::ViewCoverage;
-    use asap_types::stages::{Lifetime, StorageMedium};
-    use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
-    let node = |operator| OperatorNode::new_shared(operator).unwrap();
-    let scan = node(Operator::NonASAP(NonASAPOp::Scan {
+/// A `Scan` of `latency(job, ts, value)`.
+fn latency_scan() -> Rc<asap_types::ir::OperatorNode> {
+    use asap_types::ir::operator::Source;
+    use asap_types::ir::schema::{DataType, Field, Schema};
+    use asap_types::ir::{NonASAPOp, Operator, OperatorNode};
+    OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::Scan {
         source: Source::TimeSeries {
             metric: "latency".into(),
         },
@@ -93,7 +78,30 @@ fn chain_plan(
             1,
             vec![],
         ),
-    }));
+    }))
+    .unwrap()
+}
+
+/// The plan of the `sum_over_time(latency[1h])` panel as Stage 3 builds
+/// it: a chain of 10-minute windows of exact sums per `job` over
+/// `latency`, built at ingestion and retained for `chain_retention_ms`,
+/// read through `TimeRange(1h)` by a merge and its finalization at query
+/// time; and the chain's node id. With `shift_view` `(offset_ms,
+/// retention_ms)`, the `TimeRange` reads the chain through a `TimeShift`
+/// by `offset_ms`, materialized at ingestion and retained for
+/// `retention_ms`.
+fn chain_plan(
+    chain_retention_ms: Option<u64>,
+    shift_view: Option<(i64, u64)>,
+) -> (PhysicalASAPDAG, PhysicalASAPNodeId) {
+    use asap_types::ir::operator::Reduction;
+    use asap_types::ir::scalar::ColumnRef;
+    use asap_types::ir::schema::FieldDataType;
+    use asap_types::ir::{ASAPOp, NonASAPOp, Operator, QueryRoot, TimeRangeKind};
+    use asap_types::plan::physical_asap_dag::ViewCoverage;
+    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
+    let scan = latency_scan();
     let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
         child: scan,
         summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
@@ -341,8 +349,7 @@ fn unrestricted_summaries_default_to_the_executors_families() {
 fn a_root_time_shift_is_read_whole_by_the_installer_not_by_the_cost() {
     use asap_types::ir::operator::Source;
     use asap_types::ir::schema::{DataType, Field, Schema};
-    use asap_types::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot};
-    let node = |operator| OperatorNode::new_shared(operator).unwrap();
+    use asap_types::ir::{NonASAPOp, Operator, QueryRoot};
     let scan = node(Operator::NonASAP(NonASAPOp::Scan {
         source: Source::TimeSeries {
             metric: "latency".into(),
@@ -423,4 +430,242 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
         InstallablePlan::of_dag(output.plan, Vec::new()),
         Err(InstallablePlanError::QueriesDoNotMatchRoots { roots: 1 })
     ));
+}
+
+/// `a offset 30s` every 15 s over 200 gauge series sampled every 100 ms,
+/// as a workload.
+fn shifted_instant_selector() -> crate::PlanningWorkload {
+    serde_json::from_str(
+        r#"{"query_workload": {"language": "promql", "repeating_queries": [{
+              "query": "a offset 30s",
+              "demand": {"fixed_interval_at": {"interval": 15000, "evaluation_phase": 0}},
+              "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.3}},
+              "predictability": {"predictable": {"known_at": null}}}]},
+            "data_workload": {"arrival": {"ingesting": {"rows_per_second": 2000.0}},
+              "sources": {"a": {"series_count": 200, "metric_type": "gauge",
+                  "sample_interval": 100}}}}"#,
+    )
+    .unwrap()
+}
+
+/// Cost model 3 choosing by the lowest mean latency keeps the raw data of
+/// `a` and shifts it at query time, not the shifted raw rows of
+/// `a offset 30s` as a view, which no runtime can refresh: the plan
+/// installs.
+#[tokio::test]
+async fn a_shifted_instant_selector_installs_under_the_lowest_mean_latency() {
+    let workload = shifted_instant_selector();
+    let cost_inputs: asap_cost::CostInputs = serde_json::from_str(
+        r#"{"cost_model": {"cluster_capacity": {"memory_bytes": 68719476736,
+              "disk_bytes": 214748364800, "cpu_cores": null,
+              "objective": "lowest_mean_latency"}},
+            "latency_calibration": "uncalibrated_for_testing"}"#,
+    )
+    .unwrap();
+    let (plan, _) = plan_installable(crate::UserInput::new(
+        &workload,
+        crate::FrontendInput::Promql,
+        crate::PlanningModels::builtin().with_cost_inputs(&cost_inputs),
+    ))
+    .await
+    .expect("an installable plan");
+    plan.validate().unwrap();
+}
+
+/// A deployment that keeps no raw data cannot answer `a offset 30s`, as it
+/// cannot answer `a`: planning says so up front, naming the capability,
+/// before installation.
+#[tokio::test]
+async fn a_shifted_instant_selector_without_raw_data_is_refused_by_the_capability() {
+    let workload = shifted_instant_selector();
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let refused = plan_installable(crate::UserInput::new(
+        &workload,
+        crate::FrontendInput::Promql,
+        crate::PlanningModels::builtin().with_deployment_capabilities(&capabilities),
+    ))
+    .await
+    .expect_err("no candidate answers the query without raw data");
+    assert!(
+        !matches!(refused, crate::PlanError::Installable(_)),
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("raw_data_not_retained"),
+        "{refused}"
+    );
+}
+
+/// The plan whose root query reads `root`, over a `Scan` of `latency`,
+/// with `view` kept across evaluations as Stage 3 would keep it: run at
+/// `timing`, with the nodes below it, retained 0 ms; and `view`'s node id.
+fn view_over_latency(
+    view: &Rc<asap_types::ir::OperatorNode>,
+    root: Rc<asap_types::ir::OperatorNode>,
+    timing: ExecutionTiming,
+) -> (PhysicalASAPDAG, PhysicalASAPNodeId) {
+    use asap_types::ir::QueryRoot;
+    use asap_types::plan::physical_asap_dag::ViewCoverage;
+    use asap_types::stages::{Lifetime, StorageMedium};
+    let (mut dag, nodes) =
+        asap_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
+            QueryRoot::Operator(root),
+        ])
+        .unwrap();
+    let view_id = nodes.iter().position(|n| Rc::ptr_eq(n, view)).unwrap();
+    let mut below = vec![view_id];
+    let mut pending = vec![view_id];
+    while let Some(id) = pending.pop() {
+        for edge in dag.edges.iter().filter(|edge| edge.consumer == id) {
+            below.push(edge.producer);
+            pending.push(edge.producer);
+        }
+    }
+    for node in &mut dag.nodes {
+        if node.id == view_id {
+            node.lifetime = Lifetime::AcrossEvaluations(StorageMedium::Memory);
+            node.retention_ms = Some(0);
+            node.view_coverage = Some(ViewCoverage::new("latency".into(), vec![]));
+        }
+        if below.contains(&node.id) {
+            node.output_state.timing = timing;
+        }
+    }
+    for edge in &mut dag.edges {
+        if below.contains(&edge.producer) {
+            edge.data_state_mut().timing = timing;
+        }
+    }
+    (dag, view_id)
+}
+
+/// A `SummaryAgg` of `sum by (job)` over `input`.
+fn sum_by_job(input: Rc<asap_types::ir::OperatorNode>) -> Rc<asap_types::ir::OperatorNode> {
+    use asap_types::ir::operator::Reduction;
+    use asap_types::ir::scalar::ColumnRef;
+    use asap_types::ir::schema::FieldDataType;
+    use asap_types::ir::{ASAPOp, Operator};
+    use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
+    node(Operator::ASAP(ASAPOp::SummaryAgg {
+        child: input,
+        summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+    }))
+}
+
+/// `operator` as a node.
+fn node(
+    operator: asap_types::ir::Operator<Rc<asap_types::ir::OperatorNode>>,
+) -> Rc<asap_types::ir::OperatorNode> {
+    asap_types::ir::OperatorNode::new_shared(operator).unwrap()
+}
+
+/// The finalized sums of `state`.
+fn finalized(state: Rc<asap_types::ir::OperatorNode>) -> Rc<asap_types::ir::OperatorNode> {
+    node(asap_types::ir::Operator::ASAP(
+        asap_types::ir::ASAPOp::FinalizeExactAccumulator {
+            child: state,
+            counter_readout: None,
+        },
+    ))
+}
+
+/// `latency offset 30s`'s shift of the raw rows.
+fn shifted_latency() -> Rc<asap_types::ir::OperatorNode> {
+    node(asap_types::ir::Operator::NonASAP(
+        asap_types::ir::NonASAPOp::TimeShift {
+            shift: asap_types::ir::operator::arguments::TimeShift {
+                offset_ms: 30_000,
+                at: None,
+            },
+            child: latency_scan(),
+        },
+    ))
+}
+
+/// Installation refuses, as Stage 2 never offers, a view whose rows are
+/// a `Scan`'s raw rows read through no window, or computed from them
+/// (`ViewReadsUnwindowedSource`): the shift of `latency offset 30s`, a
+/// `sum by (job)` state of every row and of the shifted rows, a projection
+/// of `count(*)` over every row, and the last minute of raw rows
+/// (`latency[1m]`, the raw data a runtime keeps for the `Scan` instead).
+#[test]
+fn views_of_raw_rows_outside_a_window_are_refused() {
+    use asap_types::ir::operator::{AggIntent, Reduction};
+    use asap_types::ir::scalar::{ProjectItem, ScalarExpr};
+    use asap_types::ir::{NonASAPOp, Operator, Slot, TimeRangeKind};
+    let shift = shifted_latency();
+    let shift_read = node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(std::time::Duration::from_millis(100)),
+        kind: TimeRangeKind::Range,
+        child: shift.clone(),
+    }));
+    let whole_stream_sum = sum_by_job(latency_scan());
+    let shifted_sum = sum_by_job(shifted_latency());
+    let count = node(Operator::NonASAP(NonASAPOp::Aggregate {
+        reduction: Slot::Value(Reduction::Reduce(Default::default())),
+        measures: vec![Slot::Value(AggIntent::Count)],
+        output_names: vec![String::new()],
+        filters: vec![],
+        having: None,
+        child: latency_scan(),
+    }));
+    let projected_count = node(Operator::NonASAP(NonASAPOp::Project {
+        cols: vec![ProjectItem {
+            alias: Some("count".into()),
+            expr: ScalarExpr::Column(0),
+        }],
+        child: count.clone(),
+    }));
+    let last_minute = node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(std::time::Duration::from_secs(60)),
+        kind: TimeRangeKind::Range,
+        child: latency_scan(),
+    }));
+    let max_of_last_minute = node(Operator::NonASAP(NonASAPOp::Aggregate {
+        reduction: Slot::Value(Reduction::Reduce(Default::default())),
+        measures: vec![Slot::Value(AggIntent::Max { col: None })],
+        output_names: vec![String::new()],
+        filters: vec![],
+        having: None,
+        child: last_minute.clone(),
+    }));
+    let at_ingestion = ExecutionTiming::IngestionTime;
+    for (name, (dag, view)) in [
+        ("shift", view_over_latency(&shift, shift_read, at_ingestion)),
+        (
+            "sum of every row",
+            view_over_latency(
+                &whole_stream_sum,
+                finalized(whole_stream_sum.clone()),
+                at_ingestion,
+            ),
+        ),
+        (
+            "sum of shifted rows",
+            view_over_latency(&shifted_sum, finalized(shifted_sum.clone()), at_ingestion),
+        ),
+        (
+            "projected count",
+            view_over_latency(&projected_count, projected_count.clone(), at_ingestion),
+        ),
+        (
+            "last minute",
+            view_over_latency(&last_minute, max_of_last_minute, ExecutionTiming::QueryTime),
+        ),
+    ] {
+        assert!(
+            matches!(
+                dag.materialized_views(),
+                Err(InstallableDagError::ViewReadsUnwindowedSource { node_id }) if node_id == view
+            ),
+            "{name}: {:?}",
+            dag.materialized_views()
+        );
+    }
 }

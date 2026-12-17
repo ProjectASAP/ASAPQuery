@@ -199,17 +199,13 @@ pub fn plan_cost(
         .iter()
         .map(|node| (node.id, node.producers()))
         .collect();
-    let first_input_of = |id: PhysicalASAPNodeId| {
-        let input = producers_of[&id].first()?;
-        Some(&nodes[input].payload)
-    };
     // Each node keeping raw rows at ingestion, not stored: what an
     // ingestion-time reader of it reads, one batch
     // ([`reads_one_batch_of`]).
     let one_batch_nodes: HashMap<PhysicalASAPNodeId, PhysicalASAPDAGNode> = dag
         .nodes
         .iter()
-        .filter(|node| node.keeps_raw_rows_at_ingestion(first_input_of(node.id)))
+        .filter(|node| node.keeps_raw_rows_at_ingestion())
         .map(|node| {
             let mut one_batch = node.clone();
             one_batch.lifetime = Lifetime::None;
@@ -287,7 +283,7 @@ pub fn plan_cost(
         let views: Vec<ProducerOutput<'_>> = producers_of[&node.id]
             .iter()
             .map(|p| {
-                let read = match reads_one_batch_of(node, nodes[p], first_input_of(*p)) {
+                let read = match reads_one_batch_of(node, nodes[p]) {
                     true => &one_batch[p],
                     false => &costed[p],
                 };

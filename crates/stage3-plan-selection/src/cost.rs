@@ -788,7 +788,7 @@ pub(crate) fn execution_quantities(
             // At the consumer's context grid, as its own cost (`at_rate`).
             let evaluation_grid = context_grid(selectable.executions()[consumer].context);
             let mut inputs = inputs_at(c, evaluation_grid)?;
-            if !reads_one_batch_of(physical, &nodes, c, u) {
+            if !reads_one_batch_of(&nodes, c, u) {
                 inputs[e.input_index_of_consumer] = cover_output_at(u, evaluation_grid)
                     .unwrap_or_else(|| {
                         produced.producer_output(&nodes[u.0].payload, &nodes[u.0].output_schema)
@@ -1052,7 +1052,7 @@ fn baseline_inputs<'a>(
                     .admissible_edges_into(v, i)
                     .iter()
                     .map(|&edge| physical.edge(edge).producer_candidate_id)
-                    .filter(|&u| !reads_one_batch_of(physical, nodes, v, u))
+                    .filter(|&u| !reads_one_batch_of(nodes, v, u))
                     .filter_map(|u| Some((&nodes[u.0], usage[u.0].as_ref()?.as_ref().ok()?))),
             )
         })
@@ -1060,22 +1060,14 @@ fn baseline_inputs<'a>(
 }
 
 /// Whether consumer `c` reads only one batch of producer `u`'s output
-/// ([`asap_cost::reads_one_batch_of`], over `u`'s input group's
-/// operator): such an edge costs what reading a `Scan` that is not
-/// materialized does.
+/// ([`asap_cost::reads_one_batch_of`]): such an edge costs what reading a
+/// `Scan` that is not materialized does.
 fn reads_one_batch_of(
-    physical: &PhysicalASAPMemoCandidates,
     nodes: &[PhysicalASAPDAGNode],
     c: PhysicalCandidateId,
     u: PhysicalCandidateId,
 ) -> bool {
-    let memo = &physical.logical_candidates.memo;
-    let input = physical
-        .operator(u)
-        .children()
-        .first()
-        .map(|group| &memo.groups()[group.0 as usize].expression);
-    asap_cost::reads_one_batch_of(&nodes[c.0], &nodes[u.0], input)
+    asap_cost::reads_one_batch_of(&nodes[c.0], &nodes[u.0])
 }
 
 /// An input's logical output over its readable costed candidates' `usages`: the most

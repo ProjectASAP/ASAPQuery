@@ -46,10 +46,13 @@ use candidate::{offered_physical_properties, OfferedPhysicalProperties};
 /// not retained), then those that cannot be built or that no query output
 /// can read ([`pruning`]). Not offered and not recorded: a value outside a
 /// dimension's declared value set (`AcrossEvaluations` on a candidate of a
-/// time-dependent group with no known grid), and, under
+/// time-dependent group with no known grid, or on a candidate a runtime
+/// cannot keep, as the `TimeShift` of `m offset 30s` or `COUNT(*)` over
+/// every row of a table), and, under
 /// `search_space_pruning`'s `one_evaluation_by_readers` (rule 5),
 /// `OneEvaluation` on a candidate at most one reader reads in an
-/// evaluation. Costs nothing, and cannot fail; alignment with each
+/// evaluation. Costs nothing, and cannot fail on Pass 2's output, whose
+/// memo has no cycle; alignment with each
 /// execution context is Stage 3's check
 /// (`PhysicalASAPMemoCandidates::delivers_on`).
 pub fn generate_physical_asap_memo_candidates(
@@ -71,6 +74,7 @@ pub fn generate_physical_asap_memo_candidates(
     let ingestion_time_offered = group::ingestion_time_offered_per_group(logical, &eliminated);
     let across_evaluations_offered =
         group::across_evaluations_offered_per_group(logical, &eliminated);
+    let reads_raw_data_outside_window = group::reads_raw_data_outside_window_per_group(memo);
     let mut pruned_candidates = Vec::new();
     // Levels 3 and 4: the offered alternatives, before pruning, and the
     // alternatives of each logical candidate (a range of `alternatives`).
@@ -78,7 +82,7 @@ pub fn generate_physical_asap_memo_candidates(
     let mut alternatives_of_logical_candidate: HashMap<CandidateForMemoGroupId, Range<usize>> =
         HashMap::new();
     for (group_index, group) in memo.groups().iter().enumerate() {
-        for index_in_group in 0..group.candidates.len() {
+        for (index_in_group, candidate) in group.candidates.iter().enumerate() {
             let logical_candidate_id = CandidateForMemoGroupId {
                 group: MemoGroupId(group_index as u32),
                 index_in_group,
@@ -87,6 +91,7 @@ pub fn generate_physical_asap_memo_candidates(
                 continue;
             }
             let first = alternatives.len();
+            let operator = &candidate.expression.operator;
             for OfferedPhysicalProperties {
                 physical_properties,
                 prune_reason,
@@ -94,7 +99,8 @@ pub fn generate_physical_asap_memo_candidates(
                 memo,
                 logical_candidate_id,
                 ingestion_time_offered[group_index],
-                across_evaluations_offered[group_index],
+                across_evaluations_offered[group_index]
+                    && group::can_keep_across_evaluations(operator, &reads_raw_data_outside_window),
                 one_evaluation_offered
                     .as_ref()
                     .is_none_or(|offered| offered.contains(&logical_candidate_id)),

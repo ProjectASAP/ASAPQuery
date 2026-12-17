@@ -533,18 +533,13 @@ impl<'a> NodeResourceUsageAndCost<'a> {
 
 /// Whether `consumer` reads only one batch of `producer`'s output: it runs
 /// at ingestion time and `producer` keeps raw rows stored at ingestion
-/// (`PhysicalASAPDAGNode::keeps_raw_rows_at_ingestion`, over
-/// `producer_input`, its first producer's operator), whose output is the
-/// rows it retains, what a query-time reader reads. Such a reader reads
+/// (`PhysicalASAPDAGNode::keeps_raw_rows_at_ingestion`), whose output is
+/// the rows it retains, what a query-time reader reads. Such a reader reads
 /// the arriving batch, as from a `Scan` that is not materialized; Stage 3
 /// and [`plan_cost`](crate::plan_cost) both cost it so.
-pub fn reads_one_batch_of<C>(
-    consumer: &PhysicalASAPDAGNode,
-    producer: &PhysicalASAPDAGNode,
-    producer_input: Option<&Operator<C>>,
-) -> bool {
+pub fn reads_one_batch_of(consumer: &PhysicalASAPDAGNode, producer: &PhysicalASAPDAGNode) -> bool {
     consumer.output_state.timing == ExecutionTiming::IngestionTime
-        && producer.keeps_raw_rows_at_ingestion(producer_input)
+        && producer.keeps_raw_rows_at_ingestion()
 }
 
 /// An in-memory ingestion-time view's windows under a window cache
@@ -588,8 +583,8 @@ pub fn output_interval_ms<C>(payload: &Operator<C>, window_ms: Option<u64>) -> u
 /// most offset + range its consumers read ([`read_back_ms`](crate::read_back_ms) without a span;
 /// `None`: it reads what it retains). A materialized node keeps what its
 /// `retention_ms` ($h_v$) covers: a tumbling-window chain its windows in
-/// it, a query-time `Scan` and raw rows materialized at ingestion time (a
-/// `Scan`, or a `TimeShift` by an offset over one) their raw rows in it,
+/// it, a query-time `Scan` and a `Scan` materialized at ingestion time
+/// their raw rows in it,
 /// any other view materialized at ingestion time one output per refresh in
 /// it (one second of rows when it maintains no window). The formulas' CPU is scaled by
 /// `settings.frozen_calibration_factor` (1 when unset).
@@ -750,12 +745,10 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     // The rows per ms its sources receive, which its scans and time
     // ranges read, when the data declares an arrival rate.
     let rows_per_ms = source_rows_per_ms(&sources, data);
-    // Raw rows materialized at ingestion time: a `Scan`, or a `TimeShift`
-    // by an offset over one, across evaluations. It is a time-indexed store
-    // its consumers read back in, retaining `retention_ms` ($h_v$) of rows,
-    // which behind an offset includes the offset.
-    let raw_rows_materialized_at_ingestion =
-        node.keeps_raw_rows_at_ingestion(producers.first().map(|producer| producer.payload));
+    // Raw rows materialized at ingestion time: a `Scan` across evaluations.
+    // It is a time-indexed store its consumers read back in, retaining
+    // `retention_ms` ($h_v$) of rows.
+    let raw_rows_materialized_at_ingestion = node.keeps_raw_rows_at_ingestion();
     // The raw rows of its sources back `lookback_ms`: (by arrival rate,
     // when known, by their exact rate, not rounded to whole rows; the rows
     // they hold, when declared).
@@ -1220,6 +1213,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         source_read_bytes: out.bytes,
                     },
                 );
+                let detail = format!("scan {} samples", out.rows);
                 // Raw data materialized at ingestion time: its consumers
                 // read the rows it retains, not one second of them.
                 let out = match raw_rows_materialized_at_ingestion {
@@ -1252,7 +1246,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         .map(|rows_per_ms| (out.rows as f64 / rows_per_ms).round() as u64)
                         .or(lookback),
                 };
-                (out, estimate, format!("scan {} samples", out.rows))
+                (out, estimate, detail)
             }
             NonASAPOp::Aggregate {
                 reduction,
@@ -1460,32 +1454,16 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 );
                 (out, estimate, format!("limit to {} rows", out.rows))
             }
-            NonASAPOp::TimeShift { .. } => {
-                // Raw rows materialized at ingestion time: like a
-                // materialized `Scan`'s, its consumers read the rows it
-                // retains (its retention, its offset included), not one
-                // second of them.
-                let out = match raw_rows_materialized_at_ingestion {
-                    true => {
-                        read_raw_rows_span_ms = node.retention_ms;
-                        read_raw_rows_short_of_range = Some(short_of(node.retention_ms));
-                        raw_retained_rows = raw_rows_back(node.retention_ms);
-                        let source = sources.first().copied().unwrap_or("(none)");
-                        edge(raw_retained_rows.ok_or(retained_without_a_bound(source))?)?
-                    }
-                    false => input,
-                };
-                (
-                    out,
-                    estimate_operator_with_terms(
-                        PhysicalOperator::TimeShift,
-                        OperatorStatistics::PassThrough {
-                            edges: unary(input),
-                        },
-                    ),
-                    format!("time shift: pass {} rows, free", input.rows),
-                )
-            }
+            NonASAPOp::TimeShift { .. } => (
+                input,
+                estimate_operator_with_terms(
+                    PhysicalOperator::TimeShift,
+                    OperatorStatistics::PassThrough {
+                        edges: unary(input),
+                    },
+                ),
+                format!("time shift: pass {} rows, free", input.rows),
+            ),
             NonASAPOp::TimeRangeCover { range, .. } => {
                 // Each level's mean windows per evaluation, its states per
                 // window each: wider levels' states are fewer and larger.
