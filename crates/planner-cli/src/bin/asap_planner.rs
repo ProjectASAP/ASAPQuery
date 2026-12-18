@@ -424,7 +424,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         .and_then(|run| run.run.selection.as_ref().ok())
         .map(|(plan, _)| {
             let query_texts = entries.iter().map(|entry| entry.query.0.clone()).collect();
-            InstallablePlan::of_dag(plan.clone(), query_texts).map_err(|e| e.to_string())
+            InstallablePlan::of_dag(plan.clone(), query_texts, &holes).map_err(|e| e.to_string())
         });
     // Whether the Planner's executor compiles it: reported, never blocking.
     let executor_can_run = installable

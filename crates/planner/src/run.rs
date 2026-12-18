@@ -160,22 +160,19 @@ pub fn run_planning_until(
     settings: PlanSearchSettings,
     until: RunUntil,
 ) -> Result<PlanningRun, PerComputationCandidateError> {
-    run_stages(roots, entries, &[], &[], 0, data, models, settings, until)
+    run_stages(roots, entries, &[], &[], data, models, settings, until)
 }
 
 /// [`run_planning_until`] over queries that read the holes `holes`
 /// declares (`QueryWorkload::holes`), Stage 3 under `group_latency_bounds`
-/// (`QueryWorkload::group_latency_bounds`) and with the last
-/// `optional_query_count` queries optional
-/// (`QueryWorkload::optional_query_count`): Stage 3 answers only the
-/// others. The workload pass (`e2e_plan`) reads both from the workload.
+/// (`QueryWorkload::group_latency_bounds`). The workload pass
+/// (`e2e_plan`) reads both from the workload.
 #[allow(clippy::too_many_arguments)]
 fn run_stages(
     roots: &[QueryRoot],
     entries: &[QueryWorkloadEntry],
     holes: &[Hole],
     group_latency_bounds: &[GroupLatencyBound],
-    optional_query_count: usize,
     data: &DataWorkload,
     models: PlanningModels<'_>,
     settings: PlanSearchSettings,
@@ -275,7 +272,6 @@ fn run_stages(
             physical,
             entries,
             group_latency_bounds,
-            optional_query_count,
             data,
             models.cost_inputs,
             models.deployment_capabilities.final_results_cache(),
@@ -325,7 +321,6 @@ impl OptimizationPass for Stage1ToStage3Pass {
             &entries,
             &workload.query_workload().holes,
             &workload.query_workload().group_latency_bounds,
-            workload.query_workload().optional_query_count,
             &data,
             input.models,
             PlanSearchSettings::default(),

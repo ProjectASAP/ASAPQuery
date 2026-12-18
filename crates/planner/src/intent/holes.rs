@@ -1,195 +1,277 @@
 //! Lowering an intent with its holes in the IR ([`lower_intents_with_holes`]):
-//! each row hole becomes a semi- or anti-join with a `HoleRelation` leaf,
-//! and a weighted choice becomes one query whose differing operator field
-//! is a `Slot::Hole`. No query parameter is left in the result.
+//! each row hole becomes a semi- or anti-join with a `HoleRelation` leaf.
+//! No query parameter is left in the result.
 //!
 //! Each query's text is written with its holes as query parameters
 //! (`host IN ($1)`, `count(*) > $2`), lowered to IR, then rewritten:
 //! parameter `$n` is found by its number, never by a value. A conjunct
 //! comparing with a parameter becomes a join where the conjunct stood:
 //! above a `Scan` whose predicates held it, in place of a `Filter`
-//! conjunct, or above an `Aggregate` whose `HAVING` held it. The
-//! alternatives of a choice are anti-unified: they must be equal
-//! everywhere but at slot positions (`TimeRange.range`, `Limit.n`,
-//! `Quantile.q`, `TopK.k`), and each position that differs becomes the
-//! choice's hole.
+//! conjunct, or above an `Aggregate` whose `HAVING` held it; a join below a
+//! window moves above it. A weighted choice stays one query per
+//! alternative (`q3#0`, `q3#1`), each with its own row holes.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::time::Duration;
 
-use asap_frontend_sil::{Intent, IntentQuery};
+use asap_frontend_sil::sql_without_order_by_and_limit;
+use asap_frontend_sil::{HolePosition, Intent, IntentQuery};
+use asap_frontend_sql::lower_sql;
+use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::operator::arguments::JoinKind;
+use asap_types::ir::operator::hole_join_commutes_with_window;
 use asap_types::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{
-    ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, Predicate, ScalarExpr,
+    ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, Predicate, QueryRoot, ScalarExpr,
 };
-use asap_types::workload::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
-use serde_json::Value;
+use asap_types::workload::{
+    DataWorkload, GroupLatencyBound, Hole, HoleDomain, HoleSource, PlanningWorkload, QueryLanguage,
+    QueryRequirements, QueryWorkload,
+};
 
-use super::{IntentError, IntentRoundQuery, LoweredIntents};
-use crate::SqlCatalog;
+use super::{
+    binder_column, binds_heaviest_values, named_alternative, program_language,
+    promql_lowering_workload, repeating_entry, top_k_parts, IntentError, IntentPlanningOptions,
+    IntentRound, IntentRoundQuery,
+};
+use crate::{PlanError, SqlCatalog};
+use asap_types::workload::parsed_workload::ParsedWorkload;
 
-/// The intents' queries lowered with their holes in the IR (the lowering
-/// with holes): row holes as semi- or anti-joins with a `HoleRelation`
-/// leaf, operator holes as `Slot::Hole`, and no query parameter anywhere.
-/// `plan_intents` plans [`lower_intents`](super::lower_intents)'s workload,
-/// not this one.
+/// The intents lowered with their holes in the IR: the workload
+/// `plan_intents` plans, and how a data plane runs it in rounds.
 #[derive(Debug, Clone)]
 pub struct IntentsWithHoles {
-    /// One per written query that lowers, in round order: a query with a
-    /// weighted choice is one query (`q5`), not one per alternative. The
-    /// workload these queries form has its entries in this order, which an
-    /// upstream hole's `query_index` refers to.
-    pub queries: Vec<QueryWithHoles>,
-    /// The holes the queries read, each declared once: the workload's hole
-    /// table.
-    pub holes: Vec<Hole>,
-    /// The written queries the lowering with holes does not support, with
-    /// the reason: `(query_id, reason)`. Example: a hole under `OR`, or a
-    /// choice whose alternatives differ outside a slot position.
-    pub unsupported: Vec<(String, String)>,
+    /// One entry per planned query (each alternative of a choice), its
+    /// text with query parameters (`host IN ($1)`), on its clock's
+    /// interval at its requested fraction, with its requirements, and its
+    /// root lowered with its holes (`roots()[i]` answers entry `i`);
+    /// `query_workload().holes` is the hole table, `data_workload()` the
+    /// data.
+    pub parsed: ParsedWorkload,
+    pub intent_rounds: Vec<IntentRound>,
 }
 
-/// One written query lowered with its holes in the IR.
-#[derive(Debug, Clone)]
-pub struct QueryWithHoles {
-    pub query_id: String,
-    pub root: Rc<OperatorNode>,
+/// The variable a hole id names: `Y` of `triage.Y` and of `ddos.Y#1`.
+pub(super) fn variable_of(id: &HoleId) -> &str {
+    let name = id.0.split_once('.').map_or(id.0.as_str(), |(_, name)| name);
+    name.split_once('#').map_or(name, |(variable, _)| variable)
 }
 
-/// Lower `intents` with their holes in the IR: each query's text with query
-/// parameters ([`IntentQuery::text_with_query_parameters`]), its holes'
-/// sizes and binders read from `lowered`
-/// ([`lower_intents`](super::lower_intents)' output). Hole ids are
-/// `{intent}.{variable}` for a row hole and `{query}.c0` for a query's
-/// choice (one choice per query). A query that fails to lower is an
-/// error; a shape the lowering with holes does not support is listed in
-/// `unsupported` with its reason.
+/// What a reader of one variable needs of its binder: the binder's entry,
+/// the most rows one round returns (`None`: unknown), the variable's column
+/// in the plan's result (its position, name and type), whether it holds
+/// its column's heaviest values, and the fraction of its clock's rounds the
+/// binder is requested in.
+struct BinderFacts {
+    query_index: usize,
+    /// The most distinct values the binder's column holds: the planner's
+    /// bound on the binder's rows (Stage 0's $n_q$), or the column's
+    /// declared distinct values, the smaller known. `None` when neither
+    /// bounds it.
+    max_rows: Option<u64>,
+    /// `KEYS ~n`: the rows the binder is expected to return, an estimate
+    /// only cost reads.
+    expected_rows: Option<u64>,
+    output_position: usize,
+    column_name: String,
+    column_type: Option<DataType>,
+    holds_heaviest_values: bool,
+    requested_fraction: f64,
+    /// The named choice (`W`) and alternative the binder is one of, if
+    /// any: its readers take the same alternative, and read a hole of
+    /// their own per alternative (`ddos.U#0`).
+    named_choice: Option<(String, usize)>,
+}
+
+/// Lower `intents` over `catalog`'s tables and `data`'s facts: each query
+/// (each alternative of a choice) in round order, its text with query
+/// parameters lowered and each hole rewritten to a semi- or anti-join with
+/// its hole relation; on its clock's interval, requested at its trigger
+/// rate times its upstreams' fraction (the smallest), its requirements
+/// carried. A hole bound by an upstream query holds at most the binder
+/// column's distinct values the planner can bound (Stage 0's $n_q$ of the
+/// binder's root, with the holes declared so far, or the column's declared
+/// distinct values, the smaller), and is expected to hold `KEYS ~n`; a
+/// hole the asker binds holds one row. Hole ids are `{intent}.{variable}`, and
+/// `{intent}.{variable}#{i}` when an alternative `i` of a named choice binds
+/// it (each alternative binds its own rows).
 pub async fn lower_intents_with_holes(
     intents: &[Intent],
-    lowered: &LoweredIntents,
     catalog: &SqlCatalog,
+    data: &DataWorkload,
+    options: &IntentPlanningOptions,
 ) -> Result<IntentsWithHoles, IntentError> {
-    let mut promql = super::promql_lowering_workload(
-        lowered
-            .workload
-            .data_workload
-            .as_ref()
-            .expect("lower_intents carries the data workload"),
-    );
-    let round_queries: BTreeMap<&str, &IntentRoundQuery> = lowered
-        .intent_rounds
-        .iter()
-        .flat_map(|round| &round.queries)
-        .map(|query| (query.query_id.as_str(), query))
-        .collect();
-    let mut lowering = Lowering {
-        result: IntentsWithHoles {
-            queries: Vec::new(),
-            holes: Vec::new(),
-            unsupported: Vec::new(),
-        },
-        roots: BTreeMap::new(),
-        written_ids: BTreeMap::new(),
+    // A query with a choice is overridden by its written id (`q3` for
+    // `q3#0`, `q3#1`).
+    let written_id = |query: &IntentQuery| -> String {
+        query.exclusive_choice.as_ref().map_or_else(
+            || query.query_id.clone(),
+            |choice| choice.choice_query_id.clone(),
+        )
     };
-    for intent in intents {
-        // The written queries, in round order, each with its alternatives.
-        let mut written: Vec<(String, Vec<&IntentQuery>)> = Vec::new();
-        for query in &intent.queries {
-            let written_id = query
-                .exclusive_choice
-                .as_ref()
-                .map_or(&query.query_id, |choice| &choice.choice_query_id);
-            match written.iter_mut().find(|(id, _)| id == written_id) {
-                Some((_, alternatives)) => alternatives.push(query),
-                None => written.push((written_id.clone(), vec![query])),
-            }
-        }
-        for (written_id, alternatives) in written {
-            let mut roots = Vec::new();
-            for query in &alternatives {
-                let round_query = round_queries[query.query_id.as_str()];
-                let (text, parameters) = query.text_with_query_parameters();
-                let root = super::lower_query_text(query, &text, catalog, &mut promql).await?;
-                lowering
-                    .written_ids
-                    .insert(query.query_id.clone(), written_id.clone());
-                lowering.roots.insert(query.query_id.clone(), root.clone());
-                roots.push((root, round_query, parameters));
-            }
-            match lowering.query_with_holes(&intent.name, &written_id, &alternatives, &roots) {
-                Ok((query, holes)) => {
-                    let table = &mut lowering.result.holes;
-                    if let Some(hole) = holes
-                        .iter()
-                        .find(|hole| table.iter().any(|t| t.id == hole.id && t != *hole))
-                    {
-                        let reason =
-                            format!("hole {} is declared differently by two queries", hole.id.0);
-                        lowering.result.unsupported.push((written_id, reason));
-                        continue;
-                    }
-                    for hole in holes {
-                        if !table.iter().any(|t| t.id == hole.id) {
-                            table.push(hole);
-                        }
-                    }
-                    lowering.result.queries.push(query);
-                }
-                Err(reason) => lowering.result.unsupported.push((written_id, reason)),
-            }
+    let language = program_language(intents)?;
+    let mut promql = promql_lowering_workload(data);
+    for (query_id, rate) in &options.trigger_rate_overrides {
+        let known = intents
+            .iter()
+            .flat_map(|intent| &intent.queries)
+            .any(|query| &written_id(query) == query_id);
+        let dependent = intents
+            .iter()
+            .flat_map(|intent| &intent.queries)
+            .any(|query| &written_id(query) == query_id && !query.holes.is_empty());
+        if !known || !dependent || !(*rate > 0.0 && *rate <= 1.0) {
+            return Err(IntentError::InvalidRateOverride(format!(
+                "{query_id}: {rate} (a query of the intent reading a variable, a rate in (0, 1])"
+            )));
         }
     }
-    Ok(lowering.result)
-}
-
-/// The state of one [`lower_intents_with_holes`] call.
-struct Lowering {
-    result: IntentsWithHoles,
-    /// Each lowered query's root with query parameters, by its id in
-    /// `lower_intents` (`q1`, `q3#0`): a binder's result column names a
-    /// hole relation's column and gives its type.
-    roots: BTreeMap<String, Rc<OperatorNode>>,
-    /// Each lowered query's written query id (`q3` for `q3#0`).
-    written_ids: BTreeMap<String, String>,
-}
-
-impl Lowering {
-    /// The written query `written_id` of intent `intent` from its
-    /// alternatives' roots with query parameters (each with the variable
-    /// each parameter reads), and the holes it reads, or why it is not
-    /// supported.
-    fn query_with_holes(
-        &self,
-        intent: &str,
-        written_id: &str,
-        alternatives: &[&IntentQuery],
-        roots: &[(Rc<OperatorNode>, &IntentRoundQuery, Vec<String>)],
-    ) -> Result<(QueryWithHoles, Vec<Hole>), String> {
-        let mut holes = Vec::new();
-        let mut rewritten = Vec::new();
-        for (root, round_query, parameters) in roots {
+    let mut entries = Vec::new();
+    let mut roots = Vec::new();
+    let mut hole_table: Vec<Hole> = Vec::new();
+    let mut intent_rounds = Vec::new();
+    let mut group_latency_bounds = Vec::new();
+    for intent in intents {
+        // Each variable's binder, by variable name and the alternative of
+        // the named choice it binds under (`None` for none): `q3#1` reads
+        // `$U` from `q1#1`.
+        let mut binders: BTreeMap<(String, Option<usize>), BinderFacts> = BTreeMap::new();
+        let mut queries = Vec::new();
+        for query in &intent.queries {
+            let query_id = query.query_id.clone();
+            let alternative = named_alternative(query);
+            let binder_of = |variable: &str| {
+                binders
+                    .get(&(variable.to_string(), alternative))
+                    .or_else(|| binders.get(&(variable.to_string(), None)))
+            };
+            let own_rate = options
+                .trigger_rate_overrides
+                .get(&written_id(query))
+                .copied()
+                .unwrap_or(query.trigger_rate);
+            // Dependents of one upstream fire together, so the smallest
+            // upstream fraction bounds a query's; an alternative of a choice
+            // is asked at its probability of that. An upstream that is the
+            // same alternative of the same named choice runs only in the
+            // rounds taking it, so its fraction counts given the
+            // alternative: `q3#0` reading `q1#0` (0.6) and `q5` (0.5) is
+            // 0.6 × min(0.6 / 0.6, 0.5) = 0.3.
+            let (choice_probability, choice_variable) = query
+                .exclusive_choice
+                .as_ref()
+                .map_or((1.0, None), |choice| {
+                    (choice.probability, choice.choice_variable.as_ref())
+                });
+            let requested_fraction = own_rate
+                * choice_probability
+                * query
+                    .input_variables()
+                    .into_iter()
+                    .filter_map(binder_of)
+                    .map(|binder| match (choice_variable, &binder.named_choice) {
+                        (Some(variable), Some((bound, _))) if bound == variable => {
+                            binder.requested_fraction / choice_probability
+                        }
+                        _ => binder.requested_fraction,
+                    })
+                    .fold(1.0, f64::min);
+            let interval_ms = u32::try_from(query.round_interval_ms).map_err(|_| {
+                IntentError::IntervalTooLong {
+                    query_id: query_id.clone(),
+                    round_interval_ms: query.round_interval_ms,
+                }
+            })?;
+            let (text, parameters) = query.text_with_query_parameters();
+            let with_parameters =
+                super::lower_query_text(query, &text, catalog, &mut promql).await?;
+            // Its row holes, one per variable, in the order of their first
+            // parameter.
             let mut variables: Vec<&String> = Vec::new();
-            for variable in parameters {
+            for variable in &parameters {
                 if !variables.contains(&variable) {
                     variables.push(variable);
                 }
             }
-            let parameter_types = parameter_types(root);
-            let mut row_holes = variables
-                .iter()
-                .map(|variable| {
-                    // Its first parameter's type, which SQL inferred.
-                    let first = parameters
-                        .iter()
-                        .position(|v| v == *variable)
-                        .expect("listed");
-                    let parameter_type = parameter_types.get(&(first + 1)).cloned();
-                    self.row_hole(intent, variable, round_query, parameter_type)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let parameter_types = parameter_types(&with_parameters);
+            let mut row_holes = Vec::new();
+            for variable in &variables {
+                let binder = binder_of(variable);
+                let max_rows = match binder {
+                    Some(binder) => {
+                        binder
+                            .max_rows
+                            .ok_or_else(|| IntentError::BindingSizeUnknown {
+                                variable: variable.to_string(),
+                            })?
+                    }
+                    // Bound by the asker: one row at each ask.
+                    None => 1,
+                };
+                // `KEYS ~n` above the bound expects the bound.
+                let expected_rows = match binder {
+                    Some(binder) => binder.expected_rows.map(|rows| rows.min(max_rows)),
+                    None => Some(1),
+                };
+                let compared = query.holes.iter().any(|hole| {
+                    &hole.variable == *variable && hole.position == HolePosition::Comparison
+                });
+                if compared && max_rows != 1 {
+                    return Err(IntentError::ScalarHoleNeedsOneRow {
+                        query_id,
+                        variable: variable.to_string(),
+                        values: max_rows,
+                    });
+                }
+                let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
+                    query_id: query_id.clone(),
+                    reason,
+                };
+                let row_hole = match binder {
+                    Some(binder) => RowHole {
+                        id: HoleId::new(match &binder.named_choice {
+                            Some((_, index)) => format!("{}.{variable}#{index}", intent.name),
+                            None => format!("{}.{variable}", intent.name),
+                        }),
+                        data_type: binder.column_type.clone().ok_or_else(|| {
+                            unsupported(format!("${variable}'s binder column is not a plain value"))
+                        })?,
+                        column: Some(binder.column_name.clone()),
+                        bound_by: HoleSource::Upstream {
+                            query_index: binder.query_index,
+                            output_positions: vec![binder.output_position],
+                        },
+                        max_rows,
+                        expected_rows,
+                        holds_heaviest_values: binder.holds_heaviest_values,
+                    },
+                    None => {
+                        let first = parameters
+                            .iter()
+                            .position(|v| v == *variable)
+                            .expect("listed");
+                        // A label value set is Utf8; SQL inferred the type of
+                        // a parameter from the expression it is compared with.
+                        let data_type = match query.language {
+                            QueryLanguage::PromQL => Some(DataType::Utf8),
+                            _ => parameter_types.get(&(first + 1)).cloned(),
+                        };
+                        RowHole {
+                            id: HoleId::new(format!("{}.{variable}", intent.name)),
+                            data_type: data_type.ok_or_else(|| {
+                                unsupported(format!("${variable}'s type is not inferred"))
+                            })?,
+                            column: None,
+                            bound_by: HoleSource::Asker,
+                            max_rows,
+                            expected_rows,
+                            holds_heaviest_values: false,
+                        }
+                    }
+                };
+                row_holes.push(row_hole);
+            }
             // Parameter `$n`'s hole is `row_holes[hole_of_parameter[n - 1]]`.
             let hole_of_parameter: Vec<usize> = parameters
                 .iter()
@@ -200,148 +282,233 @@ impl Lowering {
                         .expect("listed")
                 })
                 .collect();
-            let mut holes_of_query = QueryRowHoles {
-                holes: &mut row_holes,
-                hole_of_parameter: &hole_of_parameter,
+            let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
+                query_id: query_id.clone(),
+                reason,
             };
-            let root = rewrite(root, &mut holes_of_query, &mut HashMap::new())?;
+            let root = rewrite(
+                &with_parameters,
+                &mut QueryRowHoles {
+                    holes: &mut row_holes,
+                    hole_of_parameter: &hole_of_parameter,
+                },
+                &mut HashMap::new(),
+            )
+            .map_err(unsupported)?;
             if holds_a_parameter(&root) {
-                return Err("a hole stands where no semi-join can replace it: \
-                            under OR or NOT, or outside a WHERE or HAVING conjunct"
-                    .to_string());
+                return Err(unsupported(
+                    "a hole stands where no semi-join can replace it: under OR or NOT, or \
+                     outside a WHERE or HAVING conjunct"
+                        .to_string(),
+                ));
             }
-            for row_hole in row_holes {
+            let mut holes_read = Vec::new();
+            for row_hole in &row_holes {
                 let hole = row_hole.declaration();
-                if !holes.contains(&hole) {
-                    holes.push(hole);
+                match hole_table.iter().find(|declared| declared.id == hole.id) {
+                    Some(declared) if *declared != hole => {
+                        return Err(unsupported(format!(
+                            "hole {} is declared differently by two queries",
+                            hole.id.0
+                        )))
+                    }
+                    Some(_) => {}
+                    None => hole_table.push(hole.clone()),
+                }
+                holes_read.push(hole.id);
+            }
+            let query_index = entries.len();
+            if query.output_variables.iter().any(Option::is_some) {
+                let memo = memo_of_queries(
+                    &[QueryRoot::Operator(root.clone())],
+                    &[None],
+                    data,
+                    &hole_table,
+                )
+                .ok();
+                // The most distinct values the binder's column
+                // `output_position` holds (see `BinderFacts::max_rows`).
+                let max_rows = |output_position: usize| {
+                    let memo = memo.as_ref()?;
+                    let QueryRoot::Operator(root_group) = &memo.queries()[0].root else {
+                        return None;
+                    };
+                    [
+                        memo.queries()[0].number_of_values_per_query_evaluation,
+                        memo.declared_distinct_values(*root_group, output_position),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                };
+                let promql = query.language == QueryLanguage::PromQL;
+                let names = match promql {
+                    true => Vec::new(),
+                    false => query.result_column_names(),
+                };
+                // The binder's columns are found in its root with query
+                // parameters, whose top-k (if any) is the written one. A
+                // top-k result keeps no select aliases; the query unranked
+                // (same select list over the same inner aggregate) gives
+                // them.
+                let unranked = match top_k_parts(&with_parameters) {
+                    Some(_) if !promql => {
+                        lower_sql(&sql_without_order_by_and_limit(&text), catalog)
+                            .await
+                            .ok()
+                    }
+                    _ => None,
+                };
+                let fields = &with_parameters.schema.fields;
+                // A PromQL result has no select list: its label (Utf8)
+                // columns, in order, are what binders bind.
+                let label_columns: Vec<usize> = (0..fields.len())
+                    .filter(|&c| fields[c].plain_dtype() == Some(&DataType::Utf8))
+                    .collect();
+                for (select_position, variable) in query.output_variables.iter().enumerate() {
+                    let Some(variable) = variable else { continue };
+                    let output_position = match names.get(select_position).cloned().flatten() {
+                        _ if promql => label_columns.get(select_position).copied(),
+                        Some(name) => binder_column(&with_parameters, unranked.as_deref(), &name),
+                        // An unnamed item is bound only when it is the one
+                        // column of a one-item select list (`SELECT max(x)`).
+                        None => (names.len() == 1 && fields.len() == 1 && unranked.is_none())
+                            .then_some(0),
+                    }
+                    .ok_or_else(|| IntentError::BindingColumnNotFound {
+                        query_id: query_id.clone(),
+                        variable: variable.clone(),
+                    })?;
+                    let field = &fields[output_position];
+                    binders.insert(
+                        (variable.clone(), alternative),
+                        BinderFacts {
+                            query_index,
+                            max_rows: max_rows(output_position),
+                            expected_rows: query.declared_result_rows,
+                            output_position,
+                            column_name: field.name.clone(),
+                            column_type: field.plain_dtype().cloned(),
+                            holds_heaviest_values: binds_heaviest_values(
+                                &with_parameters,
+                                output_position,
+                            ),
+                            requested_fraction,
+                            named_choice: choice_variable.cloned().zip(alternative),
+                        },
+                    );
                 }
             }
-            rewritten.push(root);
+            entries.push(repeating_entry(
+                text,
+                interval_ms,
+                (requested_fraction < 1.0).then_some(requested_fraction),
+                query.exclusive_choice.as_ref().map(|choice| {
+                    match &choice.choice_variable {
+                        // One choice of the intent, read by several queries.
+                        Some(variable) => (
+                            format!("{}.{variable}", intent.name),
+                            Some(choice.alternative_index),
+                        ),
+                        None => (choice.choice_query_id.clone(), None),
+                    }
+                }),
+                QueryRequirements {
+                    accuracy: query.accuracy.clone(),
+                    max_latency_ms: query.max_latency_ms,
+                },
+            ));
+            roots.push(QueryRoot::Operator(root));
+            queries.push(IntentRoundQuery {
+                query_id: query_id.clone(),
+                query_index,
+                output_variables: query.output_variables.clone(),
+                holes: holes_read,
+                accuracy: query.accuracy.clone(),
+                max_latency_ms: query.max_latency_ms,
+                exclusive_choice: query.exclusive_choice.clone(),
+            });
         }
-        let root = match rewritten.as_slice() {
-            [root] => root.clone(),
-            _ => {
-                // A named choice is one hole of the intent, whatever query
-                // reads it (`ddos.W`); one written in place is the query's.
-                let choice = match alternatives[0]
-                    .exclusive_choice
-                    .as_ref()
-                    .and_then(|choice| choice.choice_variable.as_ref())
-                {
-                    Some(variable) => HoleId::new(format!("{intent}.{variable}")),
-                    None => HoleId::new(format!("{written_id}.c0")),
-                };
-                let (root, values) = anti_unify(&rewritten, &choice)?;
-                holes.push(Hole {
-                    id: choice,
-                    domain: HoleDomain::Choice {
-                        alternatives: values
-                            .into_iter()
-                            .zip(alternatives)
-                            .map(|(value, query)| WeightedValue {
-                                value,
-                                probability: query
-                                    .exclusive_choice
-                                    .as_ref()
-                                    .map_or(1.0, |choice| choice.probability),
-                            })
-                            .collect(),
-                    },
-                    bound_by: HoleSource::Asker,
-                });
-                root
-            }
-        };
-        let query = QueryWithHoles {
-            query_id: written_id.to_string(),
-            root,
-        };
-        Ok((query, holes))
-    }
-
-    /// The row hole of `$variable` in `round_query`: bound by the binder its
-    /// dependency names, of the binder's column's type, else by the asker,
-    /// of `parameter_type`, its first parameter's (the type SQL inferred
-    /// from the expression it is compared with).
-    fn row_hole(
-        &self,
-        intent: &str,
-        variable: &str,
-        round_query: &IntentRoundQuery,
-        parameter_type: Option<DataType>,
-    ) -> Result<RowHole, String> {
-        let max_rows = round_query
-            .bind_slots
-            .iter()
-            .find(|slot| slot.variable == variable)
-            .expect("each variable a query reads has a bind slot")
-            .planned_value_count;
-        let binder = match round_query
-            .depends_on
-            .iter()
-            .find(|dependency| dependency.variable == variable)
-        {
-            Some(dependency) => {
-                let written = &self.written_ids[&dependency.upstream_query_id];
-                let query_index = self
-                    .result
-                    .queries
+        for bound in &intent.group_latency_bounds {
+            group_latency_bounds.push(GroupLatencyBound {
+                query_indices: bound
+                    .query_ids
                     .iter()
-                    .position(|query| &query.query_id == written)
-                    .ok_or_else(|| format!("its binder {written} is not supported"))?;
-                let field = &self.roots[&dependency.upstream_query_id].schema.fields
-                    [dependency.output_position];
-                let data_type = field
-                    .plain_dtype()
-                    .ok_or_else(|| format!("${variable}'s binder column is not a plain value"))?;
-                let heaviest = super::binds_heaviest_values(
-                    &self.roots[&dependency.upstream_query_id],
-                    dependency.output_position,
-                );
-                Some((
-                    field.name.clone(),
-                    data_type.clone(),
-                    HoleSource::Upstream {
-                        query_index,
-                        output_positions: vec![dependency.output_position],
-                    },
-                    heaviest,
-                ))
-            }
-            None => None,
-        };
-        let (column, data_type, bound_by, holds_heaviest_values) = match binder {
-            Some((column, data_type, source, heaviest)) => {
-                (Some(column), data_type, source, heaviest)
-            }
-            None => (
-                None,
-                parameter_type.ok_or_else(|| format!("${variable}'s type is not inferred"))?,
-                HoleSource::Asker,
-                false,
-            ),
-        };
-        Ok(RowHole {
-            id: HoleId::new(format!("{intent}.{variable}")),
-            data_type,
-            column,
-            bound_by,
-            max_rows,
-            holds_heaviest_values,
-        })
+                    .map(|id| {
+                        queries
+                            .iter()
+                            .find(|q: &&IntentRoundQuery| &q.query_id == id)
+                            .expect("checked by the parser")
+                            .query_index
+                    })
+                    .collect(),
+                max_latency_ms: bound.max_latency_ms,
+            });
+        }
+        // One entry per clock, in the order of their first query; the
+        // parser put each group's queries on one clock.
+        let mut clocks: Vec<IntentRound> = Vec::new();
+        for (query, round_query) in intent.queries.iter().zip(queries) {
+            let at = match clocks
+                .iter()
+                .position(|clock| clock.round_interval_ms == query.round_interval_ms)
+            {
+                Some(at) => at,
+                None => {
+                    clocks.push(IntentRound {
+                        intent_name: intent.name.clone(),
+                        round_interval_ms: query.round_interval_ms,
+                        queries: Vec::new(),
+                        group_latency_bounds: Vec::new(),
+                    });
+                    clocks.len() - 1
+                }
+            };
+            clocks[at].queries.push(round_query);
+        }
+        for bound in &intent.group_latency_bounds {
+            let clock = clocks
+                .iter_mut()
+                .find(|clock| {
+                    clock
+                        .queries
+                        .iter()
+                        .any(|q| q.query_id == bound.query_ids[0])
+                })
+                .expect("checked by the parser");
+            clock.group_latency_bounds.push(bound.clone());
+        }
+        intent_rounds.extend(clocks);
     }
+    let workload = PlanningWorkload {
+        query_workload: QueryWorkload {
+            language,
+            query_batch: None,
+            repeating_queries: Some(entries),
+            group_latency_bounds,
+            holes: hole_table,
+        },
+        data_workload: Some(data.clone()),
+    };
+    Ok(IntentsWithHoles {
+        parsed: ParsedWorkload::from_roots(workload, roots).map_err(PlanError::from)?,
+        intent_rounds,
+    })
 }
 
 /// A row hole of one query and what declares it. `column` and `data_type`
 /// are the binder's result column's name and type; for a hole the asker
 /// binds, the name of the column it is first compared with (`None` until
-/// then) and its first parameter's type.
+/// then) and its first parameter's type. `max_rows` is the most rows its
+/// binder returns (one for the asker's).
 struct RowHole {
     id: HoleId,
     data_type: DataType,
     column: Option<String>,
     bound_by: HoleSource,
     max_rows: u64,
+    /// `KEYS ~n` (at most `max_rows`); one for the asker's.
+    expected_rows: Option<u64>,
     /// Whether the binder's column holds its column's heaviest values
     /// ([`super::binds_heaviest_values`]).
     holds_heaviest_values: bool,
@@ -366,18 +533,14 @@ impl RowHole {
     }
 
     /// The hole's declaration: a relation of the binder's column, at most
-    /// the bind slot's size; one row for a hole the asker binds.
+    /// `max_rows` rows; one row for a hole the asker binds.
     fn declaration(&self) -> Hole {
-        let expected_rows = match self.bound_by {
-            HoleSource::Asker => Some(1),
-            HoleSource::Upstream { .. } => None,
-        };
         Hole {
             id: self.id.clone(),
             domain: HoleDomain::Relation {
                 schema: self.schema(),
                 max_rows: self.max_rows,
-                expected_rows,
+                expected_rows: self.expected_rows,
                 holds_heaviest_values: self.holds_heaviest_values,
             },
             bound_by: self.bound_by.clone(),
@@ -413,7 +576,9 @@ fn rewrite(
     if let Some(reason) = failure {
         return Err(reason);
     }
-    let with_schema = |operator| Rc::new(OperatorNode::with_schema(operator, node.schema.clone()));
+    // A node over a rewritten input derives its schema again (a semi-join
+    // drops its input's unique keys), keeping the lowered names.
+    let with_schema = |operator: Operator| rederived(operator, &node.schema);
     let result = match operator {
         Operator::NonASAP(NonASAPOp::Scan {
             source,
@@ -488,6 +653,23 @@ fn rewrite(
     Ok(result)
 }
 
+/// `operator` over its (possibly rewritten) inputs, with its schema derived
+/// again, the names of `lowered` (its schema as lowered) kept; `lowered`
+/// itself when it does not derive. A semi-join drops its input's unique
+/// keys, which every node above it then drops too.
+fn rederived(operator: Operator, lowered: &Schema) -> Rc<OperatorNode> {
+    let schema = match OperatorNode::new(operator.clone()).map(|node| node.schema) {
+        Ok(mut derived) if derived.fields.len() == lowered.fields.len() => {
+            for (field, name) in derived.fields.iter_mut().zip(&lowered.fields) {
+                field.name = name.name.clone();
+            }
+            derived
+        }
+        _ => lowered.clone(),
+    };
+    Rc::new(OperatorNode::with_schema(operator, schema))
+}
+
 /// `window` (a `TimeRange` or `TimeShift` of schema `schema`) with the hole
 /// joins directly below it moved above it: `TimeRange(Semi(x, H))` is
 /// `Semi(TimeRange(x), H)`. A semi- or anti-join with a hole relation only
@@ -496,44 +678,41 @@ fn rewrite(
 /// stays below.
 fn above_hole_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
     let child = window.children()[0].clone();
-    let Operator::NonASAP(NonASAPOp::Join {
+    let Some(asap_types::ir::operator::HoleJoin {
         kind,
         pred,
         left,
         right,
-    }) = &child.operator
+    }) = child.non_asap().and_then(NonASAPOp::hole_join)
     else {
-        return Rc::new(OperatorNode::with_schema(window, schema));
+        return rederived(window, &schema);
     };
-    let hole_join = matches!(kind, JoinKind::Semi | JoinKind::Anti)
-        && matches!(
-            right.operator,
-            Operator::NonASAP(NonASAPOp::HoleRelation { .. })
-        )
-        && left
-            .schema
-            .time_index
-            .is_none_or(|time| !pred.0.columns_referenced().contains(&time));
-    if !hole_join {
-        return Rc::new(OperatorNode::with_schema(window, schema));
+    // A shift moves the window as a range does.
+    let window_kind = match &window {
+        Operator::NonASAP(NonASAPOp::TimeRange { kind, .. }) => *kind,
+        _ => asap_types::ir::TimeRangeKind::Range,
+    };
+    if !hole_join_commutes_with_window(&pred.0, &left.schema, window_kind) {
+        return rederived(window, &schema);
     }
     let below = above_hole_joins(window.map_children(|_| left.clone()), schema);
-    let joined_schema = below.schema.clone();
-    Rc::new(OperatorNode::with_schema(
-        Operator::NonASAP(NonASAPOp::Join {
+    // The window keeps every column the join reads, so the join derives
+    // over it as it did below it.
+    Rc::new(
+        OperatorNode::new(Operator::NonASAP(NonASAPOp::Join {
             kind: kind.clone(),
             pred: pred.clone(),
             left: below,
             right: right.clone(),
-        }),
-        joined_schema,
-    ))
+        }))
+        .expect("a hole join derives over the window as below it"),
+    )
 }
 
 /// One conjunct comparing with a query parameter, turned into a join: the
 /// parameter's hole (by index), the join kind, and the comparison, with
 /// the relation's column standing where the parameter stood.
-struct HoleJoin {
+struct ParameterJoin {
     hole: usize,
     kind: JoinKind,
     /// The expression compared with the parameter, over the left input.
@@ -553,11 +732,11 @@ fn split(
     exprs: Vec<ScalarExpr>,
     input: &Schema,
     holes: &QueryRowHoles,
-) -> (Vec<HoleJoin>, Vec<ScalarExpr>) {
+) -> (Vec<ParameterJoin>, Vec<ScalarExpr>) {
     let mut joins = Vec::new();
     let mut kept = Vec::new();
     for expr in exprs {
-        match hole_join(&expr, holes) {
+        match parameter_join(&expr, holes) {
             Some(join) => {
                 let nullable = match &join.compared {
                     ScalarExpr::Column(index) => {
@@ -602,7 +781,7 @@ fn promql_label_parameter(expr: &ScalarExpr) -> Option<(usize, &ScalarExpr)> {
 /// or a PromQL label value set `x=~"$n"`, with `x` holding no parameter;
 /// `None` otherwise, which leaves a parameter in the query and the query
 /// unsupported.
-fn hole_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<HoleJoin> {
+fn parameter_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<ParameterJoin> {
     let hole_of = |number: usize| holes.hole_of_parameter.get(number.checked_sub(1)?).copied();
     let parameter = |expr: &ScalarExpr| match expr {
         ScalarExpr::QueryParameter { number, data_type } => {
@@ -611,7 +790,7 @@ fn hole_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<HoleJoin> {
         _ => None,
     };
     let join = |hole, parameter_type, compared: &ScalarExpr, op, kind, hole_on_left| {
-        (!expr_holds_a_parameter(compared)).then(|| HoleJoin {
+        (!expr_holds_a_parameter(compared)).then(|| ParameterJoin {
             hole,
             kind,
             compared: compared.clone(),
@@ -670,7 +849,7 @@ fn hole_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<HoleJoin> {
 /// cast to Float64; any other pair is not supported.
 fn joined(
     left: Rc<OperatorNode>,
-    joins: Vec<HoleJoin>,
+    joins: Vec<ParameterJoin>,
     holes: &mut [RowHole],
 ) -> Result<Rc<OperatorNode>, String> {
     joins.into_iter().try_fold(left, |left, join| {
@@ -704,21 +883,21 @@ fn joined(
             true => (relation_column, compared),
             false => (compared, relation_column),
         };
-        let schema = left.schema.clone();
-        Ok(Rc::new(OperatorNode::with_schema(
-            Operator::NonASAP(NonASAPOp::Join {
-                kind: join.kind,
-                pred: Predicate(ScalarExpr::Compare {
-                    left: Box::new(lhs),
-                    op: join.op,
-                    right: Box::new(rhs),
-                    semantics: ExprSemantics::Sql,
-                }),
-                left,
-                right: hole.relation(),
+        // The semi-join's own schema (`left`'s, its unique keys kept only
+        // when it selects whole states).
+        OperatorNode::new(Operator::NonASAP(NonASAPOp::Join {
+            kind: join.kind,
+            pred: Predicate(ScalarExpr::Compare {
+                left: Box::new(lhs),
+                op: join.op,
+                right: Box::new(rhs),
+                semantics: ExprSemantics::Sql,
             }),
-            schema,
-        )))
+            left,
+            right: hole.relation(),
+        }))
+        .map(Rc::new)
+        .map_err(|error| error.to_string())
     })
 }
 
@@ -751,167 +930,13 @@ fn holds_a_parameter(root: &Rc<OperatorNode>) -> bool {
         .any(expr_holds_a_parameter)
 }
 
-/// One tree from the alternatives `roots` of a choice: equal to each
-/// everywhere but at slot positions, which hold `Slot::Hole(choice)`, with
-/// each alternative's value there. Nodes whose schema differs between the
-/// alternatives (a column named after the slot's value) get the schema
-/// derived with the hole. Fails when the alternatives differ elsewhere, or
-/// differently at two slots (two choices in one query).
-fn anti_unify(
-    roots: &[Rc<OperatorNode>],
-    choice: &HoleId,
-) -> Result<(Rc<OperatorNode>, Vec<HoleValue>), String> {
-    let trees: Vec<Value> = roots
-        .iter()
-        .map(|root| serde_json::to_value(root.as_ref()).expect("an IR node serializes"))
-        .collect();
-    let mut merged = trees[0].clone();
-    let mut unify = AntiUnification {
-        choice,
-        values: None,
-        schema_nodes: Vec::new(),
-        failure: None,
-    };
-    unify.walk(&trees, &mut merged, String::new());
-    if let Some(reason) = unify.failure {
-        return Err(reason);
-    }
-    let values = unify
-        .values
-        .ok_or("the alternatives of the choice are equal")?;
-    unify.schema_nodes.sort();
-    unify.schema_nodes.dedup();
-    // Deepest first, so a parent derives over its children's new schemas.
-    unify
-        .schema_nodes
-        .sort_by_key(|pointer| std::cmp::Reverse(pointer.matches('/').count()));
-    for pointer in unify.schema_nodes {
-        let node_json = merged.pointer(&pointer).expect("a node").clone();
-        let node: OperatorNode = serde_json::from_value(node_json).map_err(|e| e.to_string())?;
-        let derived = OperatorNode::new(node.operator).map_err(|e| e.to_string())?;
-        *merged
-            .pointer_mut(&format!("{pointer}/schema"))
-            .expect("a schema") =
-            serde_json::to_value(&derived.schema).expect("a schema serializes");
-    }
-    let root: OperatorNode = serde_json::from_value(merged).map_err(|e| e.to_string())?;
-    Ok((Rc::new(root), values))
-}
-
-/// The walk of [`anti_unify`].
-struct AntiUnification<'a> {
-    choice: &'a HoleId,
-    /// Each alternative's value at the slots found so far.
-    values: Option<Vec<HoleValue>>,
-    /// The JSON pointers of the nodes whose schema differs.
-    schema_nodes: Vec<String>,
-    failure: Option<String>,
-}
-
-impl AntiUnification<'_> {
-    fn walk(&mut self, trees: &[Value], merged: &mut Value, pointer: String) {
-        if self.failure.is_some() || trees.iter().all(|tree| *tree == trees[0]) {
-            return;
-        }
-        // A name after the slot's value (a schema field, a default output
-        // name): the default name and the schema derived with the hole.
-        if let Some(node) = pointer.strip_suffix("/schema") {
-            self.schema_nodes.push(node.to_string());
-            return;
-        }
-        if let Some((names, _)) = pointer.rsplit_once('/') {
-            if let Some(node) = names.strip_suffix("/output_names") {
-                let node = node.rsplit_once("/operator").map_or(node, |(node, _)| node);
-                self.schema_nodes.push(node.to_string());
-                *merged = Value::String(String::new());
-                return;
-            }
-        }
-        match &trees[0] {
-            Value::Object(first)
-                if trees.iter().all(|tree| {
-                    tree.as_object()
-                        .is_some_and(|object| object.keys().eq(first.keys()))
-                }) =>
-            {
-                for key in first.keys() {
-                    let children: Vec<Value> = trees.iter().map(|tree| tree[key].clone()).collect();
-                    let at = format!("{pointer}/{key}");
-                    match slot_values(&children, &pointer, first, key) {
-                        Some(values) if children.iter().any(|child| *child != children[0]) => {
-                            match &self.values {
-                                Some(seen) if *seen != values => {
-                                    self.failure =
-                                        Some("a query with more than one choice".to_string());
-                                }
-                                _ => self.values = Some(values),
-                            }
-                            merged[key] = serde_json::json!({ "hole": self.choice.0 });
-                        }
-                        _ => self.walk(&children, &mut merged[key], at),
-                    }
-                }
-            }
-            Value::Array(first)
-                if trees.iter().all(|tree| {
-                    tree.as_array()
-                        .is_some_and(|array| array.len() == first.len())
-                }) =>
-            {
-                for index in 0..first.len() {
-                    let children: Vec<Value> =
-                        trees.iter().map(|tree| tree[index].clone()).collect();
-                    self.walk(&children, &mut merged[index], format!("{pointer}/{index}"));
-                }
-            }
-            _ => {
-                self.failure = Some(
-                    if pointer.contains("/measures/") || pointer.contains("/reduction") {
-                        "the output schema depends on the choice"
-                    } else {
-                        "the alternatives differ outside a slot position"
-                    }
-                    .to_string(),
-                );
-            }
-        }
-    }
-}
-
-/// Each alternative's value of field `key` of `object` (at `pointer`) when
-/// the field is a slot position: a time range's `range`, a limit's `n`, a
-/// quantile measure's `q` or a top-k measure's `k`; `None` elsewhere.
-fn slot_values(
-    values: &[Value],
-    pointer: &str,
-    object: &serde_json::Map<String, Value>,
-    key: &str,
-) -> Option<Vec<HoleValue>> {
-    let kind = object.get("kind").and_then(Value::as_str);
-    let value = |value: &Value| -> Option<HoleValue> {
-        match (key, kind) {
-            ("range", _) if pointer.ends_with("/TimeRange") => Some(HoleValue::WindowRange(
-                serde_json::from_value::<Duration>(value.clone()).ok()?,
-            )),
-            ("n", _) if pointer.ends_with("/Limit") => {
-                Some(HoleValue::RowCount(usize::try_from(value.as_u64()?).ok()?))
-            }
-            ("q", Some("quantile")) => Some(HoleValue::QuantileLevel(value.as_f64()?)),
-            ("k", Some("top_k")) => {
-                Some(HoleValue::RowCount(usize::try_from(value.as_u64()?).ok()?))
-            }
-            _ => None,
-        }
-    };
-    values.iter().map(value).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use asap_types::ir::operator::arguments::Source;
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::TimeRangeKind;
     use asap_types::test_support::holes::hole_relation;
+    use std::time::Duration;
 
     use super::*;
 
@@ -959,6 +984,71 @@ mod tests {
             let window = Operator::NonASAP(NonASAPOp::TimeRange {
                 range: asap_types::ir::Slot::Value(Duration::from_secs(600)),
                 kind: TimeRangeKind::Range,
+                child: join.clone(),
+            });
+            let lowered = above_hole_joins(window, join.schema.clone());
+            let on_top = matches!(lowered.operator, Operator::NonASAP(NonASAPOp::Join { .. }));
+            assert_eq!(on_top, moves, "column {column}");
+        }
+    }
+
+    /// C5. Over the series `[ts, value, host]`, a hole join on a label
+    /// (`host = Y.host`) moves above an instant window, and one on the
+    /// sample value (`value > Y.t`) stays below it: the window keeps each
+    /// series' latest row, so the two orders keep different rows
+    /// (`hole_join_commutes_with_window`, which Pass 2 reads too).
+    #[test]
+    fn a_join_moves_above_an_instant_window_only_by_its_labels() {
+        let schema = Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain("host", DataType::Utf8, true),
+            ],
+            0,
+            vec![],
+        );
+        let scan = Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::Scan {
+                source: Source::TimeSeries {
+                    metric: "logins".into(),
+                },
+                predicates: vec![],
+                schema: schema.clone(),
+            }))
+            .unwrap(),
+        );
+        for (column, op, relation, moves) in [
+            (
+                2,
+                CompareOpKind::Eq,
+                Field::plain("host", DataType::Utf8, false),
+                true,
+            ),
+            (
+                1,
+                CompareOpKind::Gt,
+                Field::plain("t", DataType::Float64, false),
+                false,
+            ),
+        ] {
+            let join = Rc::new(
+                OperatorNode::new(Operator::NonASAP(NonASAPOp::Join {
+                    kind: JoinKind::Semi,
+                    pred: Predicate(ScalarExpr::Compare {
+                        left: Box::new(ScalarExpr::Column(column)),
+                        op,
+                        right: Box::new(ScalarExpr::Column(3)),
+                        semantics: ExprSemantics::Sql,
+                    }),
+                    left: scan.clone(),
+                    right: hole_relation("t.X", &Schema::new(vec![relation])),
+                }))
+                .unwrap(),
+            );
+            let window = Operator::NonASAP(NonASAPOp::TimeRange {
+                range: asap_types::ir::Slot::Value(Duration::from_secs(300)),
+                kind: TimeRangeKind::Instant,
                 child: join.clone(),
             });
             let lowered = above_hole_joins(window, join.schema.clone());

@@ -819,7 +819,6 @@ mod tests {
                     (metric.to_string(), facts)
                 })
                 .collect(),
-            heaviest_value_placeholders: Vec::new(),
         };
         // 1 000 series every 100 ms; 3 000 series every 300 ms.
         assert_eq!(source_rows_per_ms(&["a"].into(), &data), Some(10.0));

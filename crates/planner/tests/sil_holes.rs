@@ -3,8 +3,8 @@
 //! (`lower_intents_with_holes`) turns each row hole into a semi- or anti-join
 //! with a `HoleRelation` leaf and each operator hole into a
 //! `Slot::Hole`; the memo derives `reads_holes` and `binding_time` (rule
-//! R0). The planner plans `lower_intents`'s workload, and refuses a query
-//! that reads a hole.
+//! R0). The planner plans `lower_intents_with_holes`' workload; a hole no
+//! workload declares is refused.
 //!
 //! Expected values are written by hand from the SIL text and the design,
 //! never computed by the code under test. A slot is replaced by a hole
@@ -23,8 +23,8 @@ use asap_frontend_promql::lower_promql_query_workload;
 use asap_frontend_sil::parse_intents;
 use asap_frontend_sql::lower_sql;
 use asap_planner::intent::{
-    lower_intents, lower_intents_with_holes, IntentPlanningOptions, IntentsWithHoles,
-    LoweredIntents, QueryWithHoles,
+    lower_intents_with_holes, IntentError, IntentPlanningMode, IntentPlanningOptions,
+    IntentsWithHoles,
 };
 use asap_planner::{optimize, OptimizationInput, PlanningModels, SqlCatalog, Stage1ToStage3Pass};
 use asap_stage0_memo::memo_of_queries;
@@ -45,7 +45,7 @@ use asap_types::stages::{
 };
 use asap_types::summary_type::{SketchParams, SketchStatistic};
 use asap_types::test_support::holes::{
-    hole_relation, hole_relation_id, hole_relations_in, holes_in, pointer_to, walk, with_hole,
+    hole_relation, hole_relation_id, hole_relations_in, pointer_to, with_hole,
 };
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
@@ -124,40 +124,74 @@ pub(super) fn intent_text(name: &str, queries: &str) -> String {
     format!("INTENT {name} EVERY 10s;\n{queries}")
 }
 
-/// `text` (whole intents) lowered both ways: `lower_intents` (M1's
-/// placeholder path, which the planner still plans) and
-/// `lower_intents_with_holes`.
-async fn both(text: &str) -> (LoweredIntents, IntentsWithHoles) {
+/// One query lowered with its holes: its id (`q3#0` for an alternative)
+/// and its root.
+pub(super) struct LoweredQuery {
+    pub(super) query_id: String,
+    pub(super) root: Rc<OperatorNode>,
+}
+
+/// An intent lowered with its holes, as the tests read it: the queries in
+/// workload order (an upstream hole's `query_index` is a position here)
+/// and the hole table.
+pub(super) struct Lowered {
+    pub(super) queries: Vec<LoweredQuery>,
+    pub(super) holes: Vec<Hole>,
+}
+
+impl From<IntentsWithHoles> for Lowered {
+    fn from(intents: IntentsWithHoles) -> Self {
+        let mut queries: Vec<(usize, LoweredQuery)> = intents
+            .intent_rounds
+            .iter()
+            .flat_map(|round| &round.queries)
+            .map(|query| {
+                let root = match &intents.parsed.roots()[query.query_index] {
+                    QueryRoot::Operator(root) => root.clone(),
+                    QueryRoot::Scalar(_) => panic!("{} has a scalar root", query.query_id),
+                };
+                (
+                    query.query_index,
+                    LoweredQuery {
+                        query_id: query.query_id.clone(),
+                        root,
+                    },
+                )
+            })
+            .collect();
+        queries.sort_by_key(|(index, _)| *index);
+        Lowered {
+            queries: queries.into_iter().map(|(_, query)| query).collect(),
+            holes: intents.parsed.query_workload().holes.clone(),
+        }
+    }
+}
+
+/// `text` (whole intents) lowered with holes, or why it is refused.
+pub(super) async fn lowered_text(text: &str) -> Result<Lowered, IntentError> {
     let intents = parse_intents(text).expect("a well-formed intent");
-    let lowered = lower_intents(
+    lower_intents_with_holes(
         &intents,
         &catalog(),
         &data(),
         &IntentPlanningOptions::default(),
     )
     .await
-    .expect("the intent lowers");
-    let with_holes = lower_intents_with_holes(&intents, &lowered, &catalog())
+    .map(Lowered::from)
+}
+
+pub(super) async fn with_holes(name: &str, queries: &str) -> Lowered {
+    lowered_text(&intent_text(name, queries))
         .await
-        .expect("the lowering with holes runs");
-    (lowered, with_holes)
+        .expect("the intent lowers with holes")
 }
 
-pub(super) async fn with_holes(name: &str, queries: &str) -> IntentsWithHoles {
-    both(&intent_text(name, queries)).await.1
-}
-
-pub(super) fn query<'a>(lowered: &'a IntentsWithHoles, query_id: &str) -> &'a QueryWithHoles {
+pub(super) fn query<'a>(lowered: &'a Lowered, query_id: &str) -> &'a LoweredQuery {
     lowered
         .queries
         .iter()
         .find(|q| q.query_id == query_id)
-        .unwrap_or_else(|| {
-            panic!(
-                "no lowered {query_id}; unsupported: {:?}",
-                lowered.unsupported
-            )
-        })
+        .unwrap_or_else(|| panic!("no lowered {query_id}"))
 }
 
 pub(super) fn id(id: &str) -> HoleId {
@@ -244,7 +278,7 @@ fn is_comparison(
 
 /// The memo of every query lowered with holes, with every hole they declare
 /// (each once).
-fn memo(lowered: &IntentsWithHoles) -> Memo {
+fn memo(lowered: &Lowered) -> Memo {
     let roots: Vec<QueryRoot> = lowered
         .queries
         .iter()
@@ -254,7 +288,7 @@ fn memo(lowered: &IntentsWithHoles) -> Memo {
 }
 
 /// The declarations of the holes `query` reads, in table order.
-pub(super) fn holes_of(lowered: &IntentsWithHoles, query: &QueryWithHoles) -> Vec<Hole> {
+pub(super) fn holes_of(lowered: &Lowered, query: &LoweredQuery) -> Vec<Hole> {
     let read = query.root.reads_holes();
     lowered
         .holes
@@ -278,7 +312,7 @@ fn root_group(memo: &Memo, query_index: usize) -> &MemoGroup {
     }
 }
 
-fn index_of(lowered: &IntentsWithHoles, query_id: &str) -> usize {
+fn index_of(lowered: &Lowered, query_id: &str) -> usize {
     lowered
         .queries
         .iter()
@@ -477,36 +511,42 @@ async fn an_in_list_hole_lowers_to_a_semi_join() {
     assert!(holes_of(&p, query(&p, "q1")).is_empty());
 }
 
-/// Whether `json` holds a placeholder of M1's `placeholders()`:
-/// `'__sil_…'`, `i64::MAX - i` or `1e300 + i·1e290`.
-fn holds_a_placeholder(json: &Value) -> bool {
-    let mut found = false;
-    walk(json, String::new(), &mut |_, value| match value {
-        Value::String(text) if text.contains("__sil_") => found = true,
-        Value::Number(number)
-            if number.as_i64().is_some_and(|n| n > i64::MAX - 1_000_000)
-                || number.as_f64().is_some_and(|f| f >= 1e299) =>
-        {
-            found = true
-        }
-        _ => {}
-    });
-    found
-}
-
-/// T12 (I1). No root lowered with holes of any lowering fixture holds a
-/// placeholder.
+/// T89. No plan of any lowering fixture, in any planning mode, holds a
+/// query parameter.
 #[tokio::test]
-async fn no_placeholder_reaches_the_ir_with_holes() {
-    for (name, text) in lowering_fixtures() {
-        let p = with_holes(name, &text).await;
-        assert!(p.unsupported.is_empty(), "{text}: {:?}", p.unsupported);
-        for q in &p.queries {
-            assert!(
-                !holds_a_placeholder(&serde_json::to_value(&q.root).unwrap()),
-                "{text}: {}",
-                q.query_id
-            );
+async fn no_sentinel_or_query_parameter_reaches_any_plan() {
+    // `max(host)` (q0 of `H_Q0`) has no update the in-repo executor runs
+    // over Utf8, so that fixture does not install; its holes plan as
+    // `THR_GT`'s do (#1622).
+    for (name, text) in lowering_fixtures()
+        .into_iter()
+        .filter(|(_, text)| !text.contains("max(host)"))
+    {
+        let intents = parse_intents(&intent_text(name, &text)).expect("a well-formed intent");
+        for mode in [
+            IntentPlanningMode::QueryAtATime,
+            IntentPlanningMode::IntentOnDemandHoles,
+            IntentPlanningMode::IntentFull,
+        ] {
+            let (plan, _) = asap_planner::intent::plan_intents(
+                &intents,
+                &catalog(),
+                &data(),
+                PlanningModels::builtin(),
+                &IntentPlanningOptions {
+                    mode,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{mode:?} {text}: {error}"));
+            for node in &plan.plan.dag.nodes {
+                let payload = serde_json::to_value(&node.payload).unwrap();
+                assert!(
+                    !payload.to_string().contains("QueryParameter"),
+                    "{mode:?} {text}: {payload}"
+                );
+            }
         }
     }
 }
@@ -527,10 +567,13 @@ fn lowering_fixtures() -> Vec<(&'static str, String)> {
         ("thr", format!("{H_Q0}\n{H_EQ}")),
         ("thr", format!("{THR_Q1}\n{HAVING_T}")),
         ("triage", format!("{TRIAGE_Q1}\n{SAME_Y_TWICE}")),
-        ("w", WINDOW_CHOICE.to_string()),
-        ("w", QUANTILE_CHOICE.to_string()),
-        ("w", LIMIT_CHOICE.to_string()),
-        ("w", CHOICE_TWICE.to_string()),
+        (
+            "w",
+            "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
+             WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4}
+             GROUP BY host REQUIRE EXACT;"
+                .to_string(),
+        ),
     ]
 }
 
@@ -672,45 +715,69 @@ async fn one_variable_read_twice_is_one_hole_relation() {
     );
 }
 
-/// T17 (A1, I8). A hole under `OR`, and a choice over a predicate, are
-/// reported unsupported with a reason, and `lower_intents` (what the
-/// planner plans) is unchanged.
+/// T90 (was T17). A hole under `OR` has no semi-join to stand for it: the
+/// intent is refused with `UnsupportedHoleShape`, its reason naming `OR`.
 #[tokio::test]
-async fn unsupported_shapes_are_reported_and_planning_is_unchanged() {
+async fn unsupported_hole_shapes_are_refused_with_their_reason() {
     let text = intent_text(
         "triage",
         &format!(
             "{TRIAGE_Q1}
-             q2: SELECT count(*) AS n FROM auth WHERE host IN $Y OR user = 'a' REQUIRE EXACT;
-             q3: SELECT count(*) AS n FROM auth WHERE {{host = 'a': 0.5, host = 'b': 0.5}} REQUIRE EXACT;"
+             q2: SELECT count(*) AS n FROM auth WHERE host IN $Y OR user = 'a' REQUIRE EXACT;"
         ),
     );
-    let intents = parse_intents(&text).expect("a well-formed intent");
-    let options = IntentPlanningOptions::default();
-    let before = lower_intents(&intents, &catalog(), &data(), &options)
-        .await
-        .unwrap();
-    let (lowered, p) = both(&text).await;
-    assert_eq!(lowered, before);
-    let unsupported: BTreeSet<&str> = p.unsupported.iter().map(|(q, _)| q.as_str()).collect();
-    assert_eq!(unsupported, BTreeSet::from(["q2", "q3"]));
-    assert!(p.unsupported.iter().all(|(_, reason)| !reason.is_empty()));
-    assert!(p.queries.iter().all(|q| q.query_id == "q1"));
+    match lowered_text(&text).await {
+        Err(IntentError::UnsupportedHoleShape { query_id, reason }) => {
+            assert_eq!(query_id, "q2");
+            assert!(reason.contains("OR"), "{reason}");
+        }
+        Err(other) => panic!("another error: {other:?}"),
+        Ok(_) => panic!("a hole under OR was lowered"),
+    }
 }
 
-/// Whether JSON `pointer` is field `field` of an aggregate's measure
-/// (`.../Aggregate/measures/<i>/<field>`: `AggIntent` is tagged by `kind`).
-fn is_measure_field(pointer: &str, field: &str) -> bool {
-    let parts: Vec<&str> = pointer.rsplitn(4, '/').collect();
-    parts.len() == 4
-        && parts[0] == field
-        && parts[1].parse::<usize>().is_ok()
-        && parts[2] == "measures"
-        && parts[3].ends_with("/Aggregate")
+/// A choice in a query, its alternatives as values of the hole at slot
+/// `key` (`"k"` of a top-k, `"q"` of a quantile measure).
+pub(super) struct ChoiceAt<'a> {
+    pub(super) query_id: &'a str,
+    pub(super) key: &'a str,
+    pub(super) alternatives: Vec<(HoleValue, f64)>,
 }
 
 pub(super) const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
     WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4} GROUP BY host REQUIRE EXACT;";
+
+/// `queries` (intent `name`) with each query of `choices` as one query
+/// reading choice hole `{query_id}.c0`: its first alternative (`q7#0`) with
+/// the slot at `key` replaced by the hole, the hole declared with the
+/// choice's alternatives. The lowering plans each alternative as its own
+/// query; the memo and Pass 2 still take a choice hole (step 5 lowers to
+/// it).
+pub(super) async fn with_choice_holes(
+    name: &str,
+    queries: &str,
+    choices: &[ChoiceAt<'_>],
+) -> Lowered {
+    let p = with_holes(name, queries).await;
+    let mut lowered = Lowered {
+        queries: Vec::new(),
+        holes: p.holes.clone(),
+    };
+    for choice in choices {
+        let first = query(&p, &format!("{}#0", choice.query_id));
+        let pointer = pointer_to(&first.root, choice.key)
+            .unwrap_or_else(|| panic!("no {} in {}", choice.key, choice.query_id));
+        let hole = format!("{}.c0", choice.query_id);
+        lowered.queries.push(LoweredQuery {
+            query_id: choice.query_id.to_string(),
+            root: with_hole(&first.root, &pointer, &hole),
+        });
+        lowered
+            .holes
+            .push(self::choice(&hole, choice.alternatives.clone()));
+    }
+    lowered
+}
 
 fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
     Hole {
@@ -725,129 +792,6 @@ fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
     }
 }
 
-/// T18. A window choice is one query whose `TimeRange.range` is the hole
-/// `q5.c0`, a choice of 300 s (0.6) and 3600 s (0.4), bound by the asker.
-#[tokio::test]
-async fn a_window_choice_lowers_to_a_time_range_hole() {
-    let p = with_holes("w", WINDOW_CHOICE).await;
-    assert_eq!(p.queries.len(), 1);
-    let q5 = query(&p, "q5");
-    let holes = holes_in(&q5.root);
-    assert_eq!(holes.len(), 1, "{holes:?}");
-    assert!(holes[0].0.ends_with("/TimeRange/range"), "{holes:?}");
-    assert_eq!(holes[0].1, id("q5.c0"));
-    assert_eq!(
-        holes_of(&p, q5),
-        vec![choice(
-            "q5.c0",
-            vec![
-                (HoleValue::WindowRange(Duration::from_secs(300)), 0.6),
-                (HoleValue::WindowRange(Duration::from_secs(3600)), 0.4),
-            ]
-        )]
-    );
-}
-
-const QUANTILE_CHOICE: &str =
-    "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS p
-    FROM flows REQUIRE EXACT;";
-
-/// T19. A quantile-level choice is a hole in `Quantile.q`, not in the
-/// measure as a whole.
-#[tokio::test]
-async fn a_quantile_level_choice_lowers_to_a_q_hole() {
-    let p = with_holes("w", QUANTILE_CHOICE).await;
-    let q6 = query(&p, "q6");
-    let holes = holes_in(&q6.root);
-    assert_eq!(holes.len(), 1, "{holes:?}");
-    assert!(is_measure_field(&holes[0].0, "q"), "{holes:?}");
-    assert_eq!(
-        holes_of(&p, q6),
-        vec![choice(
-            "q6.c0",
-            vec![
-                (HoleValue::QuantileLevel(0.5), 0.3),
-                (HoleValue::QuantileLevel(0.99), 0.7),
-            ]
-        )]
-    );
-}
-
-const LIMIT_CHOICE: &str = "q7 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host
-    ORDER BY c DESC LIMIT {3: 0.5, 10: 0.5} REQUIRE EXACT;";
-
-/// T20 (A6). A LIMIT choice over a count ranking is a hole in `TopK.k`
-/// (canonicalize turns the ranking into a top-k), 3 or 10 rows.
-#[tokio::test]
-async fn a_limit_choice_lowers_to_a_top_k_hole() {
-    let p = with_holes("w", LIMIT_CHOICE).await;
-    let q7 = query(&p, "q7");
-    let holes = holes_in(&q7.root);
-    assert_eq!(holes.len(), 1, "{holes:?}");
-    assert!(is_measure_field(&holes[0].0, "k"), "{holes:?}");
-    assert_eq!(
-        holes_of(&p, q7),
-        vec![choice(
-            "q7.c0",
-            vec![
-                (HoleValue::RowCount(3), 0.5),
-                (HoleValue::RowCount(10), 0.5)
-            ]
-        )]
-    );
-}
-
-const CHOICE_TWICE: &str =
-    "q8 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS b,
-    approx_percentile_cont(latency, {0.5: 0.3, 0.99: 0.7}) AS l FROM flows REQUIRE EXACT;";
-
-/// T21. One choice written twice (equal text) is one hole read by two
-/// slots.
-#[tokio::test]
-async fn a_choice_written_twice_is_one_hole() {
-    let p = with_holes("w", CHOICE_TWICE).await;
-    let q8 = query(&p, "q8");
-    let holes = holes_in(&q8.root);
-    assert_eq!(holes.len(), 2, "{holes:?}");
-    assert!(holes
-        .iter()
-        .all(|(pointer, hole)| is_measure_field(pointer, "q") && *hole == id("q8.c0")));
-    assert_eq!(holes_of(&p, q8).len(), 1);
-}
-
-/// T22 (A2). An aggregate-function choice and a group-key choice change the
-/// output schema: unsupported, and the expansion into alternatives is unchanged.
-#[tokio::test]
-async fn aggregate_and_group_key_choices_stay_unsupported() {
-    let (lowered, p) = both(&intent_text(
-        "w",
-        "q4 EVERY 10s: SELECT host, {count: 0.4, approx_distinct: 0.6}(dst) AS v FROM flows GROUP BY host
-             REQUIRE ERROR rel <= 0.05;
-         q9 EVERY 10s: SELECT {region: 0.5, (region, service): 0.5}, sum(bytes) AS b
-             FROM flows GROUP BY {region: 0.5, (region, service): 0.5} REQUIRE EXACT;",
-    ))
-    .await;
-    for written in ["q4", "q9"] {
-        let reason = p
-            .unsupported
-            .iter()
-            .find(|(q, _)| q == written)
-            .map(|(_, reason)| reason.as_str())
-            .unwrap_or_else(|| panic!("{written} is not reported"));
-        assert!(
-            reason.contains("schema depends on the choice"),
-            "{written}: {reason}"
-        );
-    }
-    let lowered_ids: Vec<&str> = lowered
-        .intent_rounds
-        .iter()
-        .flat_map(|round| &round.queries)
-        .map(|q| q.query_id.as_str())
-        .collect();
-    assert_eq!(lowered_ids, ["q4#0", "q4#1", "q9#0", "q9#1"]);
-}
-
 /// T23 (A3). `$Y` bound in two intents is two holes, `a.Y` and `b.Y`, and
 /// two hole relation groups in the memo over both.
 #[tokio::test]
@@ -858,38 +802,26 @@ async fn variables_are_scoped_by_intent() {
         one("a"),
         one("b").replace("q1 ", "q3 ").replace("q2:", "q4:")
     );
-    let (_, p) = both(&text).await;
+    let p = lowered_text(&text).await.unwrap();
     let declared: BTreeSet<HoleId> = p.holes.iter().map(|h| h.id.clone()).collect();
     assert_eq!(declared, ids(&["a.Y", "b.Y"]));
     assert_eq!(groups_of_kind(&memo(&p), "HoleRelation").len(), 2);
 }
 
-/// T24 (A8). An upstream's output position is the binder column M1's
-/// lowering finds (`VariableDependency.output_position`), not the select
+/// T24 (A8). An upstream's output position is the binder column (found
+/// by the select item's name in the plan's result), not the select
 /// position: in a top-k `[c, h]`, `$H` is column 1 and `$C` column 0.
 #[tokio::test]
 async fn an_upstream_position_is_the_binder_column() {
-    let (lowered, p) = both(&intent_text(
+    let p = with_holes(
         "t",
         "q1: ($H, $C) := SELECT host AS h, count(*) AS c FROM flows
              GROUP BY host ORDER BY c DESC LIMIT 5 REQUIRE EXACT;
          q2: SELECT count(*) AS n FROM auth WHERE host IN $H REQUIRE EXACT;
          q3: SELECT count(*) AS n FROM auth WHERE bytes IN $C REQUIRE EXACT;",
-    ))
+    )
     .await;
-    for (reader, variable, position) in [("q2", "H", 1), ("q3", "C", 0)] {
-        let dependency = lowered
-            .intent_rounds
-            .iter()
-            .flat_map(|round| &round.queries)
-            .find(|q| q.query_id == reader)
-            .unwrap()
-            .depends_on
-            .iter()
-            .find(|d| d.variable == variable)
-            .unwrap()
-            .output_position;
-        assert_eq!(dependency, position);
+    for (reader, position) in [("q2", 1), ("q3", 0)] {
         assert_eq!(
             holes_of(&p, query(&p, reader))[0].bound_by,
             HoleSource::Upstream {
@@ -925,9 +857,6 @@ async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
         ("thr", format!("{THR_Q1}\n{THR_GT}"), "q2", "thr.T"),
         ("thr", format!("{H_Q0}\n{H_EQ}"), "q2", "thr.H"),
         ("thr", format!("{THR_Q1}\n{HAVING_T}"), "q2", "thr.T"),
-        ("w", WINDOW_CHOICE.to_string(), "q5", "q5.c0"),
-        ("w", QUANTILE_CHOICE.to_string(), "q6", "q6.c0"),
-        ("w", LIMIT_CHOICE.to_string(), "q7", "q7.c0"),
     ];
     for (name, text, reader, hole) in cases {
         let p = with_holes(name, &text).await;
@@ -1134,16 +1063,53 @@ async fn binding_time_is_the_latest_input() {
         assert_eq!(scan.group_properties.binding_time, BindingTime::Ingestion);
     }
 
-    let p = with_holes("w", WINDOW_CHOICE).await;
+    let window_choice = |minutes: u64| ChoiceAt {
+        query_id: "q5",
+        key: "range",
+        alternatives: vec![
+            (
+                HoleValue::WindowRange(Duration::from_secs(minutes * 60)),
+                0.5,
+            ),
+            (HoleValue::WindowRange(Duration::from_secs(3600)), 0.5),
+        ],
+    };
+    let p = with_choice_holes(
+        "w",
+        "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
+         WHERE ts > $now - {INTERVAL '5 minutes': 0.5, INTERVAL '1 hour': 0.5} GROUP BY host REQUIRE EXACT;",
+        &[window_choice(5)],
+    )
+    .await;
     assert_eq!(bt(&memo(&p), 0), BindingTime::Ask);
 
-    let both_kinds = TRIAGE_Q2.replace(
+    let both_kinds = TRIAGE_Q2.replace("q2:", "q5:").replace(
         "INTERVAL '10 minutes'",
         "{INTERVAL '10 minutes': 0.5, INTERVAL '1 hour': 0.5}",
     );
-    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{both_kinds}")).await;
+    let mut p = with_choice_holes(
+        "triage",
+        &format!("{TRIAGE_Q1}\n{both_kinds}"),
+        &[window_choice(10)],
+    )
+    .await;
+    // q1, then q5 reading both holes.
+    let q1 = query(&with_holes("triage", TRIAGE_Q1).await, "q1")
+        .root
+        .clone();
+    p.queries.insert(
+        0,
+        LoweredQuery {
+            query_id: "q1".into(),
+            root: q1,
+        },
+    );
+    let p = Lowered {
+        queries: p.queries,
+        holes: p.holes,
+    };
     let memo = memo(&p);
-    assert_eq!(bt(&memo, index_of(&p, "q2")), BindingTime::Ask);
+    assert_eq!(bt(&memo, index_of(&p, "q5")), BindingTime::Ask);
     // The join with `$Y` sits above the window, whose range the asker
     // picks, so it binds at the later of the two: each ask.
     let joins = groups_of_kind(&memo, "Join");
@@ -1344,8 +1310,7 @@ async fn undeclared_or_mistyped_holes_are_refused() {
 }
 
 /// The hole-free memos T36 compares with their pre-change form: a PromQL
-/// rate, an SQL rollup, and the triage intent through M1's placeholder
-/// path (`lower_intents`' texts).
+/// rate, an SQL rollup, and the triage intent's binder).
 async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
     let promql: PlanningWorkload = serde_json::from_value(json!({
         "query_workload": {"language": "promql", "query_batch": null, "repeating_queries": [{
@@ -1363,27 +1328,18 @@ async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
         ),
         QueryRoot::Operator(lowered_sql("SELECT host, count(*) FROM auth GROUP BY host").await),
     ];
-    let intents =
-        parse_intents(&intent_text("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}"))).unwrap();
-    let lowered = lower_intents(
-        &intents,
-        &catalog(),
-        &data(),
-        &IntentPlanningOptions::default(),
-    )
-    .await
-    .unwrap();
-    let mut triage = Vec::new();
-    for entry in lowered.workload.query_workload.entries() {
-        triage.push(QueryRoot::Operator(lowered_sql(&entry.query.0).await));
-    }
+    let triage = vec![QueryRoot::Operator(
+        query(&with_holes("triage", TRIAGE_Q1).await, "q1")
+            .root
+            .clone(),
+    )];
     vec![
         (
             "promql_rate",
             lower_promql_query_workload(&promql).expect("PromQL lowers"),
         ),
         ("sql_rollup", rollup),
-        ("triage_placeholders", triage),
+        ("triage_binder", triage),
     ]
 }
 
@@ -1545,8 +1501,8 @@ async fn not_in_over_a_nullable_column_drops_its_nulls() {
 }
 
 /// T48. A variable the asker binds takes the type of the expression it is
-/// compared with, even when another variable's Int64 placeholders stand in
-/// the same query: `bytes > $H` gives a Float64 relation `[bytes]`.
+/// compared with, even when another variable of the same query is Int64:
+/// `bytes > $H` gives a Float64 relation `[bytes]`.
 #[tokio::test]
 async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
     let p = with_holes(
@@ -1579,7 +1535,7 @@ async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
 /// with accuracy target `target` (the one its `REQUIRE` clause states),
 /// over `data`, with the deployment's measured accuracy `evidence`.
 pub(super) fn sized(
-    lowered: &IntentsWithHoles,
+    lowered: &Lowered,
     target: AccuracyTarget,
     data: &DataWorkload,
     evidence: &dyn AccuracyEvidence,
@@ -1590,7 +1546,7 @@ pub(super) fn sized(
 
 /// [`sized`] with one target per query of `lowered`, in its order.
 pub(super) fn sized_with_targets(
-    lowered: &IntentsWithHoles,
+    lowered: &Lowered,
     targets: &[AccuracyTarget],
     data: &DataWorkload,
     evidence: &dyn AccuracyEvidence,
@@ -1700,12 +1656,20 @@ pub(super) fn kept_parameters(logical: &LogicalASAPMemoCandidates) -> Vec<Sketch
 async fn a_top_k_hole_prunes_the_heaps_smaller_than_its_largest_k() {
     const HEAPS: [u32; 10] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000];
     for (limit, largest) in [("{3: 0.5, 50: 0.5}", 50), ("{3: 0.5, 20: 0.5}", 20)] {
-        let p = with_holes(
+        let p = with_choice_holes(
             "w",
             &format!(
                 "q7 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host
                      ORDER BY c DESC LIMIT {limit} REQUIRE EXACT;"
             ),
+            &[ChoiceAt {
+                query_id: "q7",
+                key: "k",
+                alternatives: vec![
+                    (HoleValue::RowCount(3), 0.5),
+                    (HoleValue::RowCount(largest as usize), 0.5),
+                ],
+            }],
         )
         .await;
         let logical = sized(&p, AccuracyTarget::exact(), &data(), &NoMeasuredGuarantees);
@@ -1746,13 +1710,35 @@ fn data_with_non_negative_bytes() -> DataWorkload {
     .unwrap()
 }
 
-/// `QUANTILE_CHOICE`'s query (a level of 0.5 or 0.99) with accuracy
+/// A query of a quantile level choice (0.5 or 0.99) with accuracy
 /// `require`, a `REQUIRE` clause.
 fn quantile_choice(require: &str) -> String {
     format!(
         "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {{0.5: 0.3, 0.99: 0.7}}) AS p
         FROM flows REQUIRE {require};"
     )
+}
+
+/// The levels 0.5 (`p05`) and 0.99 of query `query_id`'s quantile choice.
+fn quantile_levels(query_id: &str, p05: f64) -> ChoiceAt<'_> {
+    ChoiceAt {
+        query_id,
+        key: "q",
+        alternatives: vec![
+            (HoleValue::QuantileLevel(0.5), p05),
+            (HoleValue::QuantileLevel(0.99), 1.0 - p05),
+        ],
+    }
+}
+
+/// [`quantile_choice`] as one query `q6` reading its level choice `q6.c0`.
+async fn with_quantile_choice(require: &str) -> Lowered {
+    with_choice_holes(
+        "w",
+        &quantile_choice(require),
+        &[quantile_levels("q6", 0.3)],
+    )
+    .await
 }
 
 /// The KLL `k`s of `kept`, ascending, each once.
@@ -1789,7 +1775,7 @@ async fn a_quantile_level_hole_keeps_the_builds_that_hold_for_every_level() {
             })
             .collect()
     };
-    let p = with_holes("w", &quantile_choice("ERROR rank <= 0.01 DELTA 0.05")).await;
+    let p = with_quantile_choice("ERROR rank <= 0.01 DELTA 0.05").await;
     let kept = kept_parameters(&sized(
         &p,
         rank,
@@ -1799,7 +1785,7 @@ async fn a_quantile_level_hole_keeps_the_builds_that_hold_for_every_level() {
     assert_eq!(kll_ks(&kept), vec![269, 547, 1404, 2863], "rank: {kept:?}");
     assert!(ddsketch(&kept).is_empty(), "rank: {kept:?}");
 
-    let p = with_holes("w", &quantile_choice("ERROR rel <= 0.01 DELTA 0.05")).await;
+    let p = with_quantile_choice("ERROR rel <= 0.01 DELTA 0.05").await;
     let kept = kept_parameters(&sized(
         &p,
         relative,
@@ -1842,7 +1828,7 @@ async fn measured_accuracy_is_checked_at_every_level_of_a_quantile_level_hole() 
     let rank = AccuracyTarget::max_error(0.01)
         .failure_probability(0.05)
         .accuracy_metric(AccuracyMetric::Rank);
-    let p = with_holes("w", &quantile_choice("ERROR rank <= 0.01 DELTA 0.05")).await;
+    let p = with_quantile_choice("ERROR rank <= 0.01 DELTA 0.05").await;
     let kept = kept_parameters(&sized(&p, rank, &data(), &evidence));
     assert_eq!(kll_ks(&kept), vec![269, 1404, 2863], "{kept:?}");
 }
@@ -1878,12 +1864,13 @@ async fn a_level_is_dropped_only_when_its_builds_match_a_stricter_one_at_every_l
             .failure_probability(0.05)
             .accuracy_metric(AccuracyMetric::Rank)
     };
-    let p = with_holes(
+    let p = with_choice_holes(
         "w",
         "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS p
             FROM flows REQUIRE ERROR rank <= 0.009 DELTA 0.05;
          q8 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.5, 0.99: 0.5}) AS p
             FROM flows REQUIRE ERROR rank <= 0.005 DELTA 0.05;",
+        &[quantile_levels("q6", 0.3), quantile_levels("q8", 0.5)],
     )
     .await;
     let kept = kept_parameters(&sized_with_targets(

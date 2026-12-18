@@ -66,7 +66,6 @@ fn sql_workload(
             query_batch: Some(batch_entries),
             repeating_queries: repeating,
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         },
         // `lineitem` at rest, holding a million rows.
@@ -80,7 +79,6 @@ fn sql_workload(
                 },
             )]
             .into(),
-            heaviest_value_placeholders: Vec::new(),
         }),
     }
 }
@@ -327,7 +325,6 @@ async fn each_plan_carries_its_selected_root() {
                 range_evaluation: None,
             }]),
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         },
         // A range selector only: no sample interval is needed; 1,000 rows
@@ -359,7 +356,6 @@ async fn scalar_roots_survive_planning_in_workload_order() {
                 query_batch: Some(queries.iter().map(|q| batch(q)).collect()),
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
-                optional_query_count: 0,
                 holes: Vec::new(),
             },
             data_workload: Some(
@@ -405,7 +401,6 @@ async fn plans_a_promql_root_series_identity_does_not_cover_over_its_labels() {
                 query_batch: Some(vec![batch(query)]),
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
-                optional_query_count: 0,
                 holes: Vec::new(),
             },
             data_workload: Some(
@@ -425,40 +420,4 @@ async fn plans_a_promql_root_series_identity_does_not_cover_over_its_labels() {
         .unwrap_or_else(|error| panic!("{query}: {error}"));
         assert_eq!(output.plan.roots.len(), 1, "{query}");
     }
-}
-
-/// An optional query (`QueryWorkload::optional_query_count`, the last
-/// ones) is planned with the others but not answered: the plan has no root
-/// and no query text for it, and its cost is at most the plan of the other
-/// queries alone (the optional query's candidates are only more choices).
-#[tokio::test]
-async fn optional_query_is_planned_but_not_answered() {
-    let first = batch("SELECT COUNT(DISTINCT l_orderkey) FROM lineitem");
-    let optional = batch("SELECT COUNT(DISTINCT l_orderkey), SUM(l_extendedprice) FROM lineitem");
-    let catalog = lineitem_catalog();
-    let plan = |workload: PlanningWorkload| {
-        let catalog = catalog.clone();
-        async move {
-            asap_planner::plan_installable(UserInput::new(
-                &workload,
-                FrontendInput::Sql { catalog: &catalog },
-                PlanningModels::builtin(),
-            ))
-            .await
-        }
-    };
-    let mut with_optional = sql_workload(vec![first.clone(), optional], None);
-    with_optional.query_workload.optional_query_count = 1;
-    let (planned, report) = plan(with_optional.clone()).await.expect("plans");
-    assert_eq!(planned.dag.roots.len(), 1);
-    assert_eq!(planned.query_texts, vec![first.query.0.clone()]);
-    let (_, alone) = plan(sql_workload(vec![first], None)).await.expect("plans");
-    let (with, alone) = (
-        report.cost_per_second.unwrap(),
-        alone.cost_per_second.unwrap(),
-    );
-    assert!(with <= alone * (1.0 + 1e-9), "{with} > {alone}");
-
-    with_optional.query_workload.optional_query_count = 3;
-    assert!(plan(with_optional).await.is_err());
 }

@@ -32,6 +32,7 @@ fn a_plan_file_of_an_older_wire_version_is_refused_by_version() {
         )
         .unwrap(),
         query_texts: vec!["a".into(), "b".into()],
+        holes: vec![],
     };
     let read = InstallablePlan::from_json(&serde_json::to_string(&current).unwrap()).unwrap();
     assert_eq!(read, current);

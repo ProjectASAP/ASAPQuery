@@ -213,7 +213,8 @@ converts a selected, timed tree into a `PhysicalASAPDAG` with stable node IDs
 and typed edges (`compile_physical_asap_workload` does the same for a batch,
 with one root per query). The plan file a runtime installs,
 `asap_planner::InstallablePlan`, carries the selected DAG with the query
-texts, versioned as a whole by `wire_version` (`INSTALLABLE_PLAN_WIRE_VERSION`).
+texts and the holes they read (each hole's domain, binder and reader nodes),
+versioned as a whole by `wire_version` (`INSTALLABLE_PLAN_WIRE_VERSION`).
 Physical compilation consumes `PhysicalASAPDAG` and produces a separate
 physical DAG.
 

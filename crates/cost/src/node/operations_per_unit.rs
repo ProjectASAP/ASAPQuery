@@ -100,11 +100,23 @@ pub(crate) const FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE: f64 = 2.4;
 pub(crate) fn filter_terms_per_row<'e, C: 'e, Col: 'e>(
     predicates: impl IntoIterator<Item = &'e ScalarExpr<C, Col>>,
 ) -> NodeCostTerms {
+    filter_terms_per_row_with_bound_values(predicates, None)
+}
+
+/// [`filter_terms_per_row`] with each row also compared with
+/// `bound_values` values when given: a hole's key selection pushed into a
+/// scan, charged as `key IN (the bound values)` is. Example: `$Y` of 5
+/// hosts and no predicate costs 1 + 5 x 2.4 = 13 per row.
+pub(crate) fn filter_terms_per_row_with_bound_values<'e, C: 'e, Col: 'e>(
+    predicates: impl IntoIterator<Item = &'e ScalarExpr<C, Col>>,
+    bound_values: Option<u64>,
+) -> NodeCostTerms {
     let mut predicates = predicates.into_iter().peekable();
-    if predicates.peek().is_none() {
+    if predicates.peek().is_none() && bound_values.is_none() {
         return NodeCostTerms::default();
     }
-    let values: f64 = predicates.map(compared_values).sum();
+    let values: f64 = predicates.map(compared_values).sum::<f64>()
+        + bound_values.map_or(0.0, |values| values as f64);
     let terms = NodeCostTerms::of(CostConstant::FilterOperationsPerRow, 1.0);
     match values > 0.0 {
         true => terms.plus(CostConstant::FilterOperationsPerRowPerComparedValue, values),

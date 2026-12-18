@@ -26,7 +26,6 @@ pub fn workload(query: &str, accuracy: AccuracyTarget) -> PlanningWorkload {
             }]),
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         },
         data_workload: Some(DataWorkload::sampled_every(

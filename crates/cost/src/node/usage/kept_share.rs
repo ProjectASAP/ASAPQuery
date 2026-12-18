@@ -44,18 +44,16 @@ pub(super) struct KeptShare<'a> {
 /// The share of rows `conjuncts` keep over rows of `input_schema`, whose
 /// `unchanged_columns` hold source columns as they are and whose restricted
 /// columns have `kept_values_per_column` values left; `declared_values`
-/// gives what the sources declare about a column, and
-/// `heaviest_value_placeholders` the values standing for a column's
-/// heaviest ones. Example: `host IN (10 values)` with N = 10,000 keeps 0.001
-/// of the rows (0.299 when they are the heaviest 10 under Zipf(1)); a
-/// second `host IN (5 of them)` above keeps 5 of the 10 left, 0.5.
+/// gives what the sources declare about a column. Example: `host IN (10
+/// values)` with N = 10,000 keeps 0.001 of the rows; a second `host IN (5
+/// of them)` above keeps 5 of the 10 left, 0.5. (Listed values are not
+/// known to be the heaviest; a hole's can be, see the semi-join's share.)
 pub(super) fn share_of_rows_kept<'a, C>(
     conjuncts: &[&ScalarExpr<C>],
     input_schema: &'a Schema,
     unchanged_columns: &BTreeSet<&str>,
     kept_values_per_column: &BTreeMap<&'a str, KeptValues>,
     declared_values: impl Fn(&str) -> Option<DeclaredValues>,
-    heaviest_value_placeholders: &[ScalarValue],
 ) -> KeptShare<'a> {
     let mut kept = kept_values_per_column.clone();
     let mut share = 1.0;
@@ -82,12 +80,7 @@ pub(super) fn share_of_rows_kept<'a, C>(
             .iter()
             .filter(|value| seen.insert(format!("{value:?}")))
             .collect();
-        // The heaviest values only when every value listed stands for one.
-        let heaviest = !distinct.is_empty()
-            && distinct
-                .iter()
-                .all(|value| heaviest_value_placeholders.contains(value));
-        let step = narrow_column(&mut kept, name, declared, distinct.len() as u64, heaviest);
+        let step = narrow_column(&mut kept, name, declared, distinct.len() as u64, false);
         share *= step.rows_kept_share;
         value_share *= step.value_share;
         if step.assumed_uniform && !assumed_uniform_columns.contains(&name) {
@@ -277,8 +270,7 @@ mod tests {
     }
 
     /// `host IN (…)` over a one-column `host` schema declaring 10,000
-    /// hosts under Zipf(1), with `__sil_Y_0` and `__sil_Y_1` the heaviest
-    /// values' placeholders: the share it keeps.
+    /// hosts under Zipf(1): the share it keeps.
     fn share_of(values: &[&str]) -> f64 {
         use asap_types::ir::schema::{DataType, Field};
         let schema = Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
@@ -301,10 +293,6 @@ mod tests {
                     zipf_exponent: Some(1.0),
                 })
             },
-            &[
-                ScalarValue::Utf8("__sil_Y_0".into()),
-                ScalarValue::Utf8("__sil_Y_1".into()),
-            ],
         )
         .share
     }
@@ -316,13 +304,11 @@ mod tests {
         assert_eq!(share_of(&["a", "a"]), 0.0001);
     }
 
-    /// Only a list made of the heaviest values' placeholders alone keeps
-    /// their Zipf share (H_2/H_10000 = 0.1533); one placeholder beside a
-    /// literal host is two arbitrary hosts, 2/10,000.
+    /// A listed value is not known to be one of the heaviest: two hosts
+    /// keep 2/10,000 of the rows under a declared Zipf skew.
     #[test]
-    fn a_placeholder_beside_a_literal_is_not_the_heaviest_values() {
-        assert!((share_of(&["__sil_Y_0", "__sil_Y_1"]) - 0.153_3).abs() < 1e-4);
-        assert_eq!(share_of(&["__sil_Y_0", "h7"]), 0.0002);
+    fn listed_values_keep_their_uniform_share() {
+        assert_eq!(share_of(&["h3", "h7"]), 0.0002);
     }
 
     /// The tail approximation matches the exact sum past its exact terms.

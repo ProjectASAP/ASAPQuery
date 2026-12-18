@@ -57,7 +57,6 @@ pub mod fixtures {
                 }]),
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
-                optional_query_count: 0,
                 holes: Vec::new(),
             },
             data_workload: Some(DataWorkload::sampled_every(
@@ -153,7 +152,6 @@ pub mod planning {
                 max_out_of_order_ms: None,
             },
             sources,
-            heaviest_value_placeholders: Vec::new(),
         }
     }
 

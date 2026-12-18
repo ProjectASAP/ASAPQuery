@@ -7,4 +7,5 @@ pub(crate) mod chains;
 pub(crate) mod filter_below_window_merge;
 pub(crate) mod lift;
 pub(crate) mod rollup;
+pub(crate) mod semi_join_below_time_range;
 pub(crate) mod topk;

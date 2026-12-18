@@ -11,6 +11,7 @@ use super::{
     MaterializedViewRefresh, RefreshWindow, ViewStateKey,
 };
 use crate::ir::operator::asap::ASAPOp;
+use crate::ir::operator::hole_join::HoleJoin;
 use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
@@ -235,6 +236,19 @@ impl<'a> ViewIndex<'a> {
             Operator::NonASAP(op) => Some(op),
             Operator::ASAP(_) => None,
         }
+    }
+
+    /// Node `id` as a hole's key selection (a semi- or anti-join with a
+    /// hole relation), if it is one.
+    pub(super) fn hole_join(
+        &self,
+        id: PhysicalASAPNodeId,
+    ) -> Option<HoleJoin<'a, PhysicalASAPNodeId>> {
+        self.relational(id)?.hole_join_where(|right| {
+            self.nodes
+                .get(right)
+                .is_some_and(|node| node.payload.is_hole_relation())
+        })
     }
 
     pub(super) fn only_input(&self, id: PhysicalASAPNodeId) -> Option<PhysicalASAPNodeId> {

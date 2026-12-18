@@ -75,7 +75,7 @@ fn write_plan_file_with(
     .unwrap();
     let (plan, _) = run.run.selection.unwrap();
     let query_texts = entries.iter().map(|entry| entry.query.0.clone()).collect();
-    let installable = InstallablePlan::of_dag(plan, query_texts).unwrap();
+    let installable = InstallablePlan::of_dag(plan, query_texts, &[]).unwrap();
     let json = serde_json::to_string_pretty(&installable).unwrap();
     std::fs::write(plan_file, json + "\n").unwrap();
     installable.check_compiles()

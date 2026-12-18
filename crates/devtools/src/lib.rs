@@ -45,7 +45,6 @@ pub fn lower_promql_with_sample_interval(
             }]),
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         },
         data_workload: Some(DataWorkload::sampled_every(

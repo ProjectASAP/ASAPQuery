@@ -14,9 +14,10 @@ use super::group::{
 };
 use crate::accuracy::AccuracyTarget;
 use crate::ir::operator::arguments::{JoinKind, Reduction, Source, SourceColumn};
+use crate::ir::operator::hole_join::{hole_key_columns, HoleJoin};
 use crate::ir::operator::input::InputOrTemporaryBuild;
 use crate::ir::operator::AggIntent;
-use crate::ir::schema::{DataType, FieldDataType, Schema};
+use crate::ir::schema::{ColumnId, DataType, FieldDataType, Schema};
 use crate::ir::QueryRoot;
 use crate::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use crate::stages::{
@@ -190,14 +191,40 @@ impl Memo {
                         .or_default()
                         .push(column.column.as_str());
                 }
-                columns_per_scan
-                    .into_iter()
-                    .try_fold(1u64, |product, ((source, _), columns)| {
+                let restricted = self.columns_restricted_by_holes(input);
+                columns_per_scan.into_iter().try_fold(
+                    1u64,
+                    |product, ((source, scan_ordinal), columns)| {
                         let (facts, _) = series_facts(&self.source_facts, source_name(source))?;
                         let declared = facts.declared_distinct_combinations(&columns);
+                        // A key a hole restricts takes at most its rows'
+                        // values, the scan's other keys what they declare.
+                        let by_holes = restricted
+                            .iter()
+                            .filter(|(column, _)| {
+                                &column.source == source
+                                    && column.scan_ordinal == scan_ordinal
+                                    && columns.contains(&column.column.as_str())
+                            })
+                            .filter_map(|(column, rows)| {
+                                let others: Vec<&str> = columns
+                                    .iter()
+                                    .copied()
+                                    .filter(|other| *other != column.column)
+                                    .collect();
+                                match others.is_empty() {
+                                    true => Some(*rows),
+                                    false => facts
+                                        .declared_distinct_combinations(&others)
+                                        .map(|values| values.saturating_mul(*rows)),
+                                }
+                            })
+                            .min();
                         let series = facts.series_count.filter(|_| source.is_time_series());
-                        product.checked_mul(smaller_known(declared, series)?)
-                    })
+                        product
+                            .checked_mul(smaller_known(smaller_known(declared, by_holes), series)?)
+                    },
+                )
             }
             KeysOfValues::ComputedOrTime => None,
         };
@@ -206,6 +233,92 @@ impl Memo {
             self.max_rows_per_evaluation(group),
         );
         smaller_known(by_keys, by_rows)
+    }
+
+    /// Group `group`'s expression as a hole's key selection (a semi- or
+    /// anti-join whose right input is a hole relation's group), if it is
+    /// one.
+    pub fn hole_join(&self, group: MemoGroupId) -> Option<HoleJoin<'_, MemoGroupId>> {
+        match &self.groups[group.0 as usize].expression {
+            Operator::NonASAP(op) => op.hole_join_where(|right| {
+                self.groups[right.0 as usize].expression.is_hole_relation()
+            }),
+            Operator::ASAP(_) => None,
+        }
+    }
+
+    /// The distinct values the source declares for column `column` of
+    /// `group`, when it is copied unchanged from a source column; `None`
+    /// for a computed column or an undeclared one. Example: `host` of
+    /// `SELECT host, bytes, count(*) FROM flows GROUP BY host, bytes`,
+    /// with 40 `host` values declared, holds at most 40 distinct values,
+    /// whatever `bytes` declares.
+    pub fn declared_distinct_values(&self, group: MemoGroupId, column: ColumnId) -> Option<u64> {
+        let ColumnLineage::SourceColumn(source_column) = self.groups[group.0 as usize]
+            .group_properties
+            .column_lineage
+            .get(column)?
+        else {
+            return None;
+        };
+        let (facts, _) = series_facts(&self.source_facts, source_name(&source_column.source))?;
+        facts.declared_distinct_combinations(&[source_column.column.as_str()])
+    }
+
+    /// The source columns that semi-joins with a hole relation below
+    /// `group` restrict by an equality, each with the hole's most rows,
+    /// through operators that keep some of their input's rows (a filter, a
+    /// time range or shift, a projection, a sort, a limit, a dedup, and a
+    /// semi- or anti-join's left input). Example: `job = $J` over a hole of
+    /// at most 3 rows leaves `job` at most 3 values.
+    fn columns_restricted_by_holes(&self, group: MemoGroupId) -> Vec<(&SourceColumn, u64)> {
+        let mut restricted = Vec::new();
+        let mut current = group;
+        loop {
+            if let Some(join) = self.hole_join(current) {
+                let max_rows = match &self.groups[join.right.0 as usize].expression {
+                    Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) => {
+                        match self.holes.get(id).map(|hole| &hole.domain) {
+                            Some(HoleDomain::Relation { max_rows, .. }) => Some(*max_rows),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let (JoinKind::Semi, Some(max_rows)) = (&join.kind, max_rows) {
+                    let left_properties = &self.groups[join.left.0 as usize].group_properties;
+                    let width = left_properties.schema.fields.len();
+                    for (column, _) in hole_key_columns(&join.pred.0, width) {
+                        if let Some(ColumnLineage::SourceColumn(source_column)) =
+                            left_properties.column_lineage.get(column)
+                        {
+                            restricted.push((source_column, max_rows));
+                        }
+                    }
+                }
+                current = *join.left;
+                continue;
+            }
+            current = match &self.groups[current.0 as usize].expression {
+                Operator::NonASAP(
+                    NonASAPOp::Filter { child, .. }
+                    | NonASAPOp::TimeRange { child, .. }
+                    | NonASAPOp::TimeShift { child, .. }
+                    | NonASAPOp::Project { child, .. }
+                    | NonASAPOp::Sort { child, .. }
+                    | NonASAPOp::Limit { child, .. }
+                    | NonASAPOp::Dedup { child, .. }
+                    // Any other semi- or anti-join (`x IN (SELECT …)`)
+                    // keeps some of its left input's rows too.
+                    | NonASAPOp::Join {
+                        kind: JoinKind::Semi | JoinKind::Anti,
+                        left: child,
+                        ..
+                    },
+                ) => *child,
+                _ => return restricted,
+            };
+        }
     }
 
     /// The most estimates (sketch readout values) one evaluation of the
@@ -411,6 +524,14 @@ impl Memo {
             | Operator::ASAP(ASAPOp::FinalizeExactAccumulator { child, .. }) => {
                 return self.keys_of_values(*child);
             }
+            // A semi- or anti-join keeps some of its left input's rows, so
+            // its values have the left's keys: `HAVING count(*) > $T` over a
+            // `GROUP BY host` returns at most the declared hosts.
+            Operator::NonASAP(NonASAPOp::Join {
+                kind: JoinKind::Semi | JoinKind::Anti,
+                left,
+                ..
+            }) => return self.keys_of_values(*left),
             // A merge's children are states of one definition: its first
             // build's keys stand for all of them.
             Operator::ASAP(ASAPOp::SummaryMerge {

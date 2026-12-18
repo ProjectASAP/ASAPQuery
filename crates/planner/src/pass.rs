@@ -144,8 +144,7 @@ pub fn optimize(
     input: OptimizationInput<'_>,
 ) -> Result<PlanOutput, OptimizeError> {
     input.validate()?;
-    // An optional query (`QueryWorkload::optional_query_count`) has no root.
-    let expected_len = input.workload.query_workload().answered_query_count();
+    let expected_len = input.workload.len();
 
     let output = pass.optimize(input)?;
     check_contract(&output, pass.name(), expected_len)?;

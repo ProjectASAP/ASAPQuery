@@ -49,29 +49,6 @@
      "known_at": null
     }
    }
-  },
-  {
-   "query": "SELECT host, user, count(*) AS c FROM auth WHERE ts > now() - INTERVAL '10 minutes' GROUP BY host, user",
-   "demand": {
-    "fixed_interval_at": {
-     "interval": 4294960000,
-     "evaluation_phase": 0
-    }
-   },
-   "requirements": {
-    "accuracy": {
-     "accuracy_metric": "relative",
-     "max_error": 0.05,
-     "failure_probability": 0.05,
-     "accuracy_scope": "whole_result"
-    },
-    "max_latency_ms": null
-   },
-   "predictability": {
-    "predictable": {
-     "known_at": null
-    }
-   }
   }
  ],
  "group_latency_bounds": [

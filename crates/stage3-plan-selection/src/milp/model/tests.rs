@@ -361,13 +361,7 @@ fn selects_the_producer_whose_own_and_edge_costs_are_lowest() {
     assert_eq!(solved.edges[0].edge, edge(&physical, 1, 2));
     assert_eq!(solved.outputs[0].candidate, PhysicalCandidateId(2));
 
-    let plan = plan_of(
-        &physical,
-        &solved,
-        &output_groups(&physical),
-        physical.logical_candidates.memo.queries().len(),
-    )
-    .unwrap();
+    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
     assert_eq!(plan.roots, vec![1]);
     assert_eq!(plan.edges.len(), 1);
     assert_eq!((plan.edges[0].producer, plan.edges[0].consumer), (0, 1));
@@ -826,13 +820,7 @@ fn a_result_that_is_not_materialized_runs_once_per_context_that_reads_it() {
         .map(|execution| execution.context)
         .collect();
     assert_ne!(scan_contexts[0], scan_contexts[1]);
-    let plan = plan_of(
-        &physical,
-        &solved,
-        &output_groups(&physical),
-        physical.logical_candidates.memo.queries().len(),
-    )
-    .unwrap();
+    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
     assert_eq!(plan.nodes.len(), 4);
     assert_eq!(contexts.executions().len(), 6);
 }
@@ -882,13 +870,7 @@ fn a_materialized_chain_runs_once_and_retains_what_its_consumers_read_back() {
         solved.retention_ms.get(&PhysicalCandidateId(1)),
         Some(&300_000)
     );
-    let plan = plan_of(
-        &physical,
-        &solved,
-        &output_groups(&physical),
-        physical.logical_candidates.memo.queries().len(),
-    )
-    .unwrap();
+    let plan = plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
     let chain_node = plan
         .nodes
         .iter()
@@ -1172,13 +1154,7 @@ fn acyclicity_forbids_two_groups_reading_each_other() {
         selected == vec![0, 1, 4] || selected == vec![0, 2, 3],
         "{selected:?}"
     );
-    plan_of(
-        &physical,
-        &solved,
-        &output_groups(&physical),
-        physical.logical_candidates.memo.queries().len(),
-    )
-    .unwrap();
+    plan_of(&physical, &solved, &output_groups(&physical)).unwrap();
 }
 
 /// x08's shape: `max by (job)(count_over_time(m[1m]))`. Path A (scan and

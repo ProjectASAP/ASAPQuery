@@ -375,6 +375,7 @@ pub fn node_cost_terms<'a>(
         data,
         settings,
         &[],
+        None,
     )
     .map(|(_, terms)| terms)
 }

@@ -95,6 +95,12 @@ impl ParsedWorkload {
         self.validate_holes()
     }
 
+    /// The roots, in entry order: `roots[i]` answers entry `i`.
+    pub fn roots(&self) -> Vec<QueryRoot> {
+        self.map_roots(|node| Ok::<_, std::convert::Infallible>(Rc::clone(node)))
+            .unwrap_or_else(|never| match never {})
+    }
+
     /// The roots, in entry order, each operator root replaced by `f` of it.
     pub fn map_roots<E>(
         &self,

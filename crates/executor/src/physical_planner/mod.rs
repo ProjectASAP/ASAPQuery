@@ -898,14 +898,20 @@ fn compile_internal(
                 let [input_id] = inputs.as_slice() else {
                     return Err(invalid("per-entity summary requires one input"));
                 };
-                let Some(NonASAPOp::TimeRange { child, .. }) = restored[input_id].non_asap() else {
+                // A semi- or anti-join with a hole relation, above or below
+                // the range, only drops series: the summary reads the range
+                // and the source below it.
+                let Some(NonASAPOp::TimeRange { child, .. }) =
+                    below_hole_selections(&restored[input_id]).non_asap()
+                else {
                     return Err(invalid(
                         "per-entity summary requires a resolved raw time range",
                     ));
                 };
                 // A tumbling window reads its window through `TimeShift`s; the
                 // deployment supplies the shifted raw rows.
-                let source = below_time_shifts(child, |node| node.non_asap(), Ok)?;
+                let source =
+                    below_hole_selections(below_time_shifts(child, |node| node.non_asap(), Ok)?);
                 let Some(NonASAPOp::Scan { schema, .. }) = source.non_asap() else {
                     return Err(invalid("per-entity summary requires a resolved source"));
                 };
@@ -2227,4 +2233,17 @@ fn cover_reads_of(id: NodeId, graph: &CompileGraph<'_>) -> Option<Vec<CoverLevel
         }
     }
     (!reads.is_empty()).then_some(reads)
+}
+
+/// `node`, or the left input below the semi- and anti-joins with a hole
+/// relation at `node`: each keeps some of its left input's rows (series)
+/// as they are. Example: `Semi(TimeRange(Scan), HoleRelation(web.H))`
+/// gives `TimeRange(Scan)`.
+fn below_hole_selections(
+    mut node: &std::rc::Rc<planner_types::ir::OperatorNode>,
+) -> &std::rc::Rc<planner_types::ir::OperatorNode> {
+    while let Some(join) = node.non_asap().and_then(NonASAPOp::hole_join) {
+        node = join.left;
+    }
+    node
 }

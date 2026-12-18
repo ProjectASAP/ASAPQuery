@@ -65,6 +65,9 @@ fn rows_bounded_by_a_hole_relation(memo: &Memo, group: MemoGroupId) -> Option<f6
 ///   literal (`q * 2`, `q / 1000`);
 /// - a `Filter` whose predicate reads only columns copied from a source
 ///   (lineage `SourceColumn`, labels and keys): $\beta = 1$ in any metric;
+/// - a semi- or anti-join with a hole relation whose predicate reads only
+///   such columns of its left input (a key selection, `host IN $Y`):
+///   $\beta = 1$ in any metric;
 /// - an `Aggregate` (or exact accumulator build) of counts ($\beta = 0$),
 ///   min and max (absolute or relative, $\beta = 1$), avg (absolute,
 ///   $\beta = 1$) and sum and avg of values of one sign (relative,
@@ -119,6 +122,32 @@ pub(crate) fn error_contract(
             NonASAPOp::Filter { pred, child } => (pred.0.operator_refs().is_empty()
                 && copied_from_a_source(memo, *child, pred.0.columns_referenced()))
             .then(|| uniform(1.0)),
+            // A key selection: a semi- or anti-join with a hole relation
+            // comparing only left columns copied from a source keeps or
+            // drops whole rows, as a key filter does.
+            NonASAPOp::Join { .. } => {
+                let join = op.hole_join_where(|right| {
+                    memo.groups()[right.0 as usize]
+                        .expression
+                        .is_hole_relation()
+                })?;
+                let width = memo.groups()[join.left.0 as usize]
+                    .group_properties
+                    .schema
+                    .fields
+                    .len();
+                (join.pred.0.operator_refs().is_empty()
+                    && copied_from_a_source(
+                        memo,
+                        *join.left,
+                        join.pred
+                            .0
+                            .columns_referenced()
+                            .into_iter()
+                            .filter(|&column| column < width),
+                    ))
+                .then(|| uniform(1.0))
+            }
             NonASAPOp::Aggregate {
                 measures,
                 filters,

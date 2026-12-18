@@ -66,7 +66,6 @@ fn promql(query: &str) -> QueryRoot {
             }]),
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         },
         data_workload: Some(DataWorkload::sampled_every(
@@ -400,7 +399,6 @@ async fn avg_as_sum_and_count(
         &without_candidates(physical, own),
         &[single_query_entry(accuracy())],
         &[],
-        0,
         &declared_data(&exact),
         &asap_cost::CostInputs::default(),
         asap_types::deployment_capabilities::FinalResultsCache::NotCached,

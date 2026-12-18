@@ -79,6 +79,9 @@ pub(super) struct FineState {
 pub(super) fn fine_state(memo: &Memo, group: MemoGroupId) -> Option<FineState> {
     let (operator, over_panes) = match expression(memo, group) {
         Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) => (expression(memo, *child), true),
+        Operator::NonASAP(NonASAPOp::TimeRangeCover { levels, .. }) => {
+            (expression(memo, *levels.first()?), true)
+        }
         operator => (operator, false),
     };
     let (summary_type, reduction, rows) = match operator {
@@ -300,6 +303,28 @@ pub(super) fn pruned(logical: &LogicalASAPMemoCandidates) -> BTreeSet<CandidateF
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────
+
+/// Key selection below the merge of a multi-level cover: over the last
+/// hour, the (host, user) counts are kept as 10 s windows rolled up into
+/// wider ones, which a `TimeRangeCover` reads; the selection of `$Y`'s
+/// hosts reads the cover's windows of those hosts only, then merges by
+/// `user`, as it does over one level's `TimeRange`.
+#[tokio::test]
+async fn key_selection_reads_the_selected_keys_of_a_multi_level_cover() {
+    let logical = triage(
+        &TRIAGE_Q2.replace("10 minutes", "1 hour"),
+        AccuracyTarget::exact(),
+    )
+    .await;
+    let memo = &logical.memo;
+    let over_a_cover = key_selections(memo).iter().any(|selection| {
+        matches!(
+            expression(memo, selection.fine),
+            Operator::NonASAP(NonASAPOp::TimeRangeCover { .. })
+        ) && selection.merged_by.as_deref() == Some(&["user".to_string()][..])
+    });
+    assert!(over_a_cover, "{}", describe(memo));
+}
 
 /// T69. Key selection over a hashmap: the exact count by `user` over the
 /// rows of the hosts in `$Y` is also computed from one exact count kept per
@@ -555,7 +580,8 @@ async fn key_selection_follows_the_capability_check() {
 /// T75. The cut lifts a semi-join over row-wise operators only. (a) SIL
 /// puts the 10-minute `TimeRange` above `auth ⋉ Y`: every key selection's
 /// fine state is built over `TimeRange(10m, Scan auth)`, which reads no
-/// hole. (b) A `HAVING count(*) > $T` hole is a semi-join above the
+/// hole (below the pane merge, over 10 minutes of one chain's or a
+/// multi-level cover's windows). (b) A `HAVING count(*) > $T` hole is a semi-join above the
 /// aggregate: the count's states read no hole, the semi-join is a residual
 /// over the finalized counts (R8), and the rule adds nothing.
 #[tokio::test]
@@ -572,14 +598,20 @@ async fn the_cut_lifts_over_row_wise_operators_only() {
             true => selection.fine,
             false => fine.rows,
         };
-        let Operator::NonASAP(NonASAPOp::TimeRange { range, child, .. }) = expression(memo, window)
-        else {
-            panic!("{selection:?}: rows {:?}", expression(memo, fine.rows));
+        // Or a multi-level cover of the chains' windows over 10 minutes.
+        let (range, child) = match expression(memo, window) {
+            Operator::NonASAP(NonASAPOp::TimeRange { range, child, .. }) => (range.clone(), *child),
+            Operator::NonASAP(NonASAPOp::TimeRangeCover { range, levels, .. })
+                if fine.over_panes =>
+            {
+                (Slot::Value(*range), levels[0])
+            }
+            _ => panic!("{selection:?}: rows {:?}", expression(memo, fine.rows)),
         };
-        assert_eq!(*range, Slot::Value(Duration::from_secs(600)));
+        assert_eq!(range, Slot::Value(Duration::from_secs(600)));
         let below = match fine.over_panes {
             true => fine.rows,
-            false => *child,
+            false => child,
         };
         assert!(matches!(
             expression(memo, below),
@@ -812,5 +844,89 @@ fn a_cut_whose_static_rows_read_a_hole_is_refused() {
         );
         let memo = &logical.memo;
         assert!(key_selections(memo).is_empty(), "{}", describe(memo));
+    }
+}
+
+/// C5. Pass 2 computes a hole semi-join below its time range only where
+/// the two commute (`hole_join_commutes_with_window`). Over a range window
+/// any predicate not reading the time does: each keeps some rows as they
+/// are (`ts = Y.t` does not). An instant window keeps each series' latest row, so a comparison of
+/// the sample value (`value > Y.t`) selects different rows before and after
+/// it (the latest row vs the latest row over the threshold), while a
+/// comparison of a label (`host = Y.host`, the same on every row of a
+/// series) does not. `logins ⋉ Y`, `logins` the
+/// series `[ts, value, host, user]`, the join above the window, read
+/// as it is.
+#[test]
+fn a_semi_join_moves_below_an_instant_window_only_by_its_labels() {
+    let (value, host) = (1, 2);
+    let below_time_range = |kind: TimeRangeKind, column_read: usize, op, hole_type| {
+        let schema = Schema::new(vec![Field::plain("x", hole_type, false)]);
+        let logins = Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::Scan {
+                source: asap_types::ir::operator::Source::TimeSeries {
+                    metric: "logins".into(),
+                },
+                predicates: vec![],
+                schema: Schema::with_time_index(
+                    vec![
+                        Field::plain("ts", DataType::Timestamp, false),
+                        Field::plain("value", DataType::Float64, false),
+                        Field::plain("host", DataType::Utf8, true),
+                        Field::plain("user", DataType::Utf8, true),
+                    ],
+                    0,
+                    vec![],
+                ),
+            }))
+            .expect("a series scan"),
+        );
+        let window = Rc::new(
+            OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
+                range: Slot::Value(Duration::from_secs(600)),
+                kind,
+                child: logins,
+            }))
+            .expect("a window"),
+        );
+        let selected = join(
+            JoinKind::Semi,
+            compare(column(column_read), op, column(4)),
+            window,
+            asap_types::test_support::holes::hole_relation("t.Y", &schema),
+        );
+        let logical = passes_1_and_2(
+            &[QueryRoot::Operator(selected)],
+            &[Some(AccuracyTarget::exact())],
+            &[relation_hole("t.Y", &schema)],
+            &data(),
+            &NoMeasuredGuarantees,
+        );
+        logical.memo.groups().iter().any(|group| {
+            group.candidates.iter().any(|candidate| {
+                candidate.origin == OriginOfCandidateForMemoGroup::SemiJoinBelowTimeRange
+            })
+        })
+    };
+    let (label, sample) = ((host, DataType::Utf8), (value, DataType::Float64));
+    let time = (0, DataType::Timestamp);
+    for (kind, (column_read, hole_type), op, moves) in [
+        (TimeRangeKind::Range, label.clone(), CompareOpKind::Eq, true),
+        (
+            TimeRangeKind::Range,
+            sample.clone(),
+            CompareOpKind::Gt,
+            true,
+        ),
+        // The window would drop rows the join keeps by their time.
+        (TimeRangeKind::Range, time, CompareOpKind::Eq, false),
+        (TimeRangeKind::Instant, label, CompareOpKind::Eq, true),
+        (TimeRangeKind::Instant, sample, CompareOpKind::Gt, false),
+    ] {
+        assert_eq!(
+            below_time_range(kind, column_read, op, hole_type),
+            moves,
+            "{kind:?} over column {column_read}"
+        );
     }
 }

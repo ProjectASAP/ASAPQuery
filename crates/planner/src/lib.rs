@@ -54,8 +54,8 @@ pub mod intent;
 mod installable;
 pub use installable::{
     assumed_data_facts, installable_plan_of, plan_installable, selected_plan_report,
-    InstallablePlan, InstallablePlanError, PredictedNodeUsage, PredictedQueryUsage, PredictedUsage,
-    SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
+    InstallablePlan, InstallablePlanError, InstalledHole, PredictedNodeUsage, PredictedQueryUsage,
+    PredictedUsage, SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
 };
 
 // What a deployment runtime needs to build a `UserInput` and read an
@@ -214,19 +214,26 @@ pub enum PlanError {
 /// fails the whole call: the output is positionally aligned with
 /// `QueryWorkload::entries()`, and a partial result would silently break that.
 pub async fn e2e_plan(input: UserInput<'_>) -> Result<PlanOutput, PlanError> {
-    input.validate()?;
-
-    let exprs = lower(&input).await?;
-    let parsed = ParsedWorkload::from_roots(input.workload.clone(), exprs)?;
-
+    let parsed = parsed(&input).await?;
     let optimization = OptimizationInput::new(&parsed, input.models);
     optimize(&Stage1ToStage3Pass, optimization).map_err(PlanError::Optimize)
+}
+
+/// `input` validated and lowered: its workload with one root per entry, in
+/// `QueryWorkload::entries()` order. The first step of [`e2e_plan`] and
+/// [`plan_installable`].
+pub(crate) async fn parsed(input: &UserInput<'_>) -> Result<ParsedWorkload, PlanError> {
+    input.validate()?;
+    let roots = lower(input).await?;
+    Ok(ParsedWorkload::from_roots(input.workload.clone(), roots)?)
 }
 
 /// One expression per normalized entry, in `QueryWorkload::entries()` order.
 ///
 /// The SQL frontend lowers one entry at a time.
-async fn lower(input: &UserInput<'_>) -> Result<Vec<asap_types::ir::QueryRoot>, PlanError> {
+pub(crate) async fn lower(
+    input: &UserInput<'_>,
+) -> Result<Vec<asap_types::ir::QueryRoot>, PlanError> {
     match &input.frontend_specific {
         FrontendInput::Sql { catalog } => lower_sql_workload(input.workload, catalog)
             .await

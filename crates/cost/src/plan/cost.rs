@@ -19,10 +19,11 @@ use crate::plan::resident_windows::{
     reader_window_reads_per_second, view_resident_windows, ChainReader, ReadTimes, WindowRead,
     WindowReadsPerSecond,
 };
-use crate::{lookup_at_scale, StateFamily};
 use crate::{
-    node_resource_usage_and_cost, CachedViewWindows, NodeResourceUsageAndCost, ProducerOutput,
+    hole_selection_of_scan, node_resource_usage_and_cost, CachedViewWindows, HoleSelectionOfScan,
+    NodeResourceUsageAndCost, ProducerOutput,
 };
+use crate::{lookup_at_scale, StateFamily};
 use crate::{
     AnswerCache, CalibrationFit, CostInputs, CostModel, NodeCost, NodeCostSource, OperatorKind,
     ResourceUsage, ViewWindowCache, MEASURED_COST_SOURCE, MIXED_COST_SOURCE,
@@ -281,6 +282,13 @@ pub fn plan_cost(
                 phase_ms: 0,
             })
     };
+    // Each node's consumers, for a scan's hole selection.
+    let mut consumers_of: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
+    for (&consumer, producers) in &producers_of {
+        for &producer in producers {
+            consumers_of.entry(producer).or_default().push(consumer);
+        }
+    }
     let mut costed: HashMap<PhysicalASAPNodeId, NodeResourceUsageAndCost<'_>> = HashMap::new();
     let mut one_batch: HashMap<PhysicalASAPNodeId, NodeResourceUsageAndCost<'_>> = HashMap::new();
     for node in &dag.nodes {
@@ -309,6 +317,7 @@ pub fn plan_cost(
             data,
             settings,
             holes,
+            hole_selection_in_plan(dag, nodes, &consumers_of, node),
         )
         .map_err(|error| (node.id, error))?;
         if let Some(unstored) = one_batch_nodes.get(&node.id) {
@@ -321,6 +330,7 @@ pub fn plan_cost(
                 data,
                 settings,
                 holes,
+                None,
             )
             .map_err(|error| (node.id, error))?;
             one_batch.insert(node.id, batch);
@@ -964,6 +974,34 @@ fn scan_read_ms(dag: &PhysicalASAPDAG, node: &PhysicalASAPDAGNode) -> Option<u64
         return None;
     }
     read_back_ms(dag, node.id, |_| 0)
+}
+
+/// The hole selection pushed into `node` of `dag` ([`HoleSelectionOfScan`]):
+/// `Some` when it is a query-time `Scan` that is not materialized, no
+/// query's root, whose one consumer reads it as the left input of a
+/// semi-join with a hole relation ([`hole_selection_of_scan`]). A shared
+/// scan reads every row its consumers need, so it selects none.
+fn hole_selection_in_plan<'a>(
+    dag: &PhysicalASAPDAG,
+    nodes: &HashMap<PhysicalASAPNodeId, &'a PhysicalASAPDAGNode>,
+    consumers_of: &HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
+    node: &PhysicalASAPDAGNode,
+) -> Option<HoleSelectionOfScan<'a>> {
+    if dag.roots.contains(&node.id) {
+        return None;
+    }
+    let [consumer] = consumers_of.get(&node.id)?.as_slice() else {
+        return None;
+    };
+    let consumer = nodes[consumer];
+    let input_index = consumer
+        .payload
+        .children()
+        .iter()
+        .position(|&&child| child == node.id)?;
+    hole_selection_of_scan(node, &consumer.payload, input_index, |child| {
+        nodes.get(child).map(|node| &node.payload)
+    })
 }
 
 /// The CPU cores a candidate needs at its peak: enough for its

@@ -275,11 +275,6 @@ pub enum ErrorSelectingPlan {
         query: usize,
         failure_probability_bound: Option<FailureProbabilityBound>,
     },
-    /// Bad input: optional query `query` (`select_plan`'s
-    /// `optional_query_count`) has a scalar root; an optional query needs
-    /// an operator root, so the plan's other roots keep their positions.
-    #[error("optional query {query} has a scalar root; optional queries need operator roots")]
-    OptionalScalarQuery { query: usize },
     /// The selection MILP implements cost model 1 and cost model 3's
     /// `lowest_mean_latency` only.
     #[error("the selection MILP does not support {0}")]
@@ -455,7 +450,6 @@ pub(crate) fn excluded_by_deployment(
 pub(crate) fn accepted_accuracy(
     physical: &PhysicalASAPMemoCandidates,
     plan: &PhysicalASAPDAG,
-    answered_query_count: usize,
 ) -> Vec<AcceptedAccuracy> {
     let memo = &physical.logical_candidates.memo;
     let mut operator_roots = plan.roots.iter();
@@ -466,7 +460,7 @@ pub(crate) fn accepted_accuracy(
             .or_default()
             .push(edge.producer);
     }
-    memo.queries()[..answered_query_count]
+    memo.queries()
         .iter()
         .enumerate()
         .map(|(query, memo_query)| {

@@ -17,7 +17,7 @@
     clippy::match_wildcard_for_single_variants
 )]
 
-use asap_types::ir::Slot;
+use asap_types::ir::{HoleId, Slot};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::node::analytical::{
@@ -26,8 +26,9 @@ use crate::node::analytical::{
 use crate::node::cost_terms::{CostConstant, NodeCostTerms};
 use crate::node::operations_per_unit::{
     chain_emit_terms_per_state, estimate_terms_per_group, expected_distinct_values,
-    filter_terms_per_row, hash_aggregate_terms_per_row, merge_output_terms, merge_terms_per_state,
-    pass_through_merge_terms, state_allocation_terms, update_terms_per_row, StateLastWrittenBy,
+    filter_terms_per_row, filter_terms_per_row_with_bound_values, hash_aggregate_terms_per_row,
+    merge_output_terms, merge_terms_per_state, pass_through_merge_terms, state_allocation_terms,
+    update_terms_per_row, StateLastWrittenBy,
 };
 use crate::node::operator_statistics::{
     EdgeStatistics, OperatorStatistics, PartitionStatistics, UnaryEdgeStatistics,
@@ -47,11 +48,10 @@ use asap_types::ir::operator::arguments::{
     BinaryOpKind, JoinKind, PromQLVectorSetOpKind, RelationalSetOpKind,
 };
 use asap_types::ir::operator::tumbling_window_chain::mean_cover_windows_per_level;
-use asap_types::ir::operator::{AggIntent, GroupKeys, Reduction, Source};
+use asap_types::ir::operator::{hole_key_columns, AggIntent, GroupKeys, Reduction, Source};
 use asap_types::ir::properties::ExecutionTiming;
-use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarExpr};
-use asap_types::ir::schema::{ColumnId, FieldDataType, Schema};
+use asap_types::ir::schema::{ColumnId, Field, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload as Payload,
@@ -289,6 +289,80 @@ fn hole_relation_rows(hole: &Hole) -> Option<u64> {
     }
 }
 
+/// A hole's key selection pushed into a query-time `Scan` that is not
+/// materialized: its one consumer is `Join { Semi, pred }(scan,
+/// HoleRelation(hole))`, so the scan reads only the rows of the keys the
+/// hole binds, as a scan of `key IN (the bound values)` does, and the join
+/// passes them on. Example: `Semi(Scan(auth), Y)` on `host = Y.host`, `$Y`
+/// 5 of 20 hosts: the scan reads a quarter of the rows in its window.
+#[derive(Debug, Clone, Copy)]
+pub struct HoleSelectionOfScan<'a> {
+    /// The hole whose relation selects the rows.
+    pub hole: &'a HoleId,
+    /// The join's predicate, over the scan's columns then the hole's.
+    pub pred: &'a ScalarExpr<PhysicalASAPNodeId>,
+}
+
+/// The selection `consumer` makes of `scan` ([`HoleSelectionOfScan`]),
+/// `payload_of` giving the payload of `consumer`'s child by its id (the
+/// hole relation, for a hole join): `Some` when `scan` is a
+/// query-time `Scan` that is not kept (`Lifetime::None`) and `consumer`
+/// reads it as its left input (`input_index` 0) in a semi-join with a hole
+/// relation equating a scan column with a hole column
+/// ([`hole_key_columns`]); `None` otherwise (an anti-join, `n > Y.theta`,
+/// a materialized scan). The node-local conditions only: the caller checks
+/// that `consumer` is the scan's only reader and the scan is not a root,
+/// which `plan_cost` reads from the DAG and Stage 3 from the edge.
+pub fn hole_selection_of_scan<'a>(
+    scan: &PhysicalASAPDAGNode,
+    consumer: &'a Payload,
+    input_index: usize,
+    payload_of: impl Fn(&PhysicalASAPNodeId) -> Option<&'a Payload>,
+) -> Option<HoleSelectionOfScan<'a>> {
+    if !matches!(scan.payload, Payload::NonASAP(NonASAPOp::Scan { .. }))
+        || scan.output_state.timing != ExecutionTiming::QueryTime
+        || scan.lifetime != Lifetime::None
+        || input_index != 0
+    {
+        return None;
+    }
+    let Payload::NonASAP(op) = consumer else {
+        return None;
+    };
+    let join =
+        op.hole_join_where(|right| payload_of(right).is_some_and(Payload::is_hole_relation))?;
+    let Payload::NonASAP(NonASAPOp::HoleRelation { id, .. }) = payload_of(join.right)? else {
+        return None;
+    };
+    (join.kind == JoinKind::Semi
+        && !hole_key_columns(&join.pred.0, scan.output_schema.fields.len()).is_empty())
+    .then_some(HoleSelectionOfScan {
+        hole: id,
+        pred: &join.pred.0,
+    })
+}
+
+/// The names of the columns of `left_fields` a hole join's predicate
+/// `pred` equates with the hole's ([`hole_key_columns`]): the keys it
+/// selects. Example: `host = Y.host` gives `[host]`; `n > Y.theta` none.
+fn hole_key_column_names<'a, C>(pred: &ScalarExpr<C>, left_fields: &'a [Field]) -> Vec<&'a str> {
+    hole_key_columns(pred, left_fields.len())
+        .into_iter()
+        .map(|(column, _)| left_fields[column].name.as_str())
+        .collect()
+}
+
+/// Whether hole `hole` holds the heaviest values of its column.
+fn holds_heaviest_values(hole: &Hole) -> bool {
+    matches!(
+        hole.domain,
+        HoleDomain::Relation {
+            holds_heaviest_values: true,
+            ..
+        }
+    )
+}
+
 /// How the states an estimate reads (its first producer's) were last
 /// written: a merge leaves a KLL's levels sorted; a state built by updates
 /// (a `SummaryAgg`, a chain's window) is sorted when read.
@@ -467,6 +541,11 @@ pub struct OutputFacts<'a> {
     /// `host` is not among its columns. An operator computing a new key
     /// above the chain (a time bucket) would add groups beyond it.
     pub key_group_count_bound: Option<u64>,
+    /// The hole whose key selection a `Scan` costed with one
+    /// ([`HoleSelectionOfScan`]) already applied to its rows; `None` for
+    /// any other node. Its semi-join with that hole passes them on with no
+    /// work per row.
+    pub selected_by_hole: Option<HoleId>,
 }
 
 /// `kept` (what IN-lists leave of each restricted column, as in
@@ -781,6 +860,11 @@ pub fn output_interval_ms<C>(payload: &Operator<C>, window_ms: Option<u64>) -> u
 /// `holes` is the workload's hole table (`QueryWorkload::holes`): a hole
 /// relation returns the rows its declaration expects (`expected_rows`,
 /// else `max_rows`), as no producer feeds the leaf.
+///
+/// `hole_selection`, for a query-time `Scan` that is not materialized and
+/// whose one consumer is a semi-join with a hole relation
+/// ([`hole_selection_of_scan`]): the scan reads only the rows of the keys
+/// the hole binds, and that consumer passes them on with no work per row.
 #[allow(clippy::too_many_arguments)]
 pub fn node_resource_usage_and_cost<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
@@ -791,6 +875,7 @@ pub fn node_resource_usage_and_cost<'a>(
     data: &DataWorkload,
     settings: &'a CostInputs,
     holes: &[Hole],
+    hole_selection: Option<HoleSelectionOfScan<'_>>,
 ) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError> {
     node_usage_and_cost_terms(
         node,
@@ -801,6 +886,7 @@ pub fn node_resource_usage_and_cost<'a>(
         data,
         settings,
         holes,
+        hole_selection,
     )
     .map(|(usage, _)| usage)
 }
@@ -819,6 +905,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     data: &DataWorkload,
     settings: &'a CostInputs,
     holes: &[Hole],
+    hole_selection: Option<HoleSelectionOfScan<'_>>,
 ) -> Result<(NodeResourceUsageAndCost<'a>, NodeCostTerms), AnalyticalCostError> {
     // How the executor runs the plan; its row layout sets what a
     // per-series state's row holds beside its state.
@@ -1217,19 +1304,132 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     // schema), a `Filter` or a semi- or anti-join with a hole relation (over
     // its input's); the restricted columns and their values are the
     // input's, IN-lists and bound keys applied.
+    // The share of a semi- or anti-join with hole `hole` (of `bound_rows`
+    // rows) keeps of rows of `fields`, equal on the columns `pred` equates
+    // with the hole's ([`kept_share::share_of_rows_of_bound_keys`]), from
+    // what `kept` leaves of them, those columns unchanged source columns
+    // when in `unchanged`. `None` when it selects no key or a key's
+    // distinct values are unknown (keeping every row; the latter recorded
+    // as an assumption).
+    let mut share_of_bound_keys = |holds_heaviest_values: bool,
+                                   pred: &ScalarExpr<PhysicalASAPNodeId>,
+                                   fields: &'a [Field],
+                                   bound_rows: u64,
+                                   anti: bool,
+                                   unchanged: &BTreeSet<&str>,
+                                   kept: &BTreeMap<&'a str, KeptValues>|
+     -> Option<kept_share::KeptShare<'a>> {
+        let key_columns = hole_key_column_names(pred, fields);
+        // A key's declared distinct values hold only for a source column
+        // the rows pass on unchanged; one key column brings its declared
+        // skew.
+        let declared = match key_columns.as_slice() {
+            [] => None,
+            [column] => unchanged
+                .contains(*column)
+                .then(|| declared_values(column))
+                .flatten(),
+            columns => columns
+                .iter()
+                .try_fold(1_u64, |product, column| {
+                    let column = unchanged.contains(*column).then_some(*column);
+                    Some(product.saturating_mul(declared_distinct_values(column)?))
+                })
+                .map(|distinct| kept_share::DeclaredValues {
+                    distinct,
+                    zipf_exponent: None,
+                }),
+        }
+        .filter(|declared| declared.distinct > 0);
+        match declared {
+            Some(declared) => Some(kept_share::share_of_rows_of_bound_keys(
+                &key_columns,
+                bound_rows,
+                declared,
+                holds_heaviest_values,
+                anti,
+                kept,
+            )),
+            None => {
+                if !key_columns.is_empty() {
+                    assumed_data_facts.push(AssumedDataFact {
+                        sources: sources.iter().map(|s| s.to_string()).collect(),
+                        assumption: DataFactAssumption::HoleKeyDistinctValues {
+                            columns: key_columns
+                                .iter()
+                                .map(|column| column.to_string())
+                                .collect(),
+                        },
+                    });
+                }
+                None
+            }
+        }
+    };
+    // Whether its left input's rows are already the ones its hole selects
+    // (a semi-join over a scan costed with that hole's selection): it then
+    // passes them on with no work per row.
+    let mut left_selected_by_its_hole = false;
+    // The hole its own rows are selected by, a `Scan` given
+    // `hole_selection`: what its consumer reads as `left_selected_by_its_hole`.
+    let mut selected_by_hole: Option<HoleId> = None;
+    // The bound values a scan compares each row with for `hole_selection`.
+    let mut bound_values_compared_per_row: Option<u64> = None;
     match &node.payload {
         Payload::NonASAP(NonASAPOp::Scan {
             predicates, schema, ..
-        }) if !predicates.is_empty() => {
-            let conjuncts: Vec<_> = predicates.iter().map(|p| &p.0).collect();
-            kept_by_predicate = Some(kept_share::share_of_rows_kept(
-                &conjuncts,
-                schema,
-                &unchanged_columns,
-                &BTreeMap::new(),
-                declared_values,
-                &data.heaviest_value_placeholders,
-            ));
+        }) => {
+            if !predicates.is_empty() {
+                let conjuncts: Vec<_> = predicates.iter().map(|p| &p.0).collect();
+                kept_by_predicate = Some(kept_share::share_of_rows_kept(
+                    &conjuncts,
+                    schema,
+                    &unchanged_columns,
+                    &BTreeMap::new(),
+                    declared_values,
+                ));
+            }
+            // A hole's key selection pushed into it, from what its
+            // predicates leave.
+            let selection = hole_selection.and_then(|selection| {
+                let hole = holes.iter().find(|hole| &hole.id == selection.hole)?;
+                Some((selection, hole, hole_relation_rows(hole)?))
+            });
+            if let Some((selection, hole, bound_rows)) = selection {
+                let before = kept_by_predicate
+                    .as_ref()
+                    .map(|kept| kept.kept_values_per_column.clone())
+                    .unwrap_or_default();
+                if let Some(selected) = share_of_bound_keys(
+                    holds_heaviest_values(hole),
+                    selection.pred,
+                    &schema.fields,
+                    bound_rows,
+                    false,
+                    &unchanged_columns,
+                    &before,
+                ) {
+                    kept_by_predicate = Some(match kept_by_predicate.take() {
+                        None => selected,
+                        Some(by_predicates) => {
+                            let mut assumed_uniform_columns = by_predicates.assumed_uniform_columns;
+                            for column in selected.assumed_uniform_columns {
+                                if !assumed_uniform_columns.contains(&column) {
+                                    assumed_uniform_columns.push(column);
+                                }
+                            }
+                            kept_share::KeptShare {
+                                share: by_predicates.share * selected.share,
+                                value_share: by_predicates.value_share * selected.value_share,
+                                kept_values_per_column: selected.kept_values_per_column,
+                                assumed_uniform_columns,
+                            }
+                        }
+                    });
+                    selected_by_hole = Some(hole.id.clone());
+                    bound_values_compared_per_row = Some(bound_rows);
+                }
+            }
         }
         Payload::NonASAP(NonASAPOp::Filter { pred, .. }) => {
             if let Some(producer) = producers.first() {
@@ -1239,7 +1439,6 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     &producer.output_facts.unchanged_columns,
                     &input_kept_values,
                     declared_values,
-                    &data.heaviest_value_placeholders,
                 ));
             }
         }
@@ -1248,6 +1447,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         // ([`kept_share::share_of_rows_of_bound_keys`]); unknown distinct
         // values keep them all. Only an equality with the hole's column
         // selects keys: `status >= $c` or `n > $theta` keeps every row.
+        // Over a scan its hole already selected, it keeps every row.
         Payload::NonASAP(NonASAPOp::Join {
             kind: kind @ (JoinKind::Semi | JoinKind::Anti),
             pred,
@@ -1255,83 +1455,34 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         }) => {
             if let [left, right] = producers {
                 if let Payload::NonASAP(NonASAPOp::HoleRelation { id, .. }) = right.payload {
-                    let left_fields = &left.output_schema.fields;
-                    let key_columns: Vec<&str> = pred
-                        .0
-                        .conjuncts()
-                        .into_iter()
-                        .filter(|conjunct| {
-                            matches!(
-                                conjunct,
-                                ScalarExpr::Compare {
-                                    op: CompareOpKind::Eq,
-                                    ..
-                                }
-                            )
-                        })
-                        .flat_map(|conjunct| conjunct.columns_referenced())
-                        .filter(|&column| column < left_fields.len())
-                        .map(|column| left_fields[column].name.as_str())
-                        .collect();
-                    // A key's declared distinct values hold only for a
-                    // source column the rows pass on unchanged; one key
-                    // column brings its declared skew.
-                    let unchanged = &left.output_facts.unchanged_columns;
-                    let declared = match key_columns.as_slice() {
-                        [] => None,
-                        [column] => unchanged
-                            .contains(*column)
-                            .then(|| declared_values(column))
-                            .flatten(),
-                        columns => columns
-                            .iter()
-                            .try_fold(1_u64, |product, column| {
-                                let column = unchanged.contains(*column).then_some(*column);
-                                Some(product.saturating_mul(declared_distinct_values(column)?))
-                            })
-                            .map(|distinct| kept_share::DeclaredValues {
-                                distinct,
-                                zipf_exponent: None,
-                            }),
-                    }
-                    .filter(|declared| declared.distinct > 0);
-                    let holds_heaviest_values = holes
-                        .iter()
-                        .find(|hole| &hole.id == id)
-                        .is_some_and(|hole| {
-                            matches!(
-                                hole.domain,
-                                HoleDomain::Relation {
-                                    holds_heaviest_values: true,
-                                    ..
-                                }
-                            )
+                    left_selected_by_its_hole = *kind == JoinKind::Semi
+                        && left.output_facts.selected_by_hole.as_ref() == Some(id);
+                    if left_selected_by_its_hole {
+                        // Its rows are the left input's, as selected.
+                        kept_by_predicate = Some(kept_share::KeptShare {
+                            share: 1.0,
+                            value_share: 1.0,
+                            kept_values_per_column: left
+                                .output_facts
+                                .kept_values_per_column
+                                .clone(),
+                            assumed_uniform_columns: Vec::new(),
                         });
-                    match declared {
-                        Some(declared) => {
-                            kept_by_predicate = Some(kept_share::share_of_rows_of_bound_keys(
-                                &key_columns,
-                                right.output_facts.statistics.rows,
-                                declared,
-                                holds_heaviest_values,
-                                *kind == JoinKind::Anti,
-                                // Its rows are the left input's: what IN-lists
-                                // and holes below left of them.
-                                &left.output_facts.kept_values_per_column,
-                            ));
-                        }
-                        None if !key_columns.is_empty() => {
-                            assumed_data_facts.push(AssumedDataFact {
-                                sources: sources.iter().map(|s| s.to_string()).collect(),
-                                assumption: DataFactAssumption::HoleKeyDistinctValues {
-                                    columns: key_columns
-                                        .iter()
-                                        .map(|column| column.to_string())
-                                        .collect(),
-                                },
-                            })
-                        }
-                        None => {}
+                    } else {
+                        kept_by_predicate = share_of_bound_keys(
+                            holes
+                                .iter()
+                                .find(|hole| &hole.id == id)
+                                .is_some_and(holds_heaviest_values),
+                            &pred.0,
+                            &left.output_schema.fields,
+                            right.output_facts.statistics.rows,
+                            *kind == JoinKind::Anti,
+                            &left.output_facts.unchanged_columns,
+                            // Its rows are the left input's: what IN-lists
+                            // and holes below left of them.
+                            &left.output_facts.kept_values_per_column,
+                        );
                     }
                 }
             }
@@ -1706,8 +1857,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 .map(|(estimate, terms)| {
                     charged(
                         terms.plus_terms(
-                            &filter_terms_per_row(predicates.iter().map(|p| &p.0))
-                                .times(out.rows as f64),
+                            &filter_terms_per_row_with_bound_values(
+                                predicates.iter().map(|p| &p.0),
+                                bound_values_compared_per_row,
+                            )
+                            .times(out.rows as f64),
                         ),
                         estimate.peak_memory_bytes(),
                         estimate.scan_bytes(),
@@ -2101,13 +2255,20 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 )
             }
             NonASAPOp::TimeRange { range, kind, .. } => {
-                // A range keeps its window's samples; an instant
+                // A range keeps its window's samples, at the rate its
+                // input's rows arrive (what predicates and hole
+                // selections below leave of its sources' rate); an instant
                 // selector the latest sample of each series.
                 // Unknown rate or series: no fewer than its input.
                 let retained = match kind {
-                    TimeRangeKind::Range => rows_per_ms.map_or(input.rows, |rows_per_ms| {
-                        (rows_per_ms * range.expect_value().as_millis() as f64).round() as u64
-                    }),
+                    TimeRangeKind::Range => {
+                        input_raw_rows_per_ms
+                            .or(rows_per_ms)
+                            .map_or(input.rows, |rows_per_ms| {
+                                (rows_per_ms * range.expect_value().as_millis() as f64).round()
+                                    as u64
+                            })
+                    }
                     TimeRangeKind::Instant => series.unwrap_or(input.rows),
                 };
                 let out = edge(input.rows.min(retained.max(1)))?;
@@ -2215,6 +2376,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                             estimate.peak_memory_bytes(),
                             estimate.scan_bytes(),
                         )
+                    } else if left_selected_by_its_hole {
+                        charged(NodeCostTerms::default(), 0, 0)
                     } else {
                         (estimate, terms)
                     }
@@ -2920,6 +3083,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         // One readout per binding row.
         Payload::ASAP(ASAPOp::SummaryJoin { .. }) => out.rows,
     };
+    // A semi-join over the rows its hole already selected does no work.
+    let units = match left_selected_by_its_hole {
+        true => 0,
+        false => units,
+    };
     // The series a scan visits in one computation: each series its sources
     // declare, at query time only those its label predicates select (a
     // label kept to k of its N values keeps k/N of the series), at most one
@@ -3458,6 +3626,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             raw_rows_shifted_back_ms,
             kept_values_per_column,
             key_group_count_bound,
+            selected_by_hole,
         },
         work_ms_per_execution: node_ms,
         cpu_ops_per_second: estimate.cpu_ops() * per_second,

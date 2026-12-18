@@ -2,8 +2,6 @@
 //! well-formedness rules (one binder per variable, acyclic dependencies,
 //! holes only from query outputs and only in constant positions).
 
-use std::collections::BTreeMap;
-
 use asap_frontend_sil::{parse_intents, HolePosition, Intent, SilError};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 
@@ -282,29 +280,6 @@ fn durations_take_their_units() {
     }
 }
 
-/// `$now` becomes `now()`, an IN hole a parenthesized list, a comparison
-/// hole its one literal; nothing else of the text changes.
-#[test]
-fn text_with_placeholders_substitutes_in_lists_comparisons_and_now() {
-    let intent = one(&intent(
-        "q1: ($Y) := SELECT host FROM flows GROUP BY host REQUIRE EXACT;
-         q0: ($T) := SELECT max(bytes) FROM flows REQUIRE EXACT;
-         q2: SELECT count(*) FROM auth WHERE host IN $Y AND bytes > $T AND ts > $now - INTERVAL '1 minute' REQUIRE EXACT;",
-    ));
-    let q2 = intent.queries.iter().find(|q| q.query_id == "q2").unwrap();
-    let placeholders = BTreeMap::from([
-        (
-            "Y".to_string(),
-            vec!["'a'".to_string(), "'b'".into(), "'c'".into()],
-        ),
-        ("T".to_string(), vec!["-1e300".to_string()]),
-    ]);
-    assert_eq!(
-        q2.text_with_placeholders(&placeholders).trim(),
-        "SELECT count(*) FROM auth WHERE host IN ('a', 'b', 'c') AND bytes > -1e300 AND ts > now() - INTERVAL '1 minute'"
-    );
-}
-
 /// Two intents in one program are two rounds.
 #[test]
 fn parses_several_intents() {
@@ -323,41 +298,6 @@ fn parses_several_intents() {
         })
         .collect();
     assert_eq!(rounds, [("a", 10_000, 1), ("b", 60_000, 1)]);
-}
-
-/// The lightcone keeps everything but the hole's conjunct, keyed by the hole's
-/// column; it is defined only for one IN-list hole.
-#[test]
-fn lightcone_drops_the_hole_and_keys_by_its_column() {
-    let intent = one(&intent(
-        "q1: ($Y) := SELECT host FROM flows GROUP BY host REQUIRE EXACT;
-         q2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user ORDER BY c DESC LIMIT 5 REQUIRE EXACT;
-         q3: SELECT host, count(*) FROM auth WHERE host IN $Y GROUP BY host REQUIRE EXACT;
-         q4: SELECT count(*) FROM auth WHERE host IN $Y REQUIRE EXACT;
-         q5: SELECT count(*) FROM auth WHERE host NOT IN $Y REQUIRE EXACT;",
-    ));
-    let lightcone = |id: &str| {
-        intent
-            .queries
-            .iter()
-            .find(|q| q.query_id == id)
-            .unwrap()
-            .lightcone_sql()
-    };
-    assert_eq!(
-        lightcone("q2").as_deref(),
-        Some("SELECT host, user, count(*) AS c FROM auth WHERE ts > now() - INTERVAL '10 minutes' GROUP BY host, user")
-    );
-    assert_eq!(
-        lightcone("q3").as_deref(),
-        Some("SELECT host, count(*) FROM auth GROUP BY host")
-    );
-    assert_eq!(
-        lightcone("q4").as_deref(),
-        Some("SELECT host, count(*) FROM auth GROUP BY host")
-    );
-    assert_eq!(lightcone("q5"), None);
-    assert_eq!(lightcone("q1"), None);
 }
 
 /// A select item's output name is its alias or its column.
@@ -804,21 +744,6 @@ fn rejects_a_group_naming_a_query_twice() {
         "{:?}",
         parse_intents(&text)
     );
-}
-
-/// The lightcone is defined only for a hole in the top-level WHERE: a hole
-/// in HAVING has none (and building it does not panic).
-#[test]
-fn a_hole_in_having_has_no_lightcone() {
-    let intent = one(&intent(
-        "q1: ($Y) := SELECT host FROM flows GROUP BY host REQUIRE EXACT;
-         q2: SELECT host, count(*) AS c FROM auth GROUP BY host HAVING count(*) > 1 AND host IN $Y REQUIRE EXACT;
-         q3: SELECT count(*) AS c FROM auth HAVING count(*) > 1 AND host IN $Y REQUIRE EXACT;",
-    ));
-    for id in ["q2", "q3"] {
-        let query = intent.queries.iter().find(|q| q.query_id == id).unwrap();
-        assert_eq!(query.lightcone_sql(), None, "{id}");
-    }
 }
 
 /// The alternatives of one choice run on one clock and trigger: a choice

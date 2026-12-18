@@ -3,20 +3,18 @@
 //! stand at two positions: a label matcher's value set
 //! (`{host=~"$H"}`, a row hole bound by an upstream query) and a range or
 //! offset duration written as a weighted choice
-//! (`[{5m: 0.6, 1h: 0.4}]`, a choice hole). The lowering with holes
-//! restores them as the SQL path does: a semi-join with the hole's
-//! `HoleRelation`, and `Slot::Hole` at the duration.
+//! (`[{5m: 0.6, 1h: 0.4}]`, one query per alternative). The lowering
+//! with holes restores a label value set as the SQL path does: a
+//! semi-join with the hole's `HoleRelation`.
 //!
 //! Expected values are written by hand from the SIL text, never computed by
 //! the code under test.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use asap_frontend_sil::{parse_intents, HolePosition, SilError};
 use asap_planner::intent::{
-    lower_intents, lower_intents_with_holes, plan_intents, IntentError, IntentPlanningMode,
-    IntentPlanningOptions, IntentsWithHoles,
+    lower_intents_with_holes, plan_intents, IntentError, IntentPlanningMode, IntentPlanningOptions,
 };
 use asap_planner::{plan_installable, FrontendInput, PlanningModels, SqlCatalog, UserInput};
 use asap_types::ir::operator::arguments::JoinKind;
@@ -25,12 +23,11 @@ use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{HoleId, OperatorNode};
 use asap_types::test_support::holes::walk;
 use asap_types::workload::{
-    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, QueryLanguage,
-    WeightedValue,
+    DataWorkload, Hole, HoleDomain, HoleSource, PlanningWorkload, QueryLanguage,
 };
 use serde_json::{json, Value};
 
-use super::sil_holes::{column, compare, holes_of, id, join_parts, joins_over, query};
+use super::sil_holes::{column, compare, holes_of, id, join_parts, joins_over, query, Lowered};
 
 /// `requests_total`: 300 series, one per host; `logins_total`: 3,000
 /// series over 300 hosts and 1,000 users. Counters sampled every second.
@@ -64,19 +61,17 @@ fn intent_text(queries: &str) -> String {
 }
 
 /// `queries` lowered with their holes in the IR.
-async fn with_holes(queries: &str) -> IntentsWithHoles {
+async fn with_holes(queries: &str) -> Lowered {
     let intents = parse_intents(&intent_text(queries)).expect("a well-formed intent");
-    let lowered = lower_intents(
+    lower_intents_with_holes(
         &intents,
         &SqlCatalog::new(),
         &data(),
         &IntentPlanningOptions::default(),
     )
     .await
-    .expect("the intent lowers");
-    lower_intents_with_holes(&intents, &lowered, &SqlCatalog::new())
-        .await
-        .expect("the lowering with holes runs")
+    .expect("the intent lowers with holes")
+    .into()
 }
 
 /// Every node of `root`'s tree whose operator is `kind`, as JSON.
@@ -91,24 +86,12 @@ fn operators_of_kind(root: &Rc<OperatorNode>, kind: &str) -> Vec<Value> {
     found
 }
 
-fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
-    Hole {
-        id: HoleId::new(hole),
-        domain: HoleDomain::Choice {
-            alternatives: alternatives
-                .into_iter()
-                .map(|(value, probability)| WeightedValue { value, probability })
-                .collect(),
-        },
-        bound_by: HoleSource::Asker,
-    }
-}
-
 /// R1. `PROMQL` marks a PromQL query, and a weighted choice in a range
-/// selector's brackets is one query whose `TimeRange.range` is the
-/// choice's hole, with both alternatives and their chances.
+/// selector's brackets is one query per alternative (until choice holes are
+/// planned): `q2#0` over 5 minutes, `q2#1` over 1 hour, each reading `$H`
+/// through its semi-join; no choice hole is declared.
 #[tokio::test]
-async fn a_window_range_choice_is_a_time_range_hole() {
+async fn a_window_range_choice_is_one_query_per_alternative() {
     let intents = parse_intents(&intent_text(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")))
         .expect("a PromQL intent parses");
     let queries = &intents[0].queries;
@@ -125,18 +108,17 @@ async fn a_window_range_choice_is_a_time_range_hole() {
     );
 
     let p = with_holes(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
-    assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
-    let q2 = query(&p, "q2");
-    let ranges = operators_of_kind(&q2.root, "TimeRange");
-    assert_eq!(ranges.len(), 1, "{:#?}", q2.root);
-    assert_eq!(ranges[0]["range"], json!({"hole": "q2.c0"}));
-    assert!(holes_of(&p, q2).contains(&choice(
-        "q2.c0",
-        vec![
-            (HoleValue::WindowRange(Duration::from_secs(300)), 0.6),
-            (HoleValue::WindowRange(Duration::from_secs(3600)), 0.4),
-        ],
-    )));
+    for (alternative, secs) in [("q2#0", 300), ("q2#1", 3600)] {
+        let q2 = query(&p, alternative);
+        let ranges = operators_of_kind(&q2.root, "TimeRange");
+        assert_eq!(ranges.len(), 1, "{:#?}", q2.root);
+        assert_eq!(ranges[0]["range"], json!({"secs": secs, "nanos": 0}));
+        assert_eq!(joins_over(&q2.root, "web.H").len(), 1, "{alternative}");
+    }
+    assert!(p
+        .holes
+        .iter()
+        .all(|hole| matches!(hole.domain, HoleDomain::Relation { .. })));
 }
 
 /// R2. `{host=~"$H"}` reads `$H` as a set of values (an IN-list hole) and
@@ -152,7 +134,7 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
     assert_eq!(q2.holes[0].position, HolePosition::InList);
 
     let p = with_holes(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
-    let q2 = query(&p, "q2");
+    let q2 = query(&p, "q2#0");
     let joins = joins_over(&q2.root, "web.H");
     assert_eq!(joins.len(), 1, "{:#?}", q2.root);
     let (kind, pred, left, _) = join_parts(&joins[0]);
@@ -174,7 +156,7 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
         domain: HoleDomain::Relation {
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
             max_rows: 100,
-            expected_rows: None,
+            expected_rows: Some(100),
             holds_heaviest_values: false,
         },
         bound_by: HoleSource::Upstream {
@@ -184,32 +166,21 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
     }));
 }
 
-/// R3. A weighted choice after `offset` is one query whose time shift's
-/// offset is the choice's hole. Needs the offset as a slot (#1609).
+/// R3. A weighted choice after `offset` is one query per alternative,
+/// each with its own time shift. Needs the offset as a slot (#1609).
 #[tokio::test]
 #[ignore = "needs TimeShift's offset as a slot (#1609)"]
-async fn an_offset_choice_is_a_time_shift_hole() {
+async fn an_offset_choice_is_a_time_shift_per_alternative() {
     let p = with_holes(
         "q3 EVERY 10s: PROMQL sum(rate(logins_total[5m] offset {5m: 0.5, 1h: 0.5})) REQUIRE EXACT;",
     )
     .await;
-    assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
-    let q3 = query(&p, "q3");
-    let shifts = operators_of_kind(&q3.root, "TimeShift");
-    assert_eq!(shifts.len(), 1, "{:#?}", q3.root);
-    assert_eq!(shifts[0]["shift"]["offset_ms"], json!({"hole": "q3.c0"}));
-    let declared = serde_json::to_value(&p.holes).unwrap();
-    assert_eq!(
-        declared,
-        json!([{
-            "id": "q3.c0",
-            "domain": {"Choice": {"alternatives": [
-                {"value": {"WindowOffset": {"secs": 300, "nanos": 0}}, "probability": 0.5},
-                {"value": {"WindowOffset": {"secs": 3600, "nanos": 0}}, "probability": 0.5},
-            ]}},
-            "bound_by": "Asker",
-        }])
-    );
+    for (alternative, offset_ms) in [("q3#0", 300_000), ("q3#1", 3_600_000)] {
+        let q3 = query(&p, alternative);
+        let shifts = operators_of_kind(&q3.root, "TimeShift");
+        assert_eq!(shifts.len(), 1, "{:#?}", q3.root);
+        assert_eq!(shifts[0]["shift"]["offset_ms"], json!(offset_ms));
+    }
 }
 
 /// R4. A free variable anywhere else in a PromQL query is refused by name:
@@ -258,7 +229,7 @@ async fn free_variables_elsewhere_are_refused() {
             vec![],
         ),
     );
-    let error = lower_intents(&intents, &catalog, &data(), &Default::default())
+    let error = lower_intents_with_holes(&intents, &catalog, &data(), &Default::default())
         .await
         .expect_err("SQL and PromQL in one program");
     assert!(
@@ -311,10 +282,13 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
         .iter()
         .find(|q| q.query_id == "q2#0")
         .expect("the 5-minute alternative");
-    let bound = five_minutes.text_with_placeholders(&std::collections::BTreeMap::from([(
-        "H".to_string(),
-        vec!["web-1".to_string(), "web-2".to_string()],
-    )]));
+    let (with_parameter, variables) = five_minutes.text_with_query_parameters();
+    assert_eq!(
+        with_parameter,
+        "sum by (user) (rate(logins_total{host=~\"$1\"}[5m]))"
+    );
+    assert_eq!(variables, ["H"]);
+    let bound = with_parameter.replace("$1", "web-1|web-2");
     let written_out = "sum by (user) (rate(logins_total{host=~\"web-1|web-2\"}[5m]))";
     assert_eq!(bound, written_out);
 
@@ -346,9 +320,12 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
     assert_eq!(report.cost_per_second, written.cost_per_second);
 }
 
-/// R6. The two-query intent (q1 binds `$H`, q2 reads it over a 5-minute
-/// window) plans in each of the three modes: q2's bind slot is planned
-/// with 100 values and names the query-time plan nodes that read them.
+/// R6 and T109. The two-query intent (q1 binds `$H`, q2 reads it over a
+/// 5-minute window) plans in each of the three modes: q2 reads hole
+/// `web.H` (at most 100 rows) through a semi-join with its hole relation.
+/// A rate over a counter has no key
+/// selection over a kept state (its state is not keyed by the hole's
+/// column alone), so the full intent costs what on-demand holes cost.
 #[tokio::test]
 async fn a_two_query_promql_intent_plans_in_every_mode() {
     let queries = format!(
@@ -356,6 +333,7 @@ async fn a_two_query_promql_intent_plans_in_every_mode() {
 q2: PROMQL sum by (user) (rate(logins_total{{host=~\"$H\"}}[5m])) REQUIRE EXACT;"
     );
     let intents = parse_intents(&intent_text(&queries)).unwrap();
+    let mut costs = Vec::new();
     for mode in [
         IntentPlanningMode::QueryAtATime,
         IntentPlanningMode::IntentOnDemandHoles,
@@ -380,9 +358,26 @@ q2: PROMQL sum by (user) (rate(logins_total{{host=~\"$H\"}}[5m])) REQUIRE EXACT;
             .flat_map(|round| &round.queries)
             .find(|query| query.query_id == "q2")
             .expect("q2 is in a round");
-        assert_eq!(q2.depends_on.len(), 1, "{mode:?}");
-        assert_eq!(q2.bind_slots.len(), 1, "{mode:?}");
-        assert_eq!(q2.bind_slots[0].planned_value_count, 100, "{mode:?}");
-        assert!(!q2.bind_slots[0].plan_node_ids.is_empty(), "{mode:?}");
+        assert_eq!(q2.holes, [HoleId::new("web.H")], "{mode:?}");
+        let installed = &planned.plan.holes;
+        assert_eq!(installed.len(), 1, "{mode:?}");
+        let readers = &installed[0].reader_node_ids;
+        assert!(!readers.is_empty(), "{mode:?}");
+        let dag = &planned.plan.dag;
+        assert!(
+            dag.nodes.iter().any(|node| {
+                serde_json::to_value(&node.payload).unwrap()["NonASAP"]["Join"]["kind"] == "Semi"
+                    && node.producers().iter().any(|p| readers.contains(p))
+            }),
+            "{mode:?}: no semi-join reads the hole relation"
+        );
+        costs.push(report.cost_per_second.unwrap());
     }
+    // [query at a time, on-demand holes, full].
+    assert!(
+        (costs[2] - costs[1]).abs() <= 1e-9 * costs[1],
+        "full {} vs on-demand {}",
+        costs[2],
+        costs[1]
+    );
 }

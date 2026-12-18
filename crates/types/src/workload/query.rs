@@ -644,24 +644,11 @@ pub struct QueryWorkload {
     /// enforces them, as it does `max_latency_ms`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_latency_bounds: Vec<GroupLatencyBound>,
-    /// How many of the last queries ([`Self::entries`] order) are
-    /// optional: planned with the others, so the plan may read the states
-    /// their computations share with the others', but not answered, so the
-    /// plan has no root for them and its roots, query texts and cost are
-    /// those of the other queries. 0 (the default) for none. Example: a SIL
-    /// intent's lightcone queries, never issued, whose states the queries
-    /// reading a hole may read for every binding.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub optional_query_count: usize,
     /// The holes the queries read, each declared once (ids unique); empty
     /// (the default) for a workload without holes. A query reads a hole by
     /// its id, as `Slot::Hole(id)` or a `HoleRelation { id, .. }` leaf.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holes: Vec<Hole>,
-}
-
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 /// `Σ_{q ∈ query_indices} L_q ≤ max_latency_ms`: the queries' latencies
@@ -692,14 +679,6 @@ impl QueryWorkload {
                     .flatten()
                     .map(QueryWorkloadEntry::from),
             )
-    }
-
-    /// How many queries the plan answers: the [`Self::entries`] but the
-    /// last [`Self::optional_query_count`] (none when there are fewer).
-    pub fn answered_query_count(&self) -> usize {
-        self.entries()
-            .count()
-            .saturating_sub(self.optional_query_count)
     }
 
     pub(crate) fn validate(&self) -> Result<(), WorkloadError> {
@@ -753,12 +732,6 @@ impl QueryWorkload {
         }
         validate_holes(&self.holes)?;
         let query_count = self.entries().count();
-        if self.optional_query_count > query_count {
-            return Err(WorkloadError::TooManyOptionalQueries {
-                optional_query_count: self.optional_query_count,
-                query_count,
-            });
-        }
         for (group_index, bound) in self.group_latency_bounds.iter().enumerate() {
             let mut indices = bound.query_indices.clone();
             indices.sort_unstable();
@@ -1153,7 +1126,6 @@ mod tests {
             query_batch: None,
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            optional_query_count: 0,
             holes: Vec::new(),
         }
     }

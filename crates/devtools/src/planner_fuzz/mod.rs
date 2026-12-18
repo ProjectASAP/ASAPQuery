@@ -166,7 +166,6 @@ impl FuzzWorkload {
                 query_batch: None,
                 repeating_queries: Some(self.queries.iter().map(|q| q.entry.clone()).collect()),
                 group_latency_bounds: Vec::new(),
-                optional_query_count: 0,
                 holes: Vec::new(),
             },
             data_workload: Some(self.data.clone()),

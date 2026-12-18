@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::scalar::expr_ir::ScalarValue;
 use crate::stages::ValueSign;
 use serde::{Deserialize, Serialize};
 
@@ -115,15 +114,6 @@ pub struct DataWorkload {
     /// without an entry has no known facts.
     #[serde(default)]
     pub sources: BTreeMap<String, SourceFacts>,
-    /// Values a query is planned with before they are known that stand for
-    /// the heaviest values of their column (default: none): every
-    /// placeholder of each SIL binding filled by an upstream count-ranked
-    /// `ORDER BY count(*) DESC LIMIT k`, which the intent lowering adds. An
-    /// IN-list of k of them alone keeps the top-k share of the rows under
-    /// the column's declared `zipf_exponent_per_label`. Omitted from JSON
-    /// when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub heaviest_value_placeholders: Vec<ScalarValue>,
 }
 
 /// What is known about one source (a PromQL metric or a SQL table). Every
@@ -222,11 +212,12 @@ pub struct SourceFacts {
     pub distinct_values_per_label: BTreeMap<String, u64>,
     /// The skew of rows over a label's values (default: none declared): the
     /// Zipf exponent s such that the value of rank i holds a share of the
-    /// rows proportional to 1/i^s, e.g. `{"host": 1.0}`. An IN-list holding
-    /// the heaviest k of the label's N declared values (a SIL binding from
-    /// an upstream top-k, `DataWorkload::heaviest_value_placeholders`)
-    /// keeps H_k(s)/H_N(s) of the rows (0.299 for 10 of 10,000 at s = 1);
-    /// without it every IN-list keeps k/N. Omitted from JSON when empty.
+    /// rows proportional to 1/i^s, e.g. `{"host": 1.0}`. A semi-join with
+    /// a hole holding the heaviest k of the label's N declared values (a SIL
+    /// binding from an upstream count-ranked top-k,
+    /// `HoleDomain::Relation::holds_heaviest_values`) keeps H_k(s)/H_N(s) of
+    /// the rows (0.299 for 10 of 10,000 at s = 1); any other k values keep
+    /// k/N. Omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub zipf_exponent_per_label: BTreeMap<String, f64>,
     /// How many distinct combinations sets of labels (or columns) take
@@ -437,7 +428,6 @@ impl DataWorkload {
                 .into_iter()
                 .map(|metric| (metric, sampled.clone()))
                 .collect(),
-            heaviest_value_placeholders: Vec::new(),
         }
     }
 
@@ -894,7 +884,6 @@ mod tests {
                     ..SourceFacts::default()
                 },
             )]),
-            heaviest_value_placeholders: Vec::new(),
         };
         assert!(with(10.0, Some(15_000)).validate().is_ok());
         assert!(with(0.0, None).validate().is_ok());
@@ -988,7 +977,6 @@ mod tests {
                 ("c".to_string(), facts(Counter)),
                 ("g_sum".to_string(), facts(Gauge)),
             ]),
-            heaviest_value_placeholders: Vec::new(),
         };
         let series_type = |series: &str| data.series_facts(series).map(|(_, t)| t);
         assert_eq!(series_type("h"), Some(Some(Histogram)));

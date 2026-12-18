@@ -41,7 +41,7 @@ use dead_candidates::eliminate_dead_candidates;
 use edges::candidate_edges;
 use evaluation_grids::{evaluation_grids, evaluation_period_ms_per_query};
 use readout_requirements::set_readout_requirements;
-use rules::{chains, lift, rollup, topk};
+use rules::{chains, lift, rollup, semi_join_below_time_range, topk};
 use threshold_theta::cut_edges_of_dominated_thetas;
 
 /// Why Pass 2 failed on a memo: a rule built an expression the node rules
@@ -62,9 +62,10 @@ pub enum Pass2RuleError {
 
 /// Stage 1, Pass 2 (concepts doc, section 3, "Stage 1, Pass 2"), in order:
 /// 1. rollup from the finest common group;
-/// 2. top-k reuse, then key selection over the states of groups with
-///    holes and per-binding readouts (`lift`: rules R1, R3 and R4 of the
-///    holes design);
+/// 2. top-k reuse, each hole semi-join over a scan's time range also
+///    below it (`semi_join_below_time_range`), then key selection over the
+///    states of groups with holes and per-binding readouts (`lift`: rules
+///    R1, R3 and R4 of the holes design);
 /// 3. reach, caps and readout requirements;
 /// 4. dead-candidate elimination over the logical edges;
 /// 5. chain groups for the surviving state groups (and each key selection
@@ -100,6 +101,7 @@ pub fn generate_logical_asap_memo_candidates(
     let mut memo = pass1;
     rollup::add_rollup_candidates(&mut memo)?;
     topk::add_topk_candidates(&mut memo)?;
+    semi_join_below_time_range::add_semi_joins_below_time_ranges(&mut memo)?;
     let serves_holes_from_static_states = hole_serving == HoleServing::StaticStates;
     let key_selections = if serves_holes_from_static_states {
         let key_selections = lift::add_key_selection_candidates(&mut memo)?;

@@ -37,7 +37,6 @@ use asap_cost::{
     ResourceUnitCost,
 };
 use asap_types::deployment_capabilities::FinalResultsCache;
-use asap_types::ir::QueryRoot;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::{
     MemoGroupId, OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates, PruneReason,
@@ -82,18 +81,6 @@ pub use report::{
 /// inputs for its refresh interval beyond their look-back, not for its
 /// whole span ([`QueryWorkloadEntry::retained_range_span_ms`]).
 ///
-/// The last `optional_query_count` queries are optional: Stage 0 to
-/// Stage 2 planned them with the others, so the plan may read their
-/// groups' candidates, but the plan does not answer them and has no root
-/// for them; its roots, `Selection` and cost are those of the first
-/// `entries.len() - optional_query_count` queries. Answering one is never
-/// cheaper: every cost term is non-negative and an answer only adds rows
-/// ((C), (K), (R), (X)) and terms, so the selection leaves each optional
-/// query unanswered rather than choosing. Each must have an operator
-/// root; cost model 3's `lowest_mean_latency` takes none.
-/// Example: a SIL intent's lightcone query, never issued, whose state its
-/// IN-list readers may read.
-///
 /// Err: invalid or unsupported cost inputs, an infeasible catalog (reported
 /// as excluded by the deployment when Stage 2 pruned some candidate as
 /// such), or a solver failure.
@@ -101,7 +88,6 @@ pub fn select_plan(
     physical: &PhysicalASAPMemoCandidates,
     entries: &[QueryWorkloadEntry],
     group_latency_bounds: &[GroupLatencyBound],
-    optional_query_count: usize,
     data: &DataWorkload,
     cost_inputs: &CostInputs,
     final_results_cache: FinalResultsCache,
@@ -150,35 +136,11 @@ pub fn select_plan(
             entries: entries.len(),
         });
     }
-    // The queries the plan answers: all but the optional ones, which come
-    // last, each with an operator root.
-    let answered_query_count = queries.len().saturating_sub(optional_query_count);
-    if optional_query_count > 0 {
-        if optional_query_count > queries.len() {
-            return Err(ErrorSelectingPlan::EntryCount {
-                candidate: "the optional queries".into(),
-                roots: queries.len(),
-                entries: optional_query_count,
-            });
-        }
-        if cluster_limits.is_some() {
-            return Err(ErrorSelectingPlan::UnsupportedCostModel(
-                "optional queries under cost model 3's lowest_mean_latency".into(),
-            ));
-        }
-        if let Some(query) = (answered_query_count..queries.len())
-            .find(|&query| !matches!(queries[query].root, QueryRoot::Operator(_)))
-        {
-            return Err(ErrorSelectingPlan::OptionalScalarQuery { query });
-        }
-    }
-    let entries = &entries[..answered_query_count];
     let outputs: Vec<(QueryId, MemoGroupId)> = physical
         .logical_candidates
         .memo
         .output_groups()
         .into_iter()
-        .filter(|&(query, _)| query < answered_query_count)
         .map(|(query, group)| (QueryId(query), group))
         .collect();
     let mut selectable =
@@ -363,7 +325,7 @@ pub fn select_plan(
             )
         }
     };
-    let plan = plan_of(physical, &solved, &outputs, answered_query_count).map_err(|error| {
+    let plan = plan_of(physical, &solved, &outputs).map_err(|error| {
         ErrorSelectingPlan::Solver(format!("the selected plan is invalid: {error}"))
     })?;
     // Selection = `plan_cost`: the MILP's optimum is what `plan_cost`
@@ -428,7 +390,7 @@ pub fn select_plan(
         *known |= cost.is_ok();
     }
     let selection = Selection {
-        accepted_accuracy_per_query: accepted_accuracy(physical, &plan, answered_query_count),
+        accepted_accuracy_per_query: accepted_accuracy(physical, &plan),
         pruned_candidates: costed
             .iter()
             .zip(&physical.physical_candidates)

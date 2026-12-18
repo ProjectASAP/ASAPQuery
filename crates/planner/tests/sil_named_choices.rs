@@ -1,9 +1,11 @@
 //! Intent-level named choices (`$W := {5m: 0.6, 1h: 0.4};`) and the window
 //! shared by a query with a row hole and one without (tests N4, N7 to N9,
-//! N12, N13 and S1, S2, S4 of the test plan). One declaration is one hole
-//! (`ddos.W`), every reader of `$W` takes the same alternative in a round,
-//! and a row hole's semi-join sits above the window, so two readers of one
-//! window share its group.
+//! N12, N13 and S1, S2, S4 of the test plan). Until choice holes are
+//! planned, a named choice is one query per alternative (`q1#0`, `q1#1`),
+//! every reader of `$W` takes the same alternative in a round, and a
+//! variable bound by an alternative is one hole per alternative
+//! (`ddos.U#0` bound by `q1#0`). A row hole's semi-join sits above the
+//! window, so two readers of one window share its group.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -11,18 +13,16 @@ use std::time::Duration;
 
 use asap_frontend_sil::parse_intents;
 use asap_planner::intent::{
-    lower_intents, plan_intents, IntentPlanningMode, IntentPlanningOptions, IntentsWithHoles,
+    lower_intents_with_holes, plan_intents, IntentPlanningMode, IntentPlanningOptions,
 };
 use asap_planner::{PlanningModels, SqlCatalog};
 use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::{HoleId, NonASAPOp, Operator, OperatorNode, QueryRoot, Slot};
 use asap_types::stages::Memo;
-use asap_types::workload::{
-    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, RepeatedDemand, WeightedValue,
-};
+use asap_types::workload::{DataWorkload, Hole, HoleDomain, HoleSource, RepeatedDemand};
 use serde_json::json;
 
-use super::sil_holes::{catalog, data, join_parts, joins_over, nodes, query, with_holes};
+use super::sil_holes::{catalog, data, join_parts, joins_over, nodes, query, with_holes, Lowered};
 
 /// The approved example, all SQL: q1 binds the top 100 users over the last
 /// `$W`, q3 counts their flows by host over the same `$W`.
@@ -32,23 +32,40 @@ q1 EVERY 10s: ($U) := KEYS ~100 SELECT user, count(*) AS c FROM flows
 q3: SELECT host, count(*) AS c FROM flows
     WHERE user IN $U AND ts > $now - $W GROUP BY host REQUIRE EXACT;";
 
-fn window_choice(hole: &str) -> Hole {
+/// Hole `id`, at most `max_rows` rows of column `column` (Utf8), bound by
+/// column `position` of query `query_index`.
+fn upstream_hole(
+    id: &str,
+    column: &str,
+    max_rows: u64,
+    query_index: usize,
+    position: usize,
+) -> Hole {
     Hole {
-        id: HoleId::new(hole),
-        domain: HoleDomain::Choice {
-            alternatives: vec![
-                WeightedValue {
-                    value: HoleValue::WindowRange(Duration::from_secs(300)),
-                    probability: 0.6,
-                },
-                WeightedValue {
-                    value: HoleValue::WindowRange(Duration::from_secs(3600)),
-                    probability: 0.4,
-                },
-            ],
+        id: HoleId::new(id),
+        domain: HoleDomain::Relation {
+            schema: asap_types::ir::schema::Schema::new(vec![
+                asap_types::ir::schema::Field::plain(
+                    column,
+                    asap_types::ir::schema::DataType::Utf8,
+                    false,
+                ),
+            ]),
+            max_rows,
+            // `KEYS ~100`.
+            expected_rows: Some(100),
+            holds_heaviest_values: true,
         },
-        bound_by: HoleSource::Asker,
+        bound_by: HoleSource::Upstream {
+            query_index,
+            output_positions: vec![position],
+        },
     }
+}
+
+/// A window of `secs` seconds, as a `TimeRange.range` serializes.
+fn window_of(secs: u64) -> serde_json::Value {
+    serde_json::to_value(Slot::Value(Duration::from_secs(secs))).unwrap()
 }
 
 fn intent_text(queries: &str) -> String {
@@ -63,13 +80,14 @@ async fn demands(queries: &str) -> Vec<(Option<String>, Option<usize>, Option<f6
         mode: IntentPlanningMode::IntentOnDemandHoles,
         ..Default::default()
     };
-    let lowered = lower_intents(&intents, &catalog(), &data(), &options)
+    let lowered = lower_intents_with_holes(&intents, &catalog(), &data(), &options)
         .await
         .expect("the intent lowers");
     lowered
-        .workload
-        .query_workload
+        .parsed
+        .query_workload()
         .repeating_queries
+        .clone()
         .unwrap()
         .into_iter()
         .map(|entry| match entry.demand {
@@ -126,7 +144,7 @@ q5: ($X) := WITH RATE 0.5 SELECT max(bytes) AS x FROM flows WHERE bytes < $T REQ
         "WHERE user IN $U AND bytes > $X AND",
     );
     let intents = parse_intents(&intent_text(&queries)).expect("a well-formed intent");
-    let lowered = lower_intents(
+    let lowered = lower_intents_with_holes(
         &intents,
         &catalog(),
         &data(),
@@ -137,7 +155,12 @@ q5: ($X) := WITH RATE 0.5 SELECT max(bytes) AS x FROM flows WHERE bytes < $T REQ
     )
     .await
     .expect("the intent lowers");
-    let entries = lowered.workload.query_workload.repeating_queries.unwrap();
+    let entries = lowered
+        .parsed
+        .query_workload()
+        .repeating_queries
+        .clone()
+        .unwrap();
     let fraction = |id: &str| {
         let index = lowered
             .intent_rounds
@@ -158,27 +181,38 @@ q5: ($X) := WITH RATE 0.5 SELECT max(bytes) AS x FROM flows WHERE bytes < $T REQ
     assert!(close(fraction("q5"), 0.5), "{:?}", fraction("q5"));
 }
 
-/// N7. One declaration is one hole: q1 and q3 each read `Slot::Hole(ddos.W)`
-/// at their `TimeRange.range`, and the hole table holds `ddos.W` once,
-/// bound by the asker, with the declaration's chances; no per-query
-/// `q1.c0` or `q3.c0`.
+/// N7. A named choice is one query per alternative, each reader taking
+/// the alternative's window (`q1#0` and `q3#0` 5 minutes, `q1#1` and
+/// `q3#1` 1 hour), and `$U`, bound by each alternative of q1, one hole per
+/// alternative: `ddos.U#0` bound by `q1#0` (entry 0), `ddos.U#1` by `q1#1`
+/// (entry 1), each the top 100 users. No choice hole is declared.
 #[tokio::test]
-async fn one_declaration_is_one_hole() {
+async fn a_named_choice_is_one_query_per_alternative() {
     let p = with_holes("ddos", DDOS).await;
-    assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
-    for id in ["q1", "q3"] {
+    for (id, secs) in [("q1#0", 300), ("q3#0", 300), ("q1#1", 3600), ("q3#1", 3600)] {
         assert_eq!(
             window_ranges(&query(&p, id).root),
-            [json!({"hole": "ddos.W"})],
+            [window_of(secs)],
             "{id}"
         );
     }
-    let choices: Vec<&Hole> = p
-        .holes
-        .iter()
-        .filter(|h| matches!(h.domain, HoleDomain::Choice { .. }))
-        .collect();
-    assert_eq!(choices, [&window_choice("ddos.W")]);
+    assert_eq!(
+        p.holes,
+        [
+            upstream_hole("ddos.U#0", "user", 100, 0, 1),
+            upstream_hole("ddos.U#1", "user", 100, 1, 1),
+        ]
+    );
+    for index in [0, 1] {
+        assert_eq!(
+            joins_over(
+                &query(&p, &format!("q3#{index}")).root,
+                &format!("ddos.U#{index}")
+            )
+            .len(),
+            1
+        );
+    }
 }
 
 /// Each `TimeRange.range` of `root`, as JSON.
@@ -215,70 +249,53 @@ q1 EVERY 10s: ($H) := KEYS ~100
     PROMQL topk(100, sum by (host) (rate(requests_total[$W]))) REQUIRE EXACT;
 q2: PROMQL sum by (user) (rate(logins_total{host=~"$H"}[$W])) REQUIRE EXACT;"#;
 
-async fn promql_with_holes(queries: &str) -> IntentsWithHoles {
+async fn promql_with_holes(queries: &str) -> Lowered {
     let intents = parse_intents(&format!("INTENT web EVERY 10s;\n{queries}")).unwrap();
-    let lowered = lower_intents(
+    lower_intents_with_holes(
         &intents,
         &SqlCatalog::new(),
         &promql_data(),
         &IntentPlanningOptions::default(),
     )
     .await
-    .expect("the intent lowers");
-    asap_planner::intent::lower_intents_with_holes(&intents, &lowered, &SqlCatalog::new())
-        .await
-        .expect("the lowering with holes runs")
+    .expect("the intent lowers with holes")
+    .into()
 }
 
-/// N8. A named choice in a PromQL range selector is the same hole.
+/// N8. A named choice in a PromQL range selector is one query per
+/// alternative, and `$H`, bound by each alternative of q1, one hole per
+/// alternative (`web.H#0`, `web.H#1`).
 #[tokio::test]
-async fn a_named_choice_in_promql_is_a_range_hole() {
+async fn a_named_choice_in_promql_is_one_query_per_alternative() {
     let p = promql_with_holes(WEB).await;
-    assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
-    for id in ["q1", "q2"] {
-        assert_eq!(
-            window_ranges(&query(&p, id).root),
-            [json!({"hole": "web.W"})],
+    for (id, secs) in [("q1#0", 300), ("q2#0", 300), ("q1#1", 3600), ("q2#1", 3600)] {
+        assert!(
+            window_ranges(&query(&p, id).root).contains(&window_of(secs)),
             "{id}"
         );
     }
-    assert!(p.holes.contains(&window_choice("web.W")));
+    let ids: Vec<&str> = p.holes.iter().map(|hole| hole.id.0.as_str()).collect();
+    assert_eq!(ids, ["web.H#0", "web.H#1"]);
 }
 
-/// N9. A named number choice in `LIMIT` is a `Limit.n` hole of row counts.
+/// N9. A named number choice in `LIMIT` is one query per row count.
 #[tokio::test]
-async fn a_named_number_choice_is_a_limit_hole() {
+async fn a_named_number_choice_is_one_query_per_row_count() {
     let p = with_holes(
         "ddos",
         "$K := {10: 0.5, 100: 0.5};
 q1 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host ORDER BY c DESC LIMIT $K REQUIRE EXACT;",
     )
     .await;
-    assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
-    let json = serde_json::to_string(&query(&p, "q1").root).unwrap();
-    assert!(json.contains(r#"{"hole":"ddos.K"}"#), "{json}");
-    assert!(p.holes.contains(&Hole {
-        id: HoleId::new("ddos.K"),
-        domain: HoleDomain::Choice {
-            alternatives: vec![
-                WeightedValue {
-                    value: HoleValue::RowCount(10),
-                    probability: 0.5,
-                },
-                WeightedValue {
-                    value: HoleValue::RowCount(100),
-                    probability: 0.5,
-                },
-            ],
-        },
-        bound_by: HoleSource::Asker,
-    }));
+    let ids: Vec<&str> = p.queries.iter().map(|q| q.query_id.as_str()).collect();
+    assert_eq!(ids, ["q1#0", "q1#1"]);
+    assert!(p.holes.is_empty());
 }
 
 /// N12. The example plans in each mode; each round lists q1's and q3's
-/// alternatives with the choice variable, and q3#i depends on q1#i.
+/// alternatives with the choice variable, and q3#i reads `ddos.U#i`, which
+/// the plan installs bound by q1#i.
 #[tokio::test]
-#[ignore = "Stage 3 cost's fold assertion under a choice over an IN-list hole, on main too (#1617)"]
 async fn the_named_choice_intent_plans_in_every_mode() {
     let intents = parse_intents(&intent_text(DDOS)).unwrap();
     for mode in [
@@ -311,10 +328,21 @@ async fn the_named_choice_intent_plans_in_every_mode() {
             let choice = q3.exclusive_choice.as_ref().expect("an alternative");
             assert_eq!(choice.choice_variable.as_deref(), Some("W"), "{mode:?}");
             assert_eq!(choice.alternative_index, index, "{mode:?}");
-            assert_eq!(
-                q3.depends_on[0].upstream_query_id,
-                format!("q1#{index}"),
-                "{mode:?}"
+            let hole = HoleId::new(format!("ddos.U#{index}"));
+            assert_eq!(q3.holes, std::slice::from_ref(&hole), "{mode:?}");
+            let q1 = queries
+                .iter()
+                .find(|q| q.query_id == format!("q1#{index}"))
+                .expect("q1's alternative");
+            let installed = planned
+                .plan
+                .holes
+                .iter()
+                .find(|installed| installed.id == hole)
+                .expect("installed");
+            assert!(
+                matches!(&installed.bound_by, HoleSource::Upstream { query_index, .. } if *query_index == q1.query_index),
+                "{mode:?}: {installed:?}"
             );
         }
     }
@@ -354,7 +382,7 @@ q3 EVERY 10s: SELECT host, count(*) AS c FROM flows WHERE ts > $now - $W GROUP B
 }
 
 /// The memo of every query lowered with holes.
-fn memo(p: &IntentsWithHoles, data: &DataWorkload) -> Memo {
+fn memo(p: &Lowered, data: &DataWorkload) -> Memo {
     let roots: Vec<QueryRoot> = p
         .queries
         .iter()
@@ -363,12 +391,12 @@ fn memo(p: &IntentsWithHoles, data: &DataWorkload) -> Memo {
     memo_of_queries(&roots, &vec![None; roots.len()], data, &p.holes).expect("a valid memo")
 }
 
-/// S1. q3's semi-join with `$U` sits above its window: q3 is
-/// `… Semi(TimeRange(Hole ddos.W, Scan flows), HoleRelation ddos.U)`.
+/// S1. q3's semi-join with `$U` sits above its window: q3#0 is
+/// `… Semi(TimeRange(5 minutes, Scan flows), HoleRelation ddos.U#0)`.
 #[tokio::test]
 async fn a_hole_join_sits_above_the_window() {
     let p = with_holes("ddos", DDOS).await;
-    let joins = joins_over(&query(&p, "q3").root, "ddos.U");
+    let joins = joins_over(&query(&p, "q3#0").root, "ddos.U#0");
     assert_eq!(joins.len(), 1);
     let (_, _, left, _) = join_parts(&joins[0]);
     let Operator::NonASAP(NonASAPOp::TimeRange { range, child, .. }) = &left.operator else {
@@ -377,29 +405,37 @@ async fn a_hole_join_sits_above_the_window() {
             left.operator
         );
     };
-    assert_eq!(*range, Slot::Hole(HoleId::new("ddos.W")));
+    assert_eq!(*range, Slot::Value(Duration::from_secs(300)));
     assert!(matches!(
         child.operator,
         Operator::NonASAP(NonASAPOp::Scan { .. })
     ));
 }
 
-/// S2. The ddos memo has one `TimeRange` group over `Scan flows`, read by
-/// q1 and q3. With in-place choices (q1 and q3 binding nothing), the two
-/// windows are two holes (`q1.c0`, `q3.c0`), so two groups: the named
-/// choice is what makes them one.
+/// S2. The ddos memo has one `TimeRange` group over `Scan flows` per
+/// window, each read by the alternatives taking it: 5 minutes by q1#0 and
+/// q3#0 (entries 0, 2), 1 hour by q1#1 and q3#1 (entries 1, 3). In-place
+/// choices of the same windows give the same two groups.
 #[tokio::test]
-async fn the_ddos_readers_share_one_time_range_group() {
+async fn the_ddos_readers_share_one_time_range_group_per_window() {
     let p = with_holes("ddos", DDOS).await;
     let memo = memo(&p, &data());
     let windows: Vec<_> = time_range_groups(&memo);
-    assert_eq!(windows.len(), 1, "{windows:?}");
-    let reached: BTreeSet<usize> = memo.groups()[windows[0]]
-        .reached_by_queries()
+    assert_eq!(windows.len(), 2, "{windows:?}");
+    let reached: BTreeSet<BTreeSet<usize>> = windows
         .iter()
-        .copied()
+        .map(|&window| {
+            memo.groups()[window]
+                .reached_by_queries()
+                .iter()
+                .copied()
+                .collect()
+        })
         .collect();
-    assert_eq!(reached, BTreeSet::from([0, 1]));
+    assert_eq!(
+        reached,
+        BTreeSet::from([BTreeSet::from([0, 2]), BTreeSet::from([1, 3])])
+    );
 
     let in_place = with_holes(
         "ddos",
@@ -412,7 +448,7 @@ q3 EVERY 10s: SELECT host, count(*) AS c FROM flows
     assert_eq!(time_range_groups(&memo_of(&in_place)).len(), 2);
 }
 
-fn memo_of(p: &IntentsWithHoles) -> Memo {
+fn memo_of(p: &Lowered) -> Memo {
     memo(p, &data())
 }
 

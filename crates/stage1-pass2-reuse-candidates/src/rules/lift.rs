@@ -43,7 +43,7 @@ type ColumnPair = (ColumnId, ColumnId);
 /// static rows: its kind, its equi-join pairs (column of its left input,
 /// column of the hole relation), and the hole relation's group and id.
 #[derive(Debug, Clone)]
-struct HoleJoin {
+struct KeySelectionJoin {
     kind: JoinKind,
     pairs: Vec<ColumnPair>,
     /// A threshold conjunct `left > right` (left column, hole relation
@@ -59,7 +59,7 @@ struct HoleJoin {
 /// static rows, outermost first, and the hole joins, innermost first.
 struct LiftedRows {
     row_wise_layers: Vec<Operator<MemoGroupId>>,
-    joins: Vec<HoleJoin>,
+    joins: Vec<KeySelectionJoin>,
     static_rows: MemoGroupId,
 }
 
@@ -72,7 +72,7 @@ struct LiftedRows {
 pub(crate) struct KeySelection {
     state: MemoGroupId,
     fine: MemoGroupId,
-    joins: Vec<HoleJoin>,
+    joins: Vec<KeySelectionJoin>,
     merge_by: Option<Vec<ColumnId>>,
 }
 
@@ -151,10 +151,10 @@ pub(crate) fn add_key_selection_candidates(
             continue;
         }
         // Partition `p` of the fine state is its column `p`.
-        let joins: Vec<HoleJoin> = lifted
+        let joins: Vec<KeySelectionJoin> = lifted
             .joins
             .iter()
-            .map(|join| HoleJoin {
+            .map(|join| KeySelectionJoin {
                 pairs: join
                     .pairs
                     .iter()
@@ -241,7 +241,7 @@ fn add_selection(
     memo: &mut Memo,
     state: MemoGroupId,
     states: MemoGroupId,
-    joins: &[HoleJoin],
+    joins: &[KeySelectionJoin],
     merge_by: Option<Vec<ColumnId>>,
 ) -> Result<(), Pass2RuleError> {
     let width = memo.groups()[states.0 as usize]
@@ -249,7 +249,7 @@ fn add_selection(
         .schema
         .fields
         .len();
-    let join_over = |join: &HoleJoin, left: MemoGroupId| {
+    let join_over = |join: &KeySelectionJoin, left: MemoGroupId| {
         Operator::NonASAP(NonASAPOp::Join {
             kind: join.kind.clone(),
             pred: equi_predicate(
@@ -311,16 +311,23 @@ pub(crate) fn add_key_selections_over_panes(
             let [panes] = children.as_slice() else {
                 continue;
             };
-            let Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) =
-                &memo.groups()[panes.0 as usize].expression
-            else {
-                continue;
+            // One level's windows (a `TimeRange` over a chain) or a
+            // multi-level cover's (a `TimeRangeCover` over chains): both
+            // have a chain's rows.
+            let is_chain = |group: &MemoGroupId| {
+                matches!(
+                    memo.groups()[group.0 as usize].expression,
+                    Operator::ASAP(ASAPOp::SummaryTumblingWindowChain { .. })
+                )
             };
-            if matches!(
-                memo.groups()[child.0 as usize].expression,
-                Operator::ASAP(ASAPOp::SummaryTumblingWindowChain { .. })
-            ) && !over_panes.contains(&(index, *panes))
-            {
+            let reads_panes = match &memo.groups()[panes.0 as usize].expression {
+                Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) => is_chain(child),
+                Operator::NonASAP(NonASAPOp::TimeRangeCover { levels, .. }) => {
+                    levels.iter().all(is_chain)
+                }
+                _ => false,
+            };
+            if reads_panes && !over_panes.contains(&(index, *panes)) {
                 over_panes.push((index, *panes));
             }
         }
@@ -336,10 +343,10 @@ pub(crate) fn add_key_selections_over_panes(
         };
         // The panes' rows are (window_end, keys…, state): each key one
         // column right of its place in the fine state's rows.
-        let joins: Vec<HoleJoin> = selection
+        let joins: Vec<KeySelectionJoin> = selection
             .joins
             .iter()
-            .map(|join| HoleJoin {
+            .map(|join| KeySelectionJoin {
                 pairs: join
                     .pairs
                     .iter()
@@ -358,18 +365,25 @@ pub(crate) fn add_key_selections_over_panes(
 }
 
 /// The semi- or anti-join `operator` with a hole relation on column
-/// equalities and at most one threshold ([`HoleJoin`]), and its left
+/// equalities and at most one threshold ([`KeySelectionJoin`]), and its left
 /// input; `None` for any other operator.
-fn hole_join(memo: &Memo, operator: &Operator<MemoGroupId>) -> Option<(HoleJoin, MemoGroupId)> {
-    let Operator::NonASAP(NonASAPOp::Join {
-        kind: kind @ (JoinKind::Semi | JoinKind::Anti),
+fn key_selection_join(
+    memo: &Memo,
+    operator: &Operator<MemoGroupId>,
+) -> Option<(KeySelectionJoin, MemoGroupId)> {
+    let Operator::NonASAP(op) = operator else {
+        return None;
+    };
+    let asap_types::ir::operator::HoleJoin {
+        kind,
         pred,
         left,
         right,
-    }) = operator
-    else {
-        return None;
-    };
+    } = op.hole_join_where(|right| {
+        memo.groups()[right.0 as usize]
+            .expression
+            .is_hole_relation()
+    })?;
     let Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) =
         &memo.groups()[right.0 as usize].expression
     else {
@@ -382,8 +396,8 @@ fn hole_join(memo: &Memo, operator: &Operator<MemoGroupId>) -> Option<(HoleJoin,
         .len();
     let (pairs, threshold) = split_join_predicate(&pred.0, left_width)?;
     Some((
-        HoleJoin {
-            kind: kind.clone(),
+        KeySelectionJoin {
+            kind,
             pairs,
             threshold,
             relation: *right,
@@ -419,7 +433,7 @@ fn lifted_rows(memo: &Memo, rows: MemoGroupId) -> Option<LiftedRows> {
                 current = *child;
             }
             _ => {
-                let (join, left) = hole_join(memo, expression)?;
+                let (join, left) = key_selection_join(memo, expression)?;
                 joins.push(join);
                 current = left;
             }

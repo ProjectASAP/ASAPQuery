@@ -471,3 +471,83 @@ fn set_operators_and_relabels_copy_their_inputs_error() {
         );
     }
 }
+
+/// A semi- or anti-join with a hole relation on a key copied from a source
+/// keeps or drops whole rows, as a key filter does: a key selection of the
+/// KLL states of `latency` by `job` with `$J` (`job = J.job`) has β = 1 in
+/// every metric, so a query under a relative target may read the states
+/// it selects approximately. A join comparing the computed state with the
+/// hole (`state > J.t`) has no contract.
+#[test]
+fn a_key_selection_with_a_hole_has_a_unit_contract() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    use asap_types::ir::schema::{Field, Schema};
+    use asap_types::ir::{HoleId, ScalarExpr};
+    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    let job_schema = Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
+    let hole = Hole {
+        id: HoleId::new("i.J"),
+        domain: HoleDomain::Relation {
+            schema: job_schema.clone(),
+            max_rows: 3,
+            expected_rows: None,
+            holds_heaviest_values: false,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: vec![0],
+        },
+    };
+    let mut memo = Memo::with_holes(&DataWorkload::default(), &[hole]);
+    let g1 = memo
+        .find_or_add_group(scan("latency", &[("job", DataType::Utf8)], vec![]))
+        .unwrap();
+    let state = memo
+        .find_or_add_group(Operator::ASAP(ASAPOp::SummaryAgg {
+            child: g1,
+            summary_type: FieldDataType::Sketch(SketchAlgorithm::KLL),
+            input: SummaryUpdate::column(asap_types::ir::scalar::ColumnRef::SampleValue),
+            reduction: Reduction::by(vec![2]),
+            filter: None,
+        }))
+        .unwrap();
+    let relation = memo
+        .find_or_add_group(Operator::NonASAP(NonASAPOp::HoleRelation {
+            id: HoleId::new("i.J"),
+            schema: job_schema,
+        }))
+        .unwrap();
+    let width = memo.groups()[state.0 as usize]
+        .group_properties
+        .schema
+        .fields
+        .len();
+    let join = |kind, left_column| {
+        Operator::NonASAP(NonASAPOp::Join {
+            kind,
+            pred: Predicate(ScalarExpr::Compare {
+                left: Box::new(ScalarExpr::Column(left_column)),
+                op: CompareOpKind::Eq,
+                right: Box::new(ScalarExpr::Column(width)),
+                semantics: ExprSemantics::Sql,
+            }),
+            left: state,
+            right: relation,
+        })
+    };
+    for metric in AccuracyMetric::ALL {
+        for kind in [JoinKind::Semi, JoinKind::Anti] {
+            assert_eq!(
+                error_contract(&memo, &join(kind.clone(), 0), metric)
+                    .map(|contract| contract.error_factor_per_input),
+                Some(vec![1.0, 1.0]),
+                "{kind:?} on job, {metric:?}"
+            );
+        }
+        assert_eq!(
+            error_contract(&memo, &join(JoinKind::Semi, width - 1), metric),
+            None,
+            "on the state, {metric:?}"
+        );
+    }
+}

@@ -262,7 +262,7 @@ fn offset_windows_without_raw_data_select_installable_plans_costed_for_their_ret
             "{name}: an ingestion-time TimeShift view is selected: {ingestion_time_shift_views:?}"
         );
         let entries: Vec<_> = w.query_workload.entries().collect();
-        asap_planner::installable_plan_of(plan, &entries).unwrap_or_else(|error| {
+        asap_planner::installable_plan_of(plan, &entries, &[]).unwrap_or_else(|error| {
             panic!("{name}: the selected plan does not install: {error:?}")
         });
     }

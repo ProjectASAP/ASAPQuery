@@ -1357,3 +1357,21 @@ fn a_grouped_state_row_keeps_its_group_keys() {
     };
     assert_eq!(state_row_bytes_beside_state(&schema, &execution), 24);
 }
+
+/// Two estimates of one state's rows fold the same when they agree within
+/// a relative 1e-3: a merge of states kept by a semi-join derives its rows
+/// per state from two rounded counts (1,795,517 states into 29,925 groups:
+/// 60.00057), the build over the same rows from the rows (60). 60 and 61
+/// rows do not fold the same.
+#[test]
+fn rows_estimated_from_rounded_counts_fold_the_same() {
+    let rows = |rows_per_state| StateInputRows {
+        folded_rows_per_state: Some(rows_per_state),
+        non_negative: true,
+        value_magnitude_range: None,
+        distinct_values: Some(100_000),
+    };
+    assert!(rows(60.0).folds_the_same_as(&rows(60.000_568)));
+    assert!(rows(30_000.0).folds_the_same_as(&rows(30_002.82)));
+    assert!(!rows(60.0).folds_the_same_as(&rows(61.0)));
+}

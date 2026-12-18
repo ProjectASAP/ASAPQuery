@@ -193,11 +193,20 @@ impl StateInputRows {
             .map(|rows| ((rows - 1e-9 * rows.abs().max(1.0)).ceil().max(1.0)) as u64)
     }
 
-    /// Whether `other` folds what this does: the same rows once rounded up,
-    /// sign, magnitude range and distinct values. Candidates of one input
-    /// group computing the same states fold the same.
+    /// Whether `other` folds what this does: the same rows once rounded up
+    /// or within a relative 1e-3, sign, magnitude range and distinct
+    /// values. Candidates of one input group computing the same states fold
+    /// the same, up to the rounding of the counts their rows are estimated
+    /// from: a merge of 1,795,517 states into 29,925 groups (both rounded)
+    /// folds 60.00057 rows per state where the build over the same rows
+    /// folds 60.
     pub fn folds_the_same_as(&self, other: &Self) -> bool {
-        self.rows_per_state() == other.rows_per_state()
+        let rows_agree = self.rows_per_state() == other.rows_per_state()
+            || match (self.folded_rows_per_state, other.folded_rows_per_state) {
+                (Some(a), Some(b)) => (a - b).abs() <= 1e-3 * a.abs().max(b.abs()),
+                _ => false,
+            };
+        rows_agree
             && self.non_negative == other.non_negative
             && self.value_magnitude_range == other.value_magnitude_range
             && self.distinct_values == other.distinct_values

@@ -142,12 +142,6 @@ pub enum WorkloadError {
     /// relation's columns).
     #[error("hole {hole}: {reason}")]
     InvalidHoleDomain { hole: String, reason: String },
-    /// Bad input: `optional_query_count` is larger than the query count.
-    #[error("{optional_query_count} optional queries, but the workload has {query_count} queries")]
-    TooManyOptionalQueries {
-        optional_query_count: usize,
-        query_count: usize,
-    },
     /// Bad input: a source's stream norm bound that is negative or not
     /// finite.
     #[error("a stream norm must be finite and non-negative, got {0}")]
@@ -251,7 +245,6 @@ mod tests {
                     range_evaluation: None,
                 }]),
                 group_latency_bounds: Vec::new(),
-                optional_query_count: 0,
                 holes: Vec::new(),
             },
             data_workload: Some(DataWorkload {
@@ -293,7 +286,6 @@ mod tests {
                         zipf_exponent_per_label: BTreeMap::new(),
                     },
                 )]),
-                heaviest_value_placeholders: Vec::new(),
             }),
         };
 
