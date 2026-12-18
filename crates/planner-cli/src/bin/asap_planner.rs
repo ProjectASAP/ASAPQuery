@@ -415,8 +415,22 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             let facts = asap_planner::assumed_data_facts(plan, cost, &data);
             let mut report = asap_planner::selected_plan_report(cost, facts);
             report.optimality_gap = selection.optimality_gap;
+            // Without group latency bounds, which this tool does not plan
+            // with.
+            report.exceeded_latency_targets = asap_cost::exceeded_latency_targets(
+                plan,
+                cost,
+                &entries,
+                &[],
+                &[],
+                &data,
+                &cost_inputs,
+            );
             report
         });
+    let exceeded_latency_targets = selected_plan_report
+        .as_ref()
+        .map_or(&[][..], |report| &report.exceeded_latency_targets);
     // The selected plan as a runtime installs it, validated.
     let installable = result
         .as_ref()
@@ -481,6 +495,16 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             if !warnings.is_empty() {
                 stage3.insert("warnings".into(), json!(warnings));
             }
+            if !exceeded_latency_targets.is_empty() {
+                stage3.insert(
+                    "exceeded_latency_targets".into(),
+                    json!(exceeded_latency_targets),
+                );
+                stage3.insert(
+                    "allowed_above_least_latency".into(),
+                    json!(asap_cost::ALLOWED_ABOVE_LEAST_LATENCY),
+                );
+            }
             // The same assumed facts as records, for a machine reader.
             if !assumed_facts.is_empty() {
                 stage3.insert(
@@ -521,6 +545,18 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             Err(PlanningStagesError::Pass1(error)) => format!("error: Pass 1: {error}\n"),
             Err(error) => return Err(error.to_string().into()),
         };
+        for exceeded in exceeded_latency_targets {
+            // This tool plans without group latency bounds: every target is a
+            // query's.
+            let name = match exceeded.target {
+                asap_cost::LatencyTarget::Query(query) => format!("query {query}"),
+                asap_cost::LatencyTarget::Group(group) => format!("group {group}"),
+            };
+            text.push_str(&format!(
+                "latency target exceeded: {name}: target {} ms, predicted {:.6} ms\n",
+                exceeded.max_latency_ms, exceeded.predicted_latency_ms
+            ));
+        }
         for warning in &warnings {
             text.push_str(&format!("warning: {warning}\n"));
         }

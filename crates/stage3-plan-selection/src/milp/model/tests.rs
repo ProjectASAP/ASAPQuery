@@ -2,7 +2,7 @@
 //! costs: which executions and edges its optimum selects, its retention,
 //! and the plan built from it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use asap_types::accuracy::{
     AccuracyMetric, AccuracyScope, AccuracyTarget, FailureProbabilityBound,
@@ -225,7 +225,7 @@ fn selection_inputs(
             physical.physical_candidates[execution.candidate.0].logical_candidate_id,
         )
     });
-    let retention_cost_per_retained_second: HashMap<PhysicalCandidateId, f64> = retention
+    let retention_cost_per_retained_second: BTreeMap<PhysicalCandidateId, f64> = retention
         .iter()
         .map(|&(v, per_retained_second)| (PhysicalCandidateId(v), per_retained_second))
         .collect();
@@ -273,11 +273,10 @@ fn selection_inputs(
             })
             .collect(),
         retention_cost_per_retained_second,
-        newest_output_retention_ms: HashMap::new(),
+        newest_output_retention_ms: BTreeMap::new(),
         least_retention_ms_per_execution: Vec::new(),
-        raw_data_source: HashMap::new(),
-        unbounded_raw_data_kept_cost_per_second: HashMap::new(),
-        short_of_source_rows: HashMap::new(),
+        raw_data_source: BTreeMap::new(),
+        short_of_source_rows: BTreeMap::new(),
         ..ExecutionCosts::default()
     };
     costs.least_retention_ms_per_execution = least_retention_ms_per_execution(&selectable, &costs);
@@ -587,7 +586,7 @@ fn without_alternatives_no_copy_is_offered_and_equivalent_contexts_stay_shared()
         kept_query_time_results: None,
         answer_cache: None,
     };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 10], None);
+    let shared = copies_in_equivalent_contexts(&inputs, &[true; 10], None, &BTreeSet::new());
     let copies = shared
         .original_of_execution
         .iter()
@@ -599,8 +598,9 @@ fn without_alternatives_no_copy_is_offered_and_equivalent_contexts_stay_shared()
 
 /// `m[5m]` and `m[10m]` every 10 s and the same two every 20 s, the scan
 /// offered `None` and `OneEvaluation`: each query may stream its own copy
-/// of the scan (four copies), and the 20 s context, with its queries'
-/// copies, still shares the 10 s one's variables: all six of its
+/// of the scan (four copies), the shared scan runs 5 or 10 minutes back
+/// (`Execution::read_back`), and the 20 s context, with its queries'
+/// copies, still shares the 10 s one's variables: all seven of its
 /// executions are copies.
 #[test]
 fn equivalent_contexts_stay_shared_with_their_queries_streamed_copies() {
@@ -624,8 +624,9 @@ fn equivalent_contexts_stay_shared_with_their_queries_streamed_copies() {
     let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
     let (selectable, costs) =
         selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0], &[], &[]);
-    // Per context its four candidates and a scan copy per query.
-    assert_eq!(selectable.executions().len(), 12);
+    // Per context its four candidates, the shared scan in two lengths, and a
+    // scan copy per query.
+    assert_eq!(selectable.executions().len(), 14);
     let inputs = SelectionInputs {
         physical: &physical,
         entries: &entries,
@@ -634,14 +635,14 @@ fn equivalent_contexts_stay_shared_with_their_queries_streamed_copies() {
         kept_query_time_results: None,
         answer_cache: None,
     };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 12], None);
+    let shared = copies_in_equivalent_contexts(&inputs, &[true; 14], None, &BTreeSet::new());
     let copies = shared
         .original_of_execution
         .iter()
         .enumerate()
         .filter(|(index, original)| index != *original)
         .count();
-    assert_eq!(copies, 6);
+    assert_eq!(copies, 7);
     assert_eq!(
         shared.original_of_query,
         vec![QueryId(0), QueryId(1), QueryId(0), QueryId(1)]
@@ -675,7 +676,7 @@ fn equivalent_contexts_listing_their_queries_in_another_order_stay_shared() {
     let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
     let (selectable, costs) =
         selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0], &[], &[]);
-    assert_eq!(selectable.executions().len(), 12);
+    assert_eq!(selectable.executions().len(), 14);
     let inputs = SelectionInputs {
         physical: &physical,
         entries: &entries,
@@ -684,14 +685,14 @@ fn equivalent_contexts_listing_their_queries_in_another_order_stay_shared() {
         kept_query_time_results: None,
         answer_cache: None,
     };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 12], None);
+    let shared = copies_in_equivalent_contexts(&inputs, &[true; 14], None, &BTreeSet::new());
     let copies = shared
         .original_of_execution
         .iter()
         .enumerate()
         .filter(|(index, original)| index != *original)
         .count();
-    assert_eq!(copies, 6);
+    assert_eq!(copies, 7);
     assert_eq!(
         shared.original_of_query,
         vec![QueryId(0), QueryId(1), QueryId(1), QueryId(0)]
@@ -931,7 +932,7 @@ fn retention_is_a_share_of_the_longest_need() {
     };
     let mut problem = ProblemVariables::new();
     let kept = vec![true; selectable.executions().len()];
-    let model = selection_model(&inputs, &kept, None, &mut problem);
+    let model = selection_model(&inputs, &kept, None, &mut problem, &BTreeSet::new());
     let [(&v, h)] = model.variables.h.iter().collect::<Vec<_>>()[..] else {
         panic!("one h_v");
     };
@@ -1011,7 +1012,7 @@ fn resident_windows_are_a_share_of_the_most_any_read_keeps() {
         })
         .collect();
     assert_eq!(costs.resident_reads.len(), 2);
-    costs.per_resident_window = HashMap::from([(PhysicalCandidateId(1), 2.0)]);
+    costs.per_resident_window = BTreeMap::from([(PhysicalCandidateId(1), 2.0)]);
     let mut problem = ProblemVariables::new();
     let y: BTreeMap<usize, Variable> = (0..selectable.edges().len())
         .map(|position| (position, problem.add(variable().binary())))
@@ -1387,8 +1388,12 @@ fn contexts_whose_queries_read_different_groups_are_not_copies() {
         kept_query_time_results: None,
         answer_cache: None,
     };
-    let shared =
-        copies_in_equivalent_contexts(&inputs, &vec![true; selectable.executions().len()], None);
+    let shared = copies_in_equivalent_contexts(
+        &inputs,
+        &vec![true; selectable.executions().len()],
+        None,
+        &BTreeSet::new(),
+    );
     assert!(shared
         .original_of_execution
         .iter()
@@ -1700,7 +1705,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
             kept_query_time_results: None,
             answer_cache: None,
         };
-        copies_in_equivalent_contexts(&inputs, &kept, None)
+        copies_in_equivalent_contexts(&inputs, &kept, None, &BTreeSet::new())
     };
     let SharedVariables {
         original_of_execution,
@@ -1755,6 +1760,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
         },
         &kept,
         None,
+        &BTreeSet::new(),
     );
     assert_eq!(shared.original_of_query, vec![QueryId(0), QueryId(1)]);
     assert!(shared
@@ -1829,6 +1835,7 @@ fn contexts_whose_small_edge_costs_differ_by_rounding_are_copies() {
         },
         &vec![true; executions.len()],
         None,
+        &BTreeSet::new(),
     );
     assert_eq!(shared.original_of_query, vec![QueryId(0), QueryId(0)]);
     for (index, &original) in shared.original_of_execution.iter().enumerate() {
@@ -1995,6 +2002,98 @@ fn memo_with_non_negative_series(series: &[(&str, u64)]) -> Memo {
     Memo::new(&data)
 }
 
+/// Six metrics, each with one query over its last 5 minutes of raw rows:
+/// every build of the model puts each source's raw-data variable in the same
+/// column, so the solver sees the same model on every run. (Costs kept in a
+/// hash map gave the columns another order from run to run.)
+#[test]
+fn every_build_of_the_model_orders_its_raw_data_alike() {
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let series: Vec<(&str, u64)> = names.iter().map(|&name| (name, 1_000)).collect();
+    let mut data = series_workload(&series);
+    for facts in data.sources.values_mut() {
+        facts.sample_interval = Some(asap_types::workload::DurationMs(1_000));
+    }
+    let mut memo = Memo::new(&data);
+    for name in names {
+        let rows = scan_group(&mut memo, name, &["job"], vec![]);
+        let last_5m = range(&mut memo, 300, rows);
+        query(&mut memo, last_5m, None);
+    }
+    let candidates: Vec<_> = every_candidate(&memo);
+    let physical = physical(memo, &candidates);
+    let entries = every_10s(names.len());
+    let raw_data_columns = || -> Vec<(OncePerSource, usize)> {
+        let (selectable, _) =
+            selection_inputs(&physical, &entries, &vec![1.0; candidates.len()], &[], &[]);
+        let cost_inputs = asap_cost::CostInputs::default();
+        let costs =
+            crate::cost::execution_costs(&physical, &selectable, &entries, &data, &cost_inputs);
+        let inputs = SelectionInputs {
+            physical: &physical,
+            entries: &entries,
+            selectable: &selectable,
+            costs: &costs,
+            kept_query_time_results: None,
+            answer_cache: None,
+        };
+        let kept = vec![true; selectable.executions().len()];
+        let mut problem = ProblemVariables::new();
+        let model = selection_model(&inputs, &kept, None, &mut problem, &BTreeSet::new());
+        let column_of = column_of(&problem);
+        let raw_data = model.variables.once_per_source.iter();
+        raw_data
+            .map(|(source, variable)| (source.clone(), column_of[variable]))
+            .collect()
+    };
+    let first = raw_data_columns();
+    assert_eq!(first.len(), names.len(), "instance: a variable per source");
+    for _ in 0..16 {
+        assert_eq!(raw_data_columns(), first);
+    }
+}
+
+/// Twelve chains, each retained at its own cost per second: a plan's cost is
+/// the same to the last bit however often it is summed, as later solves'
+/// rows are built from it.
+#[test]
+fn a_plan_s_cost_is_summed_in_one_order() {
+    let mut memo = empty_memo();
+    let (mut candidates, mut retention) = (Vec::new(), Vec::new());
+    for i in 0..12_u64 {
+        let m = scan_group(&mut memo, &format!("m{i}"), &["job"], vec![]);
+        candidates.push((own_candidate(m), NONE));
+        let chain = group(
+            &mut memo,
+            Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+                child: m,
+                summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+                input: SummaryUpdate::column(ColumnRef::SampleValue),
+                reduction: Reduction::PerEntity,
+                filter: None,
+                tumbling_window_width_ms: 10_000,
+            }),
+        );
+        let last = range(&mut memo, 60 * (i as i64 + 1), chain);
+        query(&mut memo, last, None);
+        retention.push((candidates.len(), 0.1 * 1.7_f64.powi(i as i32)));
+        candidates.push((own_candidate(chain), ACROSS_EVALUATIONS));
+        candidates.push((own_candidate(last), NONE));
+    }
+    let physical = physical(memo, &candidates);
+    let weights = vec![0.0; candidates.len()];
+    let cost_bits = || {
+        let (solved, _) = solve(&physical, &every_10s(12), &weights, &[], &retention);
+        let solved = solved.unwrap();
+        assert_eq!(solved.retention_ms.len(), 12, "instance: twelve stores");
+        solved.cost_per_second_without_request_overhead.to_bits()
+    };
+    let first = cost_bits();
+    for _ in 0..32 {
+        assert_eq!(cost_bits(), first);
+    }
+}
+
 /// Every candidate of `memo` at query time, `OneEvaluation`.
 fn every_candidate(memo: &Memo) -> Vec<(CandidateForMemoGroupId, Lifetime)> {
     memo.groups()
@@ -2098,7 +2197,7 @@ fn k_allocates_a_ratio_s_error_among_its_readouts() {
         // its copy), and only for the ratio: a readout's error is fixed.
         let kept = vec![true; selectable.executions().len()];
         let rules = AccuracyRules::of(&inputs).unwrap();
-        let shared = copies_in_equivalent_contexts(&inputs, &kept, Some(&rules));
+        let shared = copies_in_equivalent_contexts(&inputs, &kept, Some(&rules), &BTreeSet::new());
         let mut problem = ProblemVariables::new();
         let variables = selection_variables(
             &inputs,
@@ -2513,7 +2612,7 @@ fn k_counts_an_exact_input_as_never_failing() {
     };
     let kept = vec![true; selectable.executions().len()];
     let rules = AccuracyRules::of(&inputs).unwrap();
-    let shared = copies_in_equivalent_contexts(&inputs, &kept, Some(&rules));
+    let shared = copies_in_equivalent_contexts(&inputs, &kept, Some(&rules), &BTreeSet::new());
     let mut problem = ProblemVariables::new();
     let variables = selection_variables(
         &inputs,
@@ -2861,7 +2960,7 @@ fn contexts_whose_queries_bound_every_estimate_read_at_equal_delta_are_copies() 
     };
     let kept = vec![true; selectable.executions().len()];
     let rules = AccuracyRules::of(&inputs);
-    let shared = copies_in_equivalent_contexts(&inputs, &kept, rules.as_ref());
+    let shared = copies_in_equivalent_contexts(&inputs, &kept, rules.as_ref(), &BTreeSet::new());
     assert_eq!(shared.original_of_query, vec![QueryId(0), QueryId(0)]);
 }
 
@@ -2937,7 +3036,8 @@ fn contexts_whose_queries_differ_only_in_values_not_split_by_k_are_copies() {
         };
         let kept = vec![true; selectable.executions().len()];
         let rules = AccuracyRules::of(&inputs);
-        let shared = copies_in_equivalent_contexts(&inputs, &kept, rules.as_ref());
+        let shared =
+            copies_in_equivalent_contexts(&inputs, &kept, rules.as_ref(), &BTreeSet::new());
         assert_eq!(
             shared.original_of_query,
             vec![QueryId(0), QueryId(0)],
@@ -3064,3 +3164,279 @@ fn a_per_value_failure_probability_below_the_solver_precision_is_an_error() {
 }
 
 mod union_bound_oracle;
+
+/// The cut of a plan keeps every plan of a lower value. Queries A and B each
+/// read a chain of their own, built at ingestion time or at query time, on
+/// one core; A is in a group. Building B's chain at ingestion time adds
+/// `0.1 + edge` cores to the background:
+///
+/// - 0.1: the group only gets slower, so the cut of A's chain at ingestion
+///   time with B's at query time takes both plans;
+/// - -0.2, its edge taking off more than the chain adds: the group gets
+///   faster, and the cut leaves that plan.
+#[test]
+fn a_cut_keeps_every_plan_of_a_lower_value() {
+    use super::latency_bounds::{cut_of, plan_latency, readers, LatencyBoundInputs};
+    use asap_cost::{CostInputs, LatencyTarget};
+    use asap_types::workload::GroupLatencyBound;
+
+    let mut memo = empty_memo();
+    let m = scan(&mut memo);
+    let mut ranges = Vec::new();
+    let mut offered = vec![(own_candidate(m), NONE), (own_candidate(m), ONE_EVALUATION)];
+    for width_ms in [10_000, 20_000] {
+        let chain = group(
+            &mut memo,
+            Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+                child: m,
+                summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+                input: SummaryUpdate::column(ColumnRef::SampleValue),
+                reduction: Reduction::PerEntity,
+                filter: None,
+                tumbling_window_width_ms: width_ms,
+            }),
+        );
+        offered.push((own_candidate(chain), ACROSS_EVALUATIONS));
+        offered.push((own_candidate(chain), NONE));
+        ranges.push(range(&mut memo, 300, chain));
+    }
+    for &range in &ranges {
+        offered.push((own_candidate(range), NONE));
+        query(&mut memo, range, None);
+    }
+    // 0 and 1: the scan at ingestion and query time; 2 and 3: A's chain; 4
+    // and 5: B's; 6 and 7: the ranges.
+    let mut physical = physical(memo, &offered);
+    for (v, lifetime) in [(0, NONE), (2, ACROSS_EVALUATIONS), (4, ACROSS_EVALUATIONS)] {
+        physical.physical_candidates[v].physical_properties =
+            PhysicalProperties::new(ExecutionTiming::IngestionTime, lifetime).unwrap();
+    }
+    let entries = [every(20_000), every(20_000)];
+    let across_timings = [(1, 2), (1, 4), (0, 3), (0, 5)].map(|edge| (edge, 1e3));
+    let mut cost_inputs = CostInputs::default();
+    cost_inputs.data_plane_execution.cpu_cores = Some(1);
+    let group = GroupLatencyBound {
+        query_indices: vec![0],
+        max_latency_ms: 1.0,
+    };
+    for edge_cores in [0.0, -0.3] {
+        let of = |w: &[f64], edges: &[((usize, usize), f64)]| {
+            selection_inputs(&physical, &entries, w, edges, &[])
+        };
+        let (selectable, query_ms) = of(&[0.0, 5.0, 0.0, 5.0, 0.0, 5.0, 1.0, 1.0], &[]);
+        let (_, cpu) = of(
+            &[0.1, 0.0, 0.3, 0.0, 0.1, 0.0, 0.0, 0.0],
+            &[((0, 4), edge_cores)],
+        );
+        let data = DataWorkload::default();
+        let bounds = LatencyBoundInputs {
+            query_ms: &query_ms,
+            query_cpu_ms: &query_ms,
+            cpu: &cpu,
+            group_latency_bounds: std::slice::from_ref(&group),
+            query_dependencies: &[],
+            cost_inputs: &cost_inputs,
+            data: &data,
+        };
+        // Each plan, forced by what the other chain of a query costs.
+        let plans: Vec<(SolvedSelection, f64)> = [(false, false), (false, true), (true, false)]
+            .into_iter()
+            .chain([(true, true)])
+            .map(|(a, b)| {
+                let dear = |chosen: bool| if chosen { 1.0 } else { 100.0 };
+                let w = [1.0, 1.0, dear(a), dear(!a), dear(b), dear(!b), 1.0, 1.0];
+                let (_, costs) = of(&w, &across_timings);
+                let selection = SelectionInputs {
+                    physical: &physical,
+                    entries: &entries,
+                    selectable: &selectable,
+                    costs: &costs,
+                    kept_query_time_results: None,
+                    answer_cache: None,
+                };
+                let solved = solve_selection(&selection).unwrap();
+                let chosen = candidates(&solved);
+                assert_eq!((chosen.contains(&2), chosen.contains(&4)), (a, b));
+                let readers = readers(&selection, &cost_inputs);
+                let latency = plan_latency(&selection, &bounds, &readers, &[], &solved);
+                (solved, latency.value(LatencyTarget::Group(0)))
+            })
+            .collect();
+        let (_, costs) = of(&[1.0; 8], &across_timings);
+        let selection = SelectionInputs {
+            physical: &physical,
+            entries: &entries,
+            selectable: &selectable,
+            costs: &costs,
+            kept_query_time_results: None,
+            answer_cache: None,
+        };
+        for (plan, value) in &plans {
+            let cut = cut_of(&selection, &bounds, plan, &[0], true);
+            assert!(cut.cuts_off(plan), "a cut takes its own plan");
+            for (other, other_value) in &plans {
+                assert!(
+                    !cut.cuts_off(other) || *other_value >= value * (1.0 - 1e-12),
+                    "{edge_cores}: {value} ms cuts off {other_value} ms"
+                );
+            }
+        }
+        // A sum over A's group and B's own latency, each with a limit between
+        // its values: cut off for the targets a plan exceeds, only plans of
+        // at least its sum go, whatever becomes of the target it meets.
+        let readers_of = readers(&selection, &cost_inputs);
+        let values: Vec<[f64; 2]> = plans
+            .iter()
+            .map(|(plan, _)| {
+                let latency = plan_latency(&selection, &bounds, &readers_of, &[], plan);
+                [LatencyTarget::Group(0), LatencyTarget::Query(1)].map(|t| latency.value(t))
+            })
+            .collect();
+        let middle = |target: usize| {
+            let of = values.iter().map(|values| values[target]);
+            0.5 * (of.clone().fold(f64::MAX, f64::min) + of.fold(0.0, f64::max))
+        };
+        let limits = [0, 1].map(|target| asap_cost::LatencyLimit { ms: middle(target) });
+        let excess = |plan: usize, target: usize| limits[target].excess(values[plan][target]);
+        let sum = |plan: usize| excess(plan, 0) + excess(plan, 1);
+        for (plan, (solved, _)) in plans.iter().enumerate() {
+            let exceeded: Vec<usize> = (0..2).filter(|&t| excess(plan, t) > 0.0).collect();
+            if exceeded.is_empty() {
+                continue;
+            }
+            // Target 0 is query 0's group, target 1 query 1.
+            let cut = cut_of(
+                &selection,
+                &bounds,
+                solved,
+                &exceeded,
+                exceeded.contains(&0),
+            );
+            assert!(cut.cuts_off(solved));
+            for (other, (other_solved, _)) in plans.iter().enumerate() {
+                assert!(
+                    !cut.cuts_off(other_solved) || sum(other) >= sum(plan) - 1e-12,
+                    "{edge_cores}: plan {plan} cuts off {other}"
+                );
+            }
+        }
+        // No plan meets 1 ms, and the cheapest is not the fastest: one solve
+        // a stage does not settle it, and the error says which.
+        let limited =
+            |most| super::latency_search::solve_in_at_most(&selection, &bounds, false, most);
+        match limited(1) {
+            Err(super::latency_search::LatencySelectionError::NotSettled { stage, why }) => {
+                assert_eq!(
+                    (stage, why.as_str()),
+                    ("every target", "1 solves did not settle it")
+                );
+            }
+            _ => panic!("settled in one solve"),
+        }
+        assert!(limited(9).is_ok(), "settled in 9 solves a stage");
+        // A's chain at ingestion time, B's at query time, then both.
+        let cut = cut_of(&selection, &bounds, &plans[2].0, &[0], true);
+        let lowers = edge_cores < 0.0;
+        assert_eq!(plans[3].1 < plans[2].1, lowers, "{edge_cores}");
+        assert_eq!(cut.cuts_off(&plans[3].0), !lowers, "{edge_cores}");
+    }
+}
+
+/// `TimeRange(5m)` over `TimeShift(1m)` over `TimeShift(1h)` over `m`: the
+/// outer shift needs the inner one's output 6 minutes back (its own minute
+/// plus the range), not the 66 minutes back the inner one reads `m`. A
+/// producer that forwards what it reads outputs its rows shifted, so its
+/// own offset is not part of what its reader needs of it.
+#[test]
+fn a_reader_needs_a_forwarding_producer_without_its_offset() {
+    let mut memo = empty_memo();
+    let m = scan(&mut memo);
+    let hour_ago = group(&mut memo, shift(3_600_000, m));
+    let minute_more = group(&mut memo, shift(60_000, hour_ago));
+    let last_5m = range(&mut memo, 300, minute_more);
+    query(&mut memo, last_5m, None);
+    let physical = physical(
+        memo,
+        &[
+            (own_candidate(m), NONE),
+            (own_candidate(hour_ago), NONE),
+            (own_candidate(minute_more), NONE),
+            (own_candidate(last_5m), NONE),
+        ],
+    );
+    let consumer = PhysicalCandidateId(2);
+    let edge = physical.admissible_edges_into(consumer, 0)[0];
+    assert_eq!(
+        crate::selectable::read_need(&physical, consumer, None, edge),
+        crate::selectable::ReadBack::LastMs(360_000)
+    );
+}
+
+/// The production shape: `TimeRange(5m)` over `Semi(TimeShift(1h), $Y)` over
+/// `m` (`m{job=~"$Y"}[5m] offset 1h`). The semi-join reads what its readers
+/// read; it needs the shift's output 5 minutes back, not the 65 minutes back
+/// the shift reads `m`.
+#[test]
+fn a_semi_join_needs_a_shift_below_it_without_its_offset() {
+    use asap_types::ir::schema::{DataType, Field, Schema};
+    use asap_types::ir::{HoleId, NonASAPOp, Predicate, ScalarExpr};
+    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    let jobs = || Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
+    let declared = Hole {
+        id: HoleId::new("t.Y"),
+        domain: HoleDomain::Relation {
+            schema: jobs(),
+            max_rows: 3,
+            expected_rows: None,
+            holds_heaviest_values: false,
+        },
+        bound_by: HoleSource::Asker,
+    };
+    let mut memo = Memo::with_holes(&DataWorkload::default(), &[declared]);
+    let m = scan(&mut memo);
+    let hour_ago = group(&mut memo, shift(3_600_000, m));
+    let width = memo.groups()[hour_ago.0 as usize]
+        .group_properties
+        .schema
+        .fields
+        .len();
+    let hole = group(
+        &mut memo,
+        Operator::NonASAP(NonASAPOp::HoleRelation {
+            id: HoleId::new("t.Y"),
+            schema: jobs(),
+        }),
+    );
+    let semi = group(
+        &mut memo,
+        Operator::NonASAP(NonASAPOp::Join {
+            kind: asap_types::ir::operator::arguments::JoinKind::Semi,
+            pred: Predicate(ScalarExpr::Compare {
+                left: Box::new(ScalarExpr::Column(2)),
+                op: CompareOpKind::Eq,
+                right: Box::new(ScalarExpr::Column(width)),
+                semantics: ExprSemantics::Promql,
+            }),
+            left: hour_ago,
+            right: hole,
+        }),
+    );
+    let last_5m = range(&mut memo, 300, semi);
+    query(&mut memo, last_5m, None);
+    let physical = physical(
+        memo,
+        &[
+            (own_candidate(m), NONE),
+            (own_candidate(hour_ago), NONE),
+            (own_candidate(hole), NONE),
+            (own_candidate(semi), NONE),
+            (own_candidate(last_5m), NONE),
+        ],
+    );
+    let consumer = PhysicalCandidateId(3);
+    let edge = physical.admissible_edges_into(consumer, 0)[0];
+    assert_eq!(
+        crate::selectable::read_need(&physical, consumer, None, edge),
+        crate::selectable::ReadBack::LastMs(300_000)
+    );
+}

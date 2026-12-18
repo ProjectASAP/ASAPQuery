@@ -31,8 +31,9 @@ so its latency is 46 ms, not 2 ms. Today Stage 3 cannot express either point:
    of ingestion-time partial copies, but not the wait for the newest
    window's refresh, its queueing behind other refreshes, or the allowed
    lateness the data plane waits before closing a window.
-3. A query's `max_latency_ms` is checked by no cost model:
-   `RejectionCause::LatencyBoundExceeded` exists, but no MILP row enforces it.
+3. A query's `max_latency_ms` was checked by no cost model. Cost model 1
+   now respects it and group bounds best effort
+   ([Stage 3 under cost model 1](../architecture/stage3-cost-model-1-latency-and-raw-rows.md)).
 4. The per-node times the cost model predicts are not yet checked against a
    running data plane. A fit on measured data-plane runs (section 2.4)
    found terms the cost model and the measured table cannot express: a
@@ -880,7 +881,7 @@ bound, over a limit alone), `path_reads.rs` (the path-read rows) and
 | 8 | On one thread the critical path is the sum of the sub-DAG's node times (each once), so query execution is a sum over $a_{q,e}$; the max is needed only over the freshness sources. | Proposed for v1 (open question 1) |
 | 9 | Refresh group = ingestion-time nodes of one `RefreshWindow`, refreshed as one task on one precompute thread; compaction of partial copies moves from query latency into refresh time. | By this document |
 | 10 | Calibration terms the format lacks (section 1.5): `ns_per_state_emitted` (added to the formula term), `ns_per_evaluation_step` (range latency = steps × per-step), `measured_series_count` (scale), `refresh_io_wait` (wall, not CPU), `ns_per_ingested_sample` (ingest role and CPU limit, not cost model 1), `measures` (multi-measure entries). | Required by the calibration; field names and the scale rule by this document (open question 3) |
-| 11 | Cost model 1 does not enforce latency bounds or $\rho \le \rho_{\max}$; cost model 1 plans do not change. | Decided |
+| 11 | Cost model 1 does not enforce $\rho \le \rho_{\max}$. Its plans changed later: it now respects latency targets best effort ([Stage 3 under cost model 1](../architecture/stage3-cost-model-1-latency-and-raw-rows.md)). | Decided; superseded for latency targets |
 | 12 | This work implements `LowestMeanLatency` only; `LowestLatency`, `LeastMemory` and cost model 2 keep `UnsupportedCostModel`. | By this document |
 | 13 | Infeasible under cost model 3: per-limit relaxed solves on the error path, `OverClusterLimits` with least needed and available. | By this document |
 | 20 | `measured_series_count` keys measured prices by the series count the node's sources declare, not by the node's groups: the calibration runs vary the series count, every source declares it, and a node's groups after `by` differ per query, so one measured entry could not be reused across nodes. | By this document |
@@ -1002,7 +1003,7 @@ on formula constants.
 
 | # | Behaviour | Inputs | Expected | Fails today |
 | --- | --- | --- | --- | --- |
-| R1 | Cost model 1 plans unchanged | the sketch plan snapshots and the Stage 3 objective tests, also workloads with `max_latency_ms` | identical plans and costs; no latency bound or $\rho_{\max}$ enforced | no (guard) |
+| R1 | Cost model 1 plans unchanged by this work | the sketch plan snapshots and the Stage 3 objective tests | identical plans and costs; no $\rho_{\max}$ enforced. Latency targets: see [Stage 3 under cost model 1](../architecture/stage3-cost-model-1-latency-and-raw-rows.md) | no (guard) |
 | R2 | Other objectives unchanged | cost model 2; cost model 3 with `LowestLatency` and `LeastMemory` | `UnsupportedCostModel` as today | no (guard) |
 | R3 | Old cost-inputs JSON loads | a `CostInputs` file without `data_plane_execution` or any new calibration field | defaults of section 1.3; validation refuses 0 threads and a load bound outside (0, 1] | no for loading (guard), yes for the new validation |
 

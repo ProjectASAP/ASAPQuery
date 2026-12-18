@@ -84,6 +84,7 @@ fn production(
     run_planning(
         roots,
         entries,
+        &[],
         data,
         PlanningModels::builtin().with_cost_inputs(&settings),
         PlanSearchSettings::default(),

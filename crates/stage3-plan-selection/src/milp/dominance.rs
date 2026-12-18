@@ -33,7 +33,8 @@ use crate::selectable::{QueryId, SelectableExecutions};
 /// $b$'s is the looser $x \le$ uses, and a None $b$'s, uses $= x$, holds
 /// because the execution it replaces, selected, is used at least once (its
 /// own (F)) and at most once. A candidate with $h_v$ or raw data kept is
-/// never left out so, its retention depending on its own readers.
+/// never left out so, its retention depending on its own readers, nor is one
+/// of several variants by read length, of which a plan has one at most (L).
 ///
 /// Examples: a `SummaryAgg` KLL build read by one readout in a context,
 /// offered with $\ell$ = None and `OneEvaluation` at equal cost: the None
@@ -97,6 +98,15 @@ pub(crate) fn dominated_in_every_quantity(
     let edges = selectable.edges();
     let count = executions.len();
     let answers = answers_per_execution(selectable);
+    // A plan selects at most one of the variants of an execution, so one
+    // cannot always take another's place.
+    let variants: BTreeSet<usize> = selectable
+        .variants_by_read_back()
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    let building_columns = costs.building_columns(selectable);
     let query_count = inputs.entries.len();
     let logical = |index: usize| {
         physical.physical_candidates[executions[index].candidate.0].logical_candidate_id
@@ -118,6 +128,8 @@ pub(crate) fn dominated_in_every_quantity(
                 .is_some_and(|&bytes| bytes > 0.0);
         if costs.retention_cost_per_retained_second.contains_key(&v)
             || costs.raw_data_source.contains_key(&v)
+            || variants.contains(&index)
+            || building_columns.contains(&index)
             || kept_results_bounded
             || quantities
                 .iter()
@@ -251,8 +263,9 @@ pub(crate) fn dominated_theta_families(
         let candidate = &physical.physical_candidates[execution.candidate.0];
         let logical = memo.candidate(candidate.logical_candidate_id);
         format!(
-            "{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}",
             execution.context,
+            execution.read_back,
             candidate.logical_candidate_id.group,
             logical.expression.operator,
             candidate.physical_properties
@@ -285,12 +298,14 @@ pub(crate) fn dominated_theta_families(
     let value =
         |costs: &ExecutionCosts, index: usize| costs.per_execution[index].as_ref().ok().copied();
     let answers = answers_per_execution(selectable);
+    let building_columns = inputs.costs.building_columns(selectable);
     let retained = |index: usize| {
         let v = executions[index].candidate;
-        quantities.iter().chain([&inputs.costs]).any(|costs| {
-            costs.retention_cost_per_retained_second.contains_key(&v)
-                || costs.raw_data_source.contains_key(&v)
-        })
+        building_columns.contains(&index)
+            || quantities.iter().chain([&inputs.costs]).any(|costs| {
+                costs.retention_cost_per_retained_second.contains_key(&v)
+                    || costs.raw_data_source.contains_key(&v)
+            })
     };
     // Families by their slots.
     type Family = (BTreeMap<String, usize>, usize);

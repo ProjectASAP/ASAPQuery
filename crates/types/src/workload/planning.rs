@@ -206,6 +206,12 @@ pub enum WorkloadError {
     /// Bad input: a source's `rows_held` of zero.
     #[error("a source's rows_held must be greater than zero")]
     ZeroRowsHeld,
+    /// Bad input: a source's `distinct_series_in_window` that cannot be.
+    #[error("the distinct_series_in_window of source {source_name}: {reason}")]
+    ImpossibleDistinctSeries {
+        source_name: String,
+        reason: &'static str,
+    },
     /// Bad input: a source declares a `series_count` of zero. A source
     /// with no series has nothing to plan for, and `absent(m)` over it
     /// still returns one row.
@@ -284,6 +290,7 @@ mod tests {
                         }],
                         rows_held: Some(1_000_000),
                         zipf_exponent_per_label: BTreeMap::new(),
+                        distinct_series_in_window: None,
                     },
                 )]),
             }),

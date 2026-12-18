@@ -149,6 +149,44 @@ async fn the_plan_carries_stage3s_predicted_usage() {
     assert!(usage.per_node.iter().any(|node| node.node_id == root));
 }
 
+/// A query's latency counts what it reads, not the most its operators
+/// could: each is costed over the largest input it may read, less an edge
+/// share for a smaller one. Example 4b's p99 every minute takes 132.8 ms, so
+/// a 140 ms bound keeps its plan (10.58/s). Counted without that share it
+/// took over 150 ms, and the bound moved it to a plan of 13.12/s.
+#[tokio::test]
+async fn a_bound_the_cheapest_plan_meets_keeps_it() {
+    let planned_within = |max_latency_ms: f64| async move {
+        let mut workload = workload_every(&[("quantile_over_time(0.99, latency_ms[60m])", 60_000)]);
+        for entry in workload
+            .query_workload
+            .repeating_queries
+            .iter_mut()
+            .flatten()
+        {
+            entry.requirements.max_latency_ms = Some(max_latency_ms);
+        }
+        let capabilities = DeploymentCapabilities {
+            raw_data_retained: false,
+            ..DeploymentCapabilities::default()
+        };
+        let (_, selection) = plan_with_report_for(workload, &capabilities).await;
+        let query_ms = selection.predicted_usage.per_query[0].query_execution_ms;
+        (selection.cost_per_second.unwrap(), query_ms)
+    };
+    let (cost, query_ms) = planned_within(1e6).await;
+    assert!(
+        (130.0..135.0).contains(&query_ms),
+        "instance: {query_ms} ms"
+    );
+    let (bounded_cost, bounded_ms) = planned_within(140.0).await;
+    assert!(
+        (bounded_cost - cost).abs() <= 1e-9 * cost,
+        "{bounded_cost} {cost}"
+    );
+    assert!((bounded_ms - query_ms).abs() <= 1e-9 * query_ms);
+}
+
 /// Example 4b's p99 every 10 minutes and its p50 every 30 minutes: two
 /// evaluation contexts. The chain of windows maintained at ingestion time
 /// runs once, whoever reads it, and retains the hour both read back

@@ -39,6 +39,8 @@ fn kll_entry(
         ns_per_state_emitted: 0.0,
         measured_series_count: None,
         measures: Vec::new(),
+        repeated_read: None,
+        filtered_read: None,
     }
 }
 
@@ -193,6 +195,8 @@ fn full_table() -> MeasuredOperationCosts {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             },
             OperatorCost {
                 operator: OperatorKind::Aggregate,
@@ -208,6 +212,8 @@ fn full_table() -> MeasuredOperationCosts {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             },
             OperatorCost {
                 operator: OperatorKind::Scan,
@@ -223,12 +229,20 @@ fn full_table() -> MeasuredOperationCosts {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             },
         ],
         ns_per_evaluation: 50_000.0,
         ns_per_evaluation_step: 0.0,
         ns_per_ingested_sample: 0.0,
         refresh_io_wait: Default::default(),
+        query_time_speedups: vec![asap_cost::QueryTimeSpeedup {
+            operator: OperatorKind::Aggregate,
+            sketch: None,
+            exact: None,
+            speedup: 4.0,
+        }],
     }
 }
 
@@ -282,4 +296,235 @@ fn a_cost_inputs_file_with_provenance_is_refused() {
     let error = serde_json::from_value::<CostInputs>(inputs)
         .expect_err("a cost-inputs file with `provenance` must not load");
     assert!(error.to_string().contains("provenance"), "{error}");
+}
+
+/// Cost inputs are written by hand: a price for reading raw rows that would be
+/// ignored, or read in part, is refused with what is wrong.
+#[test]
+fn wrong_costs_for_reading_raw_rows_are_refused() {
+    let repeated = |series: Option<u64>| {
+        serde_json::json!({
+            "operator": "Scan", "phase": "query_time", "ns_per_unit": 10.0,
+            "ns_per_invocation": 5.0, "measured_series_count": series,
+            "repeated_read": {
+                "ns_per_new_unit": 40.0, "ns_per_new_label": 400.0,
+                "slice_ms": 10_000, "speedup": 35.0
+            }
+        })
+    };
+    let filtered = serde_json::json!({
+        "operator": "Scan", "phase": "query_time", "ns_per_unit": 0.0,
+        "filtered_read": {
+            "ns_per_series": 360.0, "ns_per_kept_series": 650.0, "ns_per_kept_unit": 50.0,
+            "ns_per_kept_unit_on_one_thread": 17.0, "slice_ms": 10_000, "speedup": 50.0
+        }
+    });
+    let right = [
+        repeated(Some(10_000)),
+        repeated(Some(200_000)),
+        filtered.clone(),
+    ];
+    let check = |entries: &[serde_json::Value], cached_bytes: f64| {
+        let inputs: CostInputs = serde_json::from_value(serde_json::json!({
+            "measured_operation_costs": {"operators": entries},
+            "data_plane_execution": {"bytes_per_cached_label_column": cached_bytes}
+        }))
+        .unwrap();
+        inputs.validate().map_err(|error| error.to_string())
+    };
+    assert_eq!(check(&right, 4.7), Ok(()));
+    let refused = |entries: &[serde_json::Value], cached_bytes: f64, reason: &str| {
+        let error = check(entries, cached_bytes).unwrap_err();
+        assert!(error.contains(reason), "{error}, not {reason}");
+    };
+    refused(&right, -50.0, "bytes_per_cached_label_column");
+    refused(
+        &[filtered.clone(), filtered.clone()],
+        0.0,
+        "two entries for Scan",
+    );
+    refused(
+        &[repeated(None), repeated(None)],
+        0.0,
+        "two entries for Scan",
+    );
+    refused(
+        &[repeated(None), repeated(Some(10_000))],
+        0.0,
+        "two entries for Scan",
+    );
+    // (entry, path, value, what is said)
+    for (entry, path, value, reason) in [
+        (
+            2,
+            "/ns_per_unit",
+            41.0,
+            "another cost, which would not be read",
+        ),
+        (
+            2,
+            "/ns_per_invocation",
+            1.0,
+            "another cost, which would not be read",
+        ),
+        (
+            2,
+            "/ns_per_series",
+            8_700.0,
+            "another cost, which would not be read",
+        ),
+        (
+            2,
+            "/measured_series_count",
+            800_000.0,
+            "measured_series_count",
+        ),
+        (2, "/filtered_read/ns_per_series", -1.0, "filtered_read"),
+        (2, "/filtered_read/speedup", 0.5, "must be at least 1"),
+        (2, "/filtered_read/slice_ms", 60_000.0, "different slice_ms"),
+        (0, "/ns_per_series", 8_700.0, "cost other than ns_per_unit"),
+        (
+            0,
+            "/repeated_read/ns_per_new_unit",
+            -1.0,
+            "repeated_read.ns_per_new_unit",
+        ),
+        (
+            0,
+            "/repeated_read/ns_per_new_label",
+            -1.0,
+            "repeated_read.ns_per_new_label",
+        ),
+        (0, "/repeated_read/speedup", 0.0, "must be at least 1"),
+        (0, "/repeated_read/slice_ms", 60_000.0, "different slice_ms"),
+    ] {
+        let mut wrong = right.clone();
+        let (parent, field) = path.rsplit_once('/').unwrap();
+        let counts = ["slice_ms", "measured_series_count"].contains(&field);
+        wrong[entry].pointer_mut(parent).unwrap()[field] = match counts {
+            true => serde_json::json!(value as u64),
+            false => serde_json::json!(value),
+        };
+        refused(&wrong, 0.0, reason);
+    }
+    let mut both = filtered.clone();
+    both["repeated_read"] = repeated(None)["repeated_read"].clone();
+    refused(&[both], 0.0, "both repeated_read and filtered_read");
+    for (field, value) in [("phase", "ingestion_time"), ("operator", "Filter")] {
+        let mut wrong = filtered.clone();
+        wrong[field] = serde_json::json!(value);
+        refused(&[wrong], 0.0, "for a query-time Scan");
+    }
+}
+
+/// A table with speed-ups for `SummaryMerge`: 4.5 for exact counts, 1 for
+/// KMV (any `k`) and 2 for every other family; 9.6 for `Aggregate`.
+fn speedups_by_family() -> MeasuredOperationCosts {
+    serde_json::from_value(serde_json::json!({
+        "operators": [],
+        "query_time_speedups": [
+            {"operator": "SummaryMerge", "exact": "Count", "speedup": 4.5},
+            {"operator": "SummaryMerge", "sketch": {"Kmv": {"k": 1024}}, "speedup": 1.0},
+            {"operator": "SummaryMerge", "speedup": 2.0},
+            {"operator": "Aggregate", "speedup": 9.6}
+        ]
+    }))
+    .unwrap()
+}
+
+/// A merge of exact counts runs on many threads, one of KMV states on one: a
+/// speed-up may name the state family it holds for. One that names none holds
+/// for the others, and an operator without one has 1.
+#[test]
+fn a_speedup_holds_for_its_state_family() {
+    let table = speedups_by_family();
+    let merge = |family| table.query_time_speedup(OperatorKind::SummaryMerge, family);
+    assert_eq!(merge(StateFamily::Exact(&ExactKind::Count)), 4.5);
+    assert_eq!(
+        merge(StateFamily::Sketch(&SketchParams::Kmv { k: 64 })),
+        1.0
+    );
+    assert_eq!(merge(StateFamily::Exact(&ExactKind::Max)), 2.0);
+    assert_eq!(merge(StateFamily::None), 2.0);
+    let aggregate = table.query_time_speedup(OperatorKind::Aggregate, StateFamily::None);
+    assert_eq!(aggregate, 9.6);
+    let scan = table.query_time_speedup(OperatorKind::Scan, StateFamily::None);
+    assert_eq!(scan, 1.0);
+}
+
+/// A speed-up without a family is written as before, and one with a family
+/// round-trips.
+#[test]
+fn speedups_by_family_round_trip() {
+    let table = speedups_by_family();
+    let written = serde_json::to_value(&table).unwrap();
+    assert_eq!(
+        written["query_time_speedups"][3],
+        serde_json::json!({"operator": "Aggregate", "speedup": 9.6})
+    );
+    let read: MeasuredOperationCosts = serde_json::from_value(written).unwrap();
+    assert_eq!(read, table);
+}
+
+/// Speed-ups for one operator and different families are valid; two for the
+/// same operator and family are not.
+#[test]
+fn speedups_by_family_validate() {
+    let inputs = |table: MeasuredOperationCosts| CostInputs {
+        measured_operation_costs: table,
+        ..CostInputs::default()
+    };
+    inputs(speedups_by_family()).validate().unwrap();
+    let mut twice = speedups_by_family();
+    let mut again = twice.query_time_speedups[0].clone();
+    again.speedup = 3.0;
+    twice.query_time_speedups.push(again);
+    assert!(inputs(twice).validate().is_err());
+}
+
+/// Validates `table` with only `speedups`, as JSON, and gives the error's text.
+fn speedups_error(speedups: serde_json::Value) -> Option<String> {
+    let table: MeasuredOperationCosts = serde_json::from_value(
+        serde_json::json!({"operators": [], "query_time_speedups": speedups}),
+    )
+    .unwrap();
+    let inputs = CostInputs {
+        measured_operation_costs: table,
+        ..CostInputs::default()
+    };
+    inputs.validate().err().map(|error| error.to_string())
+}
+
+/// A speed-up naming both an exact accumulator and a sketch is refused, as a
+/// price entry naming both is.
+#[test]
+fn a_speedup_names_at_most_one_family() {
+    let both = serde_json::json!([
+        {"operator": "SummaryMerge", "exact": "Count", "sketch": {"Kmv": {"k": 64}}, "speedup": 2.0}
+    ]);
+    let error = speedups_error(both).expect("refused");
+    assert!(error.contains("more than one family"), "{error}");
+}
+
+/// A family on an operator that never works on summary states is refused: a
+/// `Scan` reads raw rows.
+#[test]
+fn a_speedup_names_a_family_only_for_a_summary_operator() {
+    let scan = serde_json::json!([{"operator": "Scan", "exact": "Count", "speedup": 2.0}]);
+    let error = speedups_error(scan).expect("refused");
+    assert!(error.contains("Scan"), "{error}");
+}
+
+/// Two speed-ups for one operator and family are refused as a duplicate.
+#[test]
+fn a_duplicate_speedup_is_called_one() {
+    let twice = serde_json::json!([
+        {"operator": "SummaryMerge", "exact": "Count", "speedup": 2.0},
+        {"operator": "SummaryMerge", "exact": "Count", "speedup": 3.0}
+    ]);
+    let error = speedups_error(twice).expect("refused");
+    assert!(
+        error.contains("two entries") || error.contains("duplicate"),
+        "{error}"
+    );
 }

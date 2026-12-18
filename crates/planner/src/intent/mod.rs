@@ -25,6 +25,8 @@ use asap_types::workload::{
 };
 use serde::{Deserialize, Serialize};
 
+use asap_cost::LatencyTarget;
+
 use crate::installable::{installable_with_report, plan_parsed};
 
 mod holes;
@@ -90,6 +92,33 @@ pub struct IntentPlan {
     /// One per clock of each intent (its queries on one interval), in
     /// program order, an intent's clocks in the order of their first query.
     pub intent_rounds: Vec<IntentRound>,
+    /// Per group latency bound of the planned workload
+    /// (`QueryWorkload::group_latency_bounds`, the index of
+    /// `LatencyTarget::Group`), its queries by workload index.
+    pub group_query_indices: Vec<Vec<usize>>,
+}
+
+impl IntentPlan {
+    /// What the intent calls latency target `target`: a query's own id
+    /// (`q3`), a group's `GROUP (q1, q2)`. `None` for a target the plan does
+    /// not have.
+    pub fn latency_target_name(&self, target: LatencyTarget) -> Option<String> {
+        let id_of = |index: usize| {
+            self.intent_rounds
+                .iter()
+                .flat_map(|round| &round.queries)
+                .find(|query| query.query_index == index)
+                .map(|query| query.query_id.as_str())
+        };
+        match target {
+            LatencyTarget::Query(query) => id_of(query).map(str::to_string),
+            LatencyTarget::Group(group) => {
+                let ids = self.group_query_indices.get(group)?.iter();
+                let ids: Option<Vec<&str>> = ids.map(|&query| id_of(query)).collect();
+                Some(format!("GROUP ({})", ids?.join(", ")))
+            }
+        }
+    }
 }
 
 /// One clock of an intent: every `round_interval_ms`, its queries on that
@@ -502,6 +531,13 @@ pub async fn plan_intents(
             planning_mode: options.mode,
             plan,
             intent_rounds: lowered.intent_rounds,
+            group_query_indices: lowered
+                .parsed
+                .query_workload()
+                .group_latency_bounds
+                .iter()
+                .map(|bound| bound.query_indices.clone())
+                .collect(),
         },
         report,
     ))
@@ -624,9 +660,10 @@ fn plan_query_at_a_time(
     Ok(installable_with_report(
         concatenated(dags),
         &all,
+        program,
+        &lowered.parsed.query_dependencies(),
         &data,
         models.cost_inputs,
-        &program.holes,
     )?)
 }
 

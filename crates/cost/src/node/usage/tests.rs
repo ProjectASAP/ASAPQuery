@@ -68,6 +68,7 @@ fn a_merge_over_a_chain_s_windows_outputs_one_state_per_group() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -192,6 +193,7 @@ fn an_operator_keeping_its_input_window_over_a_chain_or_its_windows_selects_what
                 raw_rows_short_of_range: None,
                 state_data_span_ms: None,
                 raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
                 states_last_merged: false,
                 state_input_rows: None,
                 kept_values_per_column: BTreeMap::new(),
@@ -273,6 +275,7 @@ fn a_merge_over_a_chain_s_windows_is_costed_by_the_chain_s_family() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -359,6 +362,7 @@ fn a_project_or_filter_over_states_passes_their_family_on() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: true,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -449,6 +453,7 @@ fn a_merge_over_a_rate_chain_s_windows_is_costed_by_the_rate_accumulator() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -534,6 +539,7 @@ fn raw_rows<'a>(
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -820,6 +826,7 @@ fn a_query_time_chain_pays_the_time_range_over_the_rows_it_reads() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -1163,6 +1170,7 @@ fn a_merge_reading_one_state_per_group_passes_it_through() {
                 raw_rows_short_of_range: None,
                 state_data_span_ms: None,
                 raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
                 states_last_merged: false,
                 state_input_rows: Some(StateInputRows {
                     folded_rows_per_state: Some((100) as f64),
@@ -1864,6 +1872,7 @@ fn a_kmv_rollup_merge_costs_per_hash_it_inserts() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
@@ -1956,6 +1965,7 @@ fn a_rollup_merges_its_states_when_its_group_estimate_ties_its_input() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
@@ -2034,6 +2044,7 @@ fn query_time_memory_is_held_only_while_the_node_computes() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -2194,6 +2205,7 @@ fn a_view_without_retention_is_not_costed() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -2282,6 +2294,7 @@ fn a_view_over_an_ingestion_time_chain_keeps_one_output_per_chain_window() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -2363,6 +2376,7 @@ fn ddsketch_build_cost(
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -2601,6 +2615,7 @@ fn ddsketch_assumed_facts_over_sources(
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
@@ -2805,6 +2820,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -2943,6 +2959,7 @@ fn a_finalize_charges_each_group_its_measured_time() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -3007,6 +3024,7 @@ fn a_per_series_aggregate_charges_the_labels_it_carries() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -3137,6 +3155,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
@@ -3158,6 +3177,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: Some(StateInputRows {
                 folded_rows_per_state: Some((100) as f64),
@@ -3240,6 +3260,7 @@ fn kll_estimate_us_per_group(producer: Payload, rows_per_state: u64, state_bytes
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             // A merge leaves its states merged.
             states_last_merged: matches!(
                 states.payload,
@@ -3584,7 +3605,7 @@ fn a_scan_charges_its_predicates_per_row_and_compared_value() {
             (CostConstant::FilterOperationsPerRow, 10_000.0),
             (
                 CostConstant::FilterOperationsPerRowPerComparedValue,
-                100_000.0
+                30_000.0
             ),
         ]
         .into()
@@ -3600,10 +3621,8 @@ fn a_scan_charges_its_predicates_per_row_and_compared_value() {
 /// A `Filter` over 100,000 rows of `auth` charges
 /// `FILTER_OPERATIONS_PER_ROW` per row it reads and
 /// `FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE` per value compared: `host
-/// IN (10 values)` 100,000 and 1,000,000 units; `TRUE` (no value
-/// compared) 100,000 and none. The reference executor measures 25.7 ns per
-/// row for a 10-value IN-list and 3.5 for one value (2,000,000 rows in
-/// batches of 10,000), 1 + 2.4 per value.
+/// IN (2 values)` 100,000 and 200,000 units; `host IN (10 values)`, a hash
+/// lookup, 100,000 and 300,000; `TRUE` (no value compared) 100,000 and none.
 #[test]
 fn a_filter_charges_each_row_and_each_value_it_compares() {
     let settings = CostInputs::default();
@@ -3629,12 +3648,23 @@ fn a_filter_charges_each_row_and_each_value_it_compares() {
         .units_per_constant
     };
     assert_eq!(
+        terms_of(in_list(HOST, "h", 2)),
+        [
+            (CostConstant::FilterOperationsPerRow, 100_000.0),
+            (
+                CostConstant::FilterOperationsPerRowPerComparedValue,
+                200_000.0
+            ),
+        ]
+        .into()
+    );
+    assert_eq!(
         terms_of(in_list(HOST, "h", 10)),
         [
             (CostConstant::FilterOperationsPerRow, 100_000.0),
             (
                 CostConstant::FilterOperationsPerRowPerComparedValue,
-                1_000_000.0
+                300_000.0
             ),
         ]
         .into()
@@ -3828,6 +3858,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 raw_rows_short_of_range: None,
                 state_data_span_ms: None,
                 raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
                 states_last_merged: false,
                 state_input_rows: Some(rows_per_state),
                 kept_values_per_column: BTreeMap::new(),
@@ -3984,6 +4015,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 raw_rows_short_of_range: None,
                 state_data_span_ms: None,
                 raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
                 states_last_merged: false,
                 state_input_rows: Some(kmv_rows),
                 kept_values_per_column: BTreeMap::new(),
@@ -4065,6 +4097,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                     raw_rows_short_of_range: None,
                     state_data_span_ms: None,
                     raw_rows_shifted_back_ms: 0,
+                    raw_rows_retained_at_ingestion: false,
                     states_last_merged: false,
                     state_input_rows: Some(StateInputRows {
                         folded_rows_per_state: Some((rows_per_state) as f64),
@@ -4109,6 +4142,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 raw_rows_short_of_range: None,
                 state_data_span_ms: None,
                 raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
                 states_last_merged: false,
                 state_input_rows: None,
                 kept_values_per_column: BTreeMap::new(),
@@ -4244,6 +4278,8 @@ fn terms_ignore_the_measured_table_and_the_calibration_factor() {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             }],
             ..MeasuredOperationCosts::default()
         },
@@ -4351,6 +4387,7 @@ fn rows_of<'a>(producer: &'a PhysicalASAPDAGNode, rows: u64) -> ProducerOutput<'
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
@@ -4393,6 +4430,8 @@ fn node_priced_by_hand() {
             ns_per_state_emitted: 0.0,
             measured_series_count: None,
             measures: Vec::new(),
+            repeated_read: None,
+            filtered_read: None,
         });
     let data = DataWorkload::default();
     let range = one_minute_range();
@@ -4453,6 +4492,8 @@ fn aggregate_needs_every_measure() {
             ns_per_state_emitted: 0.0,
             measured_series_count: None,
             measures: Vec::new(),
+            repeated_read: None,
+            filtered_read: None,
         });
     let data = DataWorkload::default();
     let range = one_minute_range();
@@ -4599,6 +4640,7 @@ fn counter_sketch_charges_ms(shape: &CounterSketchShape) -> CounterSketchCharges
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -4903,6 +4945,7 @@ fn a_ddsketch_build_holds_open_states_and_keeps_sealed_ones() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
@@ -4994,6 +5037,7 @@ fn a_measured_ddsketch_state_size_replaces_the_estimate() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
@@ -5039,6 +5083,8 @@ fn a_measured_ddsketch_state_size_replaces_the_estimate() {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             }],
             ns_per_evaluation: 0.0,
             ..MeasuredOperationCosts::default()
@@ -5220,6 +5266,173 @@ fn ingestion_and_query_time_chains_over_a_fractional_rate_fold_the_same_rows() {
     );
     assert_eq!(at_ingestion, (667, Some(4)));
     assert_eq!(at_query_time, (200_000, Some(4)));
+}
+
+/// Counts of failed logins by `user`: 400,000 users, rows arriving at
+/// `rows_per_second`, through the operators `steps` names over a chain of
+/// 10 s windows built at ingestion (`ingestion`) or at query time over an
+/// hour of rows. Each step's output rows, and the rows its states fold in
+/// all.
+fn login_counts(rows_per_second: u64, ingestion: bool, steps: &[&str]) -> Vec<(u64, f64)> {
+    use asap_types::ir::schema::DataType;
+    let settings = CostInputs::default();
+    let data: DataWorkload = serde_json::from_value(serde_json::json!({
+        "arrival": {"ingesting": {"rows_per_second": rows_per_second as f64}},
+        "sources": {"login_fail": {"distinct_values_per_label": {"user": 400_000}}}
+    }))
+    .unwrap();
+    let count = FieldDataType::ExactAggregate(ExactKind::Count, ExactParams::Count);
+    let user = Field::new("user", FieldDataType::Plain(DataType::Utf8), false);
+    let states = Schema::new(vec![
+        user.clone(),
+        Field::new("count", count.clone(), false),
+    ]);
+    let hour = Duration::from_secs(3_600);
+    let window_at =
+        |output_state: ExecutionDataState, payload: ASAPOp<usize>| PhysicalASAPDAGNode {
+            retention_ms: Some(3_600_000),
+            output_state,
+            output_schema: states.clone(),
+            ..node(Payload::ASAP(payload))
+        };
+    let chain_state = match ingestion {
+        true => ExecutionDataState::INGESTION_SUMMARY,
+        false => ExecutionDataState::QUERY_ROWS,
+    };
+    let mut nodes = vec![
+        PhysicalASAPDAGNode {
+            output_schema: Schema::new(vec![user]),
+            ..node(metric_scan("login_fail"))
+        },
+        window_at(
+            chain_state,
+            ASAPOp::SummaryTumblingWindowChain {
+                child: 0,
+                summary_type: count,
+                input: SummaryUpdate::column(ColumnRef::SampleValue),
+                reduction: Reduction::by(vec![0]),
+                filter: None,
+                tumbling_window_width_ms: 10_000,
+            },
+        ),
+    ];
+    nodes.extend(steps.iter().map(|&step| match step {
+        "wider" => window_at(
+            ExecutionDataState::INGESTION_SUMMARY,
+            ASAPOp::SummaryMergeWindows {
+                child: 0,
+                tumbling_window_width_ms: 60_000,
+            },
+        ),
+        "hour" => PhysicalASAPDAGNode {
+            output_schema: states.clone(),
+            ..node(Payload::NonASAP(NonASAPOp::TimeRange {
+                range: Slot::Value(hour),
+                kind: TimeRangeKind::Range,
+                child: 0,
+            }))
+        },
+        "40 users" => PhysicalASAPDAGNode {
+            output_schema: states.clone(),
+            ..node(Payload::NonASAP(NonASAPOp::Filter {
+                pred: asap_types::ir::Predicate(in_list(0, "u", 40)),
+                child: 0,
+            }))
+        },
+        "merge" => PhysicalASAPDAGNode {
+            output_schema: states.clone(),
+            ..node(Payload::ASAP(ASAPOp::SummaryMerge {
+                children: vec![0],
+                group_by: None,
+            }))
+        },
+        other => panic!("{other}"),
+    }));
+    let (rows, span_ms) = match ingestion {
+        true => (rows_per_second, 1_000),
+        false => (rows_per_second * 3_600, 3_600_000),
+    };
+    let mut input = raw_rows(&nodes[0], "login_fail", rows, span_ms);
+    input.output_facts.unchanged_columns = ["user"].into();
+    let mut outputs = Vec::new();
+    for node in &nodes[1..] {
+        let window_ms = Some(10_000);
+        let inputs = [input];
+        let usage = node_resource_usage_and_cost(
+            node,
+            &inputs,
+            (1, 1.0),
+            window_ms,
+            None,
+            &data,
+            &settings,
+            &[],
+            None,
+        )
+        .unwrap();
+        let rows = usage.output_facts.statistics.rows;
+        let folded = usage.output_facts.state_input_rows.unwrap();
+        outputs.push((rows, rows as f64 * folded.folded_rows_per_state.unwrap()));
+        input = produced(node, &usage);
+    }
+    outputs
+}
+
+/// C1. A chain's window holds at most as many keyed groups as rows fall in
+/// it, whichever builds it: 20,000 rows a second in 10 s windows are
+/// 200,000 states a window, at ingestion time and over an hour of rows read
+/// at query time alike.
+#[test]
+fn c1_a_window_holds_the_same_groups_at_either_timing() {
+    for ingestion in [true, false] {
+        assert_eq!(login_counts(20_000, ingestion, &[])[0].0, 200_000);
+    }
+}
+
+/// C2. An hour of those windows merged holds every user, not one window's:
+/// 400,000 groups folding the hour's 72,000,000 rows, from either chain.
+#[test]
+fn c2_a_merge_holds_the_groups_of_all_its_windows() {
+    for ingestion in [true, false] {
+        let merged = login_counts(20_000, ingestion, &["hour", "merge"])[2];
+        assert_eq!(merged.0, 400_000, "ingestion: {ingestion}");
+        assert!((merged.1 - 72e6).abs() < 1.0, "{merged:?}");
+    }
+}
+
+/// C3. A 60 s window merged from 10 s ones holds the users of its 1,200,000
+/// rows, and the hour of them every user.
+#[test]
+fn c3_a_wider_window_holds_the_groups_of_its_narrower_ones() {
+    let outputs = login_counts(20_000, true, &["wider", "hour", "merge"]);
+    assert_eq!(outputs[1].0, 400_000);
+    assert!((outputs[1].1 - 1.2e6).abs() < 1.0, "{outputs:?}");
+    assert_eq!(outputs[3].0, 400_000);
+    assert!((outputs[3].1 - 72e6).abs() < 1.0, "{outputs:?}");
+}
+
+/// C4. Fewer rows than users: 10 a second reach at most 100 users a window
+/// and 36,000 an hour.
+#[test]
+fn c4_sparse_keys_stay_within_the_rows() {
+    for ingestion in [true, false] {
+        let outputs = login_counts(10, ingestion, &["hour", "merge"]);
+        assert_eq!((outputs[0].0, outputs[2].0), (100, 36_000));
+    }
+}
+
+/// C5. Forty users kept below the merge or above it: 40 groups folding the
+/// same rows, 40 of 400,000 users' share of the hour's.
+#[test]
+fn c5_a_key_filter_below_or_above_the_merge_keeps_the_same_groups() {
+    for ingestion in [true, false] {
+        let below = login_counts(20_000, ingestion, &["hour", "40 users", "merge"])[3];
+        let above = login_counts(20_000, ingestion, &["hour", "merge", "40 users"])[3];
+        for kept in [below, above] {
+            assert_eq!(kept.0, 40, "{below:?} {above:?}");
+            assert!((kept.1 - 7_200.0).abs() < 1e-6, "{below:?} {above:?}");
+        }
+    }
 }
 
 /// A projection that computes a column keeps the rows an `Aggregate` folded
@@ -5494,11 +5707,11 @@ fn a_filter_keeps_its_in_list_share_of_rows() {
         auth_schema(),
     );
     let all = filtered(&all, auth_rows(&rows, 100_000), &data, &settings);
-    // Each of the 100,000 rows is compared with the 10 values.
+    // A lookup for each of the 100,000 rows.
     assert_close(
         usage.cpu_ops_per_second - all.cpu_ops_per_second,
         100_000.0
-            * 10.0
+            * 3.0
             * crate::node::operations_per_unit::FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE,
         1e-9,
         "the IN-list's compared values",
@@ -5611,7 +5824,7 @@ fn a_query_time_scan_keeps_every_raw_row_whatever_it_selects() {
 
 /// An ingestion-time scan under `host IN (10 values)` sees every
 /// arriving row (10,000 a second, the CPU of an unfiltered scan plus its
-/// predicate on each, 1 + 10 x 2.4 operations) and passes on the 10 a
+/// predicate on each, 1 + 3 x 2.4 operations) and passes on the 10 a
 /// second of the selected hosts, at 0.01 rows per ms.
 #[test]
 fn an_ingestion_time_scan_reads_every_arriving_row() {
@@ -5639,7 +5852,7 @@ fn an_ingestion_time_scan_reads_every_arriving_row() {
     assert_eq!(usage.output_facts.raw_rows_per_ms, Some(0.01));
     assert_close(
         usage.cpu_ops_per_second,
-        all.cpu_ops_per_second + 10_000.0 * (1.0 + 10.0 * 2.4),
+        all.cpu_ops_per_second + 10_000.0 * (1.0 + 3.0 * 2.4),
         1e-9,
         "every arriving row and its predicate",
     );
@@ -5922,6 +6135,7 @@ fn a_merge_by_key_over_a_filtered_state_merges_the_kept_states() {
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: true,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -6077,7 +6291,7 @@ fn an_undeclared_column_keeps_every_row() {
     let cost_per_op = crate::ResourceUnitCost::illustrative().cost_per_cpu_op;
     assert_close(
         selected.cost.cost_per_second.unwrap() - every.cost.cost_per_second.unwrap(),
-        100_000.0 * 10.0 * FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE * cost_per_op,
+        100_000.0 * 3.0 * FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE * cost_per_op,
         1e-6,
         "the filter's compared values",
     );
@@ -6107,7 +6321,7 @@ fn an_undeclared_column_keeps_every_row() {
     assert_close(
         selected_cost - every_cost,
         6_000_000.0
-            * (FILTER_OPERATIONS_PER_ROW + 10.0 * FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE)
+            * (FILTER_OPERATIONS_PER_ROW + 3.0 * FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE)
             * cost_per_op,
         1e-6,
         "the scan's predicate",
@@ -6241,6 +6455,8 @@ fn measured_scan(ns_per_row: f64, ns_per_series: f64) -> CostInputs {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: vec![],
+                repeated_read: None,
+                filtered_read: None,
             }],
             ..MeasuredOperationCosts::default()
         },
@@ -6419,6 +6635,8 @@ fn a_stored_window_counts_the_file_bytes_of_the_groups_it_reaches() {
                 ns_per_state_emitted: 0.0,
                 measured_series_count: None,
                 measures: Vec::new(),
+                repeated_read: None,
+                filtered_read: None,
             });
         let scan = auth_scan(vec![], ExecutionTiming::IngestionTime);
         let scan_usage = node_resource_usage_and_cost(
@@ -6812,6 +7030,7 @@ fn produced_rows<'a>(
             raw_rows_short_of_range: None,
             state_data_span_ms: None,
             raw_rows_shifted_back_ms: 0,
+            raw_rows_retained_at_ingestion: false,
             states_last_merged: false,
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
@@ -7107,6 +7326,343 @@ fn a_per_binding_readout_reads_one_estimate_per_binding_row() {
             .starts_with("read 3 bindings from 1 states"),
         "{}",
         usage.cost.detail
+    );
+}
+
+// Series keys (deployment input `series_key_columns`): a query-time scan
+// selects series only by predicates on the columns that identify a series
+// in the data plane's store. A predicate on any other column is evaluated
+// on every row of the window read, as a filter.
+
+/// `measured_scan` with `auth`'s series identified by `key` alone.
+fn measured_scan_keyed(key: &[&str]) -> CostInputs {
+    CostInputs {
+        series_key_columns: Some(
+            [(
+                "auth".to_string(),
+                key.iter().map(|c| c.to_string()).collect(),
+            )]
+            .into(),
+        ),
+        ..measured_scan(41.0, 8_700.0)
+    }
+}
+
+/// The measured scan of 10 min of `auth` (100,000 series, 6,000,000 rows)
+/// under `predicates` with `settings`: (rows out, work ms).
+fn keyed_scan(predicates: Vec<ScalarExpr<usize>>, settings: &CostInputs) -> (u64, f64) {
+    let scan = auth_scan(predicates, ExecutionTiming::QueryTime);
+    let usage = node_resource_usage_and_cost(
+        &scan,
+        &[],
+        (1, 1.0),
+        Some(600_000),
+        None,
+        &auth_data_with_series(100_000),
+        settings,
+        &[],
+        None,
+    )
+    .unwrap();
+    (
+        usage.output_facts.statistics.rows,
+        usage.work_ms_per_execution,
+    )
+}
+
+/// K1. `auth`'s series keyed by `user`: `host IN (10 of 10,000)` cannot
+/// select series, so the scan reads all 6,000,000 rows of its 100,000
+/// series (246 + 870 = 1,116 ms) and keeps the 6,000 rows of the 10 hosts.
+#[test]
+fn a_predicate_off_the_series_key_reads_every_row_of_the_window() {
+    let (rows, work_ms) = keyed_scan(
+        vec![in_list(HOST, "h", 10)],
+        &measured_scan_keyed(&["user"]),
+    );
+    assert_eq!(rows, 6_000);
+    assert_close(work_ms, 1_116.0, 1e-9, "every series and row");
+}
+
+/// K2. Keyed by `host`, the store holds one series per host (10,000, K6),
+/// so the same predicate selects 10 series and reads their 6,000 rows:
+/// 6,000 x 41 + 10 x 8,700 ns = 0.333 ms.
+#[test]
+fn a_predicate_on_the_series_key_selects_series() {
+    let (rows, work_ms) = keyed_scan(
+        vec![in_list(HOST, "h", 10)],
+        &measured_scan_keyed(&["host"]),
+    );
+    assert_eq!(rows, 6_000);
+    assert_close(work_ms, 0.333, 1e-9, "10 host series");
+}
+
+/// K3. Keyed by `user`: `user IN (10 of 100,000)` selects 10 series and
+/// reads 600 rows, and `host IN (10)` above it only filters them: 600 rows
+/// read, 0.6 kept (at least one), 600 x 41 + 10 x 8,700 ns = 0.1116 ms.
+#[test]
+fn only_the_key_conjuncts_select_series() {
+    let settings = measured_scan_keyed(&["user"]);
+    let (rows, work_ms) = keyed_scan(
+        vec![in_list(USER, "u", 10), in_list(HOST, "h", 10)],
+        &settings,
+    );
+    assert_eq!(rows, 1);
+    assert_close(work_ms, 0.1116, 1e-9, "10 series");
+}
+
+/// K6. Keyed by `host` (10,000 values), the store holds 10,000 series
+/// whatever the source declares (100,000 series, one per host and user):
+/// `user IN (10 of 100,000)` selects no store series, so the scan reads all
+/// 6,000,000 rows and visits each of the 10,000 host series:
+/// 246 + 87 = 333 ms, not 246 + 870 for the declared 100,000.
+#[test]
+fn a_keyed_store_holds_one_series_per_key_value() {
+    let (rows, work_ms) = keyed_scan(
+        vec![in_list(USER, "u", 10)],
+        &measured_scan_keyed(&["host"]),
+    );
+    assert_eq!(rows, 600);
+    assert_close(work_ms, 333.0, 1e-9, "one series per host");
+}
+
+/// K7. Keyed by `host`, a hole's key selection pushed into the scan
+/// (`Semi(Scan(auth), $Y)` on `host = Y.host`, `$Y` 10 hosts) selects series
+/// as `host IN (10)` does in K2: 10 series, their 6,000 rows, 0.333 ms. Keyed
+/// by `user`, it selects none and the scan reads every row, as in K1. Neither
+/// assumes the hole key's distinct values: `host`'s are declared.
+#[test]
+fn a_hole_selection_on_the_series_key_selects_series() {
+    use asap_types::ir::operator::arguments::JoinKind;
+    let scan = auth_scan(Vec::new(), ExecutionTiming::QueryTime);
+    let (_, join) = joined_with_host_hole(JoinKind::Semi, &auth_schema(), HOST);
+    let Payload::NonASAP(NonASAPOp::Join { pred, .. }) = &join.payload else {
+        unreachable!("a join")
+    };
+    let hole = host_hole_of_10(false);
+    let (rows, work_ms, facts) = hole_selected_scan(&scan, &pred.0, &hole, "host");
+    assert_eq!(rows, 6_000);
+    assert_close(work_ms, 0.333, 1e-9, "10 host series");
+    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
+    let (rows, work_ms, facts) = hole_selected_scan(&scan, &pred.0, &hole, "user");
+    assert_eq!(rows, 6_000);
+    assert_close(work_ms, 1_116.0, 1e-9, "every series and row");
+    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
+}
+
+/// K8. A hole of `(host, user)` pairs, 10 rows, keyed by `host` alone: the
+/// pairs bind at most 10 hosts, so the scan reads those 10 host series (0.333
+/// ms), and the pairs' `user` filters the rows read. The key's distinct
+/// values are declared, so none are assumed.
+#[test]
+fn a_hole_selection_partly_on_the_series_key_selects_by_that_part() {
+    use asap_types::ir::scalar::expr_ir::CompareOpKind;
+    use asap_types::ir::schema::DataType;
+    use asap_types::ir::{HoleId, ScalarExpr};
+    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    let scan = auth_scan(Vec::new(), ExecutionTiming::QueryTime);
+    let width = auth_schema().fields.len();
+    let equal = |left: usize, right: usize| ScalarExpr::Compare {
+        left: Box::new(ScalarExpr::Column(left)),
+        op: CompareOpKind::Eq,
+        right: Box::new(ScalarExpr::Column(right)),
+        semantics: asap_types::ir::ExprSemantics::Sql,
+    };
+    let pred = ScalarExpr::BoolAnd(vec![equal(HOST, width), equal(USER, width + 1)]);
+    let hole = Hole {
+        id: HoleId::new("triage.Y"),
+        domain: HoleDomain::Relation {
+            schema: Schema::new(vec![
+                Field::plain("host", DataType::Utf8, false),
+                Field::plain("user", DataType::Utf8, false),
+            ]),
+            max_rows: 10,
+            expected_rows: None,
+            holds_heaviest_values: false,
+        },
+        bound_by: HoleSource::Upstream {
+            query_index: 0,
+            output_positions: vec![1, 2],
+        },
+    };
+    let (_, work_ms, facts) = hole_selected_scan(&scan, &pred, &hole, "host");
+    assert_close(work_ms, 0.333, 1e-9, "10 host series");
+    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
+}
+
+/// Whether `facts` assume a hole key's distinct values.
+fn assumes_hole_key_values(facts: &[AssumedDataFact]) -> bool {
+    facts.iter().any(|fact| {
+        matches!(
+            fact.assumption,
+            asap_types::workload::DataFactAssumption::HoleKeyDistinctValues { .. }
+        )
+    })
+}
+
+/// The measured scan of 10 min of `auth` (100,000 series) keyed by `key`,
+/// with `hole`'s key selection `pred` pushed in: (rows out, work ms, assumed
+/// data facts).
+fn hole_selected_scan(
+    scan: &PhysicalASAPDAGNode,
+    pred: &ScalarExpr<PhysicalASAPNodeId>,
+    hole: &asap_types::workload::Hole,
+    key: &str,
+) -> (u64, f64, Vec<AssumedDataFact>) {
+    let settings = measured_scan_keyed(&[key]);
+    let usage = node_resource_usage_and_cost(
+        scan,
+        &[],
+        (1, 1.0),
+        Some(600_000),
+        None,
+        &auth_data_with_series(100_000),
+        &settings,
+        std::slice::from_ref(hole),
+        Some(HoleSelectionOfScan {
+            hole: &hole.id,
+            pred,
+        }),
+    )
+    .unwrap();
+    (
+        usage.output_facts.statistics.rows,
+        usage.work_ms_per_execution,
+        usage.cost.assumed_data_facts,
+    )
+}
+
+/// K4. A table the input does not list keeps today's rule (every label
+/// column selects series), as does no input at all.
+#[test]
+fn an_unlisted_table_selects_series_by_every_label() {
+    let mut settings = measured_scan_keyed(&["user"]);
+    settings.series_key_columns =
+        Some([("login_fail".to_string(), ["user".to_string()].into())].into());
+    let (rows, work_ms) = keyed_scan(vec![in_list(HOST, "h", 10)], &settings);
+    assert_eq!(rows, 6_000);
+    assert_close(work_ms, 1.116, 1e-9, "100 series");
+}
+
+/// K5. The input is part of a cost inputs file.
+#[test]
+fn series_key_columns_load_from_a_cost_inputs_file() {
+    let settings: CostInputs =
+        serde_json::from_value(serde_json::json!({"series_key_columns": {"login_fail": ["user"]}}))
+            .unwrap();
+    assert_eq!(
+        settings.series_key_columns,
+        Some([("login_fail".to_string(), ["user".to_string()].into())].into())
+    );
+    let round_trip: CostInputs =
+        serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+    assert_eq!(round_trip, settings);
+    assert!(!serde_json::to_string(&CostInputs::default())
+        .unwrap()
+        .contains("series_key_columns"));
+}
+
+/// A wider window's merge emits a state per group when it closes, and its
+/// measured price per emitted state counts: 9,000 users, every one in every 5
+/// minute window of 300,000 rows, merged into 15 minute windows with measured
+/// exact prices of 2 ns per input state and 2,983 ns per emitted state. Per
+/// second it merges 9,000 / 300 = 30 input states and emits 9,000 / 900 = 10:
+/// 60 + 29,830 ns.
+#[test]
+fn a_merge_of_windows_pays_for_the_states_it_emits() {
+    let mut settings = CostInputs::default();
+    settings.resource_speed.ms_per_cpu_op = 1e-6;
+    let entry = |operator, ns_per_unit, ns_per_state_emitted| crate::OperatorCost {
+        operator,
+        phase: Some(ExecutionTiming::IngestionTime),
+        sketch: None,
+        exact: Some(ExactKind::Count),
+        measure: None,
+        ns_per_unit,
+        ns_per_series: 0.0,
+        ns_per_invocation: 0.0,
+        memory_bytes_per_state: None,
+        stored_bytes_per_state: None,
+        ns_per_state_emitted,
+        measured_series_count: None,
+        measures: Vec::new(),
+        repeated_read: None,
+        filtered_read: None,
+    };
+    let operators = &mut settings.measured_operation_costs.operators;
+    operators.push(entry(
+        OperatorKind::SummaryTumblingWindowChain,
+        69.0,
+        2_983.0,
+    ));
+    operators.push(entry(OperatorKind::SummaryMergeWindows, 2.0, 2_983.0));
+    let data: DataWorkload = serde_json::from_value(serde_json::json!({
+        "arrival": {"ingesting": {"rows_per_second": 1_000.0}},
+        "sources": {"logins": {"distinct_values_per_label": {"user": 9_000}}}
+    }))
+    .unwrap();
+    use asap_types::ir::schema::DataType;
+    let count = FieldDataType::ExactAggregate(ExactKind::Count, ExactParams::Count);
+    let user = Field::new("user", FieldDataType::Plain(DataType::Utf8), false);
+    let states = Schema::new(vec![
+        user.clone(),
+        Field::new("count", count.clone(), false),
+    ]);
+    let window = |payload| PhysicalASAPDAGNode {
+        retention_ms: Some(3_600_000),
+        output_state: ExecutionDataState::INGESTION_SUMMARY,
+        output_schema: states.clone(),
+        ..node(Payload::ASAP(payload))
+    };
+    let scan = PhysicalASAPDAGNode {
+        output_schema: Schema::new(vec![user]),
+        ..node(metric_scan("logins"))
+    };
+    let chain = window(ASAPOp::SummaryTumblingWindowChain {
+        child: 0,
+        summary_type: count,
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+        tumbling_window_width_ms: 300_000,
+    });
+    let merge = window(ASAPOp::SummaryMergeWindows {
+        child: 0,
+        tumbling_window_width_ms: 900_000,
+    });
+    let mut rows = raw_rows(&scan, "logins", 1_000, 1_000);
+    rows.output_facts.unchanged_columns = ["user"].into();
+    let window_ms = Some(300_000);
+    let chain_usage = node_resource_usage_and_cost(
+        &chain,
+        &[rows],
+        (1, 1.0),
+        window_ms,
+        None,
+        &data,
+        &settings,
+        &[],
+        None,
+    )
+    .unwrap();
+    let narrower = [produced(&chain, &chain_usage)];
+    let merged = node_resource_usage_and_cost(
+        &merge,
+        &narrower,
+        (1, 1.0),
+        window_ms,
+        None,
+        &data,
+        &settings,
+        &[],
+        None,
+    )
+    .unwrap();
+    assert_eq!(merged.cost.cost_source, NodeCostSource::Measured);
+    let expected_ns = 30.0 * 2.0 + 10.0 * 2_983.0;
+    let cpu_ns = merged.cost.cpu_core_seconds_per_second * 1e9;
+    assert!(
+        (cpu_ns - expected_ns).abs() < 1e-3 * expected_ns,
+        "{cpu_ns} ns, not {expected_ns}"
     );
 }
 

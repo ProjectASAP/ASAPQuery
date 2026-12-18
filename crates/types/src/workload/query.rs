@@ -638,10 +638,12 @@ pub struct QueryWorkload {
     pub query_batch: Option<Vec<BatchEntry>>,
     /// Queries that repeat on a fixed interval.
     pub repeating_queries: Option<Vec<RepeatingEntry>>,
-    /// Bounds on the summed latency of groups of queries evaluated in one
-    /// round (a SIL intent's `GROUP (q1, q2) LATENCY <= 15ms`); empty (the
-    /// default) for none. Only cost model 3's `lowest_mean_latency`
-    /// enforces them, as it does `max_latency_ms`.
+    /// Bounds on the latency of groups of queries evaluated in one round
+    /// (a SIL intent's `GROUP (q1, q2) LATENCY <= 15ms`); empty (the
+    /// default) for none. Cost model 1 bounds a group's elapsed time by
+    /// Graham's bound (its critical path plus its work over the free
+    /// cores); cost model 3's `lowest_mean_latency` bounds the summed
+    /// latency of its queries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_latency_bounds: Vec<GroupLatencyBound>,
     /// The holes the queries read, each declared once (ids unique); empty
@@ -651,17 +653,23 @@ pub struct QueryWorkload {
     pub holes: Vec<Hole>,
 }
 
-/// `Σ_{q ∈ query_indices} L_q ≤ max_latency_ms`: the queries' latencies
-/// (each its freshness wait plus its query execution) sum to at most the
-/// bound, which bounds their elapsed time when a round runs them one after
-/// another. JSON: `{"query_indices": [0, 1], "max_latency_ms": 15.0}`.
+/// A bound on the elapsed time of a group of queries issued together at a
+/// round's tick. Cost model 1 checks Graham's bound of their schedule,
+/// `CP + W / P_eff <= max_latency_ms` (`CP` the longest chain of their
+/// query-time latencies along the queries' dependencies through the holes
+/// they read (`ParsedWorkload::query_dependencies`), `W` their query-time
+/// work, `P_eff` the cores left by ingest and precompute); cost model 3's
+/// `lowest_mean_latency` checks `Σ_{q ∈ query_indices} L_q ≤
+/// max_latency_ms`, the sum of their latencies (each its freshness wait
+/// plus its query execution). JSON: `{"query_indices": [0, 1],
+/// "max_latency_ms": 15.0}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupLatencyBound {
     /// The queries, as positions in [`QueryWorkload::entries`]; at least
     /// one, each at most once.
     pub query_indices: Vec<usize>,
-    /// The bound on their summed latency, in milliseconds.
+    /// The bound, in milliseconds.
     pub max_latency_ms: f64,
 }
 

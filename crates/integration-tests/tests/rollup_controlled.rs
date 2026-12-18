@@ -70,6 +70,7 @@ fn plan_rollup(sample_interval_ms: u64) -> (Vec<Vec<String>>, usize) {
     let run = asap_planner::run_planning(
         roots,
         &entries,
+        &[],
         data,
         PlanningModels::builtin().with_cost_inputs(&settings),
         asap_planner::PlanSearchSettings::default(),

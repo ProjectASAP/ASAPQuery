@@ -166,20 +166,19 @@ pub(super) fn quantity_expression(
     let selectable = inputs.selection.selectable;
     let mut expression = Expression::default();
     // Per source, the most raw data a selected scan keeps.
-    let mut most_of_source: BTreeMap<&Source, Variable> = BTreeMap::new();
-    let (terms, raw_data_rows) =
-        selection_cost_terms(selectable, costs, variables, kept, |source| {
-            *most_of_source
-                .entry(source)
-                .or_insert_with(|| problem.add(variable().min(0)))
-        });
+    let mut once_per_source: BTreeMap<OncePerSource, Variable> = BTreeMap::new();
+    let (terms, raw_data_rows) = selection_cost_terms(costs, variables, kept, |charge| {
+        *once_per_source
+            .entry(charge.clone())
+            .or_insert_with(|| problem.add(variable().min(0)))
+    });
     for (coefficient, variable) in terms {
         expression += coefficient * variable;
     }
     for (r, coefficient, variable) in raw_data_rows {
         rows.push(constraint!(r >= coefficient * variable));
     }
-    for r in most_of_source.into_values() {
+    for r in once_per_source.into_values() {
         expression += r;
     }
     for (per_unit, variable) in kept_result_terms(
@@ -200,6 +199,9 @@ pub(super) fn quantity_expression(
         resident_window_terms(costs, selectable, &variables.y, &variables.z, problem, rows)
     {
         expression += cost_of_most_windows * share;
+    }
+    for (_, most, share) in store_read_terms(costs, &variables.y, &variables.z, problem, rows) {
+        expression += most * share;
     }
     expression
 }
@@ -240,7 +242,13 @@ pub(super) fn build_and_solve(
         components,
         accuracy_rows,
         selection_variable_count,
-    } = selection_model(selection, kept, rules.as_ref(), &mut problem);
+    } = selection_model(
+        selection,
+        kept,
+        rules.as_ref(),
+        &mut problem,
+        &BTreeSet::new(),
+    );
     // Variable counts by family, for the solver log (`log_solver`).
     let mut families: Vec<(&str, usize)> = vec![
         ("selection (x, y, z, t, h, r, a)", selection_variable_count),
@@ -446,7 +454,16 @@ pub(super) fn build_and_solve(
                 }
             }
         }
-        rows.push(constraint!(latency == fresh + execution_ms));
+        // At least the deployment's least request latency: the solve
+        // minimizes latency, so `executed` meets the larger of the two.
+        let floor_ms = execution.request_latency_floor_ms;
+        if floor_ms > 0.0 {
+            let executed = problem.add(variable().min(floor_ms));
+            rows.push(constraint!(executed >= execution_ms));
+            rows.push(constraint!(latency == fresh + executed));
+        } else {
+            rows.push(constraint!(latency == fresh + execution_ms));
+        }
         if let Some(bound) = shape.max_latency_ms {
             if active.contains(&ClusterLimit::QueryLatencyMs {
                 query: shape.query.0,

@@ -21,7 +21,8 @@ highs = "=2.4.0"
 [features]
 # `with_selection_milp_solved_whole` and
 # `last_selection_milp_blocks_over_one_column`, for tests that check the
-# block split against the whole selection MILP.
+# block split against the whole selection MILP, and `test_support` for
+# other crates' tests.
 test-support = []
 
 [dev-dependencies]

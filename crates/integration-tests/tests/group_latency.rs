@@ -190,24 +190,19 @@ async fn g2_bad_group_latency_bounds_are_refused() {
     }
 }
 
-/// G3. Cost model 1 enforces no latency bound, a group's included.
+/// G3. Cost model 1 reads a group's latency bound (its critical path
+/// without the deployment's core count): one tighter than any plan's is
+/// best effort, marked in the report.
 #[tokio::test]
-async fn g3_cost_model_1_enforces_no_group_latency() {
+async fn g3_cost_model_1_marks_an_unmeetable_group_bound() {
     let cost_model_1 = cost_inputs(
         crate::lowest_mean_latency_common::usage_over_time(),
         max_min_table(10_000.0, 2_000.0 * 1_000.0, 3_333.0),
         json!({}),
         json!({}),
     );
-    let free = planned(&workload(json!([])).unwrap(), &cost_model_1, true)
-        .await
-        .unwrap();
-    let bounded = planned(
-        &workload(json!([{"query_indices": [0, 1], "max_latency_ms": 0.001}])).unwrap(),
-        &cost_model_1,
-        true,
-    )
-    .await
-    .unwrap();
-    assert_eq!(free.plan, bounded.plan);
+    let bounded = workload(json!([{"query_indices": [0, 1], "max_latency_ms": 0.001}])).unwrap();
+    let selected = planned(&bounded, &cost_model_1, true).await.unwrap();
+    let targets = &selected.report["exceeded_latency_targets"];
+    assert_eq!(targets[0]["target"], json!({"group": 0}), "{targets}");
 }

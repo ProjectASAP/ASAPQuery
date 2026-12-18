@@ -16,7 +16,7 @@
 //!   H$ the largest retention any read needs: exact for binary $z$ as $w$'s
 //!   quantity is positive. A bound is $\min$ as above.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
@@ -175,7 +175,7 @@ pub(crate) fn kept_results_quantity(
     costs: &ExecutionCosts,
     selected: &[usize],
     answering: &[(QueryId, usize)],
-    retention_ms: &HashMap<PhysicalCandidateId, u64>,
+    retention_ms: &BTreeMap<PhysicalCandidateId, u64>,
 ) -> f64 {
     let Some(per_byte) = costs.per_kept_byte else {
         return 0.0;

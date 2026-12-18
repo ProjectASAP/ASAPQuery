@@ -262,6 +262,11 @@ pub enum ErrorSelectingPlan {
     /// The memo search's MILP solver failed.
     #[error("MILP solver: {0}")]
     Solver(String),
+    /// A stage of the search under latency targets did not settle: too many
+    /// solves, or the solver contradicts a plan
+    /// known to be accepted. No plan is returned rather than one not checked.
+    #[error("latency targets: the stage \"{stage}\" did not settle: {why}")]
+    LatencySearchNotSettled { stage: &'static str, why: String },
     /// Query `query`'s accuracy target is below the solver's precision:
     /// the MILP's selection misses it when checked exactly, so no plan is
     /// returned rather than one that may not meet the target. Example: a

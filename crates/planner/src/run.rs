@@ -11,14 +11,16 @@ use std::time::Instant;
 use asap_stage1_pass1_per_computation_candidates::{pass1_memo, PerComputationCandidateError};
 use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
 use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
-use asap_stage3_plan_selection::{select_plan, ErrorSelectingPlan, Selection};
+use asap_stage3_plan_selection::{select_plan, ErrorSelectingPlan, LatencyTargets, Selection};
 use asap_types::deployment_capabilities::DeploymentCapabilitiesError;
 use asap_types::ir::schema::series_identity::{with_promql_series_identity, SeriesIdentityError};
 use asap_types::ir::{OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::SearchSpacePruning;
 use asap_types::stages::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
-use asap_types::workload::{DataWorkload, GroupLatencyBound, Hole, QueryWorkloadEntry};
+use asap_types::workload::{
+    parsed_workload::ParsedWorkload, DataWorkload, GroupLatencyBound, Hole, QueryWorkloadEntry,
+};
 
 use crate::models::PlanningModels;
 use crate::pass::{OptimizationInput, OptimizationPass, OptimizeError, PlanOutput};
@@ -138,20 +140,37 @@ pub struct PlanningRun {
 }
 
 /// Run the planning stages over the frontends' `roots` (query `i` is
-/// `roots[i]`, with workload entry `entries[i]`). Only a Stage 0 or Pass 1
-/// failure is an error; a failed selection is reported in the run.
+/// `roots[i]`, with workload entry `entries[i]`), Stage 3 under
+/// `group_latency_bounds` (`QueryWorkload::group_latency_bounds`). Only a
+/// Stage 0 or Pass 1 failure is an error; a failed selection is reported
+/// in the run.
 pub fn run_planning(
     roots: Vec<QueryRoot>,
     entries: &[QueryWorkloadEntry],
+    group_latency_bounds: &[GroupLatencyBound],
     data: &DataWorkload,
     models: PlanningModels<'_>,
     settings: PlanSearchSettings,
 ) -> Result<PlanningRun, PerComputationCandidateError> {
-    run_planning_until(&roots, entries, data, models, settings, RunUntil::Stage3)
+    let latency_targets = LatencyTargets {
+        group_latency_bounds,
+        query_dependencies: &[],
+    };
+    run_stages(
+        &roots,
+        entries,
+        &[],
+        latency_targets,
+        data,
+        models,
+        settings,
+        RunUntil::Stage3,
+    )
 }
 
-/// [`run_planning`], stopped after the stage `until`: the stages after it
-/// do not run.
+/// [`run_planning`] without group latency bounds, stopped after the stage
+/// `until`: the stages after it do not run. The queries read no holes and
+/// have no dependencies; [`run_planning_over`] plans a workload that has them.
 pub fn run_planning_until(
     roots: &[QueryRoot],
     entries: &[QueryWorkloadEntry],
@@ -160,19 +179,68 @@ pub fn run_planning_until(
     settings: PlanSearchSettings,
     until: RunUntil,
 ) -> Result<PlanningRun, PerComputationCandidateError> {
-    run_stages(roots, entries, &[], &[], data, models, settings, until)
+    let latency_targets = LatencyTargets::default();
+    run_stages(
+        roots,
+        entries,
+        &[],
+        latency_targets,
+        data,
+        models,
+        settings,
+        until,
+    )
+}
+
+/// The planning stages over `workload` up to and including `until`, as the
+/// workload pass runs them ([`Stage1ToStage3Pass`]): its roots, those of a
+/// time-series language with each series' identity as a column; its hole
+/// table; Stage 3 under its group latency bounds and the dependencies its
+/// holes give (`ParsedWorkload::query_dependencies`).
+pub fn run_planning_over(
+    workload: &ParsedWorkload,
+    models: PlanningModels<'_>,
+    settings: PlanSearchSettings,
+    until: RunUntil,
+) -> Result<PlanningRun, OptimizeError> {
+    // Time-series rows are keyed by each series' full label set: the
+    // `PROMQL_SERIES_IDENTITY` column, added to every root before Stage
+    // 0. `rate(requests_total[5m])` keeps one rate per series, each
+    // series `{"__name__":"requests_total","instance":"a","job":"j1"}`
+    // one identity. Table rows have no such identity.
+    let series_identity = workload.query_workload().language.reads_time_series();
+    let roots = workload.map_roots(|node| match series_identity {
+        true => promql_root(node, with_promql_series_identity(node)),
+        false => Ok(Rc::clone(node)),
+    })?;
+    let entries: Vec<_> = workload.query_workload().entries().collect();
+    let data = workload.data_workload().cloned().unwrap_or_default();
+    let query_dependencies = workload.query_dependencies();
+    let latency_targets = LatencyTargets {
+        group_latency_bounds: &workload.query_workload().group_latency_bounds,
+        query_dependencies: &query_dependencies,
+    };
+    Ok(run_stages(
+        &roots,
+        &entries,
+        &workload.query_workload().holes,
+        latency_targets,
+        &data,
+        models,
+        settings,
+        until,
+    )?)
 }
 
 /// [`run_planning_until`] over queries that read the holes `holes`
-/// declares (`QueryWorkload::holes`), Stage 3 under `group_latency_bounds`
-/// (`QueryWorkload::group_latency_bounds`). The workload pass
-/// (`e2e_plan`) reads both from the workload.
+/// declares (`QueryWorkload::holes`), Stage 3 under `latency_targets`.
+/// [`run_planning_over`] reads both from the workload.
 #[allow(clippy::too_many_arguments)]
 fn run_stages(
     roots: &[QueryRoot],
     entries: &[QueryWorkloadEntry],
     holes: &[Hole],
-    group_latency_bounds: &[GroupLatencyBound],
+    latency_targets: LatencyTargets<'_>,
     data: &DataWorkload,
     models: PlanningModels<'_>,
     settings: PlanSearchSettings,
@@ -271,7 +339,7 @@ fn run_stages(
         let selection = select_plan(
             physical,
             entries,
-            group_latency_bounds,
+            latency_targets,
             data,
             models.cost_inputs,
             models.deployment_capabilities.final_results_cache(),
@@ -303,29 +371,8 @@ impl OptimizationPass for Stage1ToStage3Pass {
     }
 
     fn optimize(&self, input: OptimizationInput<'_>) -> Result<PlanOutput, OptimizeError> {
-        let workload = input.workload;
-        // Time-series rows are keyed by each series' full label set: the
-        // `PROMQL_SERIES_IDENTITY` column, added to every root before Stage
-        // 0. `rate(requests_total[5m])` keeps one rate per series, each
-        // series `{"__name__":"requests_total","instance":"a","job":"j1"}`
-        // one identity. Table rows have no such identity.
-        let series_identity = workload.query_workload().language.reads_time_series();
-        let roots = workload.map_roots(|node| match series_identity {
-            true => promql_root(node, with_promql_series_identity(node)),
-            false => Ok(Rc::clone(node)),
-        })?;
-        let entries: Vec<_> = workload.query_workload().entries().collect();
-        let data = workload.data_workload().cloned().unwrap_or_default();
-        let run = run_stages(
-            &roots,
-            &entries,
-            &workload.query_workload().holes,
-            &workload.query_workload().group_latency_bounds,
-            &data,
-            input.models,
-            PlanSearchSettings::default(),
-            RunUntil::Stage3,
-        )?;
+        let settings = PlanSearchSettings::default();
+        let run = run_planning_over(input.workload, input.models, settings, RunUntil::Stage3)?;
         let (plan, selection) = run.selection?;
         let mut output = PlanOutput::new(plan);
         output.optimality_gap = selection.optimality_gap;

@@ -2698,3 +2698,34 @@ fn plan_file_flag_misuse_is_a_usage_error() {
         EARLIER_PLAN_FILE
     );
 }
+
+/// A latency target no plan meets is in the planner's normal output: a
+/// line of the text output names the query, the target and the predicted
+/// latency, and the JSON selection section lists it.
+#[test]
+fn an_exceeded_latency_target_is_in_the_text_and_json_output() {
+    let mut entry = every_10s_within_1_percent("sum_over_time(m[5m])");
+    entry["requirements"]["max_latency_ms"] = json!(0.000001);
+    let workload = json!({
+        "query_workload": {"language": "promql", "repeating_queries": [entry]},
+        "data_workload": {
+            "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+            "sources": {"m": {"series_count": 1000, "metric_type": "gauge", "sample_interval": 1000}},
+        },
+    });
+    let file = TempFile::json(&workload);
+    let args = ["--workload", file.path(), "--run-until", "stage3"];
+    let output = planner(&[&args[..], &["--format", "text"]].concat());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("latency target exceeded: query 0"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains("0.000001 ms"), "{line}");
+    let document = document_of(&args);
+    let allowed = &document["stage3_plan_selection"]["allowed_above_least_latency"];
+    assert_eq!(*allowed, asap_cost::ALLOWED_ABOVE_LEAST_LATENCY);
+    let marked = &document["stage3_plan_selection"]["exceeded_latency_targets"];
+    assert_eq!(marked[0]["target"]["query"], 0, "{marked}");
+}

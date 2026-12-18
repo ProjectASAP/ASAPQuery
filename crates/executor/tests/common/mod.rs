@@ -48,6 +48,7 @@ fn run_all_stages(
             recurrence: Default::default(),
             range_evaluation: None,
         }],
+        &[],
         &data,
         asap_planner::PlanningModels::builtin(),
         asap_planner::PlanSearchSettings::default(),

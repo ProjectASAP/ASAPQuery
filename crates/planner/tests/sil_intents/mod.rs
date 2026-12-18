@@ -344,6 +344,84 @@ async fn keys_does_not_shrink_the_values_a_failure_probability_splits_over() {
     );
 }
 
+/// A smaller expected binding costs less (A3): q1's `KEYS ~3`, `~30` and
+/// `~300` set `$Y`'s expected rows, which the semi-join of q2's scan with
+/// the hole reads, so q2 scans fewer of `auth`'s rows; the hole's most rows
+/// stay the planner's bound, 300, in every case.
+#[tokio::test]
+async fn a_smaller_expected_binding_costs_less() {
+    let program = |keys: u64| {
+        format!(
+            "q1: ($Y, _) := KEYS ~{keys} SELECT host, count(*) FROM flows GROUP BY host HAVING count(*) > 9 REQUIRE EXACT;
+             q2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;"
+        )
+    };
+    let mut costs = Vec::new();
+    for keys in [3, 30, 300] {
+        let options = IntentPlanningOptions {
+            mode: IntentPlanningMode::QueryAtATime,
+            ..Default::default()
+        };
+        let lowered = lowered_with(&program(keys), &data(300, 1000, 1000.0), &options)
+            .await
+            .unwrap();
+        assert_eq!(slot_rows(&lowered, "q2"), (300, Some(keys)));
+        let (_, cost) = planned_with(&program(keys), &data(300, 1000, 1000.0), &options).await;
+        costs.push(cost);
+    }
+    assert!(costs[0] < costs[1] && costs[1] < costs[2], "{costs:?}");
+}
+
+/// Exceeded targets carry the intent's own ids: in every mode q1's target
+/// and the group's, which no plan meets, are marked by `q1` and
+/// `GROUP (q1, q2)`, with the target and the predicted latency.
+#[tokio::test]
+async fn exceeded_latency_targets_are_named_by_the_intents_ids() {
+    let program = "q1: ($Y, _) := SELECT host, count(*) AS c FROM flows
+             WHERE ts > $now - INTERVAL '10 minutes' GROUP BY host ORDER BY c DESC LIMIT 5
+             REQUIRE EXACT, LATENCY <= 0.000001ms;
+         q2: SELECT user, count(*) AS c FROM auth
+             WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;
+         GROUP (q1, q2) LATENCY <= 0.000001ms;";
+    let intents = parse_intents(&intent_text(program)).expect("a well-formed intent");
+    for mode in [
+        IntentPlanningMode::QueryAtATime,
+        IntentPlanningMode::IntentOnDemandHoles,
+        IntentPlanningMode::IntentFull,
+    ] {
+        let options = IntentPlanningOptions {
+            mode,
+            ..Default::default()
+        };
+        let data = data(300, 1000, 1000.0);
+        let (plan, report) = plan_intents(
+            &intents,
+            &catalog(),
+            &data,
+            PlanningModels::builtin(),
+            &options,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+        let marked = &report.exceeded_latency_targets;
+        let names: Vec<Option<String>> = marked
+            .iter()
+            .map(|exceeded| plan.latency_target_name(exceeded.target))
+            .collect();
+        assert_eq!(
+            names,
+            [Some("q1".to_string()), Some("GROUP (q1, q2)".to_string())],
+            "{mode:?}: {marked:?}"
+        );
+        for target in marked {
+            assert!(
+                target.predicted_latency_ms > target.max_latency_ms,
+                "{mode:?}: {marked:?}"
+            );
+        }
+    }
+}
+
 /// q2 is lowered with `$Y` substituted, so its own LIMIT bounds `$U`.
 #[tokio::test]
 async fn binding_size_propagates_down_a_chain() {
@@ -503,6 +581,22 @@ async fn group_latency_lowers_to_query_indices() {
     assert_eq!(
         lowered.intent_rounds[0].group_latency_bounds[0].query_ids,
         ["q1", "q2"]
+    );
+}
+
+/// Each dependent runs after its binder: q2 reads `$Y`, which q1 binds,
+/// so the lowered workload's dependencies, derived from its holes
+/// (`ParsedWorkload::query_dependencies`, which Stage 3 reads for a
+/// group's critical path), are q1 before q2.
+#[tokio::test]
+async fn dependencies_follow_the_intents_holes() {
+    let lowered = lowered(&format!("{Q1_TOP_10_HOSTS}\n{Q2_USERS_OF_Y}")).await;
+    assert_eq!(
+        lowered.parsed.query_dependencies(),
+        vec![asap_types::workload::QueryDependency {
+            upstream: query_index(&lowered, "q1"),
+            dependent: query_index(&lowered, "q2"),
+        }]
     );
 }
 

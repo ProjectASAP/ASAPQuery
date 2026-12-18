@@ -251,6 +251,23 @@ pub trait TimeIndexedPlan {
     /// `node`'s operator, which the walks down read: a `TimeRange`'s range,
     /// a chain's tumbling window, a `TimeShift`'s offset.
     fn operator_of(&self, node: Self::Node) -> &Operator<Self::Child>;
+
+    /// Whether `node` forwards to its readers the rows it reads, shifted
+    /// back, as far back as they read: a query-time `TimeShift` without `@`
+    /// or a query-time chain ([`InputRows::WhatItsReadersRead`]). A semi- or
+    /// anti-join also reads what its readers read, but outputs only the rows
+    /// a hole selects.
+    fn forwards_what_it_reads(&self, node: Self::Node) -> bool {
+        self.input_time_access(node).reads == InputRows::WhatItsReadersRead
+            && matches!(
+                self.operator_of(node),
+                Operator::NonASAP(NonASAPOp::TimeShift { .. })
+                    | Operator::ASAP(
+                        ASAPOp::SummaryTumblingWindowChain { .. }
+                            | ASAPOp::SummaryMergeWindows { .. }
+                    )
+            )
+    }
 }
 
 /// The plan as installed and costed: its edges give the readers and
@@ -671,6 +688,61 @@ mod tests {
                 child: 0,
             }),
         }
+    }
+
+    /// At query time a `TimeShift(1h)` and a chain forward what they read; a
+    /// semi- or anti-join reads what its readers read too, but outputs only
+    /// the rows a hole selects; a `TimeRange(5m)` reads its own window.
+    #[test]
+    fn a_shift_or_chain_forwards_what_it_reads_and_a_join_does_not() {
+        use crate::ir::operator::Reduction;
+        use crate::ir::scalar::ColumnRef;
+        use crate::ir::schema::FieldDataType;
+        use crate::summary_type::{SketchAlgorithm, SummaryUpdate};
+        let forwards = |operator: Operator<u32>| {
+            let access = InputTimeAccess::of(&operator, ExecutionTiming::QueryTime, Lifetime::None);
+            let plan = Plan {
+                readers: |_: u32| Vec::new(),
+                access: move |_: u32| access,
+                raw_data: false,
+                operator,
+            };
+            plan.forwards_what_it_reads(0)
+        };
+        let shift = Operator::NonASAP(NonASAPOp::TimeShift {
+            shift: crate::ir::operator::arguments::TimeShift {
+                offset_ms: 3_600_000,
+                at: None,
+            },
+            child: 0,
+        });
+        let chain = Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+            child: 0,
+            summary_type: FieldDataType::Sketch(SketchAlgorithm::KLL),
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::PerEntity,
+            filter: None,
+            tumbling_window_width_ms: 60_000,
+        });
+        let join = |kind| {
+            Operator::NonASAP(NonASAPOp::Join {
+                kind,
+                // Which rows it keeps does not matter here.
+                pred: crate::ir::scalar::Predicate(crate::ir::scalar::ScalarExpr::Column(1)),
+                left: 0,
+                right: 1,
+            })
+        };
+        let range = Operator::NonASAP(NonASAPOp::TimeRange {
+            range: Slot::Value(std::time::Duration::from_secs(300)),
+            kind: crate::ir::TimeRangeKind::Range,
+            child: 0,
+        });
+        assert!(forwards(shift));
+        assert!(forwards(chain));
+        assert!(!forwards(join(JoinKind::Semi)));
+        assert!(!forwards(join(JoinKind::Anti)));
+        assert!(!forwards(range));
     }
 
     /// Nodes 0 (a scan) ← 1 `TimeRange(5m)`, and 0 ← 2 `TimeShift(1h)` ← 3

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::accuracy::AccuracyRules;
 use super::model::{has_one_reader, selection_cost_per_second, SelectionInputs};
 use super::COST_RELATIVE_TOLERANCE;
-use crate::selectable::QueryId;
+use crate::selectable::{QueryId, ReadBack};
 
 /// How many times the greedy plan is rebuilt without an execution that
 /// made it infeasible before giving up on a bound.
@@ -41,11 +41,20 @@ pub(crate) fn dearer_than_a_feasible_plan(
     inputs: &SelectionInputs<'_>,
     rules: Option<&AccuracyRules>,
 ) -> (Option<f64>, Vec<bool>) {
+    let bound = feasible_plan_cost_per_second(inputs, rules);
+    let dearer = match bound {
+        Some(bound) => dearer_than(inputs, bound),
+        None => vec![false; inputs.selectable.executions().len()],
+    };
+    (bound, dearer)
+}
+
+/// Per execution, whether it alone costs more than `bound`, the cost per
+/// second of some plan the MILP allows
+/// ([`dearer_than_a_feasible_plan`]).
+pub(crate) fn dearer_than(inputs: &SelectionInputs<'_>, bound: f64) -> Vec<bool> {
     let selectable = inputs.selectable;
     let count = selectable.executions().len();
-    let Some(bound) = feasible_plan_cost_per_second(inputs, rules) else {
-        return (None, vec![false; count]);
-    };
     let costs = inputs.costs;
     let executions = selectable.executions();
     // The least retention (R) makes each execution pay; a query-time
@@ -84,7 +93,7 @@ pub(crate) fn dearer_than_a_feasible_plan(
     // is left out only when it is clearly dearer (by 1e-9 of the bound;
     // 1e-21/s when the bound is 0).
     let tolerance = 1e-9 * bound.abs().max(1e-12);
-    let dearer = (0..count)
+    (0..count)
         .map(|index| {
             let Ok(own) = &costs.per_execution[index] else {
                 return false;
@@ -102,8 +111,7 @@ pub(crate) fn dearer_than_a_feasible_plan(
                     .sum::<f64>();
             least > bound + tolerance
         })
-        .collect();
-    (Some(bound), dearer)
+        .collect()
 }
 
 /// The cost per second (less the request overhead every plan pays) of a
@@ -116,7 +124,8 @@ pub(crate) fn dearer_than_a_feasible_plan(
 /// added. When that gives an execution with one reader per context a
 /// second consumer, closes a cycle, or reuses a tree with an execution
 /// the query must not read, the plan is rebuilt with that execution left
-/// out of the query's trees. `None` when no feasible plan is found that
+/// out of the query's trees. A shared scan its trees read at several lengths
+/// is read at the longest. `None` when no feasible plan is found that
 /// way, or when the plan found misses an accuracy target under (K)
 /// (`rules`, [`AccuracyRules::selection_meets_targets`]): the cheapest
 /// readouts of a ratio may each meet their level and compose above the
@@ -162,12 +171,18 @@ fn feasible_plan_cost_per_second(
                 .filter(|&index| tree_cost[index].is_finite())
                 .min_by(|&a, &b| tree_cost[a].total_cmp(&tree_cost[b]))?;
             answering.push((*query, best));
+            let before = plan.executions.len();
             if let Err(repair) = plan.add_tree(best, chosen, &one_reader, |e| forbidden(*query, e))
             {
                 excluded.get_mut(query).expect("a query")[repair] = true;
                 continue 'repair;
             }
+            if let Some(repair) = plan.second_variant(inputs, before) {
+                excluded.get_mut(query).expect("a query")[repair] = true;
+                continue 'repair;
+            }
         }
+        plan.meet_read_back_constraints(inputs, &mut answering)?;
         if rules.is_some_and(|rules| {
             rules
                 .selection_meets_targets(inputs, &plan.edges, &answering)
@@ -252,6 +267,78 @@ struct GreedyPlan {
 }
 
 impl GreedyPlan {
+    /// Of the executions added after the first `before`, one of which another
+    /// variant by read length is in the plan, where (L) allows one and the
+    /// readers cannot move to the longest ([`Self::meet_read_back_constraints`]):
+    /// it forwards what it reads, or a reader forwards exactly what it reads.
+    fn second_variant(&self, inputs: &SelectionInputs<'_>, before: usize) -> Option<usize> {
+        let selectable = inputs.selectable;
+        let forwards = |position: &usize| {
+            selectable.forwards_what_it_reads(selectable.edges()[*position].consumer)
+        };
+        let mut variants = selectable.variants_by_read_back().iter();
+        variants.find_map(|variants| {
+            let is_variant = |index: &&usize| variants.contains(index);
+            let reads = |position: &&usize| {
+                let producer = selectable.edges()[**position].producer;
+                variants.contains(&producer)
+            };
+            let readers_stay = selectable.forwards_what_it_reads(variants[0])
+                || self.edges.iter().filter(reads).any(forwards);
+            if !readers_stay || self.executions.iter().filter(is_variant).count() < 2 {
+                return None;
+            }
+            let added = self.executions[before..].iter();
+            added.rev().find(is_variant).copied()
+        })
+    }
+
+    /// Has the readers of each shared scan (and the query outputs
+    /// `answering`) read it at the longest length any of them needs, as (L)
+    /// requires; `None` when that is not costed. Any other variant in the plan
+    /// may go further back than its readers need, which only costs more: the
+    /// bound stays one.
+    fn meet_read_back_constraints(
+        &mut self,
+        inputs: &SelectionInputs<'_>,
+        answering: &mut [(QueryId, usize)],
+    ) -> Option<()> {
+        let selectable = inputs.selectable;
+        for lengths in selectable.variants_by_read_back() {
+            let is_scan = selectable.input_count(lengths[0]) == 0;
+            if !is_scan || !lengths.iter().any(|index| self.executions.contains(index)) {
+                continue;
+            }
+            let reads =
+                |position: &usize| lengths.contains(&selectable.edges()[*position].producer);
+            let needs = self.edges.iter().filter(|&position| reads(position));
+            let longest_need = needs
+                .filter_map(|&position| selectable.read_need(position))
+                .max()
+                .unwrap_or(ReadBack::LastMs(0));
+            let scan = *lengths
+                .iter()
+                .find(|&&index| selectable.executions()[index].read_back == Some(longest_need))?;
+            inputs.costs.per_execution[scan].as_ref().ok()?;
+            for position in self.edges.iter_mut().filter(|position| reads(position)) {
+                let edge = selectable.edges()[*position];
+                *position = *selectable.edges_out_of(scan).iter().find(|&&other| {
+                    let other = selectable.edges()[other];
+                    (other.consumer, other.edge) == (edge.consumer, edge.edge)
+                })?;
+                inputs.costs.per_edge[*position]?;
+            }
+            for (_, execution) in answering.iter_mut() {
+                if lengths.contains(execution) {
+                    *execution = scan;
+                }
+            }
+            self.executions.retain(|index| !lengths.contains(index));
+            self.executions.push(scan);
+        }
+        Some(())
+    }
+
     /// The empty plan over `count` executions.
     fn new(count: usize) -> Self {
         Self {

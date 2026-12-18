@@ -1,6 +1,6 @@
 {
   "intent_full": {
-    "cost_per_second": "3.32242206089e2",
+    "cost_per_second": "3.29938138915e2",
     "nodes": [
       [
         "HoleRelation",
@@ -97,7 +97,7 @@
     ]
   },
   "intent_on_demand_holes": {
-    "cost_per_second": "3.32574166692e2",
+    "cost_per_second": "3.30270099518e2",
     "nodes": [
       [
         "Scan",
@@ -170,7 +170,7 @@
     ]
   },
   "query_at_a_time": {
-    "cost_per_second": "3.33066099554e2",
+    "cost_per_second": "3.30762032380e2",
     "nodes": [
       [
         "Scan",

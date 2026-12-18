@@ -167,6 +167,7 @@ async fn facade_plans_match_run_planning() {
     let run = run_planning(
         roots,
         &entries,
+        &[],
         &data,
         models,
         asap_planner::PlanSearchSettings::default(),

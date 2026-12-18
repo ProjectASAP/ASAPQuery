@@ -398,7 +398,7 @@ async fn avg_as_sum_and_count(
     let (plan, _) = asap_stage3_plan_selection::select_plan(
         &without_candidates(physical, own),
         &[single_query_entry(accuracy())],
-        &[],
+        asap_stage3_plan_selection::LatencyTargets::default(),
         &declared_data(&exact),
         &asap_cost::CostInputs::default(),
         asap_types::deployment_capabilities::FinalResultsCache::NotCached,

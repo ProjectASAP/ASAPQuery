@@ -9,14 +9,15 @@ pub mod bounds;
 mod data;
 mod hole;
 pub mod parsed_workload;
+pub use parsed_workload::QueryDependency;
 mod planning;
 mod query;
 
 pub use assumed_data_fact::{AssumedDataFact, DataFactAssumption};
 pub(crate) use data::series_facts;
 pub use data::{
-    DataArrival, DataWorkload, LabelSetDistinctValues, PrometheusMetricType, Rate, SourceFacts,
-    StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,
+    DataArrival, DataWorkload, DistinctSeriesInWindow, LabelSetDistinctValues,
+    PrometheusMetricType, Rate, SourceFacts, StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,
 };
 pub use hole::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
 pub use planning::{PlanningWorkload, WorkloadError};

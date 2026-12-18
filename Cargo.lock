@@ -491,6 +491,7 @@ dependencies = [
  "asap-devtools",
  "asap-executor",
  "asap-frontend-promql",
+ "asap-frontend-sil",
  "asap-frontend-sql",
  "asap-planner",
  "asap-planner-cli",

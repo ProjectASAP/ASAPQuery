@@ -121,6 +121,32 @@ impl ParsedWorkload {
         Ok(roots.into_iter().map(|(_, root)| root).collect())
     }
 
+    /// Which queries start after which: a query reading a hole that an
+    /// upstream query binds (`HoleSource::Upstream`) starts after that
+    /// query returns. Example: q1 binding `$Y` and q2 reading `host IN $Y`
+    /// give `{upstream: 0, dependent: 1}`. One entry per pair, by dependent
+    /// then upstream.
+    pub fn query_dependencies(&self) -> Vec<QueryDependency> {
+        let holes = &self.workload.query_workload.holes;
+        let mut dependencies: Vec<QueryDependency> = self
+            .holes_read()
+            .flat_map(|(dependent, read)| {
+                holes
+                    .iter()
+                    .filter(move |hole| read.contains(&hole.id))
+                    .filter_map(move |hole| match hole.bound_by {
+                        HoleSource::Upstream { query_index, .. } => Some(QueryDependency {
+                            upstream: query_index,
+                            dependent,
+                        }),
+                        HoleSource::Asker => None,
+                    })
+            })
+            .collect();
+        dependencies.sort_by_key(|dependency| (dependency.dependent, dependency.upstream));
+        dependencies.dedup();
+        dependencies
+    }
     /// Each query's entry index and the holes its root reads, operator
     /// roots first, then scalar roots.
     pub fn holes_read(&self) -> impl Iterator<Item = (usize, BTreeSet<HoleId>)> + '_ {
@@ -177,4 +203,14 @@ impl ParsedWorkload {
             None => Ok(()),
         }
     }
+}
+
+/// Query `dependent` starts only after query `upstream` returns, both as
+/// positions in `QueryWorkload::entries`
+/// ([`ParsedWorkload::query_dependencies`]). Example: a SIL query reading `$Y`
+/// after the query that binds `$Y`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryDependency {
+    pub upstream: usize,
+    pub dependent: usize,
 }

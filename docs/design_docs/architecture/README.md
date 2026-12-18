@@ -163,6 +163,7 @@ each root's batches
 - [Pre-ASAP IR](../concepts/pre-asap-ir.md)
 - [Post-ASAP IR](../concepts/post-asap-ir.md)
 - [Accuracy guarantees](../proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md)
+- [Stage 3 under cost model 1: latency targets and raw-row reads](stage3-cost-model-1-latency-and-raw-rows.md)
 - [Physical-plan integration](physical-plan-integration.md)
 - [ASAPPlanner planner-runtime contract](planner-runtime-contract.md)
 - Historical: [ASAP-aware mapping](asap-aware-mapping.md), [Searching over plans](asap-aware-plan-search.md), [Analytical resource cost](../proposals/asap-aware-mapping/analytical-resource-cost.md)

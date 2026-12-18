@@ -4,4 +4,5 @@
 pub(crate) mod cost;
 pub mod execution_demand;
 pub mod kept_results;
+pub mod latency_targets;
 pub mod resident_windows;

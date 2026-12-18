@@ -11,7 +11,7 @@ use asap_types::stages::{ExecutionContextId, MemoGroupId, PhysicalCandidateId, P
 use super::accuracy::{AccuracyRules, RootLimits};
 use super::model::SelectionInputs;
 use super::COST_RELATIVE_TOLERANCE;
-use crate::selectable::QueryId;
+use crate::selectable::{QueryId, ReadBack};
 
 /// Per execution, edge (by position) and query, the one whose MILP
 /// variables it takes: itself unless it is in a copy of an equivalent
@@ -43,7 +43,7 @@ enum ExecutionInContext {
 
 /// What two equivalent contexts have alike, up to their costs' common
 /// multiple $\alpha$: per execution (ascending, so by candidate) its
-/// candidate, whether it is kept and costed, its least retention, and
+/// candidate and how far back it reads, whether it is kept and costed, its least retention, and
 /// per input the memo edges into it from each producer, costed or not; and
 /// the sorted signatures of its queries ([`QuerySignature`]).
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -56,6 +56,7 @@ struct ContextKey<'a> {
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ExecutionKey {
     candidate: PhysicalCandidateId,
+    read_back: Option<ReadBack>,
     kept: bool,
     costed: bool,
     least_retention_ms: Option<u64>,
@@ -121,10 +122,17 @@ struct QuerySignature<'a> {
 /// Example: the same queries every 60 s and every 300 s (one user each):
 /// the 300 s context's executions cost 1/5 of the 60 s ones' and share
 /// their variables.
+///
+/// A context with a query of `in_latency_rows` (by position in the
+/// workload) is no copy and has none: the model's latency rows read those
+/// queries, and the selection that is cheaper for one context may break a
+/// row of the other. Example: the same query every 10 s without a bound and
+/// every 20 s within 15 ms: only the second needs the faster plan.
 pub(crate) fn copies_in_equivalent_contexts<'a>(
     inputs: &SelectionInputs<'a>,
     kept: &[bool],
     rules: Option<&'a AccuracyRules>,
+    in_latency_rows: &BTreeSet<usize>,
 ) -> SharedVariables {
     let selectable = inputs.selectable;
     let costs = inputs.costs;
@@ -312,6 +320,7 @@ pub(crate) fn copies_in_equivalent_contexts<'a>(
                     .collect::<Option<Vec<_>>>()?;
                 Some(ExecutionKey {
                     candidate: executions[index].candidate,
+                    read_back: executions[index].read_back,
                     kept: kept[index],
                     costed: costs.per_execution[index].is_ok(),
                     least_retention_ms: costs.least_retention_ms_per_execution[index],
@@ -397,6 +406,12 @@ pub(crate) fn copies_in_equivalent_contexts<'a>(
         let Some((key, copy_queries)) = key_of(copy) else {
             continue;
         };
+        if copy_queries
+            .iter()
+            .any(|query| in_latency_rows.contains(&query.0))
+        {
+            continue;
+        }
         let originals = originals_of_key.entry(key).or_default();
         let Some((original, original_queries)) = originals
             .iter()

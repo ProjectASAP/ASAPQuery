@@ -408,6 +408,8 @@ pub mod planning {
                     ns_per_state_emitted: 0.0,
                     measured_series_count: None,
                     measures: Vec::new(),
+                    repeated_read: None,
+                    filtered_read: None,
                 })
             })
             .collect();

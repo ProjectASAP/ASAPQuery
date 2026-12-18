@@ -23,8 +23,8 @@ use asap_types::test_support::holes::hole_relation;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
     Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, Predictability, Query,
-    QueryRequirements, RepeatedDemand, RepeatingEntry, RepetitionInterval, TimestampMs,
-    WeightedValue, WorkloadError,
+    QueryDependency, QueryRequirements, RepeatedDemand, RepeatingEntry, RepetitionInterval,
+    TimestampMs, WeightedValue, WorkloadError,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -405,4 +405,59 @@ fn a_quantile_level_outside_the_unit_interval_is_an_invalid_domain() {
     assert!(invalid_domain(levels(&[0.5, 1.5])));
     assert!(invalid_domain(levels(&[-0.1, 0.5])));
     assert!(!invalid_domain(levels(&[0.0, 0.5, 1.0])));
+}
+
+/// The three-query workload over `roots` (binder of `$Y`, its reader
+/// binding `$U`, the reader of `$U`), declaring `holes`.
+fn parsed_chain(holes: &[Hole], roots: Vec<QueryRoot>) -> ParsedWorkload {
+    let mut json = workload_json(Some(holes));
+    json["query_workload"]["repeating_queries"]
+        .as_array_mut()
+        .unwrap()
+        .push(entry_json(READER));
+    ParsedWorkload::from_roots(serde_json::from_value(json).unwrap(), roots).unwrap()
+}
+
+/// A query starts after the query binding a hole it reads: q1 binding
+/// `$Y` and q2 reading it give (0, 1); a chain q1 → q2 → q3 (`$Y`, then
+/// `$U` bound by q2) gives (0, 1) and (1, 2); a hole the asker binds gives
+/// none.
+#[test]
+fn dependencies_follow_the_holes_their_queries_read() {
+    let dependency = |upstream, dependent| QueryDependency {
+        upstream,
+        dependent,
+    };
+    assert_eq!(
+        parsed(&[y(3)], triage_roots()).query_dependencies(),
+        vec![dependency(0, 1)]
+    );
+    let u = Hole {
+        id: HoleId::new("triage.U"),
+        bound_by: HoleSource::Upstream {
+            query_index: 1,
+            output_positions: vec![1],
+        },
+        ..y(20)
+    };
+    let chain = parsed_chain(
+        &[y(3), u],
+        vec![
+            QueryRoot::Operator(scan("flows")),
+            reads("auth", "triage.Y"),
+            reads("flows", "triage.U"),
+        ],
+    );
+    assert_eq!(
+        chain.query_dependencies(),
+        vec![dependency(0, 1), dependency(1, 2)]
+    );
+    let asked = Hole {
+        bound_by: HoleSource::Asker,
+        ..y(1)
+    };
+    assert_eq!(
+        parsed(&[asked], triage_roots()).query_dependencies(),
+        vec![]
+    );
 }

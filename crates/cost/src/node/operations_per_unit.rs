@@ -58,6 +58,7 @@
 )]
 
 use asap_types::ir::operator::AggIntent;
+use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ScalarExpr, Slot};
 use asap_types::summary_type::{
@@ -92,11 +93,17 @@ pub(crate) const FILTER_OPERATIONS_PER_ROW: f64 = 1.0;
 /// equality's one (see `FILTER_OPERATIONS_PER_ROW`; fitted 2.4).
 pub(crate) const FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE: f64 = 2.4;
 
+/// The most comparisons an IN-list of constants is charged: a longer list is one
+/// hash lookup per row, whatever its length. 1 + 3 x 2.4 = 8.2 ns, where a lookup
+/// measured 3 to 11 ns per row of text with up to 3,000 distinct values and about 7
+/// of integers.
+const MOST_COMPARED_VALUES_OF_AN_IN_LIST: u32 = 3;
+
 /// The operations one row read costs a filter, or a scan's predicates,
 /// evaluating `predicates` (their conjunction): `FILTER_OPERATIONS_PER_ROW`
 /// and `FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE` per value each row is
 /// compared with ([`compared_values`]). None without a predicate. Example:
-/// `host IN (10 values)` costs 1 + 10 x 2.4 = 25 per row.
+/// `host IN (2 values)` costs 1 + 2 x 2.4 = 5.8 per row, `host IN (10 values)` 8.2.
 pub(crate) fn filter_terms_per_row<'e, C: 'e, Col: 'e>(
     predicates: impl IntoIterator<Item = &'e ScalarExpr<C, Col>>,
 ) -> NodeCostTerms {
@@ -105,8 +112,8 @@ pub(crate) fn filter_terms_per_row<'e, C: 'e, Col: 'e>(
 
 /// [`filter_terms_per_row`] with each row also compared with
 /// `bound_values` values when given: a hole's key selection pushed into a
-/// scan, charged as `key IN (the bound values)` is. Example: `$Y` of 5
-/// hosts and no predicate costs 1 + 5 x 2.4 = 13 per row.
+/// scan, charged as `key IN (the bound values)` is. Example: `$Y` of 2
+/// hosts and no predicate costs 1 + 2 x 2.4 = 5.8 per row, of 5 hosts 8.2.
 pub(crate) fn filter_terms_per_row_with_bound_values<'e, C: 'e, Col: 'e>(
     predicates: impl IntoIterator<Item = &'e ScalarExpr<C, Col>>,
     bound_values: Option<u64>,
@@ -115,8 +122,12 @@ pub(crate) fn filter_terms_per_row_with_bound_values<'e, C: 'e, Col: 'e>(
     if predicates.peek().is_none() && bound_values.is_none() {
         return NodeCostTerms::default();
     }
+    // A hole's bound values are looked up in a hash set, as an IN-list of
+    // constants is: at most `MOST_COMPARED_VALUES_OF_AN_IN_LIST`.
     let values: f64 = predicates.map(compared_values).sum::<f64>()
-        + bound_values.map_or(0.0, |values| values as f64);
+        + bound_values.map_or(0.0, |values| {
+            (values as f64).min(f64::from(MOST_COMPARED_VALUES_OF_AN_IN_LIST))
+        });
     let terms = NodeCostTerms::of(CostConstant::FilterOperationsPerRow, 1.0);
     match values > 0.0 {
         true => terms.plus(CostConstant::FilterOperationsPerRowPerComparedValue, values),
@@ -124,13 +135,26 @@ pub(crate) fn filter_terms_per_row_with_bound_values<'e, C: 'e, Col: 'e>(
     }
 }
 
+/// The literal `expression` is, if one.
+fn literal<C, Col>(expression: &ScalarExpr<C, Col>) -> Option<&ScalarValue> {
+    if let ScalarExpr::Literal(value) = expression {
+        Some(value)
+    } else {
+        None
+    }
+}
+
 /// The values a row is compared with evaluating `predicate`: an IN-list's
-/// values, one per comparison, null test or subquery membership, summed
+/// (of constants at most [`MOST_COMPARED_VALUES_OF_AN_IN_LIST`], one hash
+/// lookup), one per comparison, null test or subquery membership, summed
 /// over a conjunction or disjunction; a literal, a column or a computed
 /// value compares nothing.
 fn compared_values<C, Col>(predicate: &ScalarExpr<C, Col>) -> f64 {
     match predicate {
-        ScalarExpr::InList { list, .. } => list.len() as f64,
+        ScalarExpr::InList { list, .. } => match list.iter().all(|item| literal(item).is_some()) {
+            true => (list.len() as f64).min(f64::from(MOST_COMPARED_VALUES_OF_AN_IN_LIST)),
+            false => list.len() as f64,
+        },
         ScalarExpr::Compare { .. }
         | ScalarExpr::IsNull(_)
         | ScalarExpr::IsNotNull(_)

@@ -37,6 +37,10 @@ pub enum HoleDomain {
     Relation {
         schema: Schema,
         max_rows: u64,
+        /// The rows a binding is expected to hold, which the cost model
+        /// reads: one for a hole the asker binds, the binder's `KEYS ~n` in
+        /// SIL, at most `max_rows`; `None` (the cost model reads `max_rows`)
+        /// without `KEYS`.
         expected_rows: Option<u64>,
         /// Whether the bound rows are the heaviest values of the binding
         /// column by row count: its upstream is a count-ranked top-k

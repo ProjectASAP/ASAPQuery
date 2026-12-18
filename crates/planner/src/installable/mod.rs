@@ -42,7 +42,8 @@ use asap_types::ir::HoleId;
 use asap_types::stages::Lifetime;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    AssumedDataFact, DataWorkload, Hole, HoleDomain, HoleSource, QueryWorkloadEntry,
+    AssumedDataFact, DataWorkload, Hole, HoleDomain, HoleSource, QueryDependency, QueryWorkload,
+    QueryWorkloadEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -196,6 +197,12 @@ pub struct SelectedPlanReport {
     /// exact); omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optimality_gap: Option<asap_stage3_plan_selection::OptimalityGap>,
+    /// Under cost model 1, the latency targets (`max_latency_ms`, group
+    /// latency bounds) the plan is predicted to exceed: those no plan meets,
+    /// or none together with the others, and group targets across queries
+    /// planned apart. Omitted when empty: every target is met.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceeded_latency_targets: Vec<asap_cost::ExceededLatencyTarget>,
 }
 
 /// What Stage 3 predicts the selected plan uses, per second of wall time
@@ -437,9 +444,10 @@ pub(crate) fn plan_parsed(
     let (installable, mut report) = installable_with_report(
         output.plan,
         &entries,
+        parsed.query_workload(),
+        &parsed.query_dependencies(),
         &data,
         models.cost_inputs,
-        &parsed.query_workload().holes,
     )?;
     report.optimality_gap = output.optimality_gap;
     Ok((installable, report))
@@ -453,10 +461,12 @@ pub(crate) fn plan_parsed(
 pub(crate) fn installable_with_report(
     plan: PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
+    query_workload: &QueryWorkload,
+    query_dependencies: &[QueryDependency],
     data: &DataWorkload,
     cost_inputs: &asap_cost::CostInputs,
-    holes: &[Hole],
 ) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
+    let holes = &query_workload.holes;
     let (cost, _) = asap_cost::plan_cost(&plan, entries, data, cost_inputs, holes).map_err(
         |(node_id, error)| {
             PlanError::Installable(InstallablePlanError::PlanCostFailed {
@@ -466,8 +476,18 @@ pub(crate) fn installable_with_report(
         },
     )?;
     let assumed_data_facts = assumed_data_facts(&plan, &cost, data);
+    let mut report = selected_plan_report(&cost, assumed_data_facts);
+    report.exceeded_latency_targets = asap_cost::exceeded_latency_targets(
+        &plan,
+        &cost,
+        entries,
+        &query_workload.group_latency_bounds,
+        query_dependencies,
+        data,
+        cost_inputs,
+    );
     let installable = installable_plan_of(plan, entries, holes).map_err(PlanError::Installable)?;
-    Ok((installable, selected_plan_report(&cost, assumed_data_facts)))
+    Ok((installable, report))
 }
 
 /// The installable plan of `plan`, the plan Stage 3 built for a workload
@@ -919,6 +939,7 @@ pub fn selected_plan_report(
         },
         assumed_data_facts,
         optimality_gap: None,
+        exceeded_latency_targets: Vec::new(),
     }
 }
 
