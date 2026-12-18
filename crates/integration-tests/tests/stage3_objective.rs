@@ -1391,3 +1391,140 @@ fn raw_data_kept_in_memory_is_charged_as_memory_at_its_bytes_per_row() {
     assert_equal("raw in memory", costs);
     assert!(!scans_raw_data(&selected), "{selected:#?}");
 }
+
+/// The plan Stage 3 selects for SQL `query`, exactly, every 10 s, over
+/// `flows(ts, user, host)` under `data` (a `data_workload` as JSON), with
+/// the MILP's optimum and its `plan_cost`, and the cost detail of each of
+/// its nodes.
+fn sql_plan_objective_and_plan_cost(
+    query: &str,
+    data: serde_json::Value,
+) -> (PhysicalASAPDAG, (f64, f64), Vec<String>) {
+    use asap_types::ir::schema::{DataType, Field, Schema};
+    let w: PlanningWorkload = serde_json::from_value(serde_json::json!({
+        "query_workload": {
+            "language": {"sql": "datafusion_sql"},
+            "repeating_queries": [{
+                "query": query,
+                "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+                "requirements": {"accuracy": {"max_error": 0.0, "failure_probability": 0.0}},
+                "predictability": {"predictable": {"known_at": null}},
+            }],
+        },
+        "data_workload": data,
+    }))
+    .unwrap();
+    let catalog = asap_frontend_sql::SqlCatalog::new().with_table(
+        "flows",
+        Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("user", DataType::Utf8, false),
+                Field::plain("host", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        ),
+    );
+    let entries: Vec<_> = w.query_workload.entries().collect();
+    let data = w.data_workload.clone().unwrap();
+    let roots = asap_planner_cli::planning_stages::lower_sql_roots(&w, &catalog).unwrap();
+    let run = run_planning_stages_over(roots, &entries, &data, PlanningModels::builtin()).unwrap();
+    let (plan, selection) = run.run.selection.as_ref().expect("a plan is selected");
+    let (cost, _) =
+        asap_cost::plan_cost(plan, &entries, &data, &CostInputs::default(), &[]).unwrap();
+    (
+        plan.clone(),
+        (
+            selection
+                .selected_plan_cost_per_second
+                .expect("cost model 1"),
+            cost.cost_per_second.expect("cost model 1"),
+        ),
+        cost.per_node
+            .values()
+            .map(|node| node.detail.clone())
+            .collect(),
+    )
+}
+
+/// Whether one of `details` merges states into `groups` groups.
+fn merges_into(details: &[String], groups: u64) -> bool {
+    let into = format!("states into {groups};");
+    details.iter().any(|detail| detail.contains(&into))
+}
+
+/// The count by user over the last 10 minutes of `flows`.
+const USERS_IN_10_MINUTES: &str = "SELECT user, count(*) AS c FROM flows \
+    WHERE ts > now() - INTERVAL '10 minutes' GROUP BY user";
+
+/// Whether `plan` reads a chain's windows through a `TimeRangeCover`.
+fn reads_a_cover(plan: &PhysicalASAPDAG) -> bool {
+    plan.nodes.iter().any(|node| {
+        matches!(
+            node.payload,
+            PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::TimeRangeCover { .. })
+        )
+    })
+}
+
+/// [`USERS_IN_10_MINUTES`] every 10 s over `flows` (1,000 rows a second
+/// at random over 20,000 users). Its plan reads a 10 s chain of counts by
+/// user through a 10 min cover, merged by user and finalized. The chain's
+/// two candidates (built at ingestion time, built at query time) count the
+/// same groups per window, so the merge above the cover is costed the same
+/// in the MILP and in `plan_cost` (the MILP charged 15.68/s for a plan
+/// `plan_cost` charged 9.77/s: the merge and finalize at the query-time
+/// chain's 20,000 groups instead of one window's 10,000).
+#[test]
+fn the_objective_is_the_plan_cost_on_a_chain_read_through_a_cover() {
+    let (plan, costs, _) = sql_plan_objective_and_plan_cost(
+        USERS_IN_10_MINUTES,
+        serde_json::json!({
+            "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+            "sources": {"flows": {"distinct_values_per_label": {"user": 20000}, "rows_held": 100_000_000}},
+        }),
+    );
+    assert!(reads_a_cover(&plan), "{plan:#?}");
+    assert_equal("chain read through a cover", costs);
+}
+
+/// [`USERS_IN_10_MINUTES`] over periodic series (20,000, one per user,
+/// each every 15 s): a 10 s window holds 13,333 of them, while its 60 s
+/// and 300 s windows hold all 20,000. The merge over the cover outputs the
+/// 20,000 users the range reaches, as the query-time count does (it
+/// output the levels' mean, about 17,650).
+#[test]
+fn the_objective_is_the_plan_cost_on_a_cover_over_periodic_series() {
+    let (plan, costs, details) = sql_plan_objective_and_plan_cost(
+        USERS_IN_10_MINUTES,
+        serde_json::json!({
+            "arrival": {"ingesting": {"rows_per_second": 1333.3333}},
+            "sources": {"flows": {"distinct_values_per_label": {"user": 20000},
+                "series_count": 20000, "sample_interval": 15000, "rows_held": 100_000_000}},
+        }),
+    );
+    assert!(reads_a_cover(&plan), "{plan:#?}");
+    assert!(merges_into(&details, 20_000), "{details:#?}");
+    assert_equal("cover over periodic series", costs);
+}
+
+/// The count by user of 2 of `flows`' 4 hosts (20,000 series, 1,000 rows a
+/// second): the hosts keep 10,000 of the series, so 10 min of a chain's
+/// windows reach at most 10,000 users, though `host` is not among the
+/// chain's columns (the merge counted the 20,000 users of every host).
+#[test]
+fn the_objective_is_the_plan_cost_when_a_chain_drops_its_restricted_column() {
+    let (plan, costs, details) = sql_plan_objective_and_plan_cost(
+        "SELECT user, count(*) AS c FROM flows \
+         WHERE ts > now() - INTERVAL '10 minutes' AND host IN ('a', 'b') GROUP BY user",
+        serde_json::json!({
+            "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+            "sources": {"flows": {"distinct_values_per_label": {"user": 20000, "host": 4},
+                "series_count": 20000, "rows_held": 100_000_000}},
+        }),
+    );
+    assert!(reads_a_cover(&plan), "{plan:#?}");
+    assert!(merges_into(&details, 10_000), "{details:#?}");
+    assert_equal("restricted column dropped by a chain", costs);
+}

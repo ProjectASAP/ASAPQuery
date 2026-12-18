@@ -1180,6 +1180,12 @@ fn logical_output<'a: 'b, 'b, 'c>(
             .output_facts
             .unchanged_columns
             .retain(|column| usage.output_facts.unchanged_columns.contains(column));
+        // Keys bounded by every candidate, at the most groups any takes.
+        known.output_facts.key_group_count_bound = known
+            .output_facts
+            .key_group_count_bound
+            .zip(usage.output_facts.key_group_count_bound)
+            .map(|(known, other)| known.max(other));
         // A column restricted by every candidate, at the most values any
         // keeps: the baseline is the most any outputs.
         keep_columns_restricted_in(
