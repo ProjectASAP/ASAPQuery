@@ -21,12 +21,15 @@ use asap_accuracy::{
 };
 use asap_frontend_promql::lower_promql_query_workload;
 use asap_frontend_sil::parse_intents;
+use asap_frontend_sil::Intent;
 use asap_frontend_sql::lower_sql;
 use asap_planner::intent::{
-    lower_intents_with_holes, IntentError, IntentPlanningMode, IntentPlanningOptions,
-    IntentsWithHoles,
+    lower_intents_with_holes, plan_intents, IntentError, IntentPlan, IntentPlanningMode,
+    IntentPlanningOptions, IntentsWithHoles,
 };
-use asap_planner::{optimize, OptimizationInput, PlanningModels, SqlCatalog, Stage1ToStage3Pass};
+use asap_planner::{
+    optimize, OptimizationInput, PlanningModels, SelectedPlanReport, SqlCatalog, Stage1ToStage3Pass,
+};
 use asap_stage0_memo::memo_of_queries;
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
@@ -39,6 +42,7 @@ use asap_types::ir::{
     ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, OperatorResultKind, Predicate,
     QueryRoot, ScalarExpr, TimeRangeKind,
 };
+use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
 use asap_types::stages::{
     BindingTime, CandidateForMemoGroupId, HoleServing, LogicalASAPMemoCandidates, Memo, MemoGroup,
     MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
@@ -184,6 +188,44 @@ pub(super) async fn with_holes(name: &str, queries: &str) -> Lowered {
     lowered_text(&intent_text(name, queries))
         .await
         .expect("the intent lowers with holes")
+}
+
+/// The planning modes, each searching a superset of the plans of the one
+/// before it.
+pub(super) const MODES: [IntentPlanningMode; 3] = [
+    IntentPlanningMode::QueryAtATime,
+    IntentPlanningMode::IntentOnDemandHoles,
+    IntentPlanningMode::IntentFull,
+];
+
+/// `intents` planned over `catalog` and `data` with `models` in `mode`.
+pub(super) async fn plan_in_mode(
+    intents: &[Intent],
+    catalog: &SqlCatalog,
+    data: &DataWorkload,
+    models: PlanningModels<'_>,
+    mode: IntentPlanningMode,
+) -> Result<(IntentPlan, SelectedPlanReport), IntentError> {
+    let options = IntentPlanningOptions {
+        mode,
+        ..Default::default()
+    };
+    plan_intents(intents, catalog, data, models, &options).await
+}
+
+/// The ids of `dag`'s hole relation nodes of `hole`.
+pub(super) fn hole_relation_nodes(dag: &PhysicalASAPDAG, hole: &str) -> Vec<usize> {
+    dag.nodes
+        .iter()
+        .filter(|node| {
+            matches!(
+                &node.payload,
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::HoleRelation { id, .. })
+                    if id.0 == hole
+            )
+        })
+        .map(|node| node.id)
+        .collect()
 }
 
 pub(super) fn query<'a>(lowered: &'a Lowered, query_id: &str) -> &'a LoweredQuery {
@@ -511,32 +553,25 @@ async fn an_in_list_hole_lowers_to_a_semi_join() {
     assert!(holes_of(&p, query(&p, "q1")).is_empty());
 }
 
-/// T89. No plan of any lowering fixture, in any planning mode, holds a
-/// query parameter.
+/// No plan of any lowering fixture, in any planning mode, holds a query
+/// parameter.
 #[tokio::test]
 async fn no_sentinel_or_query_parameter_reaches_any_plan() {
-    // `max(host)` (q0 of `H_Q0`) has no update the in-repo executor runs
-    // over Utf8, so that fixture does not install; its holes plan as
-    // `THR_GT`'s do (#1622).
+    // `max(host)` (q0 of `H_Q0`) has no update the executor runs over Utf8,
+    // so that fixture does not install (#1622); its holes plan as `THR_GT`'s
+    // do.
     for (name, text) in lowering_fixtures()
         .into_iter()
         .filter(|(_, text)| !text.contains("max(host)"))
     {
         let intents = parse_intents(&intent_text(name, &text)).expect("a well-formed intent");
-        for mode in [
-            IntentPlanningMode::QueryAtATime,
-            IntentPlanningMode::IntentOnDemandHoles,
-            IntentPlanningMode::IntentFull,
-        ] {
-            let (plan, _) = asap_planner::intent::plan_intents(
+        for mode in MODES {
+            let (plan, _) = plan_in_mode(
                 &intents,
                 &catalog(),
                 &data(),
                 PlanningModels::builtin(),
-                &IntentPlanningOptions {
-                    mode,
-                    ..Default::default()
-                },
+                mode,
             )
             .await
             .unwrap_or_else(|error| panic!("{mode:?} {text}: {error}"));
@@ -715,8 +750,8 @@ async fn one_variable_read_twice_is_one_hole_relation() {
     );
 }
 
-/// T90 (was T17). A hole under `OR` has no semi-join to stand for it: the
-/// intent is refused with `UnsupportedHoleShape`, its reason naming `OR`.
+/// A hole under `OR` has no semi-join to stand for it: the intent is
+/// refused with `UnsupportedHoleShape`, its reason naming `OR`.
 #[tokio::test]
 async fn unsupported_hole_shapes_are_refused_with_their_reason() {
     let text = intent_text(
@@ -751,8 +786,7 @@ pub(super) const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FR
 /// reading choice hole `{query_id}.c0`: its first alternative (`q7#0`) with
 /// the slot at `key` replaced by the hole, the hole declared with the
 /// choice's alternatives. The lowering plans each alternative as its own
-/// query; the memo and Pass 2 still take a choice hole (step 5 lowers to
-/// it).
+/// query; the memo and Pass 2 take a choice hole directly.
 pub(super) async fn with_choice_holes(
     name: &str,
     queries: &str,
@@ -1104,10 +1138,6 @@ async fn binding_time_is_the_latest_input() {
             root: q1,
         },
     );
-    let p = Lowered {
-        queries: p.queries,
-        holes: p.holes,
-    };
     let memo = memo(&p);
     assert_eq!(bt(&memo, index_of(&p, "q5")), BindingTime::Ask);
     // The join with `$Y` sits above the window, whose range the asker
@@ -1169,12 +1199,9 @@ async fn a_hole_free_subtree_is_shared_with_hole_free_queries() {
     );
 }
 
-/// T31 (I2). Two readers of one hole over different windows (10 minutes and
-/// 1 hour) share the scan and the hole relation; the semi-join sits above
-/// each window, so there is one join group per window, each bound each
-/// round. (Before the join moved above the window, both shared one
-/// `auth ⋉ Y` group; the window it now sits on is shared with readers
-/// without the hole instead.)
+/// Two readers of one hole over different windows (10 minutes and 1 hour)
+/// share the scan and the hole relation; the semi-join sits above each
+/// window, so there is one join group per window, each bound each round.
 #[tokio::test]
 async fn a_hole_shared_by_two_windows_shares_its_scan_and_relation() {
     let hour = TRIAGE_Q2
@@ -1558,6 +1585,22 @@ pub(super) fn sized_with_targets(
         .collect();
     let targets: Vec<Option<AccuracyTarget>> = targets.iter().cloned().map(Some).collect();
     passes_1_and_2(&roots, &targets, &lowered.holes, data, evidence)
+}
+
+/// [`passes_1_and_2`] over the one query `root` under `target` with hole
+/// table `holes`, over [`data`], with no measured accuracy.
+pub(super) fn passes_over_root(
+    root: Rc<OperatorNode>,
+    target: AccuracyTarget,
+    holes: &[Hole],
+) -> LogicalASAPMemoCandidates {
+    passes_1_and_2(
+        &[QueryRoot::Operator(root)],
+        &[Some(target)],
+        holes,
+        &data(),
+        &NoMeasuredGuarantees,
+    )
 }
 
 /// Pass 1 and Pass 2 (every listed θ) over the memo of `roots` with

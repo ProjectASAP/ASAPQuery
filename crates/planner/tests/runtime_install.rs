@@ -152,8 +152,8 @@ async fn the_plan_carries_stage3s_predicted_usage() {
 /// A query's latency counts what it reads, not the most its operators
 /// could: each is costed over the largest input it may read, less an edge
 /// share for a smaller one. Example 4b's p99 every minute takes 132.8 ms, so
-/// a 140 ms bound keeps its plan (10.58/s). Counted without that share it
-/// took over 150 ms, and the bound moved it to a plan of 13.12/s.
+/// a 140 ms bound keeps its plan; counted without that share, its latency
+/// would exceed 140 ms and the bound would force a costlier plan.
 #[tokio::test]
 async fn a_bound_the_cheapest_plan_meets_keeps_it() {
     let planned_within = |max_latency_ms: f64| async move {

@@ -1,11 +1,10 @@
-//! SIL free variables in PromQL queries (tests R1 to R6 of the test plan).
-//! A query written `PROMQL <text>` is a PromQL query. Its free variables
-//! stand at two positions: a label matcher's value set
-//! (`{host=~"$H"}`, a row hole bound by an upstream query) and a range or
-//! offset duration written as a weighted choice
-//! (`[{5m: 0.6, 1h: 0.4}]`, one query per alternative). The lowering
-//! with holes restores a label value set as the SQL path does: a
-//! semi-join with the hole's `HoleRelation`.
+//! SIL free variables in PromQL queries. A query written `PROMQL <text>` is
+//! a PromQL query. Its free variables stand at two positions: a label
+//! matcher's value set (`{host=~"$H"}`, a row hole bound by an upstream
+//! query) and a range or offset duration written as a weighted choice
+//! (`[{5m: 0.6, 1h: 0.4}]`, one query per alternative). The lowering with
+//! holes restores a label value set as the SQL path does: a semi-join with
+//! the hole's `HoleRelation`.
 //!
 //! Expected values are written by hand from the SIL text, never computed by
 //! the code under test.
@@ -14,7 +13,7 @@ use std::rc::Rc;
 
 use asap_frontend_sil::{parse_intents, HolePosition, SilError};
 use asap_planner::intent::{
-    lower_intents_with_holes, plan_intents, IntentError, IntentPlanningMode, IntentPlanningOptions,
+    lower_intents_with_holes, IntentError, IntentPlanningMode, IntentPlanningOptions,
 };
 use asap_planner::{plan_installable, FrontendInput, PlanningModels, SqlCatalog, UserInput};
 use asap_types::ir::operator::arguments::JoinKind;
@@ -27,11 +26,14 @@ use asap_types::workload::{
 };
 use serde_json::{json, Value};
 
-use super::sil_holes::{column, compare, holes_of, id, join_parts, joins_over, query, Lowered};
+use super::sil_holes::{
+    column, compare, holes_of, id, join_parts, joins_over, plan_in_mode, query, Lowered, MODES,
+};
+use super::sil_intents::round_query_of;
 
 /// `requests_total`: 300 series, one per host; `logins_total`: 3,000
 /// series over 300 hosts and 1,000 users. Counters sampled every second.
-fn data() -> DataWorkload {
+pub(super) fn data() -> DataWorkload {
     serde_json::from_value(json!({
         "arrival": {"ingesting": {"rows_per_second": 1000.0}},
         "sources": {
@@ -60,8 +62,8 @@ fn intent_text(queries: &str) -> String {
     format!("INTENT web EVERY 10s;\n{queries}")
 }
 
-/// `queries` lowered with their holes in the IR.
-async fn with_holes(queries: &str) -> Lowered {
+/// `queries` (intent `web`) lowered with their holes in the IR.
+pub(super) async fn with_holes(queries: &str) -> Lowered {
     let intents = parse_intents(&intent_text(queries)).expect("a well-formed intent");
     lower_intents_with_holes(
         &intents,
@@ -86,10 +88,10 @@ fn operators_of_kind(root: &Rc<OperatorNode>, kind: &str) -> Vec<Value> {
     found
 }
 
-/// R1. `PROMQL` marks a PromQL query, and a weighted choice in a range
-/// selector's brackets is one query per alternative (until choice holes are
-/// planned): `q2#0` over 5 minutes, `q2#1` over 1 hour, each reading `$H`
-/// through its semi-join; no choice hole is declared.
+/// `PROMQL` marks a PromQL query, and a weighted choice in a range
+/// selector's brackets is one query per alternative: `q2#0` over 5 minutes,
+/// `q2#1` over 1 hour, each reading `$H` through its semi-join; no choice
+/// hole is declared.
 #[tokio::test]
 async fn a_window_range_choice_is_one_query_per_alternative() {
     let intents = parse_intents(&intent_text(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")))
@@ -121,7 +123,7 @@ async fn a_window_range_choice_is_one_query_per_alternative() {
         .all(|hole| matches!(hole.domain, HoleDomain::Relation { .. })));
 }
 
-/// R2. `{host=~"$H"}` reads `$H` as a set of values (an IN-list hole) and
+/// `{host=~"$H"}` reads `$H` as a set of values (an IN-list hole) and
 /// lowers to a semi-join of the series on `host` with `H`'s relation:
 /// `[host Utf8]`, at most 100 rows (q1's top 100), expected 100 (q1's
 /// `KEYS ~100`), bound by q1's column 1.
@@ -167,8 +169,8 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
     }));
 }
 
-/// R3. A weighted choice after `offset` is one query per alternative,
-/// each with its own time shift. Needs the offset as a slot (#1609).
+/// A weighted choice after `offset` is one query per alternative,
+/// each with its own time shift.
 #[tokio::test]
 #[ignore = "needs TimeShift's offset as a slot (#1609)"]
 async fn an_offset_choice_is_a_time_shift_per_alternative() {
@@ -184,7 +186,7 @@ async fn an_offset_choice_is_a_time_shift_per_alternative() {
     }
 }
 
-/// R4. A free variable anywhere else in a PromQL query is refused by name:
+/// A free variable anywhere else in a PromQL query is refused by name:
 /// a metric name, a grouping label, a function, a bare duration, and a
 /// label matcher other than `=~`. So is a program mixing SQL and PromQL
 /// queries, which plans as one workload of one language.
@@ -253,7 +255,7 @@ fn promql_workload(query: &str) -> PlanningWorkload {
     .unwrap()
 }
 
-/// R4b. A quoted `$…` that is not a matcher's value set stays as written:
+/// A quoted `$…` that is not a matcher's value set stays as written:
 /// a `label_replace` replacement (`"$1"`) and a regex that names no
 /// variable (`=~"$^"`, the empty value).
 #[test]
@@ -269,7 +271,7 @@ fn a_dollar_outside_a_value_set_is_not_a_variable() {
     }
 }
 
-/// R5. The issue's q2 with its variables bound to values (`$H` to two
+/// The issue's q2 with its variables bound to values (`$H` to two
 /// hosts, the window choice to its 5-minute alternative) is the written-out
 /// PromQL, and plans, as a SIL intent, to the same plan and cost as the
 /// PromQL workload of that text. `$H` is written as the regex of its values,
@@ -297,15 +299,12 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
         "q1 EVERY 10s: PROMQL {bound} REQUIRE EXACT;"
     )))
     .unwrap();
-    let (planned, report) = plan_intents(
+    let (planned, report) = plan_in_mode(
         &alone,
         &SqlCatalog::new(),
         &data(),
         PlanningModels::builtin(),
-        &IntentPlanningOptions {
-            mode: IntentPlanningMode::IntentOnDemandHoles,
-            ..Default::default()
-        },
+        IntentPlanningMode::IntentOnDemandHoles,
     )
     .await
     .expect("a PromQL intent plans");
@@ -321,7 +320,7 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
     assert_eq!(report.cost_per_second, written.cost_per_second);
 }
 
-/// R6 and T109. The two-query intent (q1 binds `$H`, q2 reads it over a
+/// The two-query intent (q1 binds `$H`, q2 reads it over a
 /// 5-minute window) plans in each of the three modes: q2 reads hole
 /// `web.H` (at most 100 rows) through a semi-join with its hole relation.
 /// A rate over a counter has no key
@@ -335,30 +334,18 @@ q2: PROMQL sum by (user) (rate(logins_total{{host=~\"$H\"}}[5m])) REQUIRE EXACT;
     );
     let intents = parse_intents(&intent_text(&queries)).unwrap();
     let mut costs = Vec::new();
-    for mode in [
-        IntentPlanningMode::QueryAtATime,
-        IntentPlanningMode::IntentOnDemandHoles,
-        IntentPlanningMode::IntentFull,
-    ] {
-        let (planned, report) = plan_intents(
+    for mode in MODES {
+        let (planned, report) = plan_in_mode(
             &intents,
             &SqlCatalog::new(),
             &data(),
             PlanningModels::builtin(),
-            &IntentPlanningOptions {
-                mode,
-                ..Default::default()
-            },
+            mode,
         )
         .await
         .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
         assert!(report.cost_per_second.is_some(), "{mode:?}");
-        let q2 = planned
-            .intent_rounds
-            .iter()
-            .flat_map(|round| &round.queries)
-            .find(|query| query.query_id == "q2")
-            .expect("q2 is in a round");
+        let q2 = round_query_of(&planned, "q2");
         assert_eq!(q2.holes, [HoleId::new("web.H")], "{mode:?}");
         let installed = &planned.plan.holes;
         assert_eq!(installed.len(), 1, "{mode:?}");

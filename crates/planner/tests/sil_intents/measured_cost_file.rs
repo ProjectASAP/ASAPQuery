@@ -15,11 +15,15 @@ use std::path::PathBuf;
 
 use asap_cost::{CostInputs, NodeCostSource};
 use asap_planner::intent::{plan_intents, IntentPlan, IntentPlanningMode, IntentPlanningOptions};
-use asap_planner::{DeploymentCapabilities, PlanningModels, SelectedPlanReport, SqlCatalog};
+use asap_planner::{
+    DeploymentCapabilities, PlanningModels, PredictedNodeUsage, SelectedPlanReport, SqlCatalog,
+};
 use asap_types::ir::operator::OperatorKind;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::workload::DataWorkload;
+
+use super::MODES;
 
 /// The repository's measured cost files.
 fn cost_file_dir() -> PathBuf {
@@ -96,12 +100,6 @@ async fn planned(
         .await
         .unwrap_or_else(|error| panic!("{intent} plans: {error}"))
 }
-
-const MODES: [IntentPlanningMode; 3] = [
-    IntentPlanningMode::QueryAtATime,
-    IntentPlanningMode::IntentOnDemandHoles,
-    IntentPlanningMode::IntentFull,
-];
 
 /// Whether `measured` is within `ratio` of `predicted`, either way.
 fn within(predicted: f64, measured: f64, ratio: f64) -> bool {
@@ -209,31 +207,26 @@ async fn binding_free_queries_are_predicted_within_one_and_a_half_times_measured
     }
 }
 
-/// The plan's ingestion-time CPU, in ms per second.
-fn ingestion_ms_per_second(report: &SelectedPlanReport) -> f64 {
+/// The plan's ingestion-time nodes: the state it keeps as rows arrive.
+fn ingestion_nodes(report: &SelectedPlanReport) -> impl Iterator<Item = &PredictedNodeUsage> {
     report
         .predicted_usage
         .per_node
         .iter()
         .filter(|node| node.timing == ExecutionTiming::IngestionTime)
-        .map(|node| node.cpu_core_seconds_per_second * 1_000.0)
-        .sum()
 }
 
-/// The plan's ingestion-time nodes: the state it keeps as rows arrive.
-fn ingestion_nodes(report: &SelectedPlanReport) -> usize {
-    report
-        .predicted_usage
-        .per_node
-        .iter()
-        .filter(|node| node.timing == ExecutionTiming::IngestionTime)
-        .count()
+/// The plan's ingestion-time CPU, in ms per second.
+fn ingestion_ms_per_second(report: &SelectedPlanReport) -> f64 {
+    ingestion_nodes(report)
+        .map(|node| node.cpu_core_seconds_per_second * 1_000.0)
+        .sum()
 }
 
 /// Whether the full-intent plan keeps state for its dependent queries that
 /// the on-demand plan reads at query time: more ingestion-time nodes.
 fn keeps_state_for_dependents(full: &SelectedPlanReport, on_demand: &SelectedPlanReport) -> bool {
-    ingestion_nodes(full) > ingestion_nodes(on_demand)
+    ingestion_nodes(full).count() > ingestion_nodes(on_demand).count()
 }
 
 /// The ingestion-time CPU, in ms per second, of the state the plan keeps

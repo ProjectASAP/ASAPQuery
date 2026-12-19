@@ -1,13 +1,13 @@
-//! Holes step 4b: per-binding readouts (R3) and threshold readouts (R2),
-//! and the accuracy of what they serve (T50 to T53, T56 moved from step
-//! 3). A per-binding readout is a `SummaryJoin`: one estimate per row of
-//! the hole relation, read from a state kept over a static input.
+//! Per-binding readouts (R3) and threshold readouts (R2), and the accuracy
+//! of what they serve. A per-binding readout is a `SummaryJoin`: one
+//! estimate per row of the hole relation, read from a state kept over a
+//! static input.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asap_accuracy::{ErrorMetricsOfMemo, NoMeasuredGuarantees};
+use asap_accuracy::ErrorMetricsOfMemo;
 use asap_stage0_memo::memo_of_queries;
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
@@ -16,9 +16,7 @@ use asap_types::ir::operator::{AggIntent, Reduction};
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
-use asap_types::ir::{
-    ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot, TimeRangeKind,
-};
+use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot};
 use asap_types::stages::{
     CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
     OriginOfCandidateForMemoGroup,
@@ -28,11 +26,12 @@ use asap_types::test_support::holes::hole_relation;
 use asap_types::workload::{Hole, HoleDomain};
 
 use super::holes_lift::{
-    exact_count, expression, fine_state, key_selections, names, pruned, reads_holes, triage,
+    exact_count, expression, fine_state, key_selections, measure_over, names, pruned, reads_holes,
+    sized_intent, triage,
 };
 use super::sil_holes::{
-    column, compare, data, join, passes_1_and_2, relation_hole, scan, sized, with_holes, BYTES,
-    HOST, THR_Q1, TRIAGE_Q1, WIDTH,
+    column, compare, data, join, passes_over_root, relation_hole, scan, BYTES, HOST, THR_Q1,
+    TRIAGE_Q1, WIDTH,
 };
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -209,49 +208,30 @@ fn count_reads_readout(memo: &Memo, readout: MemoGroupId) -> bool {
     })
 }
 
-/// `count(*)` over `auth ⋉ relation on pred` within 10 minutes:
-/// `TimeRange(10m, auth) ⋉ relation` as SIL lowers it when
-/// `join_above_window`, else `TimeRange(10m, auth ⋉ relation)`. The rules
-/// take either.
+/// `count(*)` over `auth ⋉ relation on pred` within 10 minutes
+/// ([`measure_over`]).
 fn global_count_over(
     pred: ScalarExpr,
     relation: Rc<OperatorNode>,
     join_above_window: bool,
 ) -> Rc<OperatorNode> {
-    let windowed = |child| {
-        Rc::new(
-            OperatorNode::new(Operator::NonASAP(NonASAPOp::TimeRange {
-                range: Slot::Value(Duration::from_secs(600)),
-                kind: TimeRangeKind::Range,
-                child,
-            }))
-            .expect("a window"),
-        )
-    };
-    let window = match join_above_window {
-        true => join(JoinKind::Semi, pred, windowed(scan("auth")), relation),
-        false => windowed(join(JoinKind::Semi, pred, scan("auth"), relation)),
-    };
-    Rc::new(
-        OperatorNode::new(Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Slot::Value(Reduction::by(vec![])),
-            measures: vec![Slot::Value(AggIntent::Count)],
-            output_names: vec!["n".into()],
-            filters: vec![],
-            having: None,
-            child: window,
-        }))
-        .expect("a global count"),
+    measure_over(
+        AggIntent::Count,
+        vec![],
+        Slot::Value(Duration::from_secs(600)),
+        pred,
+        relation,
+        join_above_window,
     )
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────
 
-/// T80. A per-binding readout reads one estimate per bound row: the count
-/// over the hosts in `$Y` is the sum of one Count-Min over `host` (one
-/// state, `K = ∅`, kept over the last 10 minutes of `auth`) read for
-/// `ItemFrequency` at each row of `Y`. Its rows are `Y`'s columns then the
-/// estimate, and the state reads no hole.
+/// A per-binding readout reads one estimate per bound row: the count over
+/// the hosts in `$Y` is the sum of one Count-Min over `host` (one state,
+/// `K = ∅`, kept over the last 10 minutes of `auth`) read for
+/// `ItemFrequency` at each row of `Y`. Its rows are `Y`'s columns then the estimate, and
+/// the state reads no hole.
 #[tokio::test]
 async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     let logical = triage(
@@ -292,8 +272,8 @@ async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     );
 }
 
-/// T81. A sum in absolute error over rows a hole relation bounds scales
-/// the error by the relation's `max_rows`: over `$Y` (at most 3 rows) its
+/// A sum in absolute error over rows a hole relation bounds scales the
+/// error by the relation's `max_rows`: over `$Y` (at most 3 rows) its
 /// contract is β = 3. Over an unbounded input (`auth`) it has none, as
 /// today.
 #[test]
@@ -365,10 +345,10 @@ fn a_sum_over_bound_rows_scales_the_absolute_error_by_max_rows() {
     assert_eq!(contract_of_root(sum_of(semi, BYTES), &declared), None);
 }
 
-/// T82. A per-host threshold `host = Y.host AND bytes > Y.thresh` (IR
-/// only, as T5) reads, per row of `Y`, the count of values above the row's
-/// threshold from the KLL over `bytes` kept for that row's host: the KLL's
-/// exact count minus its rank at the threshold.
+/// A per-host threshold `host = Y.host AND bytes > Y.thresh` (IR only)
+/// reads, per row of `Y`, the count of values above the row's threshold
+/// from the KLL over `bytes` kept for that row's host: the KLL's exact
+/// count minus its rank at the threshold.
 #[test]
 fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
     let thresholds = Schema::new(vec![
@@ -384,13 +364,7 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
             hole_relation("t.Y", &thresholds),
             join_above_window,
         );
-        let logical = passes_1_and_2(
-            &[QueryRoot::Operator(root)],
-            &[Some(absolute(0.01))],
-            &[relation_hole("t.Y", &thresholds)],
-            &data(),
-            &NoMeasuredGuarantees,
-        );
+        let logical = passes_over_root(root, absolute(0.01), &[relation_hole("t.Y", &thresholds)]);
         let memo = &logical.memo;
         let readouts = per_binding_readouts(memo);
         let rank = readouts
@@ -425,9 +399,9 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
     }
 }
 
-/// T87. A threshold without equal columns is read only from a one-row
-/// hole: over a `$T` of up to 3 rows a row counts once (for the lowest
-/// threshold) where a sum over the rows would count it up to 3 times, so no
+/// A threshold without equal columns is read only from a one-row hole: over
+/// a `$T` of up to 3 rows a row counts once (for the lowest threshold)
+/// where a sum over the rows would count it up to 3 times, so no
 /// per-binding readout is added.
 #[test]
 fn a_threshold_over_several_rows_is_refused() {
@@ -438,12 +412,10 @@ fn a_threshold_over_several_rows_is_refused() {
             hole_relation("t.T", &thresholds),
             join_above_window,
         );
-        let logical = passes_1_and_2(
-            &[QueryRoot::Operator(root)],
-            &[Some(absolute(0.01))],
+        let logical = passes_over_root(
+            root.clone(),
+            absolute(0.01),
             &[relation_hole("t.T", &thresholds)],
-            &data(),
-            &NoMeasuredGuarantees,
         );
         assert!(
             per_binding_readouts(&logical.memo).is_empty(),
@@ -460,27 +432,16 @@ fn a_threshold_over_several_rows_is_refused() {
             },
             ..relation_hole("t.T", &thresholds)
         };
-        let root = global_count_over(
-            compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
-            hole_relation("t.T", &thresholds),
-            join_above_window,
-        );
-        let logical = passes_1_and_2(
-            &[QueryRoot::Operator(root)],
-            &[Some(absolute(0.01))],
-            &[one_row],
-            &data(),
-            &NoMeasuredGuarantees,
-        );
+        let logical = passes_over_root(root, absolute(0.01), &[one_row]);
         assert!(per_binding_readouts(&logical.memo)
             .iter()
             .any(|readout| readout.query == StatisticKind::Rank));
     }
 }
 
-/// T88. With `$Y` of `(host, user)` and `host = Y.host`, a host bound
-/// with two users is one bound key: the readout reads `$Y`'s distinct
-/// hosts (`Dedup` by the host column alone), so its count is summed once.
+/// With `$Y` of `(host, user)` and `host = Y.host`, a host bound with two
+/// users is one bound key: the readout reads `$Y`'s distinct hosts (`Dedup`
+/// by the host column alone), so its count is summed once.
 #[test]
 fn a_binding_is_deduplicated_by_its_bound_key() {
     let pairs = Schema::new(vec![
@@ -493,13 +454,7 @@ fn a_binding_is_deduplicated_by_its_bound_key() {
             hole_relation("t.Y", &pairs),
             join_above_window,
         );
-        let logical = passes_1_and_2(
-            &[QueryRoot::Operator(root)],
-            &[Some(absolute(0.01))],
-            &[relation_hole("t.Y", &pairs)],
-            &data(),
-            &NoMeasuredGuarantees,
-        );
+        let logical = passes_over_root(root, absolute(0.01), &[relation_hole("t.Y", &pairs)]);
         let memo = &logical.memo;
         let readout = per_binding_readouts(memo)
             .into_iter()
@@ -517,13 +472,13 @@ fn a_binding_is_deduplicated_by_its_bound_key() {
     }
 }
 
-/// T86. A binder whose bound column repeats (q1's top 3 `(host, user)`
-/// pairs binding `host`) may bind a host twice; the per-binding readout
-/// reads `$Y`'s distinct hosts (`Dedup` by the bound key), so each host's
-/// count is summed once, as the semi-join counts each row once.
+/// A binder whose bound column repeats (q1's top 3 `(host, user)` pairs
+/// binding `host`) may bind a host twice; the per-binding readout reads
+/// `$Y`'s distinct hosts (`Dedup` by the bound key), so each host's count
+/// is summed once, as the semi-join counts each row once.
 #[tokio::test]
 async fn a_repeated_binding_is_counted_once() {
-    let lowered = with_holes(
+    let logical = sized_intent(
         "triage",
         &format!(
             "q1 EVERY 10s: ($Y, _, _) := SELECT host, user, count(*) AS c FROM flows
@@ -531,9 +486,9 @@ async fn a_repeated_binding_is_counted_once() {
                 ORDER BY c DESC LIMIT 3 REQUIRE EXACT;\n{}",
             count_over_y("ERROR abs <= 0.01 DELTA 0.05")
         ),
+        absolute(0.01),
     )
     .await;
-    let logical = sized(&lowered, absolute(0.01), &data(), &NoMeasuredGuarantees);
     let memo = &logical.memo;
     let readouts = per_binding_readouts(memo);
     assert!(!readouts.is_empty(), "no per-binding readout");
@@ -553,10 +508,10 @@ async fn a_repeated_binding_is_counted_once() {
     }
 }
 
-/// T83. A per-binding readout lists only the bound rows' keys (R7): `GROUP
-/// BY host` over `host IN $Y` gets one, its keys being `Y`'s rows; `GROUP
-/// BY user` gets none, as no state lists the users (the pairing with a key
-/// set is not added).
+/// A per-binding readout lists only the bound rows' keys (R7): `GROUP BY
+/// host` over `host IN $Y` gets one, its keys being `Y`'s rows; `GROUP BY
+/// user` gets none, as no state lists the users (the pairing with a key set
+/// is not added).
 #[tokio::test]
 async fn a_per_binding_readout_lists_only_the_bound_keys() {
     let grouped = |key: &str| {
@@ -608,13 +563,13 @@ async fn a_per_binding_readout_lists_only_the_bound_keys() {
     );
 }
 
-/// T50 (moved from step 3). An item frequency summed over a binding of at
-/// most `m` rows errs by at most `m · e / width · N`, failing with
-/// probability at most `m · e^{-depth}`. Under absolute (stream-L1) 0.01
-/// at δ 0.05 with `m = 3` (q1's `LIMIT 3`), the listed Count-Min widths
-/// kept are those with 3e/width ≤ 0.01: 1360 and 2719 (544 gives 0.0150);
-/// every listed depth meets δ / 3 (e⁻⁵ = 0.0067). With `m = 1` (`LIMIT
-/// 1`): e/width ≤ 0.01, widths 272, 544, 1360 and 2719 (e/272 = 0.00999).
+/// An item frequency summed over a binding of at most `m` rows errs by at
+/// most `m · e / width · N`, failing with probability at most `m ·
+/// e^{-depth}`. Under absolute (stream-L1) 0.01 at δ 0.05 with `m = 3`
+/// (q1's `LIMIT 3`), the listed Count-Min widths kept are those with
+/// 3e/width ≤ 0.01: 1360 and 2719 (544 gives 0.0150); every listed depth
+/// meets δ / 3 (e⁻⁵ = 0.0067). With `m = 1` (`LIMIT 1`): e/width ≤ 0.01,
+/// widths 272, 544, 1360 and 2719 (e/272 = 0.00999).
 #[tokio::test]
 async fn item_frequency_summed_over_a_binding_scales_its_error_by_the_largest_binding() {
     let query = count_over_y("ERROR abs <= 0.01 DELTA 0.05");
@@ -622,12 +577,12 @@ async fn item_frequency_summed_over_a_binding_scales_its_error_by_the_largest_bi
         ("LIMIT 3", vec![1360, 2719]),
         ("LIMIT 1", vec![272, 544, 1360, 2719]),
     ] {
-        let lowered = with_holes(
+        let logical = sized_intent(
             "triage",
             &format!("{}\n{query}", TRIAGE_Q1.replace("LIMIT 3", limit)),
+            absolute(0.01),
         )
         .await;
-        let logical = sized(&lowered, absolute(0.01), &data(), &NoMeasuredGuarantees);
         assert_eq!(
             kept_count_min_widths(&logical),
             widths.into_iter().collect(),
@@ -636,13 +591,11 @@ async fn item_frequency_summed_over_a_binding_scales_its_error_by_the_largest_bi
     }
 }
 
-/// T51 (moved from step 3). Key selection with a merge keeps the union's
-/// error: the KLL states kept per host over `bytes`, selected by `$Y` and
-/// merged into one, err as if built over the union (U), whatever `max_rows`
-/// is. Under rank 0.01 at δ 0.05 the kept builds are k 269, 547, 1404 and
-/// 2863 for `LIMIT 3` and for `LIMIT 10`, while T50's per-binding builds
-/// shrink with `max_rows`. (Pass 1 keeps a `count(*)` exact, so the moved
-/// example's Count-Min per host is a KLL per host here.)
+/// Key selection with a merge keeps the union's error: the KLL states kept
+/// per host over `bytes`, selected by `$Y` and merged into one, err as if
+/// built over the union (U), whatever `max_rows` is. Under rank 0.01 at δ
+/// 0.05 the kept builds are k 269, 547, 1404 and 2863 for `LIMIT 3` and for
+/// `LIMIT 10`, while per-binding builds shrink with `max_rows`.
 #[tokio::test]
 async fn key_selection_with_a_merge_keeps_the_union_error() {
     let query = "q8: SELECT approx_percentile_cont(bytes, 0.99) AS p FROM auth WHERE host IN $Y
@@ -651,12 +604,12 @@ async fn key_selection_with_a_merge_keeps_the_union_error() {
         .failure_probability(0.05)
         .accuracy_metric(AccuracyMetric::Rank);
     for limit in ["LIMIT 3", "LIMIT 10"] {
-        let lowered = with_holes(
+        let logical = sized_intent(
             "triage",
             &format!("{}\n{query}", TRIAGE_Q1.replace("LIMIT 3", limit)),
+            rank.clone(),
         )
         .await;
-        let logical = sized(&lowered, rank.clone(), &data(), &NoMeasuredGuarantees);
         let kept: BTreeSet<u32> = key_selections(&logical.memo)
             .iter()
             .filter(|selection| {
@@ -675,10 +628,10 @@ async fn key_selection_with_a_merge_keeps_the_union_error() {
     }
 }
 
-/// T52 (moved from step 3). A relative target on a key's count is served
-/// only by an exact state: `ItemFrequency` bounds only an absolute error,
-/// so no per-binding Count-Min build is kept at any width, while the exact
-/// count per `host` read by key selection is.
+/// A relative target on a key's count is served only by an exact state:
+/// `ItemFrequency` bounds only an absolute error, so no per-binding
+/// Count-Min build is kept at any width, while the exact count per `host`
+/// read by key selection is.
 #[tokio::test]
 async fn a_relative_target_on_a_key_count_is_served_only_by_an_exact_state() {
     let logical = triage(
@@ -697,11 +650,10 @@ async fn a_relative_target_on_a_key_count_is_served_only_by_an_exact_state() {
     }));
 }
 
-/// T53 (moved from step 3). An asker-bound key must hold for its lightest
-/// value: `host = $H` (no query binds `$H`, at most one row) under relative
-/// 0.05 keeps no per-binding Count-Min; under absolute (stream-L1) 0.001
-/// it keeps the widths with e/width ≤ 0.001: 2719 only (e/2719 =
-/// 0.0009997).
+/// An asker-bound key must hold for its lightest value: `host = $H` (no
+/// query binds `$H`, at most one row) under relative 0.05 keeps no
+/// per-binding Count-Min; under absolute (stream-L1) 0.001 it keeps the
+/// widths with e/width ≤ 0.001: 2719 only (e/2719 = 0.0009997).
 #[tokio::test]
 async fn an_asker_bound_key_must_hold_for_the_lightest_value() {
     let query = |require: &str| {
@@ -710,30 +662,33 @@ async fn an_asker_bound_key_must_hold_for_the_lightest_value() {
                 AND ts > $now - INTERVAL '10 minutes' REQUIRE {require};"
         )
     };
-    let lowered = with_holes("w", &query("ERROR rel <= 0.05 DELTA 0.05")).await;
-    let logical = sized(&lowered, relative(0.05), &data(), &NoMeasuredGuarantees);
+    let logical = sized_intent("w", &query("ERROR rel <= 0.05 DELTA 0.05"), relative(0.05)).await;
     assert_eq!(kept_count_min_widths(&logical), BTreeSet::new());
-    let lowered = with_holes("w", &query("ERROR abs <= 0.001 DELTA 0.05")).await;
-    let logical = sized(&lowered, absolute(0.001), &data(), &NoMeasuredGuarantees);
+    let logical = sized_intent(
+        "w",
+        &query("ERROR abs <= 0.001 DELTA 0.05"),
+        absolute(0.001),
+    )
+    .await;
     assert_eq!(kept_count_min_widths(&logical), BTreeSet::from([2719]));
 }
 
-/// T56 (moved from step 3). A threshold hole `bytes > $T` (`$T` = q1's
-/// `max(bytes)`, one row) keeps the KLL builds whose rank error meets the
-/// target: under absolute (stream-L1) 0.01 at δ 0.05, k 269, 547, 1404 and
-/// 2863 (2.296 / k^0.9723 = 0.0100 at k 269). DDSketch has no `Rank`
-/// readout and is never read at a threshold.
+/// A threshold hole `bytes > $T` (`$T` = q1's `max(bytes)`, one row) keeps
+/// the KLL builds whose rank error meets the target: under absolute
+/// (stream-L1) 0.01 at δ 0.05, k 269, 547, 1404 and 2863 (2.296 / k^0.9723
+/// = 0.0100 at k 269). DDSketch has no `Rank` readout and is never read at
+/// a threshold.
 #[tokio::test]
 async fn a_threshold_hole_keeps_the_kll_builds_whose_rank_error_meets_the_target() {
-    let lowered = with_holes(
+    let logical = sized_intent(
         "thr",
         &format!(
             "{THR_Q1}\nq2: SELECT count(*) AS n FROM auth WHERE bytes > $T
                 REQUIRE ERROR abs <= 0.01 DELTA 0.05;"
         ),
+        absolute(0.01),
     )
     .await;
-    let logical = sized(&lowered, absolute(0.01), &data(), &NoMeasuredGuarantees);
     let readouts: Vec<PerBindingReadout> = per_binding_readouts(&logical.memo)
         .into_iter()
         .filter(|readout| readout.query == StatisticKind::Rank)

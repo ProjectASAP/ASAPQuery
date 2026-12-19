@@ -932,7 +932,7 @@ mod tests {
 
     use super::*;
 
-    /// S3. A hole join whose predicate reads the time index (`ts = T.t`)
+    /// A hole join whose predicate reads the time index (`ts = T.t`)
     /// stays below the window: the window would drop rows the join keeps.
     /// One on another column (`host = Y.host`) moves above it.
     #[test]

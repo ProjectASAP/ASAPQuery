@@ -1,11 +1,10 @@
 //! Intent-level named choices (`$W := {5m: 0.6, 1h: 0.4};`) and the window
-//! shared by a query with a row hole and one without (tests N4, N7 to N9,
-//! N12, N13 and S1, S2, S4 of the test plan). Until choice holes are
-//! planned, a named choice is one query per alternative (`q1#0`, `q1#1`),
-//! every reader of `$W` takes the same alternative in a round, and a
-//! variable bound by an alternative is one hole per alternative
-//! (`ddos.U#0` bound by `q1#0`). A row hole's semi-join sits above the
-//! window, so two readers of one window share its group.
+//! shared by a query with a row hole and one without. A named choice is one
+//! query per alternative (`q1#0`, `q1#1`), every reader of `$W` takes the
+//! same alternative in a round, and a variable bound by an alternative is
+//! one hole per alternative (`ddos.U#0` bound by `q1#0`). A row hole's
+//! semi-join sits above the window, so two readers of one window share its
+//! group.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -13,16 +12,21 @@ use std::time::Duration;
 
 use asap_frontend_sil::parse_intents;
 use asap_planner::intent::{
-    lower_intents_with_holes, plan_intents, IntentPlanningMode, IntentPlanningOptions,
+    lower_intents_with_holes, IntentPlanningMode, IntentPlanningOptions, IntentsWithHoles,
 };
-use asap_planner::{PlanningModels, SqlCatalog};
+use asap_planner::PlanningModels;
 use asap_stage0_memo::memo_of_queries;
+use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{HoleId, NonASAPOp, Operator, OperatorNode, QueryRoot, Slot};
 use asap_types::stages::Memo;
-use asap_types::workload::{DataWorkload, Hole, HoleDomain, HoleSource, RepeatedDemand};
-use serde_json::json;
+use asap_types::workload::{Hole, HoleDomain, HoleSource, RepeatedDemand};
 
-use super::sil_holes::{catalog, data, join_parts, joins_over, nodes, query, with_holes, Lowered};
+use super::sil_holes::{
+    catalog, data, intent_text, join_parts, joins_over, nodes, plan_in_mode, query, with_holes,
+    Lowered, MODES,
+};
+use super::sil_intents::round_query_of;
+use super::sil_promql_free_variables::with_holes as promql_with_holes;
 
 /// The approved example, all SQL: q1 binds the top 100 users over the last
 /// `$W`, q3 counts their flows by host over the same `$W`.
@@ -44,13 +48,7 @@ fn upstream_hole(
     Hole {
         id: HoleId::new(id),
         domain: HoleDomain::Relation {
-            schema: asap_types::ir::schema::Schema::new(vec![
-                asap_types::ir::schema::Field::plain(
-                    column,
-                    asap_types::ir::schema::DataType::Utf8,
-                    false,
-                ),
-            ]),
+            schema: Schema::new(vec![Field::plain(column, DataType::Utf8, false)]),
             max_rows,
             // `KEYS ~100`.
             expected_rows: Some(100),
@@ -68,22 +66,23 @@ fn window_of(secs: u64) -> serde_json::Value {
     serde_json::to_value(Slot::Value(Duration::from_secs(secs))).unwrap()
 }
 
-fn intent_text(queries: &str) -> String {
-    format!("INTENT ddos EVERY 10s;\n{queries}")
-}
-
-/// Each entry of `queries`' workload: (text kept short, exclusive choice,
-/// alternative index, requested fraction), for the intent's own queries.
-async fn demands(queries: &str) -> Vec<(Option<String>, Option<usize>, Option<f64>)> {
-    let intents = parse_intents(&intent_text(queries)).expect("a well-formed intent");
+/// `queries` (intent `ddos`) lowered with holes for on-demand holes.
+async fn lowered_ddos(queries: &str) -> IntentsWithHoles {
+    let intents = parse_intents(&intent_text("ddos", queries)).expect("a well-formed intent");
     let options = IntentPlanningOptions {
         mode: IntentPlanningMode::IntentOnDemandHoles,
         ..Default::default()
     };
-    let lowered = lower_intents_with_holes(&intents, &catalog(), &data(), &options)
+    lower_intents_with_holes(&intents, &catalog(), &data(), &options)
         .await
-        .expect("the intent lowers");
-    lowered
+        .expect("the intent lowers")
+}
+
+/// Each entry of `queries`' workload: (exclusive choice, alternative index,
+/// requested fraction).
+async fn demands(queries: &str) -> Vec<(Option<String>, Option<usize>, Option<f64>)> {
+    lowered_ddos(queries)
+        .await
         .parsed
         .query_workload()
         .repeating_queries
@@ -106,7 +105,7 @@ fn close(a: Option<f64>, b: f64) -> bool {
     a.is_some_and(|a| (a - b).abs() < 1e-12)
 }
 
-/// N4. The four alternatives are one exclusive choice `ddos.W`, indexed by
+/// The four alternatives are one exclusive choice `ddos.W`, indexed by
 /// `$W`'s alternative, each asked at its alternative's chance: q3#i runs
 /// with q1#i, so it is not asked at 0.6 × 0.6. A trigger rate of 0.1 on q3
 /// scales q3's alternatives only.
@@ -129,7 +128,7 @@ async fn readers_of_one_choice_take_the_same_alternative() {
     }
 }
 
-/// N4b. A reader of a named choice with a second upstream outside the
+/// A reader of a named choice with a second upstream outside the
 /// choice: q3#0 runs when `$W` takes 5m (0.6) and q5 binds `$X` (0.5 of the
 /// rounds, independent of `$W`), so 0.6 × 0.5 = 0.3; q3#1 0.4 × 0.5 = 0.2.
 #[tokio::test]
@@ -143,18 +142,7 @@ q5: ($X) := WITH RATE 0.5 SELECT max(bytes) AS x FROM flows WHERE bytes < $T REQ
         "WHERE user IN $U AND",
         "WHERE user IN $U AND bytes > $X AND",
     );
-    let intents = parse_intents(&intent_text(&queries)).expect("a well-formed intent");
-    let lowered = lower_intents_with_holes(
-        &intents,
-        &catalog(),
-        &data(),
-        &IntentPlanningOptions {
-            mode: IntentPlanningMode::IntentOnDemandHoles,
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("the intent lowers");
+    let lowered = lowered_ddos(&queries).await;
     let entries = lowered
         .parsed
         .query_workload()
@@ -181,7 +169,7 @@ q5: ($X) := WITH RATE 0.5 SELECT max(bytes) AS x FROM flows WHERE bytes < $T REQ
     assert!(close(fraction("q5"), 0.5), "{:?}", fraction("q5"));
 }
 
-/// N7. A named choice is one query per alternative, each reader taking
+/// A named choice is one query per alternative, each reader taking
 /// the alternative's window (`q1#0` and `q3#0` 5 minutes, `q1#1` and
 /// `q3#1` 1 hour), and `$U`, bound by each alternative of q1, one hole per
 /// alternative: `ddos.U#0` bound by `q1#0` (entry 0), `ddos.U#1` by `q1#1`
@@ -228,41 +216,13 @@ fn window_ranges(root: &Rc<OperatorNode>) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// `requests_total` (300 hosts) and `logins_total` (300 hosts, 1000 users),
-/// counters sampled every second.
-fn promql_data() -> DataWorkload {
-    serde_json::from_value(json!({
-        "arrival": {"ingesting": {"rows_per_second": 1000.0}},
-        "sources": {
-            "requests_total": {"series_count": 300, "metric_type": "counter",
-                "sample_interval": 1000, "distinct_values_per_label": {"host": 300}},
-            "logins_total": {"series_count": 3000, "metric_type": "counter",
-                "sample_interval": 1000, "distinct_values_per_label": {"host": 300, "user": 1000}},
-        },
-    }))
-    .unwrap()
-}
-
 /// The PromQL variant: q1 binds `$H` over `[$W]`, q2 reads `$H` over `[$W]`.
 const WEB: &str = r#"$W := {5m: 0.6, 1h: 0.4};
 q1 EVERY 10s: ($H) := KEYS ~100
     PROMQL topk(100, sum by (host) (rate(requests_total[$W]))) REQUIRE EXACT;
 q2: PROMQL sum by (user) (rate(logins_total{host=~"$H"}[$W])) REQUIRE EXACT;"#;
 
-async fn promql_with_holes(queries: &str) -> Lowered {
-    let intents = parse_intents(&format!("INTENT web EVERY 10s;\n{queries}")).unwrap();
-    lower_intents_with_holes(
-        &intents,
-        &SqlCatalog::new(),
-        &promql_data(),
-        &IntentPlanningOptions::default(),
-    )
-    .await
-    .expect("the intent lowers with holes")
-    .into()
-}
-
-/// N8. A named choice in a PromQL range selector is one query per
+/// A named choice in a PromQL range selector is one query per
 /// alternative, and `$H`, bound by each alternative of q1, one hole per
 /// alternative (`web.H#0`, `web.H#1`).
 #[tokio::test]
@@ -278,7 +238,7 @@ async fn a_named_choice_in_promql_is_one_query_per_alternative() {
     assert_eq!(ids, ["web.H#0", "web.H#1"]);
 }
 
-/// N9. A named number choice in `LIMIT` is one query per row count.
+/// A named number choice in `LIMIT` is one query per row count.
 #[tokio::test]
 async fn a_named_number_choice_is_one_query_per_row_count() {
     let p = with_holes(
@@ -292,48 +252,30 @@ q1 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host ORDER BY c DES
     assert!(p.holes.is_empty());
 }
 
-/// N12. The example plans in each mode; each round lists q1's and q3's
+/// The example plans in each mode; each round lists q1's and q3's
 /// alternatives with the choice variable, and q3#i reads `ddos.U#i`, which
 /// the plan installs bound by q1#i.
 #[tokio::test]
 async fn the_named_choice_intent_plans_in_every_mode() {
-    let intents = parse_intents(&intent_text(DDOS)).unwrap();
-    for mode in [
-        IntentPlanningMode::QueryAtATime,
-        IntentPlanningMode::IntentOnDemandHoles,
-        IntentPlanningMode::IntentFull,
-    ] {
-        let (planned, _) = plan_intents(
+    let intents = parse_intents(&intent_text("ddos", DDOS)).unwrap();
+    for mode in MODES {
+        let (planned, _) = plan_in_mode(
             &intents,
             &catalog(),
             &data(),
             PlanningModels::builtin(),
-            &IntentPlanningOptions {
-                mode,
-                ..Default::default()
-            },
+            mode,
         )
         .await
         .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
-        let queries: Vec<_> = planned
-            .intent_rounds
-            .iter()
-            .flat_map(|round| &round.queries)
-            .collect();
         for index in [0, 1] {
-            let q3 = queries
-                .iter()
-                .find(|q| q.query_id == format!("q3#{index}"))
-                .expect("q3's alternative");
+            let q3 = round_query_of(&planned, &format!("q3#{index}"));
             let choice = q3.exclusive_choice.as_ref().expect("an alternative");
             assert_eq!(choice.choice_variable.as_deref(), Some("W"), "{mode:?}");
             assert_eq!(choice.alternative_index, index, "{mode:?}");
             let hole = HoleId::new(format!("ddos.U#{index}"));
             assert_eq!(q3.holes, std::slice::from_ref(&hole), "{mode:?}");
-            let q1 = queries
-                .iter()
-                .find(|q| q.query_id == format!("q1#{index}"))
-                .expect("q1's alternative");
+            let q1 = round_query_of(&planned, &format!("q1#{index}"));
             let installed = planned
                 .plan
                 .holes
@@ -350,23 +292,20 @@ async fn the_named_choice_intent_plans_in_every_mode() {
 
 /// The cost per second of `queries` planned jointly under cost model 1.
 async fn cost(queries: &str) -> f64 {
-    let intents = parse_intents(&intent_text(queries)).unwrap();
-    let (_, report) = plan_intents(
+    let intents = parse_intents(&intent_text("ddos", queries)).unwrap();
+    let (_, report) = plan_in_mode(
         &intents,
         &catalog(),
         &data(),
         PlanningModels::builtin(),
-        &IntentPlanningOptions {
-            mode: IntentPlanningMode::IntentOnDemandHoles,
-            ..Default::default()
-        },
+        IntentPlanningMode::IntentOnDemandHoles,
     )
     .await
     .expect("the intent plans");
     report.cost_per_second.expect("cost model 1")
 }
 
-/// N13. Two queries reading one named window cost no more than the same
+/// Two queries reading one named window cost no more than the same
 /// queries each with its own in-place choice of the same windows.
 #[tokio::test]
 async fn a_shared_choice_costs_no_more_than_independent_choices() {
@@ -381,17 +320,17 @@ q3 EVERY 10s: SELECT host, count(*) AS c FROM flows WHERE ts > $now - $W GROUP B
     assert!(shared <= independent, "{shared} > {independent}");
 }
 
-/// The memo of every query lowered with holes.
-fn memo(p: &Lowered, data: &DataWorkload) -> Memo {
+/// The memo of every query lowered with holes, over [`data`].
+fn memo(p: &Lowered) -> Memo {
     let roots: Vec<QueryRoot> = p
         .queries
         .iter()
         .map(|q| QueryRoot::Operator(q.root.clone()))
         .collect();
-    memo_of_queries(&roots, &vec![None; roots.len()], data, &p.holes).expect("a valid memo")
+    memo_of_queries(&roots, &vec![None; roots.len()], &data(), &p.holes).expect("a valid memo")
 }
 
-/// S1. q3's semi-join with `$U` sits above its window: q3#0 is
+/// q3's semi-join with `$U` sits above its window: q3#0 is
 /// `… Semi(TimeRange(5 minutes, Scan flows), HoleRelation ddos.U#0)`.
 #[tokio::test]
 async fn a_hole_join_sits_above_the_window() {
@@ -412,20 +351,20 @@ async fn a_hole_join_sits_above_the_window() {
     ));
 }
 
-/// S2. The ddos memo has one `TimeRange` group over `Scan flows` per
+/// The ddos memo has one `TimeRange` group over `Scan flows` per
 /// window, each read by the alternatives taking it: 5 minutes by q1#0 and
 /// q3#0 (entries 0, 2), 1 hour by q1#1 and q3#1 (entries 1, 3). In-place
 /// choices of the same windows give the same two groups.
 #[tokio::test]
 async fn the_ddos_readers_share_one_time_range_group_per_window() {
     let p = with_holes("ddos", DDOS).await;
-    let memo = memo(&p, &data());
-    let windows: Vec<_> = time_range_groups(&memo);
+    let ddos = memo(&p);
+    let windows: Vec<_> = time_range_groups(&ddos);
     assert_eq!(windows.len(), 2, "{windows:?}");
     let reached: BTreeSet<BTreeSet<usize>> = windows
         .iter()
         .map(|&window| {
-            memo.groups()[window]
+            ddos.groups()[window]
                 .reached_by_queries()
                 .iter()
                 .copied()
@@ -445,11 +384,7 @@ q3 EVERY 10s: SELECT host, count(*) AS c FROM flows
     WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4} GROUP BY host REQUIRE EXACT;",
     )
     .await;
-    assert_eq!(time_range_groups(&memo_of(&in_place)).len(), 2);
-}
-
-fn memo_of(p: &Lowered) -> Memo {
-    memo(p, &data())
+    assert_eq!(time_range_groups(&memo(&in_place)).len(), 2);
 }
 
 /// The groups whose expression is a `TimeRange`.
@@ -464,7 +399,7 @@ fn time_range_groups(memo: &Memo) -> Vec<usize> {
         .collect()
 }
 
-/// S4. A PromQL label hole's semi-join sits above the range selector's
+/// A PromQL label hole's semi-join sits above the range selector's
 /// window too.
 #[tokio::test]
 async fn promql_label_holes_sit_above_the_range_selector() {

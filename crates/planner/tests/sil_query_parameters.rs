@@ -1,8 +1,8 @@
-//! SIL SQL free variables as query parameters (tests P1 to P5 of the test
-//! plan). A free variable is written into the SQL text as a query
-//! parameter, as in a prepared statement (`host IN $H` is `host IN ($1)`,
-//! `n > $theta` is `n > $2`), and the lowering with holes maps parameter
-//! `$n` to its hole by number: no sentinel literal, no value matching.
+//! SIL SQL free variables as query parameters. A free variable is written
+//! into the SQL text as a query parameter, as in a prepared statement
+//! (`host IN $H` is `host IN ($1)`, `n > $theta` is `n > $2`), and the
+//! lowering with holes maps parameter `$n` to its hole by number: no
+//! sentinel literal, no value matching.
 //!
 //! Expected values are written by hand from the SIL text, never computed by
 //! the code under test.
@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use asap_frontend_sil::parse_intents;
 use asap_frontend_sql::lower_sql;
-use asap_planner::intent::{plan_intents, IntentPlan, IntentPlanningMode, IntentPlanningOptions};
+use asap_planner::intent::{IntentPlan, IntentPlanningMode};
 use asap_planner::{PlanningModels, SelectedPlanReport};
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
@@ -22,8 +22,8 @@ use asap_types::workload::{HoleDomain, HoleSource};
 use serde_json::Value;
 
 use super::sil_holes::{
-    catalog, column, compare, data, holes_of, id, intent_text, join_parts, joins_over, query,
-    with_holes, BYTES, HOST,
+    catalog, column, compare, data, hole_relation_nodes, holes_of, id, intent_text, join_parts,
+    joins_over, plan_in_mode, query, with_holes, BYTES, HOST,
 };
 
 /// The issue's ddos intent over the test tables: q1 binds `$H` to the hosts
@@ -86,7 +86,7 @@ fn json_of(root: &Rc<OperatorNode>) -> Value {
     serde_json::to_value(root.as_ref()).expect("an IR node serializes")
 }
 
-/// P1. `host IN $H` is written `host IN ($1)` (`$now` as `now()`), the
+/// `host IN $H` is written `host IN ($1)` (`$now` as `now()`), the
 /// parameter reads `H`; the SQL front end lowers `$1` to a query parameter
 /// typed by the column it is compared with (`host`, Utf8); the lowering
 /// with holes turns it into one semi-join on `host` with `H`'s relation,
@@ -130,7 +130,7 @@ async fn an_in_list_variable_is_a_query_parameter() {
     }
 }
 
-/// P2. A query reading two variables numbers them in text order:
+/// A query reading two variables numbers them in text order:
 /// `host IN ($1)` reads `H`, `count(*) > $2` reads `theta`. `$theta`'s
 /// hole is a one-row relation of the count's type (Int64), bound by the
 /// asker, joined above the aggregate, whose `HAVING` is gone.
@@ -190,11 +190,9 @@ q2: SELECT count(*) AS n FROM packets WHERE bytes > $A AND latency < $B REQUIRE 
 /// `packets`' `latency` column.
 const LATENCY: usize = 5;
 
-/// P3. Two Int64 comparison holes, each compared with a Float64 column,
+/// Two Int64 comparison holes, each compared with a Float64 column,
 /// lower to one semi-join each, the Int64 relation column cast to Float64
-/// (the comparison SQL would make). Today their sentinel literals
-/// (`i64::MAX` and `i64::MAX - 1`) are one value once cast to Float64,
-/// so each conjunct matches both holes and the query is unsupported.
+/// (the comparison SQL would make), each joined with its own hole.
 #[tokio::test]
 async fn two_int64_holes_compared_as_float64_lower_each_to_its_own_hole() {
     let p = with_holes("p", TWO_INT64_HOLES).await;
@@ -237,7 +235,7 @@ async fn two_int64_holes_compared_as_float64_lower_each_to_its_own_hole() {
     }
 }
 
-/// P4. A literal beside a hole stays a literal: in `host IN $H AND dst =
+/// A literal beside a hole stays a literal: in `host IN $H AND dst =
 /// 'h1'`, `$H` is one semi-join on `host`, and the comparison with `dst`
 /// keeps its literal `'h1'`, not a second join.
 #[tokio::test]
@@ -271,15 +269,12 @@ pub(super) async fn planned_ddos_with_report(
     mode: IntentPlanningMode,
 ) -> (IntentPlan, SelectedPlanReport) {
     let intents = parse_intents(&intent_text("ddos", DDOS)).expect("a well-formed intent");
-    plan_intents(
+    plan_in_mode(
         &intents,
         &catalog(),
         &data(),
         PlanningModels::builtin(),
-        &IntentPlanningOptions {
-            mode,
-            ..Default::default()
-        },
+        mode,
     )
     .await
     .expect("the ddos intent plans")
@@ -290,7 +285,7 @@ pub(super) async fn planned_ddos(mode: IntentPlanningMode) -> IntentPlan {
     planned_ddos_with_report(mode).await.0
 }
 
-/// T100. Query at a time plans each query alone with only the holes its
+/// Query at a time plans each query alone with only the holes its
 /// query reads, each declared bound by the asker (a single-query workload
 /// has no upstream): one hole relation per (query, hole) in the
 /// concatenated DAG. The installed holes are the program's, each once,
@@ -298,22 +293,7 @@ pub(super) async fn planned_ddos(mode: IntentPlanningMode) -> IntentPlan {
 #[tokio::test]
 async fn query_at_a_time_plans_each_query_with_its_own_holes() {
     let plan = planned_ddos(IntentPlanningMode::QueryAtATime).await;
-    let relations = |hole: &str| -> Vec<usize> {
-        plan.plan
-            .dag
-            .nodes
-            .iter()
-            .filter(|node| {
-                matches!(
-                    &node.payload,
-                    asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload::NonASAP(
-                        NonASAPOp::HoleRelation { id, .. }
-                    ) if id.0 == hole
-                )
-            })
-            .map(|node| node.id)
-            .collect()
-    };
+    let relations = |hole: &str| hole_relation_nodes(&plan.plan.dag, hole);
     for hole in ["ddos.theta", "ddos.H", "ddos.U"] {
         assert_eq!(relations(hole).len(), 1, "{hole}");
     }
@@ -375,10 +355,10 @@ async fn ddos_plan_summary(mode: IntentPlanningMode) -> Value {
     })
 }
 
-/// T110 (was P5). The ddos intent plans its holes in each mode: each
-/// hole a hole relation under a semi-join (`$theta` above q1's aggregate),
-/// no placeholder IN-list; the summary equals the one committed with this
-/// test (its changes are explained where it was regenerated).
+/// The ddos intent plans its holes in each mode: each hole a hole relation
+/// under a semi-join (`$theta` above q1's aggregate), no placeholder
+/// IN-list; the summary equals the committed fixture
+/// (`UPDATE_SNAPSHOTS=1` regenerates it).
 #[tokio::test]
 async fn the_ddos_intent_plans_with_holes() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
