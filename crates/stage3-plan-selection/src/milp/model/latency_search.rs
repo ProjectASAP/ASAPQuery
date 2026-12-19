@@ -212,21 +212,19 @@ impl<'a> Search<'a> {
             self.kept[known].solved = solved;
             return known;
         }
-        {
-            let latency = plan_latency(
-                self.selection,
-                self.bounds,
-                &self.readers,
-                &self.rounds,
-                &solved,
-            );
-            self.kept.push(KeptPlan {
-                cost: solved.cost_per_second_without_request_overhead,
-                solved,
-                latency,
-            });
-            self.kept.len() - 1
-        }
+        let latency = plan_latency(
+            self.selection,
+            self.bounds,
+            &self.readers,
+            &self.rounds,
+            &solved,
+        );
+        self.kept.push(KeptPlan {
+            cost: solved.cost_per_second_without_request_overhead,
+            solved,
+            latency,
+        });
+        self.kept.len() - 1
     }
 
     /// What keeps kept plan `plan` from being accepted in `stage`.

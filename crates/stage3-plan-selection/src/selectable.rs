@@ -474,8 +474,7 @@ impl SplitByReadBack {
         let mut need_of_edge = BTreeMap::new();
         let mut split = BTreeSet::new();
         for (consumer, edge, producer) in edges {
-            let consumers: Vec<Execution> = variants_of(consumer);
-            for consumer in consumers {
+            for consumer in variants_of(consumer) {
                 if !as_read.contains(&producer.candidate) {
                     let key = (consumer, edge, producer);
                     // Any length can be read of kept rows.
@@ -486,8 +485,7 @@ impl SplitByReadBack {
                     continue;
                 }
                 let need = read_need(physical, consumer.candidate, consumer.read_back, edge);
-                let producers: Vec<Execution> = variants_of(producer);
-                for producer in producers {
+                for producer in variants_of(producer) {
                     let long_enough = match producer.read_back {
                         None => true,
                         Some(read) if forwards(consumer.candidate) => read == need,
@@ -510,10 +508,10 @@ impl SplitByReadBack {
         let answering = answering
             .into_iter()
             .map(|(query, executions)| {
-                let of_each = executions
-                    .into_iter()
-                    .flat_map(|execution| -> Vec<Execution> { variants_of(execution) });
-                (query, of_each.collect())
+                (
+                    query,
+                    executions.into_iter().flat_map(variants_of).collect(),
+                )
             })
             .collect();
         Self {
@@ -826,7 +824,7 @@ impl SelectableExecutions {
         }
         // Any other result only where every reader is an alternative of
         // `query`'s choice: any other reader keeps the hold-or-share
-        // choice of before.
+        // choice already made.
         let readers =
             self.readers_in_context(entries, context, candidate.logical_candidate_id.group);
         if readers.len() < 2

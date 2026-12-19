@@ -2239,9 +2239,7 @@ fn cover_reads_of(id: NodeId, graph: &CompileGraph<'_>) -> Option<Vec<CoverLevel
 /// relation at `node`: each keeps some of its left input's rows (series)
 /// as they are. Example: `Semi(TimeRange(Scan), HoleRelation(web.H))`
 /// gives `TimeRange(Scan)`.
-fn below_hole_selections(
-    mut node: &std::rc::Rc<planner_types::ir::OperatorNode>,
-) -> &std::rc::Rc<planner_types::ir::OperatorNode> {
+fn below_hole_selections(mut node: &std::rc::Rc<OperatorNode>) -> &std::rc::Rc<OperatorNode> {
     while let Some(join) = node.non_asap().and_then(NonASAPOp::hole_join) {
         node = join.left;
     }

@@ -117,7 +117,11 @@ pub(crate) struct SelectionVariables {
 
 /// Whether execution `index` runs at ingestion time.
 pub(super) fn at_ingestion(inputs: &SelectionInputs<'_>, index: usize) -> bool {
-    let v = inputs.selectable.executions()[index].candidate;
+    runs_at_ingestion(inputs, inputs.selectable.executions()[index].candidate)
+}
+
+/// Whether candidate `v` runs at ingestion time.
+pub(super) fn runs_at_ingestion(inputs: &SelectionInputs<'_>, v: PhysicalCandidateId) -> bool {
     inputs.physical.physical_candidates[v.0]
         .physical_properties
         .timing()
@@ -1064,18 +1068,22 @@ pub(crate) fn solve_selection_for(
         .min(MOST_BLOCK_SOLVER_THREADS);
     let start = latency.and_then(|model| model.feasible).and_then(|plan| {
         let value = |chosen: bool| f64::from(u8::from(chosen));
-        let x = variables.x.iter().enumerate().map(|(index, &x)| {
-            let chosen = plan.execution_positions.contains(&index);
-            (column_of[&x], value(chosen))
-        });
-        let y = variables.y.iter().map(|(position, &y)| {
-            let chosen = plan.edge_positions.contains(position);
-            (column_of[&y], value(chosen))
-        });
-        let z = variables.z.iter().map(|(answer, &z)| {
-            let chosen = plan.answering_positions.contains(answer);
-            (column_of[&z], value(chosen))
-        });
+        let executions: HashSet<usize> = plan.execution_positions.iter().copied().collect();
+        let edges: HashSet<usize> = plan.edge_positions.iter().copied().collect();
+        let outputs: HashSet<(QueryId, usize)> = plan.answering_positions.iter().copied().collect();
+        let x = variables
+            .x
+            .iter()
+            .enumerate()
+            .map(|(index, &x)| (column_of[&x], value(executions.contains(&index))));
+        let y = variables
+            .y
+            .iter()
+            .map(|(position, &y)| (column_of[&y], value(edges.contains(position))));
+        let z = variables
+            .z
+            .iter()
+            .map(|(answer, &z)| (column_of[&z], value(outputs.contains(answer))));
         solution_with(&milp, x.chain(y).chain(z), threads)
     });
     highs_settings.start = start.as_deref();

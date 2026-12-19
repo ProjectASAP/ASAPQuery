@@ -43,7 +43,6 @@ use asap_cost::{
     dependency_chains, group_latency_ms, ingest_decode_cpu_core_seconds_per_second,
     request_fixed_cost, round_scenarios, CostInputs, LatencyLimit, LatencyTarget,
 };
-use asap_types::ir::properties::ExecutionTiming;
 use asap_types::stages::PhysicalCandidateId;
 use asap_types::workload::{
     greatest_common_divisor, DataWorkload, GroupLatencyBound, QueryDependency, QueryRecurrence,
@@ -51,7 +50,10 @@ use asap_types::workload::{
 };
 
 use super::independent_blocks::Aggregator;
-use super::{at_ingestion, once_per_request, SelectionInputs, SelectionVariables, SolvedSelection};
+use super::{
+    at_ingestion, once_per_request, runs_at_ingestion, SelectionInputs, SelectionVariables,
+    SolvedSelection,
+};
 use crate::cost::ExecutionCosts;
 use crate::milp::retention::{store_read_terms, store_use_beyond_least};
 use crate::selectable::{QueryId, Reader as SelectableReader};
@@ -1111,14 +1113,6 @@ pub(super) fn answered(selection: &SelectionInputs<'_>, group: &GroupLatencyBoun
         .collect()
 }
 
-/// Whether candidate `v` is kept at ingestion time.
-fn kept_at_ingestion(selection: &SelectionInputs<'_>, v: PhysicalCandidateId) -> bool {
-    selection.physical.physical_candidates[v.0]
-        .physical_properties
-        .timing()
-        == ExecutionTiming::IngestionTime
-}
-
 /// $B(x)$: the plan's ingest and precompute CPU cores, those of its
 /// ingestion-time executions at the retention $h_v$ their readers need and
 /// of the edges into them, plus the decode of arriving samples every plan
@@ -1157,7 +1151,7 @@ fn background_cores(
     // What a store's CPU grows by with its retention.
     for (v, h) in &variables.h {
         let per_retained_second = bounds.cpu.retention_cost_per_retained_second.get(v);
-        if let (Some(&cores), true) = (per_retained_second, kept_at_ingestion(selection, *v)) {
+        if let (Some(&cores), true) = (per_retained_second, runs_at_ingestion(selection, *v)) {
             background += cores * h.seconds();
         }
     }
@@ -1606,7 +1600,7 @@ pub(super) fn plan_latency(
         + solved
             .retention_ms
             .iter()
-            .filter(|(&v, _)| kept_at_ingestion(selection, v))
+            .filter(|(&v, _)| runs_at_ingestion(selection, v))
             .map(|(&v, &ms)| bounds.cpu.retention_cost_per_second(v, ms))
             .sum::<f64>()
         + solved

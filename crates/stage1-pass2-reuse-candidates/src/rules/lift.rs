@@ -19,13 +19,12 @@ use crate::rules::candidates::{
 };
 use crate::Pass2RuleError;
 use asap_types::ir::operator::arguments::JoinKind;
-use asap_types::ir::operator::AggIntent;
-use asap_types::ir::operator::Reduction;
+use asap_types::ir::operator::{AggIntent, HoleJoin, Reduction};
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::scalar::{ColumnRef, ScalarValue};
 use asap_types::ir::schema::{ColumnId, FieldDataType};
 use asap_types::ir::{
-    ASAPOp, HoleId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr, Slot,
+    ASAPOp, ExprSemantics, HoleId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr, Slot,
 };
 use asap_types::stages::{
     listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
@@ -114,11 +113,7 @@ pub(crate) fn add_key_selection_candidates(
         }
         let mut partitions: Vec<ColumnId> = group_keys.clone();
         for join in &lifted.joins {
-            for &(left, _) in &join.pairs {
-                if !partitions.contains(&left) {
-                    partitions.push(left);
-                }
-            }
+            push_left_columns(&mut partitions, &join.pairs);
         }
         let names = column_names(memo, child);
         let name_of = |columns: &[ColumnId]| -> BTreeSet<String> {
@@ -158,12 +153,7 @@ pub(crate) fn add_key_selection_candidates(
                 pairs: join
                     .pairs
                     .iter()
-                    .map(|&(left, right)| {
-                        (
-                            partitions.iter().position(|&p| p == left).unwrap_or(left),
-                            right,
-                        )
-                    })
+                    .map(|&(left, right)| (partition_of(&partitions, left), right))
                     .collect(),
                 ..join.clone()
             })
@@ -374,7 +364,7 @@ fn key_selection_join(
     let Operator::NonASAP(op) = operator else {
         return None;
     };
-    let asap_types::ir::operator::HoleJoin {
+    let HoleJoin {
         kind,
         pred,
         left,
@@ -574,11 +564,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
             }
             Some((value, threshold_in_relation)) => {
                 let mut partitions: Vec<ColumnId> = Vec::new();
-                for &(left, _) in &join.pairs {
-                    if !partitions.contains(&left) {
-                        partitions.push(left);
-                    }
-                }
+                push_left_columns(&mut partitions, &join.pairs);
                 (
                     SketchAlgorithm::KLL,
                     SummaryUpdate::column(ColumnRef::Named(names[value].clone())),
@@ -676,10 +662,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
                     .pairs
                     .iter()
                     .enumerate()
-                    .map(|(position, &(left, _))| {
-                        let partition = partitions.iter().position(|&p| p == left).unwrap_or(left);
-                        (position, partition)
-                    })
+                    .map(|(position, &(left, _))| (position, partition_of(&partitions, left)))
                     .collect();
                 (
                     Some(Operator::NonASAP(NonASAPOp::Aggregate {
@@ -742,7 +725,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
                         left: Box::new(ScalarExpr::Column(estimate)),
                         op: CompareOpKind::Gt,
                         right: Box::new(ScalarExpr::Literal(ScalarValue::Int64(0))),
-                        semantics: asap_types::ir::ExprSemantics::Sql,
+                        semantics: ExprSemantics::Sql,
                     }),
                     child: readout,
                 }),
@@ -806,6 +789,23 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
     Ok(())
 }
 
+/// Appends to `columns` each left column of `pairs` not in it yet.
+fn push_left_columns(columns: &mut Vec<ColumnId>, pairs: &[ColumnPair]) {
+    for &(left, _) in pairs {
+        if !columns.contains(&left) {
+            columns.push(left);
+        }
+    }
+}
+
+/// The partition of a state kept per `partitions` that holds column `left`.
+fn partition_of(partitions: &[ColumnId], left: ColumnId) -> usize {
+    partitions
+        .iter()
+        .position(|&p| p == left)
+        .expect("each join column is a partition column")
+}
+
 /// `left = right` for each pair, as one conjunction.
 fn equi_predicate(pairs: impl Iterator<Item = ColumnPair>) -> Predicate<MemoGroupId> {
     let mut conjuncts: Vec<ScalarExpr<MemoGroupId>> = pairs
@@ -813,7 +813,7 @@ fn equi_predicate(pairs: impl Iterator<Item = ColumnPair>) -> Predicate<MemoGrou
             left: Box::new(ScalarExpr::Column(left)),
             op: CompareOpKind::Eq,
             right: Box::new(ScalarExpr::Column(right)),
-            semantics: asap_types::ir::ExprSemantics::Sql,
+            semantics: ExprSemantics::Sql,
         })
         .collect();
     Predicate(match conjuncts.len() {
