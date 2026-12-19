@@ -62,13 +62,33 @@ fn scan(memo: &mut Memo) -> MemoGroupId {
 /// reader may, `SelectableExecutions::streamed_copy_context`).
 fn job_a_and_its_scan(memo: &mut Memo) -> (MemoGroupId, MemoGroupId) {
     let m = scan(memo);
-    let job_a = memo_fixtures::compare(
+    (job_is(memo, "a", m), m)
+}
+
+/// `{job="<value>"}` over `child`.
+fn job_is(memo: &mut Memo, value: &str, child: MemoGroupId) -> MemoGroupId {
+    let job = memo_fixtures::compare(
         2,
         CompareOpKind::Eq,
-        ScalarValue::Utf8("a".into()),
+        ScalarValue::Utf8(value.into()),
         ExprSemantics::Promql,
     );
-    (group(memo, memo_fixtures::filter(job_a, m)), m)
+    group(memo, memo_fixtures::filter(job, child))
+}
+
+/// A per-series sum over `child` in tumbling windows of `width_ms`.
+fn sum_chain(memo: &mut Memo, child: MemoGroupId, width_ms: u64) -> MemoGroupId {
+    group(
+        memo,
+        Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+            child,
+            summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::PerEntity,
+            filter: None,
+            tumbling_window_width_ms: width_ms,
+        }),
+    )
 }
 
 fn range(memo: &mut Memo, seconds: i64, child: MemoGroupId) -> MemoGroupId {
@@ -296,15 +316,55 @@ fn solve(
     SelectableExecutions,
 ) {
     let (selectable, costs) = selection_inputs(physical, entries, w, edge_costs, retention);
-    let solved = solve_selection(&SelectionInputs {
+    let solved = solve_selection(&uncached_selection_inputs(
         physical,
         entries,
-        selectable: &selectable,
-        costs: &costs,
+        &selectable,
+        &costs,
+    ));
+    (solved, selectable)
+}
+
+/// The selection over `selectable` and `costs`, without a cache.
+fn uncached_selection_inputs<'a>(
+    physical: &'a PhysicalASAPMemoCandidates,
+    entries: &'a [QueryWorkloadEntry],
+    selectable: &'a SelectableExecutions,
+    costs: &'a ExecutionCosts,
+) -> SelectionInputs<'a> {
+    SelectionInputs {
+        physical,
+        entries,
+        selectable,
+        costs,
         kept_query_time_results: None,
         answer_cache: None,
-    });
-    (solved, selectable)
+    }
+}
+
+/// Over [`selection_inputs`] with every execution kept: how many executions
+/// there are, how many of them are copies in an equivalent context, and the
+/// query each query's variables are shared with.
+fn equivalent_context_copies(
+    physical: &PhysicalASAPMemoCandidates,
+    entries: &[QueryWorkloadEntry],
+    w: &[f64],
+) -> (usize, usize, Vec<QueryId>) {
+    let (selectable, costs) = selection_inputs(physical, entries, w, &[], &[]);
+    let executions = selectable.executions().len();
+    let shared = copies_in_equivalent_contexts(
+        &uncached_selection_inputs(physical, entries, &selectable, &costs),
+        &vec![true; executions],
+        None,
+        &BTreeSet::new(),
+    );
+    let copies = shared
+        .original_of_execution
+        .iter()
+        .enumerate()
+        .filter(|(index, original)| index != *original)
+        .count();
+    (executions, copies, shared.original_of_query)
 }
 
 /// Each query output reference of `physical`'s memo (`Memo::output_groups`).
@@ -530,7 +590,7 @@ fn alternatives_may_each_read_a_streamed_copy_of_a_shared_result() {
 
 /// An alternative and a query outside its choice reading one filter: no
 /// streamed copy is offered (not every reader is an alternative of one
-/// choice), so the filter is shared as before: its `OneEvaluation`
+/// choice), so the filter is shared: its `OneEvaluation`
 /// candidate read by both (cost 10) is the only plan.
 #[test]
 fn a_result_also_read_outside_the_choice_gets_no_streamed_copy() {
@@ -550,9 +610,8 @@ fn a_result_also_read_outside_the_choice_gets_no_streamed_copy() {
 /// Without exclusive alternatives no streamed copy of a result other than
 /// a scan is offered: `{job="a"}[5m]` and `{job="a"}[10m]` every 10 s and
 /// the same two every 20 s, the filter offered `None` and
-/// `OneEvaluation`, have exactly the executions they had before copies
-/// existed (one per candidate and context), and the 20 s context still
-/// shares the 10 s one's variables.
+/// `OneEvaluation`, have one execution per candidate and context (2 × 5),
+/// and the 20 s context's five are copies of the 10 s one's.
 #[test]
 fn without_alternatives_no_copy_is_offered_and_equivalent_contexts_stay_shared() {
     let mut memo = empty_memo();
@@ -574,129 +633,49 @@ fn without_alternatives_no_copy_is_offered_and_equivalent_contexts_stay_shared()
         ],
     );
     let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
-    let (selectable, costs) =
-        selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0, 0.0], &[], &[]);
-    // Two contexts, each running all five candidates once.
-    assert_eq!(selectable.executions().len(), 10);
-    let inputs = SelectionInputs {
-        physical: &physical,
-        entries: &entries,
-        selectable: &selectable,
-        costs: &costs,
-        kept_query_time_results: None,
-        answer_cache: None,
-    };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 10], None, &BTreeSet::new());
-    let copies = shared
-        .original_of_execution
-        .iter()
-        .enumerate()
-        .filter(|(index, original)| index != *original)
-        .count();
-    assert_eq!(copies, 5);
+    let (executions, copies, _) =
+        equivalent_context_copies(&physical, &entries, &[1.0, 2.0, 1.0, 1.0, 0.0]);
+    assert_eq!((executions, copies), (10, 5));
 }
 
 /// `m[5m]` and `m[10m]` every 10 s and the same two every 20 s, the scan
-/// offered `None` and `OneEvaluation`: each query may stream its own copy
-/// of the scan (four copies), the shared scan runs 5 or 10 minutes back
-/// (`Execution::read_back`), and the 20 s context, with its queries'
-/// copies, still shares the 10 s one's variables: all seven of its
-/// executions are copies.
-#[test]
-fn equivalent_contexts_stay_shared_with_their_queries_streamed_copies() {
-    let mut memo = empty_memo();
-    let m = scan(&mut memo);
-    let last_5m = range(&mut memo, 300, m);
-    let last_10m = range(&mut memo, 600, m);
-    for _ in 0..2 {
-        query(&mut memo, last_5m, None);
-        query(&mut memo, last_10m, None);
-    }
-    let physical = physical(
-        memo,
-        &[
-            (own_candidate(m), NONE),
-            (own_candidate(m), ONE_EVALUATION),
-            (own_candidate(last_5m), NONE),
-            (own_candidate(last_10m), NONE),
-        ],
-    );
-    let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
-    let (selectable, costs) =
-        selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0], &[], &[]);
-    // Per context its four candidates, the shared scan in two lengths, and a
-    // scan copy per query.
-    assert_eq!(selectable.executions().len(), 14);
-    let inputs = SelectionInputs {
-        physical: &physical,
-        entries: &entries,
-        selectable: &selectable,
-        costs: &costs,
-        kept_query_time_results: None,
-        answer_cache: None,
-    };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 14], None, &BTreeSet::new());
-    let copies = shared
-        .original_of_execution
-        .iter()
-        .enumerate()
-        .filter(|(index, original)| index != *original)
-        .count();
-    assert_eq!(copies, 7);
-    assert_eq!(
-        shared.original_of_query,
-        vec![QueryId(0), QueryId(1), QueryId(0), QueryId(1)]
-    );
-}
-
-/// The 20 s context of
-/// `equivalent_contexts_stay_shared_with_their_queries_streamed_copies`
-/// listing its queries the other way round (`m[10m]`, then `m[5m]`): its
-/// copies are ordered by what each query reads, not by query number, so it
-/// still shares the 10 s context's variables, each query with the one
+/// offered `None` and `OneEvaluation`: per context its four candidates, the
+/// shared scan 5 or 10 minutes back (`Execution::read_back`) and a scan
+/// copy per query (14), and all seven of the 20 s context's executions are
+/// copies. The 20 s context may list its queries the other way round
+/// (`m[10m]`, then `m[5m]`): its copies are ordered by what each query
+/// reads, not by query number, so each query still shares with the one
 /// reading the same range.
 #[test]
-fn equivalent_contexts_listing_their_queries_in_another_order_stay_shared() {
-    let mut memo = empty_memo();
-    let m = scan(&mut memo);
-    let last_5m = range(&mut memo, 300, m);
-    let last_10m = range(&mut memo, 600, m);
-    for root in [last_5m, last_10m, last_10m, last_5m] {
-        query(&mut memo, root, None);
+fn equivalent_contexts_stay_shared_with_their_queries_streamed_copies() {
+    for (case, slow_roots, original_of_query) in [
+        ("same order", [300, 600], [0, 1, 0, 1]),
+        ("other order", [600, 300], [0, 1, 1, 0]),
+    ] {
+        let mut memo = empty_memo();
+        let m = scan(&mut memo);
+        let last_5m = range(&mut memo, 300, m);
+        let last_10m = range(&mut memo, 600, m);
+        let of = |seconds| if seconds == 300 { last_5m } else { last_10m };
+        for root in [last_5m, last_10m].into_iter().chain(slow_roots.map(of)) {
+            query(&mut memo, root, None);
+        }
+        let physical = physical(
+            memo,
+            &[
+                (own_candidate(m), NONE),
+                (own_candidate(m), ONE_EVALUATION),
+                (own_candidate(last_5m), NONE),
+                (own_candidate(last_10m), NONE),
+            ],
+        );
+        let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
+        assert_eq!(
+            equivalent_context_copies(&physical, &entries, &[1.0, 2.0, 1.0, 1.0]),
+            (14, 7, original_of_query.map(QueryId).to_vec()),
+            "{case}"
+        );
     }
-    let physical = physical(
-        memo,
-        &[
-            (own_candidate(m), NONE),
-            (own_candidate(m), ONE_EVALUATION),
-            (own_candidate(last_5m), NONE),
-            (own_candidate(last_10m), NONE),
-        ],
-    );
-    let entries = vec![every(10_000), every(10_000), every(20_000), every(20_000)];
-    let (selectable, costs) =
-        selection_inputs(&physical, &entries, &[1.0, 2.0, 1.0, 1.0], &[], &[]);
-    assert_eq!(selectable.executions().len(), 14);
-    let inputs = SelectionInputs {
-        physical: &physical,
-        entries: &entries,
-        selectable: &selectable,
-        costs: &costs,
-        kept_query_time_results: None,
-        answer_cache: None,
-    };
-    let shared = copies_in_equivalent_contexts(&inputs, &[true; 14], None, &BTreeSet::new());
-    let copies = shared
-        .original_of_execution
-        .iter()
-        .enumerate()
-        .filter(|(index, original)| index != *original)
-        .count();
-    assert_eq!(copies, 7);
-    assert_eq!(
-        shared.original_of_query,
-        vec![QueryId(0), QueryId(1), QueryId(1), QueryId(0)]
-    );
 }
 
 /// `m` itself and `m[5m]`, both every 10 s: the first query's output is
@@ -738,17 +717,8 @@ fn a_query_answered_by_the_scan_itself_may_stream_its_own_copy() {
 #[test]
 fn one_query_reading_a_scan_twice_gets_no_copy() {
     let mut memo = empty_memo();
-    let m = scan(&mut memo);
-    let job = |value: &str| {
-        memo_fixtures::compare(
-            2,
-            CompareOpKind::Eq,
-            ScalarValue::Utf8(value.into()),
-            ExprSemantics::Promql,
-        )
-    };
-    let job_a = group(&mut memo, memo_fixtures::filter(job("a"), m));
-    let job_b = group(&mut memo, memo_fixtures::filter(job("b"), m));
+    let (job_a, m) = job_a_and_its_scan(&mut memo);
+    let job_b = job_is(&mut memo, "b", m);
     let either = group(
         &mut memo,
         memo_fixtures::set_operator(PromQLVectorSetOpKind::Or, job_a, job_b),
@@ -2004,8 +1974,7 @@ fn memo_with_non_negative_series(series: &[(&str, u64)]) -> Memo {
 
 /// Six metrics, each with one query over its last 5 minutes of raw rows:
 /// every build of the model puts each source's raw-data variable in the same
-/// column, so the solver sees the same model on every run. (Costs kept in a
-/// hash map gave the columns another order from run to run.)
+/// column, so the solver sees the same model on every run.
 #[test]
 fn every_build_of_the_model_orders_its_raw_data_alike() {
     let names = ["a", "b", "c", "d", "e", "f"];
@@ -2029,14 +1998,7 @@ fn every_build_of_the_model_orders_its_raw_data_alike() {
         let cost_inputs = asap_cost::CostInputs::default();
         let costs =
             crate::cost::execution_costs(&physical, &selectable, &entries, &data, &cost_inputs);
-        let inputs = SelectionInputs {
-            physical: &physical,
-            entries: &entries,
-            selectable: &selectable,
-            costs: &costs,
-            kept_query_time_results: None,
-            answer_cache: None,
-        };
+        let inputs = uncached_selection_inputs(&physical, &entries, &selectable, &costs);
         let kept = vec![true; selectable.executions().len()];
         let mut problem = ProblemVariables::new();
         let model = selection_model(&inputs, &kept, None, &mut problem, &BTreeSet::new());
@@ -2063,17 +2025,7 @@ fn a_plan_s_cost_is_summed_in_one_order() {
     for i in 0..12_u64 {
         let m = scan_group(&mut memo, &format!("m{i}"), &["job"], vec![]);
         candidates.push((own_candidate(m), NONE));
-        let chain = group(
-            &mut memo,
-            Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
-                child: m,
-                summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
-                input: SummaryUpdate::column(ColumnRef::SampleValue),
-                reduction: Reduction::PerEntity,
-                filter: None,
-                tumbling_window_width_ms: 10_000,
-            }),
-        );
+        let chain = sum_chain(&mut memo, m, 10_000);
         let last = range(&mut memo, 60 * (i as i64 + 1), chain);
         query(&mut memo, last, None);
         retention.push((candidates.len(), 0.1 * 1.7_f64.powi(i as i32)));
@@ -3185,17 +3137,7 @@ fn a_cut_keeps_every_plan_of_a_lower_value() {
     let mut ranges = Vec::new();
     let mut offered = vec![(own_candidate(m), NONE), (own_candidate(m), ONE_EVALUATION)];
     for width_ms in [10_000, 20_000] {
-        let chain = group(
-            &mut memo,
-            Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
-                child: m,
-                summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
-                input: SummaryUpdate::column(ColumnRef::SampleValue),
-                reduction: Reduction::PerEntity,
-                filter: None,
-                tumbling_window_width_ms: width_ms,
-            }),
-        );
+        let chain = sum_chain(&mut memo, m, width_ms);
         offered.push((own_candidate(chain), ACROSS_EVALUATIONS));
         offered.push((own_candidate(chain), NONE));
         ranges.push(range(&mut memo, 300, chain));
@@ -3246,14 +3188,7 @@ fn a_cut_keeps_every_plan_of_a_lower_value() {
                 let dear = |chosen: bool| if chosen { 1.0 } else { 100.0 };
                 let w = [1.0, 1.0, dear(a), dear(!a), dear(b), dear(!b), 1.0, 1.0];
                 let (_, costs) = of(&w, &across_timings);
-                let selection = SelectionInputs {
-                    physical: &physical,
-                    entries: &entries,
-                    selectable: &selectable,
-                    costs: &costs,
-                    kept_query_time_results: None,
-                    answer_cache: None,
-                };
+                let selection = uncached_selection_inputs(&physical, &entries, &selectable, &costs);
                 let solved = solve_selection(&selection).unwrap();
                 let chosen = candidates(&solved);
                 assert_eq!((chosen.contains(&2), chosen.contains(&4)), (a, b));
@@ -3263,14 +3198,7 @@ fn a_cut_keeps_every_plan_of_a_lower_value() {
             })
             .collect();
         let (_, costs) = of(&[1.0; 8], &across_timings);
-        let selection = SelectionInputs {
-            physical: &physical,
-            entries: &entries,
-            selectable: &selectable,
-            costs: &costs,
-            kept_query_time_results: None,
-            answer_cache: None,
-        };
+        let selection = uncached_selection_inputs(&physical, &entries, &selectable, &costs);
         for (plan, value) in &plans {
             let cut = cut_of(&selection, &bounds, plan, &[0], true);
             assert!(cut.cuts_off(plan), "a cut takes its own plan");

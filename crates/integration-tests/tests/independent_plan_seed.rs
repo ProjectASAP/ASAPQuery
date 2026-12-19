@@ -70,10 +70,7 @@ fn percentile_and_grouped_count_over_one_scan_cost_no_more_than_separate_plans()
 
 /// Two queries on one 10 s grid reading the rows of one table: the last
 /// hour asked in a tenth of the rounds, the last minute in every round.
-/// Each alone streams its own scan, not materialized, at its own rate.
-/// Together each may still stream its own: the search used to give one
-/// query that scan, rated by both queries' rounds, and force the other onto
-/// the same scan held for the evaluation.
+/// Each alone streams its own scan at its own rate, and may still together.
 #[test]
 fn two_ranges_at_two_rates_over_one_table_cost_no_more_than_separate_plans() {
     let mut workload = sql(&[

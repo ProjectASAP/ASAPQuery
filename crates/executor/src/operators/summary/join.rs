@@ -257,7 +257,7 @@ mod tests {
     /// The per-binding readout of the values above each binding row's
     /// threshold (`Rank`) in the state of the row's host: each output row's
     /// count, in binding order.
-    fn counts_above(states: Batch, bound: Batch) -> Result<Vec<Value>, Error> {
+    fn counts_above(states: Batch, bound: Batch) -> Result<Vec<f64>, Error> {
         let inner = states.schema().clone();
         let outer = bound.schema().clone();
         let mut fields = outer.fields.clone();
@@ -294,12 +294,10 @@ mod tests {
         block_on(async {
             let mut counts = Vec::new();
             while let Some(batch) = outputs[0].next().await {
-                counts.extend(
-                    batch?
-                        .to_rows()
-                        .into_iter()
-                        .map(|row| row.last().cloned().unwrap()),
-                );
+                counts.extend(batch?.to_rows().into_iter().map(|row| match row.last() {
+                    Some(Value::Float64(count)) => *count,
+                    other => panic!("a Float64 count, got {other:?}"),
+                }));
             }
             Ok(counts)
         })
@@ -322,13 +320,6 @@ mod tests {
             ]),
         )
         .unwrap();
-        let counts: Vec<f64> = counts
-            .iter()
-            .map(|count| match count {
-                Value::Float64(count) => *count,
-                _ => panic!("a Float64 count"),
-            })
-            .collect();
         assert_eq!(counts, [5.0, 0.0, 0.0, 0.0]);
     }
 

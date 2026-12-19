@@ -1337,10 +1337,10 @@ fn the_objective_is_the_plan_cost_with_a_streamed_copy_per_reader() {
 /// Default unit costs for a deployment that keeps the raw rows its
 /// query-time scans read in memory, at `raw_data_bytes_per_row` bytes each
 /// (`DataPlaneExecution::raw_data_medium`).
-fn raw_data_in_memory(raw_data_bytes_per_row: Option<f64>) -> CostInputs {
+fn raw_data_in_memory(raw_data_bytes_per_row: f64) -> CostInputs {
     let mut settings = CostInputs::default();
     settings.data_plane_execution.raw_data_medium = asap_types::stages::StorageMedium::Memory;
-    settings.data_plane_execution.raw_data_bytes_per_row = raw_data_bytes_per_row;
+    settings.data_plane_execution.raw_data_bytes_per_row = Some(raw_data_bytes_per_row);
     settings
 }
 
@@ -1379,7 +1379,7 @@ fn raw_data_kept_in_memory_is_charged_as_memory_at_its_bytes_per_row() {
     };
     let on_disk = usage(&CostInputs::default());
     assert_eq!(on_disk.disk_bytes, 1_920_000, "{on_disk:?}");
-    let in_memory = raw_data_in_memory(Some(64.0));
+    let in_memory = raw_data_in_memory(64.0);
     let kept_in_memory = usage(&in_memory);
     assert_eq!(kept_in_memory.disk_bytes, 0, "{kept_in_memory:?}");
     let raw_bytes = kept_in_memory.average_memory_bytes - on_disk.average_memory_bytes;
@@ -1468,63 +1468,58 @@ fn reads_a_cover(plan: &PhysicalASAPDAG) -> bool {
     })
 }
 
-/// [`USERS_IN_10_MINUTES`] every 10 s over `flows` (1,000 rows a second
-/// at random over 20,000 users). Its plan reads a 10 s chain of counts by
-/// user through a 10 min cover, merged by user and finalized. The chain's
-/// two candidates (built at ingestion time, built at query time) count the
-/// same groups per window, so the merge above the cover is costed the same
-/// in the MILP and in `plan_cost` (the MILP charged 15.68/s for a plan
-/// `plan_cost` charged 9.77/s: the merge and finalize at the query-time
-/// chain's 20,000 groups instead of one window's 10,000).
+/// SQL counts by user every 10 s over `flows` (1,000 rows a second), each
+/// read through a 10 min cover over a chain: Stage 3's objective is the
+/// plan's `plan_cost`, and the merge over the cover counts the users the
+/// range reaches.
+///
+/// - at random over 20,000 users: the chain's two candidates (built at
+///   ingestion time, at query time) count the same groups per window;
+/// - over periodic series (20,000, one per user, each every 15 s): a 10 s
+///   window holds 13,333 of them, its 60 s and 300 s windows all 20,000, and
+///   the merge outputs the 20,000;
+/// - of 2 of `flows`' 4 hosts: they keep 10,000 of the series, so the merge
+///   reaches at most 10,000 users, though `host` is not among the chain's
+///   columns.
 #[test]
 fn the_objective_is_the_plan_cost_on_a_chain_read_through_a_cover() {
-    let (plan, costs, _) = sql_plan_objective_and_plan_cost(
-        USERS_IN_10_MINUTES,
-        serde_json::json!({
-            "arrival": {"ingesting": {"rows_per_second": 1000.0}},
-            "sources": {"flows": {"distinct_values_per_label": {"user": 20000}, "rows_held": 100_000_000}},
-        }),
-    );
-    assert!(reads_a_cover(&plan), "{plan:#?}");
-    assert_equal("chain read through a cover", costs);
-}
-
-/// [`USERS_IN_10_MINUTES`] over periodic series (20,000, one per user,
-/// each every 15 s): a 10 s window holds 13,333 of them, while its 60 s
-/// and 300 s windows hold all 20,000. The merge over the cover outputs the
-/// 20,000 users the range reaches, as the query-time count does (it
-/// output the levels' mean, about 17,650).
-#[test]
-fn the_objective_is_the_plan_cost_on_a_cover_over_periodic_series() {
-    let (plan, costs, details) = sql_plan_objective_and_plan_cost(
-        USERS_IN_10_MINUTES,
-        serde_json::json!({
-            "arrival": {"ingesting": {"rows_per_second": 1333.3333}},
-            "sources": {"flows": {"distinct_values_per_label": {"user": 20000},
-                "series_count": 20000, "sample_interval": 15000, "rows_held": 100_000_000}},
-        }),
-    );
-    assert!(reads_a_cover(&plan), "{plan:#?}");
-    assert!(merges_into(&details, 20_000), "{details:#?}");
-    assert_equal("cover over periodic series", costs);
-}
-
-/// The count by user of 2 of `flows`' 4 hosts (20,000 series, 1,000 rows a
-/// second): the hosts keep 10,000 of the series, so 10 min of a chain's
-/// windows reach at most 10,000 users, though `host` is not among the
-/// chain's columns (the merge counted the 20,000 users of every host).
-#[test]
-fn the_objective_is_the_plan_cost_when_a_chain_drops_its_restricted_column() {
-    let (plan, costs, details) = sql_plan_objective_and_plan_cost(
-        "SELECT user, count(*) AS c FROM flows \
-         WHERE ts > now() - INTERVAL '10 minutes' AND host IN ('a', 'b') GROUP BY user",
-        serde_json::json!({
-            "arrival": {"ingesting": {"rows_per_second": 1000.0}},
-            "sources": {"flows": {"distinct_values_per_label": {"user": 20000, "host": 4},
-                "series_count": 20000, "rows_held": 100_000_000}},
-        }),
-    );
-    assert!(reads_a_cover(&plan), "{plan:#?}");
-    assert!(merges_into(&details, 10_000), "{details:#?}");
-    assert_equal("restricted column dropped by a chain", costs);
+    let of_two_hosts = USERS_IN_10_MINUTES.replace("GROUP BY", "AND host IN ('a', 'b') GROUP BY");
+    for (name, query, data, merged_groups) in [
+        (
+            "chain read through a cover",
+            USERS_IN_10_MINUTES.to_string(),
+            serde_json::json!({
+                "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+                "sources": {"flows": {"distinct_values_per_label": {"user": 20000}, "rows_held": 100_000_000}},
+            }),
+            None,
+        ),
+        (
+            "cover over periodic series",
+            USERS_IN_10_MINUTES.to_string(),
+            serde_json::json!({
+                "arrival": {"ingesting": {"rows_per_second": 1333.3333}},
+                "sources": {"flows": {"distinct_values_per_label": {"user": 20000},
+                    "series_count": 20000, "sample_interval": 15000, "rows_held": 100_000_000}},
+            }),
+            Some(20_000),
+        ),
+        (
+            "restricted column dropped by a chain",
+            of_two_hosts,
+            serde_json::json!({
+                "arrival": {"ingesting": {"rows_per_second": 1000.0}},
+                "sources": {"flows": {"distinct_values_per_label": {"user": 20000, "host": 4},
+                    "series_count": 20000, "rows_held": 100_000_000}},
+            }),
+            Some(10_000),
+        ),
+    ] {
+        let (plan, costs, details) = sql_plan_objective_and_plan_cost(&query, data);
+        assert!(reads_a_cover(&plan), "{name}: {plan:#?}");
+        if let Some(groups) = merged_groups {
+            assert!(merges_into(&details, groups), "{name}: {details:#?}");
+        }
+        assert_equal(name, costs);
+    }
 }

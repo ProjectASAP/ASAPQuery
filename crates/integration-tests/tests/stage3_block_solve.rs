@@ -77,76 +77,68 @@ fn with_target(mut w: FuzzWorkload, index: usize, target: AccuracyTarget) -> Fuz
     w
 }
 
-/// Two sums over `m_gauge` that may share one state, beside a rate and an
-/// increase over `m_counter` that may share another: two blocks of more
-/// than one column, each with shared candidates.
+/// Workloads whose sharing queries make blocks of more than one column beside
+/// blocks of their own: each with how many blocks have more than one column.
 #[test]
-fn block_solve_matches_whole_solve_for_sharing_queries_over_two_metrics() {
-    let w = with_queries(
-        fuzz_workload("avg_sum_by_instance_region_and_instance", false),
+fn block_solve_matches_whole_solve() {
+    let over_two_metrics = |name: &str, queries: &[&str]| {
+        let queries: Vec<String> = queries.iter().map(|q| q.to_string()).collect();
+        with_queries(fuzz_workload(name, false), &queries)
+    };
+    // Two sums over `m_gauge` that may share one state, a rate and an increase
+    // over `m_counter` that may share another.
+    let sharing = over_two_metrics(
+        "avg_sum_by_instance_region_and_instance",
         &[
-            "sum by (instance, region) (avg_over_time(m_gauge[1m]))".into(),
-            "sum by (instance) (avg_over_time(m_gauge[1m]))".into(),
-            "rate(m_counter[1h])".into(),
-            "increase(m_counter[1h])".into(),
+            "sum by (instance, region) (avg_over_time(m_gauge[1m]))",
+            "sum by (instance) (avg_over_time(m_gauge[1m]))",
+            "rate(m_counter[1h])",
+            "increase(m_counter[1h])",
         ],
     );
-    assert_block_solve_matches_whole_solve("sharing_queries_over_two_metrics", &w, 2);
-}
-
-/// Nested sums over `m_gauge` reading one tumbling-window chain (no raw
-/// data kept), and a sum over `m_counter`.
-#[test]
-fn block_solve_matches_whole_solve_for_a_shared_chain_beside_another_metric() {
-    let mut w = with_queries(
-        fuzz_workload("nested_exact_sum", false),
+    // Nested sums over `m_gauge` reading one chain (no raw data kept).
+    let mut shared_chain = over_two_metrics(
+        "nested_exact_sum",
         &[
-            "sum (sum_over_time(m_gauge[2m]))".into(),
-            "sum (sum_over_time(m_gauge[1m]))".into(),
-            "sum (rate(m_counter[5m]))".into(),
+            "sum (sum_over_time(m_gauge[2m]))",
+            "sum (sum_over_time(m_gauge[1m]))",
+            "sum (rate(m_counter[5m]))",
         ],
     );
-    w.raw_data_retained = false;
-    assert_block_solve_matches_whole_solve("shared_chain_beside_another_metric", &w, 2);
-}
-
-/// Approximate quantiles over `m_gauge` (accuracy rows (K)) beside exact
-/// queries over `m_counter`.
-#[test]
-fn block_solve_matches_whole_solve_for_approximate_quantiles_beside_exact_rates() {
-    let w = with_queries(
-        fuzz_workload("avg_sum_by_instance_region_and_instance", false),
+    shared_chain.raw_data_retained = false;
+    // Approximate quantiles (accuracy rows) beside exact rates.
+    let quantiles = over_two_metrics(
+        "avg_sum_by_instance_region_and_instance",
         &[
-            "quantile_over_time(0.99, m_gauge[5m])".into(),
-            "quantile_over_time(0.9, m_gauge[5m])".into(),
-            "rate(m_counter[1h])".into(),
-            "sum by (instance) (rate(m_counter[5m]))".into(),
+            "quantile_over_time(0.99, m_gauge[5m])",
+            "quantile_over_time(0.9, m_gauge[5m])",
+            "rate(m_counter[1h])",
+            "sum by (instance) (rate(m_counter[5m]))",
         ],
     );
     let target = AccuracyTarget::max_error(0.01).failure_probability(0.01);
-    let w = with_target(with_target(w, 0, target.clone()), 1, target);
-    assert_block_solve_matches_whole_solve("approximate_quantiles_beside_exact_rates", &w, 2);
-}
-
-/// SQL percentiles over one table that may share one state: one block of
-/// more than one column.
-#[test]
-fn block_solve_matches_whole_solve_for_sql_percentiles_sharing_one_table() {
-    let w = fuzz_workload("percentile_filtered_and_by_city", false);
-    assert_block_solve_matches_whole_solve("sql_percentiles_sharing_one_table", &w, 1);
-}
-
-/// Per-series states over `queue_depth` beside a rate over
-/// `requests_total`.
-#[test]
-fn block_solve_matches_whole_solve_for_per_series_states_beside_a_rate() {
-    let w = with_queries(
-        fuzz_workload("per_series_states_over_different_labels", false),
+    let quantiles = with_target(with_target(quantiles, 0, target.clone()), 1, target);
+    // Per-series states over `queue_depth` beside a rate over `requests_total`.
+    let per_series = over_two_metrics(
+        "per_series_states_over_different_labels",
         &[
-            "sum by (region) (max by (region, service) (max_over_time(queue_depth[1h])))".into(),
-            "max by (region) (max_over_time(queue_depth[1h]))".into(),
-            "sum (rate(requests_total[5m]))".into(),
+            "sum by (region) (max by (region, service) (max_over_time(queue_depth[1h])))",
+            "max by (region) (max_over_time(queue_depth[1h]))",
+            "sum (rate(requests_total[5m]))",
         ],
     );
-    assert_block_solve_matches_whole_solve("per_series_states_beside_a_rate", &w, 2);
+    for (name, w, blocks) in [
+        ("sharing_queries_over_two_metrics", sharing, 2),
+        ("shared_chain_beside_another_metric", shared_chain, 2),
+        ("approximate_quantiles_beside_exact_rates", quantiles, 2),
+        // SQL percentiles over one table that may share one state.
+        (
+            "sql_percentiles_sharing_one_table",
+            fuzz_workload("percentile_filtered_and_by_city", false),
+            1,
+        ),
+        ("per_series_states_beside_a_rate", per_series, 2),
+    ] {
+        assert_block_solve_matches_whole_solve(name, &w, blocks);
+    }
 }

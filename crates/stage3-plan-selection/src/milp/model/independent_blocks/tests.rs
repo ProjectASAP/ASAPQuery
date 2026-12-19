@@ -8,13 +8,17 @@ use super::*;
 
 const INF: f64 = f64::INFINITY;
 
-fn binary(cost: f64) -> MilpColumn {
+fn column(cost: f64, lower: f64, upper: f64, integer: bool) -> MilpColumn {
     MilpColumn {
         cost,
-        lower: 0.0,
-        upper: 1.0,
-        integer: true,
+        lower,
+        upper,
+        integer,
     }
+}
+
+fn binary(cost: f64) -> MilpColumn {
+    column(cost, 0.0, 1.0, true)
 }
 
 fn at_least(lower: f64, entries: &[(usize, f64)]) -> MilpRow {
@@ -23,6 +27,16 @@ fn at_least(lower: f64, entries: &[(usize, f64)]) -> MilpRow {
         upper: INF,
         entries: entries.to_vec(),
     }
+}
+
+/// `milp` solved block by block with `threads`, at the default settings.
+fn solve_split(milp: &Milp, threads: usize) -> Result<SolvedMilp, MilpSolveError> {
+    solve_by_blocks(
+        milp,
+        &independent_blocks(milp),
+        HighsSettings::default(),
+        threads,
+    )
 }
 
 /// Whether `a` and `b` agree to `relative` of the larger magnitude (at
@@ -88,7 +102,7 @@ fn a_good_lp_model_becomes_highs_columns_and_rows() {
     let mut problem = ProblemVariables::new();
     let x = problem.add(variable().binary());
     let y = problem.add(variable().min(0.0).max(10.0));
-    let z = problem.add(variable().min(0.0));
+    let _z = problem.add(variable().min(0.0));
     let objective: Expression = 3.0 * x + 2.0 * y;
     let constraints = vec![
         constraint!(y + x >= 1.0),
@@ -99,24 +113,9 @@ fn a_good_lp_model_becomes_highs_columns_and_rows() {
     assert_eq!(
         milp.columns,
         vec![
-            MilpColumn {
-                cost: 3.0,
-                lower: 0.0,
-                upper: 1.0,
-                integer: true,
-            },
-            MilpColumn {
-                cost: 2.0,
-                lower: 0.0,
-                upper: 10.0,
-                integer: false,
-            },
-            MilpColumn {
-                cost: 0.0,
-                lower: 0.0,
-                upper: INF,
-                integer: false,
-            },
+            column(3.0, 0.0, 1.0, true),
+            column(2.0, 0.0, 10.0, false),
+            column(0.0, 0.0, INF, false),
         ]
     );
     // good_lp keeps every row as `expression <= 0`: `y + x >= 1` is
@@ -141,7 +140,6 @@ fn a_good_lp_model_becomes_highs_columns_and_rows() {
             },
         ]
     );
-    let _ = z;
 }
 
 /// A deterministic generator (64-bit LCG) for the generated MILPs.
@@ -185,12 +183,7 @@ fn covering_milp(seed: u64, block_count: usize, linked: bool) -> Milp {
             milp.rows.push(at_least(2.0, &entries));
         }
     }
-    milp.columns.push(MilpColumn {
-        cost: 0.5,
-        lower: 0.0,
-        upper: 3.0,
-        integer: false,
-    });
+    milp.columns.push(column(0.5, 0.0, 3.0, false));
     milp
 }
 
@@ -203,7 +196,7 @@ fn solving_block_by_block_finds_the_whole_models_optimum() {
         assert_eq!(blocks.len(), 7, "seed {seed}");
         let whole = solve_whole(&milp, HighsSettings::default()).unwrap();
         for threads in [1, MOST_BLOCK_SOLVER_THREADS] {
-            let split = solve_by_blocks(&milp, &blocks, HighsSettings::default(), threads).unwrap();
+            let split = solve_split(&milp, threads).unwrap();
             assert!(
                 close(split.objective, whole.objective, 1e-9),
                 "seed {seed}, {threads} threads: {} vs {}",
@@ -225,7 +218,7 @@ fn linked_blocks_are_solved_as_one() {
     // One block, and the continuous column no row reads.
     assert_eq!(blocks.len(), 2);
     let whole = solve_whole(&milp, HighsSettings::default()).unwrap();
-    let split = solve_by_blocks(&milp, &blocks, HighsSettings::default(), 2).unwrap();
+    let split = solve_split(&milp, 2).unwrap();
     assert!(close(split.objective, whole.objective, 1e-9));
     assert_eq!(split.column_values, whole.column_values);
 }
@@ -250,24 +243,14 @@ fn a_loose_column_takes_its_cheapest_bound() {
     let milp = Milp {
         columns: vec![
             binary(1.0),
-            MilpColumn {
-                cost: -2.0,
-                lower: 0.0,
-                upper: 3.0,
-                integer: false,
-            },
-            MilpColumn {
-                cost: 0.0,
-                lower: -1.0,
-                upper: 5.0,
-                integer: false,
-            },
+            column(-2.0, 0.0, 3.0, false),
+            column(0.0, -1.0, 5.0, false),
         ],
         rows: vec![at_least(1.0, &[(0, 1.0)])],
     };
     let blocks = independent_blocks(&milp);
     assert_eq!(blocks.last().unwrap().columns, vec![1, 2]);
-    let split = solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1).unwrap();
+    let split = solve_split(&milp, 1).unwrap();
     assert_eq!(split.column_values[..2], [1.0, 3.0]);
     assert!(close(split.objective, 1.0 - 6.0, 1e-12));
 }
@@ -276,18 +259,11 @@ fn a_loose_column_takes_its_cheapest_bound() {
 fn a_loose_integer_column_takes_its_cheapest_integer() {
     // Integer columns no row reads: cost 1 over [0.5, 3] takes 1, cost -1
     // over [0, 2.5] takes 2.
-    let integer = |cost: f64, lower: f64, upper: f64| MilpColumn {
-        cost,
-        lower,
-        upper,
-        integer: true,
-    };
     let milp = Milp {
-        columns: vec![integer(1.0, 0.5, 3.0), integer(-1.0, 0.0, 2.5)],
+        columns: vec![column(1.0, 0.5, 3.0, true), column(-1.0, 0.0, 2.5, true)],
         rows: vec![],
     };
-    let blocks = independent_blocks(&milp);
-    let split = solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1).unwrap();
+    let split = solve_split(&milp, 1).unwrap();
     assert_eq!(split.column_values, vec![1.0, 2.0]);
     assert!(close(split.objective, 1.0 - 2.0, 1e-12));
     assert_eq!(split, solve_whole(&milp, HighsSettings::default()).unwrap());
@@ -298,9 +274,8 @@ fn an_infeasible_block_makes_the_milp_infeasible() {
     let mut milp = covering_milp(3, 2, false);
     // Column 0 is binary: it cannot reach 2.
     milp.rows.push(at_least(2.0, &[(0, 1.0)]));
-    let blocks = independent_blocks(&milp);
     assert_eq!(
-        solve_by_blocks(&milp, &blocks, HighsSettings::default(), 2),
+        solve_split(&milp, 2),
         Err(MilpSolveError::Status(HighsModelStatus::Infeasible))
     );
 }
@@ -312,21 +287,13 @@ fn an_infeasible_block_makes_the_milp_infeasible() {
 #[test]
 fn an_infeasible_block_is_reported_before_another_blocks_failure() {
     let milp = Milp {
-        columns: vec![
-            MilpColumn {
-                cost: -1.0,
-                lower: 0.0,
-                upper: INF,
-                integer: false,
-            },
-            binary(1.0),
-        ],
+        columns: vec![column(-1.0, 0.0, INF, false), binary(1.0)],
         rows: vec![at_least(0.0, &[(0, 1.0)]), at_least(2.0, &[(1, 1.0)])],
     };
     let blocks = independent_blocks(&milp);
     assert_eq!(blocks.len(), 2);
     assert_eq!(
-        solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1),
+        solve_split(&milp, 1),
         Err(MilpSolveError::Status(HighsModelStatus::Infeasible))
     );
 }
@@ -335,12 +302,10 @@ fn an_infeasible_block_is_reported_before_another_blocks_failure() {
 fn a_row_without_columns_holds_only_when_its_bounds_contain_zero() {
     let mut milp = covering_milp(5, 2, false);
     milp.rows.push(at_least(-1.0, &[]));
-    let blocks = independent_blocks(&milp);
-    assert!(solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1).is_ok());
+    assert!(solve_split(&milp, 1).is_ok());
     milp.rows.push(at_least(1.0, &[]));
-    let blocks = independent_blocks(&milp);
     assert_eq!(
-        solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1),
+        solve_split(&milp, 1),
         Err(MilpSolveError::Status(HighsModelStatus::Infeasible))
     );
 }
@@ -362,11 +327,10 @@ fn rows_without_columns_join_a_block_with_columns() {
             rows: vec![0, 1],
         }]
     );
-    assert!(solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1).is_ok());
+    assert!(solve_split(&milp, 1).is_ok());
     let milp = milp_of(vec![at_least(1.0, &[])]);
-    let blocks = independent_blocks(&milp);
     assert_eq!(
-        solve_by_blocks(&milp, &blocks, HighsSettings::default(), 1),
+        solve_split(&milp, 1),
         Err(MilpSolveError::Status(HighsModelStatus::Infeasible))
     );
 }
@@ -374,9 +338,8 @@ fn rows_without_columns_join_a_block_with_columns() {
 #[test]
 fn an_empty_milp_is_solved_with_objective_zero() {
     let milp = Milp::default();
-    let blocks = independent_blocks(&milp);
     assert_eq!(
-        solve_by_blocks(&milp, &blocks, HighsSettings::default(), 4),
+        solve_split(&milp, 4),
         Ok(SolvedMilp {
             column_values: vec![],
             objective: 0.0,

@@ -34,6 +34,7 @@ use asap_planner::{
 };
 use asap_planner_cli::planning_stages::{lower_promql_roots, run_planning_stages_over};
 use asap_stage3_plan_selection::test_support::every_plan;
+use asap_stage3_plan_selection::Selection;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::stages::{
@@ -121,17 +122,80 @@ pub(crate) fn single_level() -> Vec<Value> {
     ]
 }
 
+/// A deployment keeping raw data, without the candidates `excluded`.
+pub(crate) fn capabilities(excluded: Vec<Value>) -> DeploymentCapabilities {
+    DeploymentCapabilities {
+        raw_data_retained: true,
+        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
+        ..Default::default()
+    }
+}
+
+/// `table` with the entries of `operator` (at `phase`, or at both) costing
+/// `ns` per unit.
+pub(crate) fn priced(
+    mut table: Vec<Value>,
+    operator: &str,
+    phase: Option<&str>,
+    ns: f64,
+) -> Vec<Value> {
+    for entry in &mut table {
+        if entry["operator"] == operator && phase.is_none_or(|phase| entry["phase"] == phase) {
+            entry["ns_per_unit"] = json!(ns);
+        }
+    }
+    table
+}
+
+/// [`table`] at `range_ns` per row filtered, raw rows kept at ingestion time
+/// at 1,000 ns a row and scanned at query time at `scan_ns`, and a shifted
+/// copy at ingestion time too dear to select (1 s a row).
+fn store_table(range_ns: f64, scan_ns: f64) -> Vec<Value> {
+    let table = priced(
+        table(range_ns, 1_000.0, 0.0),
+        "Scan",
+        Some("ingestion_time"),
+        1_000.0,
+    );
+    let mut table = priced(table, "Scan", Some("query_time"), scan_ns);
+    table.push(json!({"operator": "TimeShift", "phase": "ingestion_time", "ns_per_unit": 1e9}));
+    table
+}
+
+/// `first` and `max` over 5 minutes an hour back, every 10 s, over `m`
+/// holding `rows_held` rows (a day: 86,400,000).
+fn beside_an_hour_back(first: &str, rows_held: Option<u64>) -> asap_planner::PlanningWorkload {
+    let entries = vec![
+        every(first, 10_000, None),
+        every("max_over_time(m[5m] offset 1h)", 10_000, None),
+    ];
+    let mut workload = workload(entries, json!([])).unwrap();
+    let data = workload.data_workload.as_mut().unwrap();
+    data.sources.get_mut("m").unwrap().rows_held = rows_held;
+    workload
+}
+
+/// The plan's cost per second, from its report.
+pub(crate) fn cost_per_second(planned: &Planned) -> f64 {
+    planned.report["cost_per_second"].as_f64().unwrap()
+}
+
+/// Uniform in [0, 1), by xorshift from `seed`.
+pub(crate) fn uniform_from(mut state: u64) -> impl FnMut() -> f64 {
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
 /// Plan `workload` free to choose a scan or a chain per query.
 async fn planned(
     workload: &asap_planner::PlanningWorkload,
     cost_inputs: &Value,
 ) -> Result<Planned, String> {
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(single_level())).unwrap(),
-        ..Default::default()
-    };
-    planned_with(workload, cost_inputs, &capabilities).await
+    planned_with(workload, cost_inputs, &capabilities(single_level())).await
 }
 
 /// The exclusions forcing each query (`MAX` or `MIN`, by `measures`) onto a
@@ -151,11 +215,7 @@ fn forcing(measures: &[&str], on_chain: &[bool]) -> DeploymentCapabilities {
             excluded.push(json!({"summary_family": {"exact": exact}, "timing": "ingestion_time"}));
         }
     }
-    DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    }
+    capabilities(excluded)
 }
 
 // ---------------------------------------------------------------------------
@@ -226,6 +286,15 @@ impl Combination {
             combination.request_ms.push(request_ms);
         }
         combination
+    }
+
+    /// Whether `all` holds a plan of the same cost and latencies.
+    fn is_one_of(&self, all: &[Combination]) -> bool {
+        let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+        all.iter().any(|plan| {
+            let mut latencies = plan.latency_ms.iter().zip(&self.latency_ms);
+            same(plan.cost_per_second, self.cost_per_second) && latencies.all(|(&a, &b)| same(a, b))
+        })
     }
 
     /// `W` over `queries`: the work of each node any of them reads, once,
@@ -313,6 +382,16 @@ struct Bounds {
 }
 
 impl Bounds {
+    /// No target over `n` queries every 10 s, none an alternative.
+    fn of(n: usize) -> Self {
+        Bounds {
+            max_latency_ms: vec![None; n],
+            choice: vec![None; n],
+            interval_ms: 10_000.0,
+            ..Bounds::default()
+        }
+    }
+
     fn within(value: f64, bound: f64) -> bool {
         LatencyLimit { ms: bound }.accepts(value)
     }
@@ -669,11 +748,7 @@ pub(crate) fn every_costed_plan_of(
     let entries: Vec<_> = workload.query_workload.entries().collect();
     let data = workload.data_workload.as_ref().unwrap();
     let roots = lower_promql_roots(&workload).unwrap();
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded);
     let cost_inputs: CostInputs = serde_json::from_value(cost_inputs.clone()).unwrap();
     let models = PlanningModels::builtin()
         .with_cost_inputs(&cost_inputs)
@@ -851,12 +926,9 @@ fn o1_oracle_arithmetic() {
     // No core left after the background: no plan.
     assert_eq!(c.graham_ms(&both, &[], Some(0)), f64::MAX);
     let bounds = Bounds {
-        max_latency_ms: vec![None, None],
         groups: vec![(both.to_vec(), 57.0)],
-        choice: vec![None, None],
         cpu_cores: Some(2),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     assert!(bounds.feasible(&c));
     let tighter = Bounds {
@@ -872,12 +944,10 @@ fn o1_oracle_arithmetic() {
     // W / P_eff = 36 / 1.5 = 24 > 23.
     assert!(!short_round.feasible(&c));
     let alternatives = Bounds {
-        max_latency_ms: vec![None, None],
         groups: vec![(both.to_vec(), 55.0)],
         choice: vec![Some(0), Some(0)],
         cpu_cores: Some(2),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     assert_eq!(alternatives.scenarios(&both), vec![vec![0], vec![1]]);
     assert!(alternatives.feasible(&c));
@@ -889,10 +959,9 @@ fn o1_oracle_arithmetic() {
     // Two clocks at phase 0, 10 s and 20 s: each alone, and both at the
     // 10 s budget where their ticks coincide.
     let clocks = Bounds {
-        choice: vec![None, None],
         cpu_cores: Some(2),
         intervals_ms: vec![10_000.0, 20_000.0],
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     assert_eq!(
         clocks.rounds(),
@@ -910,7 +979,7 @@ fn o1_oracle_arithmetic() {
 
 /// The per-query instance: q0 alone, scanned (about 30 ms of query time,
 /// the cheaper plan) or on a chain (dearer, under 1 ms of query time).
-async fn single_max() -> (Value, Vec<Combination>) {
+fn single_max() -> (Value, Vec<Combination>) {
     let settings = cost_model_1(table(100.0, 1_000_000.0, 0.0), json!({}));
     let all = combinations(&[MAX], &settings);
     (settings, all)
@@ -922,7 +991,7 @@ async fn single_max() -> (Value, Vec<Combination>) {
 /// least-latency plan, marked, when no plan is.
 #[tokio::test]
 async fn l1_cost_model_1_respects_max_latency_ms() {
-    let (settings, all) = single_max().await;
+    let (settings, all) = single_max();
     let scan = &all[0];
     let chain = &all[1];
     assert!(
@@ -933,9 +1002,7 @@ async fn l1_cost_model_1_respects_max_latency_ms() {
         let workload = workload(vec![every(MAX, 10_000, Some(bound))], json!([])).unwrap();
         let bounds = Bounds {
             max_latency_ms: vec![Some(bound)],
-            choice: vec![None],
-            interval_ms: 10_000.0,
-            ..Bounds::default()
+            ..Bounds::of(1)
         };
         assert_matches_oracle(
             &format!("max_latency_ms {bound}"),
@@ -951,7 +1018,7 @@ async fn l1_cost_model_1_respects_max_latency_ms() {
 /// predicted latency.
 #[tokio::test]
 async fn l2_an_unmeetable_bound_gets_the_least_latency_and_is_marked() {
-    let (settings, all) = single_max().await;
+    let (settings, all) = single_max();
     let least = all[1].latency_ms[0];
     let bound = least * 0.5;
     let workload = workload(vec![every(MAX, 10_000, Some(bound))], json!([])).unwrap();
@@ -970,7 +1037,7 @@ async fn l2_an_unmeetable_bound_gets_the_least_latency_and_is_marked() {
 /// freshness wait).
 #[tokio::test]
 async fn l3_a_loose_bound_changes_nothing() {
-    let (settings, all) = single_max().await;
+    let (settings, all) = single_max();
     let most = all.iter().map(|c| c.latency_ms[0]).fold(0.0, f64::max);
     let free = planned(
         &workload(vec![every(MAX, 10_000, None)], json!([])).unwrap(),
@@ -997,7 +1064,7 @@ async fn l3_a_loose_bound_changes_nothing() {
 /// than no plan.
 #[tokio::test]
 async fn l4_the_freshness_wait_is_not_bounded() {
-    let (settings, all) = single_max().await;
+    let (settings, all) = single_max();
     let chain = &all[1];
     let scan = &all[0];
     let bound = (chain.latency_ms[0] + scan.latency_ms[0]) / 2.0;
@@ -1021,7 +1088,7 @@ async fn l4_the_freshness_wait_is_not_bounded() {
 /// counted in the selection's `executions_pruned_by_latency_bound`.
 #[tokio::test]
 async fn l5_executions_over_every_readers_bound_are_pruned() {
-    let (settings, all) = single_max().await;
+    let (settings, all) = single_max();
     let bound = (all[0].latency_ms[0] + all[1].latency_ms[0]) / 2.0;
     let workload = workload(vec![every(MAX, 10_000, Some(bound))], json!([])).unwrap();
     let settings: CostInputs = serde_json::from_value(settings).unwrap();
@@ -1083,7 +1150,7 @@ async fn l7_an_alternatives_bound_ignores_its_fraction() {
 
 /// The group instance: q0 (`max`) and q1 (`min`), each scanned or chained;
 /// both scanned share one scan; chains refresh at `state_ns` per state.
-async fn max_and_min(state_ns: f64, min_ns: f64) -> (Vec<Value>, Vec<Combination>) {
+fn max_and_min(state_ns: f64, min_ns: f64) -> (Vec<Value>, Vec<Combination>) {
     let table = table(100.0, state_ns, min_ns);
     let all = combinations(&[MAX, MIN], &cost_model_1(table.clone(), json!({})));
     (table, all)
@@ -1106,13 +1173,9 @@ async fn check_group(
         Err(error) => Err(error),
     };
     let bounds = Bounds {
-        max_latency_ms: vec![None, None],
         groups: vec![(vec![0, 1], bound_ms)],
-        dependencies: Vec::new(),
-        choice: vec![None, None],
         cpu_cores,
-        interval_ms: 10_000.0,
-        intervals_ms: Vec::new(),
+        ..Bounds::of(2)
     };
     assert_matches_oracle(
         &format!("{label}: group bound {bound_ms} ms"),
@@ -1126,20 +1189,12 @@ async fn check_group(
 /// combination's Graham value, the plan is the oracle's.
 #[tokio::test]
 async fn g1_group_bound_matches_the_oracle() {
-    let (table, all) = max_and_min(1_000_000.0, 3_000.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 3_000.0);
     let values: Vec<f64> = all
         .iter()
         .map(|c| c.graham_ms(&[0, 1], &[], Some(2)))
         .collect();
-    let unconstrained = Bounds {
-        max_latency_ms: vec![None, None],
-        choice: vec![None, None],
-        interval_ms: 10_000.0,
-        ..Bounds::default()
-    }
-    .cheapest(&all)
-    .unwrap()
-    .clone();
+    let unconstrained = Bounds::of(2).cheapest(&all).unwrap().clone();
     let least = values.iter().copied().fold(f64::INFINITY, f64::min);
     assert!(
         unconstrained.graham_ms(&[0, 1], &[], Some(2)) > least * (1.0 + 1e-3),
@@ -1167,13 +1222,10 @@ async fn g2_a_dependent_runs_after_its_binder() {
     let differs = bounds.iter().any(|&bound| {
         let oracle = |deps: &[(usize, usize)]| {
             Bounds {
-                max_latency_ms: vec![None, None],
                 groups: vec![(vec![0, 1], bound)],
                 dependencies: deps.to_vec(),
-                choice: vec![None, None],
                 cpu_cores: Some(2),
-                interval_ms: 10_000.0,
-                ..Bounds::default()
+                ..Bounds::of(2)
             }
             .cheapest(&all)
             .map(|c| c.on_chain.clone())
@@ -1328,20 +1380,15 @@ async fn check_binder_and_dependent(
     let dag = &planned.plan.dag;
     let (cost, _) = plan_cost(dag, &entries, &data, &cost_inputs, &workload.holes).unwrap();
     let chosen = Combination::of(dag, &cost);
-    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
-    let enumerated = all.iter().any(|plan| {
-        let mut latencies = plan.latency_ms.iter().zip(&chosen.latency_ms);
-        same(plan.cost_per_second, chosen.cost_per_second) && latencies.all(|(&a, &b)| same(a, b))
-    });
-    assert!(enumerated, "{label}: not an enumerated plan: {chosen:?}");
+    assert!(
+        chosen.is_one_of(all),
+        "{label}: not an enumerated plan: {chosen:?}"
+    );
     let bounds = Bounds {
-        max_latency_ms: vec![None, None],
         groups: vec![(vec![0, 1], bound_ms)],
         dependencies: dependencies.to_vec(),
-        choice: vec![None, None],
         cpu_cores: Some(2),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     assert_eq!(breach(&bounds, &chosen, all), None, "{label}");
 }
@@ -1351,7 +1398,7 @@ async fn check_binder_and_dependent(
 /// the scan once and with it twice admits the shared plan, the cheapest.
 #[tokio::test]
 async fn g3_a_shared_node_counts_once_in_the_groups_work() {
-    let (table, all) = max_and_min(1_000_000.0, 3_000.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 3_000.0);
     let scans = &all[0];
     assert_eq!(scans.on_chain, [false, false]);
     let shared = scans
@@ -1381,7 +1428,7 @@ async fn g3_a_shared_node_counts_once_in_the_groups_work() {
 /// plan changes with the deployment's cores; the plan follows it.
 #[tokio::test]
 async fn g4_background_cores_reduce_the_parallelism() {
-    let (table, all) = max_and_min(5_000_000.0, 3_333.0).await;
+    let (table, all) = max_and_min(5_000_000.0, 3_333.0);
     assert!(
         all.iter().any(|c| c.background_cores > 0.3),
         "instance: a chain plan keeps cores busy ({all:?})"
@@ -1404,12 +1451,9 @@ async fn g4_background_cores_reduce_the_parallelism() {
     let matters = bounds.iter().any(|&bound| {
         [1, 2, 4].iter().any(|&cores| {
             let b = Bounds {
-                max_latency_ms: vec![None, None],
                 groups: vec![(vec![0, 1], bound)],
-                choice: vec![None, None],
                 cpu_cores: Some(cores),
-                interval_ms: 10_000.0,
-                ..Bounds::default()
+                ..Bounds::of(2)
             };
             b.cheapest(&all).map(|c| c.on_chain.clone())
                 != b.cheapest(&without_background).map(|c| c.on_chain.clone())
@@ -1428,7 +1472,7 @@ async fn g4_background_cores_reduce_the_parallelism() {
 /// between the combinations' CP select the oracle's plan.
 #[tokio::test]
 async fn g5_without_a_core_count_the_critical_path_is_bounded() {
-    let (table, all) = max_and_min(1_000_000.0, 3_000.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 3_000.0);
     let values: Vec<f64> = all
         .iter()
         .map(|c| c.critical_path_ms(&[0, 1], &[]))
@@ -1452,12 +1496,10 @@ async fn g6_alternatives_count_at_the_slowest_alternative() {
     ];
     let all = combinations_of(&alternatives, &cost_model_1(table.clone(), json!({})));
     let bounds_for = |bound| Bounds {
-        max_latency_ms: vec![None, None],
         groups: vec![(vec![0, 1], bound)],
         choice: vec![Some(0), Some(0)],
         cpu_cores: Some(1),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     let values: Vec<f64> = all
         .iter()
@@ -1518,13 +1560,10 @@ async fn g7_a_dependent_counts_in_full_whatever_its_rate() {
     let differs = bounds.iter().any(|&bound| {
         let oracle = |plans: &[Combination]| {
             Bounds {
-                max_latency_ms: vec![None, None],
                 groups: vec![(vec![0, 1], bound)],
                 dependencies: dependencies.clone(),
-                choice: vec![None, None],
                 cpu_cores: Some(2),
-                interval_ms: 10_000.0,
-                ..Bounds::default()
+                ..Bounds::of(2)
             }
             .best_effort(plans)
             .map(|c| c.on_chain.clone())
@@ -1559,11 +1598,8 @@ async fn r1_every_round_fits_its_interval() {
         .min_by(|a, b| a.cost_per_second.total_cmp(&b.cost_per_second))
         .unwrap();
     let bounds_for = |cores| Bounds {
-        max_latency_ms: vec![None, None],
-        choice: vec![None, None],
         cpu_cores: Some(cores),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     assert!(
         core_counts.iter().any(|&cores| bounds_for(cores)
@@ -1598,11 +1634,9 @@ async fn r2_coinciding_ticks_add_their_rounds_work() {
     let entries = vec![every(MAX, 10_000, None), every(MIN, 20_000, None)];
     let all = combinations_of(&entries, &cost_model_1(table.clone(), json!({})));
     let bounds_for = |cores| Bounds {
-        max_latency_ms: vec![None, None],
-        choice: vec![None, None],
         cpu_cores: Some(cores),
         intervals_ms: vec![10_000.0, 20_000.0],
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     let separately = |cores: u32| {
         let b = bounds_for(cores);
@@ -1646,7 +1680,7 @@ async fn p1_a_parallel_operator_is_faster_not_cheaper() {
             json!([{"operator": "TimeRange", "speedup": 4.0}]);
         settings
     };
-    let (_, all) = single_max().await;
+    let (_, all) = single_max();
     let scan = &all[0];
     let workload_of =
         |max: Option<f64>, groups: Value| workload(vec![every(MAX, 10_000, max)], groups).unwrap();
@@ -1657,7 +1691,7 @@ async fn p1_a_parallel_operator_is_faster_not_cheaper() {
     assert!(exceeded_of(&selected).is_empty());
     let latency = scan.latency_ms[0] - 30.0 + 30.0 / 4.0;
     assert!((selected.query_ms(0, "query_execution_ms") - latency).abs() < 1e-6);
-    let cost = selected.report["cost_per_second"].as_f64().unwrap();
+    let cost = cost_per_second(&selected);
     assert!((cost - scan.cost_per_second).abs() <= 1e-9 * cost);
     // The scan forced, over a group bound: its CPU is not divided.
     let group = json!([{"query_indices": [0], "max_latency_ms": 1.0}]);
@@ -1681,7 +1715,7 @@ async fn p1_a_parallel_operator_is_faster_not_cheaper() {
 /// The conflict instance: both scans share one 30 ms read, and a chain
 /// answers in about 25 ms (each merged state dear), so a query is faster
 /// on its chain but the two together are faster on the shared scan.
-async fn conflict() -> (Vec<Value>, Vec<Combination>) {
+fn conflict() -> (Vec<Value>, Vec<Combination>) {
     let mut table = table(100.0, 1_000_000.0, 0.0);
     for entry in &mut table {
         if entry["operator"] == "SummaryMerge" {
@@ -1704,10 +1738,8 @@ fn conflict_bounds(q0: Option<f64>, group: f64) -> Bounds {
     Bounds {
         max_latency_ms: vec![q0, None],
         groups: vec![(vec![0, 1], group)],
-        choice: vec![None, None],
         cpu_cores: Some(1),
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     }
 }
 
@@ -1734,16 +1766,14 @@ fn least(bounds: &Bounds, target: Target, all: &[Combination]) -> f64 {
 /// is met only on its chain; both read chains and only q0 is marked.
 #[tokio::test]
 async fn b1_an_unmeetable_bound_loosens_no_other() {
-    let (table, all) = max_and_min(1_000_000.0, 3_000.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 3_000.0);
     let (scans, chains) = (&all[0], &all[3]);
     let bounds = Bounds {
         max_latency_ms: vec![
             Some(chains.latency_ms[0] * 0.5),
             Some((chains.latency_ms[1] + scans.latency_ms[1]) / 2.0),
         ],
-        choice: vec![None, None],
-        interval_ms: 10_000.0,
-        ..Bounds::default()
+        ..Bounds::of(2)
     };
     let workload = workload(
         vec![
@@ -1764,7 +1794,7 @@ async fn b1_an_unmeetable_bound_loosens_no_other() {
 /// excess, whichever side that falls on as q0's bound tightens.
 #[tokio::test]
 async fn b2_a_joint_conflict_takes_the_least_relative_excess() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let (scan, chain) = (all[0].latency_ms[0], all[1].latency_ms[0]);
     let group = {
         let of = |c: &Combination| conflict_bounds(None, 1.0).value(Target::Group(0), c);
@@ -1791,7 +1821,7 @@ async fn b2_a_joint_conflict_takes_the_least_relative_excess() {
 /// first selects the same plan and marks the same targets.
 #[tokio::test]
 async fn b3_the_query_order_does_not_matter() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let (scan, chain) = (all[0].latency_ms[0], all[1].latency_ms[0]);
     let group = conflict_bounds(None, 1.0).value(Target::Group(0), &all[0]) * 1.01;
     for share in [0.02, 0.98] {
@@ -1844,7 +1874,7 @@ async fn b4_rounds_that_cannot_fit_stay_an_error() {
 /// excesses would take the shared scan and miss both.
 #[tokio::test]
 async fn b5_a_meetable_target_holds_against_an_unmeetable_one() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let (scan, chain) = (all[0].latency_ms[0], all[1].latency_ms[0]);
     let least_group = conflict_bounds(None, 1.0).value(Target::Group(0), &all[0]);
     let q0 = chain + 0.98 * (scan - chain);
@@ -1869,7 +1899,7 @@ async fn b5_a_meetable_target_holds_against_an_unmeetable_one() {
 /// the unmeetable targets first, and with the cost before them.
 #[tokio::test]
 async fn b6_excesses_come_before_cost_and_the_meetable_ones_first() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let (scans, chains) = (&all[0], &all[3]);
     let between = |q: usize, share: f64| {
         chains.latency_ms[q] + share * (scans.latency_ms[q] - chains.latency_ms[q])
@@ -1917,9 +1947,7 @@ async fn b6_excesses_come_before_cost_and_the_meetable_ones_first() {
                 )
                 .unwrap();
                 let selected = planned(&workload, &with_cores(table.clone(), Some(1))).await;
-                let planned_cost = selected
-                    .as_ref()
-                    .map(|planned| planned.report["cost_per_second"].as_f64().unwrap());
+                let planned_cost = selected.as_ref().map(cost_per_second);
                 let label = format!("q0 {q0}, q1 {q1}, group {group}: {sums:?}");
                 assert!(
                     (planned_cost.unwrap() - cost).abs() <= 1e-9 * cost,
@@ -1942,7 +1970,7 @@ async fn b6_excesses_come_before_cost_and_the_meetable_ones_first() {
 /// nothing when there are none).
 #[tokio::test]
 async fn x1_without_bounds_the_plan_is_the_cheapest() {
-    let (table, all) = max_and_min(1_000_000.0, 3_000.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 3_000.0);
     let workload = workload(
         vec![every(MAX, 10_000, None), every(MIN, 10_000, None)],
         json!([]),
@@ -1968,11 +1996,7 @@ async fn x8_equal_queries_with_different_bounds_may_differ() {
     let mut excluded = single_level();
     excluded.push(json!({"operator": "SummaryTumblingWindowChain"}));
     excluded.push(json!({"operator": "Scan", "timing": "ingestion_time"}));
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded);
     let mut table = table(0.0, 1.0, 0.0);
     for entry in &mut table {
         if entry["phase"] == "query_time" && entry["operator"] == "Aggregate" {
@@ -2001,7 +2025,7 @@ async fn x8_equal_queries_with_different_bounds_may_differ() {
             let selected = planned_with(&workload, &settings, &capabilities)
                 .await
                 .unwrap();
-            let cost = selected.report["cost_per_second"].as_f64().unwrap();
+            let cost = cost_per_second(&selected);
             let ms = [0, 1].map(|q| selected.query_ms(q, "query_execution_ms"));
             (cost, ms)
         }
@@ -2019,34 +2043,21 @@ async fn x8_equal_queries_with_different_bounds_may_differ() {
 /// at the 65 minutes the store may have to keep, no plan would.
 #[tokio::test]
 async fn x5_a_store_counts_the_cores_of_the_retention_it_needs() {
-    let mut workload = workload(
-        vec![
-            every(MIN, 10_000, None),
-            every("max_over_time(m[5m] offset 1h)", 10_000, None),
-        ],
-        json!([]),
-    )
-    .unwrap();
     // The 65 minutes of rows a store read by both would keep.
-    let data = workload.data_workload.as_mut().unwrap();
-    data.sources.get_mut("m").unwrap().rows_held = Some(86_400_000);
+    let workload = beside_an_hour_back(MIN, Some(86_400_000));
     let mut excluded = single_level();
     excluded.push(json!({"operator": "Scan", "timing": "query_time"}));
     excluded.push(json!({"summary_family": {"exact": "Min"}}));
     // Shifted rows kept at ingestion time would read the store whole.
     excluded.push(json!({"operator": "TimeShift", "timing": "ingestion_time"}));
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded);
     // Reading the rows back costs nothing, so only their upkeep differs.
-    let mut table = table(0.0, 1_000.0, 0.0);
-    for entry in &mut table {
-        if entry["operator"] == "Scan" && entry["phase"] == "ingestion_time" {
-            entry["ns_per_unit"] = json!(1_000.0);
-        }
-    }
+    let table = priced(
+        table(0.0, 1_000.0, 0.0),
+        "Scan",
+        Some("ingestion_time"),
+        1_000.0,
+    );
     let settings = with_cores(table, Some(1));
     let selected = planned_with(&workload, &settings, &capabilities)
         .await
@@ -2073,7 +2084,7 @@ async fn x5_a_store_counts_the_cores_of_the_retention_it_needs() {
 /// (200.5).
 #[tokio::test]
 async fn x7_background_cores_do_not_slow_the_critical_path() {
-    let (table, all) = max_and_min(1_000_000.0, 100.0).await;
+    let (table, all) = max_and_min(1_000_000.0, 100.0);
     let expected = &all[1];
     let group = expected.graham_ms(&[1], &[], Some(1));
     assert!((127.0..128.0).contains(&group), "instance: {group} ms");
@@ -2094,7 +2105,7 @@ async fn x7_background_cores_do_not_slow_the_critical_path() {
 /// states.
 #[tokio::test]
 async fn x9_the_same_input_gives_the_same_plan() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let (scan, chain) = (all[0].latency_ms[0], all[1].latency_ms[0]);
     let least_group = least(&conflict_bounds(None, 1.0), Target::Group(0), &all);
     let bounds = conflict_bounds(Some(chain + 0.5 * (scan - chain)), least_group * 1.01);
@@ -2121,16 +2132,7 @@ async fn x9_the_same_input_gives_the_same_plan() {
 async fn r2_a_store_is_not_charged_for_readers_it_does_not_have() {
     for copy_at_ingestion in [true, false] {
         let planned_on = |cores: Option<u32>| {
-            let mut workload = workload(
-                vec![
-                    every(MIN, 10_000, None),
-                    every("max_over_time(m[5m] offset 1h)", 10_000, None),
-                ],
-                json!([]),
-            )
-            .unwrap();
-            let data = workload.data_workload.as_mut().unwrap();
-            data.sources.get_mut("m").unwrap().rows_held = Some(86_400_000);
+            let workload = beside_an_hour_back(MIN, Some(86_400_000));
             let mut excluded = vec![
                 json!({"operator": "Scan", "timing": "query_time"}),
                 json!({"operator": "SummaryTumblingWindowChain"}),
@@ -2139,20 +2141,8 @@ async fn r2_a_store_is_not_charged_for_readers_it_does_not_have() {
             if !copy_at_ingestion {
                 excluded.push(json!({"operator": "TimeShift", "timing": "ingestion_time"}));
             }
-            let capabilities = DeploymentCapabilities {
-                raw_data_retained: true,
-                excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-                ..Default::default()
-            };
-            let mut table = table(0.0, 1_000.0, 0.0);
-            for entry in &mut table {
-                if entry["operator"] == "Scan" && entry["phase"] == "ingestion_time" {
-                    entry["ns_per_unit"] = json!(1_000.0);
-                }
-            }
-            table.push(
-                json!({"operator": "TimeShift", "phase": "ingestion_time", "ns_per_unit": 1e9}),
-            );
+            let capabilities = capabilities(excluded);
+            let table = store_table(0.0, 0.0);
             async move { planned_with(&workload, &with_cores(table, cores), &capabilities).await }
         };
         let free = planned_on(None).await.unwrap();
@@ -2174,9 +2164,9 @@ async fn r2_a_store_is_not_charged_for_readers_it_does_not_have() {
     }
 }
 
-/// Plan `workload` through `run_planning`: the selected plan's nodes and how
-/// many solves the selection took.
-fn selection_of(workload: &asap_planner::PlanningWorkload, settings: &Value) -> (Value, usize) {
+/// Plan `workload` through `run_planning`: the selected plan's nodes and the
+/// selection's report.
+fn selection_of(workload: &asap_planner::PlanningWorkload, settings: &Value) -> (Value, Selection) {
     selection_without(workload, settings, single_level())
 }
 
@@ -2185,13 +2175,9 @@ fn selection_without(
     workload: &asap_planner::PlanningWorkload,
     settings: &Value,
     excluded: Vec<Value>,
-) -> (Value, usize) {
+) -> (Value, Selection) {
     let settings: CostInputs = serde_json::from_value(settings.clone()).unwrap();
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded);
     let models = PlanningModels::builtin()
         .with_cost_inputs(&settings)
         .with_deployment_capabilities(&capabilities);
@@ -2202,10 +2188,7 @@ fn selection_without(
     let search = PlanSearchSettings::default();
     let run = run_planning(roots, &entries, groups, &data, models, search).unwrap();
     let (plan, selection) = run.selection.expect("a plan is selected");
-    (
-        serde_json::to_value(&plan.nodes).unwrap(),
-        selection.milp_solve_count,
-    )
+    (serde_json::to_value(&plan.nodes).unwrap(), selection)
 }
 
 /// R1. A group may hold a query with a scalar root, which no plan reads
@@ -2263,12 +2246,7 @@ async fn r7_a_range_request_s_work_is_every_step_s() {
 /// The settings of R5: one core, a time range split over threads so
 /// that a group's latency is mostly work, and `merge_ns` per merged state.
 fn near_tie(state_ns: f64, merge_ns: f64) -> Value {
-    let mut table = table(100.0, state_ns, 0.0);
-    for entry in &mut table {
-        if entry["operator"] == "SummaryMerge" {
-            entry["ns_per_unit"] = json!(merge_ns);
-        }
-    }
+    let table = priced(table(100.0, state_ns, 0.0), "SummaryMerge", None, merge_ns);
     let mut settings = with_cores(table, Some(1));
     settings["measured_operation_costs"]["query_time_speedups"] =
         json!([{"operator": "TimeRange", "speedup": 4.0}]);
@@ -2300,11 +2278,7 @@ async fn beside(settings: &Value, bound: f64, other: Value) -> Planned {
     sources.insert("n".into(), sources["m"].clone());
     let mut excluded = single_level();
     excluded.push(json!({"summary_family": {"exact": "Min"}, "timing": "ingestion_time"}));
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded);
     planned_with(&workload, settings, &capabilities)
         .await
         .unwrap_or_else(|error| panic!("{error}"))
@@ -2339,7 +2313,7 @@ async fn r5_a_target_some_plan_meets_is_met() {
 async fn r6_a_target_some_plan_meets_holds_in_a_conflict() {
     let cores = Some(4);
     for state_ns in [500_000.0, 1_000_000.0, 2_000_000.0] {
-        let (table, all) = max_and_min(state_ns, 20.0).await;
+        let (table, all) = max_and_min(state_ns, 20.0);
         let group = |on_chain: [bool; 2]| {
             let c = all.iter().find(|c| c.on_chain == on_chain).unwrap();
             c.graham_ms(&[0], &[], cores)
@@ -2349,10 +2323,8 @@ async fn r6_a_target_some_plan_meets_holds_in_a_conflict() {
         let bounds = Bounds {
             max_latency_ms: vec![None, Some(1e-3)],
             groups: vec![(vec![0], bound)],
-            choice: vec![None; 2],
             cpu_cores: cores,
-            interval_ms: 10_000.0,
-            ..Bounds::default()
+            ..Bounds::of(2)
         };
         let entries = vec![every(MAX, 10_000, None), every(MIN, 10_000, Some(1e-3))];
         let groups = json!([{"query_indices": [0], "max_latency_ms": bound}]);
@@ -2435,18 +2407,13 @@ async fn a2_the_allowance_is_never_used_for_a_target_that_can_be_met() {
 /// A3. Two groups over their limits that clash by less than 0.1 %: `max` alone in
 /// one is fastest on its chain, whose upkeep takes 0.07 % of the two cores from
 /// `min` alone in the other. One plan has both within what is allowed above their
-/// least, so the search ends there and does not weigh one against the other. On a
-/// large workload that took minutes.
+/// least, so the search ends there and does not weigh one against the other.
 #[tokio::test]
 async fn a3_a_tiny_clash_of_two_groups_is_no_conflict() {
     let settings = with_cores(table(100.0, 40_000.0, 0.0), Some(2));
     let mut excluded = single_level();
     excluded.push(json!({"summary_family": {"exact": "Min"}, "timing": "ingestion_time"}));
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(excluded.clone())).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(excluded.clone());
     let within = |groups: &[usize]| {
         let group = |query: &usize| json!({"query_indices": [query], "max_latency_ms": 1e-3});
         let groups = Value::Array(groups.iter().map(group).collect());
@@ -2465,24 +2432,24 @@ async fn a3_a_tiny_clash_of_two_groups_is_no_conflict() {
     assert!((max / least_max - 1.0).abs() < 1e-9, "{max} {least_max}");
     let clash = min / least_min - 1.0;
     assert!((5e-4..1e-3).contains(&clash), "instance: {clash}");
-    let (_, solves) = selection_without(&within(&[0, 1]), &settings, excluded);
+    let (_, selection) = selection_without(&within(&[0, 1]), &settings, excluded);
+    let solves = selection.milp_solve_count;
     assert!(solves <= 6, "{solves} solves");
 }
 
 /// R3. Limits well below a millisecond take as few solves as larger ones: a
 /// group of 0.42 ms over two chains that keep 1 of 56 cores busy, its bound
-/// halfway between its latency with that core and without. It took over 600
-/// solves when the rows were held to a tolerance in milliseconds.
+/// halfway between its latency with that core and without.
 #[tokio::test]
 async fn r3_small_limits_take_few_solves() {
     for cores in [4, 16, 56] {
         for merge_ns in [10.0, 100.0] {
-            let mut table = table(100.0, 5_000_000.0, 3_333.0);
-            for entry in &mut table {
-                if entry["operator"] == "SummaryMerge" {
-                    entry["ns_per_unit"] = json!(merge_ns);
-                }
-            }
+            let table = priced(
+                table(100.0, 5_000_000.0, 3_333.0),
+                "SummaryMerge",
+                None,
+                merge_ns,
+            );
             let all = combinations(&[MAX, MIN], &cost_model_1(table.clone(), json!({})));
             let mut idle = all[3].clone();
             idle.background_cores = 0.0;
@@ -2492,7 +2459,7 @@ async fn r3_small_limits_take_few_solves() {
             let groups = json!([{"query_indices": [0, 1], "max_latency_ms": bound}]);
             let workload = workload(entries, groups).unwrap();
             let settings = with_cores(table, Some(cores));
-            let (_, solves) = selection_of(&workload, &settings);
+            let solves = selection_of(&workload, &settings).1.milp_solve_count;
             assert!(solves <= 20, "{cores} cores, {bound} ms: {solves} solves");
             let planned = planned(&workload, &settings).await.unwrap();
             let marked = exceeded_of(&planned);
@@ -2621,7 +2588,7 @@ fn breach(bounds: &Bounds, chosen: &Combination, all: &[Combination]) -> Option<
 }
 
 /// `max`, `min` and `sum` over ranges of `m`, with their costs and targets.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ThreeQueries {
     /// Per query, its label matcher, if one: `{a="x"}` keeps one of 20 values.
     matchers: [&'static str; 3],
@@ -2732,11 +2699,9 @@ impl ThreeQueries {
         Bounds {
             max_latency_ms: self.max_latency_ms.to_vec(),
             groups: self.groups.clone(),
-            dependencies: Vec::new(),
-            choice: vec![None; 3],
             cpu_cores: Some(self.cpu_cores),
-            interval_ms: 10_000.0,
             intervals_ms: self.interval_ms.iter().map(|&ms| f64::from(ms)).collect(),
+            ..Bounds::of(3)
         }
     }
 
@@ -2751,11 +2716,7 @@ impl ThreeQueries {
         let groups = Value::Array(groups);
         let workload = workload(self.entries(), groups).unwrap();
         let settings = self.settings(Some(self.cpu_cores));
-        let capabilities = DeploymentCapabilities {
-            raw_data_retained: true,
-            excluded_candidates: serde_json::from_value(Value::Array(self.excluded())).unwrap(),
-            ..Default::default()
-        };
+        let capabilities = capabilities(self.excluded());
         let selected = planned_with(&workload, &settings, &capabilities).await;
         match (selected, self.bounds().best_effort(all)) {
             (Err(error), None) if error.contains("LatencyOverRepeatInterval") => None,
@@ -2768,13 +2729,7 @@ impl ThreeQueries {
                 let dag = &planned.plan.dag;
                 let (cost, _) = plan_cost(dag, &entries, data, &settings, &[]).unwrap();
                 let chosen = Combination::of(dag, &cost);
-                let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
-                let enumerated = all.iter().any(|plan| {
-                    let mut latencies = plan.latency_ms.iter().zip(&chosen.latency_ms);
-                    same(plan.cost_per_second, chosen.cost_per_second)
-                        && latencies.all(|(&a, &b)| same(a, b))
-                });
-                if !enumerated {
+                if !chosen.is_one_of(all) {
                     return Some(format!("not an enumerated plan: {chosen:?}"));
                 }
                 breach(&self.bounds(), &chosen, all)
@@ -2783,65 +2738,17 @@ impl ThreeQueries {
     }
 }
 
-/// V. Workloads a random run found, where the plan depended on the solver's
-/// tolerance or on a second definition of "within the limit":
-///
-/// 1. `min`'s own bound cannot be met and its chain keeps cores busy that the
-///    group of `max` needs. The solver returned a plan 57 % over the group's
-///    limit as one within it, and a conflict followed that there is not. All
-///    three scan.
-/// 2. The same: a plan 0.68 % over a group's limit. All three read chains.
-/// 3. The solver found no plan after a breakpoint although it had just
-///    returned one. `max` reads its chain.
-/// 4. `max` and `min` on chains are 1.24e-6 over a group's limit, which the
-///    report accepts; a breakpoint cut them off from 1e-6 on.
-/// 5. With two of three chains 0.96 of the one core is busy, and the
-///    breakpoint for a plan lay within the solver's tolerance of it. Its
-///    excess of 64 counted as none, where 7.6 is possible.
-/// 6. The least excess is 2.3e-6, just more than the report accepts, and
-///    hundreds of plans have it: they differ only in how they meet the other
-///    targets. Cut off one at a time, 200 solves did not settle it.
-/// 7. The same at 2.1e-6.
-/// 8. The solve for the least latency of `max`'s group returned the plan it
-///    started from, 0.7647 ms. One of 0.7637 meets the limit of 0.7641, so the
-///    target counted as one no plan meets.
-/// 9. The same for the least cost: 168.69 cost/s, where 168.17 is as close to
-///    the targets.
-/// 10. The solver failed with an error of its own, and planning with it.
-/// 11. The least excess came out as 9.8e-4 where 1.2e-4 is possible. Rows were
-///     scaled by their limit, so a tiny limit beside a long read gives
-///     coefficients in the millions, and an integer column 1e-7 off a whole
-///     number hid the excess.
-/// 12. The same with limits of microseconds beside reads of seconds: 7.6e-3 and
-///     3.8e-3.
-/// 13. The solver failed in a solve that already ran without its aggregator.
-/// 14. The solver failed in every setting: the rows had coefficients of 5e9 for
-///     targets whose excess the solve neither minimizes nor bounds.
-/// 15, 16. Limits of microseconds that no plan meets together, beside reads of 43 s
-///     and more: the least excess is in the millions. The plan was as close to the
-///     targets but 0.02 and 0.09 % dearer, as rows were relative to the limits.
-/// 17. With a raw store: three plans tie at the least excess. Two were cut off, which
-///     excludes the third, and planning failed as if that one were still to be had.
-/// 18. Limits of 0.4 to 2.4 ms: the least sum of excesses came out as 3.09 where 2.67 is
-///     possible. The solver returned the plan it started from, with and without its
-///     aggregator.
-/// 19. Planning failed after 200 solves: many plans lie 0.002 % above a limit, just
-///     above what the rows admit, and each was cut off alone.
-/// 20, 21. Planning failed where many plans lie within 0.001 % above a limit of 1.7 and
-///     36 ms: the search asked for any plan within it, and got them one by one.
-/// 22. The least sum of excesses came out as 19,743 where 0.24 is possible: the solver
-///     lost the optimum both with the plan it started from and without one.
-/// 23. A group's limit of 8,262.56 ms counted as one no plan meets, where 8,102 ms are
-///     possible: the solver returned the plan it started from as the least latency.
+/// V. Workloads a random run found where the plan depended on the solver's
+/// tolerance, on how its rows were scaled, or on a second definition of
+/// "within the limit": tiny limits beside long reads, near-ties at the least
+/// excess, and raw stores. Each selected plan is one of every plan, with no
+/// [`breach`].
 #[tokio::test]
 async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
     let cases = [
+        // A plan 57 % over a group's limit taken as within it (all three scan).
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 98.54512159514333,
             fold_ns: 8.884536056116499,
             state_and_merge_ns: [
@@ -2856,14 +2763,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 9998880.401312245),
                 (vec![0], 67.65660648158087),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // A plan 0.68 % over a group's limit taken as within it (all three read chains).
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 8510.504948519007,
             fold_ns: 58.89667624829315,
             state_and_merge_ns: [
@@ -2879,14 +2783,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 3894.383312266344),
                 (vec![0], 3579.155989966492),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // No plan found after a breakpoint that had just returned one.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 58.08727059864248,
             fold_ns: 43.40573568719094,
             state_and_merge_ns: [
@@ -2902,14 +2803,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 60.99771447419573),
                 (vec![0], 22.15800629627791),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Chains 1.24e-6 over a group's limit, which the report accepts, cut off by a breakpoint.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 792.1609168321538,
             fold_ns: 79.02901817992816,
             state_and_merge_ns: [
@@ -2924,14 +2822,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 349.0391117289257),
                 (vec![0], 1.1382550103674263),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // A breakpoint within the solver's tolerance of a plan: excess 64 taken as none.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 576.6,
             fold_ns: 75.2,
             state_and_merge_ns: [
@@ -2943,14 +2838,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
             cpu_cores: 1,
             max_latency_ms: [Some(168.5), Some(2.17), Some(2.996)],
             groups: vec![(vec![0, 1], 77.0)],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Hundreds of plans tie at a least excess of 2.3e-6, just above what the report accepts.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 0.024511029499878476,
             fold_ns: 31.978243342586843,
             state_and_merge_ns: [
@@ -2965,14 +2857,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1, 2], 14.97099625539443),
                 (vec![0, 1], 23.98337977551966),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // The same tie at 2.1e-6.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5; 3],
-            offset_minutes: [0; 3],
-            read_ns: 0.0,
-            shift_ns: 0.0,
             scan_ns: 0.08421011249638871,
             fold_ns: 22.910523365311853,
             state_and_merge_ns: [
@@ -2988,12 +2877,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 22.20598760428602),
                 (vec![2], 18.885981013877224),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // The least latency of `max`'s group: 0.7637 ms meets the limit of 0.7641.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 7, 5],
-            offset_minutes: [0; 3],
             read_ns: 6.841442776795948,
             shift_ns: 0.4219329077413274,
             scan_ns: 0.034436911120185196,
@@ -3011,10 +2899,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 0.5522809552309609),
                 (vec![0], 0.7640775687376513),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // The least cost: 168.17 cost/s, not the starting plan's 168.69.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 7, 20],
             offset_minutes: [0, 60, 60],
             read_ns: 80.59764595858763,
@@ -3035,12 +2923,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 0.013676990899922794),
                 (vec![0], 0.007343782927501225),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // A solver error must not fail planning.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 4, 5],
-            offset_minutes: [0; 3],
             read_ns: 68.0158296195842,
             shift_ns: 0.10178597306008325,
             scan_ns: 885.5345106250448,
@@ -3058,10 +2945,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 392.3878020442036),
                 (vec![0], 566.2157461540078),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Rows scaled by a tiny limit beside a long read: least excess 1.2e-4, not 9.8e-4.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 20, 5],
             offset_minutes: [60, 0, 60],
             read_ns: 129.04114907973118,
@@ -3081,12 +2968,11 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 895.3219147730549),
                 (vec![2], 0.021827048960566114),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Limits of microseconds beside reads of seconds (excess 3.8e-3, not 7.6e-3).
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 20, 5],
-            offset_minutes: [0, 0, 0],
             read_ns: 60179.286737464725,
             shift_ns: 1.117768975670499,
             scan_ns: 1.2456588409001301,
@@ -3104,10 +2990,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 149686.9921886802),
                 (vec![2], 0.0034155358029918574),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // A solver error in a solve already run without its aggregator.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [20, 5, 5],
             offset_minutes: [10, 10, 60],
             read_ns: 5668.734461640966,
@@ -3127,10 +3013,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![0, 1], 0.005208081486379685),
                 (vec![0], 0.00434058417625052),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Coefficients of 5e9 on targets the solve neither minimizes nor bounds.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [7, 20, 7],
             offset_minutes: [10, 0, 10],
             read_ns: 105604.5565297403,
@@ -3150,10 +3036,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 0.0026731090243311767),
                 (vec![0], 0.002740425364363459),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Microsecond limits no plan meets beside reads of 43 s: the cheapest closest plan.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [20, 4, 4],
             offset_minutes: [60, 0, 0],
             read_ns: 342627.84473076416,
@@ -3173,10 +3059,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 0.0015925381910823475),
                 (vec![0], 0.049806849106240766),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // The same as the case before, with other measures.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [5, 4, 5],
             offset_minutes: [0, 0, 60],
             read_ns: 179124.3581015441,
@@ -3196,10 +3082,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 (vec![2], 0.008072447955387373),
                 (vec![0], 0.004347359972642117),
             ],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // A raw store, three plans tied at the least excess, two of them cut off.
         ThreeQueries {
-            matchers: [""; 3],
             range_minutes: [4, 20, 5],
             offset_minutes: [10, 0, 0],
             read_ns: 225.82341678332935,
@@ -3232,7 +3118,9 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 bytes_per_label_column: 2.557035613371945,
                 extra_retention_ms: 10615,
             }),
+            ..ThreeQueries::default()
         },
+        // Limits of 0.4 to 2.4 ms: least sum of excesses 2.67, not 3.09.
         ThreeQueries {
             matchers: [r#"{a="y"}"#, r#"{a="x"}"#, r#"{a="y"}"#],
             range_minutes: [5, 4, 5],
@@ -3263,10 +3151,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 extra_retention_ms: 9843,
             }),
         },
+        // Many plans 0.002 % above a limit, just above what the rows admit.
         ThreeQueries {
             matchers: [r#"{a="y"}"#, r#"{a="x"}"#, r#"{a="x"}"#],
             range_minutes: [20, 5, 7],
-            offset_minutes: [0, 0, 0],
             read_ns: 4.010178415077627,
             shift_ns: 0.7733637015912949,
             scan_ns: 0.2733289610503715,
@@ -3295,7 +3183,9 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 bytes_per_label_column: 5.463532096682933,
                 extra_retention_ms: 9650,
             }),
+            ..ThreeQueries::default()
         },
+        // Many plans within 0.001 % above a limit of 1.7 ms.
         ThreeQueries {
             matchers: [r#"{a="x"}"#, r#"{a="x"}"#, ""],
             range_minutes: [7, 4, 20],
@@ -3331,10 +3221,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 extra_retention_ms: 88302,
             }),
         },
+        // The same above a limit of 36 ms.
         ThreeQueries {
             matchers: ["", r#"{a="x"}"#, r#"{a="x"}"#],
             range_minutes: [7, 5, 7],
-            offset_minutes: [0, 0, 0],
             read_ns: 39.051390004103375,
             shift_ns: 17.22406651733561,
             scan_ns: 28.819266179585025,
@@ -3348,10 +3238,10 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
             cpu_cores: 4,
             max_latency_ms: [None, Some(2.361164726915424), Some(2.1920954381671756)],
             groups: vec![(vec![2], 1.2891371392403723), (vec![0], 36.1568070285918)],
-            store: None,
+            ..ThreeQueries::default()
         },
+        // Least sum of excesses 0.24, which the solver lost with and without a start plan.
         ThreeQueries {
-            matchers: ["", "", ""],
             range_minutes: [4, 20, 4],
             offset_minutes: [0, 0, 60],
             read_ns: 7450508.73536596,
@@ -3382,7 +3272,9 @@ async fn v_plans_do_not_depend_on_the_solvers_tolerance() {
                 bytes_per_label_column: 4.346524172627955,
                 extra_retention_ms: 10322,
             }),
+            ..ThreeQueries::default()
         },
+        // A group's limit of 8,262.56 ms that 8,102 ms meets.
         ThreeQueries {
             matchers: [r#"{a="x"}"#, "", r#"{a="x"}"#],
             range_minutes: [7, 5, 4],
@@ -3459,10 +3351,8 @@ async fn r3_a_limit_missed_by_little_is_seen() {
         let bounds = Bounds {
             max_latency_ms: vec![None, Some(5.0)],
             groups: vec![(vec![0], bound)],
-            choice: vec![None; 2],
             cpu_cores: Some(1),
-            interval_ms: 10_000.0,
-            ..Bounds::default()
+            ..Bounds::of(2)
         };
         let entries = vec![every(MAX, 10_000, None), every(MIN, 10_000, Some(5.0))];
         let group = json!([{"query_indices": [0], "max_latency_ms": bound}]);
@@ -3496,14 +3386,7 @@ async fn random_comparison(with_stores: bool) {
     let setting = |name: &str, default: u64| {
         std::env::var(name).map_or(default, |value| value.parse().unwrap())
     };
-    let mut state = setting("LATENCY_BOUNDS_RANDOM_SEED", 7);
-    // Xorshift, uniform in [0, 1).
-    let mut uniform = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
+    let mut uniform = uniform_from(setting("LATENCY_BOUNDS_RANDOM_SEED", 7));
     let (mut checked, mut breaches) = (0, Vec::new());
     for case in 0..setting("LATENCY_BOUNDS_RANDOM_CASES", 8) {
         let state_ns = 10f64.powf(3.0 + 4.0 * uniform());
@@ -3600,21 +3483,16 @@ async fn cost_without(
     sources.insert("n".into(), sources["m"].clone());
     let mut all = single_level();
     all.extend(excluded);
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(all)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(all);
     let planned = planned_with(&workload, &cost_model_1(table, json!({})), &capabilities).await;
     let planned = planned.unwrap_or_else(|error| panic!("{error}"));
     let marked = exceeded_of(&planned).len();
-    (planned.report["cost_per_second"].as_f64().unwrap(), marked)
+    (cost_per_second(&planned), marked)
 }
 
 /// S1. A raw read is costed over its own range, whatever else reads the
 /// metric: `max` over 5 minutes within 35 ms costs the same beside a query
-/// over an hour of its own metric and of another. It was counted as an hour's
-/// scan, 360 ms, and got a chain: 136.6 cost/s, not 39.4.
+/// over an hour of its own metric and of another.
 #[tokio::test]
 async fn s1_a_scan_is_costed_at_its_consumers_range() {
     let cost = |long: &'static str| {
@@ -3639,12 +3517,7 @@ async fn s2_two_ranges_are_read_at_the_least_cost() {
         every("max_over_time(m[7m])", 10_000, None),
     ];
     let max = json!({"summary_family": {"exact": "Max"}, "timing": "ingestion_time"});
-    let mut table = table(100.0, 4_000.0, 0.0);
-    for entry in &mut table {
-        if entry["operator"] == "SummaryMerge" {
-            entry["ns_per_unit"] = json!(633.0);
-        }
-    }
+    let table = priced(table(100.0, 4_000.0, 0.0), "SummaryMerge", None, 633.0);
     let (cost, _) = cost_without(entries, table, vec![max]).await;
     assert!((cost - 7.27).abs() < 0.05, "{cost}");
 }
@@ -3662,12 +3535,12 @@ async fn s3_a_shared_scan_is_costed_at_its_selected_readers_range() {
                     every("max_over_time(m[4m])", 10_000, None),
                     every(long, 10_000, None),
                 ];
-                let mut table = table(range_ns, 100_000.0, 0.0);
-                for entry in &mut table {
-                    if entry["operator"] == "Scan" && entry["phase"] == "query_time" {
-                        entry["ns_per_unit"] = json!(scan_ns);
-                    }
-                }
+                let table = priced(
+                    table(range_ns, 100_000.0, 0.0),
+                    "Scan",
+                    Some("query_time"),
+                    scan_ns,
+                );
                 let max = json!({"summary_family": {"exact": "Max"}, "timing": "ingestion_time"});
                 let kept = json!({"operator": "Scan", "timing": "ingestion_time", "kept_across_evaluations": true});
                 cost_without(entries, table, vec![max, kept])
@@ -3688,22 +3561,18 @@ async fn s3_a_shared_scan_is_costed_at_its_selected_readers_range() {
 /// of 1 ns, so that sharing a scan pays, without the candidates `excluded`.
 async fn over_shared_scans(entries: Vec<Value>, scan_ns: f64, excluded: Vec<Value>) -> Planned {
     let workload = workload(entries, json!([])).unwrap();
-    let mut table = table(1.0, 1_000_000.0, 0.0);
-    for entry in &mut table {
-        if entry["operator"] == "Scan" && entry["phase"] == "query_time" {
-            entry["ns_per_unit"] = json!(scan_ns);
-        }
-    }
+    let table = priced(
+        table(1.0, 1_000_000.0, 0.0),
+        "Scan",
+        Some("query_time"),
+        scan_ns,
+    );
     let mut all = single_level();
     for exact in ["Max", "Min"] {
         all.push(json!({"summary_family": {"exact": exact}, "timing": "ingestion_time"}));
     }
     all.extend(excluded);
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(Value::Array(all)).unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(all);
     planned_with(&workload, &cost_model_1(table, json!({})), &capabilities)
         .await
         .unwrap_or_else(|error| panic!("{error}"))
@@ -3730,38 +3599,18 @@ pub(crate) fn no_store() -> Value {
 
 /// S11. S8's store stays when the source does not say how many rows it holds. A
 /// shifted copy nothing selects could read it whole, which cannot be costed then:
-/// the copy is left out, not the store. 39,609 cost/s was selected, where the
-/// store costs 3,916.
+/// the copy is left out, not the store.
 #[tokio::test]
 async fn s11_a_store_stays_when_one_reader_cannot_be_costed() {
     let cost = |rows_held: Option<u64>| async move {
-        let entries = vec![
-            every(MIN, 10_000, None),
-            every("max_over_time(m[5m] offset 1h)", 10_000, None),
-        ];
-        let mut workload = workload(entries, json!([])).unwrap();
-        let data = workload.data_workload.as_mut().unwrap();
-        data.sources.get_mut("m").unwrap().rows_held = rows_held;
-        let mut table = table(0.0, 1_000.0, 0.0);
-        for entry in &mut table {
-            if entry["operator"] == "Scan" {
-                let at_ingestion = entry["phase"] == "ingestion_time";
-                entry["ns_per_unit"] = json!(if at_ingestion { 1_000.0 } else { 100_000.0 });
-            }
-        }
-        table.push(json!({"operator": "TimeShift", "phase": "ingestion_time", "ns_per_unit": 1e9}));
-        let capabilities = DeploymentCapabilities {
-            raw_data_retained: true,
-            excluded_candidates: serde_json::from_value(json!([
-                {"operator": "SummaryTumblingWindowChain"},
-                {"operator": "SummaryAgg"}
-            ]))
-            .unwrap(),
-            ..Default::default()
-        };
-        let settings = cost_model_1(table, json!({}));
+        let workload = beside_an_hour_back(MIN, rows_held);
+        let capabilities = capabilities(vec![
+            json!({"operator": "SummaryTumblingWindowChain"}),
+            json!({"operator": "SummaryAgg"}),
+        ]);
+        let settings = cost_model_1(store_table(0.0, 100_000.0), json!({}));
         let planned = planned_with(&workload, &settings, &capabilities).await;
-        planned.unwrap().report["cost_per_second"].as_f64().unwrap()
+        cost_per_second(&planned.unwrap())
     };
     let (declared, unknown) = (cost(Some(86_400_000)).await, cost(None).await);
     assert!(
@@ -3773,7 +3622,7 @@ async fn s11_a_store_stays_when_one_reader_cannot_be_costed() {
 /// S9. As S1 under an offset: the rows pass a `TimeShift` at query time, which
 /// reads what its reader reads. `max` over 5 minutes an hour ago, within 400
 /// ms, costs the same beside an hour's range an hour ago of its own metric and
-/// of another: 390 ms. It counted as 720 ms, so the plan kept it and marked it.
+/// of another: 390 ms.
 #[tokio::test]
 async fn s9_a_shifted_scan_is_costed_at_its_readers_range() {
     for bound in [None, Some(400.0)] {
@@ -3871,7 +3720,7 @@ async fn s7_a_store_competes_with_the_scans_of_each_length() {
                 every("min_over_time(m[1h])", 20_000, None),
             ]
         };
-        let cost = |planned: &Planned| planned.report["cost_per_second"].as_f64().unwrap();
+        let cost = cost_per_second;
         let scan = json!({"operator": "Scan", "timing": "query_time"});
         let free = over_shared_scans(entries(), scan_ns, Vec::new()).await;
         let scanned = cost(&over_shared_scans(entries(), scan_ns, vec![no_store()]).await);
@@ -3890,50 +3739,36 @@ async fn s7_a_store_competes_with_the_scans_of_each_length() {
 /// S8. A store of raw rows is costed at what its selected readers read: the
 /// queries of R2 may also scan at query time, and the plan is the cheaper of
 /// the two, planned alone, though a copy nothing selects could read the whole
-/// day. The store was costed for the day, so a scan was chosen where the store
-/// is cheaper.
+/// day. So too with a cost on the range filter.
 #[tokio::test]
 async fn s8_a_store_is_costed_for_the_readers_it_has() {
     let mut stores = BTreeSet::new();
-    for range_ns in [
+    let free_range = [
         10.0, 30.0, 100.0, 300.0, 1_000.0, 3_000.0, 10_000.0, 100_000.0,
-    ] {
+    ];
+    let costed_range = [
+        (1.0, 100.0),
+        (10.0, 1_000.0),
+        (10.0, 10_000.0),
+        (100.0, 100.0),
+    ];
+    let cases = free_range
+        .map(|scan_ns| (0.0, scan_ns))
+        .into_iter()
+        .chain(costed_range);
+    for (range_ns, scan_ns) in cases {
         let cost = |without: Option<Value>| {
-            let mut workload = workload(
-                vec![
-                    every(MIN, 10_000, None),
-                    every("max_over_time(m[5m] offset 1h)", 10_000, None),
-                ],
-                json!([]),
-            )
-            .unwrap();
-            let data = workload.data_workload.as_mut().unwrap();
-            data.sources.get_mut("m").unwrap().rows_held = Some(86_400_000);
+            let workload = beside_an_hour_back(MIN, Some(86_400_000));
             let mut excluded = vec![
                 json!({"operator": "SummaryTumblingWindowChain"}),
                 json!({"operator": "SummaryAgg"}),
             ];
             excluded.extend(without);
-            let capabilities = DeploymentCapabilities {
-                raw_data_retained: true,
-                excluded_candidates: serde_json::from_value(Value::Array(excluded)).unwrap(),
-                ..Default::default()
-            };
-            let mut table = table(0.0, 1_000.0, 0.0);
-            for entry in &mut table {
-                if entry["operator"] == "Scan" {
-                    let at_ingestion = entry["phase"] == "ingestion_time";
-                    entry["ns_per_unit"] = json!(if at_ingestion { 1_000.0 } else { range_ns });
-                }
-            }
-            table.push(
-                json!({"operator": "TimeShift", "phase": "ingestion_time", "ns_per_unit": 1e9}),
-            );
+            let capabilities = capabilities(excluded);
+            let settings = cost_model_1(store_table(range_ns, scan_ns), json!({}));
             async move {
-                let settings = cost_model_1(table, json!({}));
                 let planned = planned_with(&workload, &settings, &capabilities).await;
-                let planned = planned.unwrap_or_else(|error| panic!("{error}"));
-                planned.report["cost_per_second"].as_f64().unwrap()
+                cost_per_second(&planned.unwrap_or_else(|error| panic!("{error}")))
             }
         };
         let free = cost(None).await;
@@ -3941,9 +3776,12 @@ async fn s8_a_store_is_costed_for_the_readers_it_has() {
         let scanned = cost(Some(no_store())).await;
         assert!(
             free <= stored.min(scanned) * (1.0 + 1e-9),
-            "{range_ns}: {free} stored {stored} scanned {scanned}"
+            "range {range_ns}, scan {scan_ns}: {free} stored {stored} scanned {scanned}"
         );
-        stores.insert(stored < scanned);
+        // Only the free-range cases each have the store win somewhere.
+        if range_ns == 0.0 {
+            stores.insert(stored < scanned);
+        }
     }
     assert_eq!(stores.len(), 2, "each wins somewhere");
 }
@@ -3955,7 +3793,7 @@ async fn s8_a_store_is_costed_for_the_readers_it_has() {
 /// without targets (191 and 438), and the solves stay few (11).
 #[tokio::test]
 async fn x4_targets_no_plan_meets_keep_the_model_small() {
-    let (table, all) = conflict().await;
+    let (table, all) = conflict();
     let chain = (all[0].latency_ms[0] + 9.0 * all[1].latency_ms[0]) / 10.0;
     let solved = |bound: Option<f64>, group: Option<f64>| {
         let entries = (0..8)
@@ -3969,23 +3807,7 @@ async fn x4_targets_no_plan_meets_keep_the_model_small() {
             None => json!([]),
         };
         let workload = workload(entries, groups).unwrap();
-        let settings: CostInputs =
-            serde_json::from_value(with_cores(table.clone(), Some(1))).unwrap();
-        let capabilities = DeploymentCapabilities {
-            raw_data_retained: true,
-            excluded_candidates: serde_json::from_value(Value::Array(single_level())).unwrap(),
-            ..Default::default()
-        };
-        let models = PlanningModels::builtin()
-            .with_cost_inputs(&settings)
-            .with_deployment_capabilities(&capabilities);
-        let entries: Vec<_> = workload.query_workload.entries().collect();
-        let data = workload.data_workload.clone().unwrap();
-        let roots = lower_promql_roots(&workload).unwrap();
-        let groups = &workload.query_workload.group_latency_bounds;
-        let search = PlanSearchSettings::default();
-        let run = run_planning(roots, &entries, groups, &data, models, search).unwrap();
-        let (_, selection) = run.selection.expect("a plan is selected");
+        let (_, selection) = selection_of(&workload, &with_cores(table.clone(), Some(1)));
         (selection.milp_solve_count, selection.milp_variable_count)
     };
     let without = solved(None, None);
@@ -4007,28 +3829,14 @@ async fn x4_targets_no_plan_meets_keep_the_model_small() {
 /// installs.
 #[tokio::test]
 async fn x3_a_raw_store_retains_what_its_selected_readers_read() {
-    let mut workload = workload(
-        vec![
-            every(MAX, 10_000, None),
-            every("max_over_time(m[5m] offset 1h)", 10_000, None),
-        ],
-        json!([]),
-    )
-    .unwrap();
     // A day of rows, which a store read without a bound is costed at.
-    let data = workload.data_workload.as_mut().unwrap();
-    data.sources.get_mut("m").unwrap().rows_held = Some(86_400_000);
+    let workload = beside_an_hour_back(MAX, Some(86_400_000));
     // Only raw rows kept at ingestion time.
-    let capabilities = DeploymentCapabilities {
-        raw_data_retained: true,
-        excluded_candidates: serde_json::from_value(json!([
-            {"operator": "Scan", "timing": "query_time"},
-            {"operator": "SummaryTumblingWindowChain"},
-            {"operator": "SummaryAgg"}
-        ]))
-        .unwrap(),
-        ..Default::default()
-    };
+    let capabilities = capabilities(vec![
+        json!({"operator": "Scan", "timing": "query_time"}),
+        json!({"operator": "SummaryTumblingWindowChain"}),
+        json!({"operator": "SummaryAgg"}),
+    ]);
     // A shifted copy of them at ingestion time is possible but dear.
     let mut table = table(1.0, 1_000_000.0, 0.0);
     table.push(json!({"operator": "TimeShift", "phase": "ingestion_time", "ns_per_unit": 1e9}));

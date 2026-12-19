@@ -86,10 +86,11 @@ fn a_stored_time_shift_over_a_chain_reads_the_chain_unbounded() {
 /// reads an instant vector (no row over an empty vector).
 #[test]
 fn a_global_merge_reads_the_rows_its_states_were_built_from() {
-    use planner_types::ir::operator::arguments::Source;
+    use planner_types::ir::operator::arguments::{JoinKind, Source};
     use planner_types::ir::operator::Reduction as IrReduction;
+    use planner_types::ir::scalar::ScalarValue;
     use planner_types::ir::schema::Schema;
-    use planner_types::ir::Operator as IrOperator;
+    use planner_types::ir::{HoleId, Operator as IrOperator, Predicate, ScalarExpr};
     use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     use std::rc::Rc;
     let node = |operator| Rc::new(OperatorNode::with_schema(operator, Schema::default()));
@@ -123,13 +124,11 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
         }));
         // The states of the keys a hole relation binds: possibly none.
         let selected = node(IrOperator::NonASAP(NonASAPOp::Join {
-            kind: planner_types::ir::operator::arguments::JoinKind::Semi,
-            pred: planner_types::ir::Predicate(planner_types::ir::ScalarExpr::Literal(
-                planner_types::ir::scalar::ScalarValue::Boolean(true),
-            )),
+            kind: JoinKind::Semi,
+            pred: Predicate(ScalarExpr::Literal(ScalarValue::Boolean(true))),
             left: build.clone(),
             right: node(IrOperator::NonASAP(NonASAPOp::HoleRelation {
-                id: planner_types::ir::HoleId::new("t.Y"),
+                id: HoleId::new("t.Y"),
                 schema: Schema::default(),
             })),
         }));
