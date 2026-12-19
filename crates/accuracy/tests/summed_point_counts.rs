@@ -1,8 +1,7 @@
-//! T65 of the holes test plan: one Count-Min answers a sum of point counts
-//! over any bound key set within the sum of the per-key bounds. A sum over at
-//! most `m` keys errs by at most `m · e / width · N`, failing with
-//! probability at most `m · e^{-depth}` (a union bound): the bound a key-set
-//! hole's summed readout (rule R3) is sized with.
+//! One Count-Min answers a sum of point counts over any bound key set within
+//! the sum of the per-key bounds. A sum over at most `m` keys errs by at most
+//! `m · e / width · N`, failing with probability at most `m · e^{-depth}` (a
+//! union bound): the bound a key-set hole's summed readout is sized with.
 
 use asap_sketchlib::{CountMinSketch, DataInput, RegularPath, Vector2D};
 
@@ -34,7 +33,7 @@ fn key(host: u64, user: u64) -> i64 {
     (host * USERS + user) as i64
 }
 
-/// T65. For 50 random bindings of at most 3 hosts and a random user, the
+/// For 50 random bindings of at most 3 hosts and a random user, the
 /// sum of the Count-Min's point counts of (host, user) over the bound hosts
 /// is within `3 · e / 1000 · N` of the exact sum.
 #[test]

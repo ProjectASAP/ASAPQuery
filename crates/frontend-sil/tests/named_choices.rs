@@ -1,7 +1,6 @@
-//! Intent-level named choice variables (`$W := {5m: 0.6, 1h: 0.4};`): tests
-//! N1 to N3, N10 and N11 of the test plan. One declaration is one choice
-//! the asker makes once per round; every query reading it takes the same
-//! alternative.
+//! Intent-level named choice variables (`$W := {5m: 0.6, 1h: 0.4};`). One
+//! declaration is one choice the asker makes once per round; every query
+//! reading it takes the same alternative.
 
 use asap_frontend_sil::{parse_intents, ExclusiveChoice, Intent, IntentQuery, SilError};
 use asap_types::workload::QueryLanguage;
@@ -52,7 +51,7 @@ fn alternative(written: &str, index: usize, probability: f64) -> Option<Exclusiv
     })
 }
 
-/// N1. The declaration is kept, each reader is one query per alternative
+/// The declaration is kept, each reader is one query per alternative
 /// (`q1#0`, `q1#1`, `q3#0`, `q3#1`) naming the choice variable, and `$W`
 /// is written in each language: an SQL `INTERVAL` of whole seconds, a
 /// PromQL duration as declared.
@@ -99,14 +98,14 @@ fn a_declared_choice_parses_and_is_read_by_name() {
     );
 }
 
-/// N2. A declaration may follow its readers.
+/// A declaration may follow its readers.
 #[test]
 fn a_declaration_after_its_reader_is_found() {
     let moved = DDOS.replace("$W := {5m: 0.6, 1h: 0.4};\n", "") + "$W := {5m: 0.6, 1h: 0.4};\n";
     assert_eq!(one(&moved).queries, one(DDOS).queries);
 }
 
-/// N3. An in-place choice is unchanged: its alternatives name no
+/// An in-place choice is unchanged: its alternatives name no
 /// variable, and the intent declares none.
 #[test]
 fn in_place_choices_are_unchanged() {
@@ -135,7 +134,7 @@ fn with_declaration(declaration: &str, query: &str) -> String {
 const READER: &str =
     "q1 EVERY 10s: SELECT count(*) AS n FROM flows WHERE ts > $now - $W REQUIRE EXACT;";
 
-/// N10. Each ill-formed declaration or use fails with its named error.
+/// Each ill-formed declaration or use fails with its named error.
 #[test]
 fn named_choice_errors_are_named() {
     let declaration = |message: &str| SilError::InvalidChoiceDeclaration {
@@ -215,7 +214,7 @@ fn named_choice_errors_are_named() {
         )),
         SilError::InvalidChoice { ref query_id, .. } if query_id == "q1"
     ));
-    // Undeclared: today's error.
+    // Undeclared, `$W` is a hole in a non-constant position.
     assert_eq!(
         error(&with_declaration("", READER)),
         SilError::HoleInNonConstantPosition {
@@ -225,7 +224,7 @@ fn named_choice_errors_are_named() {
     );
 }
 
-/// N10b. A choice in an arithmetic expression that is compared is not a row
+/// A choice in an arithmetic expression that is compared is not a row
 /// position: `$now - $W < ts` reads `$W` as a value. A day or week unit is
 /// named as unsupported.
 #[test]
@@ -248,7 +247,7 @@ fn a_choice_inside_a_compared_expression_is_a_value() {
     }
 }
 
-/// N11. A query reading a named choice and another choice (in place, or a
+/// A query reading a named choice and another choice (in place, or a
 /// second named one) is refused in v1: one query is one alternative of one
 /// choice.
 #[test]

@@ -1360,7 +1360,7 @@ mod tests {
         }
     }
 
-    /// N6. The readers of a named choice: per alternative index the largest
+    /// The readers of a named choice: per alternative index the largest
     /// fraction counts, and those add to at most 1. Two readers of each of
     /// two alternatives (0.6, 0.6, 0.4, 0.4) are accepted; 0.7 and 0.4 are
     /// refused; one index on two intervals is refused. The index reads and

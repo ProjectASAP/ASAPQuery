@@ -338,41 +338,19 @@ fn wrong_costs_for_reading_raw_rows_are_refused() {
         assert!(error.contains(reason), "{error}, not {reason}");
     };
     refused(&right, -50.0, "bytes_per_cached_label_column");
-    refused(
-        &[filtered.clone(), filtered.clone()],
-        0.0,
-        "two entries for Scan",
-    );
-    refused(
-        &[repeated(None), repeated(None)],
-        0.0,
-        "two entries for Scan",
-    );
-    refused(
-        &[repeated(None), repeated(Some(10_000))],
-        0.0,
-        "two entries for Scan",
-    );
+    for twice in [
+        [filtered.clone(), filtered.clone()],
+        [repeated(None), repeated(None)],
+        [repeated(None), repeated(Some(10_000))],
+    ] {
+        refused(&twice, 0.0, "two entries for Scan");
+    }
+    const UNREAD: &str = "another cost, which would not be read";
     // (entry, path, value, what is said)
     for (entry, path, value, reason) in [
-        (
-            2,
-            "/ns_per_unit",
-            41.0,
-            "another cost, which would not be read",
-        ),
-        (
-            2,
-            "/ns_per_invocation",
-            1.0,
-            "another cost, which would not be read",
-        ),
-        (
-            2,
-            "/ns_per_series",
-            8_700.0,
-            "another cost, which would not be read",
-        ),
+        (2, "/ns_per_unit", 41.0, UNREAD),
+        (2, "/ns_per_invocation", 1.0, UNREAD),
+        (2, "/ns_per_series", 8_700.0, UNREAD),
         (
             2,
             "/measured_series_count",
@@ -466,65 +444,61 @@ fn speedups_by_family_round_trip() {
     assert_eq!(read, table);
 }
 
-/// Speed-ups for one operator and different families are valid; two for the
-/// same operator and family are not.
+/// Speed-ups for one operator and different families are valid; one naming
+/// both an exact accumulator and a sketch (as a cost entry naming both), a
+/// family on an operator that never works on summary states (`Scan` reads
+/// raw rows), or two for one operator and family are refused.
 #[test]
 fn speedups_by_family_validate() {
-    let inputs = |table: MeasuredOperationCosts| CostInputs {
-        measured_operation_costs: table,
-        ..CostInputs::default()
+    let validate = |table: MeasuredOperationCosts| {
+        let inputs = CostInputs {
+            measured_operation_costs: table,
+            ..CostInputs::default()
+        };
+        inputs.validate().map_err(|error| error.to_string())
     };
-    inputs(speedups_by_family()).validate().unwrap();
+    assert_eq!(validate(speedups_by_family()), Ok(()));
+    // A duplicate of entry 0 at the end, past other families of its
+    // operator: each entry is checked against all earlier ones.
     let mut twice = speedups_by_family();
     let mut again = twice.query_time_speedups[0].clone();
     again.speedup = 3.0;
     twice.query_time_speedups.push(again);
-    assert!(inputs(twice).validate().is_err());
-}
-
-/// Validates `table` with only `speedups`, as JSON, and gives the error's text.
-fn speedups_error(speedups: serde_json::Value) -> Option<String> {
-    let table: MeasuredOperationCosts = serde_json::from_value(
-        serde_json::json!({"operators": [], "query_time_speedups": speedups}),
-    )
-    .unwrap();
-    let inputs = CostInputs {
-        measured_operation_costs: table,
-        ..CostInputs::default()
-    };
-    inputs.validate().err().map(|error| error.to_string())
-}
-
-/// A speed-up naming both an exact accumulator and a sketch is refused, as a
-/// price entry naming both is.
-#[test]
-fn a_speedup_names_at_most_one_family() {
-    let both = serde_json::json!([
-        {"operator": "SummaryMerge", "exact": "Count", "sketch": {"Kmv": {"k": 64}}, "speedup": 2.0}
-    ]);
-    let error = speedups_error(both).expect("refused");
-    assert!(error.contains("more than one family"), "{error}");
-}
-
-/// A family on an operator that never works on summary states is refused: a
-/// `Scan` reads raw rows.
-#[test]
-fn a_speedup_names_a_family_only_for_a_summary_operator() {
-    let scan = serde_json::json!([{"operator": "Scan", "exact": "Count", "speedup": 2.0}]);
-    let error = speedups_error(scan).expect("refused");
-    assert!(error.contains("Scan"), "{error}");
-}
-
-/// Two speed-ups for one operator and family are refused as a duplicate.
-#[test]
-fn a_duplicate_speedup_is_called_one() {
-    let twice = serde_json::json!([
-        {"operator": "SummaryMerge", "exact": "Count", "speedup": 2.0},
-        {"operator": "SummaryMerge", "exact": "Count", "speedup": 3.0}
-    ]);
-    let error = speedups_error(twice).expect("refused");
+    let error = validate(twice).expect_err("a duplicate of entry 0 at the end");
     assert!(
         error.contains("two entries") || error.contains("duplicate"),
         "{error}"
     );
+    for (case, speedups, reasons) in [
+        (
+            "two families",
+            serde_json::json!([
+                {"operator": "SummaryMerge", "exact": "Count", "sketch": {"Kmv": {"k": 64}}, "speedup": 2.0}
+            ]),
+            &["more than one family"][..],
+        ),
+        (
+            "a family on Scan",
+            serde_json::json!([{"operator": "Scan", "exact": "Count", "speedup": 2.0}]),
+            &["Scan"],
+        ),
+        (
+            "a duplicate",
+            serde_json::json!([
+                {"operator": "SummaryMerge", "exact": "Count", "speedup": 2.0},
+                {"operator": "SummaryMerge", "exact": "Count", "speedup": 3.0}
+            ]),
+            &["two entries", "duplicate"],
+        ),
+    ] {
+        let table = serde_json::from_value(
+            serde_json::json!({"operators": [], "query_time_speedups": speedups}),
+        )
+        .unwrap();
+        let error = validate(table).expect_err(case);
+        assert!(
+            reasons.iter().any(|reason| error.contains(reason)),
+            "{case}: {error}"
+        );
+    }
 }

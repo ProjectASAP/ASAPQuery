@@ -610,7 +610,7 @@ fn named_alternative(fraction: f64, index: usize) -> QueryRecurrence {
     })
 }
 
-/// N5. Readers of one alternative of a named choice are asked together: a
+/// Readers of one alternative of a named choice are asked together: a
 /// node `q1#0` and `q3#0` (0.6 each) both read is computed at 0.6, not 1.2;
 /// one `q1#0` (0.6) and `q3#1` (0.4) read is computed at 1.0. A reader at
 /// a lower fraction of the same alternative (q3 triggered 0.1 of q1's
@@ -742,19 +742,12 @@ fn plan_cost_reads_a_hole_relations_declared_rows() {
         .unwrap();
         cost.per_node[&1].detail.clone()
     };
-    assert!(
-        dedup_detail(&[hole(Some(2))]).contains("pass 2 rows"),
-        "{}",
-        dedup_detail(&[hole(Some(2))])
-    );
-    assert!(
-        dedup_detail(&[hole(None)]).contains("pass 3 rows"),
-        "{}",
-        dedup_detail(&[hole(None)])
-    );
-    assert!(
-        dedup_detail(&[]).contains("pass 1 rows"),
-        "{}",
-        dedup_detail(&[])
-    );
+    for (holes, passes) in [
+        (vec![hole(Some(2))], "pass 2 rows"),
+        (vec![hole(None)], "pass 3 rows"),
+        (vec![], "pass 1 rows"),
+    ] {
+        let detail = dedup_detail(&holes);
+        assert!(detail.contains(passes), "{detail}");
+    }
 }

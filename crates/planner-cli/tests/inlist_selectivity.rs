@@ -1,9 +1,9 @@
-//! IN-list selectivity end to end: `asap_planner` over the `drill_cnt` intent's facts at scale
-//! x1, q1 the top 10 hosts of `flows`, q2 the users of `auth` under `host IN
-//! (k literal hosts)`, and a PromQL label matcher. (A SIL binding is a hole
-//! semi-join, not an IN-list: the planner's `sil_intents` and
-//! `holes_timing` tests cover it.) Fixtures in `tests/inlist_selectivity/`: `data.json` (the
-//! `drill_cnt` intent's facts at scale x1, `drill_cnt.x1/data.json`),
+//! IN-list selectivity end to end: `asap_planner` over the `drill_cnt`
+//! intent's facts at scale x1, q1 the top 10 hosts of `flows`, q2 the users
+//! of `auth` under `host IN (k literal hosts)`, and a PromQL label matcher.
+//! (A SIL binding is a hole semi-join, not an IN-list: the planner's
+//! `sil_intents` and `holes_timing` tests cover it.) Fixtures in
+//! `tests/inlist_selectivity/`: `data.json` (`drill_cnt.x1/data.json`),
 //! `tables.json`, and `query_workload.json` (q1 and q2, q2's IN-list as
 //! `{in_list}`).
 
@@ -183,11 +183,7 @@ fn number_after(detail: &str, before: &str) -> u64 {
 fn a_literal_in_list_shrinks_its_ingestion_time_state() {
     let literal = |k| plan(&workload(k), &json!({}));
     let small = literal(10);
-    let chains: Vec<_> = small
-        .reached(1)
-        .into_iter()
-        .filter(|node| node.operator == "SummaryTumblingWindowChain")
-        .collect();
+    let chains = small.reached_of(1, "SummaryTumblingWindowChain");
     assert_eq!(chains.len(), 1, "q2 keeps an ingestion-time chain");
     assert!(
         chains[0].detail.contains("for 100 groups"),

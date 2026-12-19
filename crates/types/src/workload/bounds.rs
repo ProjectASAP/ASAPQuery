@@ -833,16 +833,6 @@ mod tests {
     // counts its kept values, and the declared series scale by the restricted
     // columns' shares.
 
-    /// `auth`'s `(host, user, value)` columns, unchanged.
-    fn auth_columns() -> Schema {
-        use crate::ir::schema::{DataType, Field};
-        Schema::new(vec![
-            Field::plain("host", DataType::Utf8, false),
-            Field::plain("user", DataType::Utf8, false),
-            Field::plain("value", DataType::Float64, false),
-        ])
-    }
-
     /// `auth`: 10,000 hosts, 100,000 users, 100,000 series (`series` `None`
     /// leaves it undeclared), and the label set `(host, user)` at
     /// `host_user` when given.
@@ -867,11 +857,21 @@ mod tests {
         }
     }
 
-    /// The bound for `GROUP BY keys` (columns of [`auth_columns`]) over
-    /// `rows_read` rows of `auth`, with `kept` values per restricted column
-    /// (each holding its uniform share of `auth`'s 10,000 hosts' rows).
-    fn bound(keys: &[usize], data: &DataWorkload, rows_read: u64, kept: &[(&str, u64)]) -> u64 {
-        let schema = auth_columns();
+    /// The bound for `GROUP BY keys` over `auth`'s unchanged
+    /// `(host, user, value)` columns, `rows_read` rows of it, with `kept`
+    /// `(column, values, share of the rows)`.
+    fn bound_keeping(
+        keys: &[usize],
+        data: &DataWorkload,
+        rows_read: u64,
+        kept: &[(&str, u64, f64)],
+    ) -> u64 {
+        use crate::ir::schema::{DataType, Field};
+        let schema = Schema::new(vec![
+            Field::plain("host", DataType::Utf8, false),
+            Field::plain("user", DataType::Utf8, false),
+            Field::plain("value", DataType::Float64, false),
+        ]);
         group_count_bound(
             &GroupKeys::by(keys.to_vec()),
             Some(&schema),
@@ -881,54 +881,52 @@ mod tests {
             rows_read,
             &kept
                 .iter()
-                .map(|&(column, values)| {
-                    (
-                        column,
-                        KeptValues {
-                            distinct_value_count: values,
-                            row_share: values as f64 / 10_000.0,
-                        },
-                    )
+                .map(|&(column, distinct_value_count, row_share)| {
+                    let kept = KeptValues {
+                        distinct_value_count,
+                        row_share,
+                    };
+                    (column, kept)
                 })
                 .collect(),
         )
     }
 
-    /// `GROUP BY host` under `host IN (10 values)`: 10 groups, not
-    /// the 10,000 declared hosts.
-    #[test]
-    fn a_restricted_key_counts_its_kept_values() {
-        assert_eq!(
-            bound(&[0], &auth(None, None), 1_000_000, &[("host", 10)]),
-            10
-        );
+    /// [`bound_keeping`] with each restricted column holding its uniform
+    /// share of `auth`'s 10,000 hosts' rows.
+    fn bound(keys: &[usize], data: &DataWorkload, rows_read: u64, kept: &[(&str, u64)]) -> u64 {
+        let uniform: Vec<_> = kept
+            .iter()
+            .map(|&(column, values)| (column, values, values as f64 / 10_000.0))
+            .collect();
+        bound_keeping(keys, data, rows_read, &uniform)
     }
 
-    /// `GROUP BY host, user` with the set `(host, user)` declared at
-    /// 100,000, under `host IN (10 of 10,000)`: the set's combinations times
-    /// the host share, 100,000 x 10/10,000 = 100.
+    /// Under `host IN (10 of 10,000)` over 1,000,000 rows read:
+    /// - `GROUP BY host`: 10 groups, not the 10,000 declared hosts;
+    /// - `GROUP BY host, user` with the set `(host, user)` declared at
+    ///   100,000: the set's combinations times the host share,
+    ///   100,000 x 10/10,000 = 100;
+    /// - `GROUP BY user` over 100,000 series: each series has one host, so
+    ///   100 series are left, which bound the users (100,000 declared).
     #[test]
-    fn kept_values_scale_a_declared_label_set() {
-        assert_eq!(
-            bound(
+    fn kept_values_bound_the_groups() {
+        for (case, keys, data, expected) in [
+            ("host", &[0][..], auth(None, None), 10),
+            (
+                "host, user by label set",
                 &[0, 1],
-                &auth(None, Some(100_000)),
-                1_000_000,
-                &[("host", 10)]
+                auth(None, Some(100_000)),
+                100,
             ),
-            100
-        );
-    }
-
-    /// `GROUP BY user` under `host IN (10 of 10,000)`: each of the
-    /// 100,000 series has one host, so 100 series are left, which bound the
-    /// users (100,000 declared).
-    #[test]
-    fn kept_values_scale_the_declared_series() {
-        assert_eq!(
-            bound(&[1], &auth(Some(100_000), None), 1_000_000, &[("host", 10)]),
-            100
-        );
+            ("user by series", &[1], auth(Some(100_000), None), 100),
+        ] {
+            assert_eq!(
+                bound(keys, &data, 1_000_000, &[("host", 10)]),
+                expected,
+                "{case}"
+            );
+        }
     }
 
     /// `GROUP BY host, user` with the set `(host, user)` declared at
@@ -938,7 +936,6 @@ mod tests {
     /// set (100). Without a sample interval it counts the hosts' share.
     #[test]
     fn heaviest_values_of_periodic_series_bound_a_label_set_by_their_series() {
-        let heaviest = [("host", 10, 0.299_25)];
         let bound_of = |sampled: bool| {
             let mut data = auth(Some(100_000), Some(100_000));
             if sampled {
@@ -946,27 +943,7 @@ mod tests {
                     facts.sample_interval = Some(DurationMs(10_000));
                 }
             }
-            let schema = auth_columns();
-            group_count_bound(
-                &GroupKeys::by(vec![0, 1]),
-                Some(&schema),
-                &BTreeSet::from(["auth"]),
-                &BTreeSet::from(["host", "user", "value"]),
-                &data,
-                10_000_000,
-                &heaviest
-                    .iter()
-                    .map(|&(column, values, row_share)| {
-                        (
-                            column,
-                            KeptValues {
-                                distinct_value_count: values,
-                                row_share,
-                            },
-                        )
-                    })
-                    .collect(),
-            )
+            bound_keeping(&[0, 1], &data, 10_000_000, &[("host", 10, 0.299_25)])
         };
         assert_eq!(bound_of(true), 29_925);
         assert_eq!(bound_of(false), 100);

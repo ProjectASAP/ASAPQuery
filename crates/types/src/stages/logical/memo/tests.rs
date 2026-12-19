@@ -729,19 +729,19 @@ fn max_values_per_evaluation_multiplies_the_keys_of_different_scans() {
     }
 }
 
-/// A semi-join with a hole relation on `job = $J` keeps at most the hole's
-/// rows of `job`'s values: over `latency` with 20 jobs declared, a KLL
-/// per job above `Semi(latency, $J)` with `$J` of at most 3 rows reads at
-/// most 3 values (a query's δ splits over 3, not 20); an anti-join, or a
-/// comparison other than equality, keeps the 20.
-#[test]
-fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
-    use crate::ir::operator::arguments::JoinKind;
-    use crate::ir::scalar::expr_ir::CompareOpKind;
+/// The one-column relation of `job`s.
+fn job_schema() -> crate::ir::schema::Schema {
     use crate::ir::schema::{DataType, Field, Schema};
-    use crate::ir::{ExprSemantics, HoleId, Predicate, ScalarExpr};
+    Schema::new(vec![Field::plain("job", DataType::Utf8, false)])
+}
+
+/// A memo declaring 20 `job`s on `latency` and hole `i.J`, a relation of
+/// at most 3 jobs, with `input` and the hole relation added; gives the memo
+/// and the two groups.
+fn memo_with_job_hole(input: Operator<MemoGroupId>) -> (Memo, MemoGroupId, MemoGroupId) {
+    use crate::ir::HoleId;
     use crate::workload::{Hole, HoleDomain, HoleSource};
-    let data = crate::workload::DataWorkload {
+    let data = DataWorkload {
         sources: [(
             "latency".to_string(),
             crate::workload::SourceFacts {
@@ -753,11 +753,10 @@ fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
         .into(),
         ..Default::default()
     };
-    let job_schema = Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
     let hole = Hole {
         id: HoleId::new("i.J"),
         domain: HoleDomain::Relation {
-            schema: job_schema.clone(),
+            schema: job_schema(),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
@@ -768,51 +767,81 @@ fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
         },
     };
     let mut memo = Memo::with_holes(&data, std::slice::from_ref(&hole));
-    let input = memo
-        .find_or_add_group(scan("latency", &[("job", DataType::Utf8)], vec![]))
-        .unwrap();
+    let input = memo.find_or_add_group(input).unwrap();
     let relation = memo
         .find_or_add_group(Operator::NonASAP(NonASAPOp::HoleRelation {
-            id: hole.id.clone(),
-            schema: job_schema,
+            id: hole.id,
+            schema: job_schema(),
         }))
         .unwrap();
-    let width = memo.groups()[input.0 as usize]
+    (memo, input, relation)
+}
+
+/// `left` `kind`-joined with `right` on `job` (column 2 of `latency`)
+/// `op` `right`'s first column.
+fn join_on_job(
+    memo: &mut Memo,
+    kind: crate::ir::operator::arguments::JoinKind,
+    op: crate::ir::scalar::expr_ir::CompareOpKind,
+    left: MemoGroupId,
+    right: MemoGroupId,
+) -> MemoGroupId {
+    use crate::ir::{ExprSemantics, Predicate, ScalarExpr};
+    let width = memo.groups()[left.0 as usize]
         .group_properties
         .schema
         .fields
         .len();
-    let job = 2;
+    memo.find_or_add_group(Operator::NonASAP(NonASAPOp::Join {
+        kind,
+        pred: Predicate(ScalarExpr::Compare {
+            left: Box::new(ScalarExpr::Column(2)),
+            op,
+            right: Box::new(ScalarExpr::Column(width)),
+            semantics: ExprSemantics::Sql,
+        }),
+        left,
+        right,
+    }))
+    .unwrap()
+}
+
+/// The most values the 0.9-quantile of a KLL per `job` over `input` reads
+/// per evaluation.
+fn max_values_of_a_quantile_per_job(memo: &mut Memo, input: MemoGroupId) -> Option<u64> {
+    let state = memo
+        .find_or_add_group(state_grouped_by(
+            FieldDataType::Sketch(SketchAlgorithm::KLL),
+            Reduction::by(vec![2]),
+            input,
+        ))
+        .unwrap();
+    let quantile = memo
+        .find_or_add_group(readout(SketchStatistic::Quantile { q: 0.9 }, state))
+        .unwrap();
+    memo.max_values_per_evaluation(quantile)
+}
+
+/// A semi-join with a hole relation on `job = $J` keeps at most the hole's
+/// rows of `job`'s values: a KLL per job above `Semi(latency, $J)` with
+/// `$J` of at most 3 rows reads at most 3 values (a query's δ splits over
+/// 3, not 20); an anti-join, or a comparison other than equality, keeps
+/// the 20.
+#[test]
+fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
+    use crate::ir::operator::arguments::JoinKind;
+    use crate::ir::scalar::expr_ir::CompareOpKind;
+    use crate::ir::schema::DataType;
+    let (mut memo, input, relation) =
+        memo_with_job_hole(scan("latency", &[("job", DataType::Utf8)], vec![]));
     for (kind, op, values) in [
         (JoinKind::Semi, CompareOpKind::Eq, 3),
         (JoinKind::Anti, CompareOpKind::Eq, 20),
         (JoinKind::Semi, CompareOpKind::Gt, 20),
     ] {
-        let selected = memo
-            .find_or_add_group(Operator::NonASAP(NonASAPOp::Join {
-                kind: kind.clone(),
-                pred: Predicate(ScalarExpr::Compare {
-                    left: Box::new(ScalarExpr::Column(job)),
-                    op: op.clone(),
-                    right: Box::new(ScalarExpr::Column(width)),
-                    semantics: ExprSemantics::Sql,
-                }),
-                left: input,
-                right: relation,
-            }))
-            .unwrap();
-        let state = memo
-            .find_or_add_group(state_grouped_by(
-                FieldDataType::Sketch(SketchAlgorithm::KLL),
-                Reduction::by(vec![job]),
-                selected,
-            ))
-            .unwrap();
-        let quantile = memo
-            .find_or_add_group(readout(SketchStatistic::Quantile { q: 0.9 }, state))
-            .unwrap();
+        let selected = join_on_job(&mut memo, kind.clone(), op.clone(), input, relation);
         assert_eq!(
-            memo.max_values_per_evaluation(quantile),
+            max_values_of_a_quantile_per_job(&mut memo, selected),
             Some(values),
             "{kind:?} {op:?}"
         );
@@ -825,105 +854,39 @@ fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
 /// `Semi(Semi(latency, $J), jobs)` still reads at most `$J`'s 3 values.
 #[test]
 fn a_hole_restriction_holds_through_a_subquery_semi_join_above_it() {
-    use crate::ir::operator::arguments::JoinKind;
+    use crate::ir::operator::arguments::{JoinKind, Source};
     use crate::ir::scalar::expr_ir::CompareOpKind;
-    use crate::ir::schema::{DataType, Field, Schema};
-    use crate::ir::{ExprSemantics, HoleId, Predicate, ScalarExpr};
-    use crate::workload::{Hole, HoleDomain, HoleSource};
-    let data = crate::workload::DataWorkload {
-        sources: [(
-            "latency".to_string(),
-            crate::workload::SourceFacts {
-                series_count: Some(1000),
-                distinct_values_per_label: [("job".to_string(), 20)].into(),
-                ..Default::default()
-            },
-        )]
-        .into(),
-        ..Default::default()
-    };
-    let job_schema = Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
-    let hole = Hole {
-        id: HoleId::new("i.J"),
-        domain: HoleDomain::Relation {
-            schema: job_schema.clone(),
-            max_rows: 3,
-            expected_rows: None,
-            holds_heaviest_values: false,
-        },
-        bound_by: HoleSource::Upstream {
-            query_index: 0,
-            output_positions: vec![0],
-        },
-    };
-    let mut memo = Memo::with_holes(&data, std::slice::from_ref(&hole));
-    // The table `latency` (a SQL subquery joins relations).
+    use crate::ir::schema::DataType;
+    // The table `latency`: a SQL subquery joins relations.
     let Operator::NonASAP(NonASAPOp::Scan { schema, .. }) =
         scan("latency", &[("job", DataType::Utf8)], vec![])
     else {
         unreachable!("a scan")
     };
-    let input = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::Scan {
-            source: crate::ir::operator::arguments::Source::Table {
-                table_ref: "latency".into(),
-            },
-            predicates: vec![],
-            schema,
-        }))
-        .unwrap();
+    let (mut memo, input, relation) = memo_with_job_hole(Operator::NonASAP(NonASAPOp::Scan {
+        source: Source::Table {
+            table_ref: "latency".into(),
+        },
+        predicates: vec![],
+        schema,
+    }));
     // The subquery's rows: a relation of jobs.
     let jobs = memo
         .find_or_add_group(Operator::NonASAP(NonASAPOp::Values {
             rows: vec![],
-            schema: job_schema.clone(),
+            schema: job_schema(),
         }))
         .unwrap();
-    let relation = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::HoleRelation {
-            id: hole.id.clone(),
-            schema: job_schema,
-        }))
-        .unwrap();
-    let width = memo.groups()[input.0 as usize]
-        .group_properties
-        .schema
-        .fields
-        .len();
-    let job = 2;
-    let equal = |right: usize| {
-        Predicate(ScalarExpr::Compare {
-            left: Box::new(ScalarExpr::Column(job)),
-            op: CompareOpKind::Eq,
-            right: Box::new(ScalarExpr::Column(right)),
-            semantics: ExprSemantics::Sql,
-        })
-    };
-    let selected = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::Join {
-            kind: JoinKind::Semi,
-            pred: equal(width),
-            left: input,
-            right: relation,
-        }))
-        .unwrap();
-    let in_subquery = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::Join {
-            kind: JoinKind::Semi,
-            pred: equal(width),
-            left: selected,
-            right: jobs,
-        }))
-        .unwrap();
-    let state = memo
-        .find_or_add_group(state_grouped_by(
-            FieldDataType::Sketch(SketchAlgorithm::KLL),
-            Reduction::by(vec![job]),
-            in_subquery,
-        ))
-        .unwrap();
-    let quantile = memo
-        .find_or_add_group(readout(SketchStatistic::Quantile { q: 0.9 }, state))
-        .unwrap();
-    assert_eq!(memo.max_values_per_evaluation(quantile), Some(3));
+    let selected = join_on_job(
+        &mut memo,
+        JoinKind::Semi,
+        CompareOpKind::Eq,
+        input,
+        relation,
+    );
+    let in_subquery = join_on_job(&mut memo, JoinKind::Semi, CompareOpKind::Eq, selected, jobs);
+    assert_eq!(
+        max_values_of_a_quantile_per_job(&mut memo, in_subquery),
+        Some(3)
+    );
 }
