@@ -113,15 +113,11 @@ pub async fn lower_intents_with_holes(
     let language = program_language(intents)?;
     let mut promql = promql_lowering_workload(data);
     for (query_id, rate) in &options.trigger_rate_overrides {
-        let known = intents
-            .iter()
-            .flat_map(|intent| &intent.queries)
-            .any(|query| &written_id(query) == query_id);
-        let dependent = intents
+        let reads_a_variable = intents
             .iter()
             .flat_map(|intent| &intent.queries)
             .any(|query| &written_id(query) == query_id && !query.holes.is_empty());
-        if !known || !dependent || !(*rate > 0.0 && *rate <= 1.0) {
+        if !reads_a_variable || !(*rate > 0.0 && *rate <= 1.0) {
             return Err(IntentError::InvalidRateOverride(format!(
                 "{query_id}: {rate} (a query of the intent reading a variable, a rate in (0, 1])"
             )));
@@ -195,6 +191,10 @@ pub async fn lower_intents_with_holes(
                 }
             }
             let parameter_types = parameter_types(&with_parameters);
+            let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
+                query_id: query_id.clone(),
+                reason,
+            };
             let mut row_holes = Vec::new();
             for variable in &variables {
                 let binder = binder_of(variable);
@@ -219,15 +219,11 @@ pub async fn lower_intents_with_holes(
                 });
                 if compared && max_rows != 1 {
                     return Err(IntentError::ScalarHoleNeedsOneRow {
-                        query_id,
+                        query_id: query_id.clone(),
                         variable: variable.to_string(),
                         values: max_rows,
                     });
                 }
-                let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
-                    query_id: query_id.clone(),
-                    reason,
-                };
                 let row_hole = match binder {
                     Some(binder) => RowHole {
                         id: HoleId::new(match &binder.named_choice {
@@ -282,10 +278,6 @@ pub async fn lower_intents_with_holes(
                         .expect("listed")
                 })
                 .collect();
-            let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
-                query_id: query_id.clone(),
-                reason,
-            };
             let root = rewrite(
                 &with_parameters,
                 &mut QueryRowHoles {
@@ -420,7 +412,7 @@ pub async fn lower_intents_with_holes(
             ));
             roots.push(QueryRoot::Operator(root));
             queries.push(IntentRoundQuery {
-                query_id: query_id.clone(),
+                query_id,
                 query_index,
                 output_variables: query.output_variables.clone(),
                 holes: holes_read,

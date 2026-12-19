@@ -1,4 +1,4 @@
-//! The facade's orchestration of the planning stages (#1047): Stage 0
+//! The facade's orchestration of the planning stages: Stage 0
 //! (the memo of logical groups), Pass 1, Pass 2, Stage 2 and Stage 3, which
 //! builds the selected plan. No stage calls another, and none has a
 //! deadline: each runs to completion.
@@ -179,12 +179,11 @@ pub fn run_planning_until(
     settings: PlanSearchSettings,
     until: RunUntil,
 ) -> Result<PlanningRun, PerComputationCandidateError> {
-    let latency_targets = LatencyTargets::default();
     run_stages(
         roots,
         entries,
         &[],
-        latency_targets,
+        LatencyTargets::default(),
         data,
         models,
         settings,

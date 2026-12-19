@@ -1,5 +1,5 @@
 //! ASAPPlanner's library facade: one call from a prepared workload to the
-//! selected plan (issue #429).
+//! selected plan.
 //!
 //! ```text
 //! PlanningWorkload ──frontends──▶ ParsedWorkload ──optimization pass──▶ PlanOutput
@@ -231,9 +231,7 @@ pub(crate) async fn parsed(input: &UserInput<'_>) -> Result<ParsedWorkload, Plan
 /// One expression per normalized entry, in `QueryWorkload::entries()` order.
 ///
 /// The SQL frontend lowers one entry at a time.
-pub(crate) async fn lower(
-    input: &UserInput<'_>,
-) -> Result<Vec<asap_types::ir::QueryRoot>, PlanError> {
+async fn lower(input: &UserInput<'_>) -> Result<Vec<asap_types::ir::QueryRoot>, PlanError> {
     match &input.frontend_specific {
         FrontendInput::Sql { catalog } => lower_sql_workload(input.workload, catalog)
             .await

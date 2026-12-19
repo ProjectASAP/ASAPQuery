@@ -17,8 +17,8 @@
 //! SQL or all PromQL. A PromQL query reads a variable only as a label
 //! value set (`{host=~"$H"}`), and takes a weighted choice only as a
 //! duration (`[{5m: 0.6, 1h: 0.4}]`; after `offset` it parses and plans,
-//! and becomes a hole once the offset is a slot, #1609). `{host=~"$H"}` is
-//! exact membership of `host`'s value in `$H`'s rows, not a regex:
+//! but is not yet a hole). `{host=~"$H"}` is exact membership of `host`'s
+//! value in `$H`'s rows, not a regex:
 //!
 //! ```text
 //! q1 EVERY 10s: ($H) := KEYS ~100 PROMQL topk(100, sum by (host) (rate(requests_total[5m])))

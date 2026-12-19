@@ -103,13 +103,7 @@ impl IntentPlan {
     /// (`q3`), a group's `GROUP (q1, q2)`. `None` for a target the plan does
     /// not have.
     pub fn latency_target_name(&self, target: LatencyTarget) -> Option<String> {
-        let id_of = |index: usize| {
-            self.intent_rounds
-                .iter()
-                .flat_map(|round| &round.queries)
-                .find(|query| query.query_index == index)
-                .map(|query| query.query_id.as_str())
-        };
+        let id_of = |index: usize| query_id_at(&self.intent_rounds, index);
         match target {
             LatencyTarget::Query(query) => id_of(query).map(str::to_string),
             LatencyTarget::Group(group) => {
@@ -119,6 +113,15 @@ impl IntentPlan {
             }
         }
     }
+}
+
+/// The id of the query at workload index `index` of `rounds`.
+fn query_id_at(rounds: &[IntentRound], index: usize) -> Option<&str> {
+    rounds
+        .iter()
+        .flat_map(|round| &round.queries)
+        .find(|query| query.query_index == index)
+        .map(|query| query.query_id.as_str())
 }
 
 /// One clock of an intent: every `round_interval_ms`, its queries on that
@@ -547,7 +550,7 @@ pub async fn plan_intents(
 /// heaviest values of a column its binder ranks over other sources than
 /// the query reading it, costed as that query's sources' heaviest values.
 /// Example: q1 ranks the hosts of `flows`, q2 reads `host IN $Y` over
-/// `auth`.
+/// `auth`. A fact may repeat; [`plan_intents`] keeps each once.
 fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedDataFact> {
     let roots = lowered.parsed.roots();
     let sources_of = |index: usize| -> BTreeSet<String> {
@@ -565,15 +568,13 @@ fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedD
     {
         let sources = sources_of(query.query_index);
         for id in &query.holes {
-            let Some(hole) = lowered
+            let hole = lowered
                 .parsed
                 .query_workload()
                 .holes
                 .iter()
                 .find(|h| &h.id == id)
-            else {
-                continue;
-            };
+                .expect("a query's holes are in the hole table");
             let (
                 HoleDomain::Relation {
                     holds_heaviest_values: true,
@@ -588,16 +589,13 @@ fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedD
             if ranked_sources == sources {
                 continue;
             }
-            let fact = AssumedDataFact {
+            facts.push(AssumedDataFact {
                 sources: sources.iter().cloned().collect(),
                 assumption: DataFactAssumption::HeaviestValuesOfAnotherSource {
                     variable: holes::variable_of(id).to_string(),
                     ranked_sources: ranked_sources.into_iter().collect(),
                 },
-            };
-            if !facts.contains(&fact) {
-                facts.push(fact);
-            }
+            });
         }
     }
     facts
@@ -615,7 +613,7 @@ fn plan_query_at_a_time(
 ) -> Result<(InstallablePlan, SelectedPlanReport), IntentError> {
     let program = lowered.parsed.query_workload();
     let data = lowered.parsed.data_workload().cloned().unwrap_or_default();
-    let entries: Vec<RepeatingEntry> = program.repeating_queries.clone().unwrap_or_default();
+    let entries = program.repeating_queries.as_deref().unwrap_or_default();
     let mut read_per_query: Vec<BTreeSet<HoleId>> = vec![BTreeSet::new(); entries.len()];
     for (index, read) in lowered.parsed.holes_read() {
         read_per_query[index] = read;
@@ -646,12 +644,9 @@ fn plan_query_at_a_time(
         let parsed = ParsedWorkload::from_roots(workload, vec![root]).map_err(PlanError::from)?;
         let (plan, _) = plan_parsed(&parsed, models)?;
         if !plan.dag.scalar_roots.is_empty() {
-            let query_id = lowered
-                .intent_rounds
-                .iter()
-                .flat_map(|round| &round.queries)
-                .find(|query| query.query_index == index)
-                .map_or_else(|| format!("#{index}"), |query| query.query_id.clone());
+            let query_id = query_id_at(&lowered.intent_rounds, index)
+                .expect("every query is in a round")
+                .to_string();
             return Err(IntentError::ScalarQueryAtATime { query_id });
         }
         dags.push(plan.dag);
