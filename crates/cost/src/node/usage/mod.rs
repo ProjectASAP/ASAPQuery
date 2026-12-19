@@ -27,9 +27,8 @@ use crate::node::analytical::{
 use crate::node::cost_terms::{CostConstant, NodeCostTerms};
 use crate::node::operations_per_unit::{
     chain_emit_terms_per_state, estimate_terms_per_group, expected_distinct_values,
-    filter_terms_per_row, filter_terms_per_row_with_bound_values, hash_aggregate_terms_per_row,
-    merge_output_terms, merge_terms_per_state, pass_through_merge_terms, state_allocation_terms,
-    update_terms_per_row, StateLastWrittenBy,
+    filter_terms_per_row, hash_aggregate_terms_per_row, merge_output_terms, merge_terms_per_state,
+    pass_through_merge_terms, state_allocation_terms, update_terms_per_row, StateLastWrittenBy,
 };
 use crate::node::operator_statistics::{
     EdgeStatistics, OperatorStatistics, PartitionStatistics, UnaryEdgeStatistics,
@@ -1401,17 +1400,32 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             (false, None) => GroupReach::Uniform,
         }
     };
-    // The predicate's share of its input, for a `Scan` (over its own
-    // schema), a `Filter` or a semi- or anti-join with a hole relation (over
-    // its input's); the restricted columns and their values are the
-    // input's, IN-lists and bound keys applied.
-    // The share of a semi- or anti-join with hole `hole` (of `bound_rows`
-    // rows) keeps of rows of `fields`, equal on the columns `pred` equates
-    // with the hole's ([`kept_share::share_of_rows_of_bound_keys`]), from
-    // what `kept` leaves of them, those columns unchanged source columns
-    // when in `unchanged`. `None` when it selects no key or a key's
-    // distinct values are unknown (keeping every row; the latter recorded
-    // as an assumption).
+    // What the sources declare about the values of key columns `columns`:
+    // one column's declaration (with its skew), else their distinct values
+    // multiplied; `None` without a column or a positive count.
+    let declared_values_of_keys = |columns: &[&str]| -> Option<kept_share::DeclaredValues> {
+        match columns {
+            [] => None,
+            [column] => declared_values(column),
+            columns => columns
+                .iter()
+                .try_fold(1_u64, |product, column| {
+                    Some(product.saturating_mul(declared_distinct_values(Some(column))?))
+                })
+                .map(|distinct| kept_share::DeclaredValues {
+                    distinct,
+                    zipf_exponent: None,
+                }),
+        }
+        .filter(|declared| declared.distinct > 0)
+    };
+    // The share of a semi- or anti-join with a hole (of `bound_rows` rows)
+    // keeps of rows of `fields`, equal on the columns `pred` equates with
+    // the hole's ([`kept_share::share_of_rows_of_bound_keys`]), from what
+    // `kept` leaves of them. A key's declared values hold only for a source
+    // column the rows pass on unchanged (in `unchanged`). `None` when it
+    // selects no key or a key's distinct values are unknown (keeping every
+    // row; the latter recorded as an assumption).
     let mut share_of_bound_keys = |holds_heaviest_values: bool,
                                    pred: &ScalarExpr<PhysicalASAPNodeId>,
                                    fields: &'a [Field],
@@ -1421,27 +1435,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                                    kept: &BTreeMap<&'a str, KeptValues>|
      -> Option<kept_share::KeptShare<'a>> {
         let key_columns = hole_key_column_names(pred, fields);
-        // A key's declared distinct values hold only for a source column
-        // the rows pass on unchanged; one key column brings its declared
-        // skew.
-        let declared = match key_columns.as_slice() {
-            [] => None,
-            [column] => unchanged
-                .contains(*column)
-                .then(|| declared_values(column))
-                .flatten(),
-            columns => columns
-                .iter()
-                .try_fold(1_u64, |product, column| {
-                    let column = unchanged.contains(*column).then_some(*column);
-                    Some(product.saturating_mul(declared_distinct_values(column)?))
-                })
-                .map(|distinct| kept_share::DeclaredValues {
-                    distinct,
-                    zipf_exponent: None,
-                }),
-        }
-        .filter(|declared| declared.distinct > 0);
+        let declared = key_columns
+            .iter()
+            .all(|column| unchanged.contains(column))
+            .then(|| declared_values_of_keys(&key_columns))
+            .flatten();
         match declared {
             Some(declared) => Some(kept_share::share_of_rows_of_bound_keys(
                 &key_columns,
@@ -1482,8 +1480,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             predicates,
             schema,
         }) => {
+            let conjuncts: Vec<_> = predicates.iter().map(|p| &p.0).collect();
             if !predicates.is_empty() {
-                let conjuncts: Vec<_> = predicates.iter().map(|p| &p.0).collect();
                 kept_by_predicate = Some(kept_share::share_of_rows_kept(
                     &conjuncts,
                     schema,
@@ -1533,7 +1531,6 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         .filter(|column| key.contains(*column))
                         .collect();
                     let by_predicates = (!predicates.is_empty()).then(|| {
-                        let conjuncts: Vec<_> = predicates.iter().map(|p| &p.0).collect();
                         kept_share::share_of_rows_kept(
                             &conjuncts,
                             schema,
@@ -1552,23 +1549,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                                 .into_iter()
                                 .filter(|column| key_columns.contains(column))
                                 .collect();
-                        let declared =
-                            match keyed.as_slice() {
-                                [] => None,
-                                [column] => declared_values(column),
-                                columns => columns
-                                    .iter()
-                                    .try_fold(1_u64, |product, column| {
-                                        Some(product.saturating_mul(declared_distinct_values(
-                                            Some(column),
-                                        )?))
-                                    })
-                                    .map(|distinct| kept_share::DeclaredValues {
-                                        distinct,
-                                        zipf_exponent: None,
-                                    }),
-                            }
-                            .filter(|declared| declared.distinct > 0)?;
+                        let declared = declared_values_of_keys(&keyed)?;
                         let before = by_predicates
                             .as_ref()
                             .map(|kept| kept.kept_values_per_column.clone())
@@ -2024,7 +2005,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 .map(|(estimate, terms)| {
                     charged(
                         terms.plus_terms(
-                            &filter_terms_per_row_with_bound_values(
+                            &filter_terms_per_row(
                                 predicates.iter().map(|p| &p.0),
                                 bound_values_compared_per_row,
                             )
@@ -2558,7 +2539,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 .map(|(estimate, terms)| {
                     if let NonASAPOp::Filter { pred, .. } = operator {
                         charged(
-                            filter_terms_per_row([&pred.0]).times(input.rows as f64),
+                            filter_terms_per_row([&pred.0], None).times(input.rows as f64),
                             estimate.peak_memory_bytes(),
                             estimate.scan_bytes(),
                         )
@@ -3683,9 +3664,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         rows.and(raw_rows_back_exact(node.retention_ms))
             .map(|rows| rows * width as f64)
     };
-    // Raw rows kept at ingestion time: for longer than asked, at the
-    // deployment's bytes per row and cached label column; as before without a
-    // price for reading them.
+    // Raw rows kept in memory: for longer than asked, at the deployment's
+    // bytes per row and cached label column (`caches_columns`).
     let raw_bytes_in_memory = |caches_columns: bool| -> Option<f64> {
         let label_columns = match caches_columns {
             true => raw_read::label_columns(&node.output_schema) as f64,
@@ -3702,6 +3682,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             .and(raw_rows_back_exact(kept_ms))
             .map(|rows| rows * bytes_per_row)
     };
+    // Raw rows kept at ingestion time: in memory as above where reading them
+    // has a measured cost, else at their decoded width.
     let kept_raw_bytes = || match reading_kept_rows_is_measured {
         true => raw_bytes_in_memory(true).map(|bytes| bytes * share_kept),
         false => retained_raw_bytes(raw_retained_rows),

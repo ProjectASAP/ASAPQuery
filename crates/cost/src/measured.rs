@@ -65,12 +65,12 @@ pub struct MeasuredOperationCosts {
     pub ns_per_evaluation: f64,
     /// CPU nanoseconds the runtime pays once per engine query run: one run
     /// per step of a request (an instant request is one step). Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero_f64")]
     pub ns_per_evaluation_step: f64,
     /// CPU nanoseconds per arriving sample outside every plan node (decode,
     /// append), the same for every plan: it counts in the ingest role and in
     /// cost model 3's CPU limit, not in cost model 1's cost. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero_f64")]
     pub ns_per_ingested_sample: f64,
     /// Wall time a window-close refresh waits on I/O (writing views,
     /// syncs), not CPU. Default none.
@@ -151,7 +151,9 @@ impl RefreshIoWait {
     }
 }
 
-fn is_zero(value: &f64) -> bool {
+/// Whether an `f64` field is 0, for `skip_serializing_if`: such a field is
+/// left out of the JSON.
+pub(crate) fn is_zero_f64(value: &f64) -> bool {
     *value == 0.0
 }
 
@@ -206,7 +208,7 @@ pub struct OperatorCost {
     /// computation, beside `ns_per_unit` per sample: a store holding raw
     /// rows by series finds and decodes each series it reads once per
     /// read. Default 0.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub ns_per_series: f64,
     /// CPU nanoseconds per computation of the node, whatever its units:
     /// per evaluation at query time, per second of arriving rows at
@@ -234,7 +236,7 @@ pub struct OperatorCost {
     /// At ingestion time: CPU nanoseconds per window state the node emits
     /// at a refresh (window close), charged beside `ns_per_unit` and
     /// `ns_per_invocation`. Default 0.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub ns_per_state_emitted: f64,
     /// The series the node's sources held when it was measured. Entries of
     /// one class at several counts are interpolated by the node's own
@@ -871,11 +873,12 @@ fn check_raw_read(
         || entry.exact.is_some()
         || entry.measure.is_some()
         || !entry.measures.is_empty();
-    let has_unread_cost_term = !is_zero(&entry.ns_per_series)
-        || !is_zero(&entry.ns_per_state_emitted)
+    let has_unread_cost_term = !is_zero_f64(&entry.ns_per_series)
+        || !is_zero_f64(&entry.ns_per_state_emitted)
         || entry.memory_bytes_per_state.is_some()
         || entry.stored_bytes_per_state.is_some()
-        || (filtered && !(is_zero(&entry.ns_per_unit) && is_zero(&entry.ns_per_invocation)));
+        || (filtered
+            && !(is_zero_f64(&entry.ns_per_unit) && is_zero_f64(&entry.ns_per_invocation)));
     let wrong = if filtered && entry.repeated_read.is_some() {
         "an entry has both repeated_read and filtered_read"
     } else if entry.operator != OperatorKind::Scan

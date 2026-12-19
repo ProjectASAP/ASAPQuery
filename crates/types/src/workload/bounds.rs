@@ -5,7 +5,9 @@ use crate::ir::Slot;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::ir::operator::arguments::{BinaryOpKind, PromQLVectorSetOpKind, RelationalSetOpKind};
+use crate::ir::operator::arguments::{
+    BinaryOpKind, JoinKind, PromQLVectorSetOpKind, RelationalSetOpKind,
+};
 use crate::ir::operator::{AggIntent, GroupKeys, Reduction, Source};
 use crate::ir::schema::Schema;
 use crate::ir::{
@@ -230,14 +232,11 @@ fn at_most_one_row(node: &OperatorNode) -> bool {
         ) => at_most_one_row(child),
         Operator::NonASAP(NonASAPOp::Join {
             kind, left, right, ..
-        }) => {
-            use crate::ir::operator::arguments::JoinKind;
-            match kind {
-                JoinKind::Semi | JoinKind::Anti => at_most_one_row(left),
-                JoinKind::Full => false,
-                _ => at_most_one_row(left) && at_most_one_row(right),
-            }
-        }
+        }) => match kind {
+            JoinKind::Semi | JoinKind::Anti => at_most_one_row(left),
+            JoinKind::Full => false,
+            _ => at_most_one_row(left) && at_most_one_row(right),
+        },
         Operator::NonASAP(NonASAPOp::BinaryOp { lhs, rhs, .. }) => {
             at_most_one_row(lhs) && at_most_one_row(rhs)
         }
@@ -427,9 +426,7 @@ pub fn unchanged_source_columns<'a>(
             | NonASAPOp::TimeRangeCover { .. }
             | NonASAPOp::TimeShift { .. }
             | NonASAPOp::Join {
-                kind:
-                    crate::ir::operator::arguments::JoinKind::Semi
-                    | crate::ir::operator::arguments::JoinKind::Anti,
+                kind: JoinKind::Semi | JoinKind::Anti,
                 ..
             } => kept(),
             NonASAPOp::Project { cols, .. } => {

@@ -11,13 +11,12 @@ mod view_coverage;
 pub use time_window::TimeWindow;
 pub use view_coverage::view_coverage;
 
-/// The version of the plan-file format: the DAG, its nodes' fields, the
-/// query texts and the installed holes. Bumped to 16 when a sketch family
-/// started being written by `asap_sketchlib`'s full `SketchAlgorithm` names
-/// (`{"Sketch": "KLL"}`, `"CountMinSketch"`, ...); to 17 when a plan started
-/// carrying the holes its queries read (`holes`: each hole's id, domain,
-/// binder and reader nodes; a runtime refuses a binding outside the
-/// domain, e.g. more rows than `max_rows`). A plan file's `wire_version`
-/// must equal it. Lives here so a runtime that depends only on the types
-/// crate can check it.
+/// The version of the plan-file format: the DAG, its nodes' fields
+/// (sketch families by `asap_sketchlib`'s full `SketchAlgorithm` names,
+/// `{"Sketch": "KLL"}`), the query texts and the holes its queries read
+/// (`holes`: each hole's id, domain, binder and reader nodes; a runtime
+/// refuses a binding outside the domain, e.g. more rows than `max_rows`).
+/// Bump it on any change to that format. A plan file's `wire_version` must
+/// equal it. Lives here so a runtime that depends only on the types crate
+/// can check it.
 pub const INSTALLABLE_PLAN_WIRE_VERSION: u32 = 17;
