@@ -196,9 +196,12 @@ async fn corpus_lowering_matches_the_pinned_aggregate_tally() {
     // DataFusion (was `Plan`) and q129's subquery `ORDER BY count(*)` no
     // longer fails as `UnsupportedFeature`; one lowers, the other now fails
     // closed as `InvalidRepresentation`.
+    // ClickHouse's parametric `quantile(φ)(v)` lowers as
+    // `approx_percentile_cont`; one query using it fails closed later, as
+    // `InvalidRepresentation`.
     expect(Category::Lowered, 106);
-    expect(Category::InvalidRepresentation, 54);
-    expect(Category::Plan, 40);
+    expect(Category::InvalidRepresentation, 55);
+    expect(Category::Plan, 39);
     expect(Category::Schema, 0);
     expect(Category::Parse, 0);
     // One query that used to fail at `uniqExact` (`Plan`) now clears that

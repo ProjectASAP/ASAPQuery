@@ -1937,6 +1937,122 @@ async fn last_fails_closed_until_an_executable_summary_exists() {
     assert!(format!("{err}").contains("Invalid function 'asap_last'"));
 }
 
+// ClickHouse's parametric `quantile(φ)(v)`, the two-argument `quantile(φ, v)`
+// and `percentile(v, p)` with `p` in percent are spellings of
+// `approx_percentile_cont(v, φ)`; a percent becomes its exact decimal level.
+#[tokio::test]
+async fn quantile_and_percentile_spellings_lower_as_approx_percentile_cont() {
+    for (spellings, level) in [
+        (
+            &[
+                "quantile(0.95)(latency)",
+                "QUANTILE(0.95, latency)",
+                "percentile(latency, 95)",
+            ][..],
+            "0.95",
+        ),
+        (&["percentile(latency, 99.9)"][..], "0.999"),
+        (
+            &["percentile(latency, 100)", "quantile(1.0)(latency)"][..],
+            "1.0",
+        ),
+    ] {
+        let canonical = lower_clickhouse(&format!(
+            "SELECT service, approx_percentile_cont(latency, {level}) AS q \
+             FROM metrics GROUP BY service"
+        ))
+        .await;
+        for spelling in spellings {
+            let sql = format!("SELECT service, {spelling} AS q FROM metrics GROUP BY service");
+            assert_eq!(lower_clickhouse(&sql).await, canonical, "{sql}");
+        }
+    }
+    // Without an alias, the column keeps the query's spelling.
+    let qe = lower_clickhouse("SELECT quantile(0.95)(latency) FROM metrics").await;
+    assert_eq!(qe.schema.fields[0].name, "quantile(0.95)(latency)");
+}
+
+// A level outside `[0, 1]`, a quantile without a level, and a percent at or
+// below 1 (a percent or a fraction?) or above 100 are refused, naming the
+// function.
+#[tokio::test]
+async fn malformed_quantile_and_percentile_calls_are_refused() {
+    for (call, function) in [
+        ("quantile(1.5)(latency)", "quantile"),
+        ("quantile(latency)", "quantile"),
+        ("quantile(0.5, 0.9)(latency)", "quantile"),
+        ("percentile(latency, 1)", "percentile"),
+        ("percentile(latency, 0.5)", "percentile"),
+        ("percentile(latency, 150)", "percentile"),
+        ("percentile(latency)", "percentile"),
+    ] {
+        let sql = format!("SELECT {call} FROM metrics");
+        let err = lower_sql_dialect(&sql, &catalog(), SqlDialect::ClickhouseSQL)
+            .await
+            .expect_err(&sql);
+        assert!(
+            format!("{err}").starts_with(&format!("invalid expression: {function}: ")),
+            "{sql}: {err}"
+        );
+    }
+}
+
+// `DATEADD(unit, n, t)` is `t` shifted by `n` units, so a `BETWEEN
+// DATEADD(s, -10, NOW()) AND NOW()` bound is the trailing window `now() -
+// INTERVAL 10 SECOND` states. Only under the ClickHouse dialect.
+#[tokio::test]
+async fn dateadd_bounds_lower_as_interval_arithmetic() {
+    for (bound, window) in [
+        ("DATEADD(s, -10, NOW())", "INTERVAL 10 SECOND"),
+        ("dateadd(second, -10, now())", "INTERVAL 10 SECOND"),
+        ("DATEADD(mi, -5, NOW())", "INTERVAL 5 MINUTE"),
+        ("DATEADD('hh', -1, NOW())", "INTERVAL 1 HOUR"),
+        ("date_add(dd, -2, NOW())", "INTERVAL 2 DAY"),
+    ] {
+        let sql = format!(
+            "SELECT service, SUM(latency) AS s FROM metrics \
+             WHERE ts BETWEEN {bound} AND NOW() GROUP BY service"
+        );
+        let canonical = format!(
+            "SELECT service, SUM(latency) AS s FROM metrics \
+             WHERE ts BETWEEN now() - {window} AND now() GROUP BY service"
+        );
+        assert_eq!(
+            lower_clickhouse(&sql).await,
+            lower_clickhouse(&canonical).await,
+            "{sql}"
+        );
+    }
+    // A positive shift adds; a datetime string is a timestamp.
+    let shifted = lower_clickhouse(
+        "SELECT COUNT(*) AS c FROM metrics WHERE ts < DATEADD(s, 10, '2026-11-01 00:00:00')",
+    )
+    .await;
+    let canonical = lower_clickhouse(
+        "SELECT COUNT(*) AS c FROM metrics \
+         WHERE ts < CAST('2026-11-01 00:00:00' AS TIMESTAMP) + INTERVAL 10 SECOND",
+    )
+    .await;
+    assert_eq!(shifted, canonical);
+    // `m` is a minute in some dialects and a month in others; a week, a
+    // fraction of a unit and a missing argument are refused too.
+    for bound in [
+        "DATEADD(m, -1, NOW())",
+        "DATEADD(week, -1, NOW())",
+        "DATEADD(s, -1.5, NOW())",
+        "DATEADD(s, NOW())",
+    ] {
+        let sql = format!("SELECT COUNT(*) FROM metrics WHERE ts > {bound}");
+        let err = lower_sql_dialect(&sql, &catalog(), SqlDialect::ClickhouseSQL)
+            .await
+            .expect_err(&sql);
+        assert!(
+            format!("{err}").starts_with("invalid expression: dateadd: "),
+            "{sql}: {err}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn temporal_grouping_requires_the_complete_declared_series_identity() {
     let multi_series = SqlCatalog::new().with_table(
@@ -3187,6 +3303,19 @@ async fn trailing_window_on_the_time_column_lowers_to_a_time_range() {
             "SELECT COUNT(*) FROM metrics \
              WHERE ts BETWEEN now() - INTERVAL '90 seconds' AND now()",
             90_000,
+        ),
+        // The half-open `[now() - w, now())` lowers as `(now() - w, now()]`:
+        // a row stamped exactly at the evaluation time is outside the SQL
+        // window but inside the plan's, as `>=` already is at the start.
+        (
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts >= now() - INTERVAL '30 seconds' AND ts < now()",
+            30_000,
+        ),
+        (
+            "SELECT COUNT(*) FROM metrics \
+             WHERE now() > ts AND ts >= now() - INTERVAL '30 seconds'",
+            30_000,
         ),
     ] {
         let qe = lower(sql).await;
