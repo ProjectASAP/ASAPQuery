@@ -329,6 +329,7 @@ impl EngineHandle {
                 precompute_backlog: self.precompute_backlog(),
                 persist_backlog: persist_backlog.windows(),
                 persist_backlog_bytes: persist_backlog.bytes(),
+                view_bytes: self.precompute.view_bytes(),
                 now_ms: precompute::ingestion::wall_clock_ms(),
                 queries: compiled.metrics(),
                 query_time_results: compiled.query_time_results(),

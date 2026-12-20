@@ -1147,8 +1147,133 @@ pub fn window_end(timestamp_ms: i64, width_ms: i64) -> i64 {
     -((-timestamp_ms).div_euclid(width_ms)) * width_ms
 }
 
-/// Rows stored for one view: one entry per appended window, oldest first.
-type ViewRows = Vec<ViewWindow>;
+/// How many windows one chunk of a view's rows holds.
+const WINDOWS_PER_CHUNK: usize = 1024;
+
+/// Rows stored for one view: one entry per appended window, oldest first,
+/// in chunks of about [`WINDOWS_PER_CHUNK`] that clones of the store share.
+/// The committer appends to a store a run or the published snapshot still
+/// holds, so it copies it on write; with chunks a write copies the chunk
+/// list and the chunk it changes, not every window the view keeps.
+#[derive(Default, Clone)]
+struct ViewRows {
+    /// Each chunk with the position of its first window, counted from the
+    /// first window ever stored (so dropping the oldest windows moves no
+    /// position). Never an empty chunk.
+    chunks: VecDeque<(usize, Arc<Vec<ViewWindow>>)>,
+    /// The position of the oldest window kept.
+    first: usize,
+    len: usize,
+}
+
+impl ViewRows {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &ViewWindow> {
+        self.chunks.iter().flat_map(|(_, chunk)| chunk.iter())
+    }
+
+    fn last(&self) -> Option<&ViewWindow> {
+        self.chunks.back()?.1.last()
+    }
+
+    /// The chunk holding window `at` and its index there; `None` past the
+    /// last.
+    fn locate(&self, at: usize) -> Option<(usize, usize)> {
+        if at >= self.len {
+            return None;
+        }
+        let position = self.first + at;
+        let chunk = self.chunks.partition_point(|&(start, _)| start <= position) - 1;
+        Some((chunk, position - self.chunks[chunk].0))
+    }
+
+    fn get(&self, at: usize) -> Option<&ViewWindow> {
+        let (chunk, at) = self.locate(at)?;
+        self.chunks[chunk].1.get(at)
+    }
+
+    fn get_mut(&mut self, at: usize) -> Option<&mut ViewWindow> {
+        let (chunk, at) = self.locate(at)?;
+        Arc::make_mut(&mut self.chunks[chunk].1).get_mut(at)
+    }
+
+    /// The index of the first window for which `pred` is false (`pred`
+    /// true for a prefix of the windows, as `slice::partition_point`).
+    fn partition_point(&self, pred: impl Fn(&ViewWindow) -> bool) -> usize {
+        let whole = self
+            .chunks
+            .partition_point(|(_, chunk)| chunk.last().is_some_and(&pred));
+        match self.chunks.get(whole) {
+            Some((start, chunk)) => start - self.first + chunk.partition_point(&pred),
+            None => self.len,
+        }
+    }
+
+    /// The windows from `first` up to `past_last`, oldest first.
+    fn range(&self, first: usize, past_last: usize) -> impl Iterator<Item = &ViewWindow> {
+        let (chunk, at) = self.locate(first).unwrap_or((self.chunks.len(), 0));
+        self.chunks
+            .range(chunk..)
+            .flat_map(|(_, chunk)| chunk.iter())
+            .skip(at)
+            .take(past_last.saturating_sub(first))
+    }
+
+    fn push(&mut self, window: ViewWindow) {
+        match self.chunks.back_mut() {
+            Some((_, chunk)) if chunk.len() < WINDOWS_PER_CHUNK => {
+                Arc::make_mut(chunk).push(window)
+            }
+            _ => {
+                let mut chunk = Vec::with_capacity(WINDOWS_PER_CHUNK);
+                chunk.push(window);
+                self.chunks
+                    .push_back((self.first + self.len, Arc::new(chunk)));
+            }
+        }
+        self.len += 1;
+    }
+
+    /// Inserts `window` before window `at` (after the last when `at` is
+    /// past it).
+    fn insert(&mut self, at: usize, window: ViewWindow) {
+        let Some((chunk, index)) = self.locate(at) else {
+            return self.push(window);
+        };
+        Arc::make_mut(&mut self.chunks[chunk].1).insert(index, window);
+        for (start, _) in self.chunks.range_mut(chunk + 1..) {
+            *start += 1;
+        }
+        self.len += 1;
+    }
+
+    /// Removes the oldest `count` windows, telling each it left the store.
+    fn drop_oldest(&mut self, count: usize) {
+        let count = count.min(self.len);
+        self.first += count;
+        self.len -= count;
+        while let Some((start, chunk)) = self.chunks.front_mut() {
+            let gone = self.first.saturating_sub(*start).min(chunk.len());
+            if gone == 0 {
+                break;
+            }
+            if gone == chunk.len() {
+                for window in chunk.iter() {
+                    window.slot.left_store();
+                }
+                self.chunks.pop_front();
+            } else {
+                for window in Arc::make_mut(chunk).drain(..gone) {
+                    window.slot.left_store();
+                }
+                *start = self.first;
+            }
+        }
+    }
+}
 
 /// One window of a view's rows: the `(start, end]` they cover and where
 /// the rows are.
@@ -1525,14 +1650,12 @@ impl ViewStore {
         {
             oldest_kept_end = oldest_kept_end.min(held);
         }
-        rows.retain(|window| {
-            let row_end = window.time_range_ms.1;
-            let kept = row_end > oldest_kept_end || row_end == end;
-            if !kept {
-                window.slot.left_store();
-            }
-            kept
-        });
+        // Rows are oldest first and the one just pushed is the newest, so
+        // the rows past retention are a prefix: dropping them costs what
+        // they hold, not every row kept.
+        let past_retention =
+            rows.partition_point(|window| window.time_range_ms.1 <= oldest_kept_end);
+        rows.drop_oldest(past_retention.min(rows.len() - 1));
         if !self.incomplete.is_empty() {
             let view = view.node_id;
             self.incomplete
@@ -1749,7 +1872,7 @@ impl ViewStore {
         let slot = Arc::new(self.committed_slot(view, end_ms, revision, schema, merged.clone())?);
         let rows = self.by_view.get_mut(&view).expect("the window is stored");
         let at = rows.partition_point(|window| window.time_range_ms.1 < end_ms);
-        rows[at].slot = slot;
+        rows.get_mut(at).expect("the window is stored").slot = slot;
         old.left_store();
         self.revised(end_ms);
         Ok(Some(merged))
@@ -1782,7 +1905,8 @@ impl ViewStore {
             let fits = start < end
                 && at
                     .checked_sub(1)
-                    .is_none_or(|before| rows[before].time_range_ms.1 <= start)
+                    .and_then(|before| rows.get(before))
+                    .is_none_or(|before| before.time_range_ms.1 <= start)
                 && rows
                     .get(at)
                     .is_none_or(|after| end <= after.time_range_ms.0)
@@ -1801,7 +1925,8 @@ impl ViewStore {
             Arc::new(self.committed_slot(view.node_id, end, revision, schema, batches.clone())?);
         let rows = self.by_view.get_mut(&view.node_id).expect("entered above");
         if stored {
-            let old = std::mem::replace(&mut rows[at].slot, slot);
+            let stored = rows.get_mut(at).expect("the window is stored");
+            let old = std::mem::replace(&mut stored.slot, slot);
             old.left_store();
         } else {
             rows.insert(
@@ -1915,14 +2040,14 @@ impl ViewStore {
             None => self
                 .by_view
                 .values()
-                .flatten()
+                .flat_map(ViewRows::iter)
                 .map(|window| window.slot.bytes as usize)
                 .sum(),
             Some(tier) => {
                 let mut pending_and_pinned_bytes = 0;
                 let mut dictionary_bytes = 0;
                 let mut segments_counted = BTreeSet::new();
-                for window in self.by_view.values().flatten() {
+                for window in self.by_view.values().flat_map(ViewRows::iter) {
                     match &window.slot.lock().0 {
                         SlotState::Pending(_) | SlotState::Pinned(_) => {
                             pending_and_pinned_bytes += window.slot.bytes as usize
@@ -1978,21 +2103,22 @@ impl ViewStore {
                 view.node_id
             ))
         };
-        let rows: &[ViewWindow] = match self.by_view.get(&view.node_id) {
-            Some(rows) => rows,
+        let selected: Vec<&ViewWindow> = match self.by_view.get(&view.node_id) {
+            // Rows are disjoint and oldest first, so the rows inside the
+            // range are one run: from the first starting at or after
+            // `start` to the last ending at or before `end`.
+            Some(rows) => {
+                let first = rows.partition_point(|window| window.time_range_ms.0 < start);
+                let past_last = rows.partition_point(|window| window.time_range_ms.1 <= end);
+                rows.range(first, past_last).collect()
+            }
             // Wholly before the stream start: no data, not missing data.
-            None if start == end => &[],
+            None if start == end => Vec::new(),
             None => return Err(missing()),
         };
-        // Rows are disjoint and oldest first, so the rows inside the range
-        // are one slice: from the first starting at or after `start` to
-        // the last ending at or before `end`.
-        let first = rows.partition_point(|window| window.time_range_ms.0 < start);
-        let past_last = rows.partition_point(|window| window.time_range_ms.1 <= end);
-        let selected: &[ViewWindow] = rows.get(first..past_last).unwrap_or_default();
         // The selected ranges, oldest first, must tile `(start, end]`.
         let mut covered_to = start;
-        for window in selected {
+        for window in &selected {
             let (row_start, row_end) = window.time_range_ms;
             if row_start != covered_to {
                 return Err(missing());
@@ -2020,7 +2146,7 @@ impl ViewStore {
         // Cold windows are decoded as the stream is pulled, so a run holds
         // one decoded window at a time beyond what the cache keeps.
         Ok(
-            stream::iter(selected.iter().map(|window| window.slot.clone()))
+            stream::iter(selected.into_iter().map(|window| window.slot.clone()))
                 .flat_map(move |slot| {
                     let batches: Vec<Result<Batch, Error>> = if context.is_cancelled() {
                         vec![Err(Error::Cancelled)]
@@ -2462,6 +2588,112 @@ mod tests {
             .iter()
             .flat_map(Batch::to_rows)
             .collect()
+    }
+
+    /// A window of view 1 covering `(end - 1, end]`, with no rows.
+    fn view_window(end: i64) -> ViewWindow {
+        ViewWindow {
+            time_range_ms: (end - 1, end),
+            slot: Arc::new(WindowSlot {
+                key: WindowKey {
+                    view: 1,
+                    end_ms: end,
+                    revision: 0,
+                },
+                schema: Arc::new(Schema::new(Vec::new())),
+                bytes: 0,
+                state: Mutex::new((SlotState::Pinned(Arc::new(Vec::new())), false)),
+                tier: None,
+            }),
+        }
+    }
+
+    fn ends<'a>(windows: impl Iterator<Item = &'a ViewWindow>) -> Vec<i64> {
+        windows.map(|window| window.time_range_ms.1).collect()
+    }
+
+    /// A view's rows over several chunks answer as one list would:
+    /// lookups, ranges, an insert and dropping the oldest across a chunk
+    /// boundary.
+    #[test]
+    fn view_rows_over_chunks_read_as_one_list() {
+        let count = 2 * WINDOWS_PER_CHUNK + WINDOWS_PER_CHUNK / 2;
+        let mut rows = ViewRows::default();
+        let mut model: Vec<i64> = Vec::new();
+        for i in 0..count as i64 {
+            rows.push(view_window(2 * i + 2));
+            model.push(2 * i + 2);
+        }
+        assert_eq!(rows.chunks.len(), 3);
+        assert_eq!(rows.len(), count);
+        for end in [
+            0,
+            1,
+            2,
+            3,
+            2048,
+            2049,
+            2050,
+            4097,
+            2 * count as i64,
+            2 * count as i64 + 5,
+        ] {
+            let at = rows.partition_point(|window| window.time_range_ms.1 < end);
+            assert_eq!(at, model.partition_point(|&e| e < end), "end {end}");
+            assert_eq!(
+                rows.get(at).map(|w| w.time_range_ms.1),
+                model.get(at).copied()
+            );
+        }
+        let (first, past_last) = (WINDOWS_PER_CHUNK - 3, WINDOWS_PER_CHUNK + 3);
+        assert_eq!(ends(rows.range(first, past_last)), model[first..past_last]);
+        assert_eq!(ends(rows.range(count, count)), Vec::<i64>::new());
+        let at = WINDOWS_PER_CHUNK + 7;
+        rows.insert(at, view_window(model[at] - 1));
+        model.insert(at, model[at] - 1);
+        assert_eq!(ends(rows.iter()), model);
+        let dropped: Vec<ViewWindow> = rows.chunks[0].1.iter().take(3).cloned().collect();
+        rows.drop_oldest(WINDOWS_PER_CHUNK + 5);
+        model.drain(..WINDOWS_PER_CHUNK + 5);
+        assert_eq!(ends(rows.iter()), model);
+        assert_eq!(
+            rows.last().map(|w| w.time_range_ms.1),
+            model.last().copied()
+        );
+        assert!(dropped.iter().all(|window| window.slot.lock().1));
+        assert!(rows.chunks.iter().all(|(_, chunk)| !chunk.is_empty()));
+        assert_eq!(rows.len(), model.len());
+        // Lookups after dropping count from the oldest window kept.
+        rows.push(view_window(4 * count as i64));
+        model.push(4 * count as i64);
+        for (at, &end) in model.iter().enumerate() {
+            assert_eq!(rows.get(at).map(|w| w.time_range_ms.1), Some(end));
+            assert_eq!(rows.partition_point(|w| w.time_range_ms.1 < end), at);
+        }
+        assert!(rows.get(model.len()).is_none());
+    }
+
+    /// A clone shares every chunk; appending to the original copies only
+    /// the chunk it writes, so a write after a run or the published
+    /// snapshot took a clone costs one chunk, however many windows the
+    /// view keeps.
+    #[test]
+    fn appending_to_shared_rows_copies_one_chunk() {
+        let mut rows = ViewRows::default();
+        for end in 1..=(3 * WINDOWS_PER_CHUNK as i64 - 1) {
+            rows.push(view_window(end));
+        }
+        let published = rows.clone();
+        rows.push(view_window(3 * WINDOWS_PER_CHUNK as i64));
+        let shared = rows
+            .chunks
+            .iter()
+            .zip(&published.chunks)
+            .filter(|((_, a), (_, b))| Arc::ptr_eq(a, b))
+            .count();
+        assert_eq!(shared, 2);
+        assert_eq!(published.len(), 3 * WINDOWS_PER_CHUNK - 1);
+        assert_eq!(rows.len(), 3 * WINDOWS_PER_CHUNK);
     }
 
     /// A columnar read returns the rows the row-wise read returned, for
@@ -3215,11 +3447,11 @@ mod tests {
         // the third, with a new series, holds the grown one.
         for column in [2, 3] {
             assert!(Arc::ptr_eq(
-                &values(&stored[0], column),
-                &values(&stored[1], column)
+                &values(stored.get(0).unwrap(), column),
+                &values(stored.get(1).unwrap(), column)
             ));
         }
-        assert_eq!(values(&stored[2], 2).len(), 101);
+        assert_eq!(values(stored.get(2).unwrap(), 2).len(), 101);
         // A window adds its rows' columns and keys, not a copy of the
         // identities.
         let identities: usize = (0..101).map(|s| identity(s).len()).sum();
@@ -3290,10 +3522,11 @@ mod tests {
         };
         let stored = &views.by_view[&1];
         for part in [0, 1] {
-            assert_eq!(identities(&stored[0], part).len(), 50);
+            let (first, second) = (stored.get(0).unwrap(), stored.get(1).unwrap());
+            assert_eq!(identities(first, part).len(), 50);
             assert!(Arc::ptr_eq(
-                &identities(&stored[0], part),
-                &identities(&stored[1], part)
+                &identities(first, part),
+                &identities(second, part)
             ));
         }
     }

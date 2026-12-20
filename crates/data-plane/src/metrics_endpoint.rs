@@ -20,6 +20,8 @@ pub(crate) struct Gauges<'a> {
     pub precompute_backlog: u64,
     pub persist_backlog: u64,
     pub persist_backlog_bytes: u64,
+    /// Bytes of the materialized view rows held.
+    pub view_bytes: u64,
     pub now_ms: i64,
     /// Each planned query's measurements, by query text, sorted.
     pub queries: &'a [(String, QueryMetrics)],
@@ -233,7 +235,7 @@ pub(crate) fn render(metrics: &Metrics, gauges: &Gauges) -> String {
         &mut out,
         "asap_view_bytes",
         "Bytes of materialized view rows held.",
-        load(&metrics.view_bytes),
+        gauges.view_bytes as f64,
     );
     if let Some(tier) = gauges.view_tier {
         let cache = tier.cache.stats();
@@ -529,6 +531,7 @@ mod tests {
                 precompute_backlog: 2,
                 persist_backlog: 0,
                 persist_backlog_bytes: 0,
+                view_bytes: 0,
                 now_ms: 0,
                 query_time_results: &QueryTimeResults::new(0, 0),
                 result_cache: None,

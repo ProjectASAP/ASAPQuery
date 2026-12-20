@@ -504,6 +504,12 @@ pub struct InstalledPrecompute {
 }
 
 impl InstalledPrecompute {
+    /// Bytes of the published views' rows ([`ViewStore::bytes`]), walked
+    /// when asked rather than after every commit.
+    pub fn view_bytes(&self) -> u64 {
+        self.shared.published.snapshot().1.bytes() as u64
+    }
+
     /// For tests: makes the ingest coordinator wait `delay`, after every
     /// shard answered a flush, before it closes windows and publishes the
     /// routing. Only with the `test-support` feature, so production has no
@@ -731,10 +737,6 @@ impl InstalledPrecompute {
             })?;
         let views = Arc::new(views);
         shared.published.publish_views(views.clone());
-        shared
-            .metrics
-            .view_bytes
-            .store(views.bytes() as u64, Ordering::Relaxed);
         let persist = match files {
             Some((files, loaded, persist, tier)) => {
                 shared
@@ -2170,10 +2172,6 @@ fn serve_precompute(
         }
         if committed {
             shared.published.publish_views(views.clone());
-            shared
-                .metrics
-                .view_bytes
-                .store(views.bytes() as u64, Ordering::Relaxed);
         }
         if let Some(persist) = &persist {
             for (group, range_ms, revision, appended, slots) in to_persist {

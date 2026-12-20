@@ -444,7 +444,6 @@ pub struct Metrics {
     pub raw_data_bytes: AtomicU64,
     pub raw_data_samples: AtomicU64,
     pub raw_data_panes: AtomicU64,
-    pub view_bytes: AtomicU64,
     /// Bytes written to the view files.
     pub view_persisted_bytes: AtomicU64,
     /// Time spent syncing the view files.
@@ -492,7 +491,6 @@ impl Metrics {
             raw_data_bytes: AtomicU64::new(0),
             raw_data_samples: AtomicU64::new(0),
             raw_data_panes: AtomicU64::new(0),
-            view_bytes: AtomicU64::new(0),
             view_persisted_bytes: AtomicU64::new(0),
             view_sync_ns: AtomicU64::new(0),
             view_windows_not_persisted: AtomicU64::new(0),
