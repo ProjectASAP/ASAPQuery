@@ -323,6 +323,6 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The Planner revision is pinned in `Cargo.toml` (ASAPPlanner `566b35c`; `asap_sketchlib` at
-the Planner's own pin, `d050037`); see
+The Planner revision is pinned in `Cargo.toml`, with `asap_sketchlib` and the collector contract
+at the same Planner revision; see
 [scripts/ci/README.md](scripts/ci/README.md).

@@ -337,7 +337,7 @@ collector views and `scalar_roots = []`. It writes one JSON file, with the plann
 own serde:
 
 ```json
-{"installable_plan_wire_version": 16,
+{"installable_plan_wire_version": 17,
  "plan_id": "<PhysicalASAPDAG::plan_id() of the installed plan>",
  "backend_reads_raw": {"data": true, "data_total": true},
  "window_close_delay_ms": 6000,
@@ -1180,7 +1180,7 @@ too and `data` stays raw. The sub-DAG in `collector-views.json` (schemas
 shortened to their field names; the file carries them in full):
 
 ```json
-{"installable_plan_wire_version": 16, "plan_id": "…",
+{"installable_plan_wire_version": 17, "plan_id": "…",
  "backend_reads_raw": {"data": true, "data_total": true},
  "window_close_delay_ms": 6000,
  "promote_resource_attributes": [],

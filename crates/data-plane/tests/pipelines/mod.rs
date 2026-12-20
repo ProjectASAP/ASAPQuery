@@ -77,7 +77,7 @@ pub fn combine_rule(node: &PhysicalASAPDAGNode) -> Result<Option<CombineRule>, S
             reduction,
             measures,
             ..
-        }) => Some(match reduction {
+        }) => Some(match reduction.expect_value() {
             Reduction::PerEntity => CombineRule::Concatenate,
             Reduction::Reduce(_) => {
                 let decomposable = measures.iter().all(|measure| {

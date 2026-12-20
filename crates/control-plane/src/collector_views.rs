@@ -538,10 +538,15 @@ fn local_to_partition(
             | ASAPOp::SummaryMergeWindows { .. }
             | ASAPOp::SummaryMerge { group_by: None, .. },
         ) => return true,
+        // A grouping still to be chosen (a hole) may not be local.
         Operator::NonASAP(NonASAPOp::Aggregate {
             reduction, child, ..
-        })
-        | Operator::ASAP(
+        }) => match reduction.value() {
+            None => return false,
+            Some(Reduction::PerEntity) => return true,
+            Some(Reduction::Reduce(keys)) => (*child, keys.keys().to_vec(), keys.is_without()),
+        },
+        Operator::ASAP(
             ASAPOp::SummaryTumblingWindowChain {
                 reduction, child, ..
             }

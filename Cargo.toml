@@ -25,17 +25,17 @@ version = "0.1.0"
 # `asap-planner` to plan, `asap-executor` to execute, and `asap-types` for
 # the plan types `common`'s boundary names (such as `QueryLanguage`).
 # Elsewhere, Planner IR types are reached through `asap_executor::planner`.
-asap-planner = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "a569a23a5a303c0fb1c165a863e3dc4dd92a15e3" }
-asap-executor = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "a569a23a5a303c0fb1c165a863e3dc4dd92a15e3" }
-asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "a569a23a5a303c0fb1c165a863e3dc4dd92a15e3" }
+asap-planner = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "0282103cfa9f3c9385f1d3afca81aef0ba40d1b5" }
+asap-executor = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "0282103cfa9f3c9385f1d3afca81aef0ba40d1b5" }
+asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "0282103cfa9f3c9385f1d3afca81aef0ba40d1b5" }
 # The collector <-> backend wire contract (sequence frame, view metadata keys,
 # collector-views.json, capabilities, exact-state header, OTLP -> Prometheus
 # labels), from the collector repo; it pins the same Planner revision.
-asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "3ab6ccc6cce7c128ec06b8a25038114c6763d774", package = "asap-collector-contract" }
+asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "6d6301e833a58a5f28e740f7f3df89a1d4100c9d", package = "asap-collector-contract" }
 # The sketch library the Planner's executor pins, for the byte encodings of
 # the sketch states the data plane persists; keep it at exactly the Planner's
 # rev, so cargo builds one copy for both.
-asap_sketchlib = { git = "https://github.com/ProjectASAP/asap_sketchlib", rev = "d050037bb127d425cb4160ea9b5960856ef3188c" }
+asap_sketchlib = { git = "https://github.com/ProjectASAP/asap_sketchlib", rev = "c5f786637766461532d5ee310436cae8bb61d152" }
 
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: a plan file reloads to the plan it was written from

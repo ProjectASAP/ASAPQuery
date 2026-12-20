@@ -673,6 +673,7 @@ impl CollectorViews {
 #[cfg(test)]
 pub(crate) mod tests {
     use asap_executor::arrow::array::UInt32Array;
+    use asap_executor::planner::plan::INSTALLABLE_PLAN_WIRE_VERSION;
     use asap_executor::planner::summary_type::{SketchAlgorithm, SketchParams};
     use asap_executor::values::BatchColumn;
     use asap_executor::StateColumnUpdater;
@@ -832,7 +833,7 @@ pub(crate) mod tests {
     fn the_idle_close_is_the_files_close_delay_plus_skew() {
         let plan = one_query_plan("sum_over_time(data[1m])", false);
         let file = CollectorViewsFile {
-            installable_plan_wire_version: 16,
+            installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
             plan_id: plan.dag.plan_id(),
             backend_reads_raw: BTreeMap::new(),
             window_close_delay_ms: 3_000,
@@ -855,7 +856,7 @@ pub(crate) mod tests {
         let chain = views[0].node_id;
         for read_raw in [true, false] {
             let file = CollectorViewsFile {
-                installable_plan_wire_version: 16,
+                installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
                 plan_id: plan.dag.plan_id(),
                 backend_reads_raw: BTreeMap::from([
                     ("data".to_string(), read_raw),
