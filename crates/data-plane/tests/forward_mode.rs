@@ -281,14 +281,12 @@ async fn accepted_writes_reach_the_raw_store_unchanged() {
         raw.accepted.lock().unwrap().len() == 2
     })
     .await;
-    let accepted = raw.accepted.lock().unwrap().clone();
-    assert_eq!(
-        accepted,
-        bodies
-            .iter()
-            .map(|b| Bytes::from(b.clone()))
-            .collect::<Vec<_>>()
-    );
+    // Several workers deliver concurrently, so the arrival order is not fixed.
+    let mut accepted = raw.accepted.lock().unwrap().clone();
+    accepted.sort();
+    let mut expected: Vec<Bytes> = bodies.iter().map(|b| Bytes::from(b.clone())).collect();
+    expected.sort();
+    assert_eq!(accepted, expected);
     assert!(raw
         .writes
         .lock()
