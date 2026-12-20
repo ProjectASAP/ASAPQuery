@@ -80,6 +80,10 @@ name = "offset_bench"
 path = "../../benchmarks/micro/offset_bench.rs"
 
 [[example]]
+name = "query_latency_bench"
+path = "../../benchmarks/micro/query_latency_bench.rs"
+
+[[example]]
 name = "range_bench"
 path = "../../benchmarks/micro/range_bench.rs"
 
