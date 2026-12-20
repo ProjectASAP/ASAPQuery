@@ -411,7 +411,16 @@ stop at an ingestion-time execution (it starts a freshness term).
 
 **Refresh groups.** Per group $G$: $P_G = \sum_{e \in G} p_e\, x_e$ (a
 linear expression, no variable), and $f_G = a + Q_G + P_G$ with $Q_G$ from
-section 2.1, also linear.
+section 2.1. Whether $G$ reads a group $H$ depends on the selection (a
+wider tumbling-window level may be built from any of several chains), so
+per $H$ that $G$ may read, $Q_G$ takes a wait $q_{G,H} \ge 0$ with
+
+$$r_{G,H} \ge y_{u \to e} \ \text{for each edge from } u \in H \text{ into } e \in G, \qquad q_{G,H} \ge P_H - \bar P_H\,(1 - r_{G,H}),$$
+
+and $q_{G,H} \ge P_H / \text{precompute\_threads}$ when $H$ coincides with
+$G$ ($\bar P_H$: $P_H$ with every execution of $H$ selected). Minimizing
+the latency sets $q_{G,H}$ to $P_H$ when an edge between them is selected
+and to the coinciding share otherwise, as `plan_cost` charges the plan.
 
 **Latency.** Per query, continuous $F_q, L_q \ge 0$:
 

@@ -39,7 +39,7 @@ use asap_types::stages::SearchSpacePruning;
 use asap_types::summary_type::SketchAlgorithm;
 use asap_types::workload::PlanningWorkload;
 
-use crate::planning_common::cost_inputs_without_disk_cost;
+use crate::planning_common::{cost_inputs_without_disk_cost, without_wider_levels};
 
 /// Data rate and evaluation interval of one measured setting, over 1,000
 /// series of each source.
@@ -100,14 +100,6 @@ fn workload(query: Query, setting: Setting) -> PlanningWorkload {
                 "requests_total": {{"series_count": 1000, "metric_type": "counter", "sample_interval": {sample_interval_ms}}}}}}}}}"#
     ))
     .unwrap()
-}
-
-/// The exclusions of a deployment that runs neither wider tumbling-window
-/// levels nor covers over them: both operators, as a runtime lacking them
-/// declares.
-fn without_wider_levels() -> Vec<asap_planner::CandidateExclusion> {
-    serde_json::from_str(r#"[{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]"#)
-        .unwrap()
 }
 
 /// The planning stages' run over `workload` under the default cost inputs,

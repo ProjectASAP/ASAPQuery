@@ -321,22 +321,37 @@ pub(super) fn build_and_solve(
     }
     let threads = f64::from(execution.precompute_threads);
     let lateness = execution.allowed_lateness_ms as f64;
-    // f_G = lateness + Q_G + P_G.
-    let freshness: Vec<Expression> = (0..groups.windows.len())
-        .map(|group| {
-            let mut expression = Expression::from(lateness) + refresh[group].clone();
-            for (other, waits_whole_refresh) in
-                refresh_queue(group, &groups.windows, &groups.reads[group])
-            {
-                expression += if waits_whole_refresh {
-                    refresh[other].clone()
-                } else {
-                    refresh[other].clone() * (1.0 / threads)
-                };
+    // f_G = lateness + Q_G + P_G. Q_G waits for each group G reads in
+    // the plan in full, and for each other group closing at the same
+    // instant over the threads, as `plan_cost` does: per group G may read,
+    // a wait q ≥ P_other − M (1 − read), read ≥ each edge between them,
+    // and q ≥ P_other / threads when the two close together.
+    let mut freshness: Vec<Expression> = Vec::new();
+    for group in 0..groups.windows.len() {
+        let mut expression = Expression::from(lateness) + refresh[group].clone();
+        for (other, may_read) in refresh_queue(group, &groups.windows, &groups.reads[group]) {
+            if !may_read {
+                expression += refresh[other].clone() * (1.0 / threads);
+                continue;
             }
-            expression
-        })
-        .collect();
+            let read = problem.add(variable().min(0).max(1));
+            let wait = problem.add(variable().min(0));
+            let edges = groups.read_edges.get(&(group, other)).into_iter().flatten();
+            for y in edges.filter_map(|position| variables.y.get(position)) {
+                rows.push(constraint!(read >= *y));
+            }
+            rows.push(constraint!(
+                wait >= refresh[other].clone() - refresh_bound[other] * (1 - read)
+            ));
+            if close_together(groups.windows[group], groups.windows[other]) {
+                rows.push(constraint!(
+                    wait >= refresh[other].clone() * (1.0 / threads)
+                ));
+            }
+            expression += wait;
+        }
+        freshness.push(expression);
+    }
     families.push(("refresh groups", problem.len()));
     let big_m = freshness_big_m(&refresh_bound, &groups.windows, &groups.reads, threads);
     // Per query: reads a, edge reads w, freshness F, latency L.

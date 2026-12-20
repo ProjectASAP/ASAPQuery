@@ -8,6 +8,9 @@ use asap_planner::{
 };
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 
+use crate::lowest_mean_latency_common::planned_with;
+use crate::planning_common::without_wider_levels;
+
 /// Main's plan for this workload: one 15 s chain, 240 windows merged per
 /// step, at this cost per second (cost model 1, default inputs).
 const SINGLE_LEVEL_COST_PER_SECOND: f64 = 9.896383e4;
@@ -155,10 +158,7 @@ async fn levels_cost_memory() {
     let single = {
         let workload = workload();
         let capabilities = asap_planner::DeploymentCapabilities {
-            excluded_candidates: serde_json::from_str(
-                r#"[{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]"#,
-            )
-            .unwrap(),
+            excluded_candidates: without_wider_levels(),
             ..Default::default()
         };
         let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
@@ -211,10 +211,7 @@ async fn excluding_both_operators_plans_single_chains() {
     .unwrap();
     queries.push(every_60_s);
     let capabilities = asap_planner::DeploymentCapabilities {
-        excluded_candidates: serde_json::from_str(
-            r#"[{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]"#,
-        )
-        .unwrap(),
+        excluded_candidates: without_wider_levels(),
         ..Default::default()
     };
     let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
@@ -455,4 +452,85 @@ async fn an_offset_range_reads_wider_levels_under_its_offset() {
             level.retention_ms
         );
     }
+}
+
+/// Under cost model 3 (`lowest_mean_latency`) a long range reads wider
+/// levels too. `avg_over_time(m[7d])` every 60 s over 1,000 series: with
+/// the 1 min chain alone each step merges 10,080 windows per series for
+/// the sum and again for the count; with levels (5 min, 1 h, 1 d) the
+/// cover takes 6 + 23 + 11 + 4 = 44, and the predicted latency falls with
+/// it, under the repository's cost model 3 inputs.
+#[tokio::test]
+async fn lowest_mean_latency_reads_wider_levels_for_a_seven_day_range() {
+    let workload: PlanningWorkload = serde_json::from_str(
+        r#"{"data_workload": {"arrival": {"ingesting": {"rows_per_second": 1000.0}},
+              "sources": {"m": {"metric_type": "gauge", "sample_interval": 15000, "series_count": 1000}}},
+            "query_workload": {"language": "promql", "repeating_queries": [
+              {"demand": {"fixed_interval_at": {"evaluation_phase": 0, "interval": 60000}},
+               "predictability": {"predictable": {"known_at": null}},
+               "query": "avg_over_time(m[7d])", "requirements": {}}]}}"#,
+    )
+    .unwrap();
+    let cost_inputs: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json"
+    ))
+    .unwrap();
+    let with_levels = asap_planner::DeploymentCapabilities::default();
+    let single_chains = asap_planner::DeploymentCapabilities {
+        excluded_candidates: without_wider_levels(),
+        ..Default::default()
+    };
+    let selected = planned_with(&workload, &cost_inputs, &with_levels)
+        .await
+        .unwrap();
+    let single_chain = planned_with(&workload, &cost_inputs, &single_chains)
+        .await
+        .unwrap();
+    let (latency_ms, single_chain_latency_ms) = (
+        selected.query_ms(0, "latency_ms"),
+        single_chain.query_ms(0, "latency_ms"),
+    );
+    let plan = &selected.plan;
+    // One cover each for the sum and the count, over an hourly level.
+    let covers = nodes_where(plan, |operator| {
+        matches!(
+            operator,
+            Operator::NonASAP(NonASAPOp::TimeRangeCover { .. })
+        )
+    });
+    assert_eq!(covers.len(), 2);
+    assert_eq!(
+        nodes_where(plan, |operator| matches!(
+            operator,
+            Operator::ASAP(ASAPOp::SummaryMergeWindows {
+                tumbling_window_width_ms: 3_600_000,
+                ..
+            })
+        ))
+        .len(),
+        2
+    );
+    // Each merge over a cover reads 44 windows per series, not 10,080.
+    let cost = plan_cost(
+        &plan.dag,
+        &workload.query_workload.entries().collect::<Vec<_>>(),
+        workload.data_workload.as_ref().unwrap(),
+        &serde_json::from_value(cost_inputs).unwrap(),
+        &[],
+    )
+    .unwrap()
+    .0;
+    for merge in nodes_where(plan, |operator| {
+        matches!(operator, Operator::ASAP(ASAPOp::SummaryMerge { .. }))
+    }) {
+        let detail = &cost.per_node[&merge].detail;
+        assert!(
+            detail.starts_with("merge 44001 states into 1000"),
+            "{detail}"
+        );
+    }
+    assert!(
+        latency_ms * 10.0 < single_chain_latency_ms,
+        "{latency_ms} ms with levels, {single_chain_latency_ms} ms without"
+    );
 }

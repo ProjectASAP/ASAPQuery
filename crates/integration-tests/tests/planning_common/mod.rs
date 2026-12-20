@@ -190,3 +190,11 @@ pub fn cost_inputs_without_disk_cost() -> CostInputs {
         ..CostInputs::default()
     }
 }
+
+/// The exclusions of a deployment that runs neither wider tumbling-window
+/// levels nor covers over them: both operators, as a runtime lacking them
+/// declares.
+pub fn without_wider_levels() -> Vec<asap_planner::CandidateExclusion> {
+    serde_json::from_str(r#"[{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]"#)
+        .unwrap()
+}

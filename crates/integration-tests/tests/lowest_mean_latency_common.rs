@@ -13,6 +13,8 @@ use asap_planner::{
 };
 use serde_json::{json, Value};
 
+use crate::planning_common::without_wider_levels;
+
 /// One repeating PromQL query: `query` every `interval_ms` at phase 0, with
 /// `max_latency_ms` when given.
 pub(crate) fn every(query: &str, interval_ms: u32, max_latency_ms: Option<f64>) -> Value {
@@ -317,11 +319,7 @@ pub(crate) async fn single_chain_plan(
 ) -> Result<(Value, Value), String> {
     let capabilities = DeploymentCapabilities {
         raw_data_retained: false,
-        excluded_candidates: serde_json::from_value(json!([
-            {"operator": "SummaryMergeWindows"},
-            {"operator": "TimeRangeCover"}
-        ]))
-        .unwrap(),
+        excluded_candidates: without_wider_levels(),
         ..Default::default()
     };
     let planned = planned_with(workload, cost_inputs, &capabilities).await?;

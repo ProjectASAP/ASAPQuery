@@ -30,7 +30,8 @@ use good_lp::{
 use asap_cost::plan::execution_demand::evaluation_rate;
 use asap_cost::plan::kept_results::computed_range;
 use asap_cost::{
-    refresh_queue, request_fixed_cost, requests_per_second, ClusterLimits, CostInputs,
+    close_together, refresh_queue, request_fixed_cost, requests_per_second, ClusterLimits,
+    CostInputs,
 };
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::stages::MemoGroupId;
@@ -168,6 +169,8 @@ struct Groups {
     /// Groups each group may read (an edge from one of its executions into
     /// one of the group's).
     reads: Vec<BTreeSet<usize>>,
+    /// Per (reading group, read group), the positions of those edges.
+    read_edges: BTreeMap<(usize, usize), Vec<usize>>,
 }
 
 /// Select under cost model 3's `lowest_mean_latency` (module doc).
@@ -822,6 +825,7 @@ fn refresh_groups(inputs: &ClusterInputs<'_>) -> Groups {
         executions: Vec::new(),
         of_execution: HashMap::new(),
         reads: Vec::new(),
+        read_edges: BTreeMap::new(),
     };
     for (index, execution) in selectable.executions().iter().enumerate() {
         if !at_ingestion(inputs, index) {
@@ -843,13 +847,18 @@ fn refresh_groups(inputs: &ClusterInputs<'_>) -> Groups {
         groups.executions[group].push(index);
         groups.of_execution.insert(index, group);
     }
-    for edge in selectable.edges() {
+    for (position, edge) in selectable.edges().iter().enumerate() {
         if let (Some(&consumer), Some(&producer)) = (
             groups.of_execution.get(&edge.consumer),
             groups.of_execution.get(&edge.producer),
         ) {
             if consumer != producer {
                 groups.reads[consumer].insert(producer);
+                groups
+                    .read_edges
+                    .entry((consumer, producer))
+                    .or_default()
+                    .push(position);
             }
         }
     }

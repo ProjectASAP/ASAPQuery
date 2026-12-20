@@ -19,8 +19,9 @@ use serde_json::{json, Value};
 
 use crate::lowest_mean_latency_common::{
     assert_close, cluster, cost_inputs, data_plane, every, max_min_table, over_m, plan, planned,
-    usage_over_time,
+    planned_with, usage_over_time, Planned,
 };
+use crate::planning_common::without_wider_levels;
 
 /// `max_over_time(m[5m])` every 10 s.
 fn max_every_10s(max_latency_ms: Option<f64>) -> Value {
@@ -111,7 +112,9 @@ async fn a3_a_tighter_memory_limit_switches_to_a_smaller_state_plan() {
 /// `max_over_time(m[5m] offset 1h)`: the chain's peak memory is the most
 /// windows its reader keeps resident and the one being built, in the
 /// MILP's memory row as in `plan_cost`: a memory limit at that peak keeps
-/// the chain, one byte below it selects the raw read.
+/// the chain, one byte below it selects the raw read. Wider levels are
+/// excluded: with them a 1 min level over the chain, whose cover keeps
+/// fewer windows resident (442,049 bytes against 646,049), is selected.
 #[tokio::test]
 async fn a3_under_a_window_cache_the_memory_limit_counts_resident_windows() {
     let workload = over_m(
@@ -126,14 +129,65 @@ async fn a3_under_a_window_cache_the_memory_limit_counts_resident_windows() {
             data_plane(json!({"view_window_cache": {"idle_ms": 60_000}})),
         )
     };
-    let unlimited = plan(&workload, &settings(None), true).await;
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: true,
+        excluded_candidates: without_wider_levels(),
+        ..Default::default()
+    };
+    let unlimited = planned_with(&workload, &settings(None), &capabilities)
+        .await
+        .unwrap();
     assert!(unlimited.has_ingestion_views());
     let peak = unlimited.usage("peak_memory_bytes") as u64;
-    let at_peak = plan(&workload, &settings(Some(peak)), true).await;
+    let at_peak = planned_with(&workload, &settings(Some(peak)), &capabilities)
+        .await
+        .unwrap();
     assert!(at_peak.has_ingestion_views(), "the chain fits at its peak");
-    let selected = plan(&workload, &settings(Some(peak - 1)), true).await;
+    let selected = planned_with(&workload, &settings(Some(peak - 1)), &capabilities)
+        .await
+        .unwrap();
     assert!(!selected.has_ingestion_views(), "the raw read");
     assert!(selected.usage("peak_memory_bytes") <= (peak - 1) as f64);
+}
+
+/// A3 with wider levels, same workload and window cache: one byte below
+/// the chain's peak the plan reads a 1 min level through a cover, which
+/// keeps fewer windows resident; a limit at the cover plan's own peak keeps
+/// it, one byte below that selects a plan within the limit without it, so
+/// the MILP's memory row for levels and covers is `plan_cost`'s.
+#[tokio::test]
+async fn a3_under_a_window_cache_the_memory_limit_counts_a_covers_resident_windows() {
+    let workload = over_m(
+        vec![every("max_over_time(m[5m] offset 1h)", 10_000, None)],
+        1000,
+    );
+    let settings = |memory| {
+        cost_inputs(
+            cluster("lowest_mean_latency", memory, None, None),
+            max_min_table(100.0, 10_000.0, 0.0),
+            json!({}),
+            data_plane(json!({"view_window_cache": {"idle_ms": 60_000}})),
+        )
+    };
+    let has_cover = |planned: &Planned| {
+        planned.plan.dag.nodes.iter().any(|node| {
+            matches!(
+                node.payload,
+                Payload::NonASAP(NonASAPOp::TimeRangeCover { .. })
+            )
+        })
+    };
+    let peak = |planned: &Planned| planned.usage("peak_memory_bytes") as u64;
+    let unlimited = plan(&workload, &settings(None), true).await;
+    assert!(!has_cover(&unlimited), "the chain alone is fastest");
+    let cover = plan(&workload, &settings(Some(peak(&unlimited) - 1)), true).await;
+    assert!(has_cover(&cover), "below the chain's peak: the cover");
+    let at_peak = plan(&workload, &settings(Some(peak(&cover))), true).await;
+    assert!(has_cover(&at_peak), "the cover fits at its own peak");
+    let limit = peak(&cover) - 1;
+    let below = plan(&workload, &settings(Some(limit)), true).await;
+    assert!(!has_cover(&below));
+    assert!(peak(&below) <= limit);
 }
 
 /// The A4 and A5 table: each chain refreshes at 2 s per window; each scan
