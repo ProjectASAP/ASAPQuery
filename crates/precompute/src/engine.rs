@@ -3398,4 +3398,81 @@ mod tests {
         }
         assert_eq!(stored[0], stored[1]);
     }
+
+    /// One sample of `metric` a second from `from_s` through `to_s`.
+    fn samples_of(metric: &str, from_s: i64, to_s: i64) -> Vec<RawSample> {
+        let series = storage::series_ids::intern_pairs(&[("__name__", metric), ("job", "a")]);
+        (from_s..=to_s)
+            .map(|s| RawSample {
+                labels: series,
+                timestamp_ms: s * 1000,
+                value: 1.0,
+            })
+            .collect()
+    }
+
+    /// `max_over_time(a[10m])` every 61 s plans a 1 s chain of `a` with a
+    /// 60 s level over it; `max_over_time(b[10m])` every 60 s puts its own
+    /// 60 s view of `b` in that level's group. Samples of `b` alone start
+    /// the level's group while the chain of `a` has none: its windows hold
+    /// no rows, and the level stores its windows rather than failing each
+    /// one. Once `a` comes, no view keeps rows past its retention. In push
+    /// mode and on the window path.
+    #[tokio::test]
+    async fn a_group_reading_a_group_with_no_samples_yet_stores_its_windows() {
+        // Push mode is the production default; the window path too.
+        for mode in [PrecomputeMode::Push, PrecomputeMode::Window] {
+            let plan = plan_of(
+                &[
+                    ("max_over_time(a[10m])", 61_000),
+                    ("max_over_time(b[10m])", 60_000),
+                ],
+                &["a", "b"],
+            );
+            let retention_ms: HashMap<PhysicalASAPNodeId, i64> = plan
+                .materialized_views()
+                .unwrap()
+                .iter()
+                .map(|view| {
+                    let margin_ms = IngestionOptions::default().view_retention_margin_ms;
+                    (view.node_id, (view.retention_ms() + margin_ms) as i64)
+                })
+                .collect();
+            let engine = engine_with(mode, 16);
+            let installed = InstalledPlan {
+                id: common::PlanId(1),
+                plan,
+            };
+            assert_eq!(engine.install(installed), Ok(()));
+            let running = engine.installed().unwrap();
+            assert_eq!(running.try_ingest(samples_of("b", 1, 600)), Ok(()));
+            running.advance_watermark(600_000).await.unwrap();
+            let stats = running.stats();
+            assert_eq!(stats.windows_failed, 0, "{stats:?}");
+            let stored = || running.shared.published.snapshot().1.rows();
+            assert_eq!(
+                stored().len(),
+                retention_ms.len(),
+                "every view stores windows"
+            );
+            let mut both = samples_of("a", 601, 1200);
+            both.extend(samples_of("b", 601, 1200));
+            assert_eq!(running.try_ingest(both), Ok(()));
+            running.advance_watermark(1_200_000).await.unwrap();
+            let stats = running.stats();
+            assert_eq!(stats.windows_failed, 0, "{stats:?}");
+            // No view keeps windows past its retention: the level commits, so
+            // it no longer holds the chain's.
+            for (view, windows) in stored() {
+                let (start, end) = windows[0].0;
+                let kept = retention_ms[&view] / (end - start) + 1;
+                assert!(
+                    windows.len() as i64 <= kept,
+                    "view {view}: {} windows",
+                    windows.len()
+                );
+            }
+            running.stop();
+        }
+    }
 }

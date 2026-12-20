@@ -906,15 +906,32 @@ impl Ingestion {
         (barrier_ms, self.close_windows())
     }
 
-    /// Starts each group scanning `metric` at its first sample: its first
-    /// window is skipped unless it starts at or after the declared stream
-    /// start.
+    /// Starts each group scanning `metric` at its first sample, and each
+    /// group it reads (transitively) not started yet: those have had no
+    /// sample, so their windows from here on are empty, not missing, and
+    /// the windows reading them do not fail. A group's first window is
+    /// skipped unless it starts at or after the declared stream start.
     fn start_groups(&mut self, metric: &str, timestamp_ms: i64) {
-        for index in 0..self.groups.len() {
-            let group = &mut self.groups[index];
-            if group.refreshed_through.is_some() || !group.started_by.contains(metric) {
+        let mut starting: Vec<bool> = self
+            .groups
+            .iter()
+            .map(|group| group.refreshed_through.is_none() && group.started_by.contains(metric))
+            .collect();
+        // Readers come after the groups they read.
+        for reader in (0..self.groups.len()).rev() {
+            if !starting[reader] {
                 continue;
             }
+            for &read in &self.groups[reader].reads {
+                let read_group = &self.groups[read];
+                starting[read] |= read_group.refreshed_through.is_none() && !read_group.collector;
+            }
+        }
+        for index in 0..self.groups.len() {
+            if !starting[index] {
+                continue;
+            }
+            let group = &mut self.groups[index];
             let first_end = group.window_end(timestamp_ms);
             group.refreshed_through = Some(match self.options.stream_start_ms {
                 // The window holding the stream start: nothing arrives
