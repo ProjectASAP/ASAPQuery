@@ -3,7 +3,9 @@
 use super::*;
 use crate::expressions::binary::BinaryOpKind;
 use crate::expressions::binary::BinaryOperator;
-use crate::physical_planner::promql_rows::{decode_series_identity, encode_series_identity};
+use crate::physical_planner::promql_rows::{
+    decode_series_identity, encode_series_identity, series_identity_retain, series_identity_value,
+};
 use crate::values::arrow_columns::{float64_array, text_dictionary_array, timestamp_array};
 use planner_types::ir::operator::VectorMatchKind;
 use planner_types::ir::schema::PROMQL_SERIES_IDENTITY;
@@ -455,6 +457,55 @@ pub(super) fn label_sources(
             Ok((source_of_row, sets))
         }
     }
+}
+
+/// Each row's distinct source in `batch`'s series identity column
+/// `identity`, and each source's identity rewritten to its matching
+/// signature ([`signature`], empty values dropped), as text: the identity
+/// [`label_sources`] then [`encode_series_identity`] give, without
+/// decoding the labels.
+fn rewritten_identities(
+    batch: &Batch,
+    identity: usize,
+    kind: &VectorMatchKind,
+    names: &[String],
+) -> Result<(Vec<u32>, Vec<String>), Error> {
+    use arrow::array::StringArray;
+    let dictionary =
+        text_dictionary_array(batch.column(identity)).expect("batch text columns are dictionaries");
+    let texts = dictionary
+        .values()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .expect("dictionaries over strings");
+    let keep = |name: &str| match kind {
+        VectorMatchKind::On => names.iter().any(|kept| kept == name),
+        VectorMatchKind::Ignoring => {
+            name != "__name__" && !names.iter().any(|dropped| dropped == name)
+        }
+    };
+    let keys = dictionary.keys();
+    let mut source_of_entry = ahash::AHashMap::<u32, u32>::new();
+    let mut identities = Vec::new();
+    let mut source_of_row = Vec::with_capacity(batch.num_rows());
+    for row in 0..batch.num_rows() {
+        let entry = keys.value(row);
+        let source = match source_of_entry.get(&entry) {
+            Some(&source) => source,
+            None => {
+                identities.push(series_identity_retain(
+                    texts.value(entry as usize),
+                    keep,
+                    false,
+                )?);
+                let source = (identities.len() - 1) as u32;
+                source_of_entry.insert(entry, source);
+                source
+            }
+        };
+        source_of_row.push(source);
+    }
+    Ok((source_of_row, identities))
 }
 
 fn series_rows(batch: &Batch, schema: &SchemaRef) -> Result<SeriesRows, Error> {
@@ -983,22 +1034,43 @@ async fn rewrite_label_sets(
     while let Some(batch) = input.next().await {
         let batch = batch?;
         let rows = batch.num_rows();
-        // Each row's distinct label source, and each distinct source's
-        // rewritten label set.
-        let (source_of_row, sets) = label_sources(&batch, &layout, &output)?;
-        let sets: Vec<Labels> = sets
-            .into_iter()
-            .map(|labels| signature(kind, names, labels))
-            .collect();
+        // Each row's distinct label source and the number of sources;
+        // each source's rewritten identity text (the identity column's text
+        // and the key a repeated label set is found by, built without an
+        // identity column only for that key); without an identity, its
+        // label set.
+        let (source_of_row, sources, identities, sets) = match layout.identity {
+            // Each distinct identity is rewritten as text; label columns
+            // read the rewritten identity.
+            Some(identity) => {
+                let (source_of_row, identities) =
+                    rewritten_identities(&batch, identity, kind, names)?;
+                (source_of_row, identities.len(), identities, Vec::new())
+            }
+            None => {
+                let (source_of_row, sets) = label_sources(&batch, &layout, &output)?;
+                let sets: Vec<Labels> = sets
+                    .into_iter()
+                    .map(|labels| signature(kind, names, labels))
+                    .collect();
+                let identities = match unique {
+                    true => sets
+                        .iter()
+                        .map(encode_series_identity)
+                        .collect::<Result<Vec<_>, Error>>()?,
+                    false => Vec::new(),
+                };
+                (source_of_row, sets.len(), identities, sets)
+            }
+        };
         work.checkpoint_rows(rows).await?;
         // A text column whose row `i` reads `text(source_of_row[i])`.
-        let text_column = |text: &dyn Fn(&Labels) -> Result<String, Error>| -> Result<arrow::array::ArrayRef, Error> {
+        let text_column = |text: &dyn Fn(usize) -> Result<String, Error>| -> Result<arrow::array::ArrayRef, Error> {
             let mut codes = ahash::AHashMap::<String, u32>::new();
             let mut values: Vec<String> = Vec::new();
-            let code_of_source = sets
-                .iter()
-                .map(|set| {
-                    let text = text(set)?;
+            let code_of_source = (0..sources)
+                .map(|source| {
+                    let text = text(source)?;
                     let next = values.len() as u32;
                     Ok(*codes.entry(text.clone()).or_insert_with(|| {
                         values.push(text);
@@ -1014,11 +1086,16 @@ async fn rewrite_label_sets(
         };
         let mut arrays = batch.record_batch().columns().to_vec();
         if let Some(identity) = layout.identity {
-            arrays[identity] = text_column(&|set| encode_series_identity(set))?;
+            arrays[identity] = text_column(&|source| Ok(identities[source].clone()))?;
         }
         for &column in &layout.labels {
             let name = &output.fields[column].name;
-            arrays[column] = text_column(&|set| Ok(set.get(name).cloned().unwrap_or_default()))?;
+            arrays[column] = text_column(&|source| match layout.identity {
+                Some(_) => {
+                    Ok(series_identity_value(&identities[source], name)?.unwrap_or_default())
+                }
+                None => Ok(sets[source].get(name).cloned().unwrap_or_default()),
+            })?;
         }
         let states = (0..arrays.len())
             .map(|column| batch.state_column(column).cloned())
@@ -1028,14 +1105,17 @@ async fn rewrite_label_sets(
         // Matching and grouping sides may repeat a label set; their
         // consumers decide whether that is an error.
         if unique {
-            let ids = sets
+            let ids = identities
                 .iter()
-                .map(|set| {
-                    let key = encode_series_identity(set)?;
-                    let next = label_set_ids.len() as u32;
-                    Ok(*label_set_ids.entry(key).or_insert(next))
+                .map(|key| match label_set_ids.get(key) {
+                    Some(&id) => id,
+                    None => {
+                        let id = label_set_ids.len() as u32;
+                        label_set_ids.insert(key.clone(), id);
+                        id
+                    }
                 })
-                .collect::<Result<Vec<_>, Error>>()?;
+                .collect::<Vec<_>>();
             let times = output.time_index.map(|index| {
                 timestamp_array(rewritten.column(index))
                     .expect("series timestamps are timestamps")
@@ -1043,7 +1123,7 @@ async fn rewrite_label_sets(
             });
             for (row, &source) in source_of_row.iter().enumerate() {
                 let time = times.as_ref().map(|times| times.value(row));
-                workspace.grow(label_bytes(&sets[source as usize]))?;
+                workspace.grow(64 + identities[source as usize].len())?;
                 if !seen.insert((time, ids[source as usize])) {
                     return Err(invalid(
                         "vector cannot contain metrics with the same labelset",
@@ -1339,5 +1419,83 @@ mod columnar_tests {
             panic!("a binary operator over an Int64 count is refused");
         };
         assert!(error.to_string().contains("must be Float64"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planner_types::ir::schema::Field;
+
+    /// Over identities with empty values, escaped names and repeated
+    /// series, rewriting each identity as text gives each row the identity
+    /// (and label values) decoding, matching and encoding gives, for `on`
+    /// and `ignoring`.
+    #[test]
+    fn identities_rewritten_as_text_equal_decoded_rewrites() {
+        let schema = Arc::new(Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain(PROMQL_SERIES_IDENTITY, DataType::Utf8, false),
+                Field::plain("value", DataType::Float64, false),
+            ],
+            0,
+            vec![],
+        ));
+        let label_sets: [&[(&str, &str)]; 5] = [
+            &[("__name__", "m"), ("job", "a"), ("instance", "1")],
+            &[("__name__", "m"), ("job", ""), ("instance", "2")],
+            &[("__name__", "m"), ("j\"ob", "q\\uote"), ("zone", "z")],
+            &[("job", "b"), ("tab\t", "x")],
+            &[],
+        ];
+        let rows = (0..20)
+            .map(|row| {
+                let labels: BTreeMap<String, String> = label_sets[row % label_sets.len()]
+                    .iter()
+                    .map(|(n, v)| (n.to_string(), v.to_string()))
+                    .collect();
+                vec![
+                    Value::Timestamp(row as i64),
+                    Value::Utf8(encode_series_identity(&labels).unwrap().into()),
+                    Value::Float64(row as f64),
+                ]
+            })
+            .collect();
+        let batch = Batch::try_new(schema.clone(), rows).unwrap();
+        let layout = layout(&schema).unwrap();
+        for kind in [VectorMatchKind::On, VectorMatchKind::Ignoring] {
+            for names in [
+                vec![],
+                vec!["job".to_string()],
+                vec!["j\"ob".into(), "zone".into()],
+            ] {
+                let (rows_text, texts) = rewritten_identities(&batch, 1, &kind, &names).unwrap();
+                let (rows_decoded, sets) = label_sources(&batch, &layout, &schema).unwrap();
+                let decoded: Vec<String> = rows_decoded
+                    .iter()
+                    .map(|&s| {
+                        let set = signature(&kind, &names, sets[s as usize].clone());
+                        encode_series_identity(&set).unwrap()
+                    })
+                    .collect();
+                let text: Vec<String> = rows_text
+                    .iter()
+                    .map(|&s| texts[s as usize].clone())
+                    .collect();
+                assert_eq!(text, decoded, "{kind:?} {names:?}");
+                // A label column reads the rewritten identity's value.
+                for (row, &source) in rows_decoded.iter().enumerate() {
+                    let set = signature(&kind, &names, sets[source as usize].clone());
+                    for name in ["job", "j\"ob", "zone", "instance", "absent"] {
+                        assert_eq!(
+                            series_identity_value(&text[row], name).unwrap(),
+                            set.get(name).cloned(),
+                            "{kind:?} {names:?} {name}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

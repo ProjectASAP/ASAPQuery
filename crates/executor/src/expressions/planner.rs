@@ -288,12 +288,16 @@ pub(super) fn evaluate(
                 else {
                     return Err(Error::Invalid("series identity must be Utf8".into()));
                 };
-                use crate::physical_planner::promql_rows::{
-                    decode_series_identity, encode_series_identity,
-                };
-                let mut labels = decode_series_identity(&encoded)?;
-                labels.remove("__name__");
-                return Ok(Value::Utf8(encode_series_identity(&labels)?.into()));
+                // The identity's text less its `__name__` pair, copied
+                // without decoding the labels.
+                return Ok(Value::Utf8(
+                    crate::physical_planner::promql_rows::series_identity_retain(
+                        &encoded,
+                        |label| label != "__name__",
+                        true,
+                    )?
+                    .into(),
+                ));
             }
             if name.eq_ignore_ascii_case("asap_struct_field") {
                 expr.scalar_type(schema)

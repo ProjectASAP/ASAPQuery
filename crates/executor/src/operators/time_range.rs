@@ -330,8 +330,10 @@ pub(super) fn execute<'a>(
                 ),
                 None => None,
             };
-            Ok((0..batch.num_rows())
-                .map(|row| {
+            // A bit per row, without a validity buffer: each row is kept or
+            // not.
+            Ok(arrow::array::BooleanArray::new(
+                arrow::buffer::BooleanBuffer::collect_bool(batch.num_rows(), |row| {
                     let in_window = times.is_valid(row) && {
                         let t = times.value(row);
                         start < t
@@ -344,9 +346,10 @@ pub(super) fn execute<'a>(
                     let stale = values.is_some_and(|values| {
                         values.is_valid(row) && is_stale_marker(values.value(row))
                     });
-                    Some(in_window && !stale)
-                })
-                .collect())
+                    in_window && !stale
+                }),
+                None,
+            ))
         };
     let Some(series) = latest_per_series else {
         return Ok(input

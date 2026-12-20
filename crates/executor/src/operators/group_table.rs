@@ -5,8 +5,10 @@
 //! [`Value::key`] (zero signs and NaN payloads form one group, NULL is a
 //! group). Each column's distinct values get a `u32` part id; a group is the
 //! tuple of its part ids. A dictionary-encoded text column (a PromQL label
-//! or series identity) is resolved once per distinct dictionary entry per
-//! batch, so a series' group is found once per batch, not once per row.
+//! or series identity) is resolved once per distinct dictionary entry, and
+//! once per run while batches share a few dictionaries (a stored view's
+//! windows do), so a series' group is found once, not once per row or per
+//! window.
 //! A group is labelled with its own first row's values, as the row
 //! operators labelled it.
 use crate::values::arrow_columns::text_dictionary_array;
@@ -18,6 +20,7 @@ use arrow::array::{
     Array, ArrayRef, BooleanArray, Float64Array, Int64Array, StringArray, TimestampMillisecondArray,
 };
 use planner_types::ir::schema::{DataType, FieldDataType};
+use std::sync::{Arc, Weak};
 
 /// Approximate bytes of one hash-map entry beyond its key, for accounting.
 const MAP_ENTRY_BYTES: usize = 32;
@@ -35,6 +38,51 @@ struct ColumnParts {
     first_values: Vec<Value>,
     /// Memory the parts hold, in bytes.
     memory_bytes: usize,
+    /// The parts of the entries of the dictionaries the column's latest
+    /// batches were keyed into, the latest first. Batches often share a
+    /// few dictionaries (each part of a stored view's windows shares its
+    /// texts), so an entry's text is hashed once per run rather than once
+    /// per batch.
+    dictionaries: Vec<DictionaryParts>,
+}
+
+/// The most dictionaries a column keeps the entries' parts of.
+const CACHED_DICTIONARIES: usize = 16;
+
+/// The parts of one dictionary's entries, found so far.
+struct DictionaryParts {
+    /// The dictionary's values, held weakly: their buffers are freed with
+    /// the last batch that uses them, while the allocation the weak
+    /// reference keeps cannot be reused for another dictionary's values.
+    values: Weak<dyn Array>,
+    /// Each entry's part: a slot per entry when the dictionary is not much
+    /// larger than the batch that met it first, otherwise a map.
+    slots: Vec<Option<u32>>,
+    map: HashMap<u32, u32>,
+    dense: bool,
+}
+
+impl DictionaryParts {
+    fn get(&self, entry: u32) -> Option<u32> {
+        if self.dense {
+            self.slots[entry as usize]
+        } else {
+            self.map.get(&entry).copied()
+        }
+    }
+
+    fn insert(&mut self, entry: u32, part: u32) {
+        if self.dense {
+            self.slots[entry as usize] = Some(part);
+        } else {
+            self.map.insert(entry, part);
+        }
+    }
+
+    /// Bytes its slots and map hold.
+    fn memory_bytes(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<Option<u32>>() + self.map.len() * MAP_ENTRY_BYTES
+    }
 }
 
 impl ColumnParts {
@@ -203,31 +251,49 @@ impl GroupTable {
         let rows = batch.num_rows();
         let mut key = Vec::with_capacity(16);
         if let Some(dictionary) = text_dictionary_array(array) {
-            // One lookup per distinct dictionary entry the batch uses: a
-            // dense slot per entry, or a map when the dictionary is much
-            // larger than the batch (a slice of a large batch).
+            // One lookup per distinct dictionary entry: a dense slot per
+            // entry, or a map when the dictionary is much larger than the
+            // batch (a slice of a large batch), kept while the batches
+            // share the dictionary.
             let texts = dictionary
                 .values()
                 .as_any()
                 .downcast_ref::<StringArray>()
                 .expect("batch text columns are dictionaries over strings");
             let keys = dictionary.keys();
-            let dense = arrow_columns::dense_dictionary(texts.len(), rows);
-            let mut slot_of_entry: Vec<Option<u32>> = if dense {
-                vec![None; texts.len()]
-            } else {
-                Vec::new()
-            };
-            let mut map_of_entry: HashMap<u32, u32> = HashMap::new();
-            let mut null_part = None;
-            let mut lookup =
-                |entry: u32, parts: &mut ColumnParts, key: &mut Vec<u8>| -> Result<u32, Error> {
-                    let cached = if dense {
-                        slot_of_entry[entry as usize]
-                    } else {
-                        map_of_entry.get(&entry).copied()
+            match parts.dictionaries.iter().position(|cached| {
+                std::ptr::addr_eq(cached.values.as_ptr(), Arc::as_ptr(dictionary.values()))
+            }) {
+                Some(0) => {}
+                Some(index) => {
+                    let cached = parts.dictionaries.remove(index);
+                    parts.dictionaries.insert(0, cached);
+                }
+                None => {
+                    if parts.dictionaries.len() == CACHED_DICTIONARIES {
+                        let oldest = parts.dictionaries.pop().expect("full");
+                        parts.memory_bytes -= oldest.memory_bytes();
+                    }
+                    let dense = arrow_columns::dense_dictionary(texts.len(), rows);
+                    let cached = DictionaryParts {
+                        values: Arc::downgrade(dictionary.values()),
+                        slots: if dense {
+                            vec![None; texts.len()]
+                        } else {
+                            Vec::new()
+                        },
+                        map: HashMap::new(),
+                        dense,
                     };
-                    if let Some(part) = cached {
+                    parts.memory_bytes += cached.memory_bytes();
+                    parts.dictionaries.insert(0, cached);
+                }
+            }
+            let mut null_part = None;
+            let lookup =
+                |entry: u32, parts: &mut ColumnParts, key: &mut Vec<u8>| -> Result<u32, Error> {
+                    let cached = &parts.dictionaries[0];
+                    if let Some(part) = cached.get(entry) {
                         return Ok(part);
                     }
                     let text = texts.value(entry as usize);
@@ -235,11 +301,10 @@ impl GroupTable {
                     key.push(4);
                     key.extend_from_slice(text.as_bytes());
                     let part = parts.part(key, || Value::Utf8(text.into()))?;
-                    if dense {
-                        slot_of_entry[entry as usize] = Some(part);
-                    } else {
-                        map_of_entry.insert(entry, part);
-                    }
+                    let cached = &mut parts.dictionaries[0];
+                    let before = cached.memory_bytes();
+                    cached.insert(entry, part);
+                    parts.memory_bytes = parts.memory_bytes - before + cached.memory_bytes();
                     Ok(part)
                 };
             return (0..rows)
@@ -263,19 +328,38 @@ impl GroupTable {
                 let typed = any
                     .downcast_ref::<$array>()
                     .expect("declared column layout");
+                // A run of equal keys (a column constant over the batch,
+                // such as a scope's timestamp) is looked up once.
+                let mut previous: Option<(Vec<u8>, u32)> = None;
                 return (0..rows)
                     .map(|row| {
                         key.clear();
                         if typed.is_null(row) {
                             key.push(0);
-                            parts.part(&key, || Value::Null)
+                        } else {
+                            #[allow(clippy::redundant_closure_call)]
+                            ($write)(typed.value(row), &mut key);
+                        }
+                        if let Some((previous_key, part)) = &previous {
+                            if *previous_key == key {
+                                return Ok(*part);
+                            }
+                        }
+                        let part = if typed.is_null(row) {
+                            parts.part(&key, || Value::Null)?
                         } else {
                             let v = typed.value(row);
                             #[allow(clippy::redundant_closure_call)]
-                            ($write)(v, &mut key);
-                            #[allow(clippy::redundant_closure_call)]
-                            parts.part(&key, || ($value)(v))
+                            parts.part(&key, || ($value)(v))?
+                        };
+                        match &mut previous {
+                            Some((previous_key, previous_part)) => {
+                                previous_key.clone_from(&key);
+                                *previous_part = part;
+                            }
+                            None => previous = Some((key.clone(), part)),
                         }
+                        Ok(part)
                     })
                     .collect();
             }};
