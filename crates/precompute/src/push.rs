@@ -19,7 +19,9 @@
 //! committer, which concatenates the shards' partials in key order
 //! ([`crate::ingestion::Precompute::merge`], the series-split combine of
 //! the precompute task pool) and commits the window as the window path
-//! does. Every shard seals every window, idle ones with an empty run.
+//! does. Every shard seals every window; one with no samples on the shard
+//! takes the group's rows of no samples (from the install probe) when its
+//! run over no samples yields no rows, and an empty run otherwise.
 //!
 //! A group is built by push when a window's run may be split by series
 //! (every node computes each series alone, so its breakers' partials are
@@ -208,6 +210,9 @@ pub(crate) struct PushGroup {
     pub metrics: BTreeSet<String>,
     /// `Scan`s per metric one run opens.
     pub reads: HashMap<String, usize>,
+    /// The run's rows over no samples, when it has none: a window with no
+    /// samples on a shard takes these instead of a run of its own.
+    pub rows_of_no_samples: Option<Vec<(usize, Vec<Batch>)>>,
 }
 
 impl PushGroup {
@@ -279,7 +284,16 @@ pub(crate) fn probe(
             let probed = feed.readers.borrow().len();
             feed.seal();
             pool.run_until_stalled();
-            let finished = matches!(slot.borrow().as_ref(), Some(Ok(_)));
+            let (finished, rows_of_no_samples) = match slot.borrow_mut().take() {
+                Some(Ok(Computed::Ran(rows))) => {
+                    let no_rows = rows
+                        .iter()
+                        .all(|(_, batches)| batches.iter().all(|b| b.num_rows() == 0));
+                    (true, no_rows.then_some(rows))
+                }
+                Some(Ok(Computed::AlreadyStored)) => (true, None),
+                _ => (false, None),
+            };
             // A `Scan` opened only after the seal would get no samples.
             let all_opened_before_seal = feed.readers.borrow().len() == probed;
             let pushable = exact && finished && all_opened_before_seal && !reads.is_empty();
@@ -289,6 +303,7 @@ pub(crate) fn probe(
                 phase_ms,
                 metrics: metrics[group].clone(),
                 reads,
+                rows_of_no_samples,
             })
         })
         .collect()
@@ -317,6 +332,10 @@ pub(crate) struct PushShard {
     limits: Limits,
     budget_bytes: Option<u64>,
     instances: BTreeMap<(usize, i64), Instance>,
+    /// Windows whose instance did not open while samples of theirs came,
+    /// with why: their samples are lost, so each seals with this error,
+    /// not as a window with no samples.
+    failed_to_open: BTreeMap<(usize, i64), String>,
     sealed_through: Vec<Option<i64>>,
     pool: LocalPool,
     partials: Sender<Partial>,
@@ -375,6 +394,7 @@ impl PushShard {
             limits,
             budget_bytes,
             instances: BTreeMap::new(),
+            failed_to_open: BTreeMap::new(),
             pool: LocalPool::new(),
             partials,
             batching,
@@ -510,6 +530,7 @@ impl PushShard {
                         }
                         Err(error) => {
                             tracing::error!(group, end, %error, "push instance did not open");
+                            self.failed_to_open.insert((group, end), error.to_string());
                             continue;
                         }
                     }
@@ -590,37 +611,51 @@ impl PushShard {
         self.pool.run_until_stalled();
     }
 
-    /// Seals `windows` (every shard seals every closed window: an idle
-    /// shard with an empty run) and sends their partials; drops instances
+    /// Seals `instance`'s streams and takes its run's rows, with when it
+    /// opened.
+    fn finish(&mut self, instance: Instance) -> Result<(Computed, Instant), String> {
+        instance.feed.seal();
+        self.pool.run_until_stalled();
+        match instance.failed {
+            Some(reason) => Err(reason),
+            None => match instance.result.borrow_mut().take() {
+                Some(result) => result.map_err(|e| e.to_string()),
+                None => Err("the push run did not finish at its seal".into()),
+            },
+        }
+        .map(|computed| (computed, instance.started))
+    }
+
+    /// Seals `windows` (every shard seals every closed window: one with no
+    /// samples here with the group's rows of no samples, or an empty run)
+    /// and sends their partials; drops instances
     /// of windows the coordinator skipped (`through`, by group).
     pub fn seal(&mut self, windows: &[ClosedWindow], through: &[Option<i64>], metrics: &Metrics) {
         if !self.pending.is_empty() {
             self.flush(metrics);
         }
         for window in windows {
-            let Some(Some(_)) = self.groups.get(window.group) else {
+            let Some(Some(spec)) = self.groups.get(window.group) else {
                 continue;
             };
             let timer = Timer::start();
             let key = (window.group, window.end_ms);
-            let instance = match self.instances.remove(&key) {
-                Some(instance) => Ok(instance),
-                None => self.open(window.group, window.end_ms),
-            };
-            let result = match instance {
-                Err(error) => Err(error.to_string()),
-                Ok(instance) => {
-                    instance.feed.seal();
-                    self.pool.run_until_stalled();
-                    match instance.failed {
-                        Some(reason) => Err(reason),
-                        None => match instance.result.borrow_mut().take() {
-                            Some(result) => result.map_err(|e| e.to_string()),
-                            None => Err("the push run did not finish at its seal".into()),
-                        },
-                    }
-                    .map(|computed| (computed, instance.started))
-                }
+            let no_samples = spec.rows_of_no_samples.as_ref();
+            let result = match (
+                self.instances.remove(&key),
+                self.failed_to_open.remove(&key),
+            ) {
+                (Some(instance), _) => self.finish(instance),
+                // Its samples were lost when its instance did not open.
+                (None, Some(error)) => Err(error),
+                // No sample here: the rows of no samples, with no run.
+                (None, None) => match no_samples {
+                    Some(rows) => Ok((Computed::Ran(rows.clone()), Instant::now())),
+                    None => self
+                        .open(window.group, window.end_ms)
+                        .map_err(|error| error.to_string())
+                        .and_then(|instance| self.finish(instance)),
+                },
             };
             let (result, started) = match result {
                 Ok((computed, started)) => (Ok(computed), started),
@@ -655,10 +690,106 @@ impl PushShard {
                     instance.feed.seal();
                 }
             }
+            self.failed_to_open
+                .retain(|&(failed, end), _| failed != group || end > through);
             let sealed = &mut self.sealed_through[group];
             *sealed = (*sealed).max(Some(through));
         }
         self.pool.run_until_stalled();
         self.account(metrics);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use control_plane::test_support::one_query_plan;
+
+    use super::*;
+    use crate::ingestion::Ingestion;
+
+    /// The push groups of `sum_over_time(data[10s])` and its ingestion.
+    fn push_groups() -> (Ingestion, Arc<Precompute>, Vec<Option<PushGroup>>) {
+        let plan = one_query_plan("sum_over_time(data[10s])", false);
+        let views = plan.materialized_views().unwrap();
+        let (ingestion, precompute) = Ingestion::new(
+            &plan.dag,
+            &views,
+            plan.ingestion_refresh_groups().unwrap(),
+            Default::default(),
+            Limits { max_bytes: 1 << 30 },
+            &Default::default(),
+        )
+        .unwrap();
+        let precompute = Arc::new(precompute);
+        let groups = probe(
+            &precompute,
+            &vec![true; ingestion.group_windows().len()],
+            &ingestion.group_windows(),
+            &ingestion.group_metrics(),
+        );
+        (ingestion, precompute, groups)
+    }
+
+    /// The probe keeps a group's rows of no samples when its run over no
+    /// samples yields no rows, so a shard seals a window with no samples
+    /// on it without opening a run.
+    #[test]
+    fn the_probe_keeps_the_rows_of_no_samples() {
+        let (_, _, groups) = push_groups();
+        let rows = groups[0]
+            .as_ref()
+            .and_then(|group| group.rows_of_no_samples.as_ref())
+            .expect("a push group with rows of no samples");
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|(_, batches)| batches.iter().all(|b| b.num_rows() == 0)));
+    }
+
+    /// A window whose instance did not open when its samples came seals
+    /// with that error, not as a window with no samples: its samples are
+    /// lost. A window with no samples still seals with the rows of no
+    /// samples.
+    #[test]
+    fn a_window_whose_instance_did_not_open_seals_failed() {
+        let (ingestion, precompute, groups) = push_groups();
+        let width_ms = groups[0].as_ref().expect("a push group").width_ms;
+        let (partials, received) = std::sync::mpsc::channel();
+        let mut shard = PushShard::new(
+            0,
+            precompute,
+            groups,
+            ingestion.pane_width_ms(),
+            None,
+            partials,
+            MorselBatching {
+                max_samples: 1,
+                max_age_ms: 0,
+            },
+        );
+        // No run opens with no memory limit.
+        shard.limits = Limits { max_bytes: 0 };
+        let sample = RawSample {
+            labels: storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
+            timestamp_ms: 1,
+            value: 1.0,
+        };
+        let metrics = Metrics::new(&[]);
+        shard.push(&[sample], &metrics);
+        let with_sample = ClosedWindow {
+            group: 0,
+            end_ms: width_ms,
+        };
+        let without = ClosedWindow {
+            group: 0,
+            end_ms: 2 * width_ms,
+        };
+        shard.seal(&[with_sample, without], &[None], &metrics);
+        let sealed: Vec<(i64, bool)> = received
+            .try_iter()
+            .map(|partial| (partial.window.end_ms, partial.result.is_ok()))
+            .collect();
+        assert_eq!(sealed, [(width_ms, false), (2 * width_ms, true)]);
+        assert!(shard.failed_to_open.is_empty());
     }
 }

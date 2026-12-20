@@ -3349,4 +3349,53 @@ mod tests {
         inputs.deployment_capabilities.raw_data_retained = false;
         control_plane::plan_workload(&workload, &inputs).unwrap().0
     }
+
+    /// A sparse history, most of whose windows have no sample on a shard:
+    /// push mode (a window with no samples on a shard takes the rows of no
+    /// samples, with no run) stores the same views as the window path.
+    #[tokio::test]
+    async fn sparse_pushed_windows_store_what_the_window_path_does() {
+        use common::PlanId;
+        let mut stored = Vec::new();
+        for mode in [PrecomputeMode::Window, PrecomputeMode::Push] {
+            let engine = engine_with(mode, 16);
+            let plan = InstalledPlan {
+                id: PlanId(1),
+                plan: one_query_plan("sum_over_time(data[10s])", false),
+            };
+            assert_eq!(engine.install(plan), Ok(()));
+            let running = engine.installed().unwrap();
+            assert_eq!(
+                running.metrics().push.is_some(),
+                mode == PrecomputeMode::Push
+            );
+            let sparse: Vec<RawSample> = samples(600)
+                .into_iter()
+                .filter(|sample| sample.timestamp_ms % 35_000 == 0)
+                .collect();
+            assert_eq!(running.try_ingest(sparse), Ok(()));
+            running.advance_watermark(600_000).await.unwrap();
+            let stats = running.stats();
+            assert_eq!(stats.windows_failed, 0, "{stats:?}");
+            let views = running.shared.published.snapshot().1.rows();
+            let rows: Vec<(PhysicalASAPNodeId, (i64, i64), Vec<String>)> = views
+                .into_iter()
+                .flat_map(|(view, windows)| {
+                    windows.into_iter().map(move |(range, batches)| {
+                        let rows = batches
+                            .iter()
+                            .flat_map(|b| b.to_rows())
+                            .map(|row| format!("{row:?}"))
+                            .collect();
+                        (view, range, rows)
+                    })
+                })
+                .collect();
+            assert!(rows.iter().any(|(_, _, rows)| rows.is_empty()));
+            assert!(rows.iter().any(|(_, _, rows)| !rows.is_empty()));
+            stored.push(rows);
+            running.stop();
+        }
+        assert_eq!(stored[0], stored[1]);
+    }
 }
