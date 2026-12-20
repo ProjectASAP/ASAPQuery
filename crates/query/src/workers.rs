@@ -74,7 +74,10 @@ impl InstalledQueries {
         time_ms: i64,
     ) -> Result<Answer, Unanswered> {
         let root = self.root(source)?;
-        if let Some(answer) = self.compiled.cached(root, time_ms, &self.snapshot()) {
+        let snapshot = self.snapshot();
+        self.compiled
+            .note_evaluation(root, time_ms, &snapshot.views);
+        if let Some(answer) = self.compiled.cached(root, time_ms, &snapshot) {
             return Ok(answer);
         }
         let started = std::time::Instant::now();
@@ -108,6 +111,9 @@ impl InstalledQueries {
             .map(|time_ms| (time_ms, self.compiled.cached(root, time_ms, &snapshot)))
             .collect();
         let from_cache = cached.iter().filter(|(_, hit)| hit.is_some()).count();
+        if let Some(&(end_ms, _)) = cached.last() {
+            self.compiled.note_evaluation(root, end_ms, &snapshot.views);
+        }
         // At most one step per query worker in flight, so a long range neither
         // floods the workers' queue nor starves instant queries; the client
         // going away drops the rest unrun. Every step runs even when one fails:

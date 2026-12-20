@@ -1,7 +1,8 @@
 //! The hot tier of the materialized view store
 //! (docs/design/tiered-view-storage.md): decoded view windows shared by
-//! every query, bounded by a byte budget and an idle time, evicted by
-//! CLOCK (second chance). A window read cold is decoded once (single
+//! every query, bounded by a byte budget and an idle time (per view, from
+//! how often the queries reading it repeat), evicted by CLOCK (second
+//! chance). A window read cold is decoded once (single
 //! flight) and inserted; a window is inserted when it is written.
 //!
 //! One lock guards the map; it is held only for lookups and bookkeeping,
@@ -59,12 +60,20 @@ struct Inner {
     /// Keys removed while their decode was in flight: not inserted when it
     /// finishes.
     removed_while_loading: HashSet<WindowKey>,
+    /// Views whose windows stay longer than the cache's idle time without
+    /// a read ([`WindowCache::set_view_idle`]), by the installed plan's
+    /// view ids: a data plane installs one plan, and installing another
+    /// in the same process would have to clear it.
+    view_idle: HashMap<PhysicalASAPNodeId, Duration>,
 }
 
 /// Decoded view windows, shared by every query.
 pub struct WindowCache {
     max_bytes: Option<u64>,
     idle: Option<Duration>,
+    /// Whether a view's readers may lengthen its idle time
+    /// ([`Self::idle_from_readers`]).
+    idle_from_readers: bool,
     inner: Mutex<Inner>,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -151,6 +160,7 @@ impl WindowCache {
         Self {
             max_bytes,
             idle: idle.filter(|idle| !idle.is_zero()),
+            idle_from_readers: false,
             inner: Mutex::new(Inner {
                 target: max_bytes,
                 ..Inner::default()
@@ -159,6 +169,30 @@ impl WindowCache {
             misses: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
         }
+    }
+
+    /// This cache, where a view's windows not read for its idle time
+    /// ([`Self::set_view_idle`]) leave rather than after the cache's idle
+    /// time, when that is longer.
+    pub fn idle_from_readers(mut self) -> Self {
+        self.idle_from_readers = true;
+        self
+    }
+
+    /// Sets how long `view`'s windows stay without a read: `idle` when it
+    /// is longer than the cache's idle time, otherwise (or `None`) the
+    /// cache's. Nothing when the cache does not take idle times from
+    /// readers ([`Self::idle_from_readers`]: an explicit idle time, or
+    /// none).
+    pub fn set_view_idle(&self, view: PhysicalASAPNodeId, idle: Option<Duration>) {
+        let Some(default) = self.idle.filter(|_| self.idle_from_readers) else {
+            return;
+        };
+        let mut inner = self.lock();
+        match idle.filter(|idle| *idle > default) {
+            Some(idle) => inner.view_idle.insert(view, idle),
+            None => inner.view_idle.remove(&view),
+        };
     }
 
     /// The budget (`None`: none).
@@ -253,8 +287,8 @@ impl WindowCache {
         loaded.map(|(batches, _)| batches)
     }
 
-    /// Drops the entries not read since `now - idle`.
-    pub(crate) fn evict_idle(&self, now: Instant) {
+    /// Drops the entries not read since `now` less their view's idle time.
+    pub fn evict_idle(&self, now: Instant) {
         let Some(idle) = self.idle else {
             return;
         };
@@ -262,7 +296,10 @@ impl WindowCache {
         let idle_keys: Vec<WindowKey> = inner
             .entries
             .iter()
-            .filter(|(_, entry)| now.saturating_duration_since(entry.last_read) > idle)
+            .filter(|(key, entry)| {
+                let idle = inner.view_idle.get(&key.view).copied().unwrap_or(idle);
+                now.saturating_duration_since(entry.last_read) > idle
+            })
             .map(|(key, _)| *key)
             .collect();
         for key in idle_keys {
@@ -355,6 +392,57 @@ mod tests {
         assert!(cache.get(key(3), now).is_none(), "an idle entry stayed");
         assert_eq!(cache.stats().entries, 2);
         assert_eq!(cache.stats().bytes, 200);
+    }
+
+    /// A view kept for 120 s keeps its windows past the cache's 60 s idle
+    /// time, until 120 s without a read; other views' windows leave after
+    /// 60 s, a shorter time than the cache's changes nothing, and an
+    /// explicit idle time (or none) ignores the views' times.
+    #[test]
+    fn a_view_kept_longer_leaves_after_its_own_idle_time() {
+        let view_key = |view, end_ms| WindowKey {
+            view,
+            end_ms,
+            revision: 0,
+        };
+        let cache = WindowCache::new(None, Some(Duration::from_secs(60))).idle_from_readers();
+        cache.set_view_idle(1, Some(Duration::from_secs(120)));
+        cache.set_view_idle(2, Some(Duration::from_secs(10)));
+        let t0 = Instant::now();
+        for view in [1, 2, 3] {
+            cache.insert(view_key(view, 0), batches(), 100, t0);
+        }
+        cache.evict_idle(t0 + Duration::from_secs(61));
+        assert!(cache.get(view_key(1, 0), t0).is_some());
+        assert!(cache.get(view_key(2, 0), t0).is_none());
+        assert!(cache.get(view_key(3, 0), t0).is_none());
+        cache.evict_idle(t0 + Duration::from_secs(121));
+        assert_eq!(cache.stats().entries, 0);
+
+        // Set back to `None` (no reader slower than the cache allows), the
+        // view leaves after 60 s again.
+        let cache = WindowCache::new(None, Some(Duration::from_secs(60))).idle_from_readers();
+        cache.set_view_idle(1, Some(Duration::from_secs(120)));
+        cache.set_view_idle(1, None);
+        cache.insert(view_key(1, 0), batches(), 100, t0);
+        cache.evict_idle(t0 + Duration::from_secs(61));
+        assert_eq!(cache.stats().entries, 0);
+
+        // An explicit idle time (`--view-cache-idle-ms 60000`): every view
+        // leaves after 60 s.
+        let cache = WindowCache::new(None, Some(Duration::from_secs(60)));
+        cache.set_view_idle(1, Some(Duration::from_secs(120)));
+        cache.insert(view_key(1, 0), batches(), 100, t0);
+        cache.evict_idle(t0 + Duration::from_secs(61));
+        assert_eq!(cache.stats().entries, 0);
+
+        // No idle time (`--view-cache-idle-ms 0`): nothing leaves, whatever
+        // a view's readers ask.
+        let cache = WindowCache::new(None, None).idle_from_readers();
+        cache.set_view_idle(1, Some(Duration::from_secs(120)));
+        cache.insert(view_key(1, 0), batches(), 100, t0);
+        cache.evict_idle(t0 + Duration::from_secs(3600));
+        assert_eq!(cache.stats().entries, 1);
     }
 
     /// A window removed (past retention) while its decode is in flight is

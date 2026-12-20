@@ -106,8 +106,11 @@ pub struct EngineOptions {
     /// `memory.max`, or no budget without a limit.
     pub view_cache_max_bytes: Option<u64>,
     /// A cached window not read for this long leaves the cache. `None`:
-    /// [`DEFAULT_VIEW_CACHE_IDLE_MS`]; `Some(0)`: never (every window stays
-    /// decoded, as before tiering).
+    /// [`DEFAULT_VIEW_CACHE_IDLE_MS`], or for a view twice the newest
+    /// interval between evaluations of the slowest query reading it, when
+    /// that is longer and at most 30 min, so a window stays until that
+    /// query's next read; `Some(0)`: never (every window stays decoded, as before
+    /// tiering).
     pub view_cache_idle_ms: Option<u64>,
     /// Each refresh group's view file rolls to a new segment every this
     /// many milliseconds of windows.
@@ -156,8 +159,9 @@ fn views_plan_hash(plan_json: &str, collector: &CollectorViewOptions) -> u64 {
     plan_hash(format!("{plan_json}\ncollector views: {}", views.join(",")).as_bytes())
 }
 
-/// The default `view_cache_idle_ms`: a minute, four 15 s dashboard
-/// refreshes (the plan does not carry its queries' intervals).
+/// The default `view_cache_idle_ms` of a view no query has been seen to
+/// repeat for more slowly: a minute, four 15 s dashboard refreshes (the
+/// plan does not carry its queries' intervals).
 pub const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
@@ -293,6 +297,12 @@ impl EngineHandle {
     #[doc(hidden)]
     pub fn snapshot(&self) -> Arc<query::Snapshot> {
         self.query.snapshot()
+    }
+
+    /// For tests: the views' cold tier, when they are persisted.
+    #[doc(hidden)]
+    pub fn view_tier(&self) -> Option<&ViewTier> {
+        self.view_tier.as_deref()
     }
 
     /// For benchmarks: each planned query's measurements, by query text.
@@ -434,11 +444,15 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
         .view_cache_idle_ms
         .unwrap_or(DEFAULT_VIEW_CACHE_IDLE_MS);
     tracing::info!(?budget, idle_ms, "view window cache");
+    let cache = WindowCache::new(
+        budget,
+        (idle_ms > 0).then(|| std::time::Duration::from_millis(idle_ms)),
+    );
     ViewTier::new(
-        WindowCache::new(
-            budget,
-            (idle_ms > 0).then(|| std::time::Duration::from_millis(idle_ms)),
-        ),
+        match options.view_cache_idle_ms {
+            None => cache.idle_from_readers(),
+            Some(_) => cache,
+        },
         options.view_read,
         std::time::Duration::from_millis(options.cold_decode_delay_ms),
     )

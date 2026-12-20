@@ -187,6 +187,28 @@ async fn answer(app: &Router, query_text: &str, time_s: i64) -> Value {
     result
 }
 
+/// An answered range query over the 30 s before `end_s`, every 10 s.
+async fn range_answer(app: &Router, query_text: &str, end_s: i64) {
+    let uri = format!(
+        "/api/v1/query_range?query={}&start={}&end={end_s}&step=10",
+        form_urlencoded::byte_serialize(query_text.as_bytes()).collect::<String>(),
+        end_s - 30
+    );
+    let response = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{query_text} to {end_s}: {}",
+        String::from_utf8_lossy(&body)
+    );
+}
+
 /// Whether two answers are equal: exactly for exact queries, within the
 /// plan's 5 % for the KLL quantile (its compaction coin is random).
 fn assert_same_answer(query_text: &str, a: &Value, b: &Value) {
@@ -530,6 +552,56 @@ async fn concurrent_commits_evictions_and_queries_answer_alike() {
     }
     let _ = std::fs::remove_dir_all(&control_dir);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A query repeating every 60 s, the default idle time, keeps the windows
+/// it reads decoded between evaluations: after evaluations at 240 s and
+/// 300 s (instant, or range queries ending there), the cache's idle check
+/// 61 s later (the monitor runs once a second; the next evaluation comes a
+/// little after 60 s) keeps its view's windows, so the next evaluation
+/// decodes none. With the idle time set to 60 s explicitly, they leave and
+/// are decoded again; with 0, nothing leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_repeating_at_the_idle_time_reads_its_windows_from_memory() {
+    const EVERY_MINUTE: &str = "sum by (job) (sum_over_time(data[3m]))";
+    let plan = plan(&[EVERY_MINUTE]);
+    // (idle time option, evaluate as range queries, decodes again)
+    for (idle_ms, range, decodes_again) in [
+        (None, false, false),
+        (None, true, false),
+        (Some(60_000), false, true),
+        (Some(0), false, false),
+    ] {
+        let dir = view_dir(&format!("repeat-{idle_ms:?}-{range}"));
+        let (app, state) = data_plane(
+            &plan,
+            EngineOptions {
+                // Each evaluation reads its views (a kept answer reads none).
+                result_cache: false,
+                ..options(&dir, None, idle_ms)
+            },
+        );
+        write(&app, 0, 300).await;
+        assert_eq!(metric(&state, "asap_view_pending_bytes"), 0.0);
+        // A range query is noted by its end time.
+        if range {
+            range_answer(&app, EVERY_MINUTE, 240).await;
+            range_answer(&app, EVERY_MINUTE, 300).await;
+        } else {
+            answer(&app, EVERY_MINUTE, 240).await;
+        }
+        let expected = answer(&app, EVERY_MINUTE, 300).await;
+        let cold_before = metric(&state, "asap_view_cold_reads_total");
+        let cache = &state.engine.view_tier().unwrap().cache;
+        cache.evict_idle(std::time::Instant::now() + std::time::Duration::from_secs(61));
+        assert_eq!(answer(&app, EVERY_MINUTE, 300).await, expected);
+        assert_eq!(
+            metric(&state, "asap_view_cold_reads_total") > cold_before,
+            decodes_again,
+            "idle {idle_ms:?}, range {range}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// V17. The cache, the window states, the files and cold reads are

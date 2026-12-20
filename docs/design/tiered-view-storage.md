@@ -180,10 +180,15 @@ The window cache decides which `Stored` windows stay decoded:
    the window's `Pending` state share one `Arc`; its bytes count once.
 2. **Recency.** Each read sets the entry's reference bit. A CLOCK hand
    (second chance) evicts entries whose bit is clear. An entry not read
-   for `--view-cache-idle-ms` is evicted even when the budget has room;
-   the default is 60 s, four 15 s dashboard refreshes (the installed plan
-   does not carry its queries' intervals), so a window read by every
-   evaluation never goes idle.
+   for `--view-cache-idle-ms` is evicted even when the budget has room.
+   The default is 60 s, four 15 s dashboard refreshes, raised per view to
+   twice the newest interval between evaluation times of the slowest query
+   reading it, when that is at most 30 min (a slower query decodes its
+   windows again at each evaluation): the installed plan does not carry
+   its queries' intervals, so the query engine measures them, and a
+   periodic query repeating exactly every 60 s would otherwise find its
+   windows evicted just before each evaluation. A window read by every evaluation never
+   goes idle.
 3. **Budget.** When the cache holds more than `--view-cache-max-bytes`
    (counted with the bytes `ViewStore::append` already records per window,
    independent of the states' held-outside-run flag), the CLOCK hand runs

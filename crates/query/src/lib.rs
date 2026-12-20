@@ -39,9 +39,11 @@ use futures::StreamExt;
 use internal_metrics::QueryMetrics;
 use storage::store::{PublishedStore, QueryTimeResults, RawReads, RawShards, RunStore, ViewStore};
 
+use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
 
 mod engine;
+mod reader_intervals;
 pub mod result_cache;
 pub mod workers;
 
@@ -100,6 +102,9 @@ pub struct CompiledQueries {
     reads_raw_data: BTreeSet<PhysicalASAPNodeId>,
     /// Final answers of the query roots by evaluation time; `None`: off.
     result_cache: Option<ResultCache>,
+    /// The query roots' repeat intervals, which set how long the views
+    /// they read stay decoded.
+    reader_intervals: ReaderIntervals,
 }
 
 impl CompiledQueries {
@@ -182,6 +187,15 @@ impl CompiledQueries {
             .into_iter()
             .filter_map(|(node, run)| Some((node, run.ok()?)))
             .collect();
+        let reader_intervals = ReaderIntervals::new(
+            dag.roots
+                .iter()
+                .map(|&root| {
+                    let read = slots_read(dag, views, root);
+                    (root, read.iter().map(|view| view.node_id).collect())
+                })
+                .collect(),
+        );
         Ok(Self {
             unexecutable,
             runnable: runnable_roots,
@@ -192,7 +206,26 @@ impl CompiledQueries {
             limits,
             reads_raw_data,
             result_cache,
+            reader_intervals,
         })
+    }
+
+    /// Notes `root` evaluated at `time_ms` (an instant query's time, a
+    /// range query's end), so that each view it reads keeps its decoded
+    /// windows until after the next evaluation of the slowest query
+    /// reading it ([`ReaderIntervals::note`],
+    /// [`storage::window_cache::WindowCache::set_view_idle`]).
+    pub(crate) fn note_evaluation(
+        &self,
+        root: PhysicalASAPNodeId,
+        time_ms: i64,
+        views: &ViewStore,
+    ) {
+        let Some(cache) = views.window_cache() else {
+            return;
+        };
+        self.reader_intervals
+            .note(root, time_ms, |view, idle| cache.set_view_idle(view, idle));
     }
 
     /// The planned queries the engine cannot run, with why.

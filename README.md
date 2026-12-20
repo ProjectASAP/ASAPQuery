@@ -161,8 +161,9 @@ window with one columnar fragment per view. A segment is deleted once
 every window in it is past its views' retention. The files are both the
 views' recovery and their cold tier: decoded windows stay in memory up to
 `--view-cache-max-bytes` (default: `memory.max` less the other bounded
-pools and 10 % headroom; no limit outside a cgroup) and leave it after `--view-cache-idle-ms` (default 60 s) without a
-read; an evicted window is read back from its fragment, by `mmap` of sealed
+pools and 10 % headroom; no limit outside a cgroup) and leave it after `--view-cache-idle-ms` (default 60 s, or for a view
+twice the newest interval between evaluations of the slowest query reading
+it, when that is longer and at most 30 min) without a read; an evicted window is read back from its fragment, by `mmap` of sealed
 segments or `pread` (`--view-read`), with states read in place. Encoding,
 writing and syncing run on `--persist-threads` `persist-N` threads (default
 a quarter of the cores, 1 to 4; refresh group `g` goes to thread `g % n`,

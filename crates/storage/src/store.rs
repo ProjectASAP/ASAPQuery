@@ -1603,6 +1603,11 @@ impl ViewStore {
         }
     }
 
+    /// The cache of decoded windows, when the views are persisted.
+    pub fn window_cache(&self) -> Option<&WindowCache> {
+        self.tier.as_deref().map(|tier| &tier.cache)
+    }
+
     /// The window of `view` ending at `end_ms`, to tell it where it was
     /// written.
     pub fn slot(&self, view: PhysicalASAPNodeId, end_ms: i64) -> Option<Arc<WindowSlot>> {
