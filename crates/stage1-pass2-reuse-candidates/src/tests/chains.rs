@@ -258,6 +258,71 @@ fn an_offset_enters_the_gcd_of_the_widths() {
     );
 }
 
+/// No chain narrower than a second below a reader's own period:
+/// `max_over_time(m[10m])` every 61,001 ms has the gcd 1 ms (61,001 and
+/// 600,000 are coprime), and a 1 ms chain closes 60,000 windows per group
+/// for each minute of data. Read every 60 s too, of the gcd closure
+/// {1 ms, 60 s} only 60 s stays.
+#[test]
+fn no_chain_is_narrower_than_a_second() {
+    let (mut memo, state, root) = max_state(600_000);
+    let logical = pass2(memo.clone(), &[entry(61_001)]);
+    assert!(chain_widths_serving(&logical.memo, state).is_empty());
+    query(&mut memo, root, Some(AccuracyTarget::exact()));
+    let logical = pass2(memo, &[entry(61_001), entry(60_000)]);
+    assert_eq!(
+        chain_widths_serving(&logical.memo, state),
+        BTreeSet::from([60_000])
+    );
+}
+
+/// The bound is inclusive and applies to widths, not periods: a 10 s range
+/// every 3 s keeps its 1,000 ms chain; a 9,990 ms range every 2,997 ms
+/// drops its 999 ms one.
+#[test]
+fn a_one_second_chain_stays_and_a_narrower_one_goes() {
+    let (memo, state, _) = max_state(10_000);
+    let logical = pass2(memo, &[entry(3_000)]);
+    assert_eq!(
+        chain_widths_serving(&logical.memo, state),
+        BTreeSet::from([1_000])
+    );
+    let (memo, state, _) = max_state(9_990);
+    let logical = pass2(memo, &[entry(2_997)]);
+    assert!(chain_widths_serving(&logical.memo, state).is_empty());
+}
+
+/// A reader every 500 ms keeps its 500 ms chain: `max_over_time(m[5s])`.
+/// A width the gcd closure alone makes below a second (500 ms from 1,500
+/// and 1,000 ms periods over a 3 s range) goes.
+#[test]
+fn a_sub_second_grid_keeps_its_own_width() {
+    let (memo, state, _) = max_state(5_000);
+    let logical = pass2(memo, &[entry(500)]);
+    assert_eq!(
+        chain_widths_serving(&logical.memo, state),
+        BTreeSet::from([500])
+    );
+    let (mut memo, state, root) = max_state(3_000);
+    query(&mut memo, root, Some(AccuracyTarget::exact()));
+    let logical = pass2(memo, &[entry(1_500), entry(1_000)]);
+    assert_eq!(
+        chain_widths_serving(&logical.memo, state),
+        BTreeSet::from([1_000, 1_500])
+    );
+}
+
+/// An exact `max` state over `m[range_ms]`, read by one query: the memo,
+/// the state and its root.
+fn max_state(range_ms: i64) -> (Memo, MemoGroupId, MemoGroupId) {
+    let mut memo = Memo::new(&DataWorkload::default());
+    let input = scan_group(&mut memo, "m", &["job"], vec![]);
+    let window = group(&mut memo, range(range_ms, input));
+    let (state, root) = exact_state(&mut memo, window, ExactKind::Max, Reduction::PerEntity);
+    query(&mut memo, root, Some(AccuracyTarget::exact()));
+    (memo, state, root)
+}
+
 /// A tumbling-window chain is a group
 /// of its own, `SummaryTumblingWindowChain` over the rows with a width and
 /// no range, offset or window count, so every range and offset of one rows

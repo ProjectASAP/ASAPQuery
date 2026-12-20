@@ -34,7 +34,9 @@ use asap_types::workload::greatest_common_divisor;
 /// The widths are the gcd closure of $\gcd(g_q, W, o_1, \ldots)$ over the
 /// queries reaching S whose evaluation period at S, $g_q$, is known
 /// (`evaluation_period_ms_per_query`: below a subquery, its resolution),
-/// with the offsets $o_j$ on S's path; no query with a period, no chain.
+/// with the offsets $o_j$ on S's path, less those below
+/// $\min($[`MIN_CHAIN_WIDTH_MS`]$, \min_q g_q)$; no query with a period, no
+/// chain.
 /// The wider levels (`add_wider_levels`) read S's evaluation grid from
 /// `evaluation_grid_of_group`, each group's grid as
 /// [`evaluation_grids`](crate::evaluation_grids::evaluation_grids)
@@ -89,17 +91,26 @@ pub(crate) fn add_chain_groups(
         let divisor = path.shifts.iter().fold(path.window_ms, |gcd, shift| {
             greatest_common_divisor(gcd, shift.offset_ms.unsigned_abs())
         });
-        let widths: BTreeSet<u64> = match path.anchored_at_ms {
-            Some(at_ms) => existing_chain_widths(memo, &path)
-                .into_iter()
-                .filter(|&width| divisor % width == 0 && at_ms.unsigned_abs() % width == 0)
-                .collect(),
-            None => gcd_closure(
-                evaluation_period_ms_per_query[state.0 as usize]
-                    .values()
-                    .filter_map(|&period_ms| Some(greatest_common_divisor(period_ms?, divisor))),
-            ),
-        };
+        let widths: BTreeSet<u64> =
+            match path.anchored_at_ms {
+                Some(at_ms) => existing_chain_widths(memo, &path)
+                    .into_iter()
+                    .filter(|&width| divisor % width == 0 && at_ms.unsigned_abs() % width == 0)
+                    .collect(),
+                None => {
+                    let periods_ms = &evaluation_period_ms_per_query[state.0 as usize];
+                    let least_width_ms = periods_ms
+                        .values()
+                        .flatten()
+                        .fold(MIN_CHAIN_WIDTH_MS, |least, &period_ms| least.min(period_ms));
+                    gcd_closure(periods_ms.values().filter_map(|&period_ms| {
+                        Some(greatest_common_divisor(period_ms?, divisor))
+                    }))
+                    .into_iter()
+                    .filter(|&width| width >= least_width_ms)
+                    .collect()
+                }
+            };
         let mut chain_groups = Vec::new();
         for width in widths {
             let chain = path.chain(width);
@@ -183,6 +194,13 @@ pub(crate) const WIDER_LEVEL_WIDTHS_MS: [u64; 6] =
 /// and a cover). Example: a 1 d range over 15 s: 1 min, 15 min and 6 h of
 /// 1 min, 5 min, 15 min, 1 h and 6 h.
 pub(crate) const MOST_WIDER_LEVELS: usize = 3;
+
+/// The narrowest chain width unless a reader's own evaluation period is
+/// narrower: a gcd below both (a grid or range that is not whole seconds,
+/// e.g. 61,001 ms against 10 min gives 1 ms) gets no chain, since a chain
+/// closes a window per group every width whether or not a sample arrived,
+/// 60,000 per minute at 1 ms. A 500 ms grid keeps its 500 ms chain.
+const MIN_CHAIN_WIDTH_MS: u64 = 1_000;
 
 /// The θs of `state`'s surviving builds (`parameters`) that get wider
 /// levels: per reader of `state` (a candidate an edge from its builds
