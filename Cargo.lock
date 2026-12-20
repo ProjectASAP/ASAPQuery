@@ -2984,6 +2984,7 @@ dependencies = [
 name = "precompute"
 version = "0.1.0"
 dependencies = [
+ "ahash",
  "anyhow",
  "asap-collector-contract",
  "asap-executor",

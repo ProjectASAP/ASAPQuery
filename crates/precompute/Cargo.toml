@@ -10,6 +10,8 @@ edition.workspace = true
 test-support = []
 
 [dependencies]
+# The sample times each ingest shard has kept, hashed per sample.
+ahash = "0.8"
 # The exact state header collector states carry.
 asap-collector-contract.workspace = true
 asap-executor.workspace = true

@@ -30,7 +30,7 @@
 //! Each thread records the thread CPU and wall time of its phases in
 //! [`Metrics`], exported on `/metrics`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
@@ -60,6 +60,7 @@ use crate::ingestion::{
     RefreshTaskGraph, Refreshed, Routing, WallClock,
 };
 use crate::push::{Partial, PushGroup, PushShard};
+use crate::sample_times::SampleTimes;
 
 /// How the views of a closed refresh window are built
 /// (docs/design/parallel-precompute.md). The `data_plane` binary defaults
@@ -1043,6 +1044,7 @@ fn serve_shard(
     // for open windows the closed ones no longer read.
     let mut awaiting_routing = false;
     let mut held: Vec<RawSample> = Vec::new();
+    let mut sample_times = SampleTimes::default();
     loop {
         let message = match next.take() {
             Some(message) => message,
@@ -1064,6 +1066,9 @@ fn serve_shard(
                 routing,
                 watermark_ms,
             } => {
+                if let Some(watermark_ms) = watermark_ms {
+                    sample_times.forget_through(watermark_ms);
+                }
                 let raw = Arc::make_mut(&mut raw_data);
                 for panes in compressed.try_iter() {
                     raw.install_compressed(panes);
@@ -1132,13 +1137,30 @@ fn serve_shard(
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
-            let routed = routing.route(samples, shared.clock.now_ms());
-            Arc::make_mut(&mut raw_data).append(&routed.accepted);
-            accepted_any |= !routed.accepted.is_empty();
+            let mut routed = routing.route(samples, shared.clock.now_ms());
+            let (accepted, duplicates) = sample_times.keep_new(routed.accepted, &raw_data);
+            // A late sample its series had at that time before this request
+            // is the same sample: its window has it already. One repeated
+            // within this request is merged once.
+            if !duplicates.is_empty() && !routed.late.is_empty() {
+                let duplicates: HashSet<(u32, i64)> = duplicates.iter().copied().collect();
+                let kept: HashSet<(u32, i64)> = accepted
+                    .iter()
+                    .map(|sample| (sample.labels.id, sample.timestamp_ms))
+                    .collect();
+                let mut late_kept = HashSet::new();
+                routed.late.retain(|(window, sample)| {
+                    let key = (sample.labels.id, sample.timestamp_ms);
+                    let held_before = duplicates.contains(&key) && !kept.contains(&key);
+                    !held_before && late_kept.insert((*window, key))
+                });
+            }
+            Arc::make_mut(&mut raw_data).append(&accepted);
+            accepted_any |= !accepted.is_empty();
             newest_ms = newest_ms.max(routed.newest_ms);
             let mut push_dropped = 0;
             if let Some(push) = &mut push {
-                push.push(&routed.accepted, &shared.metrics);
+                push.push(&accepted, &shared.metrics);
                 for (window, sample) in push.take_late() {
                     if routing.keeps(window) {
                         late.push((window, sample));
@@ -1150,7 +1172,8 @@ fn serve_shard(
             {
                 let mut stats = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
                 stats.samples_dropped_late += push_dropped;
-                stats.samples_accepted += routed.stats.samples_accepted;
+                stats.samples_accepted += routed.stats.samples_accepted - duplicates.len() as u64;
+                stats.samples_duplicate += duplicates.len() as u64;
                 stats.samples_dropped_late += routed.stats.samples_dropped_late;
                 stats.samples_dropped_future += routed.stats.samples_dropped_future;
                 stats.samples_unrouted += routed.stats.samples_unrouted;

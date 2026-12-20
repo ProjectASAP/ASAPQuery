@@ -135,6 +135,10 @@ impl Default for IngestionOptions {
 pub struct IngestionStats {
     /// Samples stored as raw data.
     pub samples_accepted: u64,
+    /// Samples at a time their series already has a sample: the same
+    /// sample sent again (a retry), or another value at that time. The
+    /// first is kept, as Prometheus does; these are dropped.
+    pub samples_duplicate: u64,
     /// Samples with nowhere to go: older than every window still to be
     /// refreshed and every query-time `Scan`'s retention, and in no
     /// committed window still within its views' retention; or routed to a

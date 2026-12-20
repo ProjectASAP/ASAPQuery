@@ -137,6 +137,7 @@ pub(crate) fn render(metrics: &Metrics, gauges: &Gauges) -> String {
     for (outcome, count) in [
         ("accepted", stats.samples_accepted),
         ("dropped_late", stats.samples_dropped_late),
+        ("dropped_duplicate", stats.samples_duplicate),
         ("dropped_future", stats.samples_dropped_future),
         ("unrouted", stats.samples_unrouted),
         ("merged_late", stats.samples_merged_late),

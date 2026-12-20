@@ -12,6 +12,7 @@ use axum::Router;
 use control_plane::plan_workload;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
+use precompute::engine::PrecomputeMode;
 use precompute::ingestion::{IngestionOptions, WallClock};
 use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
@@ -242,6 +243,44 @@ async fn a_late_sample_merges_into_its_closed_window_on_any_shard_count() {
                 expected(time_s),
                 "{shards} shards, at {time_s} s"
             );
+        }
+    }
+}
+
+/// Samples sent twice (a sender's retry) in separate requests count once,
+/// as in Prometheus, over one shard or eight, in window and push mode:
+/// `sum_over_time` does not add a resent sample again, whether the resent
+/// request starts before the pane's newest time (21 s) or exactly at it
+/// (30 s), and each resent sample is counted as a duplicate.
+#[tokio::test(flavor = "multi_thread")]
+async fn samples_sent_twice_count_once() {
+    for precompute_mode in [PrecomputeMode::Window, PrecomputeMode::Push] {
+        for shards in [1, 8] {
+            let options = EngineOptions {
+                ingest_threads: shards,
+                precompute_mode,
+                ..common::no_forward_options()
+            };
+            let state = Arc::new(
+                DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
+            );
+            let app = router(state.clone());
+            // No sample after 30 s until the resends: (20, 30] stays open.
+            write_seconds(&app, 0..64, 1..=30).await;
+            write_seconds(&app, 0..64, 21..=30).await;
+            write_seconds(&app, 0..64, 30..=40).await;
+            common::barrier(&app, 40_000).await;
+            for time_s in [30, 40] {
+                assert_eq!(
+                    common::per_job(&answer(&app, time_s).await),
+                    expected(time_s),
+                    "{precompute_mode:?}, {shards} shards, at {time_s} s"
+                );
+            }
+            let stats = state.engine.stats();
+            assert_eq!(stats.samples_dropped_late, 0);
+            // 21..=30 s again, then 30 s once more: 10 + 1 per series.
+            assert_eq!(stats.samples_duplicate, 64 * 11, "{precompute_mode:?}");
         }
     }
 }
@@ -763,6 +802,53 @@ async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after, on_time, "{:?}", state.engine.stats());
     assert_eq!(state.engine.stats().samples_dropped_late, 0);
+}
+
+/// A counter data plane with no forwarding, precomputing in `mode`.
+fn counter_data_plane(mode: PrecomputeMode) -> (Router, Arc<DataPlane>) {
+    let options = EngineOptions {
+        precompute_mode: mode,
+        ..common::no_forward_options()
+    };
+    let state = Arc::new(
+        DataPlane::with_options(counter_plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
+    );
+    (router(state.clone()), state)
+}
+
+/// A counter sample sent twice (a sender's retry) is one sample, as in
+/// Prometheus, in window and push mode: on time in a request starting
+/// before the pane's newest time, in one starting exactly at it, and again
+/// after its window closed, the window answers as if it came once, and
+/// nothing is dropped as late.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_counter_sample_sent_twice_is_one_sample() {
+    let samples = [(2_000, 10.0), (5_000, 3.0), (8_000, 12.0), (35_000, 20.0)];
+    for mode in [PrecomputeMode::Window, PrecomputeMode::Push] {
+        let (app, _) = counter_data_plane(mode);
+        write_counter(&app, &samples).await;
+        common::barrier(&app, 40_000).await;
+        let (status, once) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+        assert_eq!(status, StatusCode::OK, "{mode:?}: {once}");
+
+        let (app, state) = counter_data_plane(mode);
+        write_counter(&app, &samples[..3]).await;
+        write_counter(&app, &samples[1..3]).await;
+        write_counter(&app, &samples[2..]).await;
+        common::barrier(&app, 40_000).await;
+        let (status, on_time) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+        assert_eq!(status, StatusCode::OK, "{mode:?}: {on_time}");
+        assert_eq!(on_time, once, "{mode:?}: {:?}", state.engine.stats());
+        // Sent again once its window (0, 10] closed: a late duplicate.
+        write_counter(&app, &samples[1..3]).await;
+        common::barrier(&app, 40_000).await;
+        let (status, late) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
+        assert_eq!(status, StatusCode::OK, "{mode:?}: {late}");
+        assert_eq!(late, once, "{mode:?}: {:?}", state.engine.stats());
+        let stats = state.engine.stats();
+        assert_eq!(stats.samples_dropped_late, 0, "{mode:?}");
+        assert_eq!(stats.samples_duplicate, 5, "{mode:?}");
+    }
 }
 
 /// A sample routed right after its shard answered the flush of the pass

@@ -461,6 +461,10 @@ async fn otlp_points_without_a_recorded_value_are_stale_markers() {
 /// Resource attributes become `job` and `instance` as in Prometheus' OTLP
 /// receiver (the `otlp` crate's tests cover the other rules): the planned
 /// query sums by the `job` the resource names, over the point attributes'.
+/// The resource's `instance` replaces each point's too, so the six metrics
+/// become one series with six samples at each second: as in Prometheus,
+/// the first (series 0's) is kept and the others are dropped as
+/// duplicates.
 #[tokio::test(flavor = "multi_thread")]
 async fn otlp_resource_attributes_give_job_and_instance() {
     let mut request = otlp_request();
@@ -486,11 +490,13 @@ async fn otlp_resource_attributes_give_job_and_instance() {
     let (status, _, _) = post_otlp(&app, "application/x-protobuf", body).await;
     assert_eq!(status, StatusCode::OK);
     let (answers, accepted) = answers(&state, &app).await;
-    assert_eq!(accepted, SERIES as u64 * END_S as u64);
+    assert_eq!(accepted, END_S as u64);
+    assert_eq!(
+        state.engine.stats().samples_duplicate,
+        (SERIES as u64 - 1) * END_S as u64
+    );
     let newest = common::per_job(answers.last().unwrap());
-    let sum: f64 = (0..SERIES)
-        .flat_map(|i| (END_S - 59..=END_S).map(move |s| value(i, s)))
-        .sum();
+    let sum: f64 = (END_S - 59..=END_S).map(|s| value(0, s)).sum();
     assert_eq!(newest, vec![("shop/cart".to_string(), sum)]);
 }
 

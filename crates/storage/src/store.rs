@@ -487,6 +487,41 @@ impl RawData {
         Self::for_metrics(self.by_metric.keys(), self.pane_width_ms)
     }
 
+    /// The width of the panes samples are kept in.
+    pub fn pane_width_ms(&self) -> i64 {
+        self.pane_width_ms
+    }
+
+    /// The `(series id, time)` of each sample of `metric` held in the pane
+    /// ending at `pane_end` (columnar or compressed).
+    pub fn sample_times(&self, metric: &str, pane_end: i64) -> Vec<(u32, i64)> {
+        let Some(metric) = self.by_metric.get(metric) else {
+            return Vec::new();
+        };
+        let times = |(series, time, _): (&'static Series, i64, f64)| (series.id, time);
+        if let Some(pane) = metric.panes.get(&pane_end) {
+            return pane
+                .iter()
+                .flat_map(|chunk| chunk.rows())
+                .map(times)
+                .collect();
+        }
+        metric
+            .compressed
+            .range(pane_end..)
+            .next()
+            .filter(|(_, block)| block.first_end() <= pane_end)
+            .map(|(_, block)| {
+                block
+                    .rows()
+                    .into_iter()
+                    .filter(|row| window_end(row.1, self.pane_width_ms) == pane_end)
+                    .map(times)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether some `Scan` reads `metric`.
     pub fn reads(&self, metric: &str) -> bool {
         self.by_metric.contains_key(metric)
