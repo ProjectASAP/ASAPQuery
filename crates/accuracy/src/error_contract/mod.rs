@@ -274,7 +274,8 @@ pub(crate) fn error_contract(
             } if keys_copied_from_a_source(memo, *child, reduction) => match kind {
                 ExactKind::Count => Some(uniform(0.0)),
                 ExactKind::Min | ExactKind::Max if extremum_metric => Some(uniform(1.0)),
-                ExactKind::Sum if metric == AccuracyMetric::Relative => {
+                ExactKind::Avg if absolute => Some(uniform(1.0)),
+                ExactKind::Sum | ExactKind::Avg if metric == AccuracyMetric::Relative => {
                     let SummaryInputExpr::Column(column) = &input.weight else {
                         return None;
                     };

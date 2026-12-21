@@ -3,6 +3,7 @@ use super::mapped_states::{
     exact_record_bytes, state_view_bytes, MappedRecords, MappedSketchKernel, MappedSketches,
     ViewLayout,
 };
+use crate::operators::aggregate::running::RunningAvg;
 use crate::summary_kernels::exact::{ExactAccumulator, ScalarState};
 use crate::summary_kernels::increase::IncreaseAccumulator;
 use crate::AggregateCore;
@@ -72,6 +73,8 @@ pub(crate) enum ExactRecords {
     /// last_over_time: the latest sample, `(time, value)`; absent while
     /// empty.
     LastSample(Optional<(i64, f64)>),
+    /// avg: Prometheus' running mean.
+    Avg(Box<[(f64, f64, u64)]>),
     /// Records of any exact kind in their view layout, in bytes something
     /// outside the run holds ([`StateColumn::from_views`]).
     Mapped(MappedRecords),
@@ -183,6 +186,15 @@ impl ExactRecords {
                 }),
                 (0, 0.0),
             )),
+            ExactKind::Avg => Self::Avg(
+                states
+                    .into_iter()
+                    .map(|state| match state {
+                        ScalarState::Avg(average) => average.to_words(),
+                        _ => wrong(),
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -203,6 +215,7 @@ impl ExactRecords {
             Self::Counter(records) => ScalarState::Counter(records.get(index)),
             Self::LastTwoSamples(records) => ScalarState::LastTwoSamples(records[index]),
             Self::LastSample(records) => ScalarState::LastSample(records.get(index)),
+            Self::Avg(records) => ScalarState::Avg(RunningAvg::from_words(records[index])),
             Self::Mapped(records) => records.get(index),
         }
     }
@@ -216,6 +229,7 @@ impl ExactRecords {
             Self::Counter(records) => records.values.len(),
             Self::LastTwoSamples(records) => records.len(),
             Self::LastSample(records) => records.values.len(),
+            Self::Avg(records) => records.len(),
             Self::Mapped(records) => records.len(),
         }
     }
@@ -229,6 +243,7 @@ impl ExactRecords {
             Self::Counter(records) => records.memory_bytes(),
             Self::LastTwoSamples(records) => std::mem::size_of_val(&**records),
             Self::LastSample(records) => records.memory_bytes(),
+            Self::Avg(records) => std::mem::size_of_val(&**records),
             // Held outside the run; `StateColumn::from_views` sizes them.
             Self::Mapped(_) => 0,
         }

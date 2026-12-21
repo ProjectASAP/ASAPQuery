@@ -9,18 +9,19 @@ use crate::values::Value;
 use crate::Error;
 
 /// Prometheus `avg` as a running state: a compensated sum until it would
-/// overflow, then an incremental mean (see `super::promql_avg`).
-#[derive(Clone, Copy, Default)]
-pub(in crate::operators) struct RunningAvg {
-    sum: f64,
-    compensation: f64,
-    mean: f64,
-    incremental: bool,
-    pub(in crate::operators) count: u64,
+/// overflow, then an incremental mean (see `super::promql_avg`). It is
+/// also the exact `Avg` summary state, which merges ([`Self::merge`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunningAvg {
+    pub(crate) sum: f64,
+    pub(crate) compensation: f64,
+    pub(crate) mean: f64,
+    pub(crate) incremental: bool,
+    pub(crate) count: u64,
 }
 
 impl RunningAvg {
-    pub(in crate::operators) fn add(&mut self, value: f64) {
+    pub(crate) fn add(&mut self, value: f64) {
         if self.count == 0 {
             *self = Self {
                 sum: value,
@@ -46,7 +47,73 @@ impl RunningAvg {
             kahan_inc(value / count, q * self.mean, q * self.compensation);
     }
 
-    pub(in crate::operators) fn value(&self) -> f64 {
+    /// The state of the values of `self` and `other` together: their
+    /// compensated sums added while both are sums and the total stays
+    /// finite; otherwise (an overflow, or an infinite value, which turns a
+    /// sum into a mean as [`Self::add`] does) the mean of the two means
+    /// weighted by their counts, an incremental mean.
+    pub(crate) fn merge(&self, other: &Self) -> Self {
+        if other.count == 0 {
+            return *self;
+        }
+        if self.count == 0 {
+            return *other;
+        }
+        let count = self.count + other.count;
+        if !self.incremental && !other.incremental {
+            let (sum, compensation) = kahan_inc(other.sum, self.sum, self.compensation);
+            let (sum, compensation) = kahan_inc(other.compensation, sum, compensation);
+            if !sum.is_infinite() {
+                return Self {
+                    sum,
+                    compensation,
+                    count,
+                    ..Self::default()
+                };
+            }
+        }
+        let share = |part: &Self| part.count as f64 / count as f64;
+        let (mean, compensation) =
+            kahan_inc(other.value() * share(other), self.value() * share(self), 0.);
+        Self {
+            mean,
+            compensation,
+            incremental: true,
+            count,
+            ..Self::default()
+        }
+    }
+
+    /// The state as three words, as a state column and a view record keep
+    /// it: the sum (or, once incremental, the mean), its compensation, and
+    /// the count with the top bit set once incremental. A sum and a mean
+    /// are never both in use.
+    pub(crate) fn to_words(self) -> (f64, f64, u64) {
+        let value = if self.incremental {
+            self.mean
+        } else {
+            self.sum
+        };
+        (
+            value,
+            self.compensation,
+            self.count | u64::from(self.incremental) << 63,
+        )
+    }
+
+    /// The state [`Self::to_words`] wrote.
+    pub(crate) fn from_words((value, compensation, count): (f64, f64, u64)) -> Self {
+        let incremental = count >> 63 == 1;
+        Self {
+            sum: if incremental { 0. } else { value },
+            mean: if incremental { value } else { 0. },
+            compensation,
+            incremental,
+            count: count & !(1 << 63),
+        }
+    }
+
+    pub(crate) fn value(&self) -> f64 {
         if self.count == 0 {
             return f64::NAN;
         }

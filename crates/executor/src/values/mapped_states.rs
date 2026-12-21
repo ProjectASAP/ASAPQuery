@@ -18,6 +18,7 @@
 //! differently, even at the same size), so stores holding states of the
 //! older format refuse them instead of misreading them.
 
+use crate::operators::aggregate::running::RunningAvg;
 use crate::summary_kernels::exact::ScalarState;
 use crate::summary_kernels::increase::IncreaseAccumulator;
 use crate::summary_kernels::{
@@ -415,6 +416,7 @@ pub(crate) fn state_view_bytes(
 /// | counter (rate, increase) | presence word, `starting_value` (f64), `starting_timestamp` (i64), `last_seen_value` (f64), `last_seen_timestamp` (i64), `reset_correction` (f64), `sample_count` (u64) |
 /// | irate | twice (older first): presence word, `timestamp` (i64), `value` (f64) |
 /// | last | presence word, `timestamp` (i64), `value` (f64) |
+/// | avg | `sum`, or once incremental `mean` (f64), `compensation` (f64), `count` (u64; top bit: the mean is incremental) |
 ///
 /// A counter's sixth word is its reset correction, the sum of the values
 /// before its resets (state format 2; in format 1 it held the counter's
@@ -464,6 +466,12 @@ pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
             word(time as u64);
             word(value.to_bits());
         }
+        ScalarState::Avg(average) => {
+            let (value, compensation, count) = average.to_words();
+            word(value.to_bits());
+            word(compensation.to_bits());
+            word(count);
+        }
     }
     out
 }
@@ -477,6 +485,7 @@ fn record_size(kind: ExactKind) -> usize {
         ExactKind::Counter => 56,
         ExactKind::IRate => 48,
         ExactKind::Last => 24,
+        ExactKind::Avg => 24,
     }
 }
 
@@ -485,6 +494,7 @@ fn presence_offsets(kind: ExactKind) -> &'static [usize] {
     match kind {
         ExactKind::Sum => &[16],
         ExactKind::Count => &[],
+        ExactKind::Avg => &[],
         ExactKind::Min | ExactKind::Max | ExactKind::Counter | ExactKind::Last => &[0],
         ExactKind::IRate => &[0, 24],
     }
@@ -579,6 +589,11 @@ impl MappedRecords {
             ExactKind::Last => {
                 ScalarState::LastSample(present(0).then(|| (i64_at(record, 8), f64_at(record, 16))))
             }
+            ExactKind::Avg => ScalarState::Avg(RunningAvg::from_words((
+                f64_at(record, 0),
+                f64_at(record, 8),
+                u64_at(record, 16),
+            ))),
         }
     }
 }
@@ -1123,6 +1138,25 @@ mod tests {
                 vec![
                     ScalarState::LastSample(Some((2_000, 4.0))),
                     ScalarState::LastSample(None),
+                ],
+            ),
+            (
+                ExactKind::Avg,
+                vec![
+                    ScalarState::Avg(RunningAvg {
+                        sum: 1e16,
+                        compensation: 1.0,
+                        count: 3,
+                        ..RunningAvg::default()
+                    }),
+                    ScalarState::Avg(RunningAvg {
+                        compensation: 0.5,
+                        mean: 1e308,
+                        count: 4,
+                        incremental: true,
+                        ..RunningAvg::default()
+                    }),
+                    ScalarState::Avg(RunningAvg::default()),
                 ],
             ),
         ];

@@ -1740,12 +1740,13 @@ fn memo_section_lists_each_step_and_the_selected_candidates() {
     // The PromQL frontend gives each series its identity as a column, so the
     // two `quantile_over_time(0.5, data[5m])` have a unique key and share one
     // group: 7 groups at Stage 0 (scan, range, two quantile groups, ratio,
-    // sum, avg). Pass 1 adds the summary-state and readout groups (19) and
-    // one candidate per θ of the lists.
+    // sum, avg). Pass 1 adds the summary-state and readout groups (20, the
+    // outer avg's sum-and-count state among them) and one candidate per θ
+    // of the lists.
     assert_eq!(steps[0]["groups"].as_array().unwrap().len(), 7);
     assert_eq!(candidates(&steps[0]), 0);
-    assert_eq!(steps[1]["groups"].as_array().unwrap().len(), 19);
-    assert_eq!(candidates(&steps[1]), 36);
+    assert_eq!(steps[1]["groups"].as_array().unwrap().len(), 20);
+    assert_eq!(candidates(&steps[1]), 38);
     // Every candidate is one operator over its input groups, with one
     // requirement per input, and every group it reads is in the step.
     for step in steps {

@@ -368,6 +368,7 @@ pub mod planning {
             ExactKind::Counter,
             ExactKind::IRate,
             ExactKind::Last,
+            ExactKind::Avg,
         ];
         for kind in &exact {
             match kind {
@@ -377,7 +378,8 @@ pub mod planning {
                 | ExactKind::Max
                 | ExactKind::Counter
                 | ExactKind::IRate
-                | ExactKind::Last => {}
+                | ExactKind::Last
+                | ExactKind::Avg => {}
             }
         }
         // Every family, and no family (`sketch` and `exact` both `None`).

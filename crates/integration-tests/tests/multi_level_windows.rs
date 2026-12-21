@@ -456,8 +456,8 @@ async fn an_offset_range_reads_wider_levels_under_its_offset() {
 
 /// Under cost model 3 (`lowest_mean_latency`) a long range reads wider
 /// levels too. `avg_over_time(m[7d])` every 60 s over 1,000 series: with
-/// the 1 min chain alone each step merges 10,080 windows per series for
-/// the sum and again for the count; with levels (5 min, 1 h, 1 d) the
+/// the 1 min chain alone each step merges 10,080 windows per series of its
+/// sum-and-count state; with levels (5 min, 1 h, 1 d) the
 /// cover takes 6 + 23 + 11 + 4 = 44, and the predicted latency falls with
 /// it, under the repository's cost model 3 inputs.
 #[tokio::test]
@@ -491,14 +491,14 @@ async fn lowest_mean_latency_reads_wider_levels_for_a_seven_day_range() {
         single_chain.query_ms(0, "latency_ms"),
     );
     let plan = &selected.plan;
-    // One cover each for the sum and the count, over an hourly level.
+    // One cover of the sum-and-count state, over an hourly level.
     let covers = nodes_where(plan, |operator| {
         matches!(
             operator,
             Operator::NonASAP(NonASAPOp::TimeRangeCover { .. })
         )
     });
-    assert_eq!(covers.len(), 2);
+    assert_eq!(covers.len(), 1);
     assert_eq!(
         nodes_where(plan, |operator| matches!(
             operator,
@@ -508,7 +508,7 @@ async fn lowest_mean_latency_reads_wider_levels_for_a_seven_day_range() {
             })
         ))
         .len(),
-        2
+        1
     );
     // Each merge over a cover reads 44 windows per series, not 10,080.
     let cost = plan_cost(

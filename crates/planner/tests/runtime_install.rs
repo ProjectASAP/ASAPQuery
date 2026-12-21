@@ -1759,3 +1759,154 @@ async fn measure_ninety_day_increase_query_runs() {
         );
     }
 }
+
+/// Answers of `answered` equal `expected` label set for label set, each
+/// value within relative error 1e-12, an infinity exactly.
+fn assert_means_near(answered: &[Answer], expected: &[Answer], case: &str) {
+    assert_eq!(
+        answered.len(),
+        expected.len(),
+        "{case}: {answered:?} vs {expected:?}"
+    );
+    for ((labels, value), (expected_labels, expected_value)) in answered.iter().zip(expected) {
+        assert_eq!(labels, expected_labels, "{case}");
+        let near = match expected_value.is_finite() {
+            true => (value - expected_value).abs() <= 1e-12 * expected_value.abs(),
+            false => value == expected_value,
+        };
+        assert!(near, "{case}: {labels:?} {value} vs {expected_value}");
+    }
+}
+
+/// [`m_samples`] with series `k` (`a`..`d`) keeping every `k + 1`-th
+/// sample, so the series have different sample counts in a window.
+fn uneven_m_samples() -> Vec<RawDataSample> {
+    m_samples()
+        .into_iter()
+        .filter(|sample| {
+            let k = (sample.labels["instance"].as_bytes()[0] - b'a') as i64;
+            (sample.timestamp_ms / 15_000) % (k + 1) == 0
+        })
+        .collect()
+}
+
+/// A mean reads one state that keeps its sum and count together, not a sum
+/// state and a count state joined by a division: `avg_over_time` and an
+/// `avg by` over it plan with no binary operator on a deployment that keeps
+/// no raw samples, and answer each mean, from views built at ingestion
+/// time. Over [`uneven_m_samples`] the series have different sample
+/// counts, so a job's mean of its series' means is not the mean of its
+/// samples.
+#[tokio::test]
+async fn a_mean_over_time_reads_one_sum_and_count_state() {
+    let samples = uneven_m_samples();
+    let without_raw_samples = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let sums = exact_over_window(&samples, 0, 300_000, labels_without_name, |s| s.value);
+    let counts = exact_over_window(&samples, 0, 300_000, labels_without_name, |_| 1.0);
+    let per_series: Vec<Answer> = sums
+        .into_iter()
+        .zip(counts)
+        .map(|((labels, sum), (_, count))| (labels, sum / count))
+        .collect();
+    let mut by_job = BTreeMap::<BTreeMap<String, String>, Vec<f64>>::new();
+    for (series, mean) in &per_series {
+        by_job
+            .entry(labels(&[("job", &series["job"])]))
+            .or_default()
+            .push(*mean);
+    }
+    let per_job: Vec<Answer> = by_job
+        .into_iter()
+        .map(|(labels, means)| (labels, means.iter().sum::<f64>() / means.len() as f64))
+        .collect();
+    let job = |s: &RawDataSample| labels(&[("job", &s.labels["job"])]);
+    let job_sums = exact_over_window(&samples, 0, 300_000, job, |s| s.value);
+    let job_counts = exact_over_window(&samples, 0, 300_000, job, |_| 1.0);
+    for (((_, mean_of_means), (_, sum)), (_, count)) in per_job.iter().zip(job_sums).zip(job_counts)
+    {
+        assert!(
+            (mean_of_means - sum / count).abs() > 1e-9,
+            "a job's mean of means is not its samples' mean"
+        );
+    }
+    for (query, expected) in [
+        ("avg_over_time(m[5m])", &per_series),
+        ("avg by (job) (avg_over_time(m[5m]))", &per_job),
+    ] {
+        let plan = plan_with(query, &without_raw_samples).await;
+        let binary_operators = plan
+            .dag
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.payload, Operator::NonASAP(NonASAPOp::BinaryOp { .. })))
+            .count();
+        assert_eq!(binary_operators, 0, "{query}: {:#?}", plan.dag.nodes);
+        assert_means_near(&installed_answers(&plan, &samples)[0], expected, query);
+    }
+}
+
+/// A mean over an infinite sample is infinite, and over samples whose sum
+/// overflows is their (finite) mean, as Prometheus' running mean answers:
+/// from the one sum-and-count state (on a deployment that keeps no raw
+/// samples, and by default where raw samples are kept) as from the raw
+/// samples (`Aggregate` over a scan, every exact state excluded). Series
+/// `a` has a +Inf sample, `b` only 1e308, `c` and `d` finite values.
+#[tokio::test]
+async fn a_mean_over_an_infinite_or_overflowing_sum_answers_as_the_raw_samples() {
+    let samples: Vec<RawDataSample> = m_samples()
+        .into_iter()
+        .map(|mut sample| {
+            let step = (sample.timestamp_ms - (EVALUATION_MS - 480_000)) / 15_000;
+            match sample.labels["instance"].as_str() {
+                "a" if step == 30 => sample.value = f64::INFINITY,
+                "b" => sample.value = 1e308,
+                _ => {}
+            }
+            sample
+        })
+        .collect();
+    let raw_scan = DeploymentCapabilities {
+        excluded_candidates: [ExactKind::Avg, ExactKind::Sum, ExactKind::Count]
+            .into_iter()
+            .map(|kind| CandidateExclusion {
+                summary_family: Some(SummaryFamily::Exact(kind)),
+                ..Default::default()
+            })
+            .collect(),
+        ..DeploymentCapabilities::default()
+    };
+    let without_raw_samples = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    for query in [
+        "avg_over_time(m[5m])",
+        "avg by (job) (avg_over_time(m[5m]))",
+    ] {
+        let expected = installed_answers(&plan_with(query, &raw_scan).await, &samples).remove(0);
+        let by_instance = |instance: &str| {
+            expected
+                .iter()
+                .find(|(labels, _)| labels.get("instance").map(String::as_str) == Some(instance))
+                .map(|(_, value)| *value)
+        };
+        if query.starts_with("avg_over_time") {
+            assert_eq!(by_instance("a"), Some(f64::INFINITY));
+            assert!(by_instance("b").is_some_and(|mean| mean.is_finite() && mean > 9e307));
+        }
+        for (deployment, capabilities) in [
+            ("no raw samples", &without_raw_samples),
+            ("raw samples kept", &DeploymentCapabilities::default()),
+        ] {
+            let plan = plan_with(query, capabilities).await;
+            assert_means_near(
+                &installed_answers(&plan, &samples)[0],
+                &expected,
+                &format!("{query}, {deployment}"),
+            );
+        }
+    }
+}

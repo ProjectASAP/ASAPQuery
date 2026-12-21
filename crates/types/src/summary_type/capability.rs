@@ -480,7 +480,11 @@ impl SummaryTypeCapability {
         if let FieldDataType::ExactAggregate(kind, _) = summary_type {
             let (readout_parameters, adds_over_disjoint_subsets) = match kind {
                 ExactKind::Sum | ExactKind::Count => (vec![KeyValue, GroupKeySubset], true),
-                ExactKind::Min | ExactKind::Max => (vec![KeyValue, GroupKeySubset], false),
+                // A mean's state rolls up by merging sums and counts; the
+                // means themselves do not add.
+                ExactKind::Min | ExactKind::Max | ExactKind::Avg => {
+                    (vec![KeyValue, GroupKeySubset], false)
+                }
                 ExactKind::Counter | ExactKind::IRate | ExactKind::Last => (vec![], false),
             };
             return vec![ReadoutCapability {
@@ -585,7 +589,7 @@ impl SummaryTypeCapability {
         let (merge_inputs, readouts): (_, &'static [(StatisticKind, MergedError)]) =
             match summary_type {
                 FieldDataType::ExactAggregate(kind, _) => match kind {
-                    E::Sum | E::Count => (Some(Disjoint), &[]),
+                    E::Sum | E::Count | E::Avg => (Some(Disjoint), &[]),
                     E::Min | E::Max => (Some(MayOverlap), &[]),
                     // The counter accumulator joins time-ordered windows with
                     // reset handling (`IncreaseAccumulator::merge_pair`).

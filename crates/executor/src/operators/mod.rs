@@ -17,7 +17,7 @@ pub(crate) mod common;
 use crate::expressions::ordered;
 pub use crate::expressions::Expression;
 use common::*;
-mod aggregate;
+pub(crate) mod aggregate;
 mod bind_scalar_ref;
 mod current_series;
 mod filter;

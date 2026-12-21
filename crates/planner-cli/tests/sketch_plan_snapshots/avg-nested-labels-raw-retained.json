@@ -25,8 +25,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 5.25728676835e-9,
-      "cpu_core_seconds_per_second": 0.000465905083333,
+      "cost_per_second": 5.20288492596e-9,
+      "cpu_core_seconds_per_second": 0.000461090833333,
       "per_node": {
         "0": {
           "cost_per_second": 1.08692000534e-11,
@@ -57,20 +57,62 @@
           "timing": "query_time"
         },
         "2": {
-          "cost_per_second": 4.26428717448e-11,
+          "cost_per_second": 5.48238722432e-11,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 3.7925e-6,
-          "detail": "hash aggregate 10000 rows into 10 groups: 20 ops per row, 15 group visits; x 0.0167/s; holds 400 bytes for 0.228 ms",
+          "cpu_core_seconds_per_second": 4.87583333333e-6,
+          "detail": "build exact Avg accumulator into 10 states: 10000 rows x 29 ops, 15 group visits; x 0.0167/s; holds 400 bytes for 0.293 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
-          "operator": "Aggregate",
+          "operator": "SummaryAgg",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.22755,
+          "query_ms_per_step": 0.29255,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
         "3": {
+          "cost_per_second": 6.37160001564e-13,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 5.66666666667e-8,
+          "detail": "merge 10 states into 1; x 0.0167/s; holds 24 bytes for 0.003 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "SummaryMerge",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.0034,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "4": {
+          "cost_per_second": 4.685e-13,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 4.16666666667e-8,
+          "detail": "finalize 1 accumulators; x 0.0167/s",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "FinalizeExactAccumulator",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.0025,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "5": {
+          "cost_per_second": 4.685e-12,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 4.16666666667e-7,
+          "detail": "finalize 10 accumulators; x 0.0167/s",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "FinalizeExactAccumulator",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.025,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "6": {
           "cost_per_second": 3.22258306816e-11,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 1.23333333333e-6,
@@ -84,7 +126,7 @@
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
-        "4": {
+        "7": {
           "cost_per_second": 2.0614000135e-11,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 1.83333333333e-6,
@@ -98,58 +140,30 @@
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
-        "5": {
-          "cost_per_second": 5.09382377852e-9,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.000453,
-          "detail": "hash aggregate 10000 rows into 10000 groups: 48 ops per row, 10000 group visits; x 0.0167/s; holds 560000 bytes for 27.180 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "Aggregate",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 27.18,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "6": {
-          "cost_per_second": 7.87080002576e-12,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 7e-7,
-          "detail": "scan 10000 samples; x 0.0167/s; holds 32 bytes for 0.042 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "Scan",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.042,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "7": {
-          "cost_per_second": 2.06140000675e-11,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.83333333333e-6,
-          "detail": "time range 15s: keep 10000 of 10000 rows; x 0.0167/s; holds 32 bytes for 0.110 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "TimeRange",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.11,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
         "8": {
-          "cost_per_second": 8.01228701967e-12,
+          "cost_per_second": 3.72947362739e-10,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 7.12583333333e-7,
-          "detail": "hash aggregate 10000 rows into 1 groups: 4 ops per row, 2 group visits; x 0.0167/s; holds 24 bytes for 0.043 ms",
+          "cpu_core_seconds_per_second": 0.0000331666666667,
+          "detail": "build exact Avg accumulator into 10000 states: 10000 rows x 29 ops, 10000 group visits; x 0.0167/s; holds 560000 bytes for 1.990 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
-          "operator": "Aggregate",
+          "operator": "SummaryAgg",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.042755,
+          "query_ms_per_step": 1.99,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "9": {
+          "cost_per_second": 4.685e-9,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.000416666666667,
+          "detail": "finalize 10000 accumulators; x 0.0167/s",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "FinalizeExactAccumulator",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 25.0,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -157,37 +171,37 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 253.681945835,
-        "cpu_ops_per_second": 463505.083333,
+        "average_memory_bytes": 18.5756156933,
+        "cpu_ops_per_second": 459224.166667,
         "disk_bytes": 640000,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.0166666666667,
-            "latency_ms": 0.39555,
+            "latency_ms": 0.48555,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
-            "query_execution_ms": 0.39555
+            "query_execution_ms": 0.48555
           },
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.0166666666667,
-            "latency_ms": 27.364,
+            "latency_ms": 27.174,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
-            "query_execution_ms": 27.364
+            "query_execution_ms": 27.174
           },
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.0166666666667,
-            "latency_ms": 0.194755,
+            "latency_ms": 0.46645,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
-            "query_execution_ms": 0.194755
+            "query_execution_ms": 0.46645
           }
         ],
         "peak_cpu_cores": 3,
-        "peak_memory_bytes": 560712,
+        "peak_memory_bytes": 560648,
         "precompute_load": -0.0,
         "recommended_configuration": {
           "ingest": {
@@ -199,11 +213,11 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.000465905083333,
+            "predicted_busy_thread_seconds_per_second": 0.000461090833333,
             "recommended_threads": 1
           }
         },
-        "scanned_bytes_per_second": 24000.0
+        "scanned_bytes_per_second": 18666.6666667
       }
     },
     "dag": {
@@ -311,36 +325,15 @@
           "window": "NotApplicable"
         },
         {
-          "consumer": 4,
+          "consumer": 3,
           "data_state": {
-            "primitive": "Raw",
+            "primitive": "SummaryState",
             "timing": "query_time"
           },
           "grouping": "NotApplicable",
           "intermediate_schema": {
             "closed": true,
             "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
               {
                 "dtype": {
                   "Plain": "utf8"
@@ -350,19 +343,49 @@
               },
               {
                 "dtype": {
-                  "Plain": "utf8"
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
                 },
-                "name": "$promql_series_identity",
+                "name": "state",
                 "nullable": false
               }
             ],
-            "time_index": 0,
+            "time_index": null,
             "unique_keys": [
               [
-                4,
                 0
               ]
             ]
+          },
+          "producer": 2,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 4,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": []
           },
           "producer": 3,
           "role": "Input",
@@ -371,34 +394,13 @@
         {
           "consumer": 5,
           "data_state": {
-            "primitive": "Raw",
+            "primitive": "SummaryState",
             "timing": "query_time"
           },
           "grouping": "NotApplicable",
           "intermediate_schema": {
             "closed": true,
             "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
               {
                 "dtype": {
                   "Plain": "utf8"
@@ -408,21 +410,23 @@
               },
               {
                 "dtype": {
-                  "Plain": "utf8"
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
                 },
-                "name": "$promql_series_identity",
+                "name": "state",
                 "nullable": false
               }
             ],
-            "time_index": 0,
+            "time_index": null,
             "unique_keys": [
               [
-                4,
                 0
               ]
             ]
           },
-          "producer": 4,
+          "producer": 2,
           "role": "Input",
           "window": "NotApplicable"
         },
@@ -454,6 +458,20 @@
                 "dtype": {
                   "Plain": "utf8"
                 },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
                 "name": "$promql_series_identity",
                 "nullable": false
               }
@@ -461,7 +479,7 @@
             "time_index": 0,
             "unique_keys": [
               [
-                2,
+                4,
                 0
               ]
             ]
@@ -498,6 +516,20 @@
                 "dtype": {
                   "Plain": "utf8"
                 },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
                 "name": "$promql_series_identity",
                 "nullable": false
               }
@@ -505,12 +537,59 @@
             "time_index": 0,
             "unique_keys": [
               [
-                2,
+                4,
                 0
               ]
             ]
           },
           "producer": 7,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 9,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "producer": 8,
           "role": "Input",
           "window": "NotApplicable"
         }
@@ -679,6 +758,133 @@
         },
         {
           "id": 2,
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryAgg": {
+                "child": 1,
+                "filter": null,
+                "input": {
+                  "item": null,
+                  "weight": {
+                    "Column": "SampleValue"
+                  }
+                },
+                "reduction": {
+                  "Reduce": [
+                    2
+                  ]
+                },
+                "summary_type": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 3,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": []
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryMerge": {
+                "children": [
+                  2
+                ],
+                "group_by": []
+              }
+            }
+          }
+        },
+        {
+          "id": 4,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "avg",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": []
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "FinalizeExactAccumulator": {
+                "child": 3
+              }
+            }
+          }
+        },
+        {
+          "id": 5,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -710,31 +916,15 @@
             "timing": "query_time"
           },
           "payload": {
-            "NonASAP": {
-              "Aggregate": {
-                "child": 1,
-                "filters": [],
-                "having": null,
-                "measures": [
-                  {
-                    "col": null,
-                    "kind": "avg"
-                  }
-                ],
-                "output_names": [
-                  ""
-                ],
-                "reduction": {
-                  "Reduce": [
-                    2
-                  ]
-                }
+            "ASAP": {
+              "FinalizeExactAccumulator": {
+                "child": 2
               }
             }
           }
         },
         {
-          "id": 3,
+          "id": 6,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -849,7 +1039,7 @@
           "retention_ms": 15000
         },
         {
-          "id": 4,
+          "id": 7,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -905,7 +1095,7 @@
           "payload": {
             "NonASAP": {
               "TimeRange": {
-                "child": 3,
+                "child": 6,
                 "kind": "instant",
                 "range": {
                   "nanos": 0,
@@ -916,7 +1106,79 @@
           }
         },
         {
-          "id": 5,
+          "id": 8,
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryAgg": {
+                "child": 7,
+                "filter": null,
+                "input": {
+                  "item": null,
+                  "weight": {
+                    "Column": "SampleValue"
+                  }
+                },
+                "reduction": {
+                  "Reduce": [
+                    2,
+                    3
+                  ]
+                },
+                "summary_type": {
+                  "ExactAggregate": [
+                    "Avg",
+                    "Avg"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 9,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -956,218 +1218,18 @@
             "timing": "query_time"
           },
           "payload": {
-            "NonASAP": {
-              "Aggregate": {
-                "child": 4,
-                "filters": [],
-                "having": null,
-                "measures": [
-                  {
-                    "col": null,
-                    "kind": "avg"
-                  }
-                ],
-                "output_names": [
-                  ""
-                ],
-                "reduction": {
-                  "Reduce": [
-                    2,
-                    3
-                  ]
-                }
-              }
-            }
-          }
-        },
-        {
-          "id": 6,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "$promql_series_identity",
-                "nullable": false
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": [
-              [
-                2,
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "Scan": {
-                "predicates": [],
-                "schema": {
-                  "closed": true,
-                  "fields": [
-                    {
-                      "dtype": {
-                        "Plain": "timestamp"
-                      },
-                      "name": "ts",
-                      "nullable": false
-                    },
-                    {
-                      "dtype": {
-                        "Plain": "float64"
-                      },
-                      "name": "value",
-                      "nullable": false
-                    },
-                    {
-                      "dtype": {
-                        "Plain": "utf8"
-                      },
-                      "name": "$promql_series_identity",
-                      "nullable": false
-                    }
-                  ],
-                  "time_index": 0,
-                  "unique_keys": [
-                    [
-                      2,
-                      0
-                    ]
-                  ]
-                },
-                "source": {
-                  "TimeSeries": {
-                    "metric": "data"
-                  }
-                }
-              }
-            }
-          },
-          "retention_ms": 15000
-        },
-        {
-          "id": 7,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "$promql_series_identity",
-                "nullable": false
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": [
-              [
-                2,
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "TimeRange": {
-                "child": 6,
-                "kind": "instant",
-                "range": {
-                  "nanos": 0,
-                  "secs": 15
-                }
-              }
-            }
-          }
-        },
-        {
-          "id": 8,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "avg",
-                "nullable": false
-              }
-            ],
-            "time_index": null,
-            "unique_keys": []
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "Aggregate": {
-                "child": 7,
-                "filters": [],
-                "having": null,
-                "measures": [
-                  {
-                    "col": null,
-                    "kind": "avg"
-                  }
-                ],
-                "output_names": [
-                  ""
-                ],
-                "reduction": {
-                  "Reduce": []
-                }
+            "ASAP": {
+              "FinalizeExactAccumulator": {
+                "child": 8
               }
             }
           }
         }
       ],
       "roots": [
-        2,
         5,
-        8
+        9,
+        4
       ],
       "scalar_roots": []
     }

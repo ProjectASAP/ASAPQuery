@@ -229,6 +229,7 @@ fn the_planner_prices_each_sealed_exact_state_at_its_size() {
         (ExactKind::Counter, ExactParams::Counter),
         (ExactKind::IRate, ExactParams::IRate),
         (ExactKind::Last, ExactParams::Last),
+        (ExactKind::Avg, ExactParams::Avg),
     ] {
         let family = FieldDataType::ExactAggregate(kind, parameters);
         let mut updater = StateColumnUpdater::new(&family, None).unwrap();

@@ -1,5 +1,6 @@
 //! Exact summary state identified by Planner family, independent of keyed layout.
 use super::increase::IncreaseAccumulator;
+use crate::operators::aggregate::running::RunningAvg;
 use crate::summary_kernels::traits::{aggregate_core_object_methods, downcast_peer};
 use crate::AggregateCore;
 use planner_types::ir::schema::FieldDataType as SummaryFamilyType;
@@ -29,6 +30,10 @@ pub(crate) enum ScalarState {
     /// samples at one time, the first updated or merged, as Prometheus
     /// keeps a series' first sample at a time and drops the others.
     LastSample(Option<(i64, f64)>),
+    /// PromQL `avg` and `avg_over_time`: Prometheus' running mean, a
+    /// compensated sum and count that switches to an incremental mean
+    /// once the sum would overflow.
+    Avg(RunningAvg),
 }
 
 /// Both the family and population layout survive persistence. One counter
@@ -184,6 +189,9 @@ impl ExactAccumulator {
                 ScalarState::LastTwoSamples([None; 2])
             }
             SummaryFamilyType::ExactAggregate(K::Last, P::Last) => ScalarState::LastSample(None),
+            SummaryFamilyType::ExactAggregate(K::Avg, P::Avg) => {
+                ScalarState::Avg(RunningAvg::default())
+            }
             _ => return Err(format!("unsupported exact Planner family: {family:?}")),
         };
         Ok(Self {
@@ -301,6 +309,7 @@ impl ScalarState {
                     *last = Some((timestamp_ms, value));
                 }
             }
+            ScalarState::Avg(average) => average.add(value),
         }
     }
 
@@ -331,6 +340,7 @@ impl ScalarState {
             }
             ScalarState::LastTwoSamples(_) => Err("irate population lacks two samples".into()),
             ScalarState::LastSample(last) => Ok(last.map(|(_, value)| value)),
+            ScalarState::Avg(average) => Ok((average.count > 0).then(|| average.value())),
         }
     }
 
@@ -441,6 +451,7 @@ fn merge_scalar(left: &ScalarState, right: &ScalarState) -> Result<ScalarState, 
         (ScalarState::LastTwoSamples(_), ScalarState::LastTwoSamples(_)) => {
             return Err("irate states do not merge".into())
         }
+        (ScalarState::Avg(a), ScalarState::Avg(b)) => ScalarState::Avg(a.merge(b)),
         (ScalarState::LastSample(a), ScalarState::LastSample(b)) => {
             ScalarState::LastSample(match (a, b) {
                 (Some((a_time, _)), Some((b_time, _))) if b_time > a_time => *b,
@@ -528,6 +539,79 @@ mod tests {
             .unwrap()
             .unwrap()
             .is_nan());
+    }
+
+    // An `Avg` state answers Prometheus' `avg_over_time` of its samples
+    // (`promql_avg`: a compensated sum, then an incremental mean once the
+    // sum would overflow; an infinite sample gives an infinite mean, +Inf
+    // and -Inf NaN). One window answers it bit for bit. Windows merged in
+    // either order give the same infinities and NaN, and a finite mean
+    // within a few roundings of the largest magnitude averaged (not of the
+    // mean): once the sum overflows, the mean switches at a merge, not at
+    // a sample, and `[1e308, 1e308]` with `[-1e308, -1e308, 1]` gives
+    // about 5e291 where the samples in order give 0.2.
+    #[test]
+    fn avg_state_answers_prometheus_avg_over_time() {
+        use crate::operators::aggregate::promql_avg;
+        let window = |samples: &[f64]| {
+            let mut state =
+                ExactAccumulator::new(SummaryFamilyType::exact(ExactKind::Avg), false).unwrap();
+            for &value in samples {
+                state.update(None, value, 0);
+            }
+            state
+        };
+        let read = |windows: &[&[f64]]| {
+            let mut merged = window(windows[0]);
+            for samples in &windows[1..] {
+                merged.merge_from(&window(samples)).unwrap();
+            }
+            merged
+                .evaluation(ExactKind::Avg, None, None, None)
+                .unwrap()
+                .unwrap()
+        };
+        let cases: [&[&[f64]]; 10] = [
+            &[&[1.0, 2.0, 4.0]],
+            &[&[0.1, 0.2], &[0.3]],
+            &[&[1e16, 1.0, -1e16]],
+            &[&[1.0, f64::NAN], &[2.0]],
+            &[&[f64::INFINITY, f64::NEG_INFINITY]],
+            &[&[1.0], &[f64::INFINITY, 2.0]],
+            &[&[1e308, 1e308, 1e308], &[1e308]],
+            &[&[1e308], &[1e308, 0.0]],
+            &[&[-1e308, -1e308], &[f64::INFINITY]],
+            &[&[1e308, 1e308], &[-1e308, -1e308, 1.0]],
+        ];
+        for windows in cases {
+            let samples: Vec<f64> = windows.concat();
+            let expected = promql_avg(&samples);
+            let answered = read(windows);
+            for order in [windows.to_vec(), windows.iter().rev().copied().collect()] {
+                let answered_in_order = read(&order);
+                if expected.is_finite() {
+                    let largest = samples.iter().fold(0f64, |m, x| m.max(x.abs()));
+                    assert!(
+                        (answered_in_order - expected).abs() <= 16.0 * f64::EPSILON * largest,
+                        "{windows:?}: {answered_in_order} vs {expected}"
+                    );
+                } else {
+                    assert_eq!(
+                        format!("{answered_in_order}"),
+                        format!("{expected}"),
+                        "{windows:?}"
+                    );
+                }
+            }
+            if windows.len() == 1 {
+                assert_eq!(answered.to_bits(), expected.to_bits(), "{windows:?}");
+            }
+        }
+        let empty = window(&[]);
+        assert_eq!(
+            empty.evaluation(ExactKind::Avg, None, None, None).unwrap(),
+            None
+        );
     }
 
     // A `Last` state answers the latest sample it saw; merged windows answer
