@@ -135,11 +135,14 @@ pub fn answers(batches: &[Batch]) -> Vec<Answer> {
         .flat_map(|batch| {
             batch.to_rows().into_iter().map(|row| {
                 let labels = series_labels(batch.schema(), &row);
+                // A PromQL count's (and its sums' and extrema's) value
+                // is Int64.
                 let value = row.iter().find_map(|v| match v {
                     Value::Float64(v) => Some(*v),
+                    Value::Int64(v) => Some(*v as f64),
                     _ => None,
                 });
-                (labels, value.expect("a Float64 answer"))
+                (labels, value.expect("a numeric answer"))
             })
         })
         .collect();

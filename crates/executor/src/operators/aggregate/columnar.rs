@@ -235,7 +235,7 @@ fn update_measure(
             .ok_or_else(|| invalid("floating aggregate value required"))
     };
     // A numeric column's values as Float64, Int64 converted: the
-    // variance and correlation kernels read both.
+    // quantile, variance and correlation kernels read both.
     let float64_values = |column: usize| -> Result<Float64Array, Error> {
         floats(column).or_else(|_| {
             let integers = batch
@@ -391,7 +391,7 @@ fn update_measure(
             MeasureStates::CollectedValues(values),
             Reduction::Quantile { column, .. } | Reduction::Percentile { column, .. },
         ) => {
-            let floats = floats(*column)?;
+            let floats = float64_values(*column)?;
             for (row, &group) in groups.iter().enumerate() {
                 if selected(row) && floats.is_valid(row) {
                     values[group as usize].push(floats.value(row));

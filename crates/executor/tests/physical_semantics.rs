@@ -768,6 +768,56 @@ fn aggregate_empty_and_all_null_follow_asap_contract() {
     assert!(unary(input, vec![], op).is_empty());
 }
 
+// SQL `percentile_cont` and PromQL `quantile` over an Int64 column (a
+// count): group `a` interpolates its non-NULL integers 1, 2 and 4; group
+// `b`, all NULL, has no percentile (NULL), while its quantile reads no
+// value (NaN, as Prometheus' over an empty set).
+#[test]
+fn percentile_and_quantile_aggregate_int64_values() {
+    let input = schema(&[("g", DataType::Utf8, false), ("v", DataType::Int64, true)]);
+    let op = Operator::aggregate(
+        input.clone(),
+        vec![0],
+        vec![
+            ("p".into(), Reduction::Percentile { column: 1, q: 0.5 }),
+            ("q".into(), Reduction::Quantile { column: 1, q: 0.75 }),
+        ],
+    )
+    .unwrap();
+    let row = |group: &str, value: Option<i64>| {
+        vec![
+            Value::Utf8(group.into()),
+            value.map_or(Value::Null, Value::Int64),
+        ]
+    };
+    let mut result = unary(
+        input,
+        vec![vec![
+            row("a", Some(4)),
+            row("a", None),
+            row("a", Some(1)),
+            row("b", None),
+            row("a", Some(2)),
+            row("b", None),
+        ]],
+        op,
+    );
+    result.sort_by_key(|r| r[0].key().unwrap());
+    assert!(
+        matches!(result[0][1], Value::Float64(p) if p == 2.0),
+        "{result:?}"
+    );
+    assert!(
+        matches!(result[0][2], Value::Float64(q) if q == 3.0),
+        "{result:?}"
+    );
+    assert!(matches!(result[1][1], Value::Null), "{result:?}");
+    assert!(
+        matches!(result[1][2], Value::Float64(q) if q.is_nan()),
+        "{result:?}"
+    );
+}
+
 // A precompiled expression with a different input contract must fail during binding.
 #[test]
 fn projection_rejects_expression_bound_to_another_schema() {

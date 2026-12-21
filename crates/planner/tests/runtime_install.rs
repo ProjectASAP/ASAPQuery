@@ -731,6 +731,59 @@ async fn instant_selector_shapes_answer_from_views_without_raw_samples() {
     }
 }
 
+/// A PromQL count's values are Int64: the aggregations and rankings over
+/// a `count by`, and its arithmetic with a scalar, plan without raw
+/// samples and answer as the plan that scans the raw samples does. Over
+/// [`instant_samples`], the live series per job are `x` 2 (`a`, `b`) and
+/// `y` 3 (`c`, `d`, `g`). (At 5% error the planner picks the same exact
+/// view, so only the exact plan is checked.)
+#[tokio::test]
+async fn aggregations_over_a_count_answer_from_views_without_raw_samples() {
+    let samples = instant_samples();
+    let without_raw_samples = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let raw_scan = DeploymentCapabilities {
+        excluded_candidates: vec![CandidateExclusion {
+            summary_family: Some(SummaryFamily::Exact(ExactKind::Last)),
+            ..Default::default()
+        }],
+        ..DeploymentCapabilities::default()
+    };
+    for query in [
+        "quantile by (job) (0.5, count by (job) (sum by (job, instance) (m)))",
+        "quantile(0.75, count by (job) (m))",
+        "sum(count by (job) (m))",
+        "avg(count by (job) (m))",
+        "min(count by (job) (m))",
+        "max(count by (job) (m))",
+        "stddev(count by (job) (m))",
+        "topk(1, count by (job) (m))",
+        "count by (job) (m) * 2",
+    ] {
+        let expected = installed_answers(&plan_instant_query(query, &raw_scan).await, &samples);
+        let without_raw = plan_instant_query(query, &without_raw_samples).await;
+        assert!(
+            without_raw.raw_data_retention().unwrap().is_empty(),
+            "{query}: no raw samples kept"
+        );
+        if query.starts_with("quantile by (job)") {
+            let per_job: Vec<(&str, f64)> = expected[0]
+                .iter()
+                .map(|(labels, value)| (labels["job"].as_str(), *value))
+                .collect();
+            assert_eq!(per_job, [("x", 2.0), ("y", 3.0)]);
+        }
+        assert!(!expected[0].is_empty(), "{query}: answers");
+        assert_eq!(
+            installed_answers(&without_raw, &samples),
+            expected,
+            "{query}"
+        );
+    }
+}
+
 // ── Counter rate and increase, per series and per group ─────────────────────
 
 /// Counter samples arriving at 1,000 rows per second while the queries run.

@@ -51,17 +51,26 @@ impl Operator {
                         nullable,
                     )
                 }
+                // Quantile and percentile read Int64 too: a count's values
+                // (PromQL `count`, SQL `COUNT`) are Int64.
                 Reduction::Quantile { column, .. } => {
                     // A NaN q is allowed: Prometheus answers it with NaN.
-                    if plain(&input, *column)?.0 != &DataType::Float64 {
-                        return Err(invalid("quantile requires Float64 input"));
+                    if !matches!(
+                        plain(&input, *column)?.0,
+                        DataType::Int64 | DataType::Float64
+                    ) {
+                        return Err(invalid("quantile requires numeric input"));
                     }
                     (DataType::Float64, false)
                 }
                 Reduction::Percentile { column, q } => {
-                    if plain(&input, *column)?.0 != &DataType::Float64 || !(0.0..=1.0).contains(q) {
+                    if !matches!(
+                        plain(&input, *column)?.0,
+                        DataType::Int64 | DataType::Float64
+                    ) || !(0.0..=1.0).contains(q)
+                    {
                         return Err(invalid(
-                            "a percentile requires Float64 input and a fraction in [0, 1]",
+                            "a percentile requires numeric input and a fraction in [0, 1]",
                         ));
                     }
                     // NULL for a group of NULLs, as SQL `SUM` (and for a
