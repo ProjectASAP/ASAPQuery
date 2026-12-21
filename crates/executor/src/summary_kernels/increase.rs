@@ -15,8 +15,9 @@ pub struct IncreaseAccumulator {
     /// sample compares false, so it is never a reset: as in Prometheus, a
     /// NaN between the first and last samples leaves the increase finite.
     /// Required when decoding: a state that holds an increase in its place
-    /// instead (field `total_increase`) is refused, not read as a
-    /// correction of 0.
+    /// instead (field `total_increase`, state format 1) is refused, not
+    /// read as a correction of 0. Changing a field's meaning bumps
+    /// `STATE_FORMAT_VERSION`.
     pub reset_correction: f64,
     #[serde(default)]
     pub sample_count: u64,

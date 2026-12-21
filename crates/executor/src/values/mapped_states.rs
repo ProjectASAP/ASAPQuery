@@ -11,6 +11,12 @@
 //! 8-byte aligned ([`MappedSketches`]), and a fixed little-endian record for
 //! each exact family ([`MappedRecords`]). Other families have no view
 //! layout; their states stay objects.
+//!
+//! These layouts, and the JSON of the state objects, are stored state
+//! format [`STATE_FORMAT_VERSION`]: bump it whenever a state's bytes or JSON
+//! change meaning (a word or field added, removed, reordered or read
+//! differently, even at the same size), so stores holding states of the
+//! older format refuse them instead of misreading them.
 
 use crate::summary_kernels::exact::ScalarState;
 use crate::summary_kernels::increase::IncreaseAccumulator;
@@ -21,6 +27,8 @@ use crate::{AggregateCore, Error};
 use arrow::buffer::{Buffer, ScalarBuffer};
 use asap_sketchlib::{CountMinF64View, DdSketchView, KllView};
 use planner_types::ir::schema::FieldDataType;
+#[cfg(doc)]
+use planner_types::plan::materialized_view::STATE_FORMAT_VERSION;
 use planner_types::summary_type::{ExactKind, SketchAlgorithm, SketchStatistic};
 use std::sync::Arc;
 
@@ -406,10 +414,9 @@ pub(crate) fn state_view_bytes(
 /// | irate | twice (older first): presence word, `timestamp` (i64), `value` (f64) |
 ///
 /// A counter's sixth word is its reset correction, the sum of the values
-/// before its resets; a record that holds the counter's whole increase
-/// there instead (as executors before the reset correction wrote it) has
-/// the same layout but reads wrong answers, so stored views holding such
-/// records must be rebuilt.
+/// before its resets (state format 2; in format 1 it held the counter's
+/// whole increase). Changing what any word means bumps
+/// [`STATE_FORMAT_VERSION`].
 pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
     let mut out = Vec::with_capacity(56);
     let mut word = |value: u64| out.extend_from_slice(&value.to_le_bytes());

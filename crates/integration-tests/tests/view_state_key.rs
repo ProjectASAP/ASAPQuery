@@ -1,7 +1,7 @@
 //! What a materialized view's stored state is, in any plan
-//! (`MaterializedView::view_state_key`): the view's definition, its own
-//! window and its θ. Refresh mode, retention and storage medium do not
-//! enter, and neither do the nodes below the view. The plan id
+//! (`MaterializedView::view_state_key`): the view's definition, the state
+//! format, its own window and its θ. Refresh mode, retention and storage
+//! medium do not enter, and neither do the nodes below the view. The plan id
 //! (`PhysicalASAPDAG::plan_id`) names one installed plan.
 use asap_types::ir::Slot;
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, TimeRangeKind};
 use asap_types::plan::materialized_view::{
-    MaterializedView, MaterializedViewRefresh, ViewStateKey,
+    MaterializedView, MaterializedViewRefresh, ViewStateKey, STATE_FORMAT_VERSION,
 };
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode, ViewCoverage};
 use asap_types::stages::{Lifetime, StorageMedium};
@@ -387,12 +387,59 @@ async fn the_view_state_key_of_a_planned_chain_is_pinned_and_round_trips_through
         serde_json::to_value(key).unwrap(),
         serde_json::json!({
             "definition_id": "2d963bc6757b98ad80934456821cc040",
+            "state_format_version": STATE_FORMAT_VERSION,
             "window": {"tumbling": {"width_ms": 300000}},
             "logical_properties": {"parameters": {"Kll": {"k": k}}}
         })
     );
     let json = serde_json::to_string(key).unwrap();
     assert_eq!(&serde_json::from_str::<ViewStateKey>(&json).unwrap(), key);
+}
+
+/// The JSON of a 1-minute chain view's key whose `state_format_version`
+/// `edit` changes: what a store holding states written in that format
+/// recovers them by.
+fn stored_key_json(edit: fn(&mut serde_json::Map<String, serde_json::Value>)) -> String {
+    let (mut dag, chain, _) = chain_dag(MINUTE_MS);
+    let view = view_at(&mut dag, chain);
+    let mut json = serde_json::to_value(view.view_state_key()).unwrap();
+    edit(json.as_object_mut().unwrap());
+    json.to_string()
+}
+
+/// A key written with the previous state format (a counter state whose
+/// sixth word held its whole increase, not its reset correction) is
+/// refused, naming both formats, instead of matching a key of this build
+/// and handing its states to a reader of another layout.
+#[test]
+fn a_view_state_key_of_the_previous_state_format_is_refused_naming_both_versions() {
+    let previous = stored_key_json(|key| {
+        key.insert(
+            "state_format_version".into(),
+            serde_json::json!(STATE_FORMAT_VERSION - 1),
+        );
+    });
+    let error = serde_json::from_str::<ViewStateKey>(&previous)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(&format!("state format {}", STATE_FORMAT_VERSION - 1))
+            && error.contains(&format!("state format {STATE_FORMAT_VERSION}")),
+        "{error}"
+    );
+}
+
+/// A key written before keys carried a state format holds states of the
+/// first format: refused for its missing version.
+#[test]
+fn a_view_state_key_without_a_state_format_is_refused() {
+    let unversioned = stored_key_json(|key| {
+        key.remove("state_format_version");
+    });
+    let error = serde_json::from_str::<ViewStateKey>(&unversioned)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("state_format_version"), "{error}");
 }
 
 /// `quantile_over_time(0.99, data[5m])` every minute, alone and next to a

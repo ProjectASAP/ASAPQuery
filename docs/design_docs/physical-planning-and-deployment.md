@@ -498,6 +498,7 @@ impl MaterializedView {
 }
 pub struct ViewStateKey {
     pub definition_id: String,                // what is computed (the memo group's coverage definition)
+    pub state_format_version: u32,            // the format its state is written in (STATE_FORMAT_VERSION)
     pub window: Option<ViewWindow>,           // the view node's own windows
     pub logical_properties: LogicalProperties, // the view node's candidate's θ
 }
@@ -565,7 +566,12 @@ A view has two identities, in two scopes:
   views with equal keys and one concrete selection (the request's time
   range and the selection's other constraints) hold interchangeable
   states, so a runtime keeps one copy, also across replanning. A runtime
-  that wants a short id hashes the key's JSON itself.
+  that wants a short id hashes the key's JSON itself. The key carries
+  `STATE_FORMAT_VERSION`, the format the executor writes states in (each
+  family's view bytes and state JSON), bumped whenever a state's bytes or
+  JSON change meaning: states of another format never match a key, and a
+  stored key of another format is refused when read back, naming both
+  versions, so its views are rebuilt instead of misread.
 
 `ViewStateKey` is logical-layer information carried on the physical node,
 like `view_coverage`, and it is taken from the view node alone:

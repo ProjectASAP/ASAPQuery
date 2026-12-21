@@ -22,6 +22,7 @@
         "logical_properties": {
           "parameters": null
         },
+        "state_format_version": 2,
         "window": {
           "tumbling": {
             "width_ms": 60000
@@ -52,6 +53,7 @@
         "logical_properties": {
           "parameters": null
         },
+        "state_format_version": 2,
         "window": {
           "tumbling": {
             "width_ms": 300000
@@ -82,6 +84,7 @@
         "logical_properties": {
           "parameters": null
         },
+        "state_format_version": 2,
         "window": {
           "tumbling": {
             "width_ms": 900000
