@@ -1498,3 +1498,136 @@ async fn the_report_names_a_ddsketch_s_assumed_magnitude_range() {
     );
     assert!(declared.assumed_data_facts.is_empty());
 }
+
+/// A measurement, not a check: `increase(m[90d])` over `SERIES` counter
+/// series (default 1) sampled every 70 s with `DAYS` days of data (default
+/// 1), planned every 10 min and every 1 min, with and without wider levels,
+/// on a deployment that keeps no raw data. Every view window within the
+/// data is built in its own ingestion run and stored; the query run is then
+/// timed three times. Run with
+/// `cargo test --release -p asap-planner --test planner measure_ninety_day -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "measurement"]
+async fn measure_ninety_day_increase_query_runs() {
+    let day_ms: i64 = 86_400_000;
+    let days: i64 = std::env::var("DAYS").ok().map_or(1, |d| d.parse().unwrap());
+    let series: i64 = std::env::var("SERIES")
+        .ok()
+        .map_or(1, |d| d.parse().unwrap());
+    let evaluation_ms = 100 * day_ms;
+    let samples: Vec<RawDataSample> = (0..days * day_ms / 70_000)
+        .flat_map(|k| {
+            (0..series).map(move |s| {
+                sample(
+                    "m",
+                    &[("job", &format!("j{s}"))],
+                    evaluation_ms - days * day_ms + 1 + k * 70_000,
+                    k as f64,
+                )
+            })
+        })
+        .collect();
+    let rows_per_second = series as f64 / 70.0;
+    let mut first_answer = None;
+    for (interval_ms, no_levels) in [
+        (600_000u64, false),
+        (600_000, true),
+        (60_000, false),
+        (60_000, true),
+    ]
+    .into_iter()
+    // A 1 min chain over many days is too many ingestion runs to build.
+    .filter(|&(interval_ms, _)| days <= 7 || interval_ms == 600_000)
+    {
+        let workload: PlanningWorkload = serde_json::from_str(&format!(
+            r#"{{"query_workload": {{"language": "promql", "repeating_queries": [{{"query": "increase(m[90d])",
+                  "demand": {{"fixed_interval_at": {{"interval": {interval_ms}, "evaluation_phase": 0}}}},
+                  "requirements": {{"accuracy": {{"max_error": 0.05, "failure_probability": 0.01}}}},
+                  "predictability": {{"predictable": {{"known_at": null}}}}}}]}},
+                "data_workload": {{"arrival": {{"ingesting": {{"rows_per_second": {rows_per_second}}}}},
+                  "sources": {{"m": {{"series_count": {series}, "metric_type": "counter", "sample_interval": 70000}}}}}}}}"#
+        ))
+        .unwrap();
+        let capabilities = DeploymentCapabilities {
+            raw_data_retained: false,
+            excluded_candidates: match no_levels {
+                true => serde_json::from_str(
+                    r#"[{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]"#,
+                )
+                .unwrap(),
+                false => vec![],
+            },
+            ..DeploymentCapabilities::default()
+        };
+        let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
+        let plan = plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+            .await
+            .unwrap()
+            .0;
+        let dag = &plan.dag;
+        let views = plan.materialized_views().unwrap();
+        let mut stored = Vec::new();
+        let started = std::time::Instant::now();
+        for view in &views {
+            let node = dag.nodes.iter().find(|n| n.id == view.node_id).unwrap();
+            let width_ms = node.payload.chain_tumbling_window_width_ms().unwrap() as i64;
+            // Before the data: one empty span, as a view holds nothing
+            // from before its data began.
+            if days < 90 {
+                stored.push((
+                    view.clone(),
+                    (evaluation_ms - 90 * day_ms, evaluation_ms - days * day_ms),
+                    Batch::try_new(Arc::new(node.output_schema.clone()), vec![]).unwrap(),
+                ));
+            }
+            for k in (0..days * day_ms / width_ms).rev() {
+                let end = evaluation_ms - k * width_ms;
+                let ingestion = Scope::Ingestion {
+                    window_start_ms: end - width_ms,
+                    window_end_ms: end,
+                };
+                let batches = run(
+                    dag,
+                    time_series_tables(dag, &samples),
+                    &[],
+                    &[view.node_id as u64],
+                    ingestion,
+                )
+                .remove(0);
+                let rows = batches.iter().flat_map(|batch| batch.to_rows()).collect();
+                let window = Batch::try_new(Arc::new(node.output_schema.clone()), rows).unwrap();
+                stored.push((view.clone(), (end - width_ms, end), window));
+            }
+        }
+        let build_s = started.elapsed().as_secs_f64();
+        let widths: Vec<_> = dag
+            .nodes
+            .iter()
+            .filter_map(|n| n.payload.chain_tumbling_window_width_ms())
+            .collect();
+        let mut times_ms = Vec::new();
+        let mut answer = Vec::new();
+        for _ in 0..3 {
+            let mut store = time_series_tables(dag, &[]);
+            for (view, span, window) in &stored {
+                store
+                    .append_materialized_view(view, *span, vec![window.clone()])
+                    .unwrap();
+            }
+            let query = Scope::Query {
+                evaluation_time_ms: evaluation_ms,
+            };
+            let started = std::time::Instant::now();
+            answer = answers(&run(dag, store, &views, &query_roots(&plan), query)[0]);
+            times_ms.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+        // Every plan answers the same.
+        assert_eq!(first_answer.get_or_insert_with(|| answer.clone()), &answer);
+        println!(
+            "interval {interval_ms} no_levels {no_levels}: chain widths {widths:?}, {} windows stored \
+             (built in {build_s:.1} s), query run ms {times_ms:.2?}, answers {}",
+            stored.len(),
+            answer.len()
+        );
+    }
+}

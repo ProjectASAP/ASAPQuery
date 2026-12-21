@@ -299,19 +299,8 @@ const KLL_PLAN: [(OperatorKind, ExecutionTiming); 5] = [
     (OperatorKind::Project, QueryTime),
 ];
 
-/// The KLL quantile over stored windows: a chain built at ingestion, its
-/// windows merged at query time.
-const STORED_KLL_PLAN: [(OperatorKind, ExecutionTiming); 6] = [
-    (OperatorKind::Scan, IngestionTime),
-    (OperatorKind::SummaryTumblingWindowChain, IngestionTime),
-    (OperatorKind::TimeRange, QueryTime),
-    (OperatorKind::SummaryMerge, QueryTime),
-    (OperatorKind::SummaryEstimate, QueryTime),
-    (OperatorKind::Project, QueryTime),
-];
-
-/// [`STORED_KLL_PLAN`] with a level merged from the chain's windows,
-/// covered at query time.
+/// The KLL quantile over stored windows: a chain built at ingestion, a
+/// level merged from its windows, covered at query time.
 const LEVELED_KLL_PLAN: [(OperatorKind, ExecutionTiming); 7] = [
     (OperatorKind::Scan, IngestionTime),
     (OperatorKind::SummaryTumblingWindowChain, IngestionTime),
@@ -365,19 +354,16 @@ fn an_exclusion_matching_nothing_changes_nothing() {
 /// the quantile reads stored windows of KLL at k = 547 and a level merged
 /// from them (sealed into their view layout, priced at what they retain;
 /// the open state at what an unshrunk sketch holds); excluding k up to
-/// 1,403 moves it to stored windows at k = 1,404; excluding k up to 2,862 rules every
-/// stored size out, and the quantile is built at query time at k = 2,863.
+/// 1,403 moves it to a query-time build at k = 1,404 (its 60 stored
+/// windows, each charged its read, cost more than building from the raw
+/// rows); excluding k up to 2,862 rules every stored size out, and the
+/// quantile is built at query time at k = 2,863.
 #[test]
 fn a_kll_k_range_moves_the_quantile_to_a_larger_k() {
     let workload = kll_workload();
     let cases = [
-        (None, LEVELED_KLL_PLAN.as_slice(), 547, 0.032476),
-        (
-            Some(kll_at_most(1403)),
-            STORED_KLL_PLAN.as_slice(),
-            1404,
-            0.060762,
-        ),
+        (None, LEVELED_KLL_PLAN.as_slice(), 547, 0.033084),
+        (Some(kll_at_most(1403)), KLL_PLAN.as_slice(), 1404, 0.061518),
         (Some(kll_at_most(2862)), KLL_PLAN.as_slice(), 2863, 0.062491),
     ];
     for (exclusion, plan_operators, k, cost) in cases {
@@ -457,7 +443,7 @@ fn the_stored_arm_exclusions_select_an_ingestion_time_chain() {
         builds(plan),
         vec![(FieldDataType::exact(ExactKind::Sum), None)]
     );
-    assert_cost(selection, 0.089237);
+    assert_cost(selection, 0.089245);
     let excluded: usize = (0..4)
         .map(|index| pruned_by(&stored, ExclusionSource::ExcludedCandidate { index }))
         .sum();
@@ -584,8 +570,8 @@ fn a_target_without_mergeable_rate_state_builds_rate_within_one_evaluation() {
         ]
     };
     let cases = [
-        ("rate", "5m", ExactKind::Counter, 0.226034, 0.367668),
-        ("increase", "1h", ExactKind::Counter, 0.782737, 3.953688),
+        ("rate", "5m", ExactKind::Counter, 0.226234, 0.367668),
+        ("increase", "1h", ExactKind::Counter, 0.783345, 3.953688),
     ];
     for (function, range, kind, unrestricted_cost, restricted_cost) in cases {
         let workload = counter_workload(function, range);

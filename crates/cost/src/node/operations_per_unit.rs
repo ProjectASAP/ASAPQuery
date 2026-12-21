@@ -173,6 +173,20 @@ fn compared_values<C, Col>(predicate: &ScalarExpr<C, Col>) -> f64 {
 /// which it keeps in its window's range.
 pub(crate) const TIME_RANGE_OPERATIONS_PER_ROW: f64 = 11.0;
 
+/// Per tumbling window a time range or a cover reads from a chain's store,
+/// beside its states' `TIME_RANGE_OPERATIONS_PER_ROW`: each window is its
+/// own batch, which the time range and the merge above it handle one at a
+/// time; a query-time chain builds its windows into one batch and pays
+/// none. 2.4 µs per window: `increase(m[90d])` over one day of 1 min
+/// windows (1,440) answers in 4.0 ms and over 10 min windows (144) in
+/// 0.52 ms with one series per window (2.7 µs per window, 0.32 µs of it
+/// the counter merge's per state); with 10 series 8.2 and 1.07 ms, with
+/// 100 series 48 and 5.5 ms, each further state 0.32 µs. Over 1,000
+/// series a window adds 2.4 ns per state, within the per-state fits above.
+/// A measured entry for the time range is per state: this charge stays
+/// beside it.
+pub(crate) const TIME_RANGE_OPERATIONS_PER_WINDOW: f64 = 2_400.0;
+
 /// Per group of a grouping (a hash aggregate, a summary build or a
 /// tumbling window chain), per batch of raw rows its rows arrive in
 /// ([`ResourceSpeed::raw_batch_width_ms`](crate::ResourceSpeed)): finding

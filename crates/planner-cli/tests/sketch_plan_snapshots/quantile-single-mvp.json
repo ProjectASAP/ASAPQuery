@@ -84,8 +84,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 4.36496600208e-7,
-      "cpu_core_seconds_per_second": 0.0247251903667,
+      "cost_per_second": 4.36521337009e-7,
+      "cpu_core_seconds_per_second": 0.0247273903667,
       "per_node": {
         "0": {
           "cost_per_second": 4.72248e-9,
@@ -130,15 +130,15 @@
           "timing": "ingestion_time"
         },
         "3": {
-          "cost_per_second": 1.13377416722e-9,
+          "cost_per_second": 1.15851096819e-9,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0001008337,
-          "detail": "time range cover 300s: 4.17 + 5.00 tumbling windows of states per level; x 0.1000/s; holds 383 bytes for 1.008 ms",
+          "cpu_core_seconds_per_second": 0.0001030337,
+          "detail": "time range cover 300s: 4.17 + 5.00 tumbling windows of states per level; x 0.1000/s; holds 383 bytes for 1.030 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "TimeRangeCover",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 1.008337,
+          "query_ms_per_step": 1.030337,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -189,16 +189,16 @@
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
         "average_memory_bytes": 137792427.303,
-        "cpu_ops_per_second": 24405190.3667,
+        "cpu_ops_per_second": 24407390.3667,
         "disk_bytes": 0,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.1,
-            "latency_ms": 203.185237,
+            "latency_ms": 203.207237,
             "precompute_execution_ms": 25.0,
             "precompute_queueing_ms": 67.0,
-            "query_execution_ms": 111.185237
+            "query_execution_ms": 111.207237
           }
         ],
         "peak_cpu_cores": 2,
@@ -214,7 +214,7 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.0111185237,
+            "predicted_busy_thread_seconds_per_second": 0.0111207237,
             "recommended_threads": 1
           }
         },

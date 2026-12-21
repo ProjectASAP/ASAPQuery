@@ -35,6 +35,7 @@ pub enum CostConstant {
     FilterOperationsPerRow,
     FilterOperationsPerRowPerComparedValue,
     TimeRangeOperationsPerRow,
+    TimeRangeOperationsPerWindow,
     OperationsPerGroupPerRawBatch,
     ChainOperationsPerArrivingRow,
     HashAggregateOperationsPerRow,
@@ -98,6 +99,9 @@ impl CostConstant {
                 built_in::FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE
             }
             CostConstant::TimeRangeOperationsPerRow => built_in::TIME_RANGE_OPERATIONS_PER_ROW,
+            CostConstant::TimeRangeOperationsPerWindow => {
+                built_in::TIME_RANGE_OPERATIONS_PER_WINDOW
+            }
             CostConstant::OperationsPerGroupPerRawBatch => {
                 built_in::OPERATIONS_PER_GROUP_PER_RAW_BATCH
             }

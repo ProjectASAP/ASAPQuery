@@ -115,8 +115,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 9.90299385708e-6,
-      "cpu_core_seconds_per_second": 0.8594601426,
+      "cost_per_second": 9.90577382367e-6,
+      "cpu_core_seconds_per_second": 0.8597073826,
       "per_node": {
         "0": {
           "cost_per_second": 6.52152e-9,
@@ -147,15 +147,15 @@
           "timing": "ingestion_time"
         },
         "10": {
-          "cost_per_second": 3.73112577806e-9,
+          "cost_per_second": 3.81253233858e-9,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0003318326,
-          "detail": "time range cover 300s: 4.08 + 11.00 tumbling windows of states per level; x 0.2000/s; holds 62 bytes for 1.659 ms",
+          "cpu_core_seconds_per_second": 0.0003390726,
+          "detail": "time range cover 300s: 4.08 + 11.00 tumbling windows of states per level; x 0.2000/s; holds 62 bytes for 1.695 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "TimeRangeCover",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 1.659163,
+          "query_ms_per_step": 1.695363,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -203,15 +203,15 @@
           "timing": "query_time"
         },
         "2": {
-          "cost_per_second": 1.2368400167e-7,
+          "cost_per_second": 1.26382561707e-7,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.011,
-          "detail": "time range 100s: 100 tumbling windows of states; x 1.0000/s; holds 132 bytes for 11.000 ms",
+          "cpu_core_seconds_per_second": 0.01124,
+          "detail": "time range 100s: 100 tumbling windows of states; x 1.0000/s; holds 132 bytes for 11.240 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "TimeRange",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 11.0,
+          "query_ms_per_step": 11.24,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -317,25 +317,25 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 207987715.625,
-        "cpu_ops_per_second": 858500142.6,
+        "average_memory_bytes": 207987715.657,
+        "cpu_ops_per_second": 858747382.6,
         "disk_bytes": 0,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 1.0,
-            "latency_ms": 880.91,
+            "latency_ms": 881.15,
             "precompute_execution_ms": 25.0,
             "precompute_queueing_ms": 72.0,
-            "query_execution_ms": 783.91
+            "query_execution_ms": 784.15
           },
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.2,
-            "latency_ms": 215.000713,
+            "latency_ms": 215.036913,
             "precompute_execution_ms": 15.0,
             "precompute_queueing_ms": 82.0,
-            "query_execution_ms": 118.000713
+            "query_execution_ms": 118.036913
           }
         ],
         "peak_cpu_cores": 3,
@@ -351,7 +351,7 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.8075101426,
+            "predicted_busy_thread_seconds_per_second": 0.8077573826,
             "recommended_threads": 2
           }
         },

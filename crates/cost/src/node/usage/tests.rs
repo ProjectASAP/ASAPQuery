@@ -131,6 +131,7 @@ fn a_merge_over_a_chain_s_windows_outputs_one_state_per_group() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: Some(60_000),
+            chain_windows_stored: true,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -173,6 +174,69 @@ fn a_merge_over_a_chain_s_windows_outputs_one_state_per_group() {
             .starts_with("merge 5000 states into 1000;"),
         "{}",
         merge_usage.cost.detail
+    );
+}
+
+/// A 5m `TimeRange` over a chain of 60 s windows of 1,000 states charges
+/// each state's read (11 operations) and, when the chain's windows are
+/// stored one batch each (built at ingestion time), each window's read
+/// (2,400): 55,000 + 12,000 operations. Over a query-time chain, whose
+/// windows are one batch, the states only.
+#[test]
+fn a_time_range_charges_each_window_read_from_a_store() {
+    let settings = CostInputs::default();
+    let data = DataWorkload::default();
+    let chain = node(Payload::ASAP(ASAPOp::SummaryTumblingWindowChain {
+        child: 0,
+        summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::PerEntity,
+        filter: None,
+        tumbling_window_width_ms: 60_000,
+    }));
+    let windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(Duration::from_secs(300)),
+        kind: TimeRangeKind::Range,
+        child: 0,
+    }));
+    let cpu_with = |stored: bool| {
+        let chain_output = ProducerOutput {
+            payload: &chain.payload,
+            output_schema: &chain.output_schema,
+            output_facts: OutputFacts {
+                statistics: EdgeStatistics {
+                    rows: 1_000,
+                    bytes: 16_000,
+                },
+                sources: BTreeSet::new(),
+                family: StateFamily::Exact(&ExactKind::Sum),
+                unchanged_columns: BTreeSet::new(),
+                tumbling_windows: 1.0,
+                chain_tumbling_window_width_ms: Some(60_000),
+                chain_windows_stored: stored,
+                raw_rows_span_ms: None,
+                raw_rows_per_ms: None,
+                folded_per_row: None,
+                raw_rows_short_of_range: None,
+                state_data_span_ms: None,
+                raw_rows_shifted_back_ms: 0,
+                raw_rows_retained_at_ingestion: false,
+                states_last_merged: false,
+                state_input_rows: None,
+                kept_values_per_column: BTreeMap::new(),
+                key_group_count_bound: None,
+                selected_by_hole: None,
+            },
+        };
+        usage_and_cost(&windows, &[chain_output], None, &data, &settings)
+            .cost
+            .cpu_core_seconds_per_second
+    };
+    let (stored, query_time) = (cpu_with(true), cpu_with(false));
+    let ratio = (stored - query_time) / query_time;
+    assert!(
+        (ratio - 12_000.0 / 55_000.0).abs() < 1e-9,
+        "{stored} vs {query_time}"
     );
 }
 
@@ -240,6 +304,7 @@ fn an_operator_keeping_its_input_window_over_a_chain_or_its_windows_selects_what
                 unchanged_columns: BTreeSet::new(),
                 tumbling_windows: 1.0,
                 chain_tumbling_window_width_ms: Some(60_000),
+                chain_windows_stored: true,
                 raw_rows_span_ms: None,
                 raw_rows_per_ms: None,
                 folded_per_row: None,
@@ -300,6 +365,7 @@ fn a_merge_over_a_chain_s_windows_is_costed_by_the_chain_s_family() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 5.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -376,6 +442,7 @@ fn a_project_or_filter_over_states_passes_their_family_on() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -462,6 +529,7 @@ fn a_merge_over_a_rate_chain_s_windows_is_costed_by_the_rate_accumulator() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 5.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -537,6 +605,7 @@ fn raw_rows<'a>(
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: Some(span_ms),
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -804,6 +873,7 @@ fn a_query_time_chain_pays_the_time_range_over_the_rows_it_reads() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -1044,6 +1114,7 @@ fn a_merge_reading_one_state_per_group_passes_it_through() {
                 unchanged_columns: BTreeSet::new(),
                 tumbling_windows: 1.0,
                 chain_tumbling_window_width_ms: None,
+                chain_windows_stored: false,
                 raw_rows_span_ms: None,
                 raw_rows_per_ms: None,
                 folded_per_row: None,
@@ -1680,6 +1751,7 @@ fn a_kmv_rollup_merge_costs_per_hash_it_inserts() {
             unchanged_columns: ["region", "service"].into(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -1762,6 +1834,7 @@ fn a_rollup_merges_its_states_when_its_group_estimate_ties_its_input() {
             unchanged_columns: ["region", "service"].into(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -1836,6 +1909,7 @@ fn query_time_memory_is_held_only_while_the_node_computes() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -1986,6 +2060,7 @@ fn a_view_without_retention_is_not_costed() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2075,6 +2150,7 @@ fn a_view_over_an_ingestion_time_chain_keeps_one_output_per_chain_window() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: Some(60_000),
+            chain_windows_stored: true,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2146,6 +2222,7 @@ fn ddsketch_build_cost(
             unchanged_columns,
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2373,6 +2450,7 @@ fn ddsketch_assumed_facts_over_sources(
             unchanged_columns: BTreeSet::from(["ts", "value"]),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             state_input_rows: None,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
@@ -2568,6 +2646,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2696,6 +2775,7 @@ fn a_finalize_charges_each_group_its_measured_time() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2750,6 +2830,7 @@ fn a_per_series_aggregate_charges_the_labels_it_carries() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2876,6 +2957,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 360.0,
             chain_tumbling_window_width_ms: Some(10_000),
+            chain_windows_stored: true,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2898,6 +2980,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             },
             tumbling_windows: 60.0,
             chain_tumbling_window_width_ms: Some(60_000),
+            chain_windows_stored: true,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -2981,6 +3064,7 @@ fn kll_estimate_us_per_group(producer: Payload, rows_per_state: u64, state_bytes
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -3548,6 +3632,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 unchanged_columns: BTreeSet::new(),
                 tumbling_windows: 1.0,
                 chain_tumbling_window_width_ms: Some(60_000),
+                chain_windows_stored: true,
                 raw_rows_span_ms: None,
                 raw_rows_per_ms: None,
                 folded_per_row: None,
@@ -3694,6 +3779,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 unchanged_columns: ["region", "service"].into(),
                 tumbling_windows: 1.0,
                 chain_tumbling_window_width_ms: None,
+                chain_windows_stored: false,
                 raw_rows_span_ms: None,
                 raw_rows_per_ms: None,
                 folded_per_row: None,
@@ -3776,6 +3862,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                     unchanged_columns: BTreeSet::new(),
                     tumbling_windows: 1.0,
                     chain_tumbling_window_width_ms: None,
+                    chain_windows_stored: false,
                     raw_rows_span_ms: None,
                     raw_rows_per_ms: None,
                     folded_per_row: None,
@@ -3821,6 +3908,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 unchanged_columns: BTreeSet::new(),
                 tumbling_windows: 1.0,
                 chain_tumbling_window_width_ms: None,
+                chain_windows_stored: false,
                 raw_rows_span_ms: None,
                 raw_rows_per_ms: None,
                 folded_per_row: None,
@@ -4043,6 +4131,7 @@ fn rows_of<'a>(producer: &'a PhysicalASAPDAGNode, rows: u64) -> ProducerOutput<'
             unchanged_columns: BTreeSet::new(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             state_input_rows: None,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
@@ -4264,6 +4353,7 @@ fn counter_sketch_charges_ms(shape: &CounterSketchShape) -> CounterSketchCharges
             unchanged_columns: ["g", "key", "value"].into(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -4542,6 +4632,7 @@ fn a_ddsketch_build_holds_open_states_and_keeps_sealed_ones() {
             unchanged_columns: BTreeSet::from(["ts", "value"]),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             state_input_rows: None,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
@@ -4623,6 +4714,7 @@ fn a_measured_ddsketch_state_size_replaces_the_estimate() {
             unchanged_columns: BTreeSet::from(["ts", "value"]),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             state_input_rows: None,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
@@ -5616,6 +5708,7 @@ fn a_merge_by_key_over_a_filtered_state_merges_the_kept_states() {
             unchanged_columns: ["host", "user"].into(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,
@@ -6225,6 +6318,7 @@ fn produced_rows<'a>(
                 .collect(),
             tumbling_windows: 1.0,
             chain_tumbling_window_width_ms: None,
+            chain_windows_stored: false,
             raw_rows_span_ms: None,
             raw_rows_per_ms: None,
             folded_per_row: None,

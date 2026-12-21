@@ -50,7 +50,7 @@ fn every_per_unit_constant_has_a_cost_constant() {
         .iter()
         .map(|constant| format!("{constant:?}"))
         .collect();
-    assert_eq!(defined.len(), 54, "{defined:?}");
+    assert_eq!(defined.len(), 55, "{defined:?}");
     assert_eq!(
         defined.difference(&variants).collect::<Vec<_>>(),
         Vec::<&String>::new(),
@@ -103,11 +103,12 @@ fn cost_constant_json_names_are_the_full_snake_case_list() {
 }
 
 /// Every constant's JSON name, in declaration order.
-const JSON_NAMES: [&str; 54] = [
+const JSON_NAMES: [&str; 55] = [
     "scan_operations_per_row",
     "filter_operations_per_row",
     "filter_operations_per_row_per_compared_value",
     "time_range_operations_per_row",
+    "time_range_operations_per_window",
     "operations_per_group_per_raw_batch",
     "chain_operations_per_arriving_row",
     "hash_aggregate_operations_per_row",
