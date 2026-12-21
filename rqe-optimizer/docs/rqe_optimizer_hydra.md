@@ -225,7 +225,7 @@ Code this needs, in order: `FamilyProperties` for the four other variants;
 the new property and the Hydra branch in `is_eligible` and
 `build_all_candidates_unpruned`; Hydra in `Capability::families` and
 `DEPLOYABLE_FAMILIES`; the saturation lookup keyed as in §2.4; cost-table
-rows. AutoSketch keeps skipping Hydra (sketch-bench#159).
+rows. AutoSketch keeps skipping Hydra (#946).
 
 ## 5. What sketch-bench must add
 

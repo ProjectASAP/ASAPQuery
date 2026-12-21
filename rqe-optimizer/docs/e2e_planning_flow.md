@@ -45,7 +45,7 @@ Each one is a single statistic that is evaluated every `T` over the last `S`:
 | `metric` | The metric it reads; must have an entry in `WorkloadFacts` |
 | `spatial_filter` | Must be empty for now. `validate_facts` rejects filters until facts carry per-filter cardinality |
 | `grouping_labels` | `G`, the `by (...)` labels; empty for a whole-metric aggregate |
-| `accuracy_sla` | Bound on the family's own accuracy metric. It is a ceiling for errors and a floor for top-k precision (sketch-bench#172) |
+| `accuracy_sla` | Bound on the family's own accuracy metric. It is a ceiling for errors and a floor for top-k precision (#947) |
 | `latency_sla_ms` | Optional ceiling on the modeled query latency. Only the MILP enforces it |
 
 A PromQL query expands into one RAQE per statistic. For example, a query
