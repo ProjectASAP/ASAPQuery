@@ -77,7 +77,7 @@
 //     verifying that and measuring what the rule saves.
 //
 // With a selected plan, the run also compiles it on the Planner's executor
-// (`InstallablePlan::check_compiles`) and reports the result: the document's
+// (`asap_planner::check_plan_compiles`) and reports the result: the document's
 // `planner_executor_can_run`, and when the executor cannot run the plan a
 // line `note: the Planner's executor cannot run this plan: <reason>` on
 // standard error. The result never blocks the plan file or the exit status:
@@ -447,7 +447,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     let executor_can_run = installable
         .as_ref()
         .and_then(|installable| installable.as_ref().ok())
-        .map(InstallablePlan::check_compiles);
+        .map(asap_planner::check_plan_compiles);
     // Its materialized views, as `plan_installable` derives them.
     let materialized_views = installable.as_ref().map(|installable| {
         let plan = installable.as_ref().map_err(Clone::clone)?;

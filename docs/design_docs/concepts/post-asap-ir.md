@@ -212,7 +212,8 @@ computed, not which physical operators execute it. Planning builds and shares
 converts a selected, timed tree into a `PhysicalASAPDAG` with stable node IDs
 and typed edges (`compile_physical_asap_workload` does the same for a batch,
 with one root per query). The plan file a runtime installs,
-`asap_planner::InstallablePlan`, carries the selected DAG with the query
+`asap_types::plan::installable_plan::InstallablePlan` (re-exported as
+`asap_planner::InstallablePlan`), carries the selected DAG with the query
 texts and the free variables they read (each free variable's domain, binder and reader nodes),
 versioned as a whole by `wire_version` (`INSTALLABLE_PLAN_WIRE_VERSION`).
 Physical compilation consumes `PhysicalASAPDAG` and produces a separate

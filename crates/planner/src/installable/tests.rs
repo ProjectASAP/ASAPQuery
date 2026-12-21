@@ -1,12 +1,13 @@
 use super::*;
 use asap_types::ir::Slot;
+use asap_types::plan::materialized_view::InstallableDagError;
 use asap_types::summary_type::{SketchAlgorithm, StatisticKind, SupportedSummary};
 use std::rc::Rc;
 
 thread_local! {
     /// The plan nodes handed to the executor's compiler by the views'
     /// refreshes in [`installable_plan_of`] and
-    /// [`InstallablePlan::check_compiles`], summed over their compiles.
+    /// [`check_plan_compiles`], summed over their compiles.
     pub(super) static COMPILED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -16,7 +17,7 @@ thread_local! {
 /// over the nodes below its views, and the whole plan's checks run once,
 /// so the nodes handed to the executor grow with the plan, not with the
 /// plan times its views. The count covers both an installation and
-/// `check_compiles`.
+/// `check_plan_compiles`.
 #[tokio::test]
 async fn view_refreshes_compile_only_the_nodes_below_them() {
     let workload: crate::PlanningWorkload = serde_json::from_str(
@@ -45,13 +46,13 @@ async fn view_refreshes_compile_only_the_nodes_below_them() {
     .expect("a plan");
     let nodes = plan.dag.nodes.len();
     let views = plan.materialized_views().unwrap().len();
-    // Measure one installation and one `check_compiles`, independently of
+    // Measure one installation and one `check_plan_compiles`, independently of
     // how many candidates the optimizer explored before selecting this DAG.
     COMPILED_NODES.with(|count| count.set(0));
     let rebuilt = InstallablePlan::of_dag(plan.dag.clone(), plan.query_texts.clone(), &[]).unwrap();
     assert_eq!(rebuilt.materialized_views().unwrap().len(), views);
-    rebuilt.check_compiles().unwrap();
-    plan.check_compiles().unwrap();
+    check_plan_compiles(&rebuilt).unwrap();
+    check_plan_compiles(&plan).unwrap();
     let compiled = COMPILED_NODES.with(std::cell::Cell::get);
     assert!(
         compiled <= 6 * nodes,
@@ -212,7 +213,7 @@ fn a_chain_is_installed_as_one_view() {
         })
     );
     assert!(plan.raw_data_retention().unwrap().is_empty());
-    plan.check_compiles().unwrap();
+    check_plan_compiles(&plan).unwrap();
 }
 
 /// Stage 3 sets each view's retention; installation checks it: a view
@@ -386,7 +387,7 @@ fn a_root_time_shift_is_read_whole_by_the_installer_not_by_the_cost() {
 /// `absent_over_time(data[1m])` every 10 s, exact: Stages 1-3
 /// plan it, but the Planner's executor has no `absent_over_time` kernel.
 /// [`InstallablePlan::of_dag`] still returns the plan, validated, for any
-/// runtime; [`InstallablePlan::check_compiles`] reports the executor's gap,
+/// runtime; [`check_plan_compiles`] reports the executor's gap,
 /// and [`installable_plan_of`] (what `plan_installable` returns) refuses it.
 #[tokio::test]
 async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it() {
@@ -414,7 +415,7 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     plan.validate().unwrap();
     // Precondition: an executor-only gap. Once the executor runs
     // `absent_over_time`, pick another query it plans but cannot compile.
-    assert!(plan.check_compiles().is_err());
+    assert!(check_plan_compiles(&plan).is_err());
     let entries: Vec<_> = workload.query_workload.entries().collect();
     let refused = installable_plan_of(output.plan.clone(), &entries, &[]).unwrap_err();
     assert!(

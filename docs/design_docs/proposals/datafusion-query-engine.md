@@ -29,7 +29,7 @@ ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus 
 The crate is `crates/query-time-batch-engine`, package `asap-query-time-batch-engine`.
 
 
-The executor stays until the new crate compiles the same plans. Then `plan_installable`'s compile check (`check_compiles`) switches to the new crate, and the executor is deleted.
+The executor stays until the new crate compiles the same plans. Then `plan_installable`'s compile check (`check_plan_compiles`) switches to the new crate, and the executor is deleted.
 
 - **Kept from the executor:** the sketch kernels, the PromQL semantics code, and the test cases.
 - **Why not rewrite in place:** the executor's core abstractions are exactly what this replaces: `Batch` with its state columns, `PhysicalOperator::start`, and its single-threaded streams.
@@ -197,7 +197,7 @@ Each step is a short stack of PRs; each PR compiles and passes tests. Progress i
 | S5. Sketches | `Sketch` trait and handle registry (D5); sketch functions; view-read leaf; the test switch that treats every view as `OnFirstRead`; saving `OnFirstRead` views (D9) | sketch plans from the corpus |
 | S6. Views from precompute | ASAPQuery's `ViewStore` over the precompute engine's output | depends on the precompute work |
 | S7. SQL | joins, set operations, window functions, SQL matching | SQL corpus plans |
-| S8. Switch-over | `check_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery query engine are deleted | — |
+| S8. Switch-over | `check_plan_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery query engine are deleted | — |
 
 **Why S4 comes before sketches:** a plan with no views should match Prometheus exactly, apart from D13's known differences. So the existing differential suites strictly check S1–S3's time handling and PromQL semantics, where the executor's bugs were, before sketch error makes every comparison approximate.
 
@@ -212,7 +212,7 @@ Each step is a short stack of PRs; each PR compiles and passes tests. Progress i
 - **No memory limit, timeout or spilling for now.** A runaway batch can take down the process; that is acceptable while only we run it. Per-batch memory pools and timeouts come later.
 - **The engine returns errors; ASAPQuery's dispatcher decides what to do with them.** The engine returns `NotReady` or `Err` per query and never falls back itself.
 - **In ASAPQuery, every per-query failure goes to the fallback:** no matching root (D10), `NotReady` (D2), and engine errors such as a kernel error, a type mismatch or an internal error (the engine-boundaries doc's I12). Each is marked as fallback in the response and counted by cause, so engine bugs stay visible in logs and counters rather than as failed queries. Only a failing fallback is an error response.
-- **At install, a plan the engine cannot compile is refused as a whole,** never installed in part. Until S8, the planner's `check_compiles` still uses the old executor, so a plan can pass the planner and still be refused here.
+- **At install, a plan the engine cannot compile is refused as a whole,** never installed in part. Until S8, the planner's `check_plan_compiles` still uses the old executor, so a plan can pass the planner and still be refused here.
 
 ### D17. Standalone scalar queries are out of scope for now
 

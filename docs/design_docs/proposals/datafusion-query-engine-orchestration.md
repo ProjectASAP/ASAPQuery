@@ -59,7 +59,7 @@ These are settled while implementing; each has one owner and changes in one plac
 | ASAPQuery | **W1 (S4).** `QueryEngine` implementation wrapping the new crate, raw-data plans only | E4a–c, engine-boundaries steps 5–7, raw data available | The integration point |
 | ASAPQuery | **W2.** A `promql-compliance` harness mode that plans with ASAPPlanner and runs the new engine (D12) | W1 | |
 | ASAPQuery | **W3 (S6).** Views from the ingest engine | engine-boundaries step 8, E5a | The precompute track |
-| Finish | **S8.** `check_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery engines are deleted (engine-boundaries step 14) | all | |
+| Finish | **S8.** `check_plan_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery engines are deleted (engine-boundaries step 14) | all | |
 
 ## What runs in parallel
 

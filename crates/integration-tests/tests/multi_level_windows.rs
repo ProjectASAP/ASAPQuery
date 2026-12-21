@@ -193,7 +193,7 @@ async fn installable_plan_round_trips_levels() {
     // candidate), so the plan read back writes the same file.
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
     assert!(text.contains("SummaryMergeWindows") && text.contains("TimeRangeCover"));
-    read.check_compiles().unwrap();
+    asap_planner::check_plan_compiles(&read).unwrap();
 }
 
 /// A deployment that runs neither operator excludes both; its plans then

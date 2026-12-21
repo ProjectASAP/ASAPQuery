@@ -2527,7 +2527,10 @@ fn a_plan_the_executor_cannot_run_is_written_with_a_note() {
     let plan = read_plan_file(file.path());
     assert_eq!(plan.query_texts, [query]);
     assert!(is_the_selected_plan(&plan, &document));
-    assert_eq!(plan.check_compiles().unwrap_err(), reason);
+    assert_eq!(
+        asap_planner::check_plan_compiles(&plan).unwrap_err(),
+        reason
+    );
 }
 
 /// When Stage 3 selects no plan (example 3b under cost model 2, which plan

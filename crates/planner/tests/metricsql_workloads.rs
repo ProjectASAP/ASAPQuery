@@ -131,7 +131,7 @@ async fn metricsql_queries_plan_and_install() {
     for query in QUERIES {
         let installed = plan_metricsql(query, INGESTING)
             .await
-            .and_then(|plan| plan.check_compiles());
+            .and_then(|plan| asap_planner::check_plan_compiles(&plan));
         if let Err(error) = installed {
             failures.push(format!("{query}: {error}"));
         }

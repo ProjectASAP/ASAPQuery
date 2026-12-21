@@ -73,13 +73,12 @@ impl InstalledPlan {
         query_ids: Vec<String>,
         workload: &WorkloadSpec,
     ) -> Result<Self, EngineError> {
-        let query_run = plan.compile_query_run().map_err(not_executable)?;
+        let query_run = asap_planner::compile_query_run(&plan).map_err(not_executable)?;
         let groups = plan.ingestion_refresh_groups().map_err(not_executable)?;
         let mut refreshes = Vec::with_capacity(groups.len());
         for group in &groups {
-            let compiled = plan
-                .compile_ingestion_refresh(group)
-                .map_err(not_executable)?;
+            let compiled =
+                asap_planner::compile_ingestion_refresh(&plan, group).map_err(not_executable)?;
             let first = group.views[0].node_id;
             let window = group
                 .refresh_window
