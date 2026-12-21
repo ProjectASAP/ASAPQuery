@@ -307,6 +307,18 @@ impl GroupTable {
                     parts.memory_bytes = parts.memory_bytes - before + cached.memory_bytes();
                     Ok(part)
                 };
+            // Without nulls, one pass over the keys: a cached entry is a
+            // slot read, the rest are resolved once each.
+            if keys.null_count() == 0 {
+                let mut out = Vec::with_capacity(rows);
+                for &entry in keys.values().iter() {
+                    out.push(match parts.dictionaries[0].get(entry) {
+                        Some(part) => part,
+                        None => lookup(entry, parts, &mut key)?,
+                    });
+                }
+                return Ok(out);
+            }
             return (0..rows)
                 .map(|row| {
                     if keys.is_null(row) {
@@ -618,6 +630,42 @@ mod tests {
                 assert!(rows.iter().all(|&row| ids[row] == *group), "{columns:?}");
             }
         }
+    }
+
+    // Batches without null keys, sharing one dictionary (windows of one
+    // view) or not, group as their texts do: each text one group, the same
+    // across batches.
+    #[test]
+    fn null_free_dictionary_batches_group_by_text() {
+        let schema = Arc::new(Schema {
+            fields: vec![Field {
+                name: "identity".into(),
+                dtype: FieldDataType::Plain(DataType::Utf8),
+                nullable: false,
+            }],
+            time_index: None,
+            unique_keys: vec![],
+            closed: false,
+        });
+        let batch = |texts: &[&str]| {
+            let rows = texts
+                .iter()
+                .map(|text| vec![Value::Utf8((*text).into())])
+                .collect();
+            Batch::try_new(schema.clone(), rows).unwrap()
+        };
+        let shared = batch(&["b", "a", "b", "c"]);
+        let other = batch(&["c", "d", "a"]);
+        let mut table = GroupTable::new(vec![0]);
+        let mut ids = Vec::new();
+        for window in [&shared, &shared, &other, &shared] {
+            ids.push(table.group_ids(window).unwrap());
+        }
+        assert_eq!(ids[0], vec![0, 1, 0, 2]);
+        assert_eq!(ids[1], ids[0]);
+        assert_eq!(ids[2], vec![2, 3, 1]);
+        assert_eq!(ids[3], ids[0]);
+        assert_eq!(table.len(), 4);
     }
 
     // A group's labels are its own first row's values, as the row operators

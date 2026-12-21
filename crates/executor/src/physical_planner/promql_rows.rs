@@ -1,6 +1,7 @@
 //! A bounded PromQL source row carries the entire label set, not just labels
 //! mentioned by the query. The source adapter owns this lossless encoding.
 use super::*;
+use std::borrow::Cow;
 
 /// Not a legal PromQL label name, so it cannot shadow a user label.
 pub use planner_types::ir::schema::PROMQL_SERIES_IDENTITY as SERIES_IDENTITY_COLUMN;
@@ -252,43 +253,46 @@ fn json_string_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// The value of label `name` in the canonical series identity `identity`
-/// ([`encode_series_identity`]), unescaped; `None` when it has no such
-/// label. Compares the name tokens in place and unescapes only the value
-/// it returns.
-pub fn series_identity_value(identity: &str, name: &str) -> Result<Option<String>, Error> {
+/// One label of a series identity, name and value unescaped.
+pub type LabelPair<'a> = (Cow<'a, str>, Cow<'a, str>);
+
+/// The labels of the canonical series identity `identity`
+/// ([`encode_series_identity`]) in its order, each name and value
+/// unescaped, borrowed from `identity` when it has no escape: one scan for
+/// every label.
+pub fn series_identity_pairs(identity: &str) -> Result<Vec<LabelPair<'_>>, Error> {
     let not_canonical = || invalid("series identity is not canonically encoded");
     let bytes = identity.as_bytes();
-    let string_end = |start: usize| json_string_end(bytes, start);
+    // The JSON string token from `at`, unescaped; `at` moves past it.
+    let token = |at: &mut usize| -> Result<Cow<'_, str>, Error> {
+        let end = json_string_end(bytes, *at).ok_or_else(not_canonical)?;
+        let text = &identity[*at + 1..end - 1];
+        if text.contains('\\') {
+            return canonical_json_string(identity, at)
+                .map(Cow::Owned)
+                .ok_or_else(not_canonical);
+        }
+        *at = end;
+        Ok(Cow::Borrowed(text))
+    };
     if bytes.first() != Some(&b'{') {
         return Err(not_canonical());
     }
+    let mut pairs = Vec::new();
     let mut at = 1;
-    if bytes.get(at) == Some(&b'}') {
-        return Ok(None);
+    if bytes.get(at) == Some(&b'}') && at + 1 == bytes.len() {
+        return Ok(pairs);
     }
     loop {
-        let name_end = string_end(at).ok_or_else(not_canonical)?;
-        let token = &identity[at + 1..name_end - 1];
-        let matches = if token.contains('\\') {
-            let mut probe = at;
-            canonical_json_string(identity, &mut probe).ok_or_else(not_canonical)? == name
-        } else {
-            token == name
-        };
-        if bytes.get(name_end) != Some(&b':') {
+        let name = token(&mut at)?;
+        if bytes.get(at) != Some(&b':') {
             return Err(not_canonical());
         }
-        at = name_end + 1;
-        if matches {
-            return canonical_json_string(identity, &mut at)
-                .map(Some)
-                .ok_or_else(not_canonical);
-        }
-        at = string_end(at).ok_or_else(not_canonical)?;
+        at += 1;
+        pairs.push((name, token(&mut at)?));
         match bytes.get(at) {
             Some(b',') => at += 1,
-            Some(b'}') => return Ok(None),
+            Some(b'}') if at + 1 == bytes.len() => return Ok(pairs),
             _ => return Err(not_canonical()),
         }
     }
@@ -422,6 +426,20 @@ mod tests {
             }
             assert_eq!(series_identity_without(identity, &every).unwrap(), "{}");
             assert_eq!(series_identity_without(identity, &[]).unwrap(), *identity);
+            // Every label in one scan, as decoding reads them.
+            let pairs: Vec<(String, String)> = series_identity_pairs(identity)
+                .unwrap()
+                .into_iter()
+                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                .collect();
+            let decoded: Vec<(String, String)> = decode_series_identity(identity)
+                .unwrap()
+                .into_iter()
+                .collect();
+            assert_eq!(pairs, decoded, "{identity}");
+        }
+        for malformed in ["", "{", "{\"a\"}", "{\"a\":\"b\"", "{\"a\":\"b\"}x", "[]"] {
+            assert!(series_identity_pairs(malformed).is_err(), "{malformed}");
         }
     }
 
