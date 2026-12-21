@@ -140,42 +140,51 @@ Rules:
 
 ### Dependency graph
 
-```text
-crate          depends on
--------------  --------------------------------------------------
-planner        asap-planner, asap-collector-contract (capabilities, collector-views file), otlp (the promoted resource attributes the file carries)
-adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, whose protobuf reader and series cache otlp reuses, and whose `SampleBuilder` file builds samples with); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
-precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header, view match keys)
-storage        internal-metrics, asap-executor, asap_sketchlib
-query          common, storage, internal-metrics, asap-executor
-common         asap-planner and asap-types (plan types; asap-planner itself builds on the executor), asap-collector-contract (`ViewMatchKey`)
-internal-metrics  nothing in this workspace (a leaf)
-data-plane     common, precompute, storage, query, internal-metrics, every adapter (wiring only), asap-collector-contract (collector-views file)
-```
+The goal is the fewest dependencies each crate needs. The test
+`crates/data-plane/tests/crate_graph.rs` checks every `[dependencies]` and
+`[dev-dependencies]` edge on every PR, from `cargo metadata`, against these
+rules:
 
-- `common` depends on ASAPPlanner's plan types (`InstallablePlan`,
-  `PhysicalASAPDAG`, `QueryLanguage`, …) and the collector contract's
-  `ViewMatchKey`, never on the executor's runtime.
-  This is #935's decision 1.
+| Role | Crates | May depend on (workspace) | May use pinned ASAPPlanner crates |
+|---|---|---|---|
+| Leaves | `common`, `internal_metrics` | nothing | `common`: at most `asap-types`; `internal_metrics`: none |
+| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `prometheus_remote_write` (the shared sample decoding) | none |
+| Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common` | none |
+| Storage engine | `storage` | `common`, `internal_metrics` | `asap-executor` (it implements `DataStore`) |
+| Engines | `precompute` (ingest engine), `query` (query engine) | `common`, `internal_metrics`, `storage`; never each other, never an adapter | `asap-executor`; the ingest engine also `asap-collector-contract` |
+| Planner integration | `control_plane` (`crates/planner`) | `common` | `asap-planner`, `asap-types`, `asap-collector-contract` |
+| Server wiring | `data_plane` | everything | any |
+| Tests (`[dev-dependencies]`) | | the engines and `data_plane` may also use `control_plane` to plan test workloads; nothing depends on `data_plane` | any |
+
+`internal_metrics` is a shared leaf: the storage engine and both engines
+each depend on it directly, not through `storage`. An edge to `storage`
+comes from real store reads or writes: both engines read its copy-on-write
+snapshot and the executor's record batches, and the ingest engine writes
+the views.
+
+The test lists the edges the rules forbid but the workspace still has,
+each with the change that removes it, and fails when an entry is no longer
+needed, so the list only shrinks:
+
+| Edge | Why it exists | Removed when |
+|---|---|---|
+| `common` → `asap-planner` | `common` re-exports planner types, and `InstalledPlan` holds `InstallablePlan`; every adapter compiles ASAPPlanner through it | `common` keeps only boundary types, with `InstallablePlan` from `asap-types` |
+| `common` → `asap-collector-contract` | the collector view-state types (`ViewStateBatch`) live in `common` | they move to the ingest engine's collector module |
+| `otlp` → `asap-collector-contract` | the adapter decodes collector-built view states inside OTLP requests | view-key and state decoding move to the ingest engine's collector module; the adapter hands over raw payloads |
+| `control_plane` → `otlp` | the planner integration uses the collector view-key format | as above |
+| `storage` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
+| `elastic_http` (the crate) | Elasticsearch routes; Elasticsearch DSL is out of v1 | the crate is deleted |
+
 - Adapters never see an engine or a store. In ASAPQuery, adapters depend
   on the whole engine crate (#935, "Not solved"); a separate `common` crate
-  closes that here. The ingest adapters decode samples into the caller's
-  types (below), so `prometheus-remote-write` depends on nothing in the
-  workspace, `victoriametrics-remote-write` only on
-  `prometheus-remote-write`, whose protobuf it reads (zstd-compressed
-  instead of snappy), and `otlp` on `prometheus-remote-write`, whose
-  `SampleBuilder`, in-place protobuf reader and series cache its decoder
-  uses, on `common`, for the collector view states it decodes
-  (`ViewStateBatch`, docs/design/collector-sketch-ingest.md), and on
-  `asap-collector-contract`, for the view metadata keys, sequence frame
-  and label rules.
-- `planner` is a dev-dependency of `data-plane`, `precompute` and
-  `query` only: their tests plan workloads with it.
-- `precompute` and `query` do not depend on each other. Both depend on
-  `storage` directly: they read its copy-on-write snapshot and the
-  executor's record batches. There is no store trait, and no engine trait:
-  each has one implementation, and a trait is added with its second
-  implementation (decision 4).
+  closes that here. The ingestion adapters decode samples into the
+  caller's types (below), so `prometheus-remote-write` depends on nothing in
+  the workspace, `victoriametrics-remote-write` reads its protobuf
+  (zstd-compressed instead of snappy), and `otlp` uses its `SampleBuilder`,
+  in-place protobuf reader and series cache.
+- The engines do not depend on each other. There is no store trait, and
+  no engine trait: each has one implementation, and a trait is added with
+  its second implementation (decision 4).
 - Only `data-plane` knows every crate. It builds the stores, hands them to
   both engines, and owns `PlanInstaller` and `QueryDispatcher`.
 
