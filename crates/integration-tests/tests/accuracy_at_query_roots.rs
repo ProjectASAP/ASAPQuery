@@ -293,6 +293,38 @@ fn an_or_of_two_quantiles_reads_sketches() {
     }
 }
 
+/// `topk(2, quantile_over_time(0.9, latency[5m]))` at relative 0.05 with
+/// δ = 0.01, no raw data kept: PromQL `topk` lowers to `Sort` + `Limit`,
+/// and a `Limit` keeps its input's error, so the per-series p90s are read
+/// from sketches. The `Limit` ranks every estimate, so each readout must
+/// fail with at most δ over all of them (0.01 / 1,000).
+#[test]
+fn a_topk_of_quantiles_reads_sketches() {
+    let run = planning_run(
+        workload(
+            &[(
+                "topk(2, quantile_over_time(0.9, latency[5m]))",
+                r#"{"accuracy_metric": "relative", "max_error": 0.05, "failure_probability": 0.01}"#,
+            )],
+            LATENCY_SERIES,
+        ),
+        false,
+    );
+    let (_, selection) = run.selection.as_ref().expect("a plan is selected");
+    assert_eq!(
+        selection.accepted_accuracy_per_query[0].to_string(),
+        "accepted relative (DDSketch)"
+    );
+    let levels = readout_failure_probabilities(&run);
+    assert!(!levels.is_empty());
+    for level in levels {
+        assert!(
+            level <= 0.01 / LATENCY_SERIES as f64 * (1.0 + 1e-9),
+            "{level}"
+        );
+    }
+}
+
 /// `max_over_time(latency[5m]) * on() group_left
 /// quantile_over_time(0.99, reference[5m])`, `reference` one series
 /// matched onto each of `latency`'s 1,000 (read exactly), over the

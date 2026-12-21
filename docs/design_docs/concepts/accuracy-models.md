@@ -295,8 +295,9 @@ within its validity cap `b_i` (`ErrorContract::error_factor_per_input` and
 | `+`, `-` | Absolute error, `β = 1` |
 | `/` | Relative error, `β = 1/(1 − b)` on both operands, the denominator capped at `b` |
 | `*` | Relative error, `β = (1 + b, 1)`, the right operand capped at `b` |
-| Sum in absolute error or of values of unknown sign, comparison, ranking, counter rate or increase, any other function | No contract: the edge of an approximate input fails |
+| Sum in absolute error or of values of unknown sign, comparison, a top-k `Aggregate` (a count-ranked top-k, which a heavy-hitter readout answers), a SQL window ranking (`ROW_NUMBER`, `RANK`), counter rate or increase, any other function | No contract: the edge of an approximate input fails |
 | Top-k over a sketch | Checked: the heap size is at least `k`, and the readout's value guarantee meets the requirement; membership has no check of its own |
+| `LIMIT` (after an `ORDER BY`, also of an estimate) | `β = 1` in any metric: each value it keeps is an input value; it reads its input whole and its values count as chosen by estimate, as a top-k readout's; membership has no check of its own |
 
 `b` is `RELATIVE_OPERAND_VALIDITY_CAP`, 0.1, the weakest error of every
 algorithm's list, so it never excludes a listed θ. For relative errors `x`
@@ -529,10 +530,15 @@ contract holds whenever its inputs are within their bounds. So an output
 value misses `ε_q` only if an estimate it depends on misses its bound. Which
 estimates an output value depends on is decided by the data's series and
 keys (labels, group keys, join keys), not by the estimates. The exceptions
-are operators that choose by estimated value: a top-k readout is charged for
-every value it ranks, and any other such operator (a comparison, a `LIMIT`
-after ordering by an estimate) has no contract. An operator keeping or
-taking values by the keys a top-k chose (`p and topk(3, q)`, `p unless
+are operators that choose by estimated value: a top-k readout and a `LIMIT`
+(after an `ORDER BY` an estimate) are charged for every value they rank (a
+`LIMIT` reads its input whole), and any other such operator (a comparison)
+has no contract. This bounds the **values** of the rows they return
+only: which rows they return may differ from the exact top k (a row within
+the error of the k-th value swapped in or out), which no guarantee covers
+yet, and an exact column read over those rows (`avg(other_col)` over the
+top k) can then be off by any amount. An operator keeping or
+taking values by the keys a top-k or a `LIMIT` chose (`p and topk(3, q)`, `p unless
 topk(3, q)`, `topk(3, q) or p`, also through operators reading the top-k
 value by value) depends on every estimate the top-k ranks: that input's
 estimates count even where `β = 0`, and `or` sums its sides' `P`

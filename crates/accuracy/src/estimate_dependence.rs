@@ -41,9 +41,12 @@ pub(crate) fn input_error_reaches_output(
 /// chosen by estimates, so that a consumer keeping or dropping a value by
 /// its labels depends on every estimate that choice read. A top-k readout
 /// chooses its keys by all the estimates it ranks
-/// ([`ranks_by_estimate`]), and an operator reading such an input value by
-/// value ([`inputs_read_value_by_value`]) passes the choice on: `topk(3,
-/// q) * 2` holds the 3 keys the top-k chose. A reduction does not: `sum`
+/// ([`ranks_by_estimate`]), a `LIMIT` the rows of its input's order,
+/// which an `ORDER BY` an estimate sets ([`keeps_rows_by_their_order`];
+/// counted as chosen by estimate whatever its input), and an operator
+/// reading such an input value by value ([`inputs_read_value_by_value`])
+/// passes the choice on: `topk(3, q) * 2` holds the 3 keys the top-k
+/// chose. A reduction does not: `sum`
 /// returns its one value whichever keys it reads. `order` is the memo's
 /// topological order (`Memo::topological_order`).
 ///
@@ -59,6 +62,7 @@ pub fn values_chosen_by_estimate(memo: &Memo, order: &[MemoGroupId]) -> Vec<bool
                 .any(|candidate| {
                     let operator = &candidate.expression.operator;
                     ranks_by_estimate(operator)
+                        || keeps_rows_by_their_order(operator)
                         || inputs_read_value_by_value(operator).is_some_and(|value_by_value| {
                             operator
                                 .children()
@@ -69,6 +73,19 @@ pub fn values_chosen_by_estimate(memo: &Memo, order: &[MemoGroupId]) -> Vec<bool
                 });
     }
     chosen
+}
+
+/// Whether `operator` keeps rows by their position in its input's order:
+/// a `LIMIT`, which after an `ORDER BY` an estimate keeps the rows those
+/// estimates rank first, so each value it keeps depends on every estimate
+/// ranked (it reads its input whole: [`inputs_read_value_by_value`]).
+/// Counting them bounds the values it keeps only: which rows it keeps may
+/// differ from the exact top k (membership is unchecked, #743), and an
+/// exact column read over them can be off by any amount. Counted for
+/// every `LIMIT`, whatever its input reads (conservative): over exact rows
+/// there are no estimates to count.
+fn keeps_rows_by_their_order(operator: &Operator<MemoGroupId>) -> bool {
+    matches!(operator, Operator::NonASAP(NonASAPOp::Limit { .. }))
 }
 
 /// Whether `operator`, a readout, chooses its output values by the

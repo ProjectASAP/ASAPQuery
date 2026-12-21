@@ -118,6 +118,12 @@ async fn plan_for(
 /// `s{i % 3}`, user `i % 50` before the last 5 minutes and `1000 + i % 7`
 /// within them (from 5 minutes before the evaluation on).
 fn rows() -> Vec<Vec<Value>> {
+    rows_with_recent_users(|i| 1000 + i % 7)
+}
+
+/// [`rows`] with user `recent_user(i)` at row `i` within the last 5
+/// minutes.
+fn rows_with_recent_users(recent_user: impl Fn(i64) -> i64) -> Vec<Vec<Value>> {
     (0..20 * 60)
         .map(|i: i64| {
             let ts = EVALUATION_MS - 20 * MINUTE_MS + (i + 1) * 1000;
@@ -125,7 +131,7 @@ fn rows() -> Vec<Vec<Value>> {
             vec![
                 Value::Timestamp(ts),
                 Value::Utf8(format!("s{}", i % 3).into()),
-                Value::Int64(if recent { 1000 + i % 7 } else { i % 50 }),
+                Value::Int64(if recent { recent_user(i) } else { i % 50 }),
                 Value::Float64(i as f64),
             ]
         })
@@ -235,6 +241,11 @@ fn run_bound(
 /// for one refreshed there); then every query answered from the views it
 /// reaches. The answer rows of each query.
 fn run_data_plane(plan: &InstallablePlan) -> Vec<Vec<Vec<Value>>> {
+    run_data_plane_over(plan, rows())
+}
+
+/// [`run_data_plane`] over the table rows `rows`.
+fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec<Vec<Value>>> {
     let dag = &plan.dag;
     let views = plan.materialized_views().unwrap();
     // The table's rows in the schema the plan's scans read.
@@ -248,7 +259,7 @@ fn run_data_plane(plan: &InstallablePlan) -> Vec<Vec<Vec<Value>>> {
             _ => None,
         })
         .expect("the plan scans the table");
-    let table = Batch::try_new(schema, rows()).unwrap();
+    let table = Batch::try_new(schema, rows).unwrap();
     // Each view's states, by node id, each with its data's span: a chain's
     // one per tumbling window its retention keeps, newest last.
     let mut built: BTreeMap<u64, Vec<WindowState>> = BTreeMap::new();
@@ -370,6 +381,38 @@ async fn ingestion_time_tumbling_windows_built_from_table_rows_answer_exactly() 
         .map(|s| (format!("s{s}"), shown(&Value::Int64(57))))
         .collect();
     assert_eq!(by_key(answers[1].clone()), expected);
+}
+
+/// The 2 services with the most distinct users in the last 5 minutes
+/// (`ORDER BY value DESC LIMIT 2` over a distinct count), for a deployment
+/// that keeps no raw data: the per-service distinct counts are read from
+/// sketches kept at ingestion time, and the top 2 are ranked by them. Each
+/// returned value is an estimate within the target (here exact: the sketch
+/// is exact below its capacity). Service `s{k}` has `2 + 3k` users in the
+/// last 5 minutes (`1000 + (i / 3) % (2 + 3k)` over its 100 rows there),
+/// so the answer is `s2` (8) then `s1` (5).
+#[tokio::test]
+async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_data() {
+    let top_two = format!("{DISTINCT_USERS_LAST_5_MINUTES} ORDER BY value DESC LIMIT 2");
+    let plan = plan_without_raw_data(&[&top_two], APPROXIMATE).await;
+    assert!(
+        plan.raw_data_retention().unwrap().is_empty(),
+        "no raw data at query time"
+    );
+    let rows = rows_with_recent_users(|i| 1000 + (i / 3) % (2 + 3 * (i % 3)));
+    let answer: Vec<(String, String)> = run_data_plane_over(&plan, rows)
+        .remove(0)
+        .into_iter()
+        .map(|row| match &row[0] {
+            Value::Utf8(service) => (service.to_string(), shown(&row[1])),
+            other => panic!("key {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        answer,
+        [("s2", 8), ("s1", 5)]
+            .map(|(service, users)| (service.to_string(), shown(&Value::Int64(users))))
+    );
 }
 
 /// Exact row counts over 5 and 15 minutes from ingestion-time state: each

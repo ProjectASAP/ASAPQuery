@@ -480,6 +480,51 @@ fn set_operators_and_relabels_copy_their_inputs_error() {
     }
 }
 
+/// A `LIMIT` keeps input values unchanged, so it passes its input's error
+/// in every metric (β = 1): the top 2 per-job p90s are each within the
+/// readout's bound. Which rows it keeps may be ranked by the estimates (an
+/// `ORDER BY` the p90), so its values count as chosen by estimate, as a
+/// top-k readout's do, and a consumer above depends on every estimate it
+/// ranked.
+#[test]
+fn a_limit_keeps_its_inputs_error_and_chooses_its_values_by_estimate() {
+    let mut memo = Memo::new(&DataWorkload::default());
+    let g1 = memo
+        .find_or_add_group(scan("latency", &[("job", DataType::Utf8)], vec![]))
+        .unwrap();
+    let state = memo
+        .find_or_add_group(Operator::ASAP(ASAPOp::SummaryAgg {
+            child: g1,
+            summary_type: FieldDataType::Sketch(SketchAlgorithm::DDSketch),
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::by(vec![2]),
+            filter: None,
+        }))
+        .unwrap();
+    let readout = asap_types::test_support::memo_builders::group(
+        &mut memo,
+        readout(SketchStatistic::Quantile { q: 0.9 }, state),
+    );
+    let limit = Operator::NonASAP(NonASAPOp::Limit {
+        n: Some(Slot::Value(2)),
+        offset: 0,
+        partition_by: Default::default(),
+        child: readout,
+    });
+    for metric in AccuracyMetric::ALL {
+        assert_eq!(
+            error_contract(&memo, &limit, metric).map(|contract| contract.error_factor_per_input),
+            Some(vec![1.0]),
+            "{metric:?}"
+        );
+    }
+    let limit = asap_types::test_support::memo_builders::group(&mut memo, limit);
+    let order = memo.topological_order().unwrap();
+    let chosen = crate::estimate_dependence::values_chosen_by_estimate(&memo, &order);
+    assert!(chosen[limit.0 as usize]);
+    assert!(!chosen[readout.0 as usize]);
+}
+
 /// A semi- or anti-join with a hole relation on a key copied from a source
 /// keeps or drops whole rows, as a key filter does: a key selection of the
 /// KLL states of `latency` by `job` with `$J` (`job = J.job`) has β = 1 in
