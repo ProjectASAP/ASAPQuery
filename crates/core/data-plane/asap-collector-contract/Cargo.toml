@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 # The rev `asap-precompute-rs` pins; a dependent must pin the same rev, so
 # the planner types it passes in and out are one crate.
-asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "a98bc5dcfe02240f8e3981d1087c46d55c5e51e4", package = "asap-types" }
+asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "efe05d9afc41742922d2a25b166f03e793bb0e24", package = "asap-types" }
 serde = { version = "1", features = ["derive"] }
 # `executor`'s capabilities: the planner's `DeploymentCapabilities` serde
 # with the collector's sketch entries in front.

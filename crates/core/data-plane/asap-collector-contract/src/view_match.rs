@@ -123,7 +123,7 @@ mod tests {
 
     /// A selection's text: one box `{region in ["r0"]}` over `data`.
     const REGION_R0: &str = r#"[{"columns":[{"column":{"source":{"TimeSeries":{"metric":"data"}},"scan_ordinal":0,"column":"region"},"constraint":{"in":[{"Utf8":"r0"}]}}]}]"#;
-    const KEY: &str = r#"{"definition_id":"4a89","window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
+    const KEY: &str = r#"{"definition_id":"4a89","state_format_version":2,"window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
 
     /// The texts read back into the match key they were written from, and
     /// are written back as the same texts.
@@ -177,5 +177,25 @@ mod tests {
         assert!(err.starts_with("asap.view_selection"), "{err}");
         let err = ViewMatchKey::from_metadata_texts("[]", REGION_R0).unwrap_err();
         assert!(err.starts_with("asap.view_state_key"), "{err}");
+    }
+
+    /// A key of states written in another state format (or in format 1,
+    /// before keys named one) is refused: its states would be misread.
+    #[test]
+    fn keys_of_another_state_format_are_refused() {
+        for (key, refusal) in [
+            (
+                KEY.replace(r#""state_format_version":2,"#, ""),
+                "missing field `state_format_version`",
+            ),
+            (
+                KEY.replace(r#""state_format_version":2"#, r#""state_format_version":1"#),
+                "view states written in state format 1, this build reads state format 2",
+            ),
+        ] {
+            let err = ViewMatchKey::from_metadata_texts(&key, REGION_R0).unwrap_err();
+            assert!(err.starts_with("asap.view_state_key"), "{err}");
+            assert!(err.contains(refusal), "{err}");
+        }
     }
 }
