@@ -288,7 +288,8 @@ pub enum InstallableDagError {
     /// Unsatisfiable request: the DAG reads raw data through `TimeRange`
     /// `time_range_node_id` in a shape whose window is not a fixed offset
     /// from the evaluation time (`reason`: a subquery or a `TimeShift`
-    /// above it, or an `@` anchor below it), or that ends after the
+    /// above it, or an `@` anchor below a range run at ingestion time, or
+    /// below a chain), or that ends after the
     /// evaluation (a negative offset below it), which no ingestion run can
     /// refresh in time. Not supported yet.
     #[error("raw-data window of node {time_range_node_id} is unsupported: {reason}")]

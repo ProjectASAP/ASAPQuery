@@ -666,3 +666,78 @@ async fn a_distinct_count_over_the_whole_table_is_answered_from_the_raw_rows_hel
         "{refused}"
     );
 }
+
+/// Whether a row's time (the first argument) lies in a range between two
+/// bounds (the others), as a query's `WHERE` states it.
+type InRange = fn(i64, i64, i64) -> bool;
+
+/// A SUM per service over a fixed range of [`rows`] between `T - 10 min`
+/// and `T - 5 min`, with `T` the evaluation time, written with literal
+/// bounds: the plan reads the raw rows of exactly the range SQL selects, at
+/// an evaluation time after it, with each bound's openness kept (rows lie
+/// on both bounds). `BETWEEN` includes both ends, as SQL and ClickHouse do:
+/// service `s2` sums to 75,649, the row stamped `T - 10 min` (latency 599)
+/// included.
+#[tokio::test]
+async fn a_fixed_range_with_literal_bounds_reads_the_rows_of_that_range() {
+    // T - 10 min and T - 5 min, with T = EVALUATION_MS = 2027-01-15 08:00:00 UTC.
+    let (start, end) = ("2027-01-15 07:50:00", "2027-01-15 07:55:00");
+    let (start_ms, end_ms) = (
+        EVALUATION_MS - 10 * MINUTE_MS,
+        EVALUATION_MS - 5 * MINUTE_MS,
+    );
+    // Each query, with whether a row's time lies in the range it states.
+    let queries: [(String, InRange); 5] = [
+        (
+            format!("WHERE ts BETWEEN '{start}' AND '{end}'"),
+            |ts, start, end| start <= ts && ts <= end,
+        ),
+        (
+            format!("WHERE ts > TIMESTAMP '{start}' AND ts < TIMESTAMP '{end}'"),
+            |ts, start, end| start < ts && ts < end,
+        ),
+        (
+            format!("WHERE ts >= '{start}' AND '{end}' >= ts"),
+            |ts, start, end| start <= ts && ts <= end,
+        ),
+        (
+            format!("WHERE ts >= '{start}' AND ts < '{end}'"),
+            |ts, start, end| start <= ts && ts < end,
+        ),
+        (
+            format!("WHERE ts > '{start}' AND ts <= '{end}'"),
+            |ts, start, end| start < ts && ts <= end,
+        ),
+    ];
+    let texts = queries.each_ref().map(|(bounds, _)| {
+        format!("SELECT service, SUM(latency) AS value FROM http {bounds} GROUP BY service")
+    });
+    let plan = plan_for(
+        &texts.each_ref().map(String::as_str),
+        EXACT,
+        MINUTE_MS as u64,
+        &DeploymentCapabilities::default(),
+    )
+    .await;
+    let answers: Vec<BTreeMap<String, String>> =
+        run_data_plane(&plan).into_iter().map(by_key).collect();
+    for (((_, in_range), text), answer) in queries.iter().zip(&texts).zip(&answers) {
+        let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+        for row in rows() {
+            let (Value::Timestamp(ts), Value::Utf8(service), Value::Float64(latency)) =
+                (&row[0], &row[1], &row[3])
+            else {
+                unreachable!()
+            };
+            if in_range(*ts, start_ms, end_ms) {
+                *sums.entry(service.to_string()).or_default() += latency;
+            }
+        }
+        let expected: BTreeMap<String, String> = sums
+            .into_iter()
+            .map(|(service, sum)| (service, shown(&Value::Float64(sum))))
+            .collect();
+        assert_eq!(answer, &expected, "{text}");
+    }
+    assert_eq!(answers[0]["s2"], shown(&Value::Float64(75_649.0)));
+}

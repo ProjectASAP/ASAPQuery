@@ -160,6 +160,9 @@ enum Kind {
         /// Set by [`Operator::with_cover_level`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cover_level: Option<time_range::CoverLevelSelection>,
+        /// Set by [`Operator::anchored_at`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchored_at_ms: Option<i64>,
     },
     Limit {
         n: u64,
@@ -181,6 +184,10 @@ enum Kind {
         groups: Vec<usize>,
         /// Back from the evaluation time (`Operator::window`).
         window: Option<planner_types::plan::TimeWindow>,
+        /// Set by [`Operator::anchored_at`]: `window` is back from this time
+        /// in a query run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchored_at_ms: Option<i64>,
     },
     Aggregate {
         groups: Vec<usize>,
@@ -325,8 +332,14 @@ impl Operator {
     }
 
     /// Set a counter evaluation's logical window: `lookback` long, ending
-    /// `offset` before the evaluation time.
-    pub(crate) fn with_counter_window(mut self, offset: i64, lookback: i64) -> Result<Self, Error> {
+    /// `offset` before the evaluation time, or before `anchored_at_ms` under
+    /// `@` in a query run.
+    pub(crate) fn with_counter_window(
+        mut self,
+        offset: i64,
+        lookback: i64,
+        anchored_at_ms: Option<i64>,
+    ) -> Result<Self, Error> {
         if lookback <= 0 {
             return Err(invalid("counter lookback must be positive"));
         }
@@ -337,6 +350,7 @@ impl Operator {
         {
             evaluation.lookback_ms = Some(lookback);
             evaluation.offset_ms = offset;
+            evaluation.anchored_at_ms = anchored_at_ms;
         }
         Ok(self)
     }
@@ -351,6 +365,7 @@ impl Operator {
                 SummaryEvaluation::Exact(crate::summary_kernels::exact::ExactEvaluation {
                     lookback_ms: Some(lookback),
                     offset_ms,
+                    anchored_at_ms,
                     ..
                 }),
             ..
@@ -361,7 +376,7 @@ impl Operator {
         let end = match context.scope {
             crate::runtime::Scope::Query {
                 evaluation_time_ms, ..
-            } => evaluation_time_ms,
+            } => anchored_at_ms.unwrap_or(evaluation_time_ms),
             crate::runtime::Scope::Ingestion { window_end_ms, .. } => window_end_ms,
         }
         .checked_sub(*offset_ms)

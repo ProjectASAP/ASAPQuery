@@ -6,7 +6,7 @@
 
 use super::views::ViewIndex;
 use super::{InstallableDagError, RawDataRetention};
-use crate::ir::operator::arguments::Source;
+use crate::ir::operator::arguments::{AtModifier, Source};
 use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
@@ -170,7 +170,8 @@ impl ViewIndex<'_> {
     /// Checks that `time_range` (a `TimeRange`, or a
     /// `SummaryTumblingWindowChain`'s tumbling window) reads the `Scan`
     /// below it through `TimeShift`s without `@` summing to a non-negative
-    /// offset, and semi- or anti-joins with a free variable relation (each keeps
+    /// offset (a query-time `TimeRange` also through one `@ <t>`, which
+    /// fixes its window), and semi- or anti-joins with a free variable relation (each keeps
     /// some of its left input's rows as they are, with their times: the
     /// window is its left input's), or says why its shape is unsupported. A `TimeRange` run at
     /// ingestion time may have no `TimeShift` or subquery above it; a query
@@ -191,6 +192,16 @@ impl ViewIndex<'_> {
         {
             return Err(unsupported("a subquery or a TimeShift above the range"));
         }
+        // A query run evaluates a range under `@ <t>` at `t`, so its window
+        // is fixed and no offset below it ends it after the evaluation; an
+        // ingestion run has no anchor time. The `Scan` below still reads and
+        // keeps every row of its source, not only the window (#1249).
+        // A subquery or a shift above the range evaluates it at other times,
+        // which the executor does not run under an anchor.
+        let anchor_evaluated = node.output_state.timing == ExecutionTiming::QueryTime
+            && matches!(node.payload, Operator::NonASAP(NonASAPOp::TimeRange { .. }))
+            && !self.re_timed_from_above.contains(&time_range);
+        let mut anchored = false;
         let mut end_offset_ms = 0i64;
         let mut current = time_range;
         loop {
@@ -204,14 +215,17 @@ impl ViewIndex<'_> {
             match self.relational(current) {
                 Some(_) if self.free_variable_join(current).is_some() => {}
                 Some(NonASAPOp::TimeShift { shift, .. }) if shift.at.is_some() => {
-                    return Err(unsupported("an @ anchor below the range"))
+                    match (shift.at, anchor_evaluated && !anchored) {
+                        (Some(AtModifier::Timestamp(_)), true) => anchored = true,
+                        _ => return Err(unsupported("an @ anchor below the range")),
+                    }
                 }
                 Some(NonASAPOp::TimeShift { shift, .. }) => {
                     end_offset_ms = end_offset_ms
                         .checked_add(shift.offset_ms)
                         .ok_or(unsupported("window offset overflows"))?;
                 }
-                Some(NonASAPOp::Scan { .. }) if end_offset_ms < 0 => {
+                Some(NonASAPOp::Scan { .. }) if end_offset_ms < 0 && !anchored => {
                     return Err(unsupported("a negative offset below the range"))
                 }
                 Some(NonASAPOp::Scan { .. }) => return Ok(()),

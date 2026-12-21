@@ -669,3 +669,50 @@ fn views_of_raw_rows_outside_a_window_are_refused() {
         );
     }
 }
+
+/// A query-time range under `@ 3420` installs: a query run reads its window
+/// back from the anchor. Under a subquery, which evaluates it at other
+/// times, it is refused (`UnsupportedRawDataWindow`), as every range under
+/// `@` was before: the executor does not run that shape under an anchor.
+/// (The DAG is built by hand: planning such a subquery panics in Stage 3,
+/// #1679.)
+#[test]
+fn a_range_under_an_anchor_installs_except_under_a_subquery() {
+    use asap_types::ir::{NonASAPOp, Operator, QueryRoot, Slot, TimeRangeKind};
+    use asap_types::plan::materialized_view::InstallableDagError;
+    use std::time::Duration;
+    let anchored_range = || {
+        let anchored = node(Operator::NonASAP(NonASAPOp::TimeShift {
+            shift: asap_types::ir::operator::arguments::TimeShift {
+                offset_ms: 0,
+                at: Some(asap_types::ir::operator::AtModifier::Timestamp(3_420_000)),
+            },
+            child: latency_scan(),
+        }));
+        node(Operator::NonASAP(NonASAPOp::TimeRange {
+            range: Slot::Value(Duration::from_secs(60)),
+            kind: TimeRangeKind::Range,
+            child: anchored,
+        }))
+    };
+    let at_query_time = |root| {
+        asap_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
+            QueryRoot::Operator(root),
+        ])
+        .unwrap()
+        .0
+    };
+    assert_eq!(
+        at_query_time(anchored_range()).check_raw_data_windows(),
+        Ok(())
+    );
+    let subquery = node(Operator::NonASAP(NonASAPOp::PromqlSubquery {
+        range: Duration::from_secs(120),
+        resolution: Some(Duration::from_secs(30)),
+        child: anchored_range(),
+    }));
+    assert!(matches!(
+        at_query_time(subquery).check_raw_data_windows(),
+        Err(InstallableDagError::UnsupportedRawDataWindow { .. })
+    ));
+}

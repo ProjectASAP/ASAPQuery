@@ -134,6 +134,7 @@ fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
                     counter_readout,
                     lookback_ms: None,
                     offset_ms: 0,
+                    anchored_at_ms: None,
                 }),
             )
             .unwrap();
@@ -194,6 +195,7 @@ fn exact_states_take_int64_values() {
                 counter_readout: None,
                 lookback_ms: None,
                 offset_ms: 0,
+                anchored_at_ms: None,
             }),
         )
         .unwrap();

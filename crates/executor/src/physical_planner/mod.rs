@@ -56,8 +56,8 @@ mod relational;
 mod scalar_refs;
 mod time_window;
 use time_window::{
-    below_time_shifts, counter_window, first_input, node_below_shifts, time_range_window,
-    time_window_operator, window_below, window_read_above, CompileGraph,
+    anchored_range_window, below_time_shifts, counter_window, first_input, node_below_shifts,
+    time_range_window, time_window_operator, window_below, window_read_above, CompileGraph,
 };
 
 mod row_values;
@@ -589,19 +589,31 @@ fn compile_internal(
                         vec![("value".into(), reduction)],
                     )?,
                     None => {
-                        let window = time_range_window(*input_id, &graph).ok_or_else(|| {
-                            invalid(format!(
-                                "node {id}: per-entity {measure:?} requires a bounded time range input"
-                            ))
-                        })?;
-                        Operator::window(
+                        // The window back from the evaluation time, or from
+                        // `t` under `@ <t>`.
+                        let (window, anchored_at_ms) = match time_range_window(*input_id, &graph) {
+                            Some(window) => (window, None),
+                            None => anchored_range_window(*input_id, &graph)
+                                .map(|(window, at_ms)| (window, Some(at_ms)))
+                                .ok_or_else(|| {
+                                    invalid(format!(
+                                        "node {id}: per-entity {measure:?} requires a bounded \
+                                         time range input"
+                                    ))
+                                })?,
+                        };
+                        let window = Operator::window(
                             input.clone(),
                             measure.expect_value().clone(),
                             coordinate,
                             value,
                             groups,
                             Some(window),
-                        )?
+                        )?;
+                        match anchored_at_ms {
+                            Some(at_ms) => window.anchored_at(at_ms)?,
+                            None => window,
+                        }
                     }
                 };
                 // A PromQL sample is Float64; a count is Int64.
@@ -1105,8 +1117,10 @@ fn compile_internal(
             let mut operator = compile_node(node, &schemas, over_relation)
                 .map_err(|error| invalid(format!("node {id}: {error}")))?;
             if operator.is_counter_evaluation() {
-                if let Some((offset, lookback)) = counter_window(id, &nodes, &dependencies)? {
-                    operator = operator.with_counter_window(offset, lookback)?;
+                if let Some((offset, lookback, anchored_at_ms)) =
+                    counter_window(id, &nodes, &dependencies)?
+                {
+                    operator = operator.with_counter_window(offset, lookback, anchored_at_ms)?;
                 }
             }
             if temporal_evaluation_drops_name(node, &schemas) {
@@ -1363,6 +1377,7 @@ fn bind_operation(
                     counter_readout: *counter_readout,
                     lookback_ms: None,
                     offset_ms: 0,
+                    anchored_at_ms: None,
                 }),
             )?;
             // A sum, min or max is Int64 where the Planner types it so (SQL

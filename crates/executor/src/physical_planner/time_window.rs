@@ -6,6 +6,7 @@
 //! ([`CompileGraph`]).
 
 use super::*;
+use planner_types::ir::operator::AtModifier;
 use planner_types::ir::properties::ExecutionTiming;
 use planner_types::plan::time_window::{
     shift_back_ms_below, windows_computed_from, windows_readers_need, InputRows, InputTimeAccess,
@@ -95,16 +96,22 @@ impl TimeIndexedPlan for CompileGraph<'_> {
 /// whose `window_end` lies there, `w / c` of them: `c` must divide `w` and
 /// `s`, and the window must be a range. A `TimeShift` only moves the window
 /// its `TimeRange` reads (the range above applies its offset), so it passes
-/// the rows through. An instant window over a table is refused.
+/// the rows through. A `TimeRange` over a `Scan` may also read through one
+/// shift anchored at `@ <t>` ([`below_shifts`]): its window then
+/// ends at `t` minus the offsets at and below the anchor in a query run
+/// ([`Operator::anchored_at`]). An instant window over a table is refused.
 pub(super) fn time_window_operator(
     id: NodeId,
     graph: &CompileGraph<'_>,
     input_schemas: &[SchemaRef],
 ) -> Result<Option<Operator>, Error> {
     let (nodes, dependencies) = (graph.nodes, graph.dependencies);
-    let below = match &nodes[&id].payload {
-        Payload::NonASAP(NonASAPOp::TimeRange { .. }) => first_input(id, dependencies),
-        Payload::NonASAP(NonASAPOp::TimeShift { .. }) => Some(id),
+    // A range's width and kind (`None` for a shift), and the node it reads.
+    let (range, below) = match &nodes[&id].payload {
+        Payload::NonASAP(NonASAPOp::TimeRange { range, kind, .. }) => {
+            (Some((range, kind)), first_input(id, dependencies))
+        }
+        Payload::NonASAP(NonASAPOp::TimeShift { .. }) => (None, Some(id)),
         _ => return Ok(None),
     };
     // A semi- or anti-join keeps some of its left input's rows as they are
@@ -121,9 +128,14 @@ pub(super) fn time_window_operator(
         }
         below = below.and_then(|node| first_input(node, dependencies));
     }
-    let Some(below) = node_below_shifts(below, nodes, dependencies) else {
+    // A range under one `@ <t>` reads a window that ends at a fixed time; an
+    // anchored shift itself evaluates its input at `t` (compiled elsewhere).
+    let Some((below, offset_ms, anchor)) = below_shifts(below, nodes, dependencies) else {
         return Ok(None);
     };
+    if anchor.is_some() && range.is_none() {
+        return Ok(None);
+    }
     let chain_width_ms = match &nodes[&below].payload {
         Payload::NonASAP(NonASAPOp::Scan { .. }) => None,
         Payload::ASAP(
@@ -144,7 +156,7 @@ pub(super) fn time_window_operator(
     let [input] = input_schemas else {
         return Err(invalid("a time range or shift reads one input"));
     };
-    let Payload::NonASAP(NonASAPOp::TimeRange { kind, .. }) = &nodes[&id].payload else {
+    let Some((range, kind)) = range else {
         // A shift passes its rows through.
         let columns = input
             .fields
@@ -154,14 +166,28 @@ pub(super) fn time_window_operator(
             .collect();
         return Operator::project(input.clone(), columns).map(Some);
     };
-    let Some(window) = time_range_window(id, graph) else {
-        return Ok(None);
-    };
     let millis = |ms: u64| i64::try_from(ms).map_err(|_| invalid("a time window overflows Int64"));
-    let (end_offset_ms, width_ms) = (
-        millis(window.ends_before_evaluation_ms)?,
-        millis(window.length_ms)?,
-    );
+    let (end_offset_ms, width_ms) = match anchor {
+        Some(_) => {
+            if chain_width_ms.is_some() {
+                return Err(invalid(
+                    "a range over a tumbling-window chain under an @ anchor",
+                ));
+            }
+            let width_ms = i64::try_from(range.expect_value().as_millis())
+                .map_err(|_| invalid("a time window overflows Int64"))?;
+            (offset_ms, width_ms)
+        }
+        None => {
+            let Some(window) = time_range_window(id, graph) else {
+                return Ok(None);
+            };
+            (
+                millis(window.ends_before_evaluation_ms)?,
+                millis(window.length_ms)?,
+            )
+        }
+    };
     let time = input
         .time_index
         .ok_or_else(|| invalid("a time range needs its input's time column"))?;
@@ -204,15 +230,18 @@ pub(super) fn time_window_operator(
             (Some(value), series)
         }
     };
-    Operator::time_range(
+    let operator = Operator::time_range(
         input.clone(),
         time,
         end_offset_ms,
         width_ms,
         sample_value,
         latest_per_series,
-    )
-    .map(Some)
+    )?;
+    match anchor {
+        Some(at_ms) => operator.anchored_at(at_ms).map(Some),
+        None => Ok(Some(operator)),
+    }
 }
 
 /// The window the `TimeRange` `id` reads, its range over the `TimeShift`s
@@ -228,6 +257,33 @@ pub(super) fn time_range_window(id: NodeId, graph: &CompileGraph<'_>) -> Option<
         ends_before_evaluation_ms: shift_back_ms_below(graph, id)?,
         length_ms: u64::try_from(range.expect_value().as_millis()).ok()?,
     })
+}
+
+/// The window the `TimeRange` `id` reads under one `@ <t>` below it
+/// ([`below_shifts`]), back from `t`, with `t`. `None` when `id` is not a
+/// `TimeRange`, no shift below it is anchored at a timestamp, or the
+/// offsets at and below the anchor are negative.
+///
+/// Example: `TimeRange(2m)` over `TimeShift(offset 1m, @ 3420)`: the window
+/// ending 60,000 ms before 3,420,000, 120,000 ms long.
+pub(super) fn anchored_range_window(
+    id: NodeId,
+    graph: &CompileGraph<'_>,
+) -> Option<(TimeWindow, i64)> {
+    let Payload::NonASAP(NonASAPOp::TimeRange { range, .. }) = &graph.nodes.get(&id)?.payload
+    else {
+        return None;
+    };
+    let (_, offset_ms, at_ms) = below_shifts(
+        first_input(id, graph.dependencies),
+        graph.nodes,
+        graph.dependencies,
+    )?;
+    let window = TimeWindow {
+        ends_before_evaluation_ms: u64::try_from(offset_ms).ok()?,
+        length_ms: u64::try_from(range.expect_value().as_millis()).ok()?,
+    };
+    Some((window, at_ms?))
 }
 
 /// The window back from the evaluation time that the compiled consumers of
@@ -286,13 +342,38 @@ pub(super) fn node_below_shifts(
     nodes: &BTreeMap<NodeId, &PhysicalASAPDAGNode>,
     dependencies: &BTreeMap<NodeId, Vec<NodeId>>,
 ) -> Option<NodeId> {
-    let mut below = start;
+    match below_shifts(start, nodes, dependencies)? {
+        (node, _, None) => Some(node),
+        (_, _, Some(_)) => None,
+    }
+}
+
+/// The first node at or below `start` that is not a `TimeShift`, the sum
+/// of the offsets of the shifts passed, and the one of them anchored at `@
+/// <t>`, if any, as `t`: a range over them ends that sum before the
+/// evaluation time, or before `t` (then only the shifts at and below the
+/// anchor count; one above it does not move the window). `None` when
+/// `start` is `None`, a shift lacks its child, the sum overflows, or the
+/// shifts hold two anchors or one at `@ start()` or `@ end()`.
+///
+/// Example: `TimeShift(offset 5s, @ 1000)` over `TimeShift(1m)` over a
+/// `Scan`: the `Scan`, 65,000 and `Some(1,000,000)`.
+fn below_shifts(
+    start: Option<NodeId>,
+    nodes: &BTreeMap<NodeId, &PhysicalASAPDAGNode>,
+    dependencies: &BTreeMap<NodeId, Vec<NodeId>>,
+) -> Option<(NodeId, i64, Option<i64>)> {
+    let (mut below, mut offset_ms, mut anchor) = (start, 0i64, None::<i64>);
     while let Some(node) = below {
         let Payload::NonASAP(NonASAPOp::TimeShift { shift, .. }) = &nodes[&node].payload else {
-            return Some(node);
+            return Some((node, offset_ms, anchor));
         };
-        if shift.at.is_some() {
-            return None;
+        match (shift.at, anchor) {
+            (None, _) => offset_ms = offset_ms.checked_add(shift.offset_ms)?,
+            (Some(AtModifier::Timestamp(at_ms)), None) => {
+                (offset_ms, anchor) = (shift.offset_ms, Some(at_ms));
+            }
+            (Some(_), _) => return None,
         }
         below = first_input(node, dependencies);
     }
@@ -315,21 +396,23 @@ pub(crate) fn below_time_shifts<'a, N, C: 'a>(
 }
 
 /// The logical window of the counter evaluation `id`, as `(offset,
-/// lookback)`: it ends `offset` ms before the evaluation time and spans
-/// `lookback` ms. It is the union of the range windows the evaluation
-/// reads, each moved back by the time shifts below its range: one range for
-/// a single build or for the windows of a chain it merges. `None`
-/// without a range; an error when the ranges do not form one window.
+/// lookback, anchor)`: it ends `offset` ms before the evaluation time, or
+/// before `t` under `@ <t>` (`anchor`), and spans `lookback` ms. It is the
+/// union of the range windows the evaluation reads, each moved back by the
+/// time shifts below its range (under an anchor, those at and below it):
+/// one range for a single build or for the windows of a chain it merges.
+/// `None` without a range; an error when the ranges do not form one window.
 pub(super) fn counter_window(
     id: NodeId,
     nodes: &BTreeMap<NodeId, &PhysicalASAPDAGNode>,
     dependencies: &BTreeMap<NodeId, Vec<NodeId>>,
-) -> Result<Option<(i64, i64)>, Error> {
+) -> Result<Option<(i64, i64, Option<i64>)>, Error> {
     let millis =
         |ms: u128| i64::try_from(ms).map_err(|_| invalid("counter lookback exceeds Int64"));
     let mut pending = vec![id];
     let mut visited = BTreeSet::new();
-    // (offset, end of the window back from the evaluation time) per range.
+    // (anchor, offset, end of the window back from the evaluation time or
+    // the anchor) per range.
     let mut windows = BTreeSet::new();
     while let Some(ancestor) = pending.pop() {
         if !visited.insert(ancestor) {
@@ -339,42 +422,31 @@ pub(super) fn counter_window(
         // shifts below it.
         if let Payload::NonASAP(NonASAPOp::TimeRangeCover { range, .. }) = &nodes[&ancestor].payload
         {
-            windows.insert((0, millis(range.as_millis())?));
+            windows.insert((None, 0, millis(range.as_millis())?));
             continue;
         }
         if let Payload::NonASAP(NonASAPOp::TimeRange { range, .. }) = &nodes[&ancestor].payload {
-            let mut offset = 0i64;
-            let mut below = dependencies.get(&ancestor).and_then(|d| d.first()).copied();
-            while let Some(input) = below {
-                let Payload::NonASAP(NonASAPOp::TimeShift { shift, .. }) = &nodes[&input].payload
-                else {
-                    break;
-                };
-                if shift.at.is_none() {
-                    offset = offset
-                        .checked_add(shift.offset_ms)
-                        .ok_or_else(|| invalid("counter window overflows Int64"))?;
-                }
-                below = dependencies.get(&input).and_then(|d| d.first()).copied();
-            }
+            let (_, offset, anchor) =
+                below_shifts(first_input(ancestor, dependencies), nodes, dependencies)
+                    .ok_or_else(|| invalid("counter window under an unsupported @ anchor"))?;
             let back = offset
                 .checked_add(millis(range.expect_value().as_millis())?)
                 .ok_or_else(|| invalid("counter window overflows Int64"))?;
-            windows.insert((offset, back));
+            windows.insert((anchor, offset, back));
             continue;
         }
         pending.extend(dependencies.get(&ancestor).into_iter().flatten().copied());
     }
     let mut windows = windows.into_iter();
-    let Some((offset, mut back)) = windows.next() else {
+    let Some((anchor, offset, mut back)) = windows.next() else {
         return Ok(None);
     };
     // Back-to-back windows, newest first, form one window.
-    for (start, end) in windows {
-        if start != back {
+    for (other_anchor, start, end) in windows {
+        if other_anchor != anchor || start != back {
             return Err(invalid("counter evaluation has ambiguous logical windows"));
         }
         back = end;
     }
-    Ok(Some((offset, back - offset)))
+    Ok(Some((offset, back - offset, anchor)))
 }

@@ -50,10 +50,27 @@ impl Operator {
                 latest_per_series,
                 tumbling_window_ends: None,
                 cover_level: None,
+                anchored_at_ms: None,
             },
             inputs: vec![input.clone()],
             output: input,
         })
+    }
+
+    /// This range window, or this range function over one, read under `@
+    /// at_ms`: in a query run its window ends its offset before `at_ms`,
+    /// whatever the evaluation time (an ingestion run keeps the window
+    /// ending at its `window_end_ms`, as for any range). Example: `m[10s] @
+    /// 1000 offset 5s`, at 1,000,000 ms with an end offset of 5,000 ms,
+    /// keeps `(985,000, 995,000]`.
+    pub fn anchored_at(mut self, at_ms: i64) -> Result<Self, Error> {
+        let (Kind::TimeRange { anchored_at_ms, .. } | Kind::Window { anchored_at_ms, .. }) =
+            &mut self.kind
+        else {
+            return Err(invalid("only a time range or a range function is anchored"));
+        };
+        *anchored_at_ms = Some(at_ms);
+        Ok(self)
     }
 
     /// [`Self::with_tumbling_window_ends`] with the windows anchored at the
@@ -291,6 +308,7 @@ pub(super) fn execute<'a>(
         ref latest_per_series,
         tumbling_window_ends,
         ref cover_level,
+        anchored_at_ms,
     } = operator.kind
     else {
         unreachable!()
@@ -298,7 +316,12 @@ pub(super) fn execute<'a>(
     let input = inputs
         .pop()
         .ok_or_else(|| invalid("time range input missing"))?;
-    let (start, end) = window(end_offset_ms, width_ms, &context)?;
+    let (start, end) = match (anchored_at_ms, &context.scope) {
+        (Some(at_ms), crate::runtime::Scope::Query { .. }) => {
+            window(end_offset_ms, width_ms, &context.at_evaluation_time(at_ms))?
+        }
+        _ => window(end_offset_ms, width_ms, &context)?,
+    };
     // A cover level's windows: the ends it takes in this run.
     // Off the narrowest level's grid no set of whole windows is the range:
     // refused, not answered from part of it.

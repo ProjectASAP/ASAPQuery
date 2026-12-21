@@ -226,6 +226,7 @@ fn compile_exact_evaluation(
             counter_readout,
             lookback_ms: is_counter.then_some(lookback_ms),
             offset_ms: 0,
+            anchored_at_ms: None,
         }),
     )?;
     let project = Operator::project(

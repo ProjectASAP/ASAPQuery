@@ -8,11 +8,16 @@ use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog};
-use asap_types::ir::operator::{AggIntent, GroupKeys};
+use asap_types::ir::operator::{AggIntent, AtModifier, GroupKeys};
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{NonASAPOp, OperatorNode};
 
 const CORPUS: &str = include_str!("data/netflow.sql");
+
+/// 2018-05-17 13:10:01 and 13:10:11 UTC in ms since the epoch: the bounds
+/// the corpus's time predicates read.
+const MAY_17_2018_13_10_01_MS: i64 = 1_526_562_601_000;
+const MAY_17_2018_13_10_11_MS: i64 = 1_526_562_611_000;
 
 fn col(name: &str, dtype: DataType) -> Field {
     Field::plain(name, dtype, false)
@@ -116,9 +121,18 @@ async fn netflow_sql_corpus_lowers_to_expected_intents() {
         let qe = lower_sql(query, &catalog())
             .await
             .unwrap_or_else(|err| panic!("q{} failed to lower:\n{query}\n{err}", idx + 1));
-        assert!(
-            has_scan_predicate(&qe),
-            "q{} should retain the netflow time predicate on the Scan: {qe:?}",
+        // `time >= 13:10:01 AND time < 13:10:11` keeps 13:10:01 and drops
+        // 13:10:11: `(13:10:01 - 1 ms, 13:10:11 - 1 ms]`, 10 s wide.
+        // `BETWEEN 13:10:00 AND 13:10:01` keeps both: 1,001 ms ending at
+        // 13:10:01.
+        let expected_range = match query.contains("BETWEEN") {
+            true => (1_001, MAY_17_2018_13_10_01_MS),
+            false => (10_000, MAY_17_2018_13_10_11_MS - 1),
+        };
+        assert_eq!(
+            fixed_range(&qe),
+            Some(expected_range),
+            "q{} should read the netflow time bounds as that fixed range: {qe:?}",
             idx + 1
         );
         assert_expected(&qe, *expected, idx + 1);
@@ -214,11 +228,18 @@ fn first_aggregate(node: &OperatorNode) -> Option<(&GroupKeys, &Vec<Slot<AggInte
     }
 }
 
-fn has_scan_predicate(qe: &Rc<OperatorNode>) -> bool {
-    any_node(
-        qe,
-        |node| matches!(op(node), NonASAPOp::Scan { predicates, .. } if !predicates.is_empty()),
-    )
+/// The fixed range the query reads, as `(width, end)` in ms: a `TimeRange`
+/// over a `TimeShift` anchored at a timestamp, two constant bounds on the
+/// time column lowered as `m[w] @ T`; `None` without one.
+fn fixed_range(qe: &Rc<OperatorNode>) -> Option<(u128, i64)> {
+    if let NonASAPOp::TimeRange { range, child, .. } = op(qe) {
+        if let NonASAPOp::TimeShift { shift, .. } = op(child) {
+            if let Some(AtModifier::Timestamp(end_ms)) = shift.at {
+                return Some((range.expect_value().as_millis(), end_ms));
+            }
+        }
+    }
+    qe.children().into_iter().find_map(fixed_range)
 }
 
 fn has_topk(qe: &Rc<OperatorNode>, k: usize) -> bool {

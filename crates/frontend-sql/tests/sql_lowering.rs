@@ -3436,3 +3436,150 @@ async fn an_absolute_timestamp_filter_compares_the_column_with_a_timestamp_liter
         );
     }
 }
+
+/// The fixed range `TimeRange(Range, w)` over `TimeShift { at: @ T }` over
+/// the table `Scan` a query reads, as `(w in ms, T in ms, the Scan)`, or
+/// `None` when the query's leaf is not one.
+fn fixed_range(node: &OperatorNode) -> Option<(u128, i64, &OperatorNode)> {
+    if let NonASAPOp::TimeRange { range, kind, child } = op(node) {
+        let NonASAPOp::TimeShift { shift, child: scan } = op(child) else {
+            return None;
+        };
+        assert_eq!(*kind, asap_types::ir::TimeRangeKind::Range);
+        assert_eq!(shift.offset_ms, 0);
+        let Some(asap_types::ir::operator::AtModifier::Timestamp(at_ms)) = shift.at else {
+            panic!("a fixed range is anchored at a timestamp: {shift:?}");
+        };
+        return Some((range.expect_value().as_millis(), at_ms, scan));
+    }
+    node.children().into_iter().find_map(|c| fixed_range(c))
+}
+
+/// 2025-10-01 00:00:10 UTC in ms since the epoch.
+const OCT_1_2025_00_00_10_MS: i64 = 1_759_276_810_000;
+
+// Two constant bounds on the table's time column are a fixed range
+// `(start, end]`: the same `TimeRange(end - start)` under `@ end` that
+// PromQL's `m[w] @ T` lowers to, so the range can be built once from the
+// rows of exactly that range. The bounds are literals, cast datetime strings
+// or either shifted by a fixed interval (`DATEADD` under the ClickHouse
+// dialect). Each bound keeps its openness on the ms grid, so the range holds
+// exactly the rows SQL selects: `>= a` starts it at `a - 1 ms`, `> a` at `a`,
+// `<= b` ends it at `b`, `< b` at `b - 1 ms`, and `BETWEEN` is inclusive on
+// both ends. Other conjuncts stay on the `Scan`.
+#[tokio::test]
+async fn a_fixed_range_on_the_time_column_lowers_to_an_anchored_time_range() {
+    let b = "'2025-10-01 00:00:10'";
+    const B: i64 = OCT_1_2025_00_00_10_MS;
+    // (the query, the range's width and end in ms)
+    for (sql, window_ms, end_ms) in [
+        (
+            format!(
+                "SELECT service, SUM(latency) AS s FROM metrics \
+                 WHERE ts BETWEEN DATEADD(s, -10, {b}) AND {b} GROUP BY service"
+            ),
+            10_001,
+            B,
+        ),
+        (
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts BETWEEN '2025-10-01 00:00:00' AND '2025-10-01 00:00:10'"
+                .to_string(),
+            10_001,
+            B,
+        ),
+        (
+            format!(
+                "SELECT COUNT(*) FROM metrics \
+                 WHERE ts >= CAST({b} AS TIMESTAMP) - INTERVAL 1 MINUTE AND ts < {b}"
+            ),
+            60_000,
+            B - 1,
+        ),
+        (
+            format!(
+                "SELECT COUNT(*) FROM metrics \
+                 WHERE ts > TIMESTAMP '2025-10-01 00:00:00' AND ts <= {b} AND service = 'api'"
+            ),
+            10_000,
+            B,
+        ),
+        (
+            format!(
+                "SELECT COUNT(*) FROM metrics \
+                 WHERE {b} >= ts AND service = 'api' AND DATEADD(hh, -1, {b}) < ts"
+            ),
+            3_600_000,
+            B,
+        ),
+        (
+            format!("SELECT COUNT(*) FROM metrics WHERE ts BETWEEN {b} AND {b}"),
+            1,
+            B,
+        ),
+    ] {
+        let qe = lower_clickhouse(&sql).await;
+        let (range_ms, at_ms, scan) =
+            fixed_range(&qe).unwrap_or_else(|| panic!("no fixed range for {sql}: {qe:#?}"));
+        assert_eq!((range_ms, at_ms), (window_ms, end_ms), "{sql}");
+        let NonASAPOp::Scan { predicates, .. } = op(scan) else {
+            panic!("the anchor must sit on the Scan for {sql}: {scan:#?}");
+        };
+        let rest = usize::from(sql.contains("service = 'api'"));
+        assert_eq!(
+            predicates.len(),
+            rest,
+            "only the bounds leave the Scan: {sql}"
+        );
+    }
+}
+
+// Bounds that are not a fixed range on the time column stay `Scan`
+// predicates: one bound alone, an empty or reversed range, a bound with a
+// part of a ms (truncated, it would move the bound), a bound that
+// reads `now()` (next to a constant one), a month (no fixed length), a
+// range on another column, two lower bounds, and a range on a table
+// without a time index.
+#[tokio::test]
+async fn other_constant_time_bounds_stay_scan_predicates() {
+    let catalog = catalog().with_table(
+        "events",
+        Schema::new(vec![
+            col("ts", DataType::Timestamp),
+            col("service", DataType::Utf8),
+        ]),
+    );
+    let b = "'2025-10-01 00:00:10'";
+    for sql in [
+        format!("SELECT COUNT(*) FROM metrics WHERE ts >= {b}"),
+        format!("SELECT COUNT(*) FROM metrics WHERE ts > {b} AND ts < {b}"),
+        format!("SELECT COUNT(*) FROM metrics WHERE ts > '2025-10-01 00:00:00.0005' AND ts <= {b}"),
+        format!("SELECT COUNT(*) FROM metrics WHERE ts BETWEEN {b} AND '2025-10-01 00:00:00'"),
+        format!("SELECT COUNT(*) FROM metrics WHERE ts >= {b} AND ts < now()"),
+        format!(
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts > CAST({b} AS TIMESTAMP) - INTERVAL 1 MONTH AND ts <= {b}"
+        ),
+        format!(
+            "SELECT COUNT(*) FROM metrics \
+             WHERE CAST(bytes AS TIMESTAMP) > '2025-10-01 00:00:00' \
+             AND CAST(bytes AS TIMESTAMP) <= {b}"
+        ),
+        format!(
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts > '2025-10-01 00:00:00' AND ts > '2025-10-01 00:00:05' AND ts <= {b}"
+        ),
+        format!("SELECT COUNT(*) FROM events WHERE ts BETWEEN '2025-10-01 00:00:00' AND {b}"),
+    ] {
+        let qe = lower_sql_dialect(&sql, &catalog, SqlDialect::ClickhouseSQL)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert!(fixed_range(&qe).is_none(), "{sql}: {qe:#?}");
+        assert!(
+            OperatorNode::reachable(&qe)
+                .iter()
+                .all(|node| !matches!(node.non_asap(), Some(NonASAPOp::TimeShift { .. }))),
+            "{sql}: {qe:#?}"
+        );
+    }
+}

@@ -223,6 +223,7 @@ impl Operator {
                 value,
                 groups,
                 window,
+                anchored_at_ms: None,
             },
             inputs: vec![input],
             output: schema(fields),
@@ -316,11 +317,19 @@ pub(super) fn execute<'a>(
                 value,
                 groups,
                 window,
+                anchored_at_ms,
             } => {
                 let input = collect_batch(input, &operator.inputs[0], &context).await?;
+                // Under `@ <t>`, a query run reads the window back from `t`.
+                let window_context = match (anchored_at_ms, &context.scope) {
+                    (Some(at_ms), crate::runtime::Scope::Query { .. }) => {
+                        context.at_evaluation_time(*at_ms)
+                    }
+                    _ => context.clone(),
+                };
                 let window = window
                     .map(|window| {
-                        crate::operators::time_range::time_window_bounds(window, &context)
+                        crate::operators::time_range::time_window_bounds(window, &window_context)
                     })
                     .transpose()?;
                 let (mut arrays, results) = super::range_function::reduce_batch(

@@ -207,6 +207,7 @@ fn summary_construction_merge_and_evaluation_at_both_phases() {
                     counter_readout: None,
                     lookback_ms: None,
                     offset_ms: 0,
+                    anchored_at_ms: None,
                 },
             ),
         )
@@ -546,6 +547,7 @@ fn exact_state_and_family_validation() {
                     counter_readout: None,
                     lookback_ms: None,
                     offset_ms: 0,
+                    anchored_at_ms: None,
                 },
             ),
         )
@@ -677,6 +679,7 @@ fn empty_exact_count_is_an_integer_state_evaluation() {
                 counter_readout: None,
                 lookback_ms: None,
                 offset_ms: 0,
+                anchored_at_ms: None,
             },
         ),
     )
