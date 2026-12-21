@@ -1523,3 +1523,27 @@ fn the_objective_is_the_plan_cost_on_a_chain_read_through_a_cover() {
         assert_equal(name, costs);
     }
 }
+
+/// `sum_over_time(m[10001ms])` and `count_over_time(m[10001ms])` every
+/// 10 s over 10 series at one sample a second: a range that is not a whole
+/// number of seconds, over 100.01 rows. Its rows span 10,001 ms whether a
+/// query-time scan reads them or raw rows kept at ingestion hold them, so
+/// the MILP and `plan_cost` charge its readers alike; in a debug build the
+/// check after selection that they agree passes.
+#[test]
+fn the_objective_is_the_plan_cost_on_a_range_of_a_fraction_of_a_second() {
+    for query in ["sum_over_time(m[10001ms])", "count_over_time(m[10001ms])"] {
+        let w: PlanningWorkload = serde_json::from_value(serde_json::json!({
+            "query_workload": {"language": "promql", "repeating_queries": [every_10s(query)]},
+            "data_workload": {
+                "arrival": {"ingesting": {"rows_per_second": 10.0}},
+                "sources": {"m": {"series_count": 10, "metric_type": "gauge", "sample_interval": 1000}},
+            },
+        }))
+        .unwrap();
+        assert_equal(
+            query,
+            objective_and_plan_cost(&w, &CostInputs::default(), true),
+        );
+    }
+}

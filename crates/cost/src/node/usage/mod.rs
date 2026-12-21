@@ -2067,19 +2067,26 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                             (retention_ms, lookback_ms) => retention_ms.or(lookback_ms),
                         }),
                     });
-                // The time `out.rows` arriving rows span, at the sources'
-                // rate of the rows its predicates keep.
-                let span_of_rows = rows_per_ms
-                    .map(|rows_per_ms| rows_per_ms * share_kept)
-                    .filter(|rows_per_ms| *rows_per_ms > 0.0)
-                    .map(|rows_per_ms| (out.rows as f64 / rows_per_ms).round() as u64);
+                // The time the raw rows back `lookback_ms` span (every row
+                // held without one): those rows at their exact rate, fewer
+                // when fewer are held, over the sources' rate. Not
+                // `out.rows` over the rate: rounded to whole rows, the
+                // 100.01 rows of a 10,001 ms range would span 10,000 ms,
+                // where raw rows kept at ingestion span their retention,
+                // 10,001 ms.
+                let span_of_rows_back = |lookback_ms: Option<u64>| {
+                    rows_per_ms
+                        .filter(|rows_per_ms| *rows_per_ms > 0.0)
+                        .zip(raw_rows_back_exact(lookback_ms))
+                        .map(|(rows_per_ms, rows)| (rows / rows_per_ms).round() as u64)
+                };
                 read_raw_rows_span_ms = match (ingestion, raw_rows_materialized_at_ingestion) {
                     // Retained without a bound, it keeps every row held: the time
                     // they span, so its rows and span stay one rate where a
                     // reader's group takes the most of both over candidates.
-                    (_, true) => node.retention_ms.or(span_of_rows),
+                    (_, true) => node.retention_ms.or(span_of_rows_back(None)),
                     (true, false) => Some(ONE_SECOND_MS),
-                    (false, false) => span_of_rows.or(lookback),
+                    (false, false) => span_of_rows_back(lookback).or(lookback),
                 };
                 // Its detail names the rows it scans, not those it keeps.
                 (out, estimate, format!("scan {} samples", read.rows))
