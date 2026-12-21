@@ -475,6 +475,10 @@ impl StateColumnUpdater {
     /// overlap twice, so they are refused as bad input, as are different
     /// families or θ. An operator error when a kernel refuses the merge. On
     /// an error this updater may hold some groups already merged.
+    ///
+    /// For a latest sample (`Last`), of two samples at one time this
+    /// updater's wins: merge shards in the order their samples arrived,
+    /// since shards have no order between them.
     pub fn merge(&mut self, mut other: Self) -> Result<(), Error> {
         if self.family != other.family || self.parameters != other.parameters {
             return Err(Error::Invalid(

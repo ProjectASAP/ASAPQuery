@@ -181,7 +181,7 @@ fn a_shifted_range_window_ends_its_offset_before_the_evaluation() {
 }
 
 // An instant window keeps each series' latest sample in its lookback, and of
-// two samples at that time the later one.
+// two samples at that time the first, which Prometheus keeps.
 #[test]
 fn an_instant_window_keeps_each_series_latest_sample() {
     let dag = window_over(1_000, TimeRangeKind::Instant, 0);
@@ -192,11 +192,11 @@ fn an_instant_window_keeps_each_series_latest_sample() {
         ("a", 9_900, 11.0),
         ("a", 10_500, 99.0),
     ];
-    assert_eq!(points(&dag, &samples, at(10_000)), [(9_900, 11.0)]);
+    assert_eq!(points(&dag, &samples, at(10_000)), [(9_900, 10.0)]);
 }
 
 // An instant window over several input batches keeps each series' latest
-// sample across them: of two at one time in different batches, the later
+// sample across them: of two at one time in different batches, the earlier
 // batch's; and a stale latest sample in a later batch ends the series.
 #[test]
 fn an_instant_window_over_several_batches_keeps_the_latest_across_them() {
@@ -208,7 +208,7 @@ fn an_instant_window_over_several_batches_keeps_the_latest_across_them() {
     ];
     assert_eq!(
         points_of(&dag, provider_in_batches(&tied), at(10_000)),
-        [(9_900, 11.0)]
+        [(9_900, 10.0)]
     );
     let ended: [&[(&str, i64, f64)]; 2] = [&[("a", 9_500, 5.0)], &[("a", 9_900, stale)]];
     assert_eq!(points_of(&dag, provider_in_batches(&ended), at(10_000)), []);
