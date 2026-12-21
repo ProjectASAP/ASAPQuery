@@ -13,8 +13,8 @@
       "inputs": {
         "materialized_views": []
       },
-      "node_id": 1,
-      "plan_id": "733a417fb30cc32d9ec2a81bac0a5f86",
+      "node_id": 5,
+      "plan_id": "0c301b0a3cd3541f0f9d084588e3143a",
       "refresh": "at_ingestion",
       "retention_ms": 300000,
       "view_state_key": {
@@ -34,7 +34,7 @@
       }
     }
   ],
-  "planner_executor_error": "the executor cannot refresh materialized view 1 from its inputs: invalid DAG: summary time column must be a timestamp",
+  "planner_executor_error": "the executor cannot refresh materialized view 5 from its inputs: invalid DAG: summary time column must be a timestamp",
   "queries": [
     "SELECT job, approx_percentile_cont(value, 0.9) AS value FROM data WHERE ts >= now() - INTERVAL '5 minutes' GROUP BY job",
     "SELECT job, host, approx_percentile_cont(value, 0.9) AS value FROM data WHERE ts >= now() - INTERVAL '10 minutes' GROUP BY job, host"
@@ -59,118 +59,6 @@
       "cpu_core_seconds_per_second": 0.0022684659,
       "per_node": {
         "0": {
-          "cost_per_second": 4.34985384e-11,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 3.8686e-6,
-          "detail": "scan 667 samples; x 1.0000/s",
-          "ingest_cpu_core_seconds_per_second": 3.8686e-6,
-          "multiplier": 1,
-          "operator": "Scan",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.0,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "ingestion_time"
-        },
-        "1": {
-          "cost_per_second": 1.23973920939e-9,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000659526666667,
-          "detail": "build KLL in tumbling windows of 60000 ms for 10 groups: 667 rows x 84 ops, 1 group visits, 0.2 states emitted; x 1.0000/s; keeps 433120 bytes",
-          "ingest_cpu_core_seconds_per_second": 0.000065536,
-          "multiplier": 1,
-          "operator": "SummaryTumblingWindowChain",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.0,
-          "refresh_cpu_ms_per_window": 0.025,
-          "refresh_wall_ms_per_window": 0.025,
-          "timing": "ingestion_time"
-        },
-        "10": {
-          "cost_per_second": 1.87400000767e-12,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.66666666667e-7,
-          "detail": "operator: pass 10000 rows; x 0.0167/s; holds 40 bytes for 0.010 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "Project",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.01,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "2": {
-          "cost_per_second": 1.03070066254e-13,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 9.16666666667e-9,
-          "detail": "time range 300s: 5 tumbling windows of states; x 0.0167/s; holds 6284 bytes for 0.001 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "TimeRange",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.00055,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "3": {
-          "cost_per_second": 1.46905855211e-10,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.000013065,
-          "detail": "merge 50 states into 10; x 0.0167/s; holds 199320 bytes for 0.784 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "SummaryMerge",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.7839,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "4": {
-          "cost_per_second": 3.82685792e-11,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 3.40346666667e-6,
-          "detail": "estimate 10 groups x 1; x 0.0167/s",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "SummaryEstimate",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.204208,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "5": {
-          "cost_per_second": 1.8740000046e-15,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.66666666667e-10,
-          "detail": "operator: pass 10 rows; x 0.0167/s; holds 24 bytes for 0.000 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "Project",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.00001,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "6": {
-          "cost_per_second": 1.8740000046e-15,
-          "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.66666666667e-10,
-          "detail": "operator: pass 10 rows; x 0.0167/s; holds 24 bytes for 0.000 ms",
-          "ingest_cpu_core_seconds_per_second": 0.0,
-          "multiplier": 1,
-          "operator": "Project",
-          "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.00001,
-          "refresh_cpu_ms_per_window": 0.0,
-          "refresh_wall_ms_per_window": 0.0,
-          "timing": "query_time"
-        },
-        "7": {
           "cost_per_second": 9.85514919859e-10,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.0000386666666667,
@@ -184,7 +72,7 @@
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
-        "8": {
+        "1": {
           "cost_per_second": 8.24560004049e-10,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.0000733333333333,
@@ -198,7 +86,21 @@
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
-        "9": {
+        "10": {
+          "cost_per_second": 1.8740000046e-15,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 1.66666666667e-10,
+          "detail": "operator: pass 10 rows; x 0.0167/s; holds 24 bytes for 0.000 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "Project",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.00001,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "2": {
           "cost_per_second": 2.32838416369e-8,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.00207,
@@ -208,6 +110,104 @@
           "operator": "Aggregate",
           "priced_outside_measured_scale": false,
           "query_ms_per_step": 124.2,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "3": {
+          "cost_per_second": 1.87400000767e-12,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 1.66666666667e-7,
+          "detail": "operator: pass 10000 rows; x 0.0167/s; holds 40 bytes for 0.010 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "Project",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.01,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "4": {
+          "cost_per_second": 4.34985384e-11,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 3.8686e-6,
+          "detail": "scan 667 samples; x 1.0000/s",
+          "ingest_cpu_core_seconds_per_second": 3.8686e-6,
+          "multiplier": 1,
+          "operator": "Scan",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.0,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "ingestion_time"
+        },
+        "5": {
+          "cost_per_second": 1.23973920939e-9,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.0000659526666667,
+          "detail": "build KLL in tumbling windows of 60000 ms for 10 groups: 667 rows x 84 ops, 1 group visits, 0.2 states emitted; x 1.0000/s; keeps 433120 bytes",
+          "ingest_cpu_core_seconds_per_second": 0.000065536,
+          "multiplier": 1,
+          "operator": "SummaryTumblingWindowChain",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.0,
+          "refresh_cpu_ms_per_window": 0.025,
+          "refresh_wall_ms_per_window": 0.025,
+          "timing": "ingestion_time"
+        },
+        "6": {
+          "cost_per_second": 1.03070066254e-13,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 9.16666666667e-9,
+          "detail": "time range 300s: 5 tumbling windows of states; x 0.0167/s; holds 6284 bytes for 0.001 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "TimeRange",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.00055,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "7": {
+          "cost_per_second": 1.46905855211e-10,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.000013065,
+          "detail": "merge 50 states into 10; x 0.0167/s; holds 199320 bytes for 0.784 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "SummaryMerge",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.7839,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "8": {
+          "cost_per_second": 3.82685792e-11,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 3.40346666667e-6,
+          "detail": "estimate 10 groups x 1; x 0.0167/s",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "SummaryEstimate",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.204208,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "9": {
+          "cost_per_second": 1.8740000046e-15,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 1.66666666667e-10,
+          "detail": "operator: pass 10 rows; x 0.0167/s; holds 24 bytes for 0.000 ms",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "Project",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 0.00001,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -262,7 +262,7 @@
           "consumer": 1,
           "data_state": {
             "primitive": "Raw",
-            "timing": "ingestion_time"
+            "timing": "query_time"
           },
           "grouping": "NotApplicable",
           "intermediate_schema": {
@@ -307,6 +307,142 @@
         {
           "consumer": 2,
           "data_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": true
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "producer": 1,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 3,
+          "data_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "approx_percentile_cont(data.value,Float64(0.9))",
+                "nullable": true
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "producer": 2,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 5,
+          "data_state": {
+            "primitive": "Raw",
+            "timing": "ingestion_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": true
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "producer": 4,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 6,
+          "data_state": {
             "primitive": "SummaryState",
             "timing": "ingestion_time"
           },
@@ -344,12 +480,12 @@
               ]
             ]
           },
-          "producer": 1,
+          "producer": 5,
           "role": "Input",
           "window": "NotApplicable"
         },
         {
-          "consumer": 3,
+          "consumer": 7,
           "data_state": {
             "primitive": "SummaryState",
             "timing": "query_time"
@@ -388,12 +524,12 @@
               ]
             ]
           },
-          "producer": 2,
+          "producer": 6,
           "role": "Input",
           "window": "NotApplicable"
         },
         {
-          "consumer": 4,
+          "consumer": 8,
           "data_state": {
             "primitive": "SummaryState",
             "timing": "query_time"
@@ -424,12 +560,12 @@
               ]
             ]
           },
-          "producer": 3,
+          "producer": 7,
           "role": "Input",
           "window": "NotApplicable"
         },
         {
-          "consumer": 5,
+          "consumer": 9,
           "data_state": {
             "primitive": "Raw",
             "timing": "query_time"
@@ -459,134 +595,6 @@
                 0
               ]
             ]
-          },
-          "producer": 4,
-          "role": "Input",
-          "window": "NotApplicable"
-        },
-        {
-          "consumer": 6,
-          "data_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "grouping": "NotApplicable",
-          "intermediate_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "approx_percentile_cont(data.value,Float64(0.9))",
-                "nullable": true
-              }
-            ],
-            "time_index": null,
-            "unique_keys": [
-              [
-                0
-              ]
-            ]
-          },
-          "producer": 5,
-          "role": "Input",
-          "window": "NotApplicable"
-        },
-        {
-          "consumer": 8,
-          "data_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "grouping": "NotApplicable",
-          "intermediate_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": true
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": []
-          },
-          "producer": 7,
-          "role": "Input",
-          "window": "NotApplicable"
-        },
-        {
-          "consumer": 9,
-          "data_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "grouping": "NotApplicable",
-          "intermediate_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": true
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": []
           },
           "producer": 8,
           "role": "Input",
@@ -611,13 +619,6 @@
               },
               {
                 "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
-              {
-                "dtype": {
                   "Plain": "float64"
                 },
                 "name": "approx_percentile_cont(data.value,Float64(0.9))",
@@ -627,8 +628,7 @@
             "time_index": null,
             "unique_keys": [
               [
-                0,
-                1
+                0
               ]
             ]
           },
@@ -640,436 +640,6 @@
       "nodes": [
         {
           "id": 0,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "ts",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "host",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": true
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": []
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "ingestion_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "Scan": {
-                "predicates": [],
-                "schema": {
-                  "closed": true,
-                  "fields": [
-                    {
-                      "dtype": {
-                        "Plain": "timestamp"
-                      },
-                      "name": "ts",
-                      "nullable": true
-                    },
-                    {
-                      "dtype": {
-                        "Plain": "utf8"
-                      },
-                      "name": "job",
-                      "nullable": true
-                    },
-                    {
-                      "dtype": {
-                        "Plain": "utf8"
-                      },
-                      "name": "host",
-                      "nullable": true
-                    },
-                    {
-                      "dtype": {
-                        "Plain": "float64"
-                      },
-                      "name": "value",
-                      "nullable": true
-                    }
-                  ],
-                  "time_index": 0,
-                  "unique_keys": []
-                },
-                "source": {
-                  "Table": {
-                    "table_ref": "data"
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "id": 1,
-          "lifetime": {
-            "AcrossEvaluations": "Memory"
-          },
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "window_end",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Sketch": "KLL"
-                },
-                "name": "state",
-                "nullable": false
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": [
-              [
-                0,
-                1
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "SummaryState",
-            "timing": "ingestion_time"
-          },
-          "parameters": {
-            "Kll": {
-              "k": 547
-            }
-          },
-          "payload": {
-            "ASAP": {
-              "SummaryTumblingWindowChain": {
-                "child": 0,
-                "filter": null,
-                "input": {
-                  "item": null,
-                  "weight": {
-                    "Column": {
-                      "Named": "value"
-                    }
-                  }
-                },
-                "reduction": {
-                  "Reduce": [
-                    1
-                  ]
-                },
-                "summary_type": {
-                  "Sketch": "KLL"
-                },
-                "tumbling_window_width_ms": 60000
-              }
-            }
-          },
-          "retention_ms": 300000,
-          "view_coverage": {
-            "definition_id": "6f1cdb35c5c714b2f0c0d076a4f2f3f7",
-            "selection": [
-              {
-                "columns": []
-              }
-            ]
-          }
-        },
-        {
-          "id": 2,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "timestamp"
-                },
-                "name": "window_end",
-                "nullable": false
-              },
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Sketch": "KLL"
-                },
-                "name": "state",
-                "nullable": false
-              }
-            ],
-            "time_index": 0,
-            "unique_keys": [
-              [
-                0,
-                1
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "SummaryState",
-            "timing": "query_time"
-          },
-          "parameters": {
-            "Kll": {
-              "k": 547
-            }
-          },
-          "payload": {
-            "NonASAP": {
-              "TimeRange": {
-                "child": 1,
-                "kind": "range",
-                "range": {
-                  "nanos": 0,
-                  "secs": 300
-                }
-              }
-            }
-          }
-        },
-        {
-          "id": 3,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Sketch": "KLL"
-                },
-                "name": "state",
-                "nullable": false
-              }
-            ],
-            "time_index": null,
-            "unique_keys": [
-              [
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "SummaryState",
-            "timing": "query_time"
-          },
-          "parameters": {
-            "Kll": {
-              "k": 547
-            }
-          },
-          "payload": {
-            "ASAP": {
-              "SummaryMerge": {
-                "children": [
-                  2
-                ]
-              }
-            }
-          }
-        },
-        {
-          "id": 4,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "quantile",
-                "nullable": true
-              }
-            ],
-            "time_index": null,
-            "unique_keys": [
-              [
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "ASAP": {
-              "SummaryEstimate": {
-                "query": {
-                  "Quantile": {
-                    "q": 0.9
-                  }
-                },
-                "summary_input": 3
-              }
-            }
-          }
-        },
-        {
-          "id": 5,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "approx_percentile_cont(data.value,Float64(0.9))",
-                "nullable": true
-              }
-            ],
-            "time_index": null,
-            "unique_keys": [
-              [
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "Project": {
-                "child": 4,
-                "cols": [
-                  {
-                    "alias": "job",
-                    "expr": {
-                      "Column": 0
-                    }
-                  },
-                  {
-                    "alias": "approx_percentile_cont(data.value,Float64(0.9))",
-                    "expr": {
-                      "Column": 1
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        },
-        {
-          "id": 6,
-          "lifetime": "None",
-          "output_schema": {
-            "closed": true,
-            "fields": [
-              {
-                "dtype": {
-                  "Plain": "utf8"
-                },
-                "name": "job",
-                "nullable": true
-              },
-              {
-                "dtype": {
-                  "Plain": "float64"
-                },
-                "name": "value",
-                "nullable": true
-              }
-            ],
-            "time_index": null,
-            "unique_keys": [
-              [
-                0
-              ]
-            ]
-          },
-          "output_state": {
-            "primitive": "Raw",
-            "timing": "query_time"
-          },
-          "payload": {
-            "NonASAP": {
-              "Project": {
-                "child": 5,
-                "cols": [
-                  {
-                    "alias": null,
-                    "expr": {
-                      "Column": 0
-                    }
-                  },
-                  {
-                    "alias": "value",
-                    "expr": {
-                      "Column": 1
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        },
-        {
-          "id": 7,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -1160,7 +730,7 @@
           "retention_ms": 600000
         },
         {
-          "id": 8,
+          "id": 1,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -1204,7 +774,7 @@
           "payload": {
             "NonASAP": {
               "TimeRange": {
-                "child": 7,
+                "child": 0,
                 "kind": "range",
                 "range": {
                   "nanos": 0,
@@ -1215,7 +785,7 @@
           }
         },
         {
-          "id": 9,
+          "id": 2,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -1257,7 +827,7 @@
           "payload": {
             "NonASAP": {
               "Aggregate": {
-                "child": 8,
+                "child": 1,
                 "filters": [],
                 "having": null,
                 "measures": [
@@ -1281,7 +851,7 @@
           }
         },
         {
-          "id": 10,
+          "id": 3,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -1323,7 +893,7 @@
           "payload": {
             "NonASAP": {
               "Project": {
-                "child": 9,
+                "child": 2,
                 "cols": [
                   {
                     "alias": null,
@@ -1347,11 +917,441 @@
               }
             }
           }
+        },
+        {
+          "id": 4,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": true
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "ingestion_time"
+          },
+          "payload": {
+            "NonASAP": {
+              "Scan": {
+                "predicates": [],
+                "schema": {
+                  "closed": true,
+                  "fields": [
+                    {
+                      "dtype": {
+                        "Plain": "timestamp"
+                      },
+                      "name": "ts",
+                      "nullable": true
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "utf8"
+                      },
+                      "name": "job",
+                      "nullable": true
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "utf8"
+                      },
+                      "name": "host",
+                      "nullable": true
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "float64"
+                      },
+                      "name": "value",
+                      "nullable": true
+                    }
+                  ],
+                  "time_index": 0,
+                  "unique_keys": []
+                },
+                "source": {
+                  "Table": {
+                    "table_ref": "data"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 5,
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "ingestion_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryTumblingWindowChain": {
+                "child": 4,
+                "filter": null,
+                "input": {
+                  "item": null,
+                  "weight": {
+                    "Column": {
+                      "Named": "value"
+                    }
+                  }
+                },
+                "reduction": {
+                  "Reduce": [
+                    1
+                  ]
+                },
+                "summary_type": {
+                  "Sketch": "KLL"
+                },
+                "tumbling_window_width_ms": 60000
+              }
+            }
+          },
+          "retention_ms": 300000,
+          "view_coverage": {
+            "definition_id": "6f1cdb35c5c714b2f0c0d076a4f2f3f7",
+            "selection": [
+              {
+                "columns": []
+              }
+            ]
+          }
+        },
+        {
+          "id": 6,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "NonASAP": {
+              "TimeRange": {
+                "child": 5,
+                "kind": "range",
+                "range": {
+                  "nanos": 0,
+                  "secs": 300
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 7,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryMerge": {
+                "children": [
+                  6
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 8,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "quantile",
+                "nullable": true
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryEstimate": {
+                "query": {
+                  "Quantile": {
+                    "q": 0.9
+                  }
+                },
+                "summary_input": 7
+              }
+            }
+          }
+        },
+        {
+          "id": 9,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "approx_percentile_cont(data.value,Float64(0.9))",
+                "nullable": true
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "NonASAP": {
+              "Project": {
+                "child": 8,
+                "cols": [
+                  {
+                    "alias": "job",
+                    "expr": {
+                      "Column": 0
+                    }
+                  },
+                  {
+                    "alias": "approx_percentile_cont(data.value,Float64(0.9))",
+                    "expr": {
+                      "Column": 1
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 10,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": true
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "NonASAP": {
+              "Project": {
+                "child": 9,
+                "cols": [
+                  {
+                    "alias": null,
+                    "expr": {
+                      "Column": 0
+                    }
+                  },
+                  {
+                    "alias": "value",
+                    "expr": {
+                      "Column": 1
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       ],
       "roots": [
-        6,
-        10
+        10,
+        3
       ],
       "scalar_roots": []
     }
