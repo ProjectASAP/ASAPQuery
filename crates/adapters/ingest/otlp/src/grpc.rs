@@ -22,6 +22,9 @@ const SERVICE_NAME: &str = "opentelemetry.proto.collector.metrics.v1.MetricsServ
 const EXPORT_PATH: &str = "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export";
 /// A gRPC frame's header: its compressed flag and its length.
 const FRAME_HEADER_BYTES: usize = 5;
+/// The message encodings accepted, sent on every reply as gRPC asks of a
+/// server refusing an encoding.
+const ACCEPT_ENCODING: &str = "gzip,identity";
 
 /// What answers an export: the request's `ExportMetricsServiceRequest`
 /// bytes, gzip-compressed when `gzip`, in; an encoded
@@ -83,7 +86,14 @@ where
         Box::pin(async move {
             let reply = match export(&*exporter, request, max_message_bytes).await {
                 Ok(reply) => reply,
-                Err(status) => return Ok((*status).into_http()),
+                Err(status) => {
+                    let mut response = (*status).into_http();
+                    response.headers_mut().insert(
+                        "grpc-accept-encoding",
+                        http::HeaderValue::from_static(ACCEPT_ENCODING),
+                    );
+                    return Ok(response);
+                }
             };
             let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + reply.len());
             frame.push(0);
@@ -93,9 +103,14 @@ where
             trailers.insert(Status::GRPC_STATUS, http::HeaderValue::from_static("0"));
             let body = Full::new(Bytes::from(frame)).with_trailers(async { Some(Ok(trailers)) });
             let mut response = http::Response::new(tonic::body::boxed(body));
-            response.headers_mut().insert(
+            let headers = response.headers_mut();
+            headers.insert(
                 http::header::CONTENT_TYPE,
                 tonic::metadata::GRPC_CONTENT_TYPE,
+            );
+            headers.insert(
+                "grpc-accept-encoding",
+                http::HeaderValue::from_static(ACCEPT_ENCODING),
             );
             Ok(response)
         })
@@ -119,19 +134,12 @@ where
             request.uri().path()
         ))));
     }
+    // Read only for a compressed frame: an uncompressed one is taken
+    // whatever encoding the request names.
     let encoding = request
         .headers()
         .get("grpc-encoding")
         .map(|value| value.to_str().unwrap_or("?").to_string());
-    let gzip_encoded = match encoding.as_deref() {
-        None | Some("identity") => false,
-        Some("gzip") => true,
-        Some(other) => {
-            return Err(Box::new(Status::unimplemented(format!(
-                "grpc-encoding {other:?} is not supported: send gzip or identity"
-            ))))
-        }
-    };
     let too_large = || {
         Status::resource_exhausted(format!(
             "the message is larger than {max_message_bytes} bytes"
@@ -160,13 +168,18 @@ where
             body.len()
         ))));
     }
-    let gzip = match (compressed, gzip_encoded) {
+    let gzip = match (compressed, encoding.as_deref()) {
         (0, _) => false,
-        (1, true) => true,
-        (1, false) => {
+        (1, Some("gzip")) => true,
+        (1, None | Some("identity")) => {
             return Err(Box::new(Status::internal(
                 "a compressed message without a grpc-encoding",
             )))
+        }
+        (1, Some(other)) => {
+            return Err(Box::new(Status::unimplemented(format!(
+                "grpc-encoding {other:?} is not supported: send gzip or identity"
+            ))))
         }
         (flag, _) => {
             return Err(Box::new(Status::invalid_argument(format!(
@@ -175,4 +188,72 @@ where
         }
     };
     exporter.export(body, gzip).await.map_err(Box::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records whether it was called, and with gzip.
+    struct Recorder(std::sync::Mutex<Option<bool>>);
+
+    #[tonic::async_trait]
+    impl ExportMetrics for Recorder {
+        async fn export(&self, _: Bytes, gzip: bool) -> Result<Vec<u8>, Status> {
+            *self.0.lock().unwrap() = Some(gzip);
+            Ok(Vec::new())
+        }
+    }
+
+    /// An export of one frame with `flag`, its request naming `encoding`:
+    /// the reply's `grpc-status` header (none on success, which sends it
+    /// as a trailer), its `grpc-accept-encoding`, and what the exporter got.
+    async fn export_with(
+        flag: u8,
+        encoding: &str,
+    ) -> (Option<String>, Option<String>, Option<bool>) {
+        let recorder = Arc::new(Recorder(std::sync::Mutex::new(None)));
+        let mut server = MetricsServiceServer::new(recorder.clone(), 1024);
+        let mut frame = vec![flag];
+        frame.extend_from_slice(&3u32.to_be_bytes());
+        frame.extend_from_slice(b"abc");
+        let request = http::Request::post(EXPORT_PATH)
+            .header("grpc-encoding", encoding)
+            .body(Full::new(Bytes::from(frame)))
+            .unwrap();
+        let response = server.call(request).await.unwrap();
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .map(|value| value.to_str().unwrap().to_string())
+        };
+        let exported = *recorder.0.lock().unwrap();
+        (
+            header("grpc-status"),
+            header("grpc-accept-encoding"),
+            exported,
+        )
+    }
+
+    /// An uncompressed frame is exported whatever encoding the request
+    /// names; a compressed one in an encoding other than gzip is
+    /// `Unimplemented`, the reply naming the encodings accepted.
+    #[tokio::test]
+    async fn the_encoding_is_read_only_for_a_compressed_frame() {
+        let accepted = Some(ACCEPT_ENCODING.to_string());
+        assert_eq!(
+            export_with(0, "zstd").await,
+            (None, accepted.clone(), Some(false))
+        );
+        assert_eq!(
+            export_with(1, "gzip").await,
+            (None, accepted.clone(), Some(true))
+        );
+        let unimplemented = Some((tonic::Code::Unimplemented as i32).to_string());
+        assert_eq!(
+            export_with(1, "zstd").await,
+            (unimplemented, accepted, None)
+        );
+    }
 }

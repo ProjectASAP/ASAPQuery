@@ -30,3 +30,7 @@ bytes = "1"
 flate2 = "1.0"
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# The gRPC service's tests run its futures.
+tokio.workspace = true
