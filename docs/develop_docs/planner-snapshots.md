@@ -44,7 +44,11 @@ capabilities and cost inputs files, and whether accuracy guarantees are
 enforced), and `<id>.json` is its snapshot, holding the same fields as a
 corpus snapshot, with `queries` (every query's text) in place of `query`. The test,
 `sketch_plans_match_snapshots`, is in the same `corpus_snapshots` binary and
-runs nightly with it; the two tests never run at once. Regenerate with:
+runs nightly with it (the two tests never run at once), and also, strict, in
+every PR's `Rust CI` (job `sketch-plan-snapshots`, which uploads the
+regenerated files as the `sketch-plan-snapshots` artifact and also runs
+`pruning_keeps_every_snapshot_optimum`): planning the sketch workloads takes
+seconds in a release build. Regenerate with:
 
 ```sh
 UPDATE_SNAPSHOTS=1 cargo test --release -p asap-planner-cli --test corpus_snapshots -- --ignored sketch_plans_match_snapshots
@@ -69,8 +73,8 @@ the PR description.
 
 ## Strict and local runs
 
-The nightly workflow sets `STRICT_SNAPSHOTS` (to `1`; any value turns it
-on): any difference from a committed snapshot fails, including a different
+The nightly workflow and the per-PR sketch plan job set `STRICT_SNAPSHOTS`
+(to `1`; any value turns it on): any difference from a committed snapshot fails, including a different
 plan of the same cost (a different KLL `k`, lifetime or sharing, say). Several plans can tie on cost,
 and a change to the planner can move which one the selection returns; the
 PR that moves it then updates the snapshots, instead of the next PR that
@@ -79,7 +83,7 @@ regenerates them picking up the change unexplained.
 Without `STRICT_SNAPSHOTS`, as on a local run, a plan that changed at the
 committed plan's cost (relative difference at most 1e-9), with the same
 accepted accuracy, warnings and errors, passes and is noted on stderr.
-Run with `STRICT_SNAPSHOTS=1` to check what the nightly run will.
+Run with `STRICT_SNAPSHOTS=1` to check what CI will.
 
 ## Other failures
 

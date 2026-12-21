@@ -57,6 +57,48 @@ jobs:
     - name: Check the runtime tests against the public APIs alone
       run: cargo check -p asap-planner --tests --locked
 
+  # Strict: a PR that changes a selected sketch plan, even at equal cost,
+  # updates the snapshot in the same PR. A release build: planning the
+  # sketch workloads takes seconds there. The corpus snapshots stay nightly
+  # (corpus-snapshots.yml).
+  sketch-plan-snapshots:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    # A cold release build takes about 15 minutes, planning seconds.
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: stable
+
+    # Caches the registry and compiled dependencies, keyed per job.
+    - uses: Swatinem/rust-cache@v2
+
+    # Also checks that the search-space pruning keeps every optimum. A
+    # renamed test would match no filter and pass with 0 tests run, so the
+    # count is checked.
+    - name: Check sketch plan snapshots
+      shell: bash
+      run: |
+        cargo test --release --locked -p asap-planner-cli --test corpus_snapshots -- --ignored --exact \
+          sketch_plan_snapshots::sketch_plans_match_snapshots \
+          sketch_plan_snapshots::pruning_keeps_every_snapshot_optimum 2>&1 | tee "$RUNNER_TEMP/sketch-plan-snapshots.log"
+        grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/sketch-plan-snapshots.log"
+      env:
+        STRICT_SNAPSHOTS: 1
+
+    # The runner's own snapshots, to commit when the change is intended.
+    - name: Upload regenerated snapshots
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: sketch-plan-snapshots
+        path: target/tmp/corpus_snapshots/sketch_plans/
+        if-no-files-found: ignore
+
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest

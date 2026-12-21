@@ -6,7 +6,8 @@
 //! queries or nested windows, answer a ratio of two quantiles from one tumbling window
 //! chain, and materialize tumbling windows, under the MVP deployment (raw data not
 //! retained) and raw data retained. Any change fails under
-//! `STRICT_SNAPSHOTS=1` (the nightly workflow). Without it, a change to
+//! `STRICT_SNAPSHOTS=1` (the nightly workflow and every PR's
+//! `sketch-plan-snapshots` job). Without it, a change to
 //! cost, accuracy, warnings or errors fails, and a change to sketch kinds,
 //! parameters, sizes, sharing, timing or lifetime alone, at the committed
 //! plan's cost, passes (see the corpus snapshot module docs).
