@@ -7,9 +7,9 @@ use asap_types::summary_type::ExactKind;
 /// the order of its samples: a counter (its merge needs inputs consecutive
 /// in time, for its resets) or an instant rate (its last two samples have
 /// no merge). A latest sample is not: of two states, the later sample
-/// wins in any order; of two at one time, the one merged last, so a late
-/// sample at a window's latest time replaces it (Prometheus keeps the
-/// first sample at a time). Such a view is not built from collector
+/// wins in any order; of two at one time, the one merged first, so a late
+/// sample sent again at a window's latest time leaves it, as Prometheus
+/// keeps the first sample at a time. Such a view is not built from collector
 /// partials, and its windows are computed again from raw samples when
 /// late ones come. The one rule the control plane's placement, the data
 /// plane's late merges and its collector views use.

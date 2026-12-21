@@ -313,7 +313,8 @@ Without raw data, a quantile's relative error bound holds only over values
 of one sign. Declared non-negative, a ratio of quantiles such as
 `quantile_over_time(0.9, m[5m]) / quantile_over_time(0.5, m[5m])` is
 planned over one DDSketch both quantiles read, within the workload's
-relative error; over a gauge of unknown sign it is refused. The data
+relative error; over a gauge of unknown sign it is refused, and the
+refusal names `column_signs`, the declaration that would give a plan. The data
 plane does not check the declaration: a negative sample of a metric
 declared non-negative voids the error bound of the answers that read it.
 ASAPQuery's configs (the controller's and streaming config's `metrics`)

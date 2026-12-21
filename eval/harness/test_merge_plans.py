@@ -107,13 +107,13 @@ class MergeWireVersion16(unittest.TestCase):
             merge([plan_a(), b])
 
     def test_a_plan_with_another_top_level_field_is_refused(self):
-        # A later version's field (`holes`) would be dropped by the merge.
+        # A later version's field (`free_variables`) would be dropped by the merge.
         b = plan_b()
-        b["wire_version"] = 17
+        b["wire_version"] = 18
         a = plan_a()
-        a["wire_version"] = 17
-        a["holes"] = []
-        with self.assertRaisesRegex(ValueError, "holes"):
+        a["wire_version"] = 18
+        a["free_variables"] = []
+        with self.assertRaisesRegex(ValueError, "free_variables"):
             merge([a, b])
 
     def test_plans_of_one_later_wire_version_merge(self):

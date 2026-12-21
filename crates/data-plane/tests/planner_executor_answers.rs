@@ -753,7 +753,8 @@ fn quantile_ratio_of_a_counter_is_planned_without_a_declared_sign() {
 
 /// A gauge with no declared sign may take values of both signs, where no
 /// quantile has a relative error bound: without raw samples the ratio is
-/// refused, as only raw scans could answer it.
+/// refused, as only raw scans could answer it, and the refusal names the
+/// `column_signs` declaration that would give a plan.
 #[test]
 fn quantile_ratio_of_a_gauge_of_unknown_sign_is_refused_without_raw_samples() {
     let workload = quantile_ratio_workload(r#""metric_type": "gauge""#);
@@ -761,6 +762,7 @@ fn quantile_ratio_of_a_gauge_of_unknown_sign_is_refused_without_raw_samples() {
         .expect_err("refused")
         .to_string();
     assert!(error.contains("raw_data_not_retained"), "{error}");
+    assert!(error.contains("column_signs"), "{error}");
 }
 
 /// A fine and a coarse sum over one metric and window (ASAPQuery's
@@ -1150,8 +1152,9 @@ async fn nan_samples_answer_as_prometheus() {
 /// A Last view merges late samples (within the default 15 s allowed
 /// lateness) into its sealed window instead of computing it again: a late
 /// sample older than the window's latest leaves the answer, a later one
-/// replaces it, and one at the latest's time replaces it too (of samples
-/// at one time, the last to arrive counts).
+/// replaces it, and one sent again at the latest's time (a sender's retry,
+/// which the plan keeps no raw samples to recognize) leaves it, as
+/// Prometheus keeps a series' first sample at a time.
 #[tokio::test]
 async fn a_latest_sample_view_merges_late_samples() {
     let query = "max by (job) (m)";
@@ -1170,7 +1173,7 @@ async fn a_latest_sample_view_merges_late_samples() {
     for (late, answered) in [
         (sample(10_000, 99.0), 10.0),
         (sample(2_000, 20.0), 20.0),
-        (sample(2_000, 30.0), 30.0),
+        (sample(2_000, 30.0), 20.0),
     ] {
         write_points(&app, &state, &[late]).await;
         common::barrier(&app, EVALUATION_MS).await;

@@ -538,7 +538,7 @@ fn local_to_partition(
             | ASAPOp::SummaryMergeWindows { .. }
             | ASAPOp::SummaryMerge { group_by: None, .. },
         ) => return true,
-        // A grouping still to be chosen (a hole) may not be local.
+        // A grouping still to be chosen (a free variable) may not be local.
         Operator::NonASAP(NonASAPOp::Aggregate {
             reduction, child, ..
         }) => match reduction.value() {

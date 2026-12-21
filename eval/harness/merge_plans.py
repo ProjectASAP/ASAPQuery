@@ -10,7 +10,7 @@ A plan file is `{"wire_version", "dag": {"nodes", "edges", "roots",
 "scalar_roots"}, "query_texts"}` (wire version 16 and later); query `i` is
 the scalar root keyed `i` when there is one, and otherwise the next entry of
 `roots`. Plans of any one wire version merge. A plan with any other
-top-level field (such as a later version's `holes`) is refused rather than
+top-level field (such as a later version's `free_variables`) is refused rather than
 merged without it.
 
 Usage: merge_plans.py OUT.json PLAN.json...

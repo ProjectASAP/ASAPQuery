@@ -26,13 +26,13 @@ version = "0.1.0"
 # `asap-planner` to plan, `asap-executor` to execute, and `asap-types` for
 # the plan types `common`'s boundary names (such as `QueryLanguage`).
 # Elsewhere, Planner IR types are reached through `asap_executor::planner`.
-asap-planner = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "80c4e1258c0dec302af070a8428bd62bd826964e" }
-asap-executor = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "80c4e1258c0dec302af070a8428bd62bd826964e" }
-asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "80c4e1258c0dec302af070a8428bd62bd826964e" }
+asap-planner = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "2050f441f2340f9e6f70ea67a85e31db4dc06c7d" }
+asap-executor = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "2050f441f2340f9e6f70ea67a85e31db4dc06c7d" }
+asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "2050f441f2340f9e6f70ea67a85e31db4dc06c7d" }
 # The collector <-> backend wire contract (sequence frame, view metadata keys,
 # collector-views.json, capabilities, exact-state header, OTLP -> Prometheus
 # labels), from the collector repo; it pins the same Planner revision.
-asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "c032189dae19e933cae64d94c825b607f31d0ce2", package = "asap-collector-contract" }
+asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "453586c973b0ce5902aa68d2e82247a5fb8f1819", package = "asap-collector-contract" }
 # The sketch library the Planner's executor pins, for the byte encodings of
 # the sketch states the data plane persists; keep it at exactly the Planner's
 # rev, so cargo builds one copy for both.

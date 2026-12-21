@@ -146,7 +146,7 @@ pub fn load_plan(path: &Path) -> Result<InstallablePlan, PlanError> {
     let text = std::fs::read_to_string(path).map_err(|e| file_error(e.to_string()))?;
     let plan = InstallablePlan::from_json(&text)?;
     plan.validate()?;
-    plan.check_compiles().map_err(PlanError::NotExecutable)?;
+    asap_planner::check_plan_compiles(&plan).map_err(PlanError::NotExecutable)?;
     Ok(plan)
 }
 
