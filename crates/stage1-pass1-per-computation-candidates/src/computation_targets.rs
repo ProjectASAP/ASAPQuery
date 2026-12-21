@@ -108,6 +108,7 @@ pub(crate) fn ways_to_compute_intent(intent: &AggIntent) -> Vec<HowToComputeAggr
         // both over the same series and range builds it once.
         AggIntent::Rate | AggIntent::Increase => vec![ExactKind::Counter],
         AggIntent::IRate => vec![ExactKind::IRate],
+        AggIntent::LastOverTime => vec![ExactKind::Last],
         AggIntent::Avg { .. } => vec![ExactKind::Sum, ExactKind::Count],
         _ => vec![],
     };

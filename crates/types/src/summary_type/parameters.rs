@@ -24,6 +24,10 @@ pub enum ExactKind {
     Counter,
     /// Instant-rate accumulator retaining the final two timestamped samples.
     IRate,
+    /// A series' latest sample in the window, its time and value; windows
+    /// merge by keeping the later one. It answers PromQL `last_over_time`,
+    /// and so an instant selector's sample of each series.
+    Last,
 }
 
 impl ExactKind {
@@ -34,7 +38,8 @@ impl ExactKind {
     /// per group. Sum: the compensated sum and whether it saw a sample (24);
     /// count (8); min and max: the value and a validity bit (9); a counter:
     /// its two samples, increase and sample count, and a validity bit (49);
-    /// irate: the last two samples (48).
+    /// irate: the last two samples (48); last: the latest sample and a
+    /// validity bit (17).
     pub fn sealed_state_bytes(self) -> u64 {
         match self {
             ExactKind::Sum => 24,
@@ -42,6 +47,7 @@ impl ExactKind {
             ExactKind::Min | ExactKind::Max => 9,
             ExactKind::Counter => 49,
             ExactKind::IRate => 48,
+            ExactKind::Last => 17,
         }
     }
 }
@@ -102,6 +108,7 @@ impl ExactKind {
             (ExactKind::Max, None) => Some(AggIntent::Max { col: column }),
             (ExactKind::Count, None) => Some(AggIntent::Count),
             (ExactKind::IRate, None) => Some(AggIntent::IRate),
+            (ExactKind::Last, None) => Some(AggIntent::LastOverTime),
         }
     }
 
@@ -114,7 +121,7 @@ impl ExactKind {
     pub fn tracks_counter_increase(&self) -> bool {
         match self {
             Self::Counter | Self::IRate => true,
-            Self::Sum | Self::Min | Self::Max | Self::Count => false,
+            Self::Sum | Self::Min | Self::Max | Self::Count | Self::Last => false,
         }
     }
 }
@@ -131,6 +138,7 @@ pub enum ExactParams {
     Max,
     Counter,
     IRate,
+    Last,
 }
 
 /// The largest KLL `k` `asap_sketchlib` builds: it silently caps a larger

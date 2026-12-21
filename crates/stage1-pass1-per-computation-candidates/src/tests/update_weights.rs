@@ -4,9 +4,10 @@ use crate::test_fixtures::aggregate_group;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::ColumnRef;
+use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, TimeRangeKind};
 use asap_types::stages::Memo;
-use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr};
+use asap_types::summary_type::{ExactKind, SketchAlgorithm, SummaryInputExpr};
 use asap_types::test_support::memo_builders::{groups_where, query};
 use asap_types::workload::DataWorkload;
 
@@ -32,9 +33,10 @@ fn update_weights_follow_the_measure() {
     let sums = aggregate_group(&mut memo, rows, Reduction::by(vec![2]), vec![sum()], None);
     query(&mut memo, sums, None);
     let memo = pass1_memo(memo, &[]).unwrap();
-    let state = groups_where(
-        &memo,
-        |e| matches!(e, Operator::ASAP(ASAPOp::SummaryAgg { input, .. }) if input.weight == SummaryInputExpr::Column(ColumnRef::SampleValue)),
-    );
+    let state = groups_where(&memo, |e| {
+        matches!(e, Operator::ASAP(ASAPOp::SummaryAgg { input, summary_type, .. })
+            if *summary_type == FieldDataType::exact(ExactKind::Sum)
+                && input.weight == SummaryInputExpr::Column(ColumnRef::SampleValue))
+    });
     assert_eq!(state.len(), 1);
 }

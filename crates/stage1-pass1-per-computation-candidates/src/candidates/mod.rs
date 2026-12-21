@@ -20,6 +20,12 @@
 //!   groups of the operators it replaces in `fused_groups` (concepts doc
 //!   §3, "Fused groups").
 //!
+//! - **Latest sample.** An instant selector's rows, each series' latest
+//!   sample in its lookback, are the exact `Last` state of each series over
+//!   the range it looks back over, finalized: a state a tumbling-window
+//!   chain can keep at ingestion time, so the selector needs no raw samples
+//!   at query time.
+//!
 //! Every intermediate result is its own group, and every candidate is one
 //! operator over input groups. A candidate outputs its group's schema
 //! exactly (`add_candidate` checks it), so a readout whose column names
@@ -53,8 +59,11 @@ use std::collections::BTreeMap;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
-use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorResultKind, Predicate, ScalarExpr};
+use asap_types::ir::{
+    ASAPOp, NonASAPOp, Operator, OperatorResultKind, Predicate, ScalarExpr, TimeRangeKind,
+};
 use asap_types::stages::{Memo, MemoGroupId};
+use asap_types::summary_type::ExactKind;
 
 use crate::computation_targets::{
     nested_distributive_input, whole_expression_input, ComputationTarget,
@@ -140,7 +149,74 @@ pub(crate) fn add_pass1_candidates(
             add_aggregate_candidates(memo, &filtered)?;
         }
     }
+    for index in 0..stage0_groups {
+        unless_unsupported(add_latest_sample_candidate(memo, MemoGroupId(index as u32)))?;
+    }
     Ok(())
+}
+
+/// Adds to `group`, when it is an instant selector `TimeRange[Instant,
+/// L](X)` that no reader reads the sample times of, the candidate
+/// `FinalizeExactAccumulator(SummaryAgg[Last, per series](TimeRange[Range,
+/// L](X)))`: each series' latest sample in `(T - L, T]`, as the selector
+/// reads it, from a state Pass 2 may keep as a tumbling-window chain. Its
+/// rows carry the evaluation time, not the sample's, so `timestamp(m)`,
+/// which reads the sample's, keeps the selector. Example: `sum by (job)
+/// (m)` reads `m`'s 1 s instant selector, whose candidate finalizes a `Last`
+/// state over `m[1s]`. Unlike the selector, the state never sees a stale
+/// marker (the range drops it): a series whose latest sample is one reads
+/// its sample before.
+fn add_latest_sample_candidate(
+    memo: &mut Memo,
+    group: MemoGroupId,
+) -> Result<(), PerComputationCandidateError> {
+    let Operator::NonASAP(NonASAPOp::TimeRange {
+        range,
+        kind: TimeRangeKind::Instant,
+        child,
+    }) = expression(memo, group).clone()
+    else {
+        return Ok(());
+    };
+    // The selector's group is shared by every reader of the same selector,
+    // so one `timestamp(m)` anywhere in the workload removes this candidate
+    // for all of them (`sum(m)` too): conservative, never wrong.
+    let reads_sample_times = memo.groups()[group.0 as usize]
+        .parent_groups()
+        .iter()
+        .any(|&parent| {
+            matches!(expression(memo, parent), Operator::NonASAP(NonASAPOp::Aggregate { measures, .. })
+                if measures.iter().any(|measure| matches!(measure, Slot::Value(AggIntent::TimeFn(_)))))
+        });
+    if reads_sample_times {
+        return Ok(());
+    }
+    let intent = AggIntent::LastOverTime;
+    // The range's rows have the selector's schema: check the state reads
+    // them before adding the range.
+    measure_input(&intent, memo, group, None)?;
+    let range = Operator::NonASAP(NonASAPOp::TimeRange {
+        range,
+        kind: TimeRangeKind::Range,
+        child,
+    });
+    let rows = memo.find_or_add_group(range.clone())?;
+    add_candidate(memo, rows, range, None, Vec::new())?;
+    let measure = SingleMeasure {
+        input: rows,
+        unfiltered_input: rows,
+        reduction: &Reduction::PerEntity,
+        intent: &intent,
+        filter: None,
+    };
+    add_measure_way(
+        memo,
+        Pending::new(memo),
+        &measure,
+        &HowToComputeAggregateMeasure::ExactAccumulator(vec![ExactKind::Last]),
+        group,
+        None,
+    )
 }
 
 /// The conjuncts of `havings` over an aggregate's output, in order, split

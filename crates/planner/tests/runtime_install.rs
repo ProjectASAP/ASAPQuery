@@ -11,10 +11,12 @@ use crate::time_series;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, Value};
 use asap_planner::{
-    plan_installable, CostInputs, DeploymentCapabilities, ExecutionTiming, FrontendInput,
-    InstallablePlan, OperatorKind, PlanningModels, PlanningWorkload, SelectedPlanReport, UserInput,
+    plan_installable, CandidateExclusion, CostInputs, DeploymentCapabilities, ExecutionTiming,
+    FrontendInput, InstallablePlan, OperatorKind, PlanningModels, PlanningWorkload,
+    SelectedPlanReport, UserInput,
 };
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
+use asap_types::summary_type::{ExactKind, SummaryFamily};
 
 use time_series::{
     answers, assert_answers_near, labels, query_roots, run, sample, time_series_tables, try_run,
@@ -596,6 +598,137 @@ async fn grouped_and_per_series_counts_over_a_shared_query_time_chain_install_an
         &exact_over_window(&samples, 0, 60_000, labels_without_name, one),
         0.05,
     );
+}
+
+// ── Instant selectors without raw samples ───────────────────────────────────
+
+/// `query` every minute, exact, over 1,000 ingesting gauge series `m`
+/// sampled every second (so an instant selector looks back 1 s), planned
+/// on a deployment with `capabilities`.
+async fn plan_instant_query(query: &str, capabilities: &DeploymentCapabilities) -> InstallablePlan {
+    let workload = every_minute_workload(&[(query, "")]);
+    let models = PlanningModels::builtin().with_deployment_capabilities(capabilities);
+    plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+        .await
+        .unwrap_or_else(|e| panic!("{query} ({capabilities:?}): {e}"))
+        .0
+}
+
+/// Series `a`..`d` of `m` (jobs `x` and `y`) sampled every 500 ms over the
+/// last 10 s before [`EVALUATION_MS`] (T), their values changing every
+/// sample; a series `e` whose last sample is 30 s old, past the 1 s
+/// lookback `(T - 1 s, T]`; at its edge, a series `f` whose one sample is
+/// at T - 1 s (outside it) and a sparse series `g` whose one sample is at
+/// T - 999 ms (inside it).
+fn instant_samples() -> Vec<RawDataSample> {
+    let mut samples = Vec::new();
+    for (index, (instance, job)) in [("a", "x"), ("b", "x"), ("c", "y"), ("d", "y")]
+        .iter()
+        .enumerate()
+    {
+        for step in 0..=20i64 {
+            let value = (index as f64 + 1.0) * 10.0 + (step * (index as i64 + 1) % 7) as f64;
+            samples.push(sample(
+                "m",
+                &[("instance", instance), ("job", job)],
+                EVALUATION_MS - 10_000 + step * 500,
+                value,
+            ));
+        }
+    }
+    samples.push(sample(
+        "m",
+        &[("instance", "e"), ("job", "x")],
+        EVALUATION_MS - 30_000,
+        1_000.0,
+    ));
+    for (instance, timestamp_ms, value) in [
+        ("f", EVALUATION_MS - 1_000, 500.0),
+        ("g", EVALUATION_MS - 999, 50.0),
+    ] {
+        samples.push(sample(
+            "m",
+            &[("instance", instance), ("job", "y")],
+            timestamp_ms,
+            value,
+        ));
+    }
+    samples
+}
+
+/// The aggregations, rankings and arithmetic over an instant selector,
+/// and `last_over_time`, plan on a deployment that keeps no raw samples,
+/// from views kept at ingestion time (no raw data retention), and answer
+/// as the plan that scans the raw samples does (raw samples kept, no `Last`
+/// state): each series' latest sample in the 1 s lookback (5 s for
+/// `last_over_time`), without the stale series `e`, and at the lookback's
+/// edge without `f` and with `g`.
+#[tokio::test]
+async fn instant_selector_shapes_answer_from_views_without_raw_samples() {
+    let samples = instant_samples();
+    let without_raw_samples = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let raw_scan = DeploymentCapabilities {
+        excluded_candidates: vec![CandidateExclusion {
+            summary_family: Some(SummaryFamily::Exact(ExactKind::Last)),
+            ..Default::default()
+        }],
+        ..DeploymentCapabilities::default()
+    };
+    for query in [
+        "sum by (job) (m)",
+        "sum without (instance) (m)",
+        "avg(m)",
+        "min by (job) (m)",
+        "max(m)",
+        "quantile by (job) (0.5, m)",
+        "quantile(0.9, m)",
+        "topk(2, m)",
+        "topk(10, m)",
+        "topk by (job) (1, m)",
+        "bottomk(1, m)",
+        "max(sum by (job) (m))",
+        "quantile(0.5, sum by (job, instance) (m))",
+        "sum by (job) (topk by (job) (1, m))",
+        "topk(1, sum by (job) (m))",
+        "sum(m) + 1",
+        "topk(2, m) * 2",
+        "sum by (job) (m) / max by (job) (m)",
+        // The same state over a range of its own.
+        "last_over_time(m[5s])",
+    ] {
+        let expected = installed_answers(&plan_instant_query(query, &raw_scan).await, &samples);
+        let without_raw = plan_instant_query(query, &without_raw_samples).await;
+        assert!(
+            without_raw.raw_data_retention().unwrap().is_empty(),
+            "{query}: no raw samples kept"
+        );
+        assert!(
+            !without_raw.materialized_views().unwrap().is_empty(),
+            "{query}: a view kept at ingestion time"
+        );
+        assert!(!expected[0].is_empty(), "{query}: answers");
+        assert!(
+            expected[0]
+                .iter()
+                .all(|(labels, _)| labels.get("instance").map(String::as_str) != Some("e")),
+            "{query}: the stale series answers: {expected:?}"
+        );
+        if query == "topk(10, m)" {
+            let instances: Vec<&str> = expected[0]
+                .iter()
+                .map(|(labels, _)| labels["instance"].as_str())
+                .collect();
+            assert_eq!(instances, ["a", "b", "c", "d", "g"], "{expected:?}");
+        }
+        assert_eq!(
+            installed_answers(&without_raw, &samples),
+            expected,
+            "{query}"
+        );
+    }
 }
 
 // ── Counter rate and increase, per series and per group ─────────────────────

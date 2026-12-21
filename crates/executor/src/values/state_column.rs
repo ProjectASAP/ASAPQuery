@@ -69,6 +69,9 @@ pub(crate) enum ExactRecords {
     Counter(Optional<IncreaseAccumulator>),
     /// irate: the last two samples.
     LastTwoSamples(Box<[LastTwoSamples]>),
+    /// last_over_time: the latest sample, `(time, value)`; absent while
+    /// empty.
+    LastSample(Optional<(i64, f64)>),
     /// Records of any exact kind in their view layout, in bytes something
     /// outside the run holds ([`StateColumn::from_views`]).
     Mapped(MappedRecords),
@@ -173,6 +176,13 @@ impl ExactRecords {
                     })
                     .collect(),
             ),
+            ExactKind::Last => Self::LastSample(Optional::of(
+                states.into_iter().map(|state| match state {
+                    ScalarState::LastSample(sample) => sample,
+                    _ => wrong(),
+                }),
+                (0, 0.0),
+            )),
         }
     }
 
@@ -192,6 +202,7 @@ impl ExactRecords {
             Self::Max(records) => ScalarState::Max(records.get(index)),
             Self::Counter(records) => ScalarState::Counter(records.get(index)),
             Self::LastTwoSamples(records) => ScalarState::LastTwoSamples(records[index]),
+            Self::LastSample(records) => ScalarState::LastSample(records.get(index)),
             Self::Mapped(records) => records.get(index),
         }
     }
@@ -204,6 +215,7 @@ impl ExactRecords {
             Self::Min(records) | Self::Max(records) => records.values.len(),
             Self::Counter(records) => records.values.len(),
             Self::LastTwoSamples(records) => records.len(),
+            Self::LastSample(records) => records.values.len(),
             Self::Mapped(records) => records.len(),
         }
     }
@@ -216,6 +228,7 @@ impl ExactRecords {
             Self::Min(records) | Self::Max(records) => records.memory_bytes(),
             Self::Counter(records) => records.memory_bytes(),
             Self::LastTwoSamples(records) => std::mem::size_of_val(&**records),
+            Self::LastSample(records) => records.memory_bytes(),
             // Held outside the run; `StateColumn::from_views` sizes them.
             Self::Mapped(_) => 0,
         }

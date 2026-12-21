@@ -114,14 +114,19 @@ fn pass1_under(measure: AggIntent, exclusions: &[DeploymentExclusion]) -> (Memo,
     (pass1_memo(memo, exclusions).unwrap(), aggregate)
 }
 
-/// The summary types of the state builds Pass 1 added to `memo`.
+/// The summary types of the state builds Pass 1 added to `memo` for the
+/// aggregate: all but the instant selector's own `Last` state.
 fn built_summary_types(memo: &Memo) -> Vec<FieldDataType> {
     groups_where(memo, |e| {
         matches!(e, Operator::ASAP(ASAPOp::SummaryAgg { .. }))
     })
     .into_iter()
     .filter_map(|g| match &memo.groups()[g.0 as usize].expression {
-        Operator::ASAP(ASAPOp::SummaryAgg { summary_type, .. }) => Some(summary_type.clone()),
+        Operator::ASAP(ASAPOp::SummaryAgg { summary_type, .. })
+            if *summary_type != FieldDataType::exact(ExactKind::Last) =>
+        {
+            Some(summary_type.clone())
+        }
         _ => None,
     })
     .collect()
@@ -139,7 +144,7 @@ fn exact_only_capabilities_offer_no_summary() {
     };
     let (memo, aggregate) = pass1_under(quantile(0.9), &exact_only.exclusions());
     assert_eq!(candidates_of(&memo, aggregate).len(), 1);
-    assert!(groups_where(&memo, |e| matches!(e, Operator::ASAP(_))).is_empty());
+    assert!(built_summary_types(&memo).is_empty());
 }
 
 /// Exact accumulators are left to Stage 2: with every `Sum` state

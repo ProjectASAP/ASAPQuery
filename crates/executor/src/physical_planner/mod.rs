@@ -27,7 +27,7 @@ use planner_types::plan::physical_asap_dag::{
 use planner_types::plan::time_window::{InputRows, TimeIndexedPlan};
 use planner_types::plan::TimeWindow;
 use planner_types::summary_type::{
-    SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
+    ExactKind, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
 };
 mod logical;
 use std::{
@@ -1053,7 +1053,7 @@ fn compile_internal(
                     let project =
                         Operator::project(actual, columns)?.with_output_schema(output.clone())?;
                     physical_dag.add(auxiliary, inputs, evaluation)?;
-                    if temporal_evaluation_drops_name(node) {
+                    if temporal_evaluation_drops_name(node, &schemas) {
                         physical_dag.add(auxiliary - 1, vec![auxiliary], project)?;
                         physical_dag.add(
                             id,
@@ -1102,7 +1102,7 @@ fn compile_internal(
                     operator = operator.with_counter_window(offset, lookback)?;
                 }
             }
-            if temporal_evaluation_drops_name(node) {
+            if temporal_evaluation_drops_name(node, &schemas) {
                 physical_dag.add(auxiliary, inputs, operator)?;
                 physical_dag.add(id, vec![auxiliary], Operator::series_without_name(output)?)?;
             } else {
@@ -1131,15 +1131,25 @@ fn input_rows_kind(node: &OperatorNode) -> OperatorResultKind {
 
 // Temporal summary evaluations produce PromQL vectors, whose range functions drop
 // the metric name before matching/filtering. Stored state retains its full identity.
-fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode) -> bool {
+// A series' latest sample (`last_over_time`, an instant selector) keeps it.
+fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode, inputs: &[SchemaRef]) -> bool {
+    let reads_latest_sample = inputs.first().is_some_and(|input| {
+        input.fields.iter().any(|field| {
+            matches!(
+                field.dtype,
+                FieldDataType::ExactAggregate(ExactKind::Last, _)
+            )
+        })
+    });
     node.output_schema
         .fields
         .iter()
         .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
-        && matches!(
-            &node.payload,
-            Payload::ASAP(ASAPOp::FinalizeExactAccumulator { .. })
-                | Payload::ASAP(ASAPOp::SummaryEstimate {
+        && match &node.payload {
+            Payload::ASAP(ASAPOp::FinalizeExactAccumulator { .. }) => !reads_latest_sample,
+            payload => matches!(
+                payload,
+                Payload::ASAP(ASAPOp::SummaryEstimate {
                     query: SketchStatistic::Quantile { .. }
                         | SketchStatistic::Cardinality
                         | SketchStatistic::PointCount { .. }
@@ -1151,7 +1161,8 @@ fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode) -> bool {
                         | SketchStatistic::TopK { .. },
                     ..
                 })
-        )
+            ),
+        }
 }
 
 /// The IR accepts a `SummaryMerge` over any state family; the executor runs

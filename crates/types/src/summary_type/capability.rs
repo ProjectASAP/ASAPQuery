@@ -469,7 +469,7 @@ impl SummaryTypeCapability {
             let (readout_parameters, adds_over_disjoint_subsets) = match kind {
                 ExactKind::Sum | ExactKind::Count => (vec![KeyValue, GroupKeySubset], true),
                 ExactKind::Min | ExactKind::Max => (vec![KeyValue, GroupKeySubset], false),
-                ExactKind::Counter | ExactKind::IRate => (vec![], false),
+                ExactKind::Counter | ExactKind::IRate | ExactKind::Last => (vec![], false),
             };
             return vec![ReadoutCapability {
                 readout: Readout::FinalizedValue,
@@ -580,6 +580,9 @@ impl SummaryTypeCapability {
                     // IRate reads the last two samples of the window, which a
                     // tumbling window does not keep across its boundary.
                     E::IRate => (None, &[]),
+                    // The later of two windows' latest samples is their
+                    // union's: windows of one series merge in any order.
+                    E::Last => (Some(DisjointInTime), &[]),
                 },
                 // A sketch algorithm's row is sketchlib's. HydraKLL merges as
                 // that row says: `Hydra::merge` requires the same k and m and

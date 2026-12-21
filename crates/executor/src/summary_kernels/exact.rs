@@ -25,6 +25,9 @@ pub(crate) enum ScalarState {
     /// PromQL `irate`: the last two samples, `(time, value)`, the newer
     /// second. Samples arrive in increasing time.
     LastTwoSamples([Option<(i64, f64)>; 2]),
+    /// PromQL `last_over_time`: the latest sample, `(time, value)`; of
+    /// samples at one time, the last updated or merged.
+    LastSample(Option<(i64, f64)>),
 }
 
 /// Both the family and population layout survive persistence. One counter
@@ -172,6 +175,7 @@ impl ExactAccumulator {
             SummaryFamilyType::ExactAggregate(K::IRate, P::IRate) => {
                 ScalarState::LastTwoSamples([None; 2])
             }
+            SummaryFamilyType::ExactAggregate(K::Last, P::Last) => ScalarState::LastSample(None),
             _ => return Err(format!("unsupported exact Planner family: {family:?}")),
         };
         Ok(Self {
@@ -284,6 +288,11 @@ impl ScalarState {
                     *older = newer.replace((timestamp_ms, value));
                 }
             }
+            ScalarState::LastSample(last) => {
+                if last.is_none_or(|(latest, _)| timestamp_ms >= latest) {
+                    *last = Some((timestamp_ms, value));
+                }
+            }
         }
     }
 
@@ -313,6 +322,7 @@ impl ScalarState {
                 Ok(super::increase::instant_rate(*previous, *last))
             }
             ScalarState::LastTwoSamples(_) => Err("irate population lacks two samples".into()),
+            ScalarState::LastSample(last) => Ok(last.map(|(_, value)| value)),
         }
     }
 
@@ -423,6 +433,12 @@ fn merge_scalar(left: &ScalarState, right: &ScalarState) -> Result<ScalarState, 
         (ScalarState::LastTwoSamples(_), ScalarState::LastTwoSamples(_)) => {
             return Err("irate states do not merge".into())
         }
+        (ScalarState::LastSample(a), ScalarState::LastSample(b)) => {
+            ScalarState::LastSample(match (a, b) {
+                (Some((a_time, _)), Some((b_time, _))) if a_time > b_time => *a,
+                _ => b.or(*a),
+            })
+        }
         _ => return Err("exact scalar state families differ".into()),
     })
 }
@@ -504,6 +520,33 @@ mod tests {
             .unwrap()
             .unwrap()
             .is_nan());
+    }
+
+    // A `Last` state answers the latest sample it saw; merged windows answer
+    // the later window's latest whichever merges first, and an empty window
+    // changes nothing. Of samples at one time, the last one updated counts.
+    #[test]
+    fn last_state_answers_the_latest_sample_in_any_merge_order() {
+        let family = SummaryFamilyType::ExactAggregate(ExactKind::Last, ExactParams::Last);
+        let window = |samples: &[(i64, f64)]| {
+            let mut state = ExactAccumulator::new(family.clone(), false).unwrap();
+            for &(time, value) in samples {
+                state.update(None, value, time);
+            }
+            state
+        };
+        let last =
+            |state: &ExactAccumulator| state.evaluation(ExactKind::Last, None, None, None).unwrap();
+        assert_eq!(last(&window(&[])), None);
+        assert_eq!(last(&window(&[(1_000, 1.0), (2_000, 2.0)])), Some(2.0));
+        assert_eq!(last(&window(&[(2_000, 1.0), (2_000, 3.0)])), Some(3.0));
+        let (older, newer) = (window(&[(1_000, 5.0)]), window(&[(3_000, 7.0)]));
+        for (first, second) in [(&older, &newer), (&newer, &older)] {
+            let mut merged = first.clone();
+            merged.merge_from(second).unwrap();
+            merged.merge_from(&window(&[])).unwrap();
+            assert_eq!(last(&merged), Some(7.0));
+        }
     }
 
     // A persisted exact state decodes back to the same family, layout and evaluation.

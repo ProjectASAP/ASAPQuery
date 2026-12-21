@@ -2,7 +2,7 @@ use super::{memo_printout, quantile, selector, sum, topk};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
 use asap_types::ir::operator::arguments::{Reduction, Source};
-use asap_types::ir::operator::AggIntent;
+use asap_types::ir::operator::{AggIntent, TimeFunc};
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
@@ -71,6 +71,72 @@ fn exact_accumulator_is_a_state_group_and_a_finalize() {
                 .iter()
                 .any(|g| finalize_groups.contains(g))
     }));
+}
+
+/// An instant selector's rows, each series' latest sample in its 5-minute
+/// lookback, are also the finalized per-series `Last` state of the 5-minute
+/// range it looks back over; a selector whose sample times a reader reads
+/// (`timestamp(m)`) gets no such candidate.
+#[test]
+fn an_instant_selector_is_the_finalized_last_state_of_its_lookback() {
+    let last_state = |memo: &Memo| {
+        groups_where(memo, |e| {
+            matches!(
+                e,
+                Operator::ASAP(ASAPOp::SummaryAgg {
+                    summary_type: FieldDataType::ExactAggregate(ExactKind::Last, _),
+                    reduction: Reduction::PerEntity,
+                    ..
+                })
+            )
+        })
+    };
+    let mut memo = Memo::new(&DataWorkload::default());
+    let rows = selector(&mut memo, TimeRangeKind::Instant, "m", &["job"]);
+    let s = aggregate_group(&mut memo, rows, Reduction::by(vec![2]), vec![sum()], None);
+    query(&mut memo, s, None);
+    let memo = pass1_memo(memo, &[]).unwrap();
+    let [state] = last_state(&memo)[..] else {
+        panic!("{}", memo_printout(&memo))
+    };
+    let Operator::ASAP(ASAPOp::SummaryAgg { child, .. }) =
+        &memo.groups()[state.0 as usize].expression
+    else {
+        unreachable!()
+    };
+    let Operator::NonASAP(NonASAPOp::TimeRange {
+        range,
+        kind: TimeRangeKind::Range,
+        ..
+    }) = &memo.groups()[child.0 as usize].expression
+    else {
+        panic!("{}", memo_printout(&memo))
+    };
+    assert_eq!(*range, Slot::Value(std::time::Duration::from_secs(300)));
+    let finalize = Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
+        child: state,
+        counter_readout: None,
+    });
+    assert!(
+        candidates_of(&memo, rows)
+            .iter()
+            .any(|c| c.expression.operator == finalize),
+        "{}",
+        memo_printout(&memo)
+    );
+
+    let mut memo = Memo::new(&DataWorkload::default());
+    let rows = selector(&mut memo, TimeRangeKind::Instant, "m", &["job"]);
+    let timestamps = aggregate_group(
+        &mut memo,
+        rows,
+        Reduction::PerEntity,
+        vec![AggIntent::TimeFn(TimeFunc::Timestamp)],
+        None,
+    );
+    query(&mut memo, timestamps, None);
+    let memo = pass1_memo(memo, &[]).unwrap();
+    assert!(last_state(&memo).is_empty(), "{}", memo_printout(&memo));
 }
 
 /// A multi-measure aggregate's candidate joins the measures' own groups

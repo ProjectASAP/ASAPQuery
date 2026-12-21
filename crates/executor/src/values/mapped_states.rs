@@ -412,6 +412,7 @@ pub(crate) fn state_view_bytes(
 /// | MIN, MAX | presence word, `value` (f64) |
 /// | counter (rate, increase) | presence word, `starting_value` (f64), `starting_timestamp` (i64), `last_seen_value` (f64), `last_seen_timestamp` (i64), `reset_correction` (f64), `sample_count` (u64) |
 /// | irate | twice (older first): presence word, `timestamp` (i64), `value` (f64) |
+/// | last | presence word, `timestamp` (i64), `value` (f64) |
 ///
 /// A counter's sixth word is its reset correction, the sum of the values
 /// before its resets (state format 2; in format 1 it held the counter's
@@ -455,6 +456,12 @@ pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
                 word(value.to_bits());
             }
         }
+        ScalarState::LastSample(sample) => {
+            word(u64::from(sample.is_some()));
+            let (time, value) = sample.unwrap_or((0, 0.0));
+            word(time as u64);
+            word(value.to_bits());
+        }
     }
     out
 }
@@ -467,6 +474,7 @@ fn record_size(kind: ExactKind) -> usize {
         ExactKind::Min | ExactKind::Max => 16,
         ExactKind::Counter => 56,
         ExactKind::IRate => 48,
+        ExactKind::Last => 24,
     }
 }
 
@@ -475,7 +483,7 @@ fn presence_offsets(kind: ExactKind) -> &'static [usize] {
     match kind {
         ExactKind::Sum => &[16],
         ExactKind::Count => &[],
-        ExactKind::Min | ExactKind::Max | ExactKind::Counter => &[0],
+        ExactKind::Min | ExactKind::Max | ExactKind::Counter | ExactKind::Last => &[0],
         ExactKind::IRate => &[0, 24],
     }
 }
@@ -565,6 +573,9 @@ impl MappedRecords {
                     present(at).then(|| (i64_at(record, at + 8), f64_at(record, at + 16)))
                 };
                 ScalarState::LastTwoSamples([sample(0), sample(24)])
+            }
+            ExactKind::Last => {
+                ScalarState::LastSample(present(0).then(|| (i64_at(record, 8), f64_at(record, 16))))
             }
         }
     }
@@ -1076,6 +1087,13 @@ mod tests {
                     ScalarState::LastTwoSamples([Some((1_000, 1.0)), Some((2_000, 4.0))]),
                     ScalarState::LastTwoSamples([None, Some((-5, 0.5))]),
                     ScalarState::LastTwoSamples([None, None]),
+                ],
+            ),
+            (
+                ExactKind::Last,
+                vec![
+                    ScalarState::LastSample(Some((2_000, 4.0))),
+                    ScalarState::LastSample(None),
                 ],
             ),
         ];
