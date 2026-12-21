@@ -3,9 +3,9 @@ name = "otlp"
 version.workspace = true
 edition.workspace = true
 
-# OTLP (OpenTelemetry) metrics over HTTP: request decoding into the
-# caller's samples, and the replies. An adapter: it never sees an engine or
-# a store. It depends on `prometheus-remote-write`, for the caller's
+# OTLP (OpenTelemetry) metrics over HTTP and gRPC: request decoding into
+# the caller's samples, the replies, and the gRPC `MetricsService`. An
+# adapter: it never sees an engine or a store. It depends on `prometheus-remote-write`, for the caller's
 # sample types (`SampleBuilder`), the in-place protobuf reader and the
 # series cache its decoder shares, on `common`, for the collector view
 # states it decodes (`ViewStateBatch`), and on `asap-collector-contract`,
@@ -16,11 +16,17 @@ edition.workspace = true
 asap-collector-contract.workspace = true
 common.workspace = true
 prometheus_remote_write.workspace = true
-# The OTLP protobuf messages, for senders, tests and the replies (no gRPC
-# server; the crate still builds tonic's codegen types and the
-# OpenTelemetry SDK it depends on).
+# The OTLP protobuf messages, for senders, tests and the replies (not
+# their generated gRPC server, which decodes each request into messages:
+# `grpc` hands the caller the request's bytes instead).
 opentelemetry-proto = { version = "0.28", default-features = false, features = ["gen-tonic-messages", "metrics"] }
 prost = "0.13"
+# The gRPC `MetricsService` (`grpc`): its service and status types, with
+# the request's frame read by `http-body-util`; the transport is the
+# caller's.
+tonic = { version = "0.12", default-features = false, features = ["codegen"] }
+http-body-util = "0.1"
+bytes = "1"
 flate2 = "1.0"
 serde_json.workspace = true
 thiserror.workspace = true

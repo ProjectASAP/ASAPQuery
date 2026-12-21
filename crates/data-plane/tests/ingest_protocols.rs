@@ -539,3 +539,153 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
         "{body}"
     );
 }
+
+/// A gRPC client of `state`'s OTLP `MetricsService`, served by
+/// [`data_plane::serve_otlp_grpc`] on a free port.
+async fn otlp_grpc_client(
+    state: Arc<DataPlane>,
+) -> otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient<
+    tonic::transport::Channel,
+> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(data_plane::serve_otlp_grpc(state, listener));
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient::new(channel)
+}
+
+/// The same requests over gRPC and over HTTP (`/v1/metrics`) store the
+/// same samples and give the same answers and replies: plain and gzip,
+/// with resource attributes giving `job` and `instance` (and the same
+/// duplicates dropped), with DELTA points rejected in the reply and
+/// counted once; a malformed view identity is `InvalidArgument` over
+/// gRPC where HTTP answers 400, and ingests nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn otlp_over_grpc_ingests_what_otlp_over_http_ingests() {
+    let protobuf = "application/x-protobuf";
+    let mut with_resource = otlp_request();
+    with_resource.resource_metrics[0].resource = Some(Resource {
+        attributes: vec![
+            text_attribute("service.name", "cart"),
+            text_attribute("service.namespace", "shop"),
+            text_attribute("service.instance.id", "cart-7"),
+        ],
+        ..Default::default()
+    });
+    for request in [otlp_request(), with_resource] {
+        let (http_state, http_app) = data_plane();
+        let body = prost::Message::encode_to_vec(&request);
+        let (status, _, http_reply) = post_otlp(&http_app, protobuf, body).await;
+        assert_eq!(status, StatusCode::OK);
+        let expected = answers(&http_state, &http_app).await;
+        let http_stats = http_state.engine.stats();
+        for gzipped in [false, true] {
+            let (state, app) = data_plane();
+            let mut client = otlp_grpc_client(state.clone()).await;
+            if gzipped {
+                client = client.send_compressed(tonic::codec::CompressionEncoding::Gzip);
+            }
+            let reply = client.export(request.clone()).await.unwrap().into_inner();
+            assert_eq!(
+                prost::Message::encode_to_vec(&reply),
+                http_reply,
+                "gzip: {gzipped}"
+            );
+            assert_eq!(answers(&state, &app).await, expected, "gzip: {gzipped}");
+            let stats = state.engine.stats();
+            assert_eq!(stats.samples_duplicate, http_stats.samples_duplicate);
+            assert_eq!(
+                metric_value(&app, "asap_phase_runs_total{phase=\"otlp_decode\"}").await,
+                1.0
+            );
+        }
+    }
+
+    // Six series of 20 delta points each: rejected, in the reply and
+    // counted, as over HTTP.
+    let delta = otlp_sum(1, 20);
+    let (_, http_app) = data_plane();
+    let (status, _, http_reply) =
+        post_otlp(&http_app, protobuf, prost::Message::encode_to_vec(&delta)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (state, app) = data_plane();
+    let mut client = otlp_grpc_client(state.clone()).await;
+    let reply = client.export(delta).await.unwrap().into_inner();
+    assert_eq!(prost::Message::encode_to_vec(&reply), http_reply);
+    assert_eq!(reply.partial_success.unwrap().rejected_data_points, 6 * 20);
+    assert_eq!(
+        metric_value(&app, "asap_otlp_rejected_points_total").await,
+        120.0
+    );
+
+    // A collector view's metric naming only its plan.
+    let mut view = otlp_request();
+    let metric = &mut view.resource_metrics[0].scope_metrics[0].metrics[0];
+    metric.name = "data.asap_view.0".into();
+    metric.metadata = vec![text_attribute(
+        asap_collector_contract::metadata::PLAN_ID,
+        "plan",
+    )];
+    let (status, _, _) = post_otlp(&http_app, protobuf, prost::Message::encode_to_vec(&view)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let error = client.export(view).await.unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument, "{error}");
+    assert!(error.message().contains("view identity"), "{error}");
+    common::barrier(&app, END_S * 1000).await;
+    assert_eq!(state.engine.stats().samples_accepted, 0);
+}
+
+/// A gRPC message is limited as `/v1/metrics` limits a body: as sent, to
+/// Remote Write's compressed size (`ResourceExhausted`), and once
+/// gunzipped, to its decompressed size (`InvalidArgument`, where HTTP
+/// answers 400). A small gzip message that inflates past the limit (a
+/// gzip bomb) is refused while it is gunzipped, and ingests nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn otlp_over_grpc_limits_message_sizes() {
+    let mut state = DataPlane::with_options(
+        common::one_query_plan_json(QUERY, SERIES, json!({})),
+        "http://127.0.0.1:1".into(),
+        common::no_forward_options(),
+    )
+    .unwrap();
+    state.limits.max_compressed_bytes = 64 * 1024;
+    state.limits.max_decompressed_bytes = 1024 * 1024;
+    let state = Arc::new(state);
+    let app = router(state.clone());
+    // 8 MiB of one attribute value: about 8 KiB gzipped.
+    let mut bomb = otlp_request();
+    let Some(Data::Gauge(gauge)) = &mut bomb.resource_metrics[0].scope_metrics[0].metrics[0].data
+    else {
+        unreachable!()
+    };
+    gauge.data_points[0]
+        .attributes
+        .push(text_attribute("padding", &"a".repeat(8 << 20)));
+    let mut client = otlp_grpc_client(state.clone()).await;
+    let error = client.export(bomb.clone()).await.unwrap_err();
+    assert_eq!(error.code(), tonic::Code::ResourceExhausted, "{error}");
+    let mut gzip_client = client
+        .clone()
+        .send_compressed(tonic::codec::CompressionEncoding::Gzip);
+    let error = gzip_client.export(bomb.clone()).await.unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument, "{error}");
+    assert!(
+        error.message().contains("decompressed request exceeds"),
+        "{error}"
+    );
+    let body = gzip(&prost::Message::encode_to_vec(&bomb));
+    assert!(body.len() < 64 * 1024, "{}", body.len());
+    let (status, _) = post(&app, "/v1/metrics", Some("gzip"), body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Within the limits, gzipped and not, the request is ingested.
+    gzip_client.export(otlp_request()).await.unwrap();
+    common::barrier(&app, END_S * 1000).await;
+    assert_eq!(
+        state.engine.stats().samples_accepted,
+        SERIES as u64 * END_S as u64
+    );
+}

@@ -42,6 +42,9 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 # OTLP bodies read frame by frame into a kept buffer.
 http-body-util = "0.1"
+# OTLP over gRPC: the server `serve_otlp_grpc` runs the `otlp` crate's
+# `MetricsService` on (tonic's transport), and its exporter trait.
+tonic = { version = "0.12", default-features = false, features = ["server", "codegen"] }
 
 [dev-dependencies]
 data_plane = { path = ".", features = ["test-support"] }
@@ -58,9 +61,12 @@ libc = "0.2"
 # cache (tests/remote_write_reference.rs).
 snap = "1.1"
 ahash = "0.8"
-# OTLP bodies, plain and gzip (tests/ingest_protocols.rs).
+# OTLP bodies, plain and gzip, and an OTLP/gRPC client
+# (tests/ingest_protocols.rs).
 flate2 = "1.0"
 prost = "0.13"
+opentelemetry-proto = { version = "0.28", default-features = false, features = ["gen-tonic", "metrics"] }
+tonic = { version = "0.12", default-features = false, features = ["channel", "gzip"] }
 
 # The micro benchmarks live in benchmarks/micro/ and build as examples of this
 # crate (`cargo run --release -p data_plane --example <name>`).

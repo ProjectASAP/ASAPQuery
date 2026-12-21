@@ -35,6 +35,9 @@ pub fn decode_victoriametrics_samples(
     DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
 }
 
+/// An OTLP request's samples and collector view states, decoded.
+pub type OtlpDecoded = otlp::Decoded<RawSample, &'static Series>;
+
 /// The samples of an OTLP metrics body ([`otlp::Decoder::decode`]), each
 /// point's series interned, within Remote Write's decompressed size and
 /// sample limits, with the points it rejected and dropped.
@@ -45,7 +48,7 @@ pub fn decode_otlp_samples(
     content_encoding: Option<&str>,
     options: &otlp::LabelOptions,
     limits: &Limits,
-) -> Result<otlp::Decoded<RawSample, &'static Series>, otlp::OtlpError> {
+) -> Result<OtlpDecoded, otlp::OtlpError> {
     thread_local! {
         static DECODER: RefCell<otlp::Decoder<Interned>> = RefCell::new(otlp::Decoder::new(Interned));
     }

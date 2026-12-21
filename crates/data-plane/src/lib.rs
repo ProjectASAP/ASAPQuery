@@ -612,19 +612,91 @@ async fn write_otlp(
     {
         return (status, message).into_response();
     }
-    let timer = internal_metrics::Timer::start();
-    let decoded = match remote_write::decode_otlp_samples(
-        &buffer.bytes,
-        header_text(header::CONTENT_ENCODING),
-        &state.otlp_label_options,
-        &state.limits,
-    ) {
+    let decoded = match decode_otlp(&state, &buffer.bytes, header_text(header::CONTENT_ENCODING)) {
         Ok(decoded) => decoded,
-        Err(error) => return failed(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err((status, message)) => return failed(status, &message),
     };
     drop(buffer);
+    match ingest_otlp(&state, decoded).await {
+        Ok(reply) => ([(header::CONTENT_TYPE, encoding.content_type())], reply).into_response(),
+        Err((status, message)) => failed(status, &message),
+    }
+}
+
+/// OTLP over gRPC (`MetricsService/Export`, [`serve_otlp_grpc`]): the
+/// request's message, decoded (gunzipped within Remote Write's
+/// decompressed size limit) and ingested as a `/v1/metrics` body, with the
+/// same reply; a refusal's HTTP status becomes the gRPC code OTLP/gRPC
+/// asks for (400: `InvalidArgument`; 503: `Unavailable`, which senders
+/// retry; 500: `Internal`).
+#[tonic::async_trait]
+impl otlp::grpc::ExportMetrics for DataPlane {
+    async fn export(&self, message: Bytes, gzip: bool) -> Result<Vec<u8>, tonic::Status> {
+        let refused = |(status, message): (StatusCode, String)| match status {
+            StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(message),
+            StatusCode::SERVICE_UNAVAILABLE => tonic::Status::unavailable(message),
+            _ => tonic::Status::internal(message),
+        };
+        let content_encoding = gzip.then_some("gzip");
+        let decoded = decode_otlp(self, &message, content_encoding).map_err(refused)?;
+        drop(message);
+        ingest_otlp(self, decoded).await.map_err(refused)
+    }
+}
+
+/// Serves OTLP over gRPC on `listener` (port 4317 by convention) until the
+/// server fails: each export ingested as `/v1/metrics` ingests its body. A
+/// message over Remote Write's compressed size limit, as sent, is refused
+/// with `ResourceExhausted`; one that gunzips past its decompressed size
+/// limit with `InvalidArgument` (`/v1/metrics`: 413 and 400). Not for
+/// forward mode, which does not serve `/v1/metrics` either.
+pub async fn serve_otlp_grpc(
+    state: Arc<DataPlane>,
+    listener: tokio::net::TcpListener,
+) -> anyhow::Result<()> {
+    let max_message_bytes = state.limits.max_compressed_bytes;
+    let incoming = tonic::transport::server::TcpIncoming::from_listener(listener, true, None)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    tonic::transport::Server::builder()
+        .add_service(otlp::grpc::MetricsServiceServer::new(
+            state,
+            max_message_bytes,
+        ))
+        .serve_with_incoming(incoming)
+        .await?;
+    Ok(())
+}
+
+/// An OTLP body's samples and collector view states
+/// ([`remote_write::decode_otlp_samples`]), or 400 with why it does not
+/// decode.
+fn decode_otlp(
+    state: &DataPlane,
+    body: &[u8],
+    content_encoding: Option<&str>,
+) -> Result<remote_write::OtlpDecoded, (StatusCode, String)> {
+    let timer = internal_metrics::Timer::start();
+    let decoded = remote_write::decode_otlp_samples(
+        body,
+        content_encoding,
+        &state.otlp_label_options,
+        &state.limits,
+    )
+    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    state.engine.metrics().otlp_decode.record(timer);
+    Ok(decoded)
+}
+
+/// Hands a decoded OTLP request to the engine: its collector view states,
+/// then its samples. `Ok` with the `ExportMetricsServiceResponse` once the
+/// engine has them, its `partial_success` counting the points rejected
+/// (sums with DELTA temporality, states failing a check); `Err` with 503
+/// or 500 as Remote Write is refused.
+async fn ingest_otlp(
+    state: &DataPlane,
+    decoded: remote_write::OtlpDecoded,
+) -> Result<Vec<u8>, (StatusCode, String)> {
     let metrics = state.engine.metrics();
-    metrics.otlp_decode.record(timer);
     let decode_rejected_points = decoded.rejected_points();
     let mut rejected_points = decode_rejected_points;
     let mut message = decoded.rejection_message();
@@ -652,23 +724,23 @@ async fn write_otlp(
             }
             Ok(_) => {}
             Err(IngestError::Busy) => {
-                return failed(
+                return Err((
                     StatusCode::SERVICE_UNAVAILABLE,
-                    &IngestError::Busy.to_string(),
-                )
+                    IngestError::Busy.to_string(),
+                ))
             }
             Err(IngestError::Stopped) => {
                 tracing::error!("OTLP collector states refused: the engine has stopped");
-                return failed(
+                return Err((
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    &IngestError::Stopped.to_string(),
-                );
+                    IngestError::Stopped.to_string(),
+                ));
             }
         }
     }
     if !decoded.samples.is_empty() {
-        if let Some((status, message)) = ingest(&state, decoded.samples, "OTLP") {
-            return failed(status, &message);
+        if let Some(refused) = ingest(state, decoded.samples, "OTLP") {
+            return Err(refused);
         }
     }
     let reply = otlp::export_response_body(rejected_points, message.as_deref());
@@ -676,7 +748,7 @@ async fn write_otlp(
     metrics
         .otlp_rejected_points
         .fetch_add(decode_rejected_points, Ordering::Relaxed);
-    ([(header::CONTENT_TYPE, encoding.content_type())], reply).into_response()
+    Ok(reply)
 }
 
 /// A request body read into a buffer kept between requests: each body is

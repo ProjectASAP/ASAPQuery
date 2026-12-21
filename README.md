@@ -234,8 +234,15 @@ they differ from Prometheus. `/api/v1/import` answers as
 Remote Write does (400, 503, 500); `/v1/metrics` answers as OTLP/HTTP asks:
 200 with a protobuf `ExportMetricsServiceResponse` (its `partial_success`
 counting rejected points), or a `google.rpc.Status` body with 400, 415
-(OTLP/JSON, not decoded), 503 or 500. Neither route is served in forward
-mode, which delivers only Remote Write bodies to the raw store.
+(OTLP/JSON, not decoded), 503 or 500. `--otlp-grpc-listen 0.0.0.0:4317`
+also serves OTLP over gRPC (`MetricsService/Export`, gzip accepted), each
+request ingested and answered as a `/v1/metrics` body; a refusal is
+`InvalidArgument`, `Unavailable` (retried by senders) or `Internal`, and a
+message over the body size limit as sent `ResourceExhausted` (one that
+gunzips past the decompressed limit is `InvalidArgument`, as
+`/v1/metrics` answers 400). Neither
+route nor the gRPC service is served in forward mode, which delivers only
+Remote Write bodies to the raw store.
 
 `--deployment-capabilities caps.json` replaces the default
 `DeploymentCapabilities`: every summary the Planner's executor builds, raw
@@ -323,7 +330,7 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/internal-metrics/` | package `internal_metrics`: the backend's measurements of itself, exported on `/metrics` |
 | `crates/adapters/ingest/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation; its protobuf reader and series cache also serve `otlp` |
 | `crates/adapters/ingest/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
-| `crates/adapters/ingest/otlp/` | package `otlp`: OTLP/HTTP metrics decoding into samples, and the OTLP/HTTP replies, `POST /v1/metrics` |
+| `crates/adapters/ingest/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
 | `crates/adapters/query/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
 | `crates/adapters/query/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |
 | `crates/adapters/query/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server |

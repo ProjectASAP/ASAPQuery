@@ -1,7 +1,8 @@
-//! OTLP (OpenTelemetry protocol) metrics over HTTP: an
+//! OTLP (OpenTelemetry protocol) metrics over HTTP and gRPC: an
 //! `ExportMetricsServiceRequest` body, as `POST /v1/metrics` receives it,
-//! decoded into the caller's samples ([`Decoder`]), and the replies the
-//! OTLP/HTTP specification asks for ([`export_response_body`], [`status_body`]).
+//! or as the gRPC `MetricsService/Export` method does ([`grpc`]), decoded
+//! into the caller's samples ([`Decoder`]), and the replies the OTLP
+//! specification asks for ([`export_response_body`], [`status_body`]).
 //!
 //! # From OTLP to series
 //!
@@ -87,6 +88,8 @@
 //! point's series is looked up by the bytes of its resource's labels, its
 //! metric name and its encoded attributes, so a known series costs a
 //! compare (or a hash); only a new one is translated and interned.
+
+pub mod grpc;
 
 use std::borrow::Cow;
 use std::collections::HashMap;

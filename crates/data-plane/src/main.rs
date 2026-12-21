@@ -21,7 +21,7 @@ static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
 use data_plane::collector_views_file;
 use data_plane::engine::EngineOptions;
-use data_plane::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
+use data_plane::{router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
 use precompute::ingestion::{IngestionOptions, RawMetrics};
@@ -41,6 +41,11 @@ struct Args {
     forward_timeout_seconds: u64,
     #[arg(long, default_value = "0.0.0.0:8088")]
     listen: String,
+    /// Also serve OTLP over gRPC on this address (`0.0.0.0:4317` by
+    /// convention), ingested as `/v1/metrics` ingests OTLP over HTTP. Off
+    /// by default. Not with `--raw-store-url`: forward mode ingests no OTLP.
+    #[arg(long, conflicts_with = "raw_store_url")]
+    otlp_grpc_listen: Option<String>,
     /// How long after the newest sample passes a window's end it is refreshed.
     /// While no sample arrives, event time is taken to advance with the wall
     /// clock: a window closes once no sample has come for its end less the
@@ -337,6 +342,16 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(queries = state.queries.len(), "installed plan");
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
-    axum::serve(listener, router(state)).await?;
+    let app = router(state.clone());
+    let http = async move { anyhow::Ok(axum::serve(listener, app).await?) };
+    match &args.otlp_grpc_listen {
+        Some(address) => {
+            let grpc_listener = tokio::net::TcpListener::bind(address).await?;
+            tracing::info!(address = %grpc_listener.local_addr()?, "OTLP over gRPC listening");
+            let grpc = serve_otlp_grpc(state, grpc_listener);
+            tokio::try_join!(http, grpc)?;
+        }
+        None => http.await?,
+    }
     Ok(())
 }
