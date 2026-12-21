@@ -3,7 +3,8 @@
 //! and signed samples (interpolated quantiles), top-k answers that keep the
 //! chosen series' labels, counter top-k planned with accuracy guarantees
 //! ignored, queries planned jointly over one shared stored state, instant
-//! selectors read from per-series latest-sample states, and NaN samples.
+//! selectors read from per-series latest-sample states, aggregations and
+//! arithmetic over counts, and NaN samples.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
 //! `--no-forward` (every answer computed from the plan), writes the samples
@@ -869,6 +870,101 @@ fn keeps_latest_samples(plan: &InstallablePlan) -> bool {
     })
 }
 
+/// `query` ([`gauge_m_workload`]) over the samples `points` gives, answered
+/// by the plan without raw samples, which keeps a latest-sample state per
+/// series, after checking that a plan scanning the raw samples (raw samples
+/// kept, no latest-sample state) answers the same.
+async fn answer_from_latest_samples_as_a_raw_scan(
+    query: &str,
+    points: fn() -> Vec<Point>,
+) -> Vec<(Labels, f64)> {
+    let workload = gauge_m_workload(query);
+    let stored = plan_workload(&workload, &common::inputs(false))
+        .unwrap_or_else(|e| panic!("{query}: {e}"))
+        .0;
+    assert!(
+        keeps_latest_samples(&stored),
+        "{query}: no latest-sample state"
+    );
+    let mut raw_scan_inputs = common::inputs(true);
+    raw_scan_inputs.deployment_capabilities.excluded_candidates =
+        serde_json::from_value(serde_json::json!([{"summary_family": {"exact": "Last"}}])).unwrap();
+    let raw_scan = plan_workload(&workload, &raw_scan_inputs)
+        .unwrap_or_else(|e| panic!("{query}: {e}"))
+        .0;
+    assert!(!keeps_latest_samples(&raw_scan), "{query}");
+    let (stored_app, _) = run(&stored, &points()).await;
+    let (raw_scan_app, _) = run(&raw_scan, &points()).await;
+    let answered = answer(&stored_app, query).await;
+    assert_eq!(answered, answer(&raw_scan_app, query).await, "{query}");
+    answered
+}
+
+/// `m` series of jobs `a` and `b` over zones, every 15 s over the ten
+/// minutes up to 5 s before `EVALUATION_MS`, each at a constant value:
+/// `a` has 2, 1 and 3 series in zones `z1`, `z2`, `z3` (values 1 and 3; 5;
+/// 2, 2 and 4), `b` 1 and 2 in `z1`, `z2` (10; 1 and 1).
+fn zone_samples() -> Vec<Point> {
+    let series = [
+        ("a", "z1", "i1", 1.0),
+        ("a", "z1", "i2", 3.0),
+        ("a", "z2", "i3", 5.0),
+        ("a", "z3", "i4", 2.0),
+        ("a", "z3", "i5", 2.0),
+        ("a", "z3", "i6", 4.0),
+        ("b", "z1", "i1", 10.0),
+        ("b", "z2", "i2", 1.0),
+        ("b", "z2", "i3", 1.0),
+    ];
+    let mut points = Vec::new();
+    for step in 0..40 {
+        for (job, zone, instance, value) in series {
+            points.push(Point {
+                labels: labels(&[
+                    ("__name__", "m"),
+                    ("job", job),
+                    ("zone", zone),
+                    ("instance", instance),
+                ]),
+                timestamp_ms: EVALUATION_MS - 5_000 - step * 15_000,
+                value,
+            });
+        }
+    }
+    points
+}
+
+/// A PromQL count's values are Int64 and the Planner casts them where a
+/// Float64 is read: a quantile over per-zone counts and a count divided by
+/// a sum answer, without raw samples, the values computed by hand and the
+/// raw scan's.
+#[tokio::test]
+async fn aggregations_and_arithmetic_over_counts_answer_as_a_raw_scan() {
+    let job = |job: &str| labels(&[("job", job)]);
+    let zone = |job: &str, zone: &str| labels(&[("job", job), ("zone", zone)]);
+    for (query, expected) in [
+        (
+            // Per job, the median of its zones' series counts: a (2, 1, 3)
+            // is 2, b (1, 2) is 1.5.
+            "quantile by (job) (0.5, count by (job, zone) (m))",
+            vec![(job("a"), 2.0), (job("b"), 1.5)],
+        ),
+        (
+            "count without (instance) (m) / sum without (instance) (m)",
+            vec![
+                (zone("a", "z1"), 2.0 / 4.0),
+                (zone("a", "z2"), 1.0 / 5.0),
+                (zone("a", "z3"), 3.0 / 8.0),
+                (zone("b", "z1"), 1.0 / 10.0),
+                (zone("b", "z2"), 2.0 / 2.0),
+            ],
+        ),
+    ] {
+        let answered = answer_from_latest_samples_as_a_raw_scan(query, zone_samples).await;
+        assert_eq!(answered, expected, "{query}");
+    }
+}
+
 /// Instant-selector queries planned without raw samples answer from a
 /// stored latest-sample state per series, as a plan scanning the raw
 /// samples answers them: `max by (job) (m)` and `topk without (instance)
@@ -891,26 +987,8 @@ async fn instant_selectors_answer_from_latest_sample_states_as_a_raw_scan() {
             vec![(m("a", "i2"), 7.0), (m("b", "i2"), 9.0)],
         ),
     ] {
-        let workload = gauge_m_workload(query);
-        let stored = plan_workload(&workload, &common::inputs(false))
-            .unwrap_or_else(|e| panic!("{query}: {e}"))
-            .0;
-        assert!(
-            keeps_latest_samples(&stored),
-            "{query}: no latest-sample state"
-        );
-        let mut raw_scan_inputs = common::inputs(true);
-        raw_scan_inputs.deployment_capabilities.excluded_candidates =
-            serde_json::from_value(serde_json::json!([{"summary_family": {"exact": "Last"}}]))
-                .unwrap();
-        let raw_scan = plan_workload(&workload, &raw_scan_inputs)
-            .unwrap_or_else(|e| panic!("{query}: {e}"))
-            .0;
-        assert!(!keeps_latest_samples(&raw_scan), "{query}");
-        let (stored_app, _) = run(&stored, &instant_selector_samples()).await;
-        let (raw_scan_app, _) = run(&raw_scan, &instant_selector_samples()).await;
-        let answered = answer(&stored_app, query).await;
-        assert_eq!(answered, answer(&raw_scan_app, query).await, "{query}");
+        let answered =
+            answer_from_latest_samples_as_a_raw_scan(query, instant_selector_samples).await;
         assert_eq!(answered, expected, "{query}");
     }
 }

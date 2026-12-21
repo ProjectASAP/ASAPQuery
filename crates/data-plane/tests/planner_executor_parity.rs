@@ -1404,6 +1404,51 @@ async fn clickhouse_sql_queries_answer_what_the_planner_executor_answers() {
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
+/// The two `L1` values with the most distinct `L4` in the window, `ORDER
+/// BY … DESC LIMIT 2` over a distinct count, planned without raw samples:
+/// the per-`L1` distinct counts are read from sketches kept at ingestion
+/// time (exact below their capacity) and ranked. `L1` `a`, `b`, `c`, `d`
+/// have 4, 3, 2 and 1 series, each its own `L4`, so the answer is `a` 4
+/// then `b` 3.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
+    let query = "SELECT L1, COUNT(DISTINCT L4) AS c FROM cpu_usage \
+                 WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() \
+                 GROUP BY L1 ORDER BY c DESC LIMIT 2";
+    let (mut workload, tables) = sql_workload();
+    let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
+    repeating.truncate(1);
+    repeating[0].query = serde_json::from_value(serde_json::json!(query)).unwrap();
+    repeating[0].requirements = serde_json::from_value(serde_json::json!({"accuracy": {
+        "accuracy_metric": "relative", "max_error": 0.05, "failure_probability": 0.05,
+        "accuracy_scope": "per_value"}}))
+    .unwrap();
+    workload.query_workload.repeating_queries = Some(repeating);
+    let mut inputs = DeploymentInputs::default();
+    inputs.deployment_capabilities.raw_data_retained = false;
+    inputs.sql_tables = tables;
+    let (plan, _) = plan_workload(&workload, &inputs).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        plan.raw_data_retention().unwrap().is_empty(),
+        "no raw samples kept"
+    );
+    let reads_sketches = plan.dag.nodes.iter().any(|node| {
+        node.output_schema
+            .fields
+            .iter()
+            .any(|field| matches!(field.dtype, FieldDataType::Sketch(_)))
+    });
+    assert!(reads_sketches, "the distinct counts are read from sketches");
+    let start_ms = EVALUATION_MS - reach_back_ms(&plan);
+    let points = sql_points(start_ms, 500);
+    let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
+    let row = |l1: &str, distinct: f64| (vec![l1.to_string()], distinct);
+    assert_eq!(
+        served_sql(&app, &at_time(query, EVALUATION_MS)).await,
+        Ok(vec![row("a", 4.0), row("b", 3.0)])
+    );
+}
+
 /// The planned window is the Planner's `(T - w, T]` whether the query
 /// writes `BETWEEN` (SQL's `[T - w, T]`) or a half-open `[T - w, T)`: with
 /// a sample on every whole second, a 10 s window counts ten samples per
