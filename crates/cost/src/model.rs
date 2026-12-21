@@ -570,7 +570,10 @@ impl LatencySelection {
 /// 2.5). Not serialized: tools and tests set them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatencySelectionChecks {
-    /// Leave out θ-families another family does as well as; default true.
+    /// Leave out θ-families another family does as well as, under cost
+    /// models 1 and 3; default true. It also decides which of several
+    /// plans of equal cost is selected (the larger θ); off, the solver
+    /// decides, at the same optimum cost.
     pub theta_dominance: bool,
     /// Leave out executions no plan with them beats a feasible plan with
     /// (cost model 1's); default true.

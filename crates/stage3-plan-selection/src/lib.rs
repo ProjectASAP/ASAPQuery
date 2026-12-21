@@ -204,6 +204,7 @@ pub fn select_plan(
         costs: &costs,
         kept_query_time_results: cost_inputs.data_plane_execution.kept_query_time_results,
         answer_cache: cost_inputs.data_plane_execution.answer_cache,
+        theta_dominance: cost_inputs.latency_selection_checks.theta_dominance,
     };
     let milp_error = |error| match error {
         SelectionMilpError::Infeasible => {

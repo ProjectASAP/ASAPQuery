@@ -334,6 +334,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     // crates read none): `ASAP_STAGE3_THETA_DOMINANCE=off`,
     // `ASAP_STAGE3_FEASIBLE_PLAN_BOUND=off`, `ASAP_STAGE3_TIE_BREAKS=full`
     // and `ASAP_STAGE3_PATH_READS=off` turn a speed-up off;
+    // `ASAP_STAGE3_THETA_DOMINANCE=off` applies to cost model 1 too;
     // `ASAP_STAGE3_ROOT_LP=1` reports the LP bound (cost models 1 and 3);
     // `ASAP_STAGE3_SOLVER_LOG=1` prints the solver's log;
     // `ASAP_STAGE3_NODE_LIMIT=<n>` sets the default stop rule's node limit.

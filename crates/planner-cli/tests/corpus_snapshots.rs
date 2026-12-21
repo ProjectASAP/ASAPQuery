@@ -73,9 +73,16 @@ fn plan(workload: &Value, args: &[String], scratch: &Path) -> Value {
 /// selection failed still writes its document, with Stage 3's `error`,
 /// which is returned; any other failure (a planner crash) panics.
 fn asap_planner(args: &[String], scratch: &Path) -> Value {
+    asap_planner_with_env(args, &[], scratch)
+}
+
+/// [`asap_planner`] with the environment variables `env` set for the run
+/// (the planner's `ASAP_STAGE3_*` switches).
+fn asap_planner_with_env(args: &[String], env: &[(&str, &str)], scratch: &Path) -> Value {
     let output = scratch.join("document.json");
     let mut command = Command::new(env!("CARGO_BIN_EXE_asap_planner"));
     command
+        .envs(env.iter().copied())
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(["--run-until", "stage3", "--format", "json"])
         .args(args)

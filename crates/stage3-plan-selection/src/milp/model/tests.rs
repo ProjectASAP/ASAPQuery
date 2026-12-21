@@ -27,7 +27,7 @@ use asap_types::stages::{
 };
 use asap_types::stages::{Lifetime, PhysicalProperties, StorageMedium, ValueSign};
 use asap_types::summary_type::{
-    ExactKind, ExactParams, SketchAlgorithm, SketchStatistic, SummaryUpdate,
+    ExactKind, ExactParams, SketchAlgorithm, SketchParams, SketchStatistic, SummaryUpdate,
 };
 use asap_types::test_support::memo_builders::{
     group, own_candidate, quantile_over_time_readouts, query, scan_group, sketch_state,
@@ -339,6 +339,7 @@ fn uncached_selection_inputs<'a>(
         costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     }
 }
 
@@ -899,6 +900,7 @@ fn retention_is_a_share_of_the_longest_need() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     };
     let mut problem = ProblemVariables::new();
     let kept = vec![true; selectable.executions().len()];
@@ -1013,6 +1015,7 @@ fn resident_windows_are_a_share_of_the_most_any_read_keeps() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     })
     .unwrap();
     let optimum = solved.milp_optimum_per_second.unwrap();
@@ -1067,6 +1070,7 @@ fn a_stored_result_read_at_its_newest_output_retains_one_output() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         })
         .unwrap()
     };
@@ -1357,6 +1361,7 @@ fn contexts_whose_queries_read_different_groups_are_not_copies() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     };
     let shared = copies_in_equivalent_contexts(
         &inputs,
@@ -1389,6 +1394,7 @@ fn queries_reading_different_groups_select_differently_in_contexts_alike() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     })
     .unwrap();
     let outputs: Vec<usize> = solved
@@ -1458,6 +1464,7 @@ fn the_bound_leaves_out_of_each_query_only_what_it_must_not_read() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     };
     let (_, left_out) = dearer_than_a_feasible_plan(&inputs, None);
     let unused: Vec<bool> = selectable
@@ -1501,6 +1508,7 @@ fn the_bound_counts_the_least_retention_an_execution_pays() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         },
         None,
     );
@@ -1549,6 +1557,7 @@ fn a_none_execution_its_one_evaluation_twin_dominates_is_left_out() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         };
         let candidates: Vec<usize> = selectable
             .executions()
@@ -1603,6 +1612,7 @@ fn a_one_evaluation_execution_read_at_most_once_is_left_out_for_its_cheaper_none
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         };
         let left_out: Vec<usize> = selectable
             .executions()
@@ -1618,6 +1628,116 @@ fn a_one_evaluation_execution_read_at_most_once_is_left_out_for_its_cheaper_none
     };
     assert_eq!(left_out_and_selected(false), (vec![1], vec![0, 2, 3]));
     assert_eq!(left_out_and_selected(true), (vec![], vec![1, 2, 3, 4]));
+}
+
+/// A distinct count of `m[1m]` per series at relative 0.05 over a KMV state
+/// whose four listed `k`s (1118, 4323, 26656, 106263) all meet it.
+fn distinct_count_over_every_kmv_k() -> Memo {
+    let mut memo = empty_memo();
+    let (readout, _) = readouts_of(
+        &mut memo,
+        "m",
+        SketchAlgorithm::KMV,
+        SketchStatistic::Cardinality,
+        AccuracyMetric::Relative,
+        &[(0.05, 1e-3)],
+    );
+    add_query(&mut memo, readout, relative(0.05), None);
+    memo
+}
+
+/// The θ of each selected execution that has one.
+fn selected_thetas(
+    memo: &Memo,
+    physical: &PhysicalASAPMemoCandidates,
+    solved: &SolvedSelection,
+) -> Vec<SketchParams> {
+    solved
+        .executions
+        .iter()
+        .filter_map(|execution| {
+            let id = physical.physical_candidates[execution.candidate.0].logical_candidate_id;
+            memo.candidate(id).logical_properties.parameters().cloned()
+        })
+        .collect()
+}
+
+/// [`distinct_count_over_every_kmv_k`] with every candidate at cost 1, as
+/// when every state holds fewer distinct values than the smallest `k`:
+/// every plan costs the same, and the selection reads the largest `k`, the
+/// most accurate, whichever order the candidates are offered in.
+#[test]
+fn at_equal_cost_the_most_accurate_theta_is_selected_in_any_candidate_order() {
+    let memo = distinct_count_over_every_kmv_k();
+    let mut offered = every_candidate(&memo);
+    for order in ["listed", "reversed"] {
+        let physical = physical(memo.clone(), &offered);
+        let w = vec![1.0; physical.physical_candidates.len()];
+        let (solved, _) = solve(&physical, &every_10s(1), &w, &[], &[]);
+        assert_eq!(
+            selected_thetas(&memo, &physical, &solved.unwrap()),
+            [SketchParams::Kmv { k: 106_263 }],
+            "candidates {order}"
+        );
+        offered.reverse();
+    }
+}
+
+/// [`distinct_count_over_every_kmv_k`] under a result cache bounded at 0
+/// bytes: the `k` = 1118 build costs 1, of which 1 is the byte it keeps
+/// (charged at 1 per byte), every other build 0.9 and keeps nothing. The
+/// bound leaves the cache holding none of it, so the `k` = 1118 plan costs
+/// 3 and the others 3.9. Its family is dearer by its own cost alone, so
+/// the θ-family dominance, which does not compare kept results, must not
+/// leave it out: the selection reads `k` = 1118 at 3.
+#[test]
+fn a_theta_family_keeping_results_under_a_bound_is_not_left_out_as_dominated() {
+    let memo = distinct_count_over_every_kmv_k();
+    let physical = physical(memo.clone(), &every_candidate(&memo));
+    let theta_of = |v: usize| {
+        memo.candidate(physical.physical_candidates[v].logical_candidate_id)
+            .logical_properties
+            .parameters()
+            .cloned()
+    };
+    let smallest_k = Some(SketchParams::Kmv { k: 1_118 });
+    let w: Vec<f64> = (0..physical.physical_candidates.len())
+        .map(|v| match theta_of(v) {
+            None => 1.0,
+            theta if theta == smallest_k => 1.0,
+            Some(_) => 0.9,
+        })
+        .collect();
+    let entries = every_10s(1);
+    let (selectable, mut costs) = selection_inputs(&physical, &entries, &w, &[], &[]);
+    costs.per_kept_byte = Some(1.0);
+    costs.kept_result_bytes_per_execution = selectable
+        .executions()
+        .iter()
+        .map(
+            |execution| match theta_of(execution.candidate.0) == smallest_k {
+                true => 1.0,
+                false => 0.0,
+            },
+        )
+        .collect();
+    let solved = solve_selection(&SelectionInputs {
+        kept_query_time_results: Some(KeptQueryTimeResults {
+            retention_ms: 0,
+            max_bytes: Some(0),
+        }),
+        ..uncached_selection_inputs(&physical, &entries, &selectable, &costs)
+    })
+    .unwrap();
+    assert_eq!(
+        selected_thetas(&memo, &physical, &solved),
+        [SketchParams::Kmv { k: 1_118 }]
+    );
+    assert!(
+        (solved.cost_per_second_without_request_overhead - 3.0).abs() < 1e-9,
+        "{}",
+        solved.cost_per_second_without_request_overhead
+    );
 }
 
 /// The same query `m[5m]` every 10 s and every 20 s: two evaluation
@@ -1674,6 +1794,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
             costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         };
         copies_in_equivalent_contexts(&inputs, &kept, None, &BTreeSet::new())
     };
@@ -1705,6 +1826,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     })
     .unwrap();
     assert_eq!(candidates(&solved), vec![1, 1, 2, 2]);
@@ -1727,6 +1849,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         },
         &kept,
         None,
@@ -1802,6 +1925,7 @@ fn contexts_whose_small_edge_costs_differ_by_rounding_are_copies() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         },
         &vec![true; executions.len()],
         None,
@@ -1867,6 +1991,7 @@ fn a_left_out_execution_does_not_set_the_tolerance_of_context_copies() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     })
     .unwrap();
     assert!(
@@ -2132,6 +2257,7 @@ fn k_allocates_a_ratio_s_error_among_its_readouts() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         };
         let solved = solve_selection(&inputs).unwrap();
         let selected = candidates(&solved);
@@ -2293,6 +2419,7 @@ fn contexts_whose_queries_split_their_failure_probability_differently_are_not_co
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     })
     .unwrap();
     let selected = candidates(&solved);
@@ -2561,6 +2688,7 @@ fn k_counts_an_exact_input_as_never_failing() {
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     };
     let kept = vec![true; selectable.executions().len()];
     let rules = AccuracyRules::of(&inputs).unwrap();
@@ -2909,6 +3037,7 @@ fn contexts_whose_queries_bound_every_estimate_read_at_equal_delta_are_copies() 
         costs: &costs,
         kept_query_time_results: None,
         answer_cache: None,
+        theta_dominance: true,
     };
     let kept = vec![true; selectable.executions().len()];
     let rules = AccuracyRules::of(&inputs);
@@ -2985,6 +3114,7 @@ fn contexts_whose_queries_differ_only_in_values_not_split_by_k_are_copies() {
             costs: &costs,
             kept_query_time_results: None,
             answer_cache: None,
+            theta_dominance: true,
         };
         let kept = vec![true; selectable.executions().len()];
         let rules = AccuracyRules::of(&inputs);

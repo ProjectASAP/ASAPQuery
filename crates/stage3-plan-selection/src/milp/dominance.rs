@@ -7,16 +7,18 @@
 //! ([`dominated_in_every_quantity`]), and whole θ-families another
 //! θ-family does as well as are left out ([`dominated_theta_families`]).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::stages::Lifetime;
+use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchParams};
 
 use super::accuracy::AccuracyRules;
 use super::model::SelectionInputs;
 use super::COST_RELATIVE_TOLERANCE;
 use crate::cost::ExecutionCosts;
-use crate::selectable::{QueryId, SelectableExecutions};
+use crate::selectable::{QueryId, Reader, SelectableExecutions};
 
 /// Per execution, by position in `SelectableExecutions::executions`,
 /// whether it is a query-time execution its twin $b$ (the same logical
@@ -234,11 +236,19 @@ pub(crate) fn dominated_in_every_quantity(
 /// family) has a counterpart at no more of every quantity. A plan using the
 /// dominated family uses the dominating one in its place at no more of any
 /// quantity, meeting every accuracy target the other met: every optimum is
-/// kept. Among families equal both ways the first dominates, so each
-/// dominated family has an undominated dominator. Pruning single
+/// kept. Among families equal both ways the one later in [`tie_order`]
+/// dominates, so each dominated family has an undominated dominator and
+/// the selection among plans of equal cost does not depend on the solver's
+/// search path. Pruning single
 /// executions by θ instead is not safe: a readout's more accurate chain
-/// is a family, not one execution. Families with $h_v$ or raw data kept
-/// are never left out.
+/// is a family, not one execution. A family is never left out when a
+/// member, or an edge it reads or is read by, is also charged in a term
+/// shared with other executions, which the comparison above does not see
+/// ([`charged_with_others`]).
+///
+/// "No worse" is to [`COST_RELATIVE_TOLERANCE`], so equality both ways is
+/// not transitive across a chain of near-equal families; a family is left
+/// out only for a dominator it is compared with directly.
 pub(crate) fn dominated_theta_families(
     inputs: &SelectionInputs<'_>,
     quantities: &[&ExecutionCosts],
@@ -251,12 +261,11 @@ pub(crate) fn dominated_theta_families(
     let executions = selectable.executions();
     let edges = selectable.edges();
     let count = executions.len();
-    let theta = |index: usize| -> Option<String> {
+    let theta = |index: usize| -> Option<&SketchParams> {
         let candidate = &physical.physical_candidates[executions[index].candidate.0];
         memo.candidate(candidate.logical_candidate_id)
             .logical_properties
             .parameters()
-            .map(|theta| format!("{theta:?}"))
     };
     let slot = |index: usize| -> String {
         let execution = executions[index];
@@ -271,7 +280,7 @@ pub(crate) fn dominated_theta_families(
             candidate.physical_properties
         )
     };
-    let thetas: Vec<Option<String>> = (0..count)
+    let thetas: Vec<Option<&SketchParams>> = (0..count)
         .map(|index| if kept[index] { theta(index) } else { None })
         .collect();
     // The families: union-find over edges between executions of one θ.
@@ -298,27 +307,22 @@ pub(crate) fn dominated_theta_families(
     let value =
         |costs: &ExecutionCosts, index: usize| costs.per_execution[index].as_ref().ok().copied();
     let answers = answers_per_execution(selectable);
-    let building_columns = inputs.costs.building_columns(selectable);
-    let retained = |index: usize| {
-        let v = executions[index].candidate;
-        building_columns.contains(&index)
-            || quantities.iter().chain([&inputs.costs]).any(|costs| {
-                costs.retention_cost_per_retained_second.contains_key(&v)
-                    || costs.raw_data_source.contains_key(&v)
-            })
-    };
-    // Families by their slots.
-    type Family = (BTreeMap<String, usize>, usize);
+    let charged_with_others = charged_with_others(inputs, quantities);
+    // Families by their slots, each with its tie order.
+    type Family = (BTreeMap<String, usize>, (Option<usize>, Reverse<usize>));
     let mut by_slots: HashMap<Vec<String>, Vec<Family>> = HashMap::new();
     for (&root, members) in &families {
         let by_slot: BTreeMap<String, usize> = members.iter().map(|&i| (slot(i), i)).collect();
-        if by_slot.len() != members.len() || members.iter().any(|&i| retained(i)) {
+        if by_slot.len() != members.len() || members.iter().any(|&i| charged_with_others[i]) {
             continue;
         }
         by_slots
             .entry(by_slot.keys().cloned().collect())
             .or_default()
-            .push((by_slot, root));
+            .push((
+                by_slot,
+                tie_order(thetas[root].expect("a family's θ"), root),
+            ));
     }
     let all_quantities: Vec<&ExecutionCosts> =
         quantities.iter().copied().chain([inputs.costs]).collect();
@@ -374,9 +378,9 @@ pub(crate) fn dominated_theta_families(
     };
     let mut dominated = vec![false; count];
     for families in by_slots.values() {
-        for (position, (a, a_root)) in families.iter().enumerate() {
-            let is_dominated = families.iter().enumerate().any(|(other, (b, b_root))| {
-                other != position && dominates(b, a) && (!dominates(a, b) || b_root < a_root)
+        for (position, (a, a_order)) in families.iter().enumerate() {
+            let is_dominated = families.iter().enumerate().any(|(other, (b, b_order))| {
+                other != position && dominates(b, a) && (!dominates(a, b) || b_order > a_order)
             });
             if is_dominated {
                 for &index in a.values() {
@@ -386,6 +390,91 @@ pub(crate) fn dominated_theta_families(
         }
     }
     dominated
+}
+
+/// Per execution, whether some term of the objective (cost model 1's, or
+/// one of `quantities`) charges it together with other executions, so its
+/// own cost and its edges' do not say what it adds: $h_v$, raw data kept,
+/// columns it builds, bytes it keeps in a bounded result cache or an
+/// answer cache, or a read (as the store read or as the consumer of the
+/// reading edge) of a store without $h_v$, of a resident window under the
+/// window cache, or charged once per source.
+///
+/// Example: under a result cache bounded at 0 bytes, a build keeping 1
+/// byte, charged 1 per byte, costs 1 in `per_execution` but adds 0 to the
+/// plan: compared by its own cost, a family of builds at 0.9 would wrongly
+/// look cheaper.
+fn charged_with_others(inputs: &SelectionInputs<'_>, quantities: &[&ExecutionCosts]) -> Vec<bool> {
+    let selectable = inputs.selectable;
+    let executions = selectable.executions();
+    let mut charged = vec![false; executions.len()];
+    let mark_read = |charged: &mut Vec<bool>, execution: usize, reader: Reader| {
+        charged[execution] = true;
+        if let Reader::Edge(position) = reader {
+            charged[selectable.edges()[position].consumer] = true;
+        }
+    };
+    let results_bounded = inputs
+        .kept_query_time_results
+        .is_some_and(|results| results.max_bytes.is_some());
+    for costs in quantities.iter().copied().chain([inputs.costs]) {
+        for index in costs.building_columns(selectable) {
+            charged[index] = true;
+        }
+        for (index, execution) in executions.iter().enumerate() {
+            let v = execution.candidate;
+            let keeps = |bytes: &[f64]| bytes.get(index).is_some_and(|&bytes| bytes > 0.0);
+            charged[index] |= costs.retention_cost_per_retained_second.contains_key(&v)
+                || costs.raw_data_source.contains_key(&v)
+                || (results_bounded && keeps(&costs.kept_result_bytes_per_execution))
+                || (inputs.answer_cache.is_some() && keeps(&costs.answer_bytes_per_execution));
+        }
+        for read in &costs.reads_of_stores_without_bound {
+            mark_read(&mut charged, read.execution, read.reader);
+        }
+        for read in &costs.resident_reads {
+            mark_read(&mut charged, read.execution, read.reader);
+        }
+        for read in &costs.charged_once_per_source {
+            mark_read(&mut charged, read.execution, read.reader);
+        }
+    }
+    charged
+}
+
+/// Which of two θ-families equal both ways is kept: the greater. First the
+/// position of `theta` in its algorithm's list (`parameter_list`), then the
+/// lower `root` (the family's union-find root, a position in
+/// `SelectableExecutions::executions`). A total order, so exactly one family
+/// of a class equal both ways is kept, whatever order the solver would
+/// have searched them in. For a sketch of one parameter (KLL's and KMV's
+/// `k`, HLL's precision, DDSketch's α) a later θ is a larger structure, no
+/// less accurate. For the others it is the list's fixed order, not an
+/// accuracy order: Count-Min and Count Sketch by width, then depth; their
+/// heap variants by that shape, then heap size; UnivMon by its list
+/// (`parameter_list`'s doc).
+///
+/// Example: two KMV states over 20 samples per series, `k` = 26656 and
+/// 106263, each holding every distinct value (KMV keeps min(k, distinct)
+/// hashes) at the same cost: `k` = 106263 (listed fourth) is kept.
+fn tie_order(theta: &SketchParams, root: usize) -> (Option<usize>, Reverse<usize>) {
+    let algorithm = match theta {
+        SketchParams::Kll { .. } => SketchAlgorithm::KLL,
+        SketchParams::DDSketch { .. } => SketchAlgorithm::DDSketch,
+        SketchParams::Hll { .. } => SketchAlgorithm::HLL,
+        SketchParams::Kmv { .. } => SketchAlgorithm::KMV,
+        SketchParams::Cms { .. } => SketchAlgorithm::CountMinSketch,
+        SketchParams::CountSketch { .. } => SketchAlgorithm::CountSketch,
+        SketchParams::CmsWithHeap { .. } => SketchAlgorithm::CountMinSketchWithHeap,
+        SketchParams::CountSketchWithHeap { .. } => SketchAlgorithm::CountSketchWithHeap,
+        SketchParams::UnivMon { .. } => SketchAlgorithm::UnivMon,
+        // The Hydra algorithms list no θ.
+        SketchParams::Hydra(_) => return (None, Reverse(root)),
+    };
+    let position = parameter_list(algorithm)
+        .iter()
+        .position(|listed| listed == theta);
+    (position, Reverse(root))
 }
 
 /// The root of `index` in the union-find forest `parent` (each entry its

@@ -12,9 +12,10 @@
 //! | accuracy (`accuracy-models.md`, constraint (K)), per execution | $E_{\kappa,c,m}$, $D_{\kappa,c}$ ([`AccuracyVariables`]); $F_{\kappa,c,i,m}$, $H_{\kappa,c,i}$ | (K) [`accuracy_constraints`], over [`ErrorModel`] |
 //!
 //! The strongly connected components (E) needs are in [`super::graph`]; the
-//! executions left out before scaling, those dearer than a feasible plan
-//! and those their lifetime twin dominates (`None` by `OneEvaluation`, or
-//! a `OneEvaluation` read at most once by `None`), in
+//! executions left out before scaling, those dearer than a feasible plan,
+//! those their lifetime twin dominates (`None` by `OneEvaluation`, or
+//! a `OneEvaluation` read at most once by `None`) and the θ-families
+//! another does as well as (at equal cost, the more accurate θ is kept), in
 //! [`super::upper_bound`] and [`super::dominance`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -29,7 +30,7 @@ use asap_types::stages::{PhysicalASAPMemoCandidates, PhysicalCandidateId, Physic
 use asap_types::workload::QueryWorkloadEntry;
 
 use super::accuracy::{accuracy_constraints, AccuracyRules, AccuracyVariables, ErrorModel};
-use super::dominance::dominated_by_lifetime_twin;
+use super::dominance::{dominated_by_lifetime_twin, dominated_theta_families};
 use super::equivalent_contexts::{copies_in_equivalent_contexts, SharedVariables};
 use super::exact_only::{exact_only_constraints, exact_only_variables};
 use super::graph::Components;
@@ -80,6 +81,11 @@ pub(crate) struct SelectionInputs<'a> {
     /// what a query's request computes and the answers it keeps
     /// (`super::kept_results`); `None` without one.
     pub(crate) answer_cache: Option<AnswerCache>,
+    /// Whether θ-families another does as well as are left out
+    /// (`LatencySelectionChecks::theta_dominance`): on, the selection among
+    /// plans of equal cost is [`dominated_theta_families`]' tie order; off
+    /// (to check that the optimum's cost does not change), the solver's.
+    pub(crate) theta_dominance: bool,
 }
 
 /// The variables (sections 3 and 5). Executions are by position in
@@ -878,8 +884,10 @@ pub(super) fn objective_scale(largest: f64) -> f64 {
 /// latency model's gap) on one thread per independent block ([`independent_blocks`]: blocks share no
 /// variable and no row, so solving them apart finds the same optimum),
 /// up to [`MOST_BLOCK_SOLVER_THREADS`] blocks at once. The executions dearer than a feasible plan
-/// ([`dearer_than_a_feasible_plan`]) or dominated by their lifetime twin
-/// ([`dominated_by_lifetime_twin`]) are left out first (and a
+/// ([`dearer_than_a_feasible_plan`]), dominated by their lifetime twin
+/// ([`dominated_by_lifetime_twin`]) or in a θ-family another does as well
+/// as ([`dominated_theta_families`]: of plans of equal cost, the more
+/// accurate θ) are left out first (and a
 /// copy of an equivalent context shares its original's variables,
 /// [`copies_in_equivalent_contexts`]), with
 /// the $h_v$ of a candidate whose
@@ -926,12 +934,29 @@ pub(crate) fn solve_selection_for(
             (bound, excluded)
         }
     };
-    let kept: Vec<bool> = dearer
+    let mut kept: Vec<bool> = dearer
         .iter()
         .zip(dominated_by_lifetime_twin(inputs))
         .zip(&costs.per_execution)
         .map(|((&dearer, dominated), cost)| cost.is_ok() && !dearer && !dominated)
         .collect();
+    // θ-families another does as well as, in the cost and in what the
+    // latency rows read: of plans of equal cost, the one with the more
+    // accurate θ is selected, whatever the solver's search path.
+    if inputs.theta_dominance {
+        let latency_quantities: Vec<&ExecutionCosts> = latency.map_or_else(Vec::new, |model| {
+            vec![
+                model.bounds.query_ms,
+                model.bounds.query_cpu_ms,
+                model.bounds.cpu,
+            ]
+        });
+        let dominated =
+            dominated_theta_families(inputs, &latency_quantities, &kept, rules.as_ref());
+        for (kept, dominated) in kept.iter_mut().zip(dominated) {
+            *kept &= !dominated;
+        }
+    }
     let mut problem = ProblemVariables::new();
     // (K), only when some query has an accuracy target.
     let SelectionModel {

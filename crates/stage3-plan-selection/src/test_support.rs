@@ -41,6 +41,7 @@ pub fn every_plan(
         costs: &costs,
         kept_query_time_results: cost_inputs.data_plane_execution.kept_query_time_results,
         answer_cache: cost_inputs.data_plane_execution.answer_cache,
+        theta_dominance: cost_inputs.latency_selection_checks.theta_dominance,
     };
     let costed = |index: usize| costs.per_execution[index].is_ok();
     let of_any_length = |index: usize| of_any_length(selectable.executions()[index]);
