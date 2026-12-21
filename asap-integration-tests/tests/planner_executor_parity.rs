@@ -1484,8 +1484,9 @@ async fn clickhouse_sql_queries_answer_what_the_planner_executor_answers() {
 /// then `b` 3.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
+    // `(T - 10 s, T]`: windows of 10 s tile it (`BETWEEN` reads 1 ms more).
     let query = "SELECT L1, COUNT(DISTINCT L4) AS c FROM cpu_usage \
-                 WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() \
+                 WHERE time > DATEADD(s, -10, NOW()) AND time <= NOW() \
                  GROUP BY L1 ORDER BY c DESC LIMIT 2";
     let (mut workload, tables) = sql_workload();
     let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
@@ -1521,34 +1522,44 @@ async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
     );
 }
 
-/// The planned window is the Planner's `(T - w, T]` whether the query
-/// writes `BETWEEN` (SQL's `[T - w, T]`) or a half-open `[T - w, T)`: with
-/// a sample on every whole second, a 10 s window counts ten samples per
-/// series, where SQL's `BETWEEN` counts eleven.
+/// A planned window selects the rows ClickHouse does on both bounds: with
+/// a sample on every whole second of ten series, so on both bounds of a
+/// 10 s window, `BETWEEN` (`[T - 10 s, T]`) counts eleven samples per
+/// series, `>= … AND < NOW()` (`[T - 10 s, T)`) and `> … AND <= NOW()`
+/// (`(T - 10 s, T]`) ten, and `> … AND < NOW()` nine.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_planned_window_is_open_at_its_start_and_closed_at_its_end() {
-    let (workload, tables) = sql_workload();
-    let inputs = DeploymentInputs {
-        sql_tables: tables,
-        ..DeploymentInputs::default()
-    };
-    let (plan, _) = plan_workload(&workload, &inputs).unwrap();
-    let start_ms = EVALUATION_MS - reach_back_ms(&plan);
-    let points = sql_points(start_ms, 0);
-    let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
-    let query = "SELECT COUNT(value) FROM cpu_usage \
-                 WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()";
-    let served = served_sql(&app, &at_time(query, EVALUATION_MS)).await;
-    let in_window = |from_ms: i64, to_ms: i64| {
-        points
+async fn a_planned_window_keeps_each_bound_open_or_closed_as_written() {
+    let start = "DATEADD(s, -10, NOW())";
+    for (condition, includes_start, includes_end) in [
+        (format!("time BETWEEN {start} AND NOW()"), true, true),
+        (format!("time >= {start} AND time < NOW()"), true, false),
+        (format!("time > {start} AND time <= NOW()"), false, true),
+        (format!("time > {start} AND time < NOW()"), false, false),
+    ] {
+        let query = format!("SELECT COUNT(value) FROM cpu_usage WHERE {condition}");
+        let (mut workload, tables) = sql_workload();
+        let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
+        repeating.truncate(1);
+        repeating[0].query = serde_json::from_value(serde_json::json!(query)).unwrap();
+        workload.query_workload.repeating_queries = Some(repeating);
+        let inputs = DeploymentInputs {
+            sql_tables: tables,
+            ..DeploymentInputs::default()
+        };
+        let (plan, _) =
+            plan_workload(&workload, &inputs).unwrap_or_else(|e| panic!("{query}: {e}"));
+        let start_ms = EVALUATION_MS - reach_back_ms(&plan);
+        let points = sql_points(start_ms, 0);
+        let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
+        let from_ms = EVALUATION_MS - 10_000 + i64::from(!includes_start);
+        let to_ms = EVALUATION_MS - i64::from(!includes_end);
+        let clickhouse = points
             .iter()
             .filter(|p| p.timestamp_ms >= from_ms && p.timestamp_ms <= to_ms)
-            .count() as f64
-    };
-    let between = in_window(EVALUATION_MS - 10_000, EVALUATION_MS);
-    let planned = in_window(EVALUATION_MS - 9_999, EVALUATION_MS);
-    assert_eq!((planned, between), (100.0, 110.0));
-    assert_eq!(served, Ok(vec![(vec![], planned)]));
+            .count() as f64;
+        let served = served_sql(&app, &at_time(&query, EVALUATION_MS)).await;
+        assert_eq!(served, Ok(vec![(vec![], clickhouse)]), "{query}");
+    }
 }
 
 /// A planned comparison with an absolute time (here on a label column; an
