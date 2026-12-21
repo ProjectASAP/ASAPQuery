@@ -9,6 +9,8 @@ edition.workspace = true
 test-support = ["precompute/test-support"]
 
 [dependencies]
+# The data workload's declared signs, checked at ingest (`declared_signs`).
+asap-executor.workspace = true
 # The collector-views file `--collector-views` reads.
 asap-collector-contract.workspace = true
 clickhouse_http.workspace = true

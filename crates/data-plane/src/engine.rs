@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use asap_executor::planner::workload::DataWorkload;
 use common::{InstallablePlan, PhysicalASAPNodeId};
 use internal_metrics::{Metrics, QueryMetrics};
 use precompute::collector::{CollectorStateIngestReport, CollectorViewOptions};
@@ -20,6 +21,7 @@ use storage::persist_pool::PersistOptions;
 use storage::store::{PublishedStore, QueryTimeResults, RawSample, ViewTier};
 use storage::window_cache::WindowCache;
 
+use crate::declared_signs::DeclaredSigns;
 use crate::dispatcher::QueryDispatcher;
 use crate::installer::PlanInstaller;
 use crate::metrics_endpoint::Gauges;
@@ -145,6 +147,12 @@ pub struct EngineOptions {
     /// The plan's views a collector builds: their states arrive on
     /// `/v1/metrics`, and the precompute engine does not build them.
     pub collector: CollectorViewOptions,
+    /// The data workload the plan was planned for
+    /// ([`crate::declared_signs::data_workload_of_plan`]): a sample of a
+    /// metric the plan reads whose value breaks the sign it declares is
+    /// refused at ingest ([`crate::declared_signs`]). `None`: no sign is
+    /// checked.
+    pub data_workload: Option<DataWorkload>,
 }
 
 /// What names the view files of `plan_json` installed with `collector`'s
@@ -205,6 +213,7 @@ impl Default for EngineOptions {
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::default(),
             collector: CollectorViewOptions::default(),
+            data_workload: None,
         }
     }
 }
@@ -217,6 +226,8 @@ pub struct EngineHandle {
     dispatcher: Arc<QueryDispatcher>,
     /// The views' cold tier, when they are persisted.
     view_tier: Option<Arc<ViewTier>>,
+    /// The metric signs samples are checked against at ingest.
+    declared_signs: Arc<DeclaredSigns>,
 }
 
 impl EngineHandle {
@@ -234,6 +245,10 @@ impl EngineHandle {
     pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
+        let declared_signs = Arc::new(match &options.data_workload {
+            Some(data) => DeclaredSigns::new(&plan, data),
+            None => DeclaredSigns::default(),
+        });
         let view_tier = options
             .view_dir
             .is_some()
@@ -269,6 +284,7 @@ impl EngineHandle {
             query: query.installed().expect("installed").clone(),
             dispatcher,
             view_tier,
+            declared_signs,
         };
         Ok((handle, query_texts))
     }
@@ -276,6 +292,11 @@ impl EngineHandle {
     /// Queues `samples` for ingestion; see [`InstalledPrecompute::try_ingest`].
     pub fn try_ingest(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
         self.precompute.try_ingest(samples)
+    }
+
+    /// The metric signs samples are checked against at ingest.
+    pub fn declared_signs(&self) -> &DeclaredSigns {
+        &self.declared_signs
     }
 
     /// Stages collector states; see

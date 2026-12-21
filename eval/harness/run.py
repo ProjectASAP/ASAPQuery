@@ -255,6 +255,21 @@ def precompute_threads_args():
     return ["--precompute-threads", n] if "--precompute-threads" in text else []
 
 
+def data_plane_workload_args(prep, plan_name):
+    """--workload for the joint plan (`plan.json`, planned from
+    backend/workloads/joint.json), so the data plane refuses samples that break
+    the signs the workload declares. Not for the merged per-query plans, which
+    no one workload was planned as, nor for a data plane without the flag."""
+    workload = prep / "backend" / "workloads" / "joint.json"
+    if plan_name != BACKEND_PLANS_ASAP or not workload.exists():
+        return []
+    try:
+        text = subprocess.run([str(BIN["data_plane"]), "--help"], capture_output=True, text=True).stdout
+    except OSError:
+        text = ""
+    return ["--workload", workload] if "--workload" in text else []
+
+
 def data_plane_persist_args(directory):
     flag = os.environ.get("ASAP_PERSIST_FLAG")
     # ASAP_PERSIST_FLAG=off: views in memory only (--no-view-persistence).
@@ -960,6 +975,7 @@ class Arm:
             # forwarded (--no-forward refuses a plan with a query it cannot run).
             self.spawn("data_plane", [
                 BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
+                *data_plane_workload_args(self.prep, BACKEND_PLANS_ASAP),
                 "--prometheus-url", "http://127.0.0.1:9", "--listen", f"{ENGINE_ADDR}:{p + 1}",
                 "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,
                 *(["--stream-start-ms", start_ms] if BACKEND_STREAM_START else []),
@@ -987,6 +1003,7 @@ class Arm:
             persist = data_plane_persist_args(store / "data_plane-data")
             self.spawn("data_plane", [
                 BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
+                *data_plane_workload_args(self.prep, BACKEND_PLANS_ASAP),
                 "--raw-store-url", vm, "--listen", f"{ENGINE_ADDR}:{p + 1}",
                 "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,
                 *(["--stream-start-ms", start_ms] if BACKEND_STREAM_START else []),
@@ -1042,6 +1059,7 @@ class Arm:
         prom = self.prometheus("prometheus", p)
         self.spawn("data_plane", [
             BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS[self.name],
+            *data_plane_workload_args(self.prep, BACKEND_PLANS[self.name]),
             "--prometheus-url", prom, "--listen", f"127.0.0.1:{p + 1}",
             "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,
             *(["--stream-start-ms", start_ms] if BACKEND_STREAM_START else []),

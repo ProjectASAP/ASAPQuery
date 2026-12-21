@@ -84,7 +84,8 @@ def step(workload, series, arm):
     log = open(d / "engine.log", "w")
     if arm == "asap":
         port = 19601
-        cmd = [BIN / "data_plane", "--plan", prep / "backend/plan.json", "--prometheus-url", "http://127.0.0.1:9",
+        cmd = [BIN / "data_plane", "--plan", prep / "backend/plan.json",
+               "--workload", prep / "backend/workloads/joint.json", "--prometheus-url", "http://127.0.0.1:9",
                "--listen", f"127.0.0.1:{port}", "--allowed-lateness-ms", "2000", "--stream-start-ms", str(start_ms),
                "--no-forward", *(["--no-view-persistence"] if os.environ.get("NO_VIEW_PERSISTENCE") == "1"
                                  else ["--view-dir", d / "views"])]

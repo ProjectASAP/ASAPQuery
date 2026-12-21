@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
+use asap_executor::planner::workload::PlanningWorkload;
 use clap::Parser;
 
 /// jemalloc: Remote Write decoding and query runs allocate many small,
@@ -19,8 +21,8 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[export_name = "_rjem_malloc_conf"]
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
-use data_plane::collector_views_file;
 use data_plane::engine::EngineOptions;
+use data_plane::{collector_views_file, declared_signs};
 use data_plane::{ingest_file, router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
@@ -33,6 +35,14 @@ struct Args {
     /// Plan written by the control plane.
     #[arg(long)]
     plan: PathBuf,
+    /// The workload the plan was planned from (the control plane's
+    /// `--workload`): a sample of a metric the plan reads whose value
+    /// breaks the sign its data workload declares (`column_signs`; a
+    /// counter's is non-negative) is refused at ingest, since the plan's
+    /// accuracy guarantees rely on it. Refused unless its queries are the
+    /// plan's. Without it, no sign is checked.
+    #[arg(long)]
+    workload: Option<PathBuf>,
     /// Prometheus base URL that answers forwarded queries.
     #[arg(long, default_value = "http://localhost:9090")]
     prometheus_url: String,
@@ -336,6 +346,18 @@ async fn main() -> anyhow::Result<()> {
     let advance_watermark = args.ingest_file.ingest_file_advance_watermark;
     let file_source = args.ingest_file.source()?;
     let plan = std::fs::read_to_string(&args.plan)?;
+    let data_workload = match &args.workload {
+        Some(path) => {
+            let workload: PlanningWorkload = serde_json::from_str(&std::fs::read_to_string(path)?)
+                .with_context(|| format!("parsing {}", path.display()))?;
+            let installable = common::InstallablePlan::from_json(&plan)?;
+            Some(
+                declared_signs::data_workload_of_plan(&installable, workload)
+                    .with_context(|| format!("--workload {}", path.display()))?,
+            )
+        }
+        None => None,
+    };
     let (collector, raw_metrics, views_file) = match &args.collector_views {
         Some(path) => {
             let file = collector_views_file::read(path)?;
@@ -405,6 +427,7 @@ async fn main() -> anyhow::Result<()> {
                     previous_plan_match_keys,
                     ..collector
                 },
+                data_workload,
                 ..EngineOptions::default()
             },
         )

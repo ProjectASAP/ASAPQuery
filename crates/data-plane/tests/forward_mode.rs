@@ -30,8 +30,8 @@ use tower::ServiceExt;
 
 const QUERY: &str = "sum by (job) (sum_over_time(data[30s]))";
 
-fn plan_json() -> String {
-    let workload = serde_json::from_value(json!({
+fn workload() -> asap_planner::PlanningWorkload {
+    serde_json::from_value(json!({
         "query_workload": {"language": "promql", "repeating_queries": [{
             "query": QUERY,
             "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
@@ -42,8 +42,16 @@ fn plan_json() -> String {
           "sources": {"data": {"series_count": 8, "sample_interval": 1000,
             "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
     }))
-    .unwrap();
-    serde_json::to_string(&plan_workload(&workload, &common::inputs(false)).unwrap().0).unwrap()
+    .unwrap()
+}
+
+fn plan_json() -> String {
+    serde_json::to_string(
+        &plan_workload(&workload(), &common::inputs(false))
+            .unwrap()
+            .0,
+    )
+    .unwrap()
 }
 
 fn options() -> EngineOptions {
@@ -500,4 +508,46 @@ async fn forward_mode_refuses_no_forward() {
         Err(error) => error.to_string(),
     };
     assert!(error.contains("--no-forward"), "{error}");
+}
+
+/// A body holding a sample that breaks its metric's declared sign is
+/// answered 400, and the raw store still gets the whole body, the refused
+/// sample too: it assumes no sign, and the sender does not retry a 400, so
+/// dropping the body would lose its other samples.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
+    let (raw, url) = mock(Answer::Accept).await;
+    let options = EngineOptions {
+        data_workload: workload().data_workload,
+        ..options()
+    };
+    let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options)
+        .unwrap()
+        .with_raw_forward(forward_to(&url))
+        .unwrap();
+    let app = router(Arc::new(state));
+    let sent = encode(&WriteRequest {
+        timeseries: vec![TimeSeries {
+            labels: vec![Label {
+                name: "__name__".into(),
+                value: "data".into(),
+            }],
+            samples: vec![
+                Sample {
+                    timestamp: 1000,
+                    value: 1.0,
+                },
+                Sample {
+                    timestamp: 2000,
+                    value: -1.0,
+                },
+            ],
+        }],
+    });
+    assert_eq!(write(&app, sent.clone()).await, StatusCode::BAD_REQUEST);
+    wait_for("the body delivered", || {
+        raw.accepted.lock().unwrap().len() == 1
+    })
+    .await;
+    assert_eq!(raw.accepted.lock().unwrap()[0], Bytes::from(sent));
 }

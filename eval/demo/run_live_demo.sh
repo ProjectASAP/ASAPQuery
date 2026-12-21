@@ -314,6 +314,7 @@ start() {
     -search.maxQueryDuration=600s -search.maxSamplesPerQuery=100000000000 \
     -search.maxSamplesPerSeries=1000000000 -loggerLevel=WARN
   RUST_LOG=warn spawn data_plane "$BIN_DIR/data_plane" --plan "$PREP/backend/plan.json" \
+    --workload "$PREP/backend/workloads/joint.json" \
     --prometheus-url http://127.0.0.1:9 --listen 127.0.0.1:$P_ASAP --no-forward \
     --allowed-lateness-ms 2000 --stream-start-ms "$start_ms" --view-dir "$ASAP_VIEW_DIR" $DATA_PLANE_ARGS
   [ "$EXACT" = 1 ] && wait_http http://127.0.0.1:$P_PROM/-/ready

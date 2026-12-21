@@ -209,8 +209,30 @@ cargo run -p control_plane -- \
   --workload docs/examples/planner-layering-example1.json --out plan.json --report report.json
 
 # Serve Remote Write on /api/v1/write and the query API on /api/v1/query[_range].
-cargo run -p data_plane -- --plan plan.json --prometheus-url http://localhost:9090
+cargo run -p data_plane -- --plan plan.json \
+  --workload docs/examples/planner-layering-example1.json --prometheus-url http://localhost:9090
 ```
+
+`--workload` gives the data plane the workload the plan was planned from
+(refused unless its queries are the plan's). A sample of a metric (or SQL
+table) the plan reads whose value breaks the sign the workload declares for
+it (`column_signs`, e.g. `{"value": "non_negative"}` for a latency, or the
+metric typed `counter`) is refused, since the plan's accuracy guarantees
+rely on that sign (a DDSketch's relative error holds for values of one
+sign). Remote Write and `/api/v1/import` answer 400 naming the first such
+sample, having ingested the request's other samples: a partial write, as
+Remote Write 2.0 allows (a Remote Write 1.0 receiver such as Prometheus
+rolls the whole request back on a 400); senders do not retry it. In
+forward mode the raw store still receives the whole body, refused samples
+included. OTLP counts them in the reply's `partial_success` (per sample: a
+histogram point gives several); file ingest skips and logs them. All are
+counted in `asap_samples_total{outcome="rejected_sign"}`. A histogram or
+summary `_sum` or `_count` is non-negative only by the Planner's default
+for a family that declares no sign, and observations may be negative: such
+samples are ingested, counted in `outcome="sign_unverified"`, and the first
+is logged. A counter reset, zero and NaN break no sign (a zero of the other
+sign is stored as the declared sign's zero). Without `--workload`, no sign
+is checked.
 
 `deployment/Dockerfile` builds both binaries into one image
 (`docker build -f deployment/Dockerfile -t asap-backend .` from the

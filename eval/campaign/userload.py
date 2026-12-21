@@ -74,6 +74,7 @@ def main():
     else:
         port = 19601
         cmd = [str(BIN / "data_plane"), "--plan", str(PREP / "backend/plan.json"),
+               "--workload", str(PREP / "backend/workloads/joint.json"),
                "--prometheus-url", "http://127.0.0.1:9", "--listen", f"127.0.0.1:{port}",
                "--allowed-lateness-ms", "2000", "--stream-start-ms", str(start_ms), "--no-forward",
                "--view-dir", str(OUT / "views"),
