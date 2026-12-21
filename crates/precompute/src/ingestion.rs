@@ -928,8 +928,8 @@ impl Ingestion {
                 starting[read] |= read_group.refreshed_through.is_none() && !read_group.collector;
             }
         }
-        for index in 0..self.groups.len() {
-            if !starting[index] {
+        for (index, starts) in starting.into_iter().enumerate() {
+            if !starts {
                 continue;
             }
             let group = &mut self.groups[index];
