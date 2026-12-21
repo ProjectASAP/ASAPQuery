@@ -65,8 +65,8 @@ fn only_exclusions_beyond_the_default_deployments_make_the_rejection() {
         PruneReason::ExcludedByDeployment(ExclusionSource::QueryTimeResultsNotRetained),
         PruneReason::NoIngestionPipeline,
     ]);
-    assert!(excluded_by_deployment(&default_only, Some(0), &no_costing_failure).is_none());
-    assert!(excluded_by_deployment(&[], None, &no_costing_failure).is_none());
+    assert!(excluded_by_deployment(&default_only, Some(0), &no_costing_failure, "").is_none());
+    assert!(excluded_by_deployment(&[], None, &no_costing_failure, "").is_none());
 
     let restricted = pruned_as(&[
         PruneReason::ExcludedByDeployment(ExclusionSource::QueryTimeResultsNotRetained),
@@ -75,7 +75,7 @@ fn only_exclusions_beyond_the_default_deployments_make_the_rejection() {
         PruneReason::ExcludedByDeployment(ExclusionSource::CounterNotExtrapolated),
     ]);
     let Some(ErrorSelectingPlan::NoValidCandidate(rejections)) =
-        excluded_by_deployment(&restricted, Some(0), &no_costing_failure)
+        excluded_by_deployment(&restricted, Some(0), &no_costing_failure, "")
     else {
         panic!("expected a rejection");
     };
@@ -106,7 +106,7 @@ fn the_exclusion_rejection_keeps_the_costing_failures() {
         ExclusionSource::RawDataNotRetained,
     )]);
     let Some(ErrorSelectingPlan::NoValidCandidate(rejections)) =
-        excluded_by_deployment(&restricted, None, &costs)
+        excluded_by_deployment(&restricted, None, &costs, "")
     else {
         panic!("expected a rejection");
     };
@@ -117,7 +117,7 @@ fn the_exclusion_rejection_keeps_the_costing_failures() {
          exclusions too; executions left out because they could not be costed: no \
          cardinality for m"
     );
-    let ErrorSelectingPlan::NoValidCandidate(infeasible) = infeasible(&costs) else {
+    let ErrorSelectingPlan::NoValidCandidate(infeasible) = infeasible(&costs, "") else {
         panic!("expected a rejection");
     };
     assert!(infeasible[0]

@@ -906,6 +906,7 @@ fn root_prune_reason_name(reason: &RootPruneReason) -> &'static str {
         RootPruneReason::BelowRequiredAccuracy { .. } => "BelowRequiredAccuracy",
         RootPruneReason::MetricRule { .. } => "MetricRule",
         RootPruneReason::NoGuarantee { .. } => "NoGuarantee",
+        RootPruneReason::ValuesOfUnknownSign { .. } => "ValuesOfUnknownSign",
         RootPruneReason::ValuesPerEvaluationUnknown { .. } => "ValuesPerEvaluationUnknown",
         RootPruneReason::HeapSmallerThanTopK { .. } => "HeapSmallerThanTopK",
         RootPruneReason::ChainWidthDoesNotDivideEvaluationGrid { .. } => {
@@ -998,8 +999,13 @@ pub fn root_prune_reason_text(reason: &RootPruneReason) -> String {
         RootPruneReason::NoGuarantee { .. } => {
             "the readout's error has no bound at the failure probability its queries require: \
              no metric, or no guarantee known to hold there (a randomized sketch under an exact \
-             target's δ 0; HLL, whose failure probability is unknown; DDSketch over values not \
-             of one sign)"
+             target's δ 0; HLL, whose failure probability is unknown)"
+                .to_owned()
+        }
+        RootPruneReason::ValuesOfUnknownSign { .. } => {
+            "the readout's guarantee holds only over values of one sign, and the sign of the \
+             state's values is unknown: no column_signs declared for the source column it is \
+             built from, or a computed value whose sign no source fact declares"
                 .to_owned()
         }
         RootPruneReason::ValuesPerEvaluationUnknown { query, .. } => {
@@ -1094,6 +1100,7 @@ fn write_pass2_pruned(out: &mut String, logical: &LogicalASAPMemoCandidates, ver
                     consumer, input, ..
                 }
                 | RootPruneReason::NoGuarantee { consumer, input }
+                | RootPruneReason::ValuesOfUnknownSign { consumer, input }
                 | RootPruneReason::InputHasNoProducer { consumer, input }
                 | RootPruneReason::AboveReaderThreshold { consumer, input } => {
                     let _ = write!(line, "at {} input {input}: ", candidate_id_text(*consumer));

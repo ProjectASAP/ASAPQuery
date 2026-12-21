@@ -8,14 +8,19 @@ use asap_cost::node::analytical::AnalyticalCostError;
 use asap_cost::{summary_type_name, CostModel};
 use asap_types::accuracy::{AccuracyMetric, FailureProbabilityBound};
 use asap_types::deployment_capabilities::ExclusionSource;
+use asap_types::ir::operator::arguments::SourceColumn;
+use asap_types::ir::scalar::resolve_column_ref;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
 };
 use asap_types::stages::{
-    PhysicalASAPMemoCandidates, PhysicalCandidate, PruneReason, PrunedCandidate,
+    ColumnLineage, LogicalASAPMemoCandidates, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalCandidate, PruneReason, PrunedCandidate, RootPruneReason,
 };
+use asap_types::summary_type::SummaryInputExpr;
+use asap_types::workload::bounds::source_name;
 use thiserror::Error;
 
 use crate::cost::ExecutionCosts;
@@ -339,11 +344,11 @@ fn failure_probability_bound_in_words(bound: &Option<FailureProbabilityBound>) -
 }
 
 /// The selection MILP is infeasible, with the reasons executions could not
-/// be costed.
-pub(crate) fn infeasible(costs: &ExecutionCosts) -> ErrorSelectingPlan {
+/// be costed and `sign_hint_suffix` ([`sign_hint_suffix`]).
+pub(crate) fn infeasible(costs: &ExecutionCosts, sign_hint_suffix: &str) -> ErrorSelectingPlan {
     let reason = format!(
         "no plan gives every query output a candidate whose every input has an admissible \
-         producer that delivers on its context (the selection MILP is infeasible){}",
+         producer that delivers on its context (the selection MILP is infeasible){}{sign_hint_suffix}",
         costing_failures(costs)
     );
     ErrorSelectingPlan::NoValidCandidate(vec![Rejection {
@@ -377,6 +382,94 @@ fn costing_failures(costs: &ExecutionCosts) -> String {
     )
 }
 
+/// Why Pass 2 pruned readouts for the unknown sign of the values they
+/// summarize ([`RootPruneReason::ValuesOfUnknownSign`]), as a suffix of a
+/// rejection's reason: only readouts `query` reaches, or every one when
+/// `None`. A state built from a source column copied unchanged names the
+/// column, whose sign the source's facts can declare: "; readouts pruned
+/// because the sign of the values they summarize is unknown (a quantile's
+/// relative error bound holds only over values of one sign): m.value; if
+/// a column's values are never negative, declare it in its source's
+/// column_signs, e.g. "column_signs": {"value": "non_negative"} for a
+/// PromQL metric". A state built from a computed value (`a - b`) says no
+/// source fact can declare its sign. Empty when Pass 2 pruned none for
+/// that cause.
+pub(crate) fn sign_hint_suffix(
+    logical: &LogicalASAPMemoCandidates,
+    query: Option<usize>,
+) -> String {
+    let memo = &logical.memo;
+    let mut source_columns: BTreeSet<String> = BTreeSet::new();
+    let mut computed = false;
+    for cause in logical.pruned.iter().flat_map(|pruned| &pruned.causes) {
+        let RootPruneReason::ValuesOfUnknownSign { consumer, input } = cause.root else {
+            continue;
+        };
+        let readout_group = &memo.groups()[consumer.group.0 as usize];
+        if query.is_some_and(|query| !readout_group.reached_by_queries().contains(&query)) {
+            continue;
+        }
+        let state_group = memo.candidate(consumer).expression.operator.children()[input];
+        match updated_source_column(memo, *state_group) {
+            Some(column) => {
+                source_columns.insert(format!("{}.{}", source_name(&column.source), column.column));
+            }
+            None => computed = true,
+        }
+    }
+    let declarable = (!source_columns.is_empty()).then(|| {
+        format!(
+            "{}; if a column's values are never negative, declare it in its source's \
+             column_signs, e.g. \"column_signs\": {{\"value\": \"non_negative\"}} for a \
+             PromQL metric",
+            source_columns.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    });
+    let undeclarable = computed.then_some(
+        "computed values (such as a difference of sources), whose sign no source fact can \
+         declare",
+    );
+    let parts: Vec<&str> = declarable
+        .as_deref()
+        .into_iter()
+        .chain(undeclarable)
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; readouts pruned because the sign of the values they summarize is unknown (a \
+         quantile's relative error bound holds only over values of one sign): {}",
+        parts.join("; and ")
+    )
+}
+
+/// The source column a state in `group` is updated with, when it is
+/// copied unchanged from a source: down through merges and window chains
+/// to the build, then the lineage of its update column. `None` for a
+/// computed value, a tuple or a constant.
+fn updated_source_column(memo: &Memo, mut group: MemoGroupId) -> Option<SourceColumn> {
+    loop {
+        match &memo.groups()[group.0 as usize].expression {
+            Operator::ASAP(
+                ASAPOp::SummaryAgg { child, input, .. }
+                | ASAPOp::SummaryTumblingWindowChain { child, input, .. },
+            ) => {
+                let SummaryInputExpr::Column(column) = &input.weight else {
+                    return None;
+                };
+                let properties = &memo.groups()[child.0 as usize].group_properties;
+                let column = resolve_column_ref(column, &properties.schema).ok()?;
+                return match properties.column_lineage.get(column)? {
+                    ColumnLineage::SourceColumn(source_column) => Some(source_column.clone()),
+                    ColumnLineage::Computed { .. } => None,
+                };
+            }
+            expression => group = **expression.children().first()?,
+        }
+    }
+}
+
 /// When Stage 2 pruned some candidate as excluded by the deployment
 /// (`PruneReason::ExcludedByDeployment`) for a source the default
 /// deployment does not have, why no plan is left: one
@@ -396,6 +489,7 @@ pub(crate) fn excluded_by_deployment(
     stage2_pruned_candidates: &[PrunedCandidate<PhysicalCandidate>],
     query: Option<usize>,
     costs: &ExecutionCosts,
+    sign_hint_suffix: &str,
 ) -> Option<ErrorSelectingPlan> {
     let mut pruned_per_source: Vec<(ExclusionSource, usize)> = Vec::new();
     for pruned in stage2_pruned_candidates {
@@ -439,7 +533,7 @@ pub(crate) fn excluded_by_deployment(
         cause: RejectionCause::ExcludedByDeployment,
         reason: format!(
             "{what}; excluded by the deployment: {}; the workload may be infeasible without \
-             these exclusions too{}",
+             these exclusions too{}{sign_hint_suffix}",
             sources.join(", "),
             costing_failures(costs)
         ),
