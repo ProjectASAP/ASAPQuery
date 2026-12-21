@@ -703,7 +703,8 @@ Views are written to `--view-dir` (default `asap-views`;
 per retention of its views, as a directory `group-<index>/retention-<ms>/`
 of time segments (`<first window end ms>.seg`, `--view-segment-ms` of
 windows each). A segment starts with a header naming the plan (a hash of
-the plan file), the group and the format version, then holds one record per
+the plan file), the group, the format version and the executor's state
+format, then holds one record per
 refreshed window: its `(start, end]` and one columnar fragment per view
 appended. The segments are both the views' recovery and their cold tier: a
 window evicted from memory is read back from its fragment

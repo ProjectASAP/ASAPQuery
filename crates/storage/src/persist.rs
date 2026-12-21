@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asap_executor::planner::plan::materialized_view::MaterializedView;
+use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::univmon::UnivMonAccumulator;
@@ -189,6 +189,8 @@ pub struct ViewFiles {
     /// The windows [`Self::index`] found marked incomplete, by view and end,
     /// until [`Self::take_incomplete`].
     incomplete_indexed: BTreeSet<(PhysicalASAPNodeId, i64)>,
+    /// The files [`Self::index`] set aside (`*.stale`), never read.
+    set_aside: u64,
 }
 
 /// A stable 64-bit FNV-1a hash of `bytes`.
@@ -224,6 +226,7 @@ impl ViewFiles {
             last_sync: Instant::now(),
             unsynced: BTreeSet::new(),
             incomplete_indexed: BTreeSet::new(),
+            set_aside: 0,
         })
     }
 
@@ -267,6 +270,7 @@ impl ViewFiles {
                 last_sync: Instant::now(),
                 unsynced: BTreeSet::new(),
                 incomplete_indexed: BTreeSet::new(),
+                set_aside: 0,
             })
             .collect();
         for ((group, retention_ms), files) in self.files {
@@ -439,6 +443,12 @@ impl ViewFiles {
         std::mem::take(&mut self.incomplete_indexed)
     }
 
+    /// How many files [`Self::index`] set aside: of another plan, group,
+    /// file format or state format, their windows not loaded.
+    pub fn set_aside(&self) -> u64 {
+        self.set_aside
+    }
+
     /// Appends one record of `group`'s views of `retention_ms`: the rows of
     /// `views`, and the marks of `incomplete` (no record when both are
     /// empty).
@@ -453,11 +463,7 @@ impl ViewFiles {
     ) -> std::io::Result<Written> {
         let mut written = Written::default();
         let segment_ms = self.segment_ms;
-        let header = SegmentHeader {
-            plan_hash: self.plan_hash,
-            group,
-            version: FORMAT_VERSION,
-        };
+        let header = SegmentHeader::new(self.plan_hash, group);
         let dir = self.retention_dir(group, retention_ms);
         let files = self.files.entry((group, retention_ms)).or_default();
         if files
@@ -606,6 +612,7 @@ impl ViewFiles {
             let v1 = self.dir.join(format!("group-{group}.log"));
             if v1.exists() {
                 set_aside(&v1, "a version 1 view file")?;
+                self.set_aside += 1;
             }
             let segments = |dir: &Path| -> Vec<(i64, PathBuf)> {
                 std::fs::read_dir(dir)
@@ -638,11 +645,7 @@ impl ViewFiles {
                 }
             }
             paths.sort();
-            let expected = SegmentHeader {
-                plan_hash: self.plan_hash,
-                group,
-                version: FORMAT_VERSION,
-            };
+            let expected = SegmentHeader::new(self.plan_hash, group);
             let mut by_view = ViewIndex::new();
             let mut marks: BTreeMap<PhysicalASAPNodeId, Vec<i64>> = BTreeMap::new();
             for (retention_ms, _, path) in paths {
@@ -650,10 +653,12 @@ impl ViewFiles {
                     set_aside(
                         &path,
                         &format!(
-                            "a segment of another plan, group or format version (this data \
-                             plane reads version {FORMAT_VERSION})"
+                            "a segment of another plan, group, file format or state format \
+                             (this data plane reads file format {FORMAT_VERSION}, state format \
+                             {STATE_FORMAT_VERSION})"
                         ),
                     )?;
+                    self.set_aside += 1;
                     continue;
                 };
                 for head in heads {
@@ -1767,7 +1772,8 @@ mod tests {
                 "node_id": id,
                 "refresh": "at_ingestion",
                 "plan_id": "test-plan",
-                "view_state_key": {"definition_id": format!("v{id}"), "window": null,
+                "view_state_key": {"definition_id": format!("v{id}"),
+                    "state_format_version": STATE_FORMAT_VERSION, "window": null,
                     "logical_properties": {"parameters": null}},
                 "coverage": {"definition_id": format!("v{id}"), "selection": []},
                 "inputs": {"materialized_views": []},
@@ -1791,44 +1797,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A segment of an older format version is set aside at startup, not
-    /// read: its label columns are stored, not rebuilt.
+    /// A segment of an older file format, with states of an older executor
+    /// state format, or with a format 6 header (no state format), is set
+    /// aside at startup, not read: its label columns or its states would be
+    /// misread. Its windows are not loaded (raw samples are not persisted,
+    /// so nothing rebuilds them); windows refreshed after the restart are
+    /// written into a new segment.
     #[test]
-    fn an_older_format_version_segment_is_set_aside() {
-        let dir = segment_dir("version");
-        let batch = labeled_window(10, 3, true);
-        let view: MaterializedView = serde_json::from_value(serde_json::json!({
-            "node_id": 1,
-            "refresh": "at_ingestion",
-            "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
-                "logical_properties": {"parameters": null}},
-            "coverage": {"definition_id": "v", "selection": []},
-            "inputs": {"materialized_views": []},
-            "retention_ms": 1_000_000,
-        }))
-        .unwrap();
-        let groups = vec![vec![(view, batch.schema().clone())]];
-        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
-        let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
-            .unwrap();
-        let path = location_of(&written, 1).segment_path().to_path_buf();
-        drop(written);
-        drop(files);
-        // The header frame's payload ends with the version (a MessagePack
-        // fixint): rewrite it as the one before the oldest read.
-        set_version(&path, crate::segment::OLDEST_READ_VERSION - 1);
-        let index = ViewFiles::open(&dir, 7, Duration::ZERO)
-            .unwrap()
-            .index(&groups)
-            .unwrap();
-        assert!(index.get(&1).is_none_or(Vec::is_empty));
-        assert!(!path.exists());
-        let mut stale = path.into_os_string();
-        stale.push(".stale");
-        assert!(PathBuf::from(stale).exists());
-        let _ = std::fs::remove_dir_all(&dir);
+    fn a_segment_of_an_older_format_is_set_aside() {
+        let older_file_format: fn(&Path) =
+            |path| rewrite_header(path, |header| header.version -= 1);
+        let older_state_format: fn(&Path) =
+            |path| rewrite_header(path, |header| header.state_format_version -= 1);
+        for (what, edit) in [
+            ("file format", older_file_format),
+            ("state format", older_state_format),
+            ("format 6 header", write_format_6_header as fn(&Path)),
+        ] {
+            let dir = segment_dir(&format!("older-{}", what.replace(' ', "-")));
+            let batch = labeled_window(10, 3, true);
+            let groups = vec![vec![(view_kept(1, 1_000_000), batch.schema().clone())]];
+            let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+            let written = files
+                .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
+                .unwrap();
+            let path = location_of(&written, 1).segment_path().to_path_buf();
+            drop(written);
+            drop(files);
+            edit(&path);
+            let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
+            let index = files.index(&groups).unwrap();
+            assert!(index.get(&1).is_none_or(Vec::is_empty), "{what}");
+            assert_eq!(files.set_aside(), 1, "{what}");
+            assert!(!path.exists(), "{what}");
+            let mut stale = path.into_os_string();
+            stale.push(".stale");
+            assert!(PathBuf::from(stale).exists(), "{what}");
+            let written = files
+                .append(0, (20, 30), &[(1, std::slice::from_ref(&batch))], 0)
+                .unwrap();
+            let read = location_of(&written, 1)
+                .read(batch.schema(), ViewRead::Mmap)
+                .unwrap();
+            assert_same_rows(
+                &batch,
+                &read,
+                &format!("a new window after an older {what}"),
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// V19. A segment unlinked while a location still holds it stays
@@ -1986,13 +2003,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Rewrites the format version in the header of the segment at `path`
-    /// (the header frame's payload ends with it, a MessagePack fixint).
-    fn set_version(path: &Path, version: u32) {
+    /// Rewrites the header of the segment at `path` as a format 6 data plane
+    /// wrote it: plan hash, group and version 6, without a state format. Its
+    /// MessagePack is one byte shorter and fits the same padded frame.
+    fn write_format_6_header(path: &Path) {
+        #[derive(Serialize)]
+        struct Format6Header {
+            plan_hash: u64,
+            group: usize,
+            version: u32,
+        }
         let mut bytes = std::fs::read(path).unwrap();
         let header_len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        assert_eq!(u32::from(bytes[8 + header_len - 1]), FORMAT_VERSION);
-        bytes[8 + header_len - 1] = version as u8;
+        let header: SegmentHeader = rmp_serde::from_slice(&bytes[8..8 + header_len]).unwrap();
+        let format_6 = rmp_serde::to_vec(&Format6Header {
+            plan_hash: header.plan_hash,
+            group: header.group,
+            version: 6,
+        })
+        .unwrap();
+        assert_eq!(format_6.len().div_ceil(8), header_len.div_ceil(8));
+        bytes[..4].copy_from_slice(&(format_6.len() as u32).to_le_bytes());
+        bytes[8..8 + header_len].fill(0);
+        bytes[8..8 + format_6.len()].copy_from_slice(&format_6);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Rewrites the header of the segment at `path` with `edit`, in place
+    /// (its MessagePack keeps its length: small numbers are one byte).
+    fn rewrite_header(path: &Path, edit: fn(&mut SegmentHeader)) {
+        let mut bytes = std::fs::read(path).unwrap();
+        let header_len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let payload = &mut bytes[8..8 + header_len];
+        let mut header: SegmentHeader = rmp_serde::from_slice(payload).unwrap();
+        edit(&mut header);
+        let edited = rmp_serde::to_vec(&header).unwrap();
+        assert_eq!(edited.len(), header_len);
+        payload.copy_from_slice(&edited);
         std::fs::write(path, bytes).unwrap();
     }
 
@@ -2002,7 +2049,8 @@ mod tests {
             "node_id": node_id,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": format!("v{node_id}"), "window": null,
+            "view_state_key": {"definition_id": format!("v{node_id}"),
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": format!("v{node_id}"), "selection": []},
             "inputs": {"materialized_views": []},
@@ -2061,39 +2109,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A version 5 segment (before incomplete marks) is read, its windows
-    /// unmarked; appends after the restart go to a new version 6 segment.
-    #[test]
-    fn a_version_5_segment_reads_with_no_marks() {
-        let dir = segment_dir("version-5");
-        let (_, batch) = every_family().remove(0);
-        let groups = vec![vec![(view_kept(1, 1_000_000), batch.schema().clone())]];
-        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
-        let written = files
-            .append(0, (0, 10), &[(1, std::slice::from_ref(&batch))], 0)
-            .unwrap();
-        let path = location_of(&written, 1).segment_path().to_path_buf();
-        drop(written);
-        drop(files);
-        set_version(&path, 5);
-        let mut files = ViewFiles::open(&dir, 7, Duration::ZERO).unwrap();
-        let index = files.index(&groups).unwrap();
-        assert_eq!(index[&1].len(), 1);
-        assert!(path.exists(), "not set aside");
-        assert!(files.take_incomplete().is_empty());
-        assert_same_rows(
-            &batch,
-            &index[&1][0].1.read(batch.schema(), ViewRead::Mmap).unwrap(),
-            "a version 5 window",
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A window revised by late samples is appended again at a higher
     /// revision, here after a restart into a segment named by an older end
     /// than the original's: indexing reads the highest revision, whatever
-    /// the segments' order. A record head written before revisions existed
-    /// reads as revision 0.
+    /// the segments' order.
     #[test]
     fn the_highest_revision_of_a_window_is_indexed() {
         let dir = segment_dir("revisions");
@@ -2103,7 +2122,8 @@ mod tests {
             "node_id": 1,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
+            "view_state_key": {"definition_id": "v",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "v", "selection": []},
             "inputs": {"materialized_views": []},
@@ -2148,25 +2168,6 @@ mod tests {
                 .unwrap(),
             "revision 1",
         );
-
-        #[derive(Serialize)]
-        struct UnrevisedHead {
-            start_ms: i64,
-            end_ms: i64,
-            texts: (u64, u32),
-            grids: (u64, u32),
-            views: Vec<(PhysicalASAPNodeId, u64, u32)>,
-        }
-        let bytes = rmp_serde::to_vec(&UnrevisedHead {
-            start_ms: 0,
-            end_ms: 10,
-            texts: (1, 2),
-            grids: (3, 4),
-            views: vec![(1, 5, 6)],
-        })
-        .unwrap();
-        let head: RecordHead = rmp_serde::from_slice(&bytes).unwrap();
-        assert_eq!((head.end_ms, head.revision), (10, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2181,7 +2182,8 @@ mod tests {
             "node_id": 1,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
+            "view_state_key": {"definition_id": "v",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "v", "selection": []},
             "inputs": {"materialized_views": []},
@@ -2235,7 +2237,8 @@ mod tests {
             "node_id": 1,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
+            "view_state_key": {"definition_id": "v",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "v", "selection": []},
             "inputs": {"materialized_views": []},
@@ -2286,7 +2289,8 @@ mod tests {
             "node_id": 1,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
+            "view_state_key": {"definition_id": "v",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "v", "selection": []},
             "inputs": {"materialized_views": []},
@@ -2331,7 +2335,8 @@ mod tests {
             "node_id": 1,
             "refresh": "at_ingestion",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "v", "window": null,
+            "view_state_key": {"definition_id": "v",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "v", "selection": []},
             "inputs": {"materialized_views": []},

@@ -1047,13 +1047,12 @@ store.
 ```rust
 pub(crate) struct RecordHead {
     // ... start_ms, end_ms, texts, grids, views, revision ...
-    /// Views whose window `(start_ms, end_ms]` is incomplete; version 5
-    /// records read as none.
-    #[serde(default)]
+    /// Views whose window `(start_ms, end_ms]` is incomplete.
     pub incomplete: Vec<PhysicalASAPNodeId>,
 }
-/// 6: record heads carry incomplete marks; version 5 segments are read.
-pub(crate) const FORMAT_VERSION: u32 = 6;
+/// 6: record heads carry incomplete marks (7: the header also names the
+/// executor's state format; older segments are set aside).
+pub(crate) const FORMAT_VERSION: u32 = 7;
 ```
 
 The sequence frame is the contract's `frame_sequence(sequence,
@@ -1435,9 +1434,9 @@ reach the backend: 50 samples per series per window become one state.
     fixed 8 s.
 30. **Incomplete marks survive a restart.** They are written to the view
     files next to the window records, so a restarted backend does not answer
-    from a window it knows is incomplete. `FORMAT_VERSION` goes from 5 to 6;
-    version 6 reads version 5 segments, and a version 5 data plane sets
-    version 6 segments aside.
+    from a window it knows is incomplete. `FORMAT_VERSION` went from 5 to 6
+    for them; since format 7 (the header names the executor's state format)
+    a data plane reads only its own format and sets older segments aside.
 31. **Held records mark a closed window until they apply.** A delta before
     its base is held until its window leaves retention; held records count
     at most 64 MiB over every collector instance. A closed window with a held record is marked

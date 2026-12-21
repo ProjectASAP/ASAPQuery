@@ -109,15 +109,15 @@ fn plans_no_view_refreshed_on_first_read() {
 }
 
 /// A workload is planned whole or refused: when one query has no plan the
-/// data plane can execute (here a raw instant selector, without raw data at
-/// query time), no plan is written, so no query is left for Prometheus to
-/// compute.
+/// data plane can execute (here the sample times of an instant selector,
+/// which only raw samples hold), no plan is written, so no query is left
+/// for Prometheus to compute.
 #[test]
 fn refuses_a_workload_with_a_query_it_cannot_plan() {
     let mut workload = example("example4b");
     let queries = workload.query_workload.repeating_queries.as_mut().unwrap();
     let mut unplannable = queries[0].clone();
-    unplannable.query = serde_json::from_value(serde_json::json!("latency_ms")).unwrap();
+    unplannable.query = serde_json::from_value(serde_json::json!("timestamp(latency_ms)")).unwrap();
     queries.push(unplannable);
     let mut inputs = DeploymentInputs::default();
     inputs.deployment_capabilities.raw_data_retained = false;

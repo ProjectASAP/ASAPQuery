@@ -188,7 +188,8 @@ async fn kll_views_answer_alike_after_a_restart() {
 }
 
 /// A data plane installing another plan over the same directory loads
-/// none of the earlier plan's views and sets its files aside.
+/// none of the earlier plan's views and sets its files aside, counted in
+/// `asap_view_files_set_aside_total`.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_plans_view_files_are_not_loaded() {
     let dir = view_dir("plan-change");
@@ -202,6 +203,7 @@ async fn another_plans_view_files_are_not_loaded() {
         common::metric(&state, "asap_view_windows_loaded_total"),
         0.0
     );
+    assert!(common::metric(&state, "asap_view_files_set_aside_total") > 0.0);
     // The earlier plan's segments are set aside where they are, in their
     // group's retention directory.
     assert!(std::fs::read_dir(dir.join("group-0"))

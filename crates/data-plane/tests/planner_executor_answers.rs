@@ -2,7 +2,8 @@
 //! plans the Planner selects without raw samples: DDSketch panes over zero
 //! and signed samples (interpolated quantiles), top-k answers that keep the
 //! chosen series' labels, counter top-k planned with accuracy guarantees
-//! ignored, and queries planned jointly over one shared stored state.
+//! ignored, queries planned jointly over one shared stored state, instant
+//! selectors read from per-series latest-sample states, and NaN samples.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
 //! `--no-forward` (every answer computed from the plan), writes the samples
@@ -805,4 +806,210 @@ async fn a_query_behind_the_newest_window_is_still_answered() {
     write_points(&app, &state, &later).await;
     common::barrier(&app, EVALUATION_MS + 40_000).await;
     assert_eq!(answer(&app, query).await, before);
+}
+
+/// `query` every 15 s, exact, over the gauge `m`: six series sampled
+/// every 15 s.
+fn gauge_m_workload(query: &str) -> PlanningWorkload {
+    serde_json::from_str(&format!(
+        r#"{{"query_workload": {{"language": "promql", "repeating_queries": [{{
+              "query": {query:?},
+              "demand": {{"fixed_interval_at": {{"interval": 15000, "evaluation_phase": 0}}}},
+              "requirements": {{}},
+              "predictability": {{"predictable": {{"known_at": null}}}}}}]}},
+            "data_workload": {{"arrival": {{"ingesting": {{"rows_per_second": 0.4}}}},
+              "sources": {{"m": {{"series_count": 6, "metric_type": "gauge",
+                  "sample_interval": 15000}}}}}}}}"#
+    ))
+    .unwrap()
+}
+
+/// `m` samples of jobs `a` and `b` every 15 s over the ten minutes up to
+/// 5 s before `EVALUATION_MS` (T), each series with what an instant
+/// selector at T reads: the latest sample in `(T - 15 s, T]`, the lookback
+/// the Planner gives a selector of a metric sampled every 15 s. `a/i1`
+/// ends at 5 after 50s (its latest sample, not its largest), `a/i2` is 7,
+/// `a/i3` ends 20 s before T (stale, absent), `b/i1` is 3, `b/i2` has one
+/// sample, 9, at T - 14.999 s (present), `b/i3` one, 20, at T - 15 s
+/// (outside the lookback, absent).
+fn instant_selector_samples() -> Vec<Point> {
+    let mut points = Vec::new();
+    let mut push = |job: &str, instance: &str, before_ms: i64, value: f64| {
+        points.push(Point {
+            labels: labels(&[("__name__", "m"), ("job", job), ("instance", instance)]),
+            timestamp_ms: EVALUATION_MS - before_ms,
+            value,
+        });
+    };
+    for step in 0..40 {
+        let before_ms = 5_000 + step * 15_000;
+        push("a", "i1", before_ms, if step == 0 { 5.0 } else { 50.0 });
+        push("a", "i2", before_ms, 7.0);
+        if step > 0 {
+            push("a", "i3", before_ms, 100.0);
+        }
+        push("b", "i1", before_ms, 3.0);
+    }
+    push("b", "i2", 14_999, 9.0);
+    push("b", "i3", 15_000, 20.0);
+    points
+}
+
+/// Whether `plan` keeps a series' latest sample as a stored state.
+fn keeps_latest_samples(plan: &InstallablePlan) -> bool {
+    use asap_executor::planner::ir::schema::FieldDataType;
+    use asap_executor::planner::summary_type::ExactKind;
+    plan.dag.nodes.iter().any(|node| {
+        node.output_schema.fields.iter().any(|field| {
+            matches!(
+                field.dtype,
+                FieldDataType::ExactAggregate(ExactKind::Last, _)
+            )
+        })
+    })
+}
+
+/// Instant-selector queries planned without raw samples answer from a
+/// stored latest-sample state per series, as a plan scanning the raw
+/// samples answers them: `max by (job) (m)` and `topk without (instance)
+/// (1, m)` (ranked within each job, whole series answered).
+#[tokio::test]
+async fn instant_selectors_answer_from_latest_sample_states_as_a_raw_scan() {
+    let m = |job: &str, instance: &str| {
+        labels(&[("__name__", "m"), ("job", job), ("instance", instance)])
+    };
+    for (query, expected) in [
+        (
+            "max by (job) (m)",
+            vec![
+                (labels(&[("job", "a")]), 7.0),
+                (labels(&[("job", "b")]), 9.0),
+            ],
+        ),
+        (
+            "topk without (instance) (1, m)",
+            vec![(m("a", "i2"), 7.0), (m("b", "i2"), 9.0)],
+        ),
+    ] {
+        let workload = gauge_m_workload(query);
+        let stored = plan_workload(&workload, &common::inputs(false))
+            .unwrap_or_else(|e| panic!("{query}: {e}"))
+            .0;
+        assert!(
+            keeps_latest_samples(&stored),
+            "{query}: no latest-sample state"
+        );
+        let mut raw_scan_inputs = common::inputs(true);
+        raw_scan_inputs.deployment_capabilities.excluded_candidates =
+            serde_json::from_value(serde_json::json!([{"summary_family": {"exact": "Last"}}]))
+                .unwrap();
+        let raw_scan = plan_workload(&workload, &raw_scan_inputs)
+            .unwrap_or_else(|e| panic!("{query}: {e}"))
+            .0;
+        assert!(!keeps_latest_samples(&raw_scan), "{query}");
+        let (stored_app, _) = run(&stored, &instant_selector_samples()).await;
+        let (raw_scan_app, _) = run(&raw_scan, &instant_selector_samples()).await;
+        let answered = answer(&stored_app, query).await;
+        assert_eq!(answered, answer(&raw_scan_app, query).await, "{query}");
+        assert_eq!(answered, expected, "{query}");
+    }
+}
+
+/// A NaN sample answers as Prometheus 3.5 does, not by failing the query:
+/// over `data` series `i1` (NaN at every sample), `i2` (the second number,
+/// 1..=120) and `i3` (stopping at 10 s), one sample a second over the two
+/// minutes before `EVALUATION_MS`, each query planned alone without raw
+/// samples.
+#[tokio::test]
+async fn nan_samples_answer_as_prometheus() {
+    let mut points = Vec::new();
+    for second in 1..=120 {
+        for (instance, value) in [
+            ("i1", Some(f64::NAN)),
+            ("i2", Some(second as f64)),
+            ("i3", (second <= 10).then_some(second as f64)),
+        ] {
+            if let Some(value) = value {
+                points.push(Point {
+                    labels: labels(&[("__name__", "data"), ("job", "a"), ("instance", instance)]),
+                    timestamp_ms: EVALUATION_MS - 120_000 + second * 1000,
+                    value,
+                });
+            }
+        }
+    }
+    let instance = |name: &str| labels(&[("instance", name)]);
+    let series = |name: &str| labels(&[("instance", name), ("job", "a")]);
+    for (query, expected) in [
+        (
+            "max_over_time(data[1m])",
+            vec![(series("i1"), f64::NAN), (series("i2"), 120.0)],
+        ),
+        (
+            "avg_over_time(data[1m])",
+            vec![(series("i1"), f64::NAN), (series("i2"), 90.5)],
+        ),
+        (
+            "avg by (job) (avg_over_time(data[1m]))",
+            vec![(labels(&[("job", "a")]), f64::NAN)],
+        ),
+        (
+            "sum by (instance) (rate(data[1m])) / sum by (instance) (rate(data[1m]))",
+            vec![(instance("i1"), f64::NAN), (instance("i2"), 1.0)],
+        ),
+    ] {
+        let workload: PlanningWorkload = serde_json::from_str(&format!(
+            r#"{{"query_workload": {{"language": "promql", "repeating_queries": [{{
+                  "query": {query:?},
+                  "demand": {{"fixed_interval_at": {{"interval": 10000, "evaluation_phase": 0}}}},
+                  "requirements": {{}},
+                  "predictability": {{"predictable": {{"known_at": null}}}}}}]}},
+                "data_workload": {{"arrival": {{"ingesting": {{"rows_per_second": 3.0}}}},
+                  "sources": {{"data": {{"series_count": 3, "metric_type": "gauge",
+                      "sample_interval": 1000}}}}}}}}"#
+        ))
+        .unwrap();
+        let plan = plan_without_raw_samples(&workload, false);
+        let (app, _) = run(&plan, &points).await;
+        let answered = answer(&app, query).await;
+        assert_eq!(answered.len(), expected.len(), "{query}: {answered:?}");
+        for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
+            assert_eq!(labels, want_labels, "{query}");
+            assert!(
+                value.total_cmp(want).is_eq() || (value - want).abs() < 1e-9,
+                "{query} {labels:?}: {value} vs {want}"
+            );
+        }
+    }
+}
+
+/// A Last view merges late samples (within the default 15 s allowed
+/// lateness) into its sealed window instead of computing it again: a late
+/// sample older than the window's latest leaves the answer, a later one
+/// replaces it, and one at the latest's time replaces it too (of samples
+/// at one time, the last to arrive counts).
+#[tokio::test]
+async fn a_latest_sample_view_merges_late_samples() {
+    let query = "max by (job) (m)";
+    let plan = plan_without_raw_samples(&gauge_m_workload(query), false);
+    assert!(keeps_latest_samples(&plan));
+    let sample = |before_ms: i64, value: f64| Point {
+        labels: labels(&[("__name__", "m"), ("job", "a"), ("instance", "i1")]),
+        timestamp_ms: EVALUATION_MS - before_ms,
+        value,
+    };
+    let mut points: Vec<Point> = (1..40).map(|step| sample(step * 15_000, 1.0)).collect();
+    points.push(sample(5_000, 10.0));
+    let (app, state) = run(&plan, &points).await;
+    let job_a = |value: f64| vec![(labels(&[("job", "a")]), value)];
+    assert_eq!(answer(&app, query).await, job_a(10.0));
+    for (late, answered) in [
+        (sample(10_000, 99.0), 10.0),
+        (sample(2_000, 20.0), 20.0),
+        (sample(2_000, 30.0), 30.0),
+    ] {
+        write_points(&app, &state, &[late]).await;
+        common::barrier(&app, EVALUATION_MS).await;
+        assert_eq!(answer(&app, query).await, job_a(answered));
+    }
 }

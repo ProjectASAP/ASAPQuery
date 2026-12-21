@@ -35,6 +35,7 @@ use asap_executor::arrow::datatypes::{
     TimestampMillisecondType, UInt32Type,
 };
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
+use asap_executor::planner::plan::materialized_view::STATE_FORMAT_VERSION;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::summary_type::{ExactKind, SketchAlgorithm};
 use asap_executor::summary_kernels::HydraCms;
@@ -52,18 +53,17 @@ use crate::state_codec::{
 
 /// The view file format version these segments are.
 ///
+/// 7: the header names the executor's state format the states are written
+/// in ([`SegmentHeader::state_format_version`]). Older segments hold states
+/// of an older format (a counter's sixth word was its increase) and are
+/// set aside; their windows are not loaded.
 /// 6: a record head lists the views whose window it marks incomplete
 /// ([`RecordHead::incomplete`]); a record may hold marks alone. A data
 /// plane reading version 5 sets a version 6 segment aside instead of
 /// cutting it at the first head it cannot decode.
 /// 5: DDSketch states without `sum`, `min` and `max` (`asap_sketchlib`
 /// ASAPv1 kind `0x05 0x01`; a 64-byte view head).
-pub(crate) const FORMAT_VERSION: u32 = 6;
-
-/// The oldest version read: a version 5 segment's heads have no marks, and
-/// its records read as version 6 ones. A version 4 segment is set aside on
-/// open, never read.
-pub(crate) const OLDEST_READ_VERSION: u32 = 5;
+pub(crate) const FORMAT_VERSION: u32 = 7;
 
 /// Frame kinds.
 const HEADER_FRAME: u32 = 0;
@@ -119,7 +119,25 @@ pub(crate) struct SegmentHeader {
     /// A hash of the plan file the views were computed for.
     pub plan_hash: u64,
     pub group: usize,
+    /// The executor's state format its states are written in
+    /// ([`STATE_FORMAT_VERSION`] when written by this build): a segment of
+    /// another holds states this build would misread, so it is set aside.
+    pub state_format_version: u32,
     pub version: u32,
+}
+
+impl SegmentHeader {
+    /// The header this build writes, and reads only segments with: of
+    /// plan `plan_hash`'s group `group`, in this file format and state
+    /// format.
+    pub(crate) fn new(plan_hash: u64, group: usize) -> Self {
+        Self {
+            plan_hash,
+            group,
+            state_format_version: STATE_FORMAT_VERSION,
+            version: FORMAT_VERSION,
+        }
+    }
 }
 
 /// Where each part of a record is: absolute offsets and lengths in the
@@ -135,14 +153,11 @@ pub(crate) struct RecordHead {
     pub grids: (u64, u32),
     pub views: Vec<(PhysicalASAPNodeId, u64, u32)>,
     /// How many times its window was revised by late samples: a record of
-    /// a window written again supersedes those of lower revision. Records
-    /// written before revisions existed read as 0.
-    #[serde(default)]
+    /// a window written again supersedes those of lower revision.
     pub revision: u64,
     /// The views whose window `(start_ms, end_ms]` is incomplete (a
     /// collector state of it was lost), whatever its records' revisions:
-    /// no query answers from it. Version 5 records read as none.
-    #[serde(default)]
+    /// no query answers from it.
     pub incomplete: Vec<PhysicalASAPNodeId>,
 }
 
@@ -310,9 +325,8 @@ impl Segment {
     /// Opens the segment at `path` written earlier, sealed: its header and
     /// every whole record up to the first that is torn or does not decode,
     /// which is cut off with everything after it (before anything maps the
-    /// file). `None` when its header is not `expected`, or of `expected`'s
-    /// plan and group but a version from [`OLDEST_READ_VERSION`] up to
-    /// `expected`'s (the file is then left for the caller to set aside).
+    /// file). `None` when its header is not `expected` (the file is then
+    /// left for the caller to set aside).
     pub(crate) fn open(
         path: &Path,
         expected: &SegmentHeader,
@@ -341,11 +355,7 @@ impl Segment {
                 let header: Option<SegmentHeader> = (kind == HEADER_FRAME)
                     .then(|| rmp_serde::from_slice(&payload).ok())
                     .flatten();
-                let readable = header.is_some_and(|header| {
-                    header.plan_hash == expected.plan_hash
-                        && header.group == expected.group
-                        && (OLDEST_READ_VERSION..=expected.version).contains(&header.version)
-                });
+                let readable = header.is_some_and(|header| header == *expected);
                 if !readable {
                     return Ok(None);
                 }
@@ -1079,6 +1089,7 @@ fn compact_kind(family: &FieldDataType) -> Option<CompactKind> {
             ExactKind::Min | ExactKind::Max => CompactKind::MinMax,
             ExactKind::Counter => CompactKind::Counter,
             ExactKind::IRate => CompactKind::LastTwoSamples,
+            ExactKind::Last => CompactKind::LastSample,
         },
         _ => return None,
     })
@@ -1589,11 +1600,7 @@ mod tests {
     fn out_of_bounds_heads_are_errors() {
         let dir = std::env::temp_dir().join(format!("asap-segment-heads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let header = SegmentHeader {
-            plan_hash: 7,
-            group: 0,
-            version: FORMAT_VERSION,
-        };
+        let header = SegmentHeader::new(7, 0);
         let segment = Segment::create_new(&dir, 10, &header).unwrap();
         let schema = Arc::new(Schema::with_time_index(
             vec![Field::plain("ts", DataType::Timestamp, false)],

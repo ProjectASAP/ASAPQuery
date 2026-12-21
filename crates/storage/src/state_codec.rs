@@ -36,11 +36,13 @@ pub(crate) enum CompactKind {
     /// Exact minimum or maximum: `present` (0 or 1), `value` (f64).
     MinMax,
     /// Exact counter: `present`, `starting_value`, `starting_timestamp`,
-    /// `last_seen_value`, `last_seen_timestamp`, `total_increase`,
+    /// `last_seen_value`, `last_seen_timestamp`, `reset_correction`,
     /// `sample_count`.
     Counter,
     /// Exact last two samples: two of (`present`, `timestamp`, `value`).
     LastTwoSamples,
+    /// Exact latest sample: `present`, `timestamp`, `value`.
+    LastSample,
 }
 
 impl CompactKind {
@@ -53,6 +55,7 @@ impl CompactKind {
             Self::MinMax => 4,
             Self::Counter => 5,
             Self::LastTwoSamples => 6,
+            Self::LastSample => 7,
         }
     }
 
@@ -64,6 +67,7 @@ impl CompactKind {
             4 => Self::MinMax,
             5 => Self::Counter,
             6 => Self::LastTwoSamples,
+            7 => Self::LastSample,
             _ => return None,
         })
     }
@@ -77,6 +81,7 @@ impl CompactKind {
             Self::MinMax => 16,
             Self::Counter => 56,
             Self::LastTwoSamples => 48,
+            Self::LastSample => 24,
         })
     }
 }
@@ -664,20 +669,24 @@ fn put_record(
             out.floats[0].push(*value);
         }
         (CompactKind::Counter, [0, rest @ ..]) if *rest == ABSENT_COUNTER => out.ints.push(0),
-        (CompactKind::Counter, [1, start, start_time, last, last_time, total, samples]) => {
-            // The increase, when it is the plain difference (no reset).
-            // (Never for a NaN difference: its payload need not repeat.)
-            let difference = f64::from_bits(*last) - f64::from_bits(*start);
-            let plain = !difference.is_nan() && difference.to_bits() == *total;
-            out.ints.push(1 | u8::from(plain) << 1);
+        (CompactKind::Counter, [1, start, start_time, last, last_time, correction, samples]) => {
+            // The reset correction, left out when it is +0 (no reset).
+            let no_reset = *correction == 0;
+            out.ints.push(1 | u8::from(no_reset) << 1);
             time(&mut out.ints, 0, *start_time);
             time(&mut out.ints, 1, *last_time);
             put_uvarint(&mut out.ints, *samples);
             out.floats[0].push(*start);
             out.floats[1].push(*last);
-            if !plain {
-                out.floats[2].push(*total);
+            if !no_reset {
+                out.floats[2].push(*correction);
             }
+        }
+        (CompactKind::LastSample, [0, 0, 0]) => out.ints.push(0),
+        (CompactKind::LastSample, [1, t, v]) => {
+            out.ints.push(1);
+            time(&mut out.ints, 0, *t);
+            out.floats[0].push(*v);
         }
         (CompactKind::LastTwoSamples, [p0 @ (0 | 1), t0, v0, p1 @ (0 | 1), t1, v1]) => {
             let samples = [(*p0, *t0, *v0), (*p1, *t1, *v1)];
@@ -801,13 +810,15 @@ fn record(
             let last_time = time(reader, 1)?;
             let samples = reader.uvarint()?;
             let (start, last) = (reader.float(0)?, reader.float(1)?);
-            let total = if tag & 2 != 0 {
-                (f64::from_bits(last) - f64::from_bits(start)).to_bits()
-            } else {
-                reader.float(2)?
-            };
-            words = [1, start, start_time, last, last_time, total, samples];
+            let correction = if tag & 2 != 0 { 0 } else { reader.float(2)? };
+            words = [1, start, start_time, last, last_time, correction, samples];
             &words
+        }
+        (CompactKind::LastSample, 0) => &words[..3],
+        (CompactKind::LastSample, 1) => {
+            let t = time(reader, 0)?;
+            words[..3].copy_from_slice(&[1, t, reader.float(0)?]);
+            &words[..3]
         }
         (CompactKind::LastTwoSamples, 0..=3) => {
             for sample in 0..2 {
@@ -1010,9 +1021,11 @@ mod tests {
             (
                 CompactKind::Counter,
                 vec![
-                    vec![1, f(10.0), 1_000, f(25.0), 1_900, f(15.0), 10],
-                    // a reset: the increase is not the difference
-                    vec![1, f(10.0), 1_000, f(3.0), 1_900, f(13.0), 10],
+                    vec![1, f(10.0), 1_000, f(25.0), 1_900, 0, 10],
+                    // a reset after 10: a correction of 10
+                    vec![1, f(10.0), 1_000, f(3.0), 1_900, f(10.0), 10],
+                    // -0 is kept, not read back as +0
+                    vec![1, f(10.0), 1_000, f(25.0), 1_900, f(-0.0), 10],
                     [0].into_iter().chain(ABSENT_COUNTER).collect(),
                     vec![0, 1, 2, 3, 4, 5, 6],
                 ],
@@ -1026,6 +1039,15 @@ mod tests {
                     vec![0, 3, 0, 0, 0, 0],
                 ],
             ),
+            (
+                CompactKind::LastSample,
+                vec![
+                    vec![1, 1_000, f(2.5)],
+                    vec![1, 900, f(f64::NAN)],
+                    vec![0, 0, 0],
+                    vec![0, 3, 0],
+                ],
+            ),
         ];
         for (kind, records) in cases {
             let states: Vec<Vec<u8>> = records.iter().map(|r| words(r)).collect();
@@ -1035,8 +1057,8 @@ mod tests {
 
     /// A counter takes 56 bytes in the view layout and 20 in a compact
     /// column: a tag, two timestamp deltas from the previous row's, the
-    /// sample count, and the start and last value; the increase is their
-    /// difference (no reset), so it is left out.
+    /// sample count, and the start and last value; without a reset its
+    /// reset correction is 0, so it is left out.
     #[test]
     fn a_counter_record_takes_20_compact_bytes() {
         let f = f64::to_bits;
@@ -1044,7 +1066,7 @@ mod tests {
         let states: Vec<Vec<u8>> = (0..rows)
             .map(|row| {
                 let start = 10.0 + row as f64;
-                words(&[1, f(start), 1_000, f(start + 15.0), 1_900, f(15.0), 10])
+                words(&[1, f(start), 1_000, f(start + 15.0), 1_900, 0, 10])
             })
             .collect();
         let compact =

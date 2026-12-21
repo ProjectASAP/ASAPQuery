@@ -452,6 +452,9 @@ pub struct Metrics {
     pub view_windows_not_persisted: AtomicU64,
     /// View windows loaded from the files at startup.
     pub view_windows_loaded: AtomicU64,
+    /// View files set aside at startup (another plan, group, file format
+    /// or state format): their windows are not loaded.
+    pub view_files_set_aside: AtomicU64,
     /// Time the precompute thread waited for room in the persist backlog.
     pub view_persist_over_bound: AtomicU64,
     /// Bytes of the view files (segments) held.
@@ -495,6 +498,7 @@ impl Metrics {
             view_sync_ns: AtomicU64::new(0),
             view_windows_not_persisted: AtomicU64::new(0),
             view_windows_loaded: AtomicU64::new(0),
+            view_files_set_aside: AtomicU64::new(0),
             view_persist_over_bound: AtomicU64::new(0),
             view_file_bytes: AtomicU64::new(0),
             view_segments_marked_cold: AtomicU64::new(0),

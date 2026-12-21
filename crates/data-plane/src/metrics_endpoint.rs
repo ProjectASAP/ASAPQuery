@@ -332,6 +332,11 @@ pub(crate) fn render(metrics: &Metrics, gauges: &Gauges) -> String {
             load(&metrics.view_windows_loaded),
         ),
         (
+            "asap_view_files_set_aside_total",
+            "View files set aside at startup (renamed *.stale, not loaded): of another plan, refresh group, file format or executor state format. Their windows stay missing; queries over them answer NotReady until the views' retention passes.",
+            load(&metrics.view_files_set_aside),
+        ),
+        (
             "asap_otlp_rejected_points_total",
             "OTLP data points rejected (reported in the reply's partial_success): points of sums with DELTA aggregation temporality.",
             load(&metrics.otlp_rejected_points),

@@ -2522,6 +2522,7 @@ pub fn stored_metric(source: &Source) -> &str {
 mod tests {
     use super::*;
     use asap_executor::planner::ir::schema::Field;
+    use asap_executor::planner::plan::materialized_view::STATE_FORMAT_VERSION;
     use asap_executor::values::Value;
 
     use crate::series_ids::intern_pairs;
@@ -3216,7 +3217,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},
@@ -3257,7 +3259,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},
@@ -3326,7 +3329,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},
@@ -3386,7 +3390,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},
@@ -3433,7 +3438,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},
@@ -3526,7 +3532,8 @@ mod tests {
             "node_id": 1,
             "refresh": "on_first_read",
             "plan_id": "test-plan",
-            "view_state_key": {"definition_id": "test-view", "window": null,
+            "view_state_key": {"definition_id": "test-view",
+                "state_format_version": STATE_FORMAT_VERSION, "window": null,
                 "logical_properties": {"parameters": null}},
             "coverage": {"definition_id": "test-view", "selection": []},
             "inputs": {"materialized_views": []},

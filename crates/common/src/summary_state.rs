@@ -1,20 +1,32 @@
 //! What a view's state type means for how its windows are built.
 
 use asap_types::ir::schema::{FieldDataType, Schema};
-use asap_types::summary_type::SummaryTypeCapability;
+use asap_types::summary_type::ExactKind;
 
 /// Whether a view of `schema` holds an exact state whose value depends on
-/// the order of its samples: ASAPPlanner's
-/// `SummaryTypeCapability::merges_groups` is false for its family, because
-/// the family's merge needs inputs consecutive in time (a counter's resets)
-/// or it has no merge (an instant rate's last two samples). Such a view is
-/// not built from collector partials, and its windows are computed again
-/// from raw samples when late ones come. The one rule the control plane's
-/// placement, the data plane's late merges and its collector views use.
+/// the order of its samples: a counter (its merge needs inputs consecutive
+/// in time, for its resets) or an instant rate (its last two samples have
+/// no merge). A latest sample is not: of two states, the later sample
+/// wins in any order; of two at one time, the one merged last, so a late
+/// sample at a window's latest time replaces it (Prometheus keeps the
+/// first sample at a time). Such a view is not built from collector
+/// partials, and its windows are computed again from raw samples when
+/// late ones come. The one rule the control plane's placement, the data
+/// plane's late merges and its collector views use.
 pub fn holds_order_sensitive_state(schema: &Schema) -> bool {
-    schema.fields.iter().any(|field| {
-        matches!(field.dtype, FieldDataType::ExactAggregate(..))
-            && !SummaryTypeCapability::merges_groups(&field.dtype)
+    // By kind, not ASAPPlanner's `merges_groups`: it is false for a latest
+    // sample too (its merge takes windows of one series), yet that merge
+    // does not depend on their order.
+    schema.fields.iter().any(|field| match field.dtype {
+        FieldDataType::ExactAggregate(kind, _) => match kind {
+            ExactKind::Counter | ExactKind::IRate => true,
+            ExactKind::Sum
+            | ExactKind::Count
+            | ExactKind::Min
+            | ExactKind::Max
+            | ExactKind::Last => false,
+        },
+        _ => false,
     })
 }
 
@@ -38,6 +50,7 @@ mod tests {
             (ExactKind::Count, ExactParams::Count),
             (ExactKind::Min, ExactParams::Min),
             (ExactKind::Max, ExactParams::Max),
+            (ExactKind::Last, ExactParams::Last),
         ] {
             assert!(!holds(exact(kind, params)), "{kind:?}");
         }

@@ -28,7 +28,7 @@ use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::properties::ExecutionTiming;
 use asap_executor::planner::ir::schema::{Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
-use asap_executor::planner::plan::materialized_view::MaterializedView;
+use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::planner::stages::Lifetime;
 use asap_executor::runtime::{Limits, RunContext, Scope};
@@ -532,7 +532,8 @@ fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<Ma
         "node_id": node,
         "refresh": "on_first_read",
         "plan_id": plan_id,
-        "view_state_key": {"definition_id": format!("query-time-result-{node}"), "window": null,
+        "view_state_key": {"definition_id": format!("query-time-result-{node}"),
+            "state_format_version": STATE_FORMAT_VERSION, "window": null,
             "logical_properties": {"parameters": null}},
         "coverage": {"definition_id": format!("query-time-result-{node}"), "selection": []},
         "inputs": {"materialized_views": []},

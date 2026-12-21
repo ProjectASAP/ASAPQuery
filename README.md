@@ -177,8 +177,13 @@ Files are synced every
 `-inmemoryDataFlushInterval` as of v1.155.0), so a refreshed window is
 durable within that interval, the same guarantee VictoriaMetrics gives its
 in-memory data; 0 syncs after every window. A segment names the plan,
-group and format version it was written for; another plan's, group's or
-version's segment is set aside (`*.stale`), never read. At startup the
+group, format version and the executor's state format (ASAPPlanner's
+`STATE_FORMAT_VERSION`) it was written for; another plan's, group's,
+version's or state format's segment is set aside (`*.stale`), never read.
+Raw samples are not persisted, so its windows stay missing: after an
+upgrade that changes either format, queries over that history answer
+`NotReady` until the views' retention passes (counted in
+`asap_view_files_set_aside_total`). At startup the
 segments are indexed from their record heads without decoding fragments; a
 torn last record, or the first record that does not decode and everything
 after it, is cut off; and a window a view already stores is not refreshed

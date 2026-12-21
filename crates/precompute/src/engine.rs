@@ -746,6 +746,10 @@ impl InstalledPrecompute {
                     .store(loaded, Ordering::Relaxed);
                 shared
                     .metrics
+                    .view_files_set_aside
+                    .store(files.set_aside(), Ordering::Relaxed);
+                shared
+                    .metrics
                     .view_file_bytes
                     .store(files.bytes(), Ordering::Relaxed);
                 let pool = PersistPool::spawn(

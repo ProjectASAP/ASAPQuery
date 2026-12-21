@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asap_executor::planner::ir::schema::{DataType, Field, Schema, PROMQL_SERIES_IDENTITY};
-use asap_executor::planner::plan::materialized_view::MaterializedView;
+use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::values::{Batch, Value};
 use storage::persist::{ViewFiles, ViewRead};
 use storage::store::{ViewStore, ViewTier};
@@ -102,7 +102,8 @@ fn view() -> MaterializedView {
         "node_id": VIEW,
         "refresh": "on_first_read",
         "plan_id": "test-plan",
-        "view_state_key": {"definition_id": "test-view", "window": null,
+        "view_state_key": {"definition_id": "test-view",
+            "state_format_version": STATE_FORMAT_VERSION, "window": null,
             "logical_properties": {"parameters": null}},
         "coverage": {"definition_id": "test-view", "selection": []},
         "inputs": {"materialized_views": []},

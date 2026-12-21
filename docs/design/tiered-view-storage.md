@@ -222,8 +222,8 @@ it is deleted whole. A segment holds the existing framing (a little-endian
 8-byte boundary (zero padding; format 2 borrowed fixed-width columns in
 place, format 4 decompresses each fragment):
 
-- a header frame (MessagePack): plan hash, group, **format version 5**,
-  and the segment start;
+- a header frame (MessagePack): plan hash, group, the executor's state
+  format (ASAPPlanner's `STATE_FORMAT_VERSION`) and **format version 7**;
 - one record frame per refreshed window. Its head is a small MessagePack
   map, followed by the parts it points at:
 
@@ -340,6 +340,19 @@ version in which a DDSketch keeps no sum, minimum or maximum (`asap_sketchlib`
 ASAPv1 kind `0x05 0x01`): its view head is 64 bytes, and a compact DDSketch
 column has no float streams. The data plane sets a format 4 segment aside
 (renamed `.stale`) when it opens it, and does not migrate it.
+
+**Format version 6.** A record head lists the views whose window it marks
+incomplete (a collector state of it was lost), and a record may hold
+marks alone; no query answers from a marked window.
+
+**Format version 7.** The header names the state format the executor wrote
+the states in. A state's bytes change meaning between state formats (in
+format 1 a counter's sixth word is its increase, in format 2 the sum of the
+values before its resets), so a segment of another state format, and any
+segment before format 7, is set aside rather than misread. Raw samples are
+not persisted, so its windows are not rebuilt: they stay missing, and
+queries over that history answer `NotReady` until the views' retention
+passes. The data plane does not migrate segments.
 
 ### Read path
 
@@ -729,10 +742,11 @@ here changes the Planner.
   `pread` only for the active segment and as a fallback option. B3 still
   compares the two.
 - **Hot policy:** recency (CLOCK, idle time, byte budget).
-- **Fragment encoding:** columnar, format version 5: label columns are
+- **Fragment encoding:** columnar, format version 7: label columns are
   read back from the series identity, not stored (format 3); compact state
   and text columns, zstd level 1 per fragment (format 4); DDSketch states
-  without sum, minimum or maximum (format 5).
+  without sum, minimum or maximum (format 5); incomplete marks in record
+  heads (format 6); the executor's state format in the header (format 7).
 - **No cgroup limit:** no budget, plus idle eviction.
 - **Old view files:** renamed `*.stale`.
 - **Zero-copy revision:** states are used from the mapping
