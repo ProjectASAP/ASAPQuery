@@ -282,10 +282,9 @@ impl Scan {
                 if context.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let batch = self.to_output(batch?)?;
-                // A materialized view's states are the store's, read by this run.
-                batch.mark_states_held_outside_run();
-                Ok(batch)
+                // A materialized view's states and texts are the store's,
+                // read by this run.
+                Ok(self.to_output(batch?)?.held_outside_run())
             })
             .boxed_local())
     }

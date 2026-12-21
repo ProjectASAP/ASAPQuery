@@ -36,8 +36,11 @@ pub trait DataStore {
     /// an observation twice, never returns the state of another view state
     /// key (`MaterializedView::view_state_key`), including another state
     /// format, or of another concrete selection, and never treats missing
-    /// state as empty; it returns an error instead. The states are the store's: a run is not charged
-    /// for them.
+    /// state as empty; it returns an error instead. The states and the
+    /// text columns' dictionaries are the store's: a run is not charged for
+    /// them. A store that decodes them per read (a window read back from a
+    /// file) owns that memory and bounds it itself; the run does not charge
+    /// it.
     fn read_materialized_view(
         &self,
         view: &MaterializedView,

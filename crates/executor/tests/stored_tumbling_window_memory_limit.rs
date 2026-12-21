@@ -265,10 +265,10 @@ fn a_merge_passing_stored_states_through_does_not_charge_them() {
     assert_eq!(rows.unwrap(), 2_000);
 }
 
-/// A deployment's own data store (not `InMemoryDataStore`): returns `TUMBLING_WINDOW_COUNT`
-/// copies of one stored tumbling window for every materialized view read.
+/// A deployment's own data store (not `InMemoryDataStore`): returns its
+/// stored tumbling windows for every materialized view read.
 struct StoredTumblingWindows {
-    tumbling_window: Batch,
+    tumbling_windows: Vec<Batch>,
 }
 impl asap_executor::sources::DataStore for StoredTumblingWindows {
     fn read_raw_data(
@@ -285,11 +285,7 @@ impl asap_executor::sources::DataStore for StoredTumblingWindows {
         _: &asap_executor::sources::MaterializedViewRequest,
         _: RunContext,
     ) -> Result<asap_executor::runtime::OutputStream<'_, Batch>, Error> {
-        Ok(futures::stream::iter(vec![
-            Ok(self.tumbling_window.clone());
-            TUMBLING_WINDOW_COUNT
-        ])
-        .boxed_local())
+        Ok(futures::stream::iter(self.tumbling_windows.clone().into_iter().map(Ok)).boxed_local())
     }
 }
 
@@ -407,7 +403,9 @@ fn a_materialized_view_providers_states_are_not_charged_to_the_run() {
     let compiled = compile(&dag, &views, &[1]).unwrap();
     assert_eq!(compiled.operator_name(0), Some("MaterializedView"));
     let dag = compiled
-        .instantiate(Arc::new(StoredTumblingWindows { tumbling_window }))
+        .instantiate(Arc::new(StoredTumblingWindows {
+            tumbling_windows: vec![tumbling_window; TUMBLING_WINDOW_COUNT],
+        }))
         .unwrap();
     let context = RunContext::new(
         Scope::Query {
@@ -427,4 +425,95 @@ fn a_materialized_view_providers_states_are_not_charged_to_the_run() {
         rows
     });
     assert_eq!(rows, SERIES as usize);
+}
+
+/// A day of one-minute counter windows of one series whose series column
+/// shares one text dictionary of `texts` entries of about 100 bytes, as
+/// windows a store keeps with the texts of every series it holds.
+fn counter_windows_sharing_a_dictionary(texts: usize) -> (Arc<Schema>, Vec<Batch>) {
+    use asap_executor::arrow::array::StringArray;
+    use asap_executor::planner::summary_type::{ExactKind, ExactParams};
+    let family = FieldDataType::ExactAggregate(ExactKind::Counter, ExactParams::Counter);
+    let schema = Arc::new(Schema {
+        fields: vec![
+            Field {
+                name: "series".into(),
+                dtype: FieldDataType::Plain(DataType::Utf8),
+                nullable: false,
+            },
+            Field {
+                name: "state".into(),
+                dtype: family.clone(),
+                nullable: false,
+            },
+        ],
+        time_index: None,
+        unique_keys: vec![],
+        closed: false,
+    });
+    let dictionary = Arc::new(StringArray::from_iter_values(
+        (0..texts).map(|text| format!("{text:0>100}")),
+    ));
+    let windows = (0..1_440_i64)
+        .map(|minute| {
+            let mut updater = StateColumnUpdater::new(&family, None).unwrap();
+            updater.ensure_groups(1).unwrap();
+            for second in [15, 45] {
+                let at_ms = minute * 60_000 + second * 1_000;
+                updater.update(0, at_ms as f64, at_ms).unwrap();
+            }
+            let series = DictionaryArray::<UInt32Type>::try_new(
+                UInt32Array::from(vec![7]),
+                dictionary.clone(),
+            )
+            .unwrap();
+            Batch::try_from_columns(
+                schema.clone(),
+                vec![
+                    BatchColumn::Plain(Arc::new(series)),
+                    BatchColumn::States {
+                        indices: UInt32Array::from(vec![0]),
+                        states: Arc::new(updater.seal()),
+                    },
+                ],
+            )
+            .unwrap()
+        })
+        .collect();
+    (schema, windows)
+}
+
+// A day of one-minute counter windows of one series, read from a store
+// whose windows share a 2 MB text dictionary: the run holds every window
+// (counter states merge in time order), but the dictionary is the store's,
+// so the run is charged for its rows, not 1,440 times the dictionary
+// (about 3 GB), and fits in 16 MiB.
+#[test]
+fn a_materialized_view_providers_text_dictionary_is_not_charged_per_window() {
+    use asap_executor::physical_planner::{compile, test_support::views_at};
+    let (schema, tumbling_windows) = counter_windows_sharing_a_dictionary(20_000);
+    let mut dag = merge_over_a_stored_tumbling_window(&schema);
+    let views = views_at(&mut dag, &[0]).unwrap();
+    let compiled = compile(&dag, &views, &[1]).unwrap();
+    let dag = compiled
+        .instantiate(Arc::new(StoredTumblingWindows { tumbling_windows }))
+        .unwrap();
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: 0,
+        },
+        Limits {
+            max_bytes: 16 << 20,
+        },
+    )
+    .unwrap();
+    let rows = block_on(async {
+        let mut output = dag.execute(&[1], context).unwrap().remove(0);
+        let mut rows = 0;
+        while let Some(batch) = output.next().await {
+            rows += batch?.num_rows();
+        }
+        Ok::<_, Error>(rows)
+    });
+    assert_eq!(rows.unwrap(), 1);
 }

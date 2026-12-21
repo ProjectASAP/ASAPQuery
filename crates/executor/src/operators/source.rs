@@ -15,10 +15,8 @@ impl Operator {
             return Err(invalid("source schema mismatch"));
         }
         // The caller holds these batches: a run reading them is charged for
-        // what it allocates, not for their states again.
-        for batch in &batches {
-            batch.mark_states_held_outside_run();
-        }
+        // what it allocates, not for their states and texts again.
+        let batches = batches.into_iter().map(Batch::held_outside_run).collect();
         Ok(Self {
             kind: Kind::Source(batches),
             inputs: vec![],
