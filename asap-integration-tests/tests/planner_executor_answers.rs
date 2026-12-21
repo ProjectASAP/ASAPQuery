@@ -399,6 +399,84 @@ async fn ddsketch_quantiles_interpolate_between_samples() {
     }
 }
 
+/// PromQL's `quantile_over_time(q, ...)` of `window`, NaN ranked below
+/// every number as Prometheus sorts it: linear interpolation at rank
+/// `q × (n − 1)`, NaN when either neighbour is NaN.
+fn prometheus_quantile(q: f64, window: &[f64]) -> f64 {
+    let mut sorted = window.to_vec();
+    sorted.sort_by(|a, b| match (a.is_nan(), b.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => a.total_cmp(b),
+    });
+    let rank = q * (sorted.len() - 1) as f64;
+    let (low, high) = (rank.floor() as usize, rank.ceil() as usize);
+    sorted[low] + (sorted[high] - sorted[low]) * (rank - low as f64)
+}
+
+/// One NaN sample (a summary quantile with no observations exports NaN)
+/// fails neither its window nor any other series: with series 0's window
+/// holding one NaN among its thousand samples, every group's average of
+/// per-series medians under a plan of KLL windows is within 0.05 of
+/// Prometheus' answer, NaN ranked below every number.
+#[tokio::test]
+async fn a_nan_sample_fails_no_quantile_sketch_window() {
+    use asap_executor::planner::summary_type::{SketchAlgorithm, StatisticKind, SupportedSummary};
+    let q = 0.5;
+    let query = format!("avg by (region, service, job) (quantile_over_time({q}, data[100s]))");
+    // Only KLL offered for quantiles, which has no accuracy guarantee
+    // here without raw samples: its own rank error bounds the answer.
+    let mut inputs = common::inputs(false);
+    inputs.ignore_accuracy_guarantees = true;
+    inputs.deployment_capabilities.supported_summaries = Some(vec![SupportedSummary {
+        summary_type: SketchAlgorithm::KLL,
+        readouts: vec![StatisticKind::Quantile],
+    }]);
+    let plan = plan_workload(&quantile_workload("avg", q, true), &inputs)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    assert!(
+        !plan.materialized_views().unwrap().is_empty(),
+        "tumbling windows kept at ingestion"
+    );
+    let (points, windows) = data_samples(8, 1_100, 100, |s, step| {
+        if s == 0 && step == 600 {
+            f64::NAN
+        } else {
+            (s + 1) as f64 * step as f64
+        }
+    });
+    assert_eq!(
+        windows
+            .values()
+            .flatten()
+            .flatten()
+            .filter(|v| v.is_nan())
+            .count(),
+        1
+    );
+    let (app, _) = run(&plan, &points).await;
+    let answers = answer(&app, &query).await;
+    assert_eq!(answers.len(), windows.len(), "{q}: {answers:?}");
+    for (labels, value) in &answers {
+        let key = (
+            labels["region"].clone(),
+            labels["service"].clone(),
+            labels["job"].clone(),
+        );
+        let quantiles: Vec<f64> = windows[&key]
+            .iter()
+            .map(|window| prometheus_quantile(q, window))
+            .collect();
+        let exact = average(&quantiles);
+        assert!(
+            (value - exact).abs() <= 0.05 * exact.abs(),
+            "{labels:?}: {value} vs Prometheus {exact}"
+        );
+    }
+}
+
 /// `data` samples for the top-k tests: three per series inside the last
 /// minute, each a third of its sum, after a sample (1,000) two minutes
 /// earlier that opens the panes (the first pane after startup is never
