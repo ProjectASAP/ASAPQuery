@@ -4,7 +4,8 @@
 //! chosen series' labels, counter top-k planned with accuracy guarantees
 //! ignored, queries planned jointly over one shared stored state, instant
 //! selectors read from per-series latest-sample states, aggregations and
-//! arithmetic over counts, and NaN samples.
+//! arithmetic over counts, NaN samples, and a ratio of quantiles over a
+//! gauge declared non-negative.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
 //! `--no-forward` (every answer computed from the plan), writes the samples
@@ -17,6 +18,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use asap_executor::planner::ir::{ASAPOp, Operator};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -675,6 +677,90 @@ async fn jointly_planned_quantiles_answer_within_alpha() {
             "{labels:?}: {value} vs {exact}"
         );
     }
+}
+
+/// The ratio of a series' p90 to its median over 100 s, every 10 s within
+/// 0.05 at failure probability 0.01, over six ingesting series of `data`
+/// with `facts` (the source's JSON facts besides its count and interval).
+fn quantile_ratio_workload(facts: &str) -> PlanningWorkload {
+    serde_json::from_str(&format!(
+        r#"{{"query_workload": {{"language": "promql", "repeating_queries": [{{
+              "query": {QUANTILE_RATIO:?},
+              "demand": {{"fixed_interval_at": {{"interval": 10000, "evaluation_phase": 0}}}},
+              "requirements": {{"accuracy": {{"max_error": 0.05, "failure_probability": 0.01}}}},
+              "predictability": {{"predictable": {{"known_at": null}}}}}}]}},
+            "data_workload": {{"arrival": {{"ingesting": {{"rows_per_second": 0.6}}}},
+              "sources": {{"data": {{"series_count": 6, "sample_interval": 10000, {facts}}}}}}}}}"#
+    ))
+    .unwrap()
+}
+
+const QUANTILE_RATIO: &str =
+    "quantile_over_time(0.9, data[100s]) / quantile_over_time(0.5, data[100s])";
+
+/// A ratio of two quantiles of a gauge declared non-negative
+/// (`column_signs`) is planned without raw samples over one DDSketch per
+/// series that both quantiles read, and each series' answer is within 0.05
+/// of the exact ratio of PromQL's interpolated quantiles.
+#[tokio::test]
+async fn quantile_ratio_of_a_gauge_declared_non_negative_answers_within_bound() {
+    let workload = quantile_ratio_workload(
+        r#""metric_type": "gauge", "column_signs": {"value": "non_negative"}"#,
+    );
+    let plan = plan_without_raw_samples(&workload, false);
+    let ddsketch_builds = plan
+        .dag
+        .nodes
+        .iter()
+        .filter(|node| {
+            matches!(
+                node.payload,
+                Operator::ASAP(
+                    ASAPOp::SummaryAgg { .. } | ASAPOp::SummaryTumblingWindowChain { .. }
+                )
+            ) && matches!(
+                node.parameters,
+                Some(asap_planner::SketchParams::DDSketch { .. })
+            )
+        })
+        .count();
+    assert_eq!(ddsketch_builds, 1, "one DDSketch read by both quantiles");
+    let (points, windows) = grouped_series_samples();
+    let (app, _) = run(&plan, &points).await;
+    let answers = answer(&app, QUANTILE_RATIO).await;
+    assert_eq!(answers.len(), 6, "{answers:?}");
+    for (labels, value) in &answers {
+        let (_, window) = windows.iter().find(|(l, _)| l == labels).unwrap();
+        let exact = interpolated_quantile(0.9, window) / interpolated_quantile(0.5, window);
+        assert!(
+            (value - exact).abs() <= 0.05 * exact,
+            "{labels:?}: {value} vs exact {exact}"
+        );
+    }
+}
+
+/// A counter's samples are non-negative by definition: declared as a
+/// counter (`metric_type`), with no sign declared, the ratio is planned
+/// over a DDSketch without raw samples.
+#[test]
+fn quantile_ratio_of_a_counter_is_planned_without_a_declared_sign() {
+    let counter = plan_without_raw_samples(
+        &quantile_ratio_workload(r#""metric_type": "counter""#),
+        false,
+    );
+    assert!(ddsketch_alpha(&counter) > 0.0, "a DDSketch plan");
+}
+
+/// A gauge with no declared sign may take values of both signs, where no
+/// quantile has a relative error bound: without raw samples the ratio is
+/// refused, as only raw scans could answer it.
+#[test]
+fn quantile_ratio_of_a_gauge_of_unknown_sign_is_refused_without_raw_samples() {
+    let workload = quantile_ratio_workload(r#""metric_type": "gauge""#);
+    let error = plan_workload(&workload, &common::inputs(false))
+        .expect_err("refused")
+        .to_string();
+    assert!(error.contains("raw_data_not_retained"), "{error}");
 }
 
 /// A fine and a coarse sum over one metric and window (ASAPQuery's

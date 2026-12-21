@@ -271,6 +271,33 @@ data kept by the data plane, and no query-time result kept across
 evaluations. For example `{"raw_data_retained": false}` makes the Planner
 build every input at ingestion time.
 
+Source facts: the workload's `data_workload.sources` says what is known
+about each metric, and the control plane gives it to the Planner as
+written. Planning runs before ingestion, so the metric types Remote Write
+metadata or OTLP points carry are not read: declare each metric's
+`metric_type` (`counter`, `gauge`, `histogram`, `native_histogram`,
+`summary`) as its exporter's `# TYPE` says; the Planner never infers it
+from a name. A counter's samples are non-negative by definition, so its
+`value` is taken as non-negative without a declaration. A gauge's sign is
+unknown unless declared, per metric, in `column_signs`:
+
+```json
+"sources": {"request_latency_seconds": {
+  "series_count": 3, "sample_interval": 1000,
+  "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}
+```
+
+Without raw data, a quantile's relative error bound holds only over values
+of one sign. Declared non-negative, a ratio of quantiles such as
+`quantile_over_time(0.9, m[5m]) / quantile_over_time(0.5, m[5m])` is
+planned over one DDSketch both quantiles read, within the workload's
+relative error; over a gauge of unknown sign it is refused. The data
+plane does not check the declaration: a negative sample of a metric
+declared non-negative voids the error bound of the answers that read it.
+ASAPQuery's configs (the controller's and streaming config's `metrics`)
+list each metric's labels only, with no type or sign, so a workload moved
+from ASAPQuery declares both here.
+
 Collector views: the control plane's `--collector-capabilities caps.json`
 (the collector's `asap-collector --print-capabilities`) with
 `--emit-collector-views cv.json` writes the views the collector builds
