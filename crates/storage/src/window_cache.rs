@@ -211,6 +211,11 @@ impl WindowCache {
             .insert(key, batches, bytes, now, &self.evictions);
     }
 
+    /// Whether `key` is cached, without marking it read or counting it.
+    pub(crate) fn contains(&self, key: WindowKey) -> bool {
+        self.lock().entries.contains_key(&key)
+    }
+
     /// `key`'s batches if cached, marking them read at `now`.
     pub fn get(&self, key: WindowKey, now: Instant) -> Option<Arc<Vec<Batch>>> {
         let mut inner = self.lock();

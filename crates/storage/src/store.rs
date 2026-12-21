@@ -1178,6 +1178,11 @@ pub fn window_end(timestamp_ms: i64, width_ms: i64) -> i64 {
     -((-timestamp_ms).div_euclid(width_ms)) * width_ms
 }
 
+/// How far a view read asks the kernel to read cold windows' fragments
+/// ahead of their decode, in file bytes: enough to queue a long range's
+/// reads together, while the page cache it fills stays small.
+const PREFETCH_AHEAD_BYTES: u64 = 32 << 20;
+
 /// How many windows one chunk of a view's rows holds.
 const WINDOWS_PER_CHUNK: usize = 1024;
 
@@ -1442,6 +1447,20 @@ impl WindowSlot {
         }
     }
 
+    /// Starts reading the window's fragment from its file when it is
+    /// stored and not cached ([`WindowLocation::prefetch`]); returns the
+    /// bytes asked for.
+    fn prefetch(&self) -> u64 {
+        let location = match &self.lock().0 {
+            SlotState::Stored(location) => location.clone(),
+            _ => return 0,
+        };
+        match &self.tier {
+            Some(tier) if !tier.cache.contains(self.key) => location.prefetch(),
+            _ => 0,
+        }
+    }
+
     /// The window's batches: from memory, the cache, or its fragment.
     fn batches(&self) -> Result<Arc<Vec<Batch>>, Error> {
         let location = match &self.lock().0 {
@@ -1468,7 +1487,9 @@ impl WindowSlot {
                 tier.cold_reads.fetch_add(1, Ordering::Relaxed);
                 tier.cold_read_bytes
                     .fetch_add(location.read_bytes(), Ordering::Relaxed);
-                let bytes = window_batch_bytes(&batch) as u64;
+                let segment = location.segment();
+                let bytes =
+                    window_batch_bytes(&batch, |values| segment.shares_dictionary(values)) as u64;
                 Ok((Arc::new(vec![batch]), bytes))
             })
     }
@@ -1836,7 +1857,10 @@ impl ViewStore {
             .enumerate()
             .map(|(part, batch)| self.share_texts(view, part, batch))
             .collect::<Result<Vec<_>, Error>>()?;
-        let bytes = batches.iter().map(window_batch_bytes).sum::<usize>() as u64;
+        let bytes = batches
+            .iter()
+            .map(|batch| window_batch_bytes(batch, |_| true))
+            .sum::<usize>() as u64;
         let batches = Arc::new(batches);
         let state = match &self.tier {
             Some(tier) => {
@@ -2180,22 +2204,37 @@ impl ViewStore {
             )));
         }
         // Cold windows are decoded as the stream is pulled, so a run holds
-        // one decoded window at a time beyond what the cache keeps.
-        Ok(
-            stream::iter(selected.into_iter().map(|window| window.slot.clone()))
-                .flat_map(move |slot| {
-                    let batches: Vec<Result<Batch, Error>> = if context.is_cancelled() {
-                        vec![Err(Error::Cancelled)]
-                    } else {
-                        match slot.batches() {
-                            Ok(batches) => batches.iter().cloned().map(Ok).collect(),
-                            Err(error) => vec![Err(error)],
-                        }
-                    };
-                    stream::iter(batches)
-                })
-                .boxed_local(),
-        )
+        // one decoded window at a time beyond what the cache keeps. Their
+        // fragments are read from disk ahead of the decode, up to
+        // `PREFETCH_AHEAD_BYTES` past it, so their disk reads queue
+        // together instead of each waiting in turn.
+        let slots: Vec<Arc<WindowSlot>> = selected
+            .into_iter()
+            .map(|window| window.slot.clone())
+            .collect();
+        let mut prefetched_bytes = vec![0u64; slots.len()];
+        let (mut prefetched_to, mut bytes_ahead) = (0, 0u64);
+        Ok(stream::iter(0..slots.len())
+            .flat_map(move |at| {
+                while prefetched_to < slots.len()
+                    && (prefetched_to <= at || bytes_ahead < PREFETCH_AHEAD_BYTES)
+                {
+                    prefetched_bytes[prefetched_to] = slots[prefetched_to].prefetch();
+                    bytes_ahead += prefetched_bytes[prefetched_to];
+                    prefetched_to += 1;
+                }
+                bytes_ahead -= prefetched_bytes[at];
+                let batches: Vec<Result<Batch, Error>> = if context.is_cancelled() {
+                    vec![Err(Error::Cancelled)]
+                } else {
+                    match slots[at].batches() {
+                        Ok(batches) => batches.iter().cloned().map(Ok).collect(),
+                        Err(error) => vec![Err(error)],
+                    }
+                };
+                stream::iter(batches)
+            })
+            .boxed_local())
     }
 }
 
@@ -2233,12 +2272,15 @@ fn merged_rows<'a>(batches: impl Iterator<Item = &'a Batch>) -> Result<Vec<Vec<V
 
 /// A window batch's bytes apart from its shared texts: its own buffers and
 /// every state column in full ([`Batch::stored_bytes`], view-layout columns
-/// held outside any run included) less each text column's values array,
-/// which is shared and counted once by its owner: the view's
+/// held outside any run included) less each text column's values array
+/// that `is_shared`, which is counted once by its owner: the view's
 /// [`SharedTexts`] for a window as appended, its segment's dictionary for
-/// a window read back from its file. A window's cache charge both when
-/// appended and when read back.
-fn window_batch_bytes(batch: &Batch) -> usize {
+/// a window read back from its file. A window read back with dictionaries
+/// of its own rows' texts is charged them. A window's cache charge both
+/// when appended and when read back. A window evicted from the cache
+/// while a run still holds it is counted nowhere until the run drops it:
+/// its own dictionaries, as its states already were.
+fn window_batch_bytes(batch: &Batch, is_shared: impl Fn(&ArrayRef) -> bool) -> usize {
     let shared: usize = (0..batch.schema().fields.len())
         .filter(|&index| batch.state_column(index).is_none())
         .filter_map(|index| {
@@ -2246,7 +2288,9 @@ fn window_batch_bytes(batch: &Batch) -> usize {
                 .column(index)
                 .as_any()
                 .downcast_ref::<DictionaryArray<UInt32Type>>()
-                .map(|dictionary| dictionary.values().get_array_memory_size())
+                .map(|dictionary| dictionary.values())
+                .filter(|values| is_shared(values))
+                .map(|values| values.get_array_memory_size())
         })
         .sum();
     batch.stored_bytes().saturating_sub(shared)
