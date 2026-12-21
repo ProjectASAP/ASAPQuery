@@ -168,8 +168,7 @@ needed, so the list only shrinks:
 
 | Edge | Why it exists | Removed when |
 |---|---|---|
-| `common` → `asap-planner` | `common` re-exports planner types, and `InstalledPlan` holds `InstallablePlan`; every adapter compiles ASAPPlanner through it | `common` keeps only boundary types, with `InstallablePlan` from `asap-types` |
-| `common` → `asap-collector-contract` | the collector view-state types (`ViewStateBatch`) live in `common` | they move to the ingest engine's collector module |
+| `common` → `asap-collector-contract` | the collector view-state types (`ViewStateBatch`), which the OTLP adapter builds, live in `common` | view-state decoding moves to the ingest engine's collector module, and these types with it |
 | `otlp` → `asap-collector-contract` | the adapter decodes collector-built view states inside OTLP requests | view-key and state decoding move to the ingest engine's collector module; the adapter hands over raw payloads |
 | `control_plane` → `otlp` | the planner integration uses the collector view-key format | as above |
 | `storage` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
@@ -244,11 +243,15 @@ trait FallbackClient {
         -> Result<FallbackResponse, FallbackError>;   // status, content type, body: no HTTP crates
 }
 
-// Re-exported, so callers need no direct Planner dependency
 type LabelSet = BTreeMap<String, String>;
 const MAX_TIME_MS: i64;   // the largest time, either side of the epoch, the data plane takes
-use asap_planner::{InstallablePlan, PhysicalASAPNodeId};
-use asap_types::{QueryLanguage, SqlDialect};
+
+// From asap-types, which is all of ASAPPlanner `common` compiles
+use asap_types::plan::installable_plan::InstallablePlan;
+use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
+// Re-exported, so the query adapters, which use no ASAPPlanner crate, can
+// build a `QueryRequest`
+pub use asap_types::workload::{QueryLanguage, SqlDialect};
 ```
 
 The engines are concrete types with inherent methods, called by

@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use common::{InstallError, InstallablePlan, InstalledPlan, PlanId};
+use asap_executor::planner::plan::installable_plan::InstallablePlan;
+use common::{InstallError, InstalledPlan, PlanId};
 use precompute::engine::PrecomputeEngine;
 use query::ExecutorQueryEngine;
 

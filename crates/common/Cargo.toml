@@ -5,15 +5,11 @@ edition.workspace = true
 
 # The data plane's boundary types and the fallback trait
 # (docs/design/repo-layout.md).
-# Only ASAPPlanner's plan types, and the collector contract's view match
-# key: `asap-planner` for `InstallablePlan` and `asap-types` for the IR
-# types it does not re-export. No executor item is
-# named here; `asap-planner` still compiles the executor and the frontends
-# as its own dependencies.
+# Only ASAPPlanner's types from `asap-types` (the plan, its node ids, the
+# query language), and the collector contract's view match key.
 [dependencies]
 # `ViewMatchKey`, what a collector view's states name their view by.
 asap-collector-contract.workspace = true
-asap-planner.workspace = true
 asap-types.workspace = true
 # `FallbackClient` is used as `Arc<dyn …>`, so its async method must be
 # object safe; native `async fn` in traits is not.

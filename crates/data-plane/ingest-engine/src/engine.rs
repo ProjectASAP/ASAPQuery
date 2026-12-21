@@ -36,10 +36,11 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Instant;
 
+use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
-use common::{InstallError, InstallablePlan, InstalledPlan, ViewStateBatch};
+use common::{InstallError, InstalledPlan, ViewStateBatch};
 use internal_metrics::{Metrics, PushMetrics, Timer};
 use storage::memory_budget::serve_view_cache;
 use storage::persist::ViewFiles;

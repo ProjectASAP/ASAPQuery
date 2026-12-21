@@ -136,13 +136,9 @@ type Exception = (&'static str, &'static str);
 /// The forbidden edges the workspace has today, each with its reason and the
 /// step that removes it (the table in docs/design/repo-layout.md).
 const EXCEPTIONS: &[Exception] = &[
-    // `common` re-exports planner types, and `InstalledPlan` holds
-    // `InstallablePlan`, so every adapter compiles ASAPPlanner through it.
-    // Removed by A1: common keeps only boundary types, with
-    // `InstallablePlan` from asap-types.
-    ("common", "asap-planner"),
-    // The collector view-state types (`ViewStateBatch`) live in `common`.
-    // Removed by A1: they move to the ingest engine's collector module.
+    // The collector view-state types (`ViewStateBatch`), which the OTLP
+    // adapter builds, live in `common`. Removed by A3: they move to the
+    // ingest engine's collector module with the decoding.
     ("common", "asap-collector-contract"),
     // The OTLP adapter decodes collector-built view states inside OTLP
     // requests. Removed by A3: view-key and state decoding move to the

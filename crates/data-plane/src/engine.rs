@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
+use asap_executor::planner::plan::installable_plan::InstallablePlan;
+use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
-use common::{InstallablePlan, PhysicalASAPNodeId};
 use internal_metrics::{Metrics, QueryMetrics};
 use precompute::collector::{CollectorStateIngestReport, CollectorViewOptions};
 use precompute::engine::{

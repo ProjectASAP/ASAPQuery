@@ -1,4 +1,4 @@
-use asap_planner::InstallablePlan;
+use asap_types::plan::installable_plan::InstallablePlan;
 
 /// The installed plan's version for the workload. v1 installs one plan,
 /// as `PlanId(1)`.

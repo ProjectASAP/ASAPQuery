@@ -11,9 +11,10 @@
 
 use std::sync::{Arc, OnceLock};
 
+use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use common::{
-    Answer, AnswerSource, EngineQueryResult, InstalledPlan, PhysicalASAPNodeId, PlanId,
-    QueryEngineError, QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect,
+    Answer, AnswerSource, EngineQueryResult, InstalledPlan, PlanId, QueryEngineError, QueryEval,
+    QueryLanguage, QueryRequest, QueryResult, SqlDialect,
 };
 use query::{ExecutorQueryEngine, Unanswered};
 
@@ -263,7 +264,9 @@ mod tests {
     const QUERY: &str = "sum_over_time(data[10s])";
 
     /// An engine with `plan` installed and samples through 30 s committed.
-    async fn engine(plan: &common::InstallablePlan) -> EngineHandle {
+    async fn engine(
+        plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
+    ) -> EngineHandle {
         let plan_json = serde_json::to_string(plan).unwrap();
         let (engine, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
         engine

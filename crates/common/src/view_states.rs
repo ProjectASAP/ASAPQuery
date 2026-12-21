@@ -6,7 +6,7 @@
 
 use asap_collector_contract::view_match::ViewMatchKey;
 
-use crate::PhysicalASAPNodeId;
+use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
 
 /// The collector states of one request: what an ingest adapter hands the
 /// precompute engine, each series as `Series`, the adapter's series

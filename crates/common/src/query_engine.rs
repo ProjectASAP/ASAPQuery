@@ -1,4 +1,4 @@
-use asap_planner::PhysicalASAPNodeId;
+use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
 
 use crate::{PlanId, QueryResult};
 

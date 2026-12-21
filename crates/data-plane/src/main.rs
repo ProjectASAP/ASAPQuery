@@ -350,7 +350,8 @@ async fn main() -> anyhow::Result<()> {
         Some(path) => {
             let workload: PlanningWorkload = serde_json::from_str(&std::fs::read_to_string(path)?)
                 .with_context(|| format!("parsing {}", path.display()))?;
-            let installable = common::InstallablePlan::from_json(&plan)?;
+            let installable =
+                asap_executor::planner::plan::installable_plan::InstallablePlan::from_json(&plan)?;
             Some(
                 declared_signs::data_workload_of_plan(&installable, workload)
                     .with_context(|| format!("--workload {}", path.display()))?,

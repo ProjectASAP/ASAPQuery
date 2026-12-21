@@ -3,11 +3,10 @@
 //! (docs/design/repo-layout.md). Adapters and engines meet here. Besides
 //! types it holds one rule both planes apply: [`holds_order_sensitive_state`].
 //!
-//! It names ASAPPlanner's plan types only (`InstallablePlan`, the DAG's node
-//! ids, `QueryLanguage`), the collector contract's `ViewMatchKey` (what a
-//! view's states name it by), and no executor item.
-//! `asap-planner`, which defines `InstallablePlan`, still brings the
-//! executor and the frontends in at compile time.
+//! It names ASAPPlanner's types from `asap-types` only (`InstallablePlan`,
+//! the DAG's node ids, `QueryLanguage`) and the collector contract's
+//! `ViewMatchKey` (what a view's states name it by); no planner, executor or
+//! frontend is compiled for it.
 
 mod fallback;
 mod plan;
@@ -45,7 +44,6 @@ pub const MAX_RANGE_STEPS: i64 = 11_000;
 /// carry them.
 pub type LabelSet = std::collections::BTreeMap<String, String>;
 
-// The plan types the boundary names, so callers need no direct Planner
-// dependency to use it.
-pub use asap_planner::{InstallablePlan, PhysicalASAPNodeId};
+// `QueryRequest`'s language, re-exported so the query adapters, which use no
+// ASAPPlanner crate, can build a request.
 pub use asap_types::workload::{QueryLanguage, SqlDialect};

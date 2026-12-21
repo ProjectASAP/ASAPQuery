@@ -713,12 +713,12 @@ pub(crate) mod tests {
 
     /// The plan of `quantile_over_time(0.99, data[1m])` within 5% over many
     /// series and no raw data: one DDSketch chain, one level.
-    fn quantile_sketch_plan() -> common::InstallablePlan {
+    fn quantile_sketch_plan() -> asap_executor::planner::plan::installable_plan::InstallablePlan {
         sketch_plan("quantile_over_time(0.99, data[1m])")
     }
 
     /// The plan of `query` within 5% over many series and no raw data.
-    fn sketch_plan(query: &str) -> common::InstallablePlan {
+    fn sketch_plan(query: &str) -> asap_executor::planner::plan::installable_plan::InstallablePlan {
         let workload = serde_json::from_value(serde_json::json!({
             "query_workload": {"language": "promql", "repeating_queries": [{
                 "query": query,
