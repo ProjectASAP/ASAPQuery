@@ -6,7 +6,7 @@ use asap_types::ir::operator::arguments::{BinaryOpKind, PromQLVectorSetOpKind};
 use asap_types::ir::operator::{AggIntent, Reduction};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarValue};
-use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, ScalarExpr};
 use asap_types::stages::{ColumnLineage, Memo, MemoGroupId};
@@ -349,7 +349,8 @@ fn reads_an_estimate(memo: &Memo, child: MemoGroupId, expr: &ScalarExpr<MemoGrou
 }
 
 /// Whether a `Project` item `expr` keeps the error in `metric` of the
-/// column it reads, with $\beta = 1$: a copy of a column or a literal, or
+/// column it reads, with $\beta = 1$: a copy of a column or a literal, a
+/// column cast to Float64, or
 /// the series identity without its metric name (`promql_drop_metric_name`,
 /// which changes a label, not a value), in any metric; a 1-Lipschitz
 /// function of a column ([`one_lipschitz`]) in absolute error; a column's
@@ -358,6 +359,13 @@ fn reads_an_estimate(memo: &Memo, child: MemoGroupId, expr: &ScalarExpr<MemoGrou
 fn keeps_error<C>(expr: &ScalarExpr<C>, metric: AccuracyMetric) -> bool {
     match expr {
         ScalarExpr::Column(_) | ScalarExpr::Literal(_) => true,
+        // A count's Int64 value read as a PromQL Float64 sample is the
+        // same number.
+        ScalarExpr::Cast {
+            expr,
+            to: DataType::Float64,
+            try_cast: false,
+        } => matches!(**expr, ScalarExpr::Column(_)),
         // `coalesce(x, 0)` is `x` where `x` has a value, and exact where
         // it has none (a sum over no row).
         _ if function_of_a_column_and_literals(expr, &["coalesce"]) => true,

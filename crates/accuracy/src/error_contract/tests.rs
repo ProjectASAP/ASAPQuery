@@ -23,7 +23,8 @@ use std::collections::BTreeMap;
 /// judged in relative error. One scaling it by a nonzero constant keeps
 /// its relative error: β = 1 for relative errors. Only
 /// the items reading the estimate are judged, so the series identity
-/// `promql_drop_metric_name` computes does not count.
+/// `promql_drop_metric_name` computes does not count. A cast of the value
+/// to Float64 is the same number: β = 1 in every metric.
 #[test]
 fn key_filters_and_value_preserving_projects_have_unit_contracts() {
     let mut memo = Memo::new(&DataWorkload::default());
@@ -177,10 +178,17 @@ fn key_filters_and_value_preserving_projects_have_unit_contracts() {
     let times_zero = project_value(scaled(ArithmeticOpKind::Mul, *value(), literal(0.0)));
     assert_eq!(factor(&times_zero, AccuracyMetric::Relative), None);
     // Copying the value (and dropping the metric name from the series
-    // identity) keeps it in every metric.
+    // identity), or casting it to Float64 (a count read as a PromQL
+    // sample), keeps it in every metric.
     let copied = project_value(*value());
+    let cast = project_value(ScalarExpr::Cast {
+        expr: value(),
+        to: DataType::Float64,
+        try_cast: false,
+    });
     for metric in AccuracyMetric::ALL {
         assert_eq!(factor(&copied, metric), Some(vec![1.0]), "{metric:?}");
+        assert_eq!(factor(&cast, metric), Some(vec![1.0]), "cast, {metric:?}");
     }
 }
 

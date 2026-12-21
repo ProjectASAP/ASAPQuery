@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::{AggIntent, BinaryOpKind, Reduction, Source};
-use asap_types::ir::scalar::{ArithmeticOpKind, CompareOpKind, ScalarValue};
+use asap_types::ir::scalar::{
+    resolve_column_ref, ArithmeticOpKind, ColumnRef, CompareOpKind, ScalarValue,
+};
+use asap_types::ir::schema::DataType;
 use asap_types::ir::{
     BinaryOperator, ExprSemantics, NonASAPOp, OperatorNode, ScalarExpr, TimeRangeKind,
 };
@@ -929,6 +932,49 @@ fn binary_op_binds_each_branch_against_its_own_schema() {
     );
 }
 
+/// A count's sample is Int64; an operator computing on a PromQL sample
+/// reads it cast to Float64, while a Float64 sample is read as is:
+/// `count by (job) (a) / sum by (job) (a)` casts its left side only.
+#[test]
+fn value_operators_read_a_count_cast_to_float64() {
+    let float64_value = |node: &OperatorNode| {
+        let value = resolve_column_ref(&ColumnRef::SampleValue, &node.schema).unwrap();
+        node.schema.fields[value].plain_dtype() == Some(&DataType::Float64)
+    };
+    let qe = lower("count by (job) (a) / sum by (job) (a)");
+    let NonASAPOp::BinaryOp { lhs, rhs, .. } = qe.expect_non_asap() else {
+        panic!("expected BinaryOp, got {qe:?}");
+    };
+    let NonASAPOp::Project { cols, child } = lhs.expect_non_asap() else {
+        panic!("expected the count cast, got {lhs:?}");
+    };
+    assert!(matches!(
+        child.expect_non_asap(),
+        NonASAPOp::Aggregate { .. }
+    ));
+    assert!(cols.iter().any(|item| matches!(
+        item.expr,
+        ScalarExpr::Cast {
+            to: DataType::Float64,
+            ..
+        }
+    )));
+    assert!(float64_value(lhs) && float64_value(&qe));
+    assert!(matches!(rhs.expect_non_asap(), NonASAPOp::Aggregate { .. }));
+    for query in [
+        r#"label_replace(count by (job) (a), "j", "$1", "job", "(.*)")"#,
+        "abs(count by (job) (a))",
+    ] {
+        let qe = lower(query);
+        let (NonASAPOp::PromqlRelabel { child, .. } | NonASAPOp::Project { child, .. }) =
+            qe.expect_non_asap()
+        else {
+            panic!("{query}: {qe:?}");
+        };
+        assert!(float64_value(child), "{query}: {child:?}");
+    }
+}
+
 /// Collect every `AggIntent` in the DAG, root-to-leaf.
 fn all_intents(e: &OperatorNode) -> Vec<AggIntent> {
     let mut out = Vec::new();
@@ -966,6 +1012,7 @@ fn scan_columns(e: &OperatorNode) -> Vec<String> {
     match e.expect_non_asap() {
         NonASAPOp::Scan { schema, .. } => schema.fields.iter().map(|c| c.name.clone()).collect(),
         NonASAPOp::Aggregate { child, .. }
+        | NonASAPOp::Project { child, .. }
         | NonASAPOp::TimeRange { child, .. }
         | NonASAPOp::Filter { child, .. }
         | NonASAPOp::Sort { child, .. }
