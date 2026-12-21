@@ -14,6 +14,7 @@ asap-collector-contract.workspace = true
 clickhouse_http.workspace = true
 common.workspace = true
 elastic_http.workspace = true
+file_ingest.workspace = true
 internal_metrics.workspace = true
 precompute.workspace = true
 prometheus_http.workspace = true

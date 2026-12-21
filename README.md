@@ -244,6 +244,22 @@ gunzips past the decompressed limit is `InvalidArgument`, as
 route nor the gRPC service is served in forward mode, which delivers only
 Remote Write bodies to the raw store.
 
+`--ingest-file data.csv` ingests a CSV or JSON-lines file at startup, with
+the options of ASAPQuery's file ingest sources (`ingest: {type: csv}` and
+`{type: json}`): `--ingest-format csv|json`, `--ingest-metric-name`,
+`--ingest-value-col`, `--ingest-label-cols a,b`, `--ingest-timestamp-col`
+(CSV: integer milliseconds; JSON: an integer or a `YYYY-MM-DD HH:MM:SS` UTC
+time, in `--ingest-timestamp-unit seconds|millis`), and for a CSV without a
+timestamp column `--ingest-start-ts-ms` and `--ingest-ts-step-ms` (row `i`
+at `start + i * step`). Each row is one sample, its labels the label
+columns; rows go to the engine in batches of `--ingest-batch-size`, as
+Remote Write samples do. With `--ingest-file-advance-watermark` the
+event-time barrier is then raised to the file's newest sample, refreshing
+every window ending by then at once; use it only when the file is the
+only producer, since the barrier makes later Remote Write or OTLP samples
+at or before it late. A row that does not parse stops the data plane.
+Not with `--raw-store-url`.
+
 `--deployment-capabilities caps.json` replaces the default
 `DeploymentCapabilities`: every summary the Planner's executor builds, raw
 data kept by the data plane, and no query-time result kept across
@@ -330,6 +346,7 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/internal-metrics/` | package `internal_metrics`: the backend's measurements of itself, exported on `/metrics` |
 | `crates/adapters/ingest/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation; its protobuf reader and series cache also serve `otlp` |
 | `crates/adapters/ingest/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
+| `crates/adapters/ingest/file/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
 | `crates/adapters/ingest/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
 | `crates/adapters/query/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
 | `crates/adapters/query/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/adapters/ingest/file",
     "crates/adapters/ingest/otlp",
     "crates/adapters/ingest/prometheus-remote-write",
     "crates/adapters/ingest/victoriametrics-remote-write",
@@ -54,6 +55,7 @@ clickhouse_http = { path = "crates/adapters/query/clickhouse-http" }
 control_plane = { path = "crates/control-plane" }
 common = { path = "crates/common" }
 elastic_http = { path = "crates/adapters/query/elastic-http" }
+file_ingest = { path = "crates/adapters/ingest/file" }
 internal_metrics = { path = "crates/internal-metrics" }
 otlp = { path = "crates/adapters/ingest/otlp" }
 precompute = { path = "crates/precompute" }

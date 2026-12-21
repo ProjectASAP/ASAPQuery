@@ -21,7 +21,7 @@ static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
 use data_plane::collector_views_file;
 use data_plane::engine::EngineOptions;
-use data_plane::{router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
+use data_plane::{ingest_file, router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use precompute::collector::CollectorViewOptions;
 use precompute::engine::PrecomputeMode;
 use precompute::ingestion::{IngestionOptions, RawMetrics};
@@ -46,6 +46,12 @@ struct Args {
     /// by default. Not with `--raw-store-url`: forward mode ingests no OTLP.
     #[arg(long, conflicts_with = "raw_store_url")]
     otlp_grpc_listen: Option<String>,
+    /// A file whose rows are ingested at startup, as Remote Write samples
+    /// (ASAPQuery's file ingest sources, with their options below); the
+    /// server answers meanwhile. A file that cannot be read to its end
+    /// stops the data plane.
+    #[command(flatten)]
+    ingest_file: IngestFileArgs,
     /// How long after the newest sample passes a window's end it is refreshed.
     /// While no sample arrives, event time is taken to advance with the wall
     /// clock: a window closes once no sample has come for its end less the
@@ -221,12 +227,114 @@ struct Args {
     view_read: ViewRead,
 }
 
+/// ASAPQuery's `ingest: {type: csv}` and `{type: json}` options.
+#[derive(clap::Args)]
+struct IngestFileArgs {
+    /// The file to ingest at startup. Not with `--raw-store-url`: forward
+    /// mode delivers only Remote Write bodies to the raw store.
+    #[arg(
+        long,
+        requires_all = ["ingest_metric_name", "ingest_value_col"],
+        conflicts_with = "raw_store_url"
+    )]
+    ingest_file: Option<PathBuf>,
+    /// Once the file is ingested, raise the event-time barrier to its
+    /// newest sample, so every window ending by then is refreshed at once.
+    /// Only when the file is the only producer: the barrier makes any
+    /// Remote Write or OTLP sample at or before it late.
+    #[arg(long, requires = "ingest_file")]
+    ingest_file_advance_watermark: bool,
+    /// `csv` (a header row naming the columns) or `json` (one JSON object
+    /// per line).
+    #[arg(long, value_enum, default_value_t = IngestFileFormat::Csv, requires = "ingest_file")]
+    ingest_format: IngestFileFormat,
+    /// Every sample's metric name.
+    #[arg(long, requires = "ingest_file")]
+    ingest_metric_name: Option<String>,
+    /// The column holding each row's value.
+    #[arg(long, requires = "ingest_file")]
+    ingest_value_col: Option<String>,
+    /// The columns that are labels (comma-separated).
+    #[arg(long, value_delimiter = ',', requires = "ingest_file")]
+    ingest_label_cols: Vec<String>,
+    /// The column holding each row's timestamp: integer milliseconds (CSV),
+    /// or an integer or `YYYY-MM-DD HH:MM:SS` UTC time in
+    /// `--ingest-timestamp-unit` (JSON; required). A CSV without one gets
+    /// `--ingest-start-ts-ms + row * --ingest-ts-step-ms`.
+    #[arg(long, requires = "ingest_file")]
+    ingest_timestamp_col: Option<String>,
+    /// JSON only: `seconds` (the default) or `millis`.
+    #[arg(long, requires = "ingest_file")]
+    ingest_timestamp_unit: Option<file_ingest::TimestampUnit>,
+    /// CSV without a timestamp column: the first row's timestamp (ms).
+    #[arg(long, default_value_t = 0, requires = "ingest_file")]
+    ingest_start_ts_ms: i64,
+    /// CSV without a timestamp column: milliseconds between rows.
+    #[arg(long, requires = "ingest_file")]
+    ingest_ts_step_ms: Option<i64>,
+    /// Rows handed to the engine at once (0 is 1).
+    #[arg(long, default_value_t = 1000, requires = "ingest_file")]
+    ingest_batch_size: usize,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum IngestFileFormat {
+    Csv,
+    Json,
+}
+
+impl IngestFileArgs {
+    /// The file to ingest, if any; `Err` for options that do not fit.
+    fn source(self) -> anyhow::Result<Option<file_ingest::FileSource>> {
+        let Some(path) = self.ingest_file else {
+            return Ok(None);
+        };
+        if let (IngestFileFormat::Csv, Some(_)) = (self.ingest_format, self.ingest_timestamp_unit) {
+            anyhow::bail!("--ingest-timestamp-unit is for --ingest-format json: a CSV timestamp column holds milliseconds");
+        }
+        let format = match (self.ingest_format, self.ingest_timestamp_col) {
+            (IngestFileFormat::Csv, Some(column)) => file_ingest::FileFormat::Csv {
+                timestamps: file_ingest::CsvTimestamps::Column(column),
+            },
+            (IngestFileFormat::Csv, None) => file_ingest::FileFormat::Csv {
+                timestamps: file_ingest::CsvTimestamps::Synthesized {
+                    start_ms: self.ingest_start_ts_ms,
+                    step_ms: self.ingest_ts_step_ms.ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "--ingest-ts-step-ms is required without --ingest-timestamp-col"
+                        )
+                    })?,
+                },
+            },
+            (IngestFileFormat::Json, Some(timestamp_col)) => file_ingest::FileFormat::JsonLines {
+                timestamp_col,
+                timestamp_unit: self
+                    .ingest_timestamp_unit
+                    .unwrap_or(file_ingest::TimestampUnit::Seconds),
+            },
+            (IngestFileFormat::Json, None) => {
+                anyhow::bail!("--ingest-format json requires --ingest-timestamp-col")
+            }
+        };
+        Ok(Some(file_ingest::FileSource {
+            path,
+            format,
+            metric_name: self.ingest_metric_name.unwrap_or_default(),
+            value_col: self.ingest_value_col.unwrap_or_default(),
+            label_cols: self.ingest_label_cols,
+            batch_size: self.ingest_batch_size,
+        }))
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
+    let advance_watermark = args.ingest_file.ingest_file_advance_watermark;
+    let file_source = args.ingest_file.source()?;
     let plan = std::fs::read_to_string(&args.plan)?;
     let (collector, raw_metrics, views_file) = match &args.collector_views {
         Some(path) => {
@@ -344,14 +452,29 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(address = %listener.local_addr()?, "listening");
     let app = router(state.clone());
     let http = async move { anyhow::Ok(axum::serve(listener, app).await?) };
-    match &args.otlp_grpc_listen {
+    let grpc_listener = match &args.otlp_grpc_listen {
         Some(address) => {
-            let grpc_listener = tokio::net::TcpListener::bind(address).await?;
-            tracing::info!(address = %grpc_listener.local_addr()?, "OTLP over gRPC listening");
-            let grpc = serve_otlp_grpc(state, grpc_listener);
-            tokio::try_join!(http, grpc)?;
+            let listener = tokio::net::TcpListener::bind(address).await?;
+            tracing::info!(address = %listener.local_addr()?, "OTLP over gRPC listening");
+            Some(listener)
         }
-        None => http.await?,
-    }
+        None => None,
+    };
+    let grpc = async {
+        match grpc_listener {
+            Some(listener) => serve_otlp_grpc(state.clone(), listener).await,
+            None => Ok(()),
+        }
+    };
+    let file = async {
+        let Some(source) = file_source else {
+            return anyhow::Ok(());
+        };
+        let path = source.path.clone();
+        let read = ingest_file(state.clone(), source, advance_watermark).await?;
+        tracing::info!(path = %path.display(), rows = read.rows, "file ingested");
+        Ok(())
+    };
+    tokio::try_join!(http, grpc, file)?;
     Ok(())
 }

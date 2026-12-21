@@ -850,6 +850,43 @@ fn ingest(
     Some(refused)
 }
 
+/// Ingests a CSV or JSON-lines file ([`file_ingest`]) through the path
+/// Remote Write requests take, one batch of rows at a time, a batch waiting
+/// while the engine is busy where a request would get 503. With
+/// `advance_watermark`, then raises the event-time barrier to the file's
+/// newest sample (as `/api/v1/precompute/watermark` does), so every window
+/// ending by then is refreshed without waiting for the wall clock; only for
+/// a data plane the file is the only producer of, since the barrier makes
+/// any other producer's samples at or before it late. Without, windows
+/// close as they do for Remote Write. ASAPQuery's file sources instead stop
+/// its precompute engine at the end of the file, closing every window.
+/// `Err` when the file is not read to its end (the batches before it stay
+/// ingested) or the engine has stopped.
+pub async fn ingest_file(
+    state: Arc<DataPlane>,
+    source: file_ingest::FileSource,
+    advance_watermark: bool,
+) -> anyhow::Result<file_ingest::FileRead> {
+    let reader_state = state.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        // `try_ingest` takes the batch and drops it when busy, so each
+        // try hands it a copy (`RawSample`: an interned series pointer, a
+        // time and a value).
+        remote_write::read_file_samples(&source, |batch| loop {
+            match reader_state.engine.try_ingest(batch.clone()) {
+                Ok(()) => return Ok(()),
+                Err(IngestError::Busy) => std::thread::sleep(Duration::from_millis(10)),
+                Err(IngestError::Stopped) => return Err(IngestError::Stopped.to_string()),
+            }
+        })
+    })
+    .await??;
+    if let (true, Some(newest_timestamp_ms)) = (advance_watermark, read.newest_timestamp_ms) {
+        state.engine.advance_watermark(newest_timestamp_ms).await?;
+    }
+    Ok(read)
+}
+
 /// `POST /api/v1/precompute/watermark?time_ms=T`: the producer states that
 /// every sample at or before `T` has been written. Once the engine has run
 /// every write acknowledged before this request, every window with

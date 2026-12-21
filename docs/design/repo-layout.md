@@ -48,7 +48,7 @@ ASAPQuery-backend/
 │   ├── internal-metrics/         # the backend's own measurements (data-plane renders /metrics)
 │   ├── data-plane/               # the binary: CLI, PlanInstaller, QueryDispatcher, HTTP routes, /metrics, wiring
 │   └── adapters/
-│       ├── ingest/               # prometheus-remote-write, victoriametrics-remote-write, otlp
+│       ├── ingest/               # prometheus-remote-write, victoriametrics-remote-write, otlp, file
 │       └── query/                # prometheus-http, clickhouse-http, elastic-http, fallback clients
 ├── benchmarks/                   # the backend alone: micro/ (benchmark binaries), scripts/ (profiling)
 ├── eval/                         # cross-system experiments for the paper
@@ -132,7 +132,7 @@ Rules:
 crate          depends on
 -------------  --------------------------------------------------
 control-plane  asap-planner, asap-collector-contract (capabilities, collector-views file), otlp (the promoted resource attributes the file carries)
-adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, and whose protobuf reader and series cache otlp reuses); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
+adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, whose protobuf reader and series cache otlp reuses, and whose `SampleBuilder` file builds samples with); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
 precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header, view match keys)
 storage        internal-metrics, asap-executor, asap_sketchlib
 query          common, storage, internal-metrics, asap-executor

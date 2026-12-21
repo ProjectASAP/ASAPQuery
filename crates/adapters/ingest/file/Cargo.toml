@@ -1,0 +1,15 @@
+[package]
+name = "file_ingest"
+version.workspace = true
+edition.workspace = true
+
+# CSV and JSON-lines files read into samples, with ASAPQuery's file
+# ingest options. An adapter: it builds the caller's samples through
+# `prometheus-remote-write`'s `SampleBuilder`, so it never sees an engine
+# or a store.
+[dependencies]
+prometheus_remote_write.workspace = true
+csv = "1"
+serde_json.workspace = true
+# `YYYY-MM-DD HH:MM:SS` timestamps in JSON lines.
+chrono = { version = "0.4", default-features = false, features = ["std"] }

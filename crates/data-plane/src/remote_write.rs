@@ -1,7 +1,7 @@
 //! Ingest decoding: the ingest adapters' decoders (Prometheus and
-//! VictoriaMetrics Remote Write, OTLP), with each series interned into the
-//! store's series table, so a request decodes into the engine's
-//! [`RawSample`]s.
+//! VictoriaMetrics Remote Write, OTLP, CSV and JSON-lines files), with each
+//! series interned into the store's series table, so a request decodes
+//! into the engine's [`RawSample`]s.
 
 use std::cell::RefCell;
 
@@ -61,6 +61,15 @@ pub fn decode_otlp_samples(
             .borrow_mut()
             .decode(body, content_encoding, options, &limits)
     })
+}
+
+/// The samples of a CSV or JSON-lines file ([`file_ingest::read_file`]),
+/// each row's series interned, handed to `send` in batches.
+pub fn read_file_samples(
+    source: &file_ingest::FileSource,
+    send: impl FnMut(Vec<RawSample>) -> Result<(), String>,
+) -> Result<file_ingest::FileRead, file_ingest::FileIngestError> {
+    file_ingest::read_file(source, &mut Interned, send)
 }
 
 /// Interns each series into the store's series table and builds the

@@ -1050,6 +1050,7 @@ dependencies = [
  "control_plane",
  "data_plane",
  "elastic_http",
+ "file_ingest",
  "flate2",
  "form_urlencoded",
  "futures",
@@ -1752,6 +1753,16 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "file_ingest"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "csv",
+ "prometheus_remote_write",
+ "serde_json",
+]
 
 [[package]]
 name = "filetime"
