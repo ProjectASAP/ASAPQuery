@@ -5,7 +5,7 @@
 //!
 //! `offset_bench [SERIES] [RUNS]`
 
-#[path = "../../crates/data-plane/tests/common/mod.rs"]
+#[path = "../../data-plane/tests/common/mod.rs"]
 #[allow(dead_code)]
 mod common;
 

@@ -135,10 +135,10 @@ name; the view tier and push precompute add `asap_view_cache_*`,
 `asap_view_cold_read_bytes_total`, `asap_view_segments_marked_cold_total`,
 `phase="view_decode"`, `asap_precompute_state_bytes`,
 `asap_precompute_open_instances`, `asap_window_commit_lag_seconds` and
-`asap_samples_total{outcome="merged_late"}`. `benchmarks/scripts/profile.sh` records a flamegraph of a running data plane;
+`asap_samples_total{outcome="merged_late"}`. `crates/benchmarks/scripts/profile.sh` records a flamegraph of a running data plane;
 `cargo run --release -p data_plane --example ingest_bench -- 10000 300`
 measures ingest throughput in process (the micro benchmarks are in
-`benchmarks/micro/`).
+`crates/benchmarks/micro/`).
 
 A range query (`/api/v1/query_range`) whose text is one of the plan's
 queries is answered with one evaluation per step, at most one step per
@@ -407,27 +407,27 @@ not stored) with a Prometheus `execution` error (422,
 
 | Path | Holds |
 |---|---|
-| `crates/control-plane/` | package `control_plane`: workload → `asap-planner` → plan file |
+| `crates/planner/` | package `control_plane`: workload → `asap-planner` → plan file |
 | `crates/common/` | package `common`: the engine boundary's types and the `FallbackClient` trait |
 | `crates/data-plane/` | package `data_plane`: the binary, its CLI and HTTP routes, and the engine that wires the crates below |
-| `crates/precompute/` | package `precompute`: ingest shards, the ingest coordinator, push pipelines and the precompute pool |
-| `crates/query/` | package `query`: planned queries on the query workers, and the result cache |
-| `crates/storage/` | package `storage`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
+| `crates/data-plane/ingest-engine/` | package `precompute`: ingest shards, the ingest coordinator, push pipelines and the precompute pool |
+| `crates/data-plane/query-engine/` | package `query`: planned queries on the query workers, and the result cache |
+| `crates/data-plane/storage-engine/` | package `storage`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
 | `crates/internal-metrics/` | package `internal_metrics`: the backend's measurements of itself, exported on `/metrics` |
-| `crates/adapters/ingest/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation; its protobuf reader and series cache also serve `otlp` |
-| `crates/adapters/ingest/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
-| `crates/adapters/ingest/file/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
-| `crates/adapters/ingest/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
-| `crates/adapters/query/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
-| `crates/adapters/query/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |
-| `crates/adapters/query/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server; ASAPQuery's RQE trees (`rqe`), `POST /api/v1/rqe_query` |
-| `benchmarks/` | the backend alone: `micro/` benchmarks (examples of `data_plane`) and `scripts/` |
+| `crates/benchmarks/` | the backend alone: `micro/` benchmarks (examples of `data_plane`) and `scripts/` |
+| `crates/adapters/ingestion-adapter/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation; its protobuf reader and series cache also serve `otlp` |
+| `crates/adapters/ingestion-adapter/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
+| `crates/adapters/ingestion-adapter/file/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
+| `crates/adapters/ingestion-adapter/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
+| `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
+| `crates/adapters/query-adapter/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |
+| `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server; ASAPQuery's RQE trees (`rqe`), `POST /api/v1/rqe_query` |
 | `eval/` | comparisons with other systems and the live demo; see [eval/README.md](eval/README.md) |
 | `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, exporters and Grafana for the demo and the comparisons |
 | `docs/` | design documents and `examples/` workloads |
 | `scripts/` | CI and the Planner dependency updater |
 
-The layout, its boundaries and its migration steps are in `docs/design/repo-layout.md`
+The layout and its boundaries are in `docs/design/repo-layout.md`
 (#874).
 
 ## Development

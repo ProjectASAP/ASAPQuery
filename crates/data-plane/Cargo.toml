@@ -71,44 +71,44 @@ prost = "0.13"
 opentelemetry-proto = { version = "0.28", default-features = false, features = ["gen-tonic", "metrics"] }
 tonic = { version = "0.12", default-features = false, features = ["channel", "gzip"] }
 
-# The micro benchmarks live in benchmarks/micro/ and build as examples of this
+# The micro benchmarks live in crates/benchmarks/micro/ and build as examples of this
 # crate (`cargo run --release -p data_plane --example <name>`).
 [[example]]
 name = "collector_state_decode_bench"
-path = "../../benchmarks/micro/collector_state_decode_bench.rs"
+path = "../benchmarks/micro/collector_state_decode_bench.rs"
 
 [[example]]
 name = "decode_bench"
-path = "../../benchmarks/micro/decode_bench.rs"
+path = "../benchmarks/micro/decode_bench.rs"
 
 [[example]]
 name = "ingest_bench"
-path = "../../benchmarks/micro/ingest_bench.rs"
+path = "../benchmarks/micro/ingest_bench.rs"
 
 [[example]]
 name = "matrix_bench"
-path = "../../benchmarks/micro/matrix_bench.rs"
+path = "../benchmarks/micro/matrix_bench.rs"
 
 [[example]]
 name = "offset_bench"
-path = "../../benchmarks/micro/offset_bench.rs"
+path = "../benchmarks/micro/offset_bench.rs"
 
 [[example]]
 name = "query_latency_bench"
-path = "../../benchmarks/micro/query_latency_bench.rs"
+path = "../benchmarks/micro/query_latency_bench.rs"
 
 [[example]]
 name = "range_bench"
-path = "../../benchmarks/micro/range_bench.rs"
+path = "../benchmarks/micro/range_bench.rs"
 
 [[example]]
 name = "rw_corpus_bench"
-path = "../../benchmarks/micro/rw_corpus_bench.rs"
+path = "../benchmarks/micro/rw_corpus_bench.rs"
 
 [[example]]
 name = "tier_bench"
-path = "../../benchmarks/micro/tier_bench.rs"
+path = "../benchmarks/micro/tier_bench.rs"
 
 [[example]]
 name = "view_read_bench"
-path = "../../benchmarks/micro/view_read_bench.rs"
+path = "../benchmarks/micro/view_read_bench.rs"

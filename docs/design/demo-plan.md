@@ -2,16 +2,16 @@
 
 > **Paths.** This document predates the folder moves of
 > `docs/design/repo-layout.md` and keeps its original paths: `data_plane/` is
-> now `crates/data-plane/`, `control_plane/` is `crates/control-plane/`,
-> `examples/*_bench.rs` are in `benchmarks/micro/` (`remote_write_load.rs`
+> now `crates/data-plane/`, `control_plane/` is `crates/planner/`,
+> `examples/*_bench.rs` are in `crates/benchmarks/micro/` (`remote_write_load.rs`
 > stays in `crates/data-plane/examples/`), the workloads in `examples/` are in
 > `docs/examples/`, `scripts/profile.sh` and `scripts/tiered_views_cgroup.sh`
-> are in `benchmarks/scripts/`, and `bench/demo/` is split into `eval/`,
+> are in `crates/benchmarks/scripts/`, and `bench/demo/` is split into `eval/`,
 > `eval/demo/` and `deployment/monitoring/`. The data plane's sources are
 > split into crates: `src/{ingestion,push}.rs` and the ingest and
-> precompute threads of `src/engine.rs` are in `crates/precompute/`,
-> `src/{query,result_cache}.rs` and the query workers in `crates/query/`,
-> and the stores, persistence and the persist threads in `crates/storage/`.
+> precompute threads of `src/engine.rs` are in `crates/data-plane/ingest-engine/`,
+> `src/{query,result_cache}.rs` and the query workers in `crates/data-plane/query-engine/`,
+> and the stores, persistence and the persist threads in `crates/data-plane/storage-engine/`.
 
 This document describes the data plane as it stands on `main` and the
 plan for the single-server demo against VictoriaMetrics. The component

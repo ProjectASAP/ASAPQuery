@@ -8,7 +8,7 @@ the end.
 This document is for developers of the backend. It decides two things:
 
 1. **Layout**: which crates and top-level folders the repository has, and
-   where every current file goes.
+   what each owns.
 2. **Boundaries**: the interfaces between the control plane and the data
    plane, and between the data plane's parts. They follow ASAPQuery's
    [engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/main/.design_docs/asapplanner-engine-boundaries.md)
@@ -40,17 +40,17 @@ speeds up incremental builds.
 ASAPQuery-backend/
 ├── Cargo.toml                    # workspace
 ├── crates/
+│   ├── adapters/
+│   │   ├── ingestion-adapter/    # prometheus-remote-write, victoriametrics-remote-write, otlp, file
+│   │   └── query-adapter/        # prometheus-http, clickhouse-http, elastic-http, fallback clients
+│   ├── planner/                  # workload → asap-planner → InstallablePlan
+│   ├── data-plane/               # the binary crate (Cargo.toml, src/, tests/, examples/): CLI, PlanInstaller, QueryDispatcher, HTTP routes, /metrics, wiring
+│   │   ├── ingest-engine/        # package precompute: ingest shards, push pipelines, asap-executor ingestion
+│   │   ├── storage-engine/       # package storage: view and raw-data stores: hot tier, segments, persistence, codecs
+│   │   └── query-engine/         # package query: planned queries over the stores, result cache
 │   ├── common/                   # boundary types and the FallbackClient trait (see Boundaries)
-│   ├── control-plane/            # workload → asap-planner → InstallablePlan
-│   ├── precompute/               # the ingest engine: ingest shards, push pipelines, asap-executor ingestion
-│   ├── storage/                  # view and raw-data stores: hot tier, segments, persistence, codecs
-│   ├── query/                    # the query engine: planned queries over the stores, result cache
 │   ├── internal-metrics/         # the backend's own measurements (data-plane renders /metrics)
-│   ├── data-plane/               # the binary: CLI, PlanInstaller, QueryDispatcher, HTTP routes, /metrics, wiring
-│   └── adapters/
-│       ├── ingest/               # prometheus-remote-write, victoriametrics-remote-write, otlp, file
-│       └── query/                # prometheus-http, clickhouse-http, elastic-http, fallback clients
-├── benchmarks/                   # the backend alone: micro/ (benchmark binaries), scripts/ (profiling)
+│   └── benchmarks/               # the backend alone: micro/ (benchmark binaries), scripts/ (profiling)
 ├── eval/                         # cross-system experiments for the paper
 │   ├── baselines/<system>/       # compared systems that run as their own service (compose files)
 │   ├── workloads/
@@ -59,34 +59,46 @@ ASAPQuery-backend/
 │   ├── demo/                     # the live Grafana demo
 │   └── campaign/                 # records of past multi-host runs
 ├── deployment/                   # Dockerfile, compose file, monitoring/ (Grafana, Prometheus)
+├── scripts/                      # CI and the Planner dependency updater
 ├── docs/
 └── README.md
 ```
 
 ### Names
 
-Folders use hyphens (`crates/control-plane`); package names use underscores
-(`control_plane`), as Rust identifiers need.
+Each directory is one crate (`crates/benchmarks` is not a crate: its micro
+benchmarks build as examples of `data-plane`). Folders use hyphens
+(`crates/data-plane`); package names use underscores (`data_plane`), as Rust
+identifiers need. A package name need not match its folder: `crates/planner`
+is `control_plane`, and the engines under `crates/data-plane` are
+`precompute`, `storage` and `query`.
 
-- **`control-plane`, not `planner`.** Planning is ASAPPlanner's
-  (`asap-planner`, a pinned git dependency). This crate only builds the
-  workload and deployment inputs, calls `plan_installable` and hands the
-  plan on. A folder called `planner` would suggest a planner copy here and
-  collide with the `asap-planner` crate.
+- **`crates/adapters/`** holds the protocol edges, which know a wire format
+  and nothing of an engine: `ingestion-adapter/` decodes what is written,
+  `query-adapter/` parses queries, writes responses and holds the fallback
+  clients.
+- **`crates/planner`** is the integration layer that imports ASAPPlanner
+  (`asap-planner`, a pinned git dependency) as a library. Planning is
+  ASAPPlanner's; this crate only builds the workload and deployment inputs,
+  calls `plan_installable` and hands the plan on.
+- **`crates/data-plane`** holds the binary crate at its top (its `Cargo.toml`,
+  `src/`, `tests/` and `examples/`), and the engines it assembles into one
+  process (`ingest-engine`, `storage-engine`, `query-engine`) as sibling
+  folders beside them. The binary's sources stay in the crate's own `src/`,
+  so they never share a folder with an engine crate.
 - **`internal-metrics`, not `metrics` or `telemetry`.** In a time-series
   database, "metrics" are the data users write. "Telemetry" is also user
   data here (OTLP is OpenTelemetry). The crate holds the backend's
   measurements of itself.
-- **`data-plane`** is the crate that assembles precompute, storage and query
-  into one process. Its binary keeps the crate's name until a product name is
+- **`data-plane`**'s binary keeps the crate's name until a product name is
   decided (`[[bin]] name` can change it without moving code).
 - **No `utils` crate.** A helper goes in the crate that uses it. A helper two
   crates use goes in the lower of the two in the dependency graph, or in
   `common` if it is part of the boundary.
 
-### `benchmarks/` versus `eval/`
+### `crates/benchmarks/` versus `eval/`
 
-- `benchmarks/` measures the backend alone and guards against regressions.
+- `crates/benchmarks/` measures the backend alone and guards against regressions.
   It runs often and needs only this repository.
 - `eval/` compares the backend with other systems for the paper. It installs
   other systems, runs long and writes large results, which stay out of git
@@ -104,14 +116,14 @@ samples and query requests, and never changes it.
 | Concern | ASAPPlanner | Backend |
 |---|---|---|
 | Plan search | Stages 1–3 select one `PhysicalASAPDAG` against the cost and accuracy targets | None |
-| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`; the runtime reads `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` from it | `control-plane` writes it; `PlanInstaller` validates and installs it |
+| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`; the runtime reads `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` from it | `planner` writes it; `PlanInstaller` validates and installs it |
 | Operators | `asap-executor`: `compile`, `instantiate`, and the `DataStore` trait a run reads through | `precompute` runs a refresh group's ingestion run per window; `query` runs a root per evaluation; `storage`'s `RunStore` implements `DataStore` |
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention, `plan_id` and view state key | `storage`: hot tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how long a query-time `Scan` looks back (`raw_data_retention()`) | `storage` keeps them by pane while a window still to close or a query-time `Scan` needs them; optional forward to a raw store |
 | Ingestion, watermark, window close, late data | None | `precompute` (Ingestion rules, below) |
 | Threads, scheduling, evaluation times | None | `precompute`'s shards, pool and committer; `query`'s workers |
 | Queries the plan does not answer | None | `QueryDispatcher`: forward or refuse (Query forwarding, below) |
-| Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `control-plane` supplies them (`backend_capabilities()`) |
+| Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `planner` supplies them (`backend_capabilities()`) |
 
 Rules:
 
@@ -131,7 +143,7 @@ Rules:
 ```text
 crate          depends on
 -------------  --------------------------------------------------
-control-plane  asap-planner, asap-collector-contract (capabilities, collector-views file), otlp (the promoted resource attributes the file carries)
+planner        asap-planner, asap-collector-contract (capabilities, collector-views file), otlp (the promoted resource attributes the file carries)
 adapters/*     common, nothing, or prometheus-remote-write (whose wire format victoriametrics-remote-write extends, whose protobuf reader and series cache otlp reuses, and whose `SampleBuilder` file builds samples with); otlp also asap-collector-contract (view metadata keys, sequence frame, label rules)
 precompute     common, storage, internal-metrics, asap-executor, asap-collector-contract (exact-state header, view match keys)
 storage        internal-metrics, asap-executor, asap_sketchlib
@@ -157,7 +169,7 @@ data-plane     common, precompute, storage, query, internal-metrics, every adapt
   (`ViewStateBatch`, docs/design/collector-sketch-ingest.md), and on
   `asap-collector-contract`, for the view metadata keys, sequence frame
   and label rules.
-- `control-plane` is a dev-dependency of `data-plane`, `precompute` and
+- `planner` is a dev-dependency of `data-plane`, `precompute` and
   `query` only: their tests plan workloads with it.
 - `precompute` and `query` do not depend on each other. Both depend on
   `storage` directly: they read its copy-on-write snapshot and the
@@ -234,9 +246,9 @@ The engines are concrete types with inherent methods, called by
 `data-plane`:
 
 ```rust
-// crates/precompute
+// crates/data-plane/ingest-engine
 impl PrecomputeEngine { fn install(&self, plan: InstalledPlan) -> Result<(), InstallError>; }
-// crates/query
+// crates/data-plane/query-engine
 impl ExecutorQueryEngine {
     fn install(&self, plan: InstalledPlan) -> Result<(), InstallError>;
     async fn execute(&self, source: &AnswerSource, request: &QueryRequest)
@@ -388,8 +400,8 @@ runs the query engine. What the plan does not answer:
 
 | Topic | #935 (ASAPQuery) | Backend | Proposal |
 |---|---|---|---|
-| Query engine | ASAPPlanner's DataFusion query-time engine (ProjectASAP/ASAPPlanner#1468, a merged proposal, not yet code) | `asap-executor` | Keep `asap-executor` inside `crates/query`'s `ExecutorQueryEngine`. Switching later changes only `crates/query`; a `QueryEngine` trait comes if both engines are kept |
-| Ingest engine | a new push engine modeled on ASAPQuery's precompute engine | ingest shards + push precompute + the executor's ingestion (docs/design/parallel-precompute.md) | Keep ours, `crates/precompute`'s `PrecomputeEngine` |
+| Query engine | ASAPPlanner's DataFusion query-time engine (ProjectASAP/ASAPPlanner#1468, a merged proposal, not yet code) | `asap-executor` | Keep `asap-executor` inside `crates/data-plane/query-engine`'s `ExecutorQueryEngine`. Switching later changes only `crates/data-plane/query-engine`; a `QueryEngine` trait comes if both engines are kept |
+| Ingest engine | a new push engine modeled on ASAPQuery's precompute engine | ingest shards + push precompute + the executor's ingestion (docs/design/parallel-precompute.md) | Keep ours, `crates/data-plane/ingest-engine`'s `PrecomputeEngine` |
 | View state | opaque `Arc<dyn Any>` behind a `ViewStore` trait, in memory only, durability deferred | hot tier of decoded windows plus compact on-disk segments | `storage` keeps its own state codecs; no `ViewStore` trait until a second store exists |
 | View id | `(PlanId, PhysicalASAPNodeId)` | the plan file's hash, the refresh group and the node id | Keep it; a `PlanId` in the key comes with a second installed plan. On-disk recovery across plans needs ProjectASAP/ASAPPlanner#1429, as in #935 |
 | Raw data | `RawDataStore` in memory | raw samples in `storage`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `data-plane` |
@@ -397,93 +409,12 @@ runs the query engine. What the plan does not answer:
 | Adapters' dependency | the whole engine crate | `common` only | as in the dependency graph above |
 | SQL and Query DSL queries | planned and answered from views | ClickHouse SQL planned over tables that are stored metrics; no Query DSL frontend | ClickHouse SQL answered from the plan; Query DSL forwarded |
 
-## Where the current files go
-
-| Today | New home |
-|---|---|
-| `control_plane/` | `crates/control-plane/` |
-| `data_plane/src/{ingestion,push}.rs` | `crates/precompute/` |
-| `data_plane/src/series_ids.rs` | `crates/storage/` (the store and segments use it; `storage` must not depend on `precompute`) |
-| `data_plane/src/engine.rs` | split, see below |
-| `data_plane/src/{store,window_cache,memory_budget,segment,persist,state_codec}.rs` | `crates/storage/` |
-| `data_plane/src/{query,result_cache}.rs` | `crates/query/` |
-| `data_plane/src/raw_forward.rs` | split: the tee into `crates/data-plane/`, the proxy into `crates/adapters/query/` |
-| `data_plane/src/remote_write.rs` | `crates/adapters/ingest/prometheus-remote-write/` (the series interning stays in `crates/data-plane/`) |
-| ASAPQuery's VictoriaMetrics Remote Write and OTLP decoders | `crates/adapters/ingest/{victoriametrics-remote-write,otlp}/`, served on ASAPQuery's routes (`/api/v1/import`, `/v1/metrics`, and OTLP/gRPC with `--otlp-grpc-listen`) when forward mode is off |
-| `data_plane/src/prometheus.rs` | `crates/adapters/query/prometheus-http/` |
-| ASAPQuery's ClickHouse and Elastic query adapters and fallback clients | `crates/adapters/query/{clickhouse-http,elastic-http}/`, served on ASAPQuery's routes (`/clickhouse/query` always, `/_sql` and `/_search` when their server is given) |
-| `data_plane/src/metrics.rs` | `crates/internal-metrics/` (the `/metrics` renderer, `metrics_endpoint.rs`, stays in `crates/data-plane/`) |
-| `data_plane/src/{lib,main}.rs` | `crates/data-plane/` |
-| `data_plane/tests/` | `crates/data-plane/tests/`: each starts the engine or the HTTP routes. Unit tests move with their code, and tests of one crate alone go to that crate's `tests/` (`crates/storage/tests/`) |
-| `data_plane/examples/*_bench.rs` | `benchmarks/micro/`; the load generator `remote_write_load.rs` stays in `crates/data-plane/examples/` |
-| `bench/demo/{campaign,harness,workloads}` | `eval/` |
-| `bench/demo/{live,run_live_demo.sh}` | `eval/demo/` |
-| `bench/demo/monitoring/` | `deployment/monitoring/` |
-| `scripts/ci/`, `scripts/sync-asapplanner-main.sh` | stay in `scripts/` |
-| `scripts/profile.sh`, `scripts/tiered_views_cgroup.sh` | `benchmarks/scripts/` |
-| `bench/demo/{run_vm_demo,fetch_binaries,build}.sh`, `bench/demo/profile/profile_query_phase.sh` | `eval/scripts/` |
-| ASAPQuery's ClickHouse experiment service | `eval/baselines/clickhouse/docker-compose.yml` (image pinned) |
-| (new) a single-node Elasticsearch | `eval/baselines/elasticsearch/docker-compose.yml` (image pinned) |
-| `examples/*.json` | `docs/examples/` |
-
-`engine.rs` (about 2,700 lines) is the one file that splits rather than
-moves. It holds the installed plan's compiled form and every thread that
-executes it:
-
-| Part of `engine.rs` | New home |
-|---|---|
-| ingest shards, the `ingest` coordinator, the precompute pool and committer | `crates/precompute/` |
-| `persist-N` threads and the view-cache monitor | `crates/storage/` (the code; the precompute engine's install starts them) |
-| `query-N` workers | `crates/query/` |
-| `EngineHandle`, `EngineOptions`, install | `crates/data-plane/` |
-
-## Migration order
-
-Steps 2–6 keep behavior and all tests passing; steps 7–9 only add (routes,
-flags, an image) and keep every existing behavior. The steps are separate
-PRs, each reviewed on its own:
-
-1. This document.
-2. Folder moves only: `control_plane` → `crates/control-plane`, `data_plane` →
-   `crates/data-plane` (still one crate), `bench/demo` → `eval/` and
-   `deployment/monitoring`, micro benchmarks → `benchmarks/micro`. Paths in
-   scripts, CI and docs are updated.
-3. Split leaf crates out of `data-plane`: `internal-metrics`, then `storage`.
-4. `common` with the boundary types and the `FallbackClient` trait, no
-   implementations.
-5. Split `precompute` and `query` out of `data-plane`, with
-   `PrecomputeEngine` and `ExecutorQueryEngine` taking `InstalledPlan`.
-   `PlanInstaller` and `QueryDispatcher` are added in `data-plane`.
-6. Move the existing Remote Write decoder and Prometheus HTTP API into
-   `crates/adapters/`.
-7. Bring over ASAPQuery's ingest adapters (VictoriaMetrics Remote Write,
-   OTLP over HTTP) from its main branch, with names that follow its adapter
-   extraction (ProjectASAP/ASAPQuery#936); neither needs its `QueryRequest`
-   change (ProjectASAP/ASAPQuery#937). They feed the ingest engine as Remote
-   Write does.
-8. Bring over ASAPQuery's query adapters and fallback clients (ClickHouse and
-   Elastic HTTP), named as in #936 (`ClickHouseHttpFallback`,
-   `ElasticHttpFallback`) and taking #937's `QueryRequest` (already in
-   `common`). Their routes go through `QueryDispatcher::dispatch` and reach
-   their fallback through `FallbackClient`.
-9. `eval/` baselines and `deployment/` Dockerfiles. The entry-point scripts
-   move to `eval/scripts/`. Systems the harness starts itself (Prometheus,
-   VictoriaMetrics) stay pinned in `eval/scripts/fetch_binaries.sh` and
-   configured in `eval/harness/run.py`; ClickHouse and Elasticsearch get a
-   pinned compose file each under `eval/baselines/`, as the servers the
-   backend's query routes forward to. `eval/README.md` lists every baseline
-   and what is not ported yet (harness arms for ClickHouse and Elasticsearch,
-   ASAPQuery's data loaders, sampling baselines). `deployment/Dockerfile`
-   builds `control_plane` and `data_plane` into one image (multi-stage,
-   pinned bases), and `deployment/docker-compose.yml` plans a workload and
-   serves the plan.
-
 ## Decisions
 
 1. **`common` lives in this repository**, in `crates/common`. This work
    changes neither ASAPPlanner nor ASAPQuery. The types keep #935's names and
    shapes, so ASAPQuery's adapters can move here without changes.
-2. **The workload tracker lives in `control-plane`.** It produces a planning
+2. **The workload tracker lives in `planner`.** It produces a planning
    input. The query adapters only report each query they receive to it.
 3. **No rename for now.** The binary keeps the `data-plane` name; a product
    name can be set later with `[[bin]] name`.

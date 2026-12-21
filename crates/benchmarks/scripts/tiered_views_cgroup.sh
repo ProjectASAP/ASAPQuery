@@ -6,9 +6,9 @@
 #   tiered    the default window cache budget (derived from memory.max)
 # Expected: the control is OOM-killed (memory.events oom_kill > 0) and the tiered
 # run answers every query with oom_kill 0. Needs sudo -n to create the cgroup.
-# WORKLOAD, COLD and VIEW_READ are passed to the bench (see benchmarks/micro/tier_bench.rs).
+# WORKLOAD, COLD and VIEW_READ are passed to the bench (see crates/benchmarks/micro/tier_bench.rs).
 #
-#   benchmarks/scripts/tiered_views_cgroup.sh [MEMORY_MAX_BYTES] [SERIES] [MINUTES] [WORK_DIR]
+#   crates/benchmarks/scripts/tiered_views_cgroup.sh [MEMORY_MAX_BYTES] [SERIES] [MINUTES] [WORK_DIR]
 set -uo pipefail
 MEM=${1:-1610612736}
 SERIES=${2:-10000}

@@ -11,7 +11,7 @@
 #   victoriametrics  Go pprof from /debug/pprof/profile?seconds=N (top via
 #                    `go tool pprof` when Go is installed, else the raw profile
 #                    only), and perf record (frame pointers) -> flamegraph
-#   asap             the backend's benchmarks/scripts/profile.sh when $BACKEND_DIR has it
+#   asap             the backend's crates/benchmarks/scripts/profile.sh when $BACKEND_DIR has it
 #                    (ASAP_PROFILE_CMD: its command line, with {pid} {seconds}
 #                    {out}), else perf record (DWARF call graphs) -> flamegraph
 #
@@ -88,7 +88,7 @@ profile_asap() {
   local out=$RUN_DIR/asap/profile pid script
   mkdir -p "$out"
   pid=$(state asap pids data_plane)
-  script=${BACKEND_DIR:+$BACKEND_DIR/benchmarks/scripts/profile.sh}
+  script=${BACKEND_DIR:+$BACKEND_DIR/src/benchmarks/scripts/profile.sh}
   if [ -n "$script" ] && [ -x "$script" ]; then
     local cmd=${ASAP_PROFILE_CMD//\{script\}/$script}
     cmd=${cmd//\{pid\}/$pid}; cmd=${cmd//\{seconds\}/$SECS}; cmd=${cmd//\{out\}/$out}

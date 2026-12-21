@@ -24,7 +24,7 @@
 //!   (`POSIX_FADV_DONTNEED`) before each round (B2).
 //!
 //! `cargo run --release -p data_plane --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
-//! Under a memory limit: `benchmarks/scripts/tiered_views_cgroup.sh`.
+//! Under a memory limit: `crates/benchmarks/scripts/tiered_views_cgroup.sh`.
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;

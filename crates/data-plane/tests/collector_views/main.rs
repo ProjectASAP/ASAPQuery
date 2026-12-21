@@ -1058,7 +1058,7 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../control-plane/tests/data/collector-capabilities.json");
+        .join("../planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (file, _) = collector_sub_dag(plan, &capabilities).unwrap();
@@ -1487,7 +1487,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
 async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (plan, node, width_ms, alpha) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../control-plane/tests/data/collector-capabilities.json");
+        .join("../planner/tests/data/collector-capabilities.json");
     let mut capabilities: Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     capabilities["window_close_delay_ms"] = 1_000.into();
@@ -1826,7 +1826,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 fn the_promote_flag_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../control-plane/tests/data/collector-capabilities.json");
+        .join("../planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let promoted = [

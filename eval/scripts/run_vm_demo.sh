@@ -23,7 +23,7 @@
 #   MONITORING     docker | binaries | none [docker when `sudo -n docker` works, else binaries]
 #   PROFILE        1: CPU-profile VM and the data plane in each query phase [0]; PROFILE_SECONDS [60]
 #   BACKEND_DIR    ASAPQuery-backend checkout: builds data_plane/control_plane into BIN_DIR when
-#                  missing, and its benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
+#                  missing, and its crates/benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
 #   RUN_TAG        prefix of run directories [vmdemo]
 #   SCREENSHOTS    1: render the asap-vs-vm dashboard (whole page and every panel) over each run's
 #                  time range into <run>/screenshots (../deployment/monitoring/screenshot.sh) [0]

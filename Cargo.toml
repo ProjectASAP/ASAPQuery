@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/adapters/ingest/file",
-    "crates/adapters/ingest/otlp",
-    "crates/adapters/ingest/prometheus-remote-write",
-    "crates/adapters/ingest/victoriametrics-remote-write",
-    "crates/adapters/query/clickhouse-http",
-    "crates/adapters/query/elastic-http",
-    "crates/adapters/query/prometheus-http",
+    "crates/adapters/ingestion-adapter/file",
+    "crates/adapters/ingestion-adapter/otlp",
+    "crates/adapters/ingestion-adapter/prometheus-remote-write",
+    "crates/adapters/ingestion-adapter/victoriametrics-remote-write",
+    "crates/adapters/query-adapter/clickhouse-http",
+    "crates/adapters/query-adapter/elastic-http",
+    "crates/adapters/query-adapter/prometheus-http",
     "crates/common",
-    "crates/control-plane",
+    "crates/planner",
     "crates/data-plane",
     "crates/internal-metrics",
-    "crates/precompute",
-    "crates/query",
-    "crates/storage",
+    "crates/data-plane/ingest-engine",
+    "crates/data-plane/query-engine",
+    "crates/data-plane/storage-engine",
 ]
 
 [workspace.package]
@@ -51,16 +51,16 @@ clap = { version = "4.0", features = ["derive", "env"] }
 tokio = { version = "1.0", features = ["full"] }
 axum = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-clickhouse_http = { path = "crates/adapters/query/clickhouse-http" }
-control_plane = { path = "crates/control-plane" }
+clickhouse_http = { path = "crates/adapters/query-adapter/clickhouse-http" }
+control_plane = { path = "crates/planner" }
 common = { path = "crates/common" }
-elastic_http = { path = "crates/adapters/query/elastic-http" }
-file_ingest = { path = "crates/adapters/ingest/file" }
+elastic_http = { path = "crates/adapters/query-adapter/elastic-http" }
+file_ingest = { path = "crates/adapters/ingestion-adapter/file" }
 internal_metrics = { path = "crates/internal-metrics" }
-otlp = { path = "crates/adapters/ingest/otlp" }
-precompute = { path = "crates/precompute" }
-prometheus_http = { path = "crates/adapters/query/prometheus-http" }
-prometheus_remote_write = { path = "crates/adapters/ingest/prometheus-remote-write" }
-query = { path = "crates/query" }
-storage = { path = "crates/storage" }
-victoriametrics_remote_write = { path = "crates/adapters/ingest/victoriametrics-remote-write" }
+otlp = { path = "crates/adapters/ingestion-adapter/otlp" }
+precompute = { path = "crates/data-plane/ingest-engine" }
+prometheus_http = { path = "crates/adapters/query-adapter/prometheus-http" }
+prometheus_remote_write = { path = "crates/adapters/ingestion-adapter/prometheus-remote-write" }
+query = { path = "crates/data-plane/query-engine" }
+storage = { path = "crates/data-plane/storage-engine" }
+victoriametrics_remote_write = { path = "crates/adapters/ingestion-adapter/victoriametrics-remote-write" }

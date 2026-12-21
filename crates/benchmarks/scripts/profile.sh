@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Records a CPU profile of a running data_plane and writes a flamegraph.
 #
-#   benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]
+#   crates/benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]
 #
 # Build with symbols first, so frames have names and stacks are whole:
 #   CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p data_plane
