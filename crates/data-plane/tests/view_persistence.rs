@@ -245,6 +245,73 @@ async fn windows_before_a_restart_are_not_stored_empty() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A data plane over `dir` whose producer's stream starts at 100 s, with
+/// a view segment per 10 s window (so retention deletes old windows' files
+/// one by one).
+fn data_plane_from_100s(plan: &str, dir: &Path) -> (Router, Arc<DataPlane>) {
+    let mut options = EngineOptions {
+        view_dir: Some(dir.to_path_buf()),
+        view_segment_ms: 10_000,
+        ..common::no_forward_options()
+    };
+    options.ingestion.stream_start_ms = Some(100_000);
+    let state = Arc::new(
+        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
+    );
+    (router(state.clone()), state)
+}
+
+/// With the stream start declared, a range reaching back before it reads
+/// the rows that exist, after a restart as before it: the declaration
+/// still says no data came before the stream start, and the window holding
+/// it was loaded from the files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_reaching_before_the_stream_start_answers_after_a_restart() {
+    let dir = view_dir("before-stream-start");
+    let plan = plan_json(SUM);
+    let (app, state) = data_plane_from_100s(&plan, &dir);
+    write(&app, "data", 100, 130).await;
+    // (80, 110]: the stream starts at 100 s, in the window (90, 100].
+    let (status, before) = query(&app, SUM, 110).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert!(!before["data"]["result"].as_array().unwrap().is_empty());
+    drop((app, state));
+
+    let (app, _state) = data_plane_from_100s(&plan, &dir);
+    let (status, after) = query(&app, SUM, 110).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A window dropped as past retention before a restart stays missing after
+/// it, also the one holding the stream start: with the sample at exactly
+/// 100 s in the dropped window (90, 100], the first window loaded,
+/// (100, 110], starts at the stream start, and a range reaching back before
+/// it is refused, not answered without that sample.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_dropped_before_a_restart_stays_missing() {
+    let dir = view_dir("dropped-before-restart");
+    let plan = plan_json(SUM);
+    let (app, state) = data_plane_from_100s(&plan, &dir);
+    // Samples at 100..=190 s.
+    write(&app, "data", 99, 190).await;
+    let (status, body) = query(&app, SUM, 120).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    drop((app, state));
+
+    let (app, _state) = data_plane_from_100s(&plan, &dir);
+    let (status, body) = query(&app, SUM, 120).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("no rows tiling"),
+        "{body}"
+    );
+    let (status, body) = query(&app, SUM, 190).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A data plane over `dir` with explicit persist options.
 fn data_plane_with(
     plan: &str,

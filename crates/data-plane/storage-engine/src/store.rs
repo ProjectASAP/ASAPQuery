@@ -1606,11 +1606,14 @@ pub struct ViewStore {
     /// retention for a reader that runs right behind it, and the precompute
     /// pool lets a group run ahead of its readers.
     readers: BTreeMap<PhysicalASAPNodeId, BTreeMap<usize, i64>>,
-    /// Per view, the start of the first window ever stored. With the
-    /// stream start declared, the view has no data at all before it or
-    /// before the stream start, whichever is earlier, so a read reaching
-    /// back past that answers from the rows that exist, as PromQL does over
-    /// a range that starts before the first sample.
+    /// Per view, the start of the first window ever stored, or after a
+    /// restart the first loaded from the files. Windows are `(start, end]`,
+    /// so with the stream start declared, a first window starting before it
+    /// holds it and the view has no data before that window: a read
+    /// reaching back past it answers from the rows that exist, as PromQL
+    /// does over a range that starts before the first sample. A first
+    /// window starting at or after the stream start follows windows that
+    /// had data and are gone.
     first_start: BTreeMap<PhysicalASAPNodeId, i64>,
     /// Where the producer's stream starts, when declared: no view has data
     /// before it, so a view with no window yet reads as empty there.
@@ -1638,13 +1641,6 @@ impl ViewStore {
     pub fn with_stream_start(mut self, stream_start_ms: Option<i64>) -> Self {
         self.stream_start_ms = stream_start_ms;
         self
-    }
-
-    /// After a restart that loaded views from files: the samples before
-    /// the restart are gone, so the declared stream start no longer says
-    /// where the views' data starts.
-    pub fn restarted(&mut self) {
-        self.stream_start_ms = None;
     }
 
     /// An empty store whose windows, once written, are read through `tier`.
@@ -2139,22 +2135,25 @@ impl ViewStore {
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
         let (requested_start, end) = request.time_range_ms;
-        // With the stream start declared (and no restart since), a range
-        // reaching back before the view's first window, and before the
-        // stream start, reads the rows that exist (PromQL semantics while a
-        // window is still filling); a gap after the first window is still
-        // missing data. A first window starting after the stream start
-        // follows windows skipped as already past retention, which had
-        // data: a range reaching into them is missing data. Without a
-        // declared stream start, the skipped first window had data, so it
-        // is missing too.
-        let floor = self.stream_start_ms.map(|start| {
-            self.first_start
-                .get(&view.node_id)
-                .map_or(start, |&first| first.min(start))
-        });
-        let start = match floor {
-            Some(first) if requested_start < first => first.min(end),
+        // With the stream start declared, there is no data before it: a
+        // range ending before it is empty, and a range reaching back before
+        // the view's first window reads the rows that exist (PromQL
+        // semantics while a window is still filling) when that window holds
+        // the stream start, i.e. starts before it (windows are
+        // `(start, end]`). A gap after the first window is still missing
+        // data, and so is a range reaching back before a first window
+        // starting at or after the stream start: it follows windows skipped
+        // as already past retention, or dropped from the files before a
+        // restart, among them the one holding the stream start, which had
+        // data. Without a declared stream start, the windows before the
+        // first may have had data, so they are missing too.
+        let start = match (self.stream_start_ms, self.first_start.get(&view.node_id)) {
+            (Some(stream_start), _) if end < stream_start => end,
+            (Some(stream_start), Some(&first))
+                if first < stream_start && requested_start < first =>
+            {
+                first.min(end)
+            }
             _ => requested_start,
         };
         let missing = || {
@@ -3311,7 +3310,7 @@ mod tests {
             "retention_ms": 1_000_000,
         }))
         .unwrap();
-        let mut views = ViewStore::default().with_stream_start(Some(0));
+        let mut views = ViewStore::default().with_stream_start(Some(5));
         for end in [10, 20, 30, 40] {
             views.append(&view, (end - 10, end), Vec::new()).unwrap();
         }
@@ -3330,10 +3329,10 @@ mod tests {
             ((5, 30), false),
             ((10, 35), false),
             ((40, 50), false),
-            // With the stream start declared, there is no data before the
-            // first window: a range reaching back past it reads the rows
-            // that exist (PromQL semantics while a window fills), and one
-            // wholly before it is empty.
+            // With the stream start declared inside the first window, there
+            // is no data before that window: a range reaching back past it
+            // reads the rows that exist (PromQL semantics while a window
+            // fills), and one ending before the stream start is empty.
             ((-20, 20), true),
             ((-10, 0), true),
             ((-5, 25), false),
@@ -3348,18 +3347,32 @@ mod tests {
                 "{range:?}"
             );
         }
-        // Without a declared stream start, or after a restart (the samples
-        // before it are gone), windows before the first may have had data:
-        // a range reaching back past it is missing data.
+        // Without a declared stream start, windows before the first may
+        // have had data; with the first window starting exactly at the
+        // stream start, the window `(-10, 0]` holding it had data (a sample
+        // at the stream start). Either way a range reaching back past the
+        // first window is missing data; one ending before the stream start
+        // is still empty.
         let mut undeclared = ViewStore::default();
-        undeclared.append(&view, (0, 10), Vec::new()).unwrap();
-        views.restarted();
-        for views in [&undeclared, &views] {
+        let mut at_stream_start = ViewStore::default().with_stream_start(Some(0));
+        for views in [&mut undeclared, &mut at_stream_start] {
+            views.append(&view, (0, 10), Vec::new()).unwrap();
+        }
+        for (views, range, tiled) in [
+            (&undeclared, (-20, 10), false),
+            (&at_stream_start, (-20, 10), false),
+            (&at_stream_start, (-20, -10), true),
+            (&at_stream_start, (0, 10), true),
+        ] {
             let request = MaterializedViewRequest {
-                time_range_ms: (-20, 10),
+                time_range_ms: range,
                 schema: &schema,
             };
-            assert!(views.read(&view, &request, context.clone()).is_err());
+            assert_eq!(
+                views.read(&view, &request, context.clone()).is_ok(),
+                tiled,
+                "{range:?}"
+            );
         }
     }
 

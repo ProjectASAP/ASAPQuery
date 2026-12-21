@@ -587,7 +587,6 @@ impl InstalledPrecompute {
                 tracing::info!(dir = %dir.display(), windows = loaded, incomplete = incomplete.len(), "indexed persisted views");
                 if loaded > 0 {
                     ingestion.restarted();
-                    views.restarted();
                 }
                 Some((files, loaded, persisted.persist, persisted.tier))
             }

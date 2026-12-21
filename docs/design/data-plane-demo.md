@@ -738,7 +738,9 @@ everything after it, is cut off, so later records' text keys stay aligned. A vie
 not appended to again, while the group's other views are. Raw samples are
 not persisted, so after a restart that loaded views, windows whose samples
 arrived before the restart stay missing: a declared stream start no longer
-makes the first window complete.
+makes the first window complete. It still says no data came before it, so a
+range reaching back before the stream start reads the loaded windows as it
+did before the restart.
 
 Plain values and exact states (sum, count, min, max, rate, increase, which
 the executor serializes) are stored by their serde form. Sketch states are
