@@ -118,13 +118,6 @@ pub fn with_promql_series_identity(
                 return Ok(Rc::clone(node));
             }
             Operator::NonASAP(join @ NonASAPOp::Join { .. }) if join.hole_join().is_some() => {}
-            Operator::NonASAP(NonASAPOp::Sort { partition_by, .. })
-                if partition_by.is_without() =>
-            {
-                return Err(NotApplicable(
-                    "dynamic without ranking requires label-set projection".into(),
-                ));
-            }
             Operator::NonASAP(
                 NonASAPOp::TimeRange { .. }
                 | NonASAPOp::Limit { .. }

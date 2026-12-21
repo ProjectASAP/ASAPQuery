@@ -198,6 +198,12 @@ fn try_promote_additive_top_ranking(
     if limit_partition != partition_by {
         return Ok(None);
     }
+    // The heavy-hitter `TopK` groups `by` keys only: a ranking partitioned
+    // `without` (`topk without (instance) (k, sum by (job, instance) (m))`)
+    // stays `Sort` + `Limit`.
+    if partition_by.is_without() {
+        return Ok(None);
+    }
     let [SortKey {
         expr: ScalarExpr::Column(sort_col),
         ascending,

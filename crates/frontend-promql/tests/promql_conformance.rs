@@ -348,11 +348,46 @@ fn sum_without_groups_by_the_complement() {
 }
 
 #[test]
-fn without_on_topk_is_rejected() {
-    // `without(...)` is modelled only for reducing aggregations; on topk/bottomk
-    // (a ranking, not a reduction) it would need without-partitioning, so it is
-    // rejected rather than silently lowered as a `by` (issue #39).
-    let e = rejected("topk without (job) (3, http_requests_total)");
+fn without_on_topk_partitions_the_ranking_by_the_other_labels() {
+    // SEMANTICS (PromQL): `topk without (job) (k, v)` ranks within each group
+    // of series that agree on every label but `job`: the ranking's
+    // `Sort`/`Limit` partition is that `without` grouping, never a `by (job)`.
+    for query in [
+        "topk without (job) (3, http_requests_total)",
+        "bottomk without (job) (3, http_requests_total)",
+        // An additive ranking stays a `without` ranking: the heavy-hitter
+        // `TopK` groups `by` keys only.
+        "topk without (instance) (3, sum by (job, instance) (http_requests_total))",
+    ] {
+        let qe = ok(query);
+        let Some(NonASAPOp::Limit {
+            partition_by,
+            child,
+            ..
+        }) = qe.non_asap()
+        else {
+            panic!("{query}: a Limit root, got {qe:?}")
+        };
+        let Some(NonASAPOp::Sort {
+            partition_by: sorted_by,
+            ..
+        }) = child.non_asap()
+        else {
+            panic!("{query}: a Sort under the Limit")
+        };
+        for partition in [partition_by, sorted_by] {
+            assert!(partition.is_without(), "{query}: {partition:?}");
+            assert_eq!(partition.len(), 1, "{query}: {partition:?}");
+        }
+    }
+}
+
+#[test]
+fn without_on_limitk_is_rejected() {
+    // `limitk`/`limit_ratio` sample series per group; a `without` sample
+    // partition is not modelled, so it is rejected rather than silently
+    // lowered as a `by`.
+    let e = rejected("limitk without (job) (3, http_requests_total)");
     assert!(format!("{e}").contains("without"), "got {e}");
 }
 

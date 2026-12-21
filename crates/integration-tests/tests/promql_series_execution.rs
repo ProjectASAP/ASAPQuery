@@ -167,6 +167,54 @@ fn series_sampling_follows_promql() {
     assert_eq!(kept("limit_ratio(1, m)").len(), 5);
 }
 
+// `topk without (instance) (k, v)` ranks within each group of series
+// that agree on every label but `instance` (and `__name__`), and keeps each
+// selected series' full label set, as `topk by` over the complement does.
+#[test]
+fn topk_without_ranks_within_each_group_of_the_other_labels() {
+    let m = [
+        sample(&[("__name__", "m"), ("job", "api"), ("instance", "a")], 1.0),
+        sample(&[("__name__", "m"), ("job", "api"), ("instance", "b")], 3.0),
+        sample(
+            &[("__name__", "m"), ("job", "worker"), ("instance", "c")],
+            5.0,
+        ),
+        sample(
+            &[("__name__", "m"), ("job", "worker"), ("instance", "d")],
+            2.0,
+        ),
+    ];
+    let series = |job: &str, instance: &str, value: f64| {
+        sample(
+            &[("__name__", "m"), ("job", job), ("instance", instance)],
+            value,
+        )
+    };
+    assert_eq!(
+        promql("topk without (instance) (1, m)", &m),
+        [series("api", "b", 3.0), series("worker", "c", 5.0)]
+    );
+    assert_eq!(
+        promql("bottomk without (instance) (1, m)", &m),
+        [series("api", "a", 1.0), series("worker", "d", 2.0)]
+    );
+    assert_eq!(
+        promql("topk without (instance) (1, m)", &m),
+        promql("topk by (job) (1, m)", &m)
+    );
+    // Over an aggregate: one row per job, not every row.
+    let summed = |job: &str, instance: &str, value: f64| {
+        sample(&[("job", job), ("instance", instance)], value)
+    };
+    assert_eq!(
+        promql(
+            "topk without (instance) (1, sum by (job, instance) (m))",
+            &m
+        ),
+        [summed("api", "b", 3.0), summed("worker", "c", 5.0)]
+    );
+}
+
 // `v op scalar(w)` reads `w`'s one sample, NaN unless it has exactly
 // one; `scalar` of `count` reads its integer count as a float.
 #[test]

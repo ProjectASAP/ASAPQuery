@@ -470,17 +470,30 @@ impl PromqlLowerer<'_> {
             });
         }
 
-        // `without(...)` grouping is modelled only for the reducing aggregations
-        // (sum/avg/count/…), whose grouping lives on an `Aggregate` node. `topk`/
-        // `bottomk` (→ `Sort.partition_by`) and `limitk`/`limit_ratio` (→ `PromqlSeriesSample`)
-        // would need without-partitioning too; reject rather than silently lower
-        // them as a `by` grouping (issue #39).
-        if without && matches!(outer, Outer::TopK { .. } | Outer::Sample { .. }) {
-            return Err(LoweringError::UnsupportedFeature(
-                "`without(...)` is only supported on reducing aggregations, not \
-                 topk/bottomk/limitk"
-                    .into(),
-            ));
+        // `topk without (l) (k, v)` ranks within each group of series that
+        // agree on every label but `l`: an order-by-value ranking whose
+        // `Sort`/`Limit` partition is that `without` grouping, never the
+        // heavy-hitter `TopK` intent, which groups `by` keys only.
+        if without {
+            match outer {
+                Outer::TopK { k, descending } => {
+                    return Ok(ranked_by_value(
+                        GroupKeys::without(keys),
+                        k,
+                        descending,
+                        self.walk(&agg.expr)?,
+                    ))
+                }
+                // `limitk`/`limit_ratio` (→ `PromqlSeriesSample`) would need a
+                // `without` sample partition; reject rather than silently
+                // lower them as a `by` grouping.
+                Outer::Sample { .. } => {
+                    return Err(LoweringError::UnsupportedFeature(
+                        "`without(...)` is not supported on limitk/limit_ratio".into(),
+                    ))
+                }
+                Outer::None | Outer::Reduce(_) => {}
+            }
         }
 
         // Fast path — the argument is a bare selector or a single range-vector
@@ -634,7 +647,7 @@ impl PromqlLowerer<'_> {
                         child,
                     ));
                 }
-                ranked_by_value(keys, k, descending, child)
+                ranked_by_value(keys.into(), k, descending, child)
             }
         })
     }
@@ -1119,7 +1132,7 @@ impl PromqlLowerer<'_> {
                         child: Rc::new(base),
                     });
                 }
-                Ok(ranked_by_value(keys, k, descending, base))
+                Ok(ranked_by_value(keys.into(), k, descending, base))
             }
         }
     }
@@ -1425,17 +1438,16 @@ fn mark_without(dag: Unresolved, without: bool) -> Unresolved {
     }
 }
 
-/// Generic `topk`/`bottomk`: `Limit{k, partition_by: keys} → Sort{value,
-/// partition_by: keys}` over `child` — an order-by-value ranking, not a
-/// heavy-hitter intent. Both carry the keys: `topk by (job)` keeps `k` series
-/// per `job`.
+/// Generic `topk`/`bottomk`: `Limit{k, partition_by} → Sort{value,
+/// partition_by}` over `child` — an order-by-value ranking, not a
+/// heavy-hitter intent. Both carry the partition: `topk by (job)` keeps `k`
+/// series per `job`, `topk without (instance)` per set of other labels.
 fn ranked_by_value(
-    keys: Vec<ColumnRef>,
+    partition_by: GroupKeys<ColumnRef>,
     k: u64,
     descending: bool,
     child: Unresolved,
 ) -> Unresolved {
-    let partition_by: GroupKeys<ColumnRef> = keys.into();
     let sorted = Unresolved::Sort {
         keys: vec![UnresolvedSortKey {
             expr: Scalar::Column(ColumnRef::SampleValue),

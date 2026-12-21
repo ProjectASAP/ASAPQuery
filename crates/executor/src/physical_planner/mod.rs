@@ -104,6 +104,11 @@ fn helper_id(node: NodeId, index: u64) -> Result<NodeId, Error> {
 /// 0.
 const WITHOUT_PROJECTION_HELPER: u64 = (1 << 16) - 1;
 
+/// The helper index of a `Sort` or `Limit` partitioned `without` over a
+/// series identity: it runs over the partition columns the projection
+/// appends, and the node itself drops them ([`resolve_without`]).
+const WITHOUT_RANKING_HELPER: u64 = 0;
+
 fn compile_internal(
     dag: &PhysicalASAPDAG,
     views: &[MaterializedView],
@@ -329,12 +334,34 @@ fn compile_internal(
             let node = match resolve_without(node, &schemas)
                 .map_err(|error| invalid(format!("node {id}: {error}")))?
             {
-                Some((rewritten, projection)) => {
+                Some((rewritten, projection, appended)) => {
                     if let Some(projection) = projection {
                         let helper = helper_id(id, WITHOUT_PROJECTION_HELPER)?;
                         schemas = vec![projection.schema()];
                         physical_dag.add(helper, inputs, projection)?;
                         inputs = vec![helper];
+                    }
+                    // A `Sort` or `Limit` partitioned by appended columns
+                    // runs over them; its output drops them.
+                    if appended > 0 {
+                        let mut rewritten = rewritten;
+                        rewritten.output_schema = (*schemas[0]).clone();
+                        let ranked = compile_node(&rewritten, &schemas, false)
+                            .map_err(|error| invalid(format!("node {id}: {error}")))?;
+                        let ranked_schema = ranked.schema();
+                        let kept = ranked_schema.fields.len() - appended;
+                        let columns = (0..kept)
+                            .map(|i| (ranked_schema.fields[i].name.clone(), Expression::Column(i)))
+                            .collect();
+                        let ranking = helper_id(id, WITHOUT_RANKING_HELPER)?;
+                        physical_dag.add(ranking, inputs, ranked)?;
+                        physical_dag.add(
+                            id,
+                            vec![ranking],
+                            Operator::project(ranked_schema, columns)?
+                                .with_output_schema(output)?,
+                        )?;
+                        continue;
                     }
                     resolved = rewritten;
                     &resolved
@@ -1896,12 +1923,16 @@ fn lower_count_values(
 /// identity, or label map, keeps every label but the excluded ones and
 /// `__name__`: the returned projection rewrites it in place first, for an
 /// aggregation (an `Aggregate` or a `SummaryAgg`), whose output keeps that
-/// label set. A ranking (a top-k, `Sort` or `Limit`) keeps each row's
-/// labels, so it is refused one.
+/// label set. A `Sort` or `Limit` keeps each row's labels, so the
+/// projection appends each rewritten label set as a partition column
+/// instead, and returns how many it appended: the caller drops them after
+/// the node. `topk without (instance) (1, m)` partitions
+/// `{__name__=m, job=a, instance=1}` by `{job=a}`. A top-k `Aggregate`
+/// over a series identity is refused one.
 fn resolve_without(
     node: &PhysicalASAPDAGNode,
     inputs: &[SchemaRef],
-) -> Result<Option<(PhysicalASAPDAGNode, Option<Operator>)>, Error> {
+) -> Result<Option<(PhysicalASAPDAGNode, Option<Operator>, usize)>, Error> {
     let (keys, output_has_one_label_set_per_group) = match &node.payload {
         // `histogram_quantile` reads its `without([le])` grouping itself.
         Payload::NonASAP(NonASAPOp::Aggregate { measures, .. })
@@ -1958,8 +1989,12 @@ fn resolve_without(
     let removed: Vec<String> = excluded.iter().cloned().chain(replaced).collect();
     let kept =
         planner_types::ir::schema::aggregate_schema::without_kept_columns(input, keys.keys());
+    let ranks_rows = matches!(
+        node.payload,
+        Payload::NonASAP(NonASAPOp::Sort { .. } | NonASAPOp::Limit { .. })
+    );
     let mut rewrites = false;
-    let columns = (0..input.fields.len())
+    let columns: Vec<(String, Expression)> = (0..input.fields.len())
         .map(|i| {
             let field = &input.fields[i];
             let expression =
@@ -1986,11 +2021,36 @@ fn resolve_without(
             (field.name.clone(), expression)
         })
         .collect();
-    if rewrites && !output_has_one_label_set_per_group {
-        return Err(invalid(
-            "a without partition over series identity needs each row's labels kept",
-        ));
-    }
+    let (columns, kept, appended) = match (rewrites, output_has_one_label_set_per_group) {
+        (false, _) | (true, true) => (columns, kept, 0),
+        (true, false) if ranks_rows => {
+            // The rows keep their label sets; each kept label-set column's
+            // rewrite is appended and partitions in its place.
+            let mut all: Vec<(String, Expression)> = (0..input.fields.len())
+                .map(|i| (input.fields[i].name.clone(), Expression::Column(i)))
+                .collect();
+            let mut partition = Vec::with_capacity(kept.len());
+            for (i, (_, expression)) in columns.into_iter().enumerate() {
+                if !kept.contains(&i) {
+                    continue;
+                }
+                match expression {
+                    Expression::Column(_) => partition.push(i),
+                    rewritten => {
+                        partition.push(all.len());
+                        all.push((format!("__without_partition_{i}"), rewritten));
+                    }
+                }
+            }
+            let appended = all.len() - input.fields.len();
+            (all, partition, appended)
+        }
+        (true, false) => {
+            return Err(invalid(
+                "a without top-k over series identity needs each row's labels kept",
+            ))
+        }
+    };
     let mut node = node.clone();
     let kept = GroupKeys::by(kept);
     match &mut node.payload {
@@ -2008,7 +2068,7 @@ fn resolve_without(
     let projection = rewrites
         .then(|| Operator::project(input.clone(), columns))
         .transpose()?;
-    Ok(Some((node, projection)))
+    Ok(Some((node, projection, appended)))
 }
 fn groups(input: &SchemaRef, groups: &GroupKeys) -> Result<Vec<usize>, Error> {
     if groups.is_without() {
