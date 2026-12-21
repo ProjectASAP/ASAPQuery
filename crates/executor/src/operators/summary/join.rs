@@ -182,11 +182,13 @@ pub(in crate::operators) fn execute<'a>(
                                     )))
                                 }
                             };
-                            let total = SketchStatistic::PointCount {
-                                key: ColumnRef::SampleValue,
-                                value: None,
+                            // The values above the threshold: those at most
+                            // +Inf less those at most it, so a NaN (above no
+                            // threshold in PromQL or SQL) is never counted.
+                            let numbers = SketchStatistic::Rank {
+                                value: f64::INFINITY,
                             };
-                            estimate(&total)?
+                            estimate(&numbers)?
                                 - estimate(&SketchStatistic::Rank { value: threshold })?
                         }
                     }
@@ -321,6 +323,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(counts, [5.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// A NaN is above no threshold (`x > T` never holds for NaN, in PromQL
+    /// or SQL), whichever end its sign ranks it at: over 1..=10 and a NaN,
+    /// still 5 values above 5.
+    #[test]
+    fn a_rank_readout_never_counts_a_nan_above_a_threshold() {
+        use crate::summary_kernels::datasketches_kll::ranked_nan;
+        let host = |h: &str| Value::Utf8(h.into());
+        for ranked_last in [false, true] {
+            let mut values: Vec<f64> = (1..=10).map(f64::from).collect();
+            values.push(ranked_nan(ranked_last));
+            let counts = counts_above(
+                kll_states(&[("a", &values)]),
+                bindings(&[(host("a"), Value::Float64(5.0))]),
+            )
+            .unwrap();
+            assert_eq!(counts, [5.0], "{ranked_last}");
+        }
     }
 
     /// Two states for one key: which one a binding row reads is ambiguous,

@@ -1,6 +1,7 @@
 //! Per-sample construction of a column of summary states, one state per
 //! group: the code the `SummaryAgg` build runs row by row, exposed so a
 //! runtime that ingests sample by sample builds the same states.
+use super::datasketches_kll::ranked_nan;
 use super::exact::ScalarState;
 use super::factory::{create_hydra_cms, create_planner_accumulator, AccumulatorUpdater};
 use super::hydra_cms::{hydra_group_name, hydra_item, hydra_weight, HydraCms, HydraCmsGroup};
@@ -41,6 +42,10 @@ pub struct StateColumnUpdater {
     /// the first: per position, the value type seen (`None` while only NULL
     /// has been). `None` before the first key.
     key_types: Option<Vec<Option<std::mem::Discriminant<Value>>>>,
+    /// Whether a NaN sample ranks above every number in a quantile sketch
+    /// (SQL's `percentile_cont` order) rather than below it (PromQL's,
+    /// the default) ([`Self::with_nan_ranked_last`]).
+    nan_ranked_last: bool,
 }
 
 /// The open states of a [`StateColumnUpdater`], by kind of family.
@@ -174,7 +179,19 @@ impl StateColumnUpdater {
             counter: counter.then(CounterOrder::default),
             memory_bytes,
             key_types: None,
+            nan_ranked_last: false,
         })
+    }
+
+    /// This updater ranking a NaN sample above every number in a quantile
+    /// sketch, as SQL's `percentile_cont` does over a relation's rows;
+    /// without it, below every number, as PromQL's `quantile_over_time`
+    /// does. Every NaN sample (not a stale marker) takes the matching sign
+    /// ([`crate::summary_kernels::datasketches_kll::ranked_nan`]), whatever
+    /// sign it arrived with; any other state reads either sign as NaN.
+    pub fn with_nan_ranked_last(mut self, nan_ranked_last: bool) -> Self {
+        self.nan_ranked_last = nan_ranked_last;
+        self
     }
 
     /// This updater taking each group's samples in any order within
@@ -339,9 +356,10 @@ impl StateColumnUpdater {
 
     /// Add one sample to `group`'s state: `value` observed at
     /// `timestamp_ms` (read only by counters). Bad input for a group never
-    /// added; an operator error when the state cannot take the value (not
-    /// finite for a sketch or a counter, outside a DDSketch's domain, a
-    /// counter sample not after the group's last applied one, or at the time
+    /// added; an operator error when the state cannot take the value (a
+    /// stale marker; NaN or ±Inf for a sketch other than KLL; outside a
+    /// DDSketch's domain; a counter sample not after the group's last
+    /// applied one, or at the time
     /// of a held one ([`Self::with_max_out_of_order_ms`])) or the family is
     /// keyed. The state is then unchanged.
     pub fn update(&mut self, group: u32, value: f64, timestamp_ms: i64) -> Result<(), Error> {
@@ -358,6 +376,14 @@ impl StateColumnUpdater {
         timestamp_ms: i64,
     ) -> Result<(), Error> {
         let index = self.index(group)?;
+        let ranked;
+        let value = match value {
+            Value::Float64(nan) if nan.is_nan() && !crate::values::is_stale_marker(*nan) => {
+                ranked = Value::Float64(ranked_nan(self.nan_ranked_last));
+                &ranked
+            }
+            value => value,
+        };
         if self
             .counter
             .as_ref()

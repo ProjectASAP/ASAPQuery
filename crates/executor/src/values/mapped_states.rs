@@ -329,7 +329,9 @@ impl MappedSketches {
                 let view = KllView::from_bytes(bytes).expect(WRITTEN);
                 match (view.count(), (0.0..=1.0).contains(q)) {
                     (0, _) => Ok(None),
-                    (_, true) => Ok(Some(view.quantile(*q))),
+                    (_, true) => Ok(Some(
+                        crate::summary_kernels::datasketches_kll::unsigned_nan(view.quantile(*q)),
+                    )),
                     (_, false) => Err("quantile must be in [0, 1]".into()),
                 }
             }
@@ -675,6 +677,33 @@ mod tests {
                 _ => unreachable!(),
             })
             .collect()
+    }
+
+    /// A sealed KLL read in place answers a NaN as `f64::NAN`, whatever sign
+    /// ranked it (below every number here, PromQL's order), as the owned
+    /// sketch does, so no comparison downstream sees the sign.
+    #[test]
+    fn a_kll_view_reads_a_nan_back_without_its_sign() {
+        let family = FieldDataType::Sketch(SketchAlgorithm::KLL);
+        let mut updater =
+            StateColumnUpdater::new(&family, Some(&SketchParams::Kll { k: 200 })).unwrap();
+        updater.ensure_groups(1).unwrap();
+        for value in [
+            crate::summary_kernels::datasketches_kll::ranked_nan(false),
+            1.0,
+            2.0,
+        ] {
+            updater.update(0, value, 0).unwrap();
+        }
+        let column = updater.seal();
+        let StateStorage::Mapped(mapped) = column.storage() else {
+            panic!("a sealed KLL column is held in its view layout")
+        };
+        let rank_0 = mapped
+            .estimate(0, &SketchStatistic::Quantile { q: 0.0 })
+            .unwrap()
+            .unwrap();
+        assert!(rank_0.is_nan() && rank_0.is_sign_positive());
     }
 
     /// A filter keeping one row of a sealed 10,000-state window copies that

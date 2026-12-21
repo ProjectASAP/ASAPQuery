@@ -229,6 +229,11 @@ enum Kind {
         /// Only a build with no groups; `false` (no output row) by default.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         emit_empty_global: bool,
+        /// Whether a NaN value ranks above every number in a quantile
+        /// sketch, as SQL's `percentile_cont` ranks it over a relation's
+        /// rows; below every number (PromQL's order) by default.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nan_ranked_last: bool,
     },
     /// One keyed state per group whose items take a row weight, e.g. a CMS
     /// with heap (built by [`Operator::per_group_keyed_summary_build`]).

@@ -22,6 +22,7 @@ mod planspace_series_identity_heap;
 mod precompute_population;
 mod promql_binary;
 mod promql_values;
+mod quantile_sketch_nan;
 mod raw_scan;
 mod sql_relational_operators;
 mod state_column_updater;

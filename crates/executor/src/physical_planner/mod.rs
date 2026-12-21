@@ -1723,6 +1723,7 @@ fn summary_agg_build(
             groups,
         )?
         .with_emit_empty_global(global && over_relation, None)
+        .map(|build| build.with_nan_ranked_last(over_relation))
     };
     if matches!(
         family,

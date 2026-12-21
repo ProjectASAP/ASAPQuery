@@ -72,7 +72,7 @@ pub(crate) fn distinct_item(value: &crate::values::Value) -> Result<DistinctItem
     use crate::values::Value;
     Ok(match value {
         Value::Null => DistinctItem::Skipped,
-        // A sample must be finite, as every sketch kernel requires.
+        // A sample must be finite: NaN and ±Inf have no item hash.
         Value::Float64(value) => {
             finite_input(*value)?;
             DistinctItem::Sample(*value)
@@ -86,10 +86,12 @@ pub(crate) fn distinct_item(value: &crate::values::Value) -> Result<DistinctItem
 /// The default input rule of a sketch kernel: the value must be finite.
 /// Unlike an exact state, a sketch has no answer over a NaN sample within
 /// its error bound: PromQL ranks NaN below every number
-/// (`quantile_over_time(0.5, …)` of NaN, 1, 3 is 1), which a KLL or
-/// DDSketch holds no rank for, and skipping it would shift every rank by
-/// up to the NaN count. So the update fails rather than answer outside
-/// the accuracy target.
+/// (`quantile_over_time(0.5, …)` of NaN, 1, 3 is 1) and SQL above every
+/// number, which a DDSketch holds no rank for, and skipping it would shift
+/// every rank by up to the NaN count. So the update fails rather than
+/// answer outside the accuracy target. A KLL ranks NaN and takes it
+/// ([`KllAccumulatorUpdater`]); a Hydra-KLL, whose cells colliding keys
+/// share, still refuses it.
 pub(crate) fn finite_input(value: f64) -> Result<(), String> {
     if value.is_finite() {
         Ok(())
@@ -113,14 +115,14 @@ pub(crate) fn exact_accumulator_input(value: f64) -> Result<(), String> {
 /// An error when `value` is a Prometheus stale marker. A stale marker ends
 /// a series and is not a sample: the `TimeRange` a chain builds over its
 /// time series' `Scan` drops it before any accumulator sees it. One that
-/// reaches an exact sum, count, min or max means the chain read the series
+/// reaches an exact sum, count, min or max, or a KLL, means the chain read the series
 /// through another operator (a `Filter` or a `Project` that copies the
 /// value), and it would turn `sum_over_time` into NaN or add one to
 /// `count_over_time` silently.
 fn not_a_stale_marker(value: f64) -> Result<(), String> {
     if is_stale_marker(value) {
         Err(
-            "a stale marker reached an exact accumulator: its chain must read the time \
+            "a stale marker reached a summary accumulator: its chain must read the time \
              series' Scan, whose TimeRange drops stale markers"
                 .to_string(),
         )
@@ -220,6 +222,15 @@ impl KllAccumulatorUpdater {
 }
 
 impl AccumulatorUpdater for KllAccumulatorUpdater {
+    /// Any value but a stale marker: a KLL ranks ±Inf at the ends and a
+    /// NaN by its sign, which the build sets to the language's order
+    /// (below every number for PromQL, above for SQL:
+    /// [`DatasketchesKLLAccumulator::update`]), so a NaN sample answers as
+    /// the exact plan does instead of failing the run.
+    fn validate_single_input(&self, value: f64) -> Result<(), String> {
+        not_a_stale_marker(value)
+    }
+
     fn update_single(&mut self, value: f64, _timestamp_ms: i64) -> Result<(), String> {
         self.acc.update(value);
         Ok(())

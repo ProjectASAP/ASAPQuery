@@ -293,10 +293,25 @@ impl Operator {
                 groups,
                 filter: None,
                 emit_empty_global: false,
+                nan_ranked_last: false,
             },
             inputs: vec![input],
             output: schema(fields),
         })
+    }
+    /// With `nan_ranked_last`, a per-group build ranks a NaN value above
+    /// every number in a quantile sketch, as SQL's `percentile_cont` ranks
+    /// it over a relation's rows; otherwise below every number, as PromQL
+    /// does. Any other operator is returned as it is.
+    pub fn with_nan_ranked_last(mut self, nan_ranked_last: bool) -> Self {
+        if let Kind::PerGroupSummaryBuild {
+            nan_ranked_last: slot,
+            ..
+        } = &mut self.kind
+        {
+            *slot = nan_ranked_last;
+        }
+        self
     }
     pub fn summary_merge(
         input: SchemaRef,
@@ -479,6 +494,7 @@ pub(super) fn execute<'a>(
             groups,
             filter,
             emit_empty_global,
+            nan_ranked_last,
         } => Ok(futures::stream::once(async move {
             build_per_group_summary(
                 input,
@@ -490,6 +506,7 @@ pub(super) fn execute<'a>(
                     groups,
                     filter: filter.as_deref(),
                     emit_empty_global: *emit_empty_global,
+                    nan_ranked_last: *nan_ranked_last,
                 },
                 &input_schema,
                 &output,
@@ -640,6 +657,8 @@ struct PerGroupBuild<'a> {
     /// Whether an empty input still has the global group (SQL; not PromQL):
     /// the kind's `emit_empty_global`.
     emit_empty_global: bool,
+    /// The kind's `nan_ranked_last`.
+    nan_ranked_last: bool,
 }
 
 /// One state per group, updated row by row through the family's
@@ -656,7 +675,8 @@ async fn build_per_group_summary(
         .filter
         .map(|filter| filter.at_evaluation_time(context));
     let mut table = GroupTable::new(build.groups.to_vec());
-    let mut updater = StateColumnUpdater::new(build.family, build.parameters)?;
+    let mut updater = StateColumnUpdater::new(build.family, build.parameters)?
+        .with_nan_ranked_last(build.nan_ranked_last);
     if let Some(max_out_of_order_ms) = context.max_out_of_order_ms() {
         updater = updater.with_max_out_of_order_ms(max_out_of_order_ms);
     }

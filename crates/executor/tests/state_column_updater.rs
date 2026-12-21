@@ -871,3 +871,29 @@ fn hydra_updates_keep_the_kernel_input_contract() {
         Err(asap_executor::Error::Invalid(_))
     ));
 }
+
+// A NaN sample takes the sign of the order its updater ranks NaN in,
+// whatever sign it arrives with: Prometheus' NaN (bits 0x7ff8000000000001,
+// sign clear) ranks below every number in a KLL by default (PromQL's
+// order, rank 0 is NaN) and above every number with `with_nan_ranked_last`
+// (SQL's, rank 0 is 1), as the batch build ranks it.
+#[test]
+fn a_per_sample_nan_ranks_by_its_updater_not_its_sign() {
+    let family = FieldDataType::Sketch(SketchAlgorithm::KLL);
+    let prometheus_nan = f64::from_bits(0x7ff8_0000_0000_0001);
+    let quantiles = |nan_ranked_last: bool| {
+        let mut updater = StateColumnUpdater::new(&family, Some(&SketchParams::Kll { k: 200 }))
+            .unwrap()
+            .with_nan_ranked_last(nan_ranked_last);
+        updater.ensure_groups(1).unwrap();
+        for value in [1.0, prometheus_nan, 2.0] {
+            updater.update(0, value, 0).unwrap();
+        }
+        let state = updater.seal().state(0);
+        [0.0, 1.0].map(|q| state.estimate(&SketchStatistic::Quantile { q }).unwrap())
+    };
+    let promql = quantiles(false);
+    assert!(promql[0].is_nan() && promql[1] == 2.0, "{promql:?}");
+    let sql = quantiles(true);
+    assert!(sql[0] == 1.0 && sql[1].is_nan(), "{sql:?}");
+}
