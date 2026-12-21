@@ -16,8 +16,11 @@ pub mod test_support;
 
 use asap_planner::{
     plan_installable, CostInputs, DeploymentCapabilities, FrontendInput, InstallablePlan,
-    InstallablePlanError, PlanningModels, PlanningWorkload, SelectedPlanReport, UserInput,
+    InstallablePlanError, PlanningModels, PlanningWorkload, SelectedPlanReport, SqlCatalog,
+    UserInput,
 };
+use asap_types::ir::schema::{DataType, Field, Schema};
+use asap_types::workload::QueryLanguage;
 
 /// What the backend gives the Planner about its deployment. The Planner
 /// selects; these only say what can run and what it costs.
@@ -31,6 +34,40 @@ pub struct DeploymentInputs {
     /// Accept every query output regardless of its accuracy guarantee:
     /// candidates are compared on cost alone.
     pub ignore_accuracy_guarantees: bool,
+    /// The tables a SQL workload's queries read.
+    pub sql_tables: Vec<SqlTable>,
+}
+
+/// A SQL table over a stored metric of the same name: one row per
+/// sample, with its time, its `value` (`Float64`) and the label columns'
+/// values (`Utf8`, empty where a series lacks the label), as ASAPQuery's
+/// SQL schema declares a table (time, value and metadata columns).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlTable {
+    pub name: String,
+    pub time_column: String,
+    pub label_columns: Vec<String>,
+}
+
+/// The SQL catalog of `tables`: each table's columns are its time column
+/// (its time index), `value`, then its label columns.
+pub fn sql_catalog(tables: &[SqlTable]) -> SqlCatalog {
+    tables.iter().fold(SqlCatalog::new(), |catalog, table| {
+        let columns = [
+            Field::plain(&table.time_column, DataType::Timestamp, false),
+            Field::plain("value", DataType::Float64, false),
+        ]
+        .into_iter()
+        .chain(
+            table
+                .label_columns
+                .iter()
+                .map(|label| Field::plain(label, DataType::Utf8, false)),
+        )
+        .collect();
+        catalog.with_table(&table.name, Schema::with_time_index(columns, 0, vec![]))
+    })
 }
 
 impl Default for DeploymentInputs {
@@ -41,6 +78,7 @@ impl Default for DeploymentInputs {
             deployment_capabilities: backend_capabilities(),
             cost_inputs: CostInputs::default(),
             ignore_accuracy_guarantees: false,
+            sql_tables: Vec::new(),
         }
     }
 }
@@ -59,9 +97,10 @@ pub enum PlanError {
 
 /// Plans `workload` with the Planner (frontend and Stages 1–3) and returns
 /// the plan Stage 3 selected, ready to install, with Stage 3's report of
-/// it. Only PromQL workloads are planned. The Planner rejects every
-/// candidate that needs more than `inputs.deployment_capabilities` and
-/// refuses a plan its executor cannot compile.
+/// it. A SQL workload's queries read `inputs.sql_tables`. The Planner
+/// rejects every candidate that needs more than
+/// `inputs.deployment_capabilities` and refuses a plan its executor cannot
+/// compile.
 pub fn plan_workload(
     workload: &PlanningWorkload,
     inputs: &DeploymentInputs,
@@ -70,9 +109,12 @@ pub fn plan_workload(
         .with_deployment_capabilities(&inputs.deployment_capabilities)
         .with_cost_inputs(&inputs.cost_inputs)
         .with_ignore_accuracy_guarantees(inputs.ignore_accuracy_guarantees);
-    let input = UserInput::new(workload, FrontendInput::Promql, models);
-    // Only the SQL frontend awaits anything; PromQL planning completes on
-    // its first poll.
+    let catalog = sql_catalog(&inputs.sql_tables);
+    let frontend = match workload.query_workload.language {
+        QueryLanguage::SQL(_) => FrontendInput::Sql { catalog: &catalog },
+        _ => FrontendInput::Promql,
+    };
+    let input = UserInput::new(workload, frontend, models);
     Ok(futures::executor::block_on(plan_installable(input))?)
 }
 

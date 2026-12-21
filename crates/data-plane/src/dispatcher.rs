@@ -13,9 +13,11 @@ use std::sync::{Arc, OnceLock};
 
 use common::{
     Answer, AnswerSource, EngineQueryResult, InstalledPlan, PhysicalASAPNodeId, PlanId,
-    QueryEngineError, QueryLanguage, QueryRequest, QueryResult,
+    QueryEngineError, QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect,
 };
 use query::{ExecutorQueryEngine, Unanswered};
+
+use crate::sql_window::WindowedSql;
 
 /// Why the plan did not answer a query (the dispatcher's `Err`); the query
 /// falls back.
@@ -28,6 +30,9 @@ pub(crate) enum NotAnswerableReason {
     NotReady(String),
     /// The engine failed to run the query.
     EngineError(QueryEngineError),
+    /// The client asked for its answer in a format the route does not
+    /// write the plan's answers in: which.
+    Format(String),
 }
 
 impl NotAnswerableReason {
@@ -46,6 +51,9 @@ impl NotAnswerableReason {
             Self::Unmatched => format!("the installed plan has no query {:?}", query.trim()),
             Self::NotReady(reason) => reason,
             Self::EngineError(error) => error.message,
+            Self::Format(format) => {
+                format!("the plan's answers are written as TabSeparated, not {format}")
+            }
         }
     }
 }
@@ -69,11 +77,11 @@ impl Fallback {
                 reason: reason.into_message(query),
             },
             NotAnswerableReason::Unmatched => Self::Forward { reason: None },
-            NotAnswerableReason::NotReady(_) | NotAnswerableReason::EngineError(_) => {
-                Self::Forward {
-                    reason: Some(reason.into_message(query)),
-                }
-            }
+            NotAnswerableReason::NotReady(_)
+            | NotAnswerableReason::EngineError(_)
+            | NotAnswerableReason::Format(_) => Self::Forward {
+                reason: Some(reason.into_message(query)),
+            },
         }
     }
 }
@@ -83,6 +91,9 @@ struct Planned {
     id: PlanId,
     /// Each query text, trimmed, and its root, in plan order.
     queries: Vec<(String, PhysicalASAPNodeId)>,
+    /// Each query text that parses as SQL, with its time bounds taken out,
+    /// and its root, in plan order.
+    sql_queries: Vec<(WindowedSql, PhysicalASAPNodeId)>,
 }
 
 /// Resolves and runs queries; set up by the plan installer.
@@ -101,16 +112,21 @@ impl QueryDispatcher {
 
     /// Matches queries against `plan` from now on (v1: the first plan).
     pub(crate) fn install(&self, plan: &InstalledPlan) {
-        let queries = plan
+        let queries: Vec<_> = plan
             .plan
             .query_texts
             .iter()
             .zip(&plan.plan.dag.roots)
             .map(|(query, &root)| (query.trim().to_string(), root))
             .collect();
+        let sql_queries = queries
+            .iter()
+            .filter_map(|(query, root)| Some((WindowedSql::parse(query)?, *root)))
+            .collect();
         let _ = self.plan.set(Planned {
             id: plan.id,
             queries,
+            sql_queries,
         });
     }
 
@@ -123,6 +139,23 @@ impl QueryDispatcher {
         Some(AnswerSource::Planned {
             plan: plan.id,
             root: *root,
+        })
+    }
+
+    /// The plan root answering the ClickHouse SQL `query`, received at
+    /// `now_ms`, and the time to evaluate it at: the first planned SQL
+    /// query that is `query` but for its window's time
+    /// ([`WindowedSql::evaluation_time_ms`]).
+    fn resolve_sql(&self, query: &str, now_ms: i64) -> Option<(AnswerSource, i64)> {
+        let plan = self.plan.get()?;
+        let request = WindowedSql::parse(query)?;
+        plan.sql_queries.iter().find_map(|(planned, root)| {
+            let time_ms = planned.evaluation_time_ms(&request, now_ms)?;
+            let source = AnswerSource::Planned {
+                plan: plan.id,
+                root: *root,
+            };
+            Some((source, time_ms))
         })
     }
 
@@ -157,22 +190,37 @@ impl QueryDispatcher {
             .map_err(NotAnswerableReason::new)
     }
 
-    /// `request` through [`ExecutorQueryEngine::execute`]. Only a PromQL query can
-    /// be the plan's: the control plane plans PromQL workloads only, and
-    /// the data plane stores time series only, which SQL and Query DSL
-    /// plans do not read. A query in another language is unmatched, even
-    /// when its text equals a planned query's.
+    /// `request` through [`ExecutorQueryEngine::execute`]. A PromQL query
+    /// is the plan's when its text is a planned one; an instant ClickHouse
+    /// SQL query when it is a planned SQL query but for its window's time,
+    /// and runs at its window's end ([`Self::resolve_sql`]). Any other
+    /// query is unmatched, even when its text equals a planned query's.
     pub async fn dispatch(
         &self,
         request: &QueryRequest,
     ) -> Result<QueryResult, NotAnswerableReason> {
-        if request.language != QueryLanguage::PromQL {
-            return Err(NotAnswerableReason::Unmatched);
-        }
-        let Some(source) = self.resolve(&request.query) else {
+        let resolved = match (&request.language, request.eval) {
+            (QueryLanguage::PromQL, _) => self
+                .resolve(&request.query)
+                .map(|source| (source, request.clone())),
+            (QueryLanguage::SQL(SqlDialect::ClickhouseSQL), QueryEval::Instant { time_ms }) => self
+                .resolve_sql(&request.query, time_ms)
+                .map(|(source, time_ms)| {
+                    let eval = QueryEval::Instant { time_ms };
+                    (
+                        source,
+                        QueryRequest {
+                            eval,
+                            ..request.clone()
+                        },
+                    )
+                }),
+            _ => None,
+        };
+        let Some((source, request)) = resolved else {
             return Err(NotAnswerableReason::Unmatched);
         };
-        match self.engine.execute(&source, request).await {
+        match self.engine.execute(&source, &request).await {
             Ok(EngineQueryResult::Ready { result }) => Ok(result),
             Ok(EngineQueryResult::NotReady) => Err(NotAnswerableReason::NotReady(
                 "the stored data does not cover the query, or the plan changed".into(),

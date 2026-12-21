@@ -83,6 +83,29 @@ pub fn credential_headers(
     .collect()
 }
 
+/// The output format a request asks for, by its URL query's
+/// `default_format` or its `X-ClickHouse-Format` header (`header` reads a
+/// header by its lowercase name); `None` for ClickHouse's default,
+/// TabSeparated. A `FORMAT` clause is part of the query text.
+pub fn requested_format(
+    url_query: Option<&str>,
+    header: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    header("x-clickhouse-format").or_else(|| {
+        form_urlencoded::parse(url_query.unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == "default_format")
+            .map(|(_, format)| format.into_owned())
+    })
+}
+
+/// Whether `format` names TabSeparated, the format [`tab_separated`]
+/// writes.
+pub fn is_tab_separated(format: &str) -> bool {
+    ["TabSeparated", "TSV"]
+        .iter()
+        .any(|name| format.eq_ignore_ascii_case(name))
+}
+
 /// A result a TabSeparated body cannot hold (a range or a scalar).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("a ClickHouse response cannot hold a {0} result")]
@@ -173,6 +196,25 @@ mod tests {
             query: query.into(),
             eval: QueryEval::Instant { time_ms: now_ms },
         }
+    }
+
+    /// The requested format comes from `X-ClickHouse-Format`, else the URL
+    /// query's `default_format`; TabSeparated under either of its names.
+    #[test]
+    fn reads_the_requested_format() {
+        let none = |_: &str| None;
+        let json_header = |name: &str| (name == "x-clickhouse-format").then(|| "JSON".to_string());
+        assert_eq!(requested_format(Some("query=x"), none), None);
+        assert_eq!(
+            requested_format(Some("default_format=CSV"), none).as_deref(),
+            Some("CSV")
+        );
+        assert_eq!(
+            requested_format(Some("default_format=CSV"), json_header).as_deref(),
+            Some("JSON")
+        );
+        assert!(is_tab_separated("TSV") && is_tab_separated("tabseparated"));
+        assert!(!is_tab_separated("TabSeparatedWithNames") && !is_tab_separated("JSON"));
     }
 
     /// From ASAPQuery's `test_parse_get_request`, `test_parse_post_request_form`

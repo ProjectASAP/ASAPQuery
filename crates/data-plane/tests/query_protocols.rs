@@ -1,9 +1,10 @@
 //! The ClickHouse (`/clickhouse/query`) and Elasticsearch (`/_sql`,
 //! `/_search`) query routes: each request goes through the dispatcher,
 //! and what the plan does not answer reaches that protocol's server
-//! through its `common::FallbackClient`. The control plane plans PromQL
-//! only, so every such query is forwarded, even one whose text is a
-//! planned PromQL query.
+//! through its `common::FallbackClient`. The plan here is a PromQL plan,
+//! so every such query is forwarded, even one whose text is a planned
+//! PromQL query, except in [`an_unplanned_sql_query_is_forwarded`] (SQL
+//! plans answered on the ClickHouse route: `planner_executor_parity.rs`).
 
 mod common;
 
@@ -69,7 +70,7 @@ async fn upstream(received: Received) -> String {
         answer
     }
     let app = Router::new()
-        .route("/", post(record))
+        .route("/", post(record).get(record))
         .route("/_sql", post(record))
         .route("/:index/_search", post(record))
         .with_state(received);
@@ -280,19 +281,85 @@ async fn clickhouse_recording_headers(received: ReceivedCredentials) -> String {
     format!("http://{address}")
 }
 
-/// ClickHouse runs an HTTP `GET` read-only. The data plane would forward
-/// it as a `POST`, which ClickHouse runs read-write, so a `GET` is refused
-/// with 405 and nothing reaches ClickHouse.
+/// ClickHouse runs an HTTP `GET` read-only, so a query received by `GET`
+/// is forwarded by `GET`, the query in the URL, for ClickHouse to apply
+/// its own rule.
 #[tokio::test]
-async fn a_clickhouse_get_is_refused_and_not_forwarded() {
+async fn a_clickhouse_get_is_forwarded_as_a_get() {
     let received = Received::default();
     let app = app(&upstream(received.clone()).await);
     let drop_table = Request::get("/clickhouse/query?query=DROP%20TABLE%20t")
         .body(Body::empty())
         .unwrap();
     let (status, _, execution, _) = send(&app, drop_table).await;
-    assert_eq!((status, execution), (StatusCode::METHOD_NOT_ALLOWED, None));
-    assert!(received.lock().unwrap().is_empty());
+    assert_eq!(
+        (status, execution.as_deref()),
+        (StatusCode::OK, Some("forwarded"))
+    );
+    let received = received.lock().unwrap();
+    assert_eq!(
+        (received[0].0.as_str(), received[0].2.as_str()),
+        ("/?database=metrics&query=DROP+TABLE+t", "")
+    );
+}
+
+/// With a SQL plan, a SQL query it does not hold (here a longer window)
+/// is forwarded to ClickHouse, and ClickHouse's answer returned.
+#[tokio::test]
+async fn an_unplanned_sql_query_is_forwarded() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sql");
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    let workload: asap_planner::PlanningWorkload =
+        serde_json::from_str(&read("absolute-bound.json")).unwrap();
+    let inputs = control_plane::DeploymentInputs {
+        sql_tables: serde_json::from_str(&read("tables.json")).unwrap(),
+        ..control_plane::DeploymentInputs::default()
+    };
+    let (plan, _) = control_plane::plan_workload(&workload, &inputs).unwrap();
+    let received = Received::default();
+    let url = upstream(received.clone()).await;
+    let timeout = Duration::from_secs(5);
+    let state = DataPlane::with_options(
+        serde_json::to_string(&plan).unwrap(),
+        url.clone(),
+        options(),
+    )
+    .unwrap()
+    .with_clickhouse_fallback(ClickHouseHttpFallback::new(&url, "metrics", timeout))
+    .unwrap();
+    let app = router(Arc::new(state));
+    let unplanned = plan.query_texts[0].replace("-10", "-20");
+    assert_ne!(unplanned, plan.query_texts[0]);
+    let request = Request::post("/clickhouse/query")
+        .body(Body::from(unplanned.clone()))
+        .unwrap();
+    let tsv = Some("text/tab-separated-values; charset=UTF-8".to_string());
+    assert_eq!(
+        send(&app, request).await,
+        (
+            StatusCode::OK,
+            tsv,
+            Some("forwarded".to_string()),
+            b"1\n".to_vec()
+        )
+    );
+    assert_eq!(received.lock().unwrap()[0].2, unplanned);
+}
+
+/// `/clickhouse/ping` answers as ASAPQuery's ClickHouse adapter does,
+/// with or without a ClickHouse server.
+#[tokio::test]
+async fn clickhouse_ping_answers() {
+    let without = router(Arc::new(data_plane()));
+    let ping = Request::get("/clickhouse/ping")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _, body) = send(&without, ping).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"status": "ok", "adapter": "ClickHouseHTTP", "version": "1.0.0"})
+    );
 }
 
 /// ClickHouse credentials reach ClickHouse: the `X-ClickHouse-User` and
@@ -399,13 +466,23 @@ async fn elasticsearch_queries_are_answered_by_elasticsearch() {
     assert_eq!(received[1].2, search);
 }
 
-/// Without a server for a protocol its routes are not served (404, as
-/// before); `--no-forward` refuses either server; an unreachable server is
-/// 502.
+/// Without a ClickHouse server, a query the plan does not answer is
+/// refused (501, as ASAPQuery answers a query it does not support);
+/// without an Elasticsearch server its routes are not
+/// served (404, as before); `--no-forward` refuses either server; an
+/// unreachable server is 502.
 #[tokio::test]
 async fn protocol_routes_need_their_server() {
     let without = router(Arc::new(data_plane()));
-    for uri in ["/clickhouse/query?query=SELECT%201", "/_sql", "/_search"] {
+    let request = Request::post("/clickhouse/query?query=SELECT%201")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, execution, _) = send(&without, request).await;
+    assert_eq!(
+        (status, execution.as_deref()),
+        (StatusCode::NOT_IMPLEMENTED, Some("refused"))
+    );
+    for uri in ["/_sql", "/_search"] {
         let request = Request::post(uri).body(Body::empty()).unwrap();
         assert_eq!(
             send(&without, request).await.0,

@@ -1109,11 +1109,7 @@ impl DataStore for RunStore {
         request: &RawDataRequest,
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let Source::TimeSeries { metric } = source else {
-            return Err(Error::Invalid(format!(
-                "the data plane stores time series only, not {source:?}"
-            )));
-        };
+        let metric = stored_metric(source);
         let mut batches = Vec::new();
         for shard in self.raw_data.iter() {
             let read = shard.read(
@@ -2503,13 +2499,23 @@ pub fn scanned_metrics<'a>(
     nodes
         .into_iter()
         .filter_map(|node| match &node.payload {
-            Operator::NonASAP(NonASAPOp::Scan {
-                source: Source::TimeSeries { metric },
-                ..
-            }) => Some(metric.clone()),
+            Operator::NonASAP(NonASAPOp::Scan { source, .. }) => {
+                Some(stored_metric(source).to_string())
+            }
             _ => None,
         })
         .collect()
+}
+
+/// The stored metric a `Scan` of `source` reads: a time series' metric,
+/// or the metric a SQL table names. The data plane stores time series
+/// only; a table's rows are its metric's samples, each with its time, its
+/// `value` and its labels as the table's other columns ([`column_kind`]).
+pub fn stored_metric(source: &Source) -> &str {
+    match source {
+        Source::TimeSeries { metric } => metric,
+        Source::Table { table_ref } => table_ref,
+    }
 }
 
 #[cfg(test)]

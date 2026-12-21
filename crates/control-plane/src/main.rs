@@ -23,7 +23,7 @@ struct Args {
         requires = "collector_capabilities",
         conflicts_with_all = [
             "workload", "out", "report", "deployment_capabilities", "cost_inputs",
-            "measured_operation_costs", "ignore_accuracy_guarantees",
+            "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
         ]
     )]
     plan: Option<PathBuf>,
@@ -62,6 +62,10 @@ struct Args {
     /// apply.
     #[arg(long)]
     ignore_accuracy_guarantees: bool,
+    /// The tables a SQL workload reads (JSON): a list of `{"name",
+    /// "time_column", "label_columns"}`, each a stored metric's samples.
+    #[arg(long)]
+    sql_tables: Option<PathBuf>,
     /// Where to write the plan the data plane installs.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -139,6 +143,9 @@ fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallableP
         inputs.cost_inputs.measured_operation_costs = read_json(path)?;
     }
     inputs.ignore_accuracy_guarantees = args.ignore_accuracy_guarantees;
+    if let Some(path) = &args.sql_tables {
+        inputs.sql_tables = read_json(path)?;
+    }
     let (plan, report) = plan_workload(&workload, &inputs)?;
     save_plan(&plan, out)?;
     if let Some(path) = &args.report {

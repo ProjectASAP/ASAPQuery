@@ -1,7 +1,7 @@
 //! Backend data plane: receives Prometheus Remote Write samples (and
-//! VictoriaMetrics Remote Write and OTLP) and serves the Prometheus query
-//! API for an installed plan (and, when their servers are given, the
-//! ClickHouse and Elasticsearch query APIs).
+//! VictoriaMetrics Remote Write and OTLP) and serves the Prometheus and
+//! ClickHouse query APIs for an installed plan (and, when its server is
+//! given, the Elasticsearch query APIs).
 //!
 //! The protocols are adapters: `prometheus_remote_write`,
 //! `victoriametrics_remote_write` and `otlp` decode ingest requests
@@ -32,6 +32,7 @@ mod installer;
 mod metrics_endpoint;
 pub mod raw_forward;
 pub mod remote_write;
+mod sql_window;
 #[cfg(test)]
 mod test_support;
 
@@ -45,6 +46,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use clickhouse_http::fallback::ClickHouseHttpFallback;
 use common::{FallbackClient, QueryRequest, QueryResult};
 use dispatcher::{Fallback, NotAnswerableReason};
 use engine::{EngineHandle, EngineOptions};
@@ -79,9 +81,9 @@ pub struct DataPlane {
     /// Forward mode: delivers accepted Remote Write bodies to the raw store,
     /// which also answers what the plan does not. `None`: off.
     pub raw_forward: Option<raw_forward::RawForwarder>,
-    /// The ClickHouse server that answers `/clickhouse/query`; `None`: the
-    /// route is not served.
-    clickhouse_fallback: Option<Arc<dyn FallbackClient>>,
+    /// The ClickHouse server that answers the `/clickhouse/query` queries
+    /// the plan does not; `None`: they are refused.
+    clickhouse_fallback: Option<ClickHouseFallback>,
     /// The Elasticsearch server that answers `/_sql` and `/_search`;
     /// `None`: the routes are not served.
     elastic_fallback: Option<Arc<dyn FallbackClient>>,
@@ -122,19 +124,22 @@ impl DataPlane {
         })
     }
 
-    /// Serves ClickHouse's query route, `/clickhouse/query`, forwarding
-    /// every query the plan does not answer to `fallback`. Refused with
+    /// Forwards every `/clickhouse/query` query the plan does not answer
+    /// to `fallback`, a query received by `GET` sent by `GET`. Refused with
     /// `--no-forward`, which forbids forwarding.
     pub fn with_clickhouse_fallback(
         mut self,
-        fallback: impl FallbackClient + 'static,
+        fallback: ClickHouseHttpFallback,
     ) -> anyhow::Result<Self> {
         if self.no_forward {
             anyhow::bail!(
                 "--clickhouse-url forwards unplanned queries, which --no-forward refuses"
             );
         }
-        self.clickhouse_fallback = Some(Arc::new(fallback));
+        self.clickhouse_fallback = Some(ClickHouseFallback {
+            get: Arc::new(fallback.by_get()),
+            post: Arc::new(fallback),
+        });
         Ok(self)
     }
 
@@ -212,22 +217,18 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             )
             .route("/v1/metrics", post(write_otlp).layer(write_body_limit))
     };
-    // Each protocol's query routes, served only with its fallback, so
-    // without one the path is as before (404, or proxied in forward mode).
+    // ClickHouse's routes, as ASAPQuery serves them: a planned SQL query
+    // is answered from the plan, with or without a ClickHouse server.
+    let router = router
+        .route(
+            "/clickhouse/query",
+            get(clickhouse_get).post(clickhouse_post),
+        )
+        .route("/clickhouse/ping", get(clickhouse_ping));
+    // Elasticsearch's query routes, served only with its fallback, so
+    // without one the paths are as before (404, or proxied in forward
+    // mode).
     let mut router = router.with_state(state.clone());
-    if let Some(fallback) = state.clickhouse_fallback.clone() {
-        let route = FallbackRoute {
-            plane: state.clone(),
-            fallback,
-        };
-        router = router.merge(
-            Router::new()
-                // POST only: ClickHouse runs a GET read-only, and the
-                // fallback forwards every query as a POST.
-                .route("/clickhouse/query", post(clickhouse_query))
-                .with_state(route),
-        );
-    }
     if let Some(fallback) = state.elastic_fallback.clone() {
         let route = FallbackRoute {
             plane: state.clone(),
@@ -251,14 +252,61 @@ struct FallbackRoute {
     fallback: Arc<dyn FallbackClient>,
 }
 
-/// `POST /clickhouse/query` (ASAPQuery's ClickHouse route): the query
-/// ([`clickhouse_http::parse_query`]), evaluated now. Answered from the
-/// plan as TabSeparated, or forwarded to ClickHouse with the client's
-/// credentials ([`clickhouse_http::credential_headers`],
-/// [`answer_or_forward`]); 400 without a query; 405 for a `GET`.
-async fn clickhouse_query(
-    State(route): State<FallbackRoute>,
+/// The ClickHouse server's clients: a query received by `GET` is
+/// forwarded by `GET`, so ClickHouse applies its own rule for a `GET`
+/// (read-only); the others by `POST`.
+struct ClickHouseFallback {
+    get: Arc<dyn FallbackClient>,
+    post: Arc<dyn FallbackClient>,
+}
+
+/// `GET /clickhouse/query`: as [`clickhouse_post`], forwarded by `GET`.
+async fn clickhouse_get(
+    State(plane): State<Arc<DataPlane>>,
     RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let fallback = plane
+        .clickhouse_fallback
+        .as_ref()
+        .map(|fallback| fallback.get.clone());
+    clickhouse_query(&plane, fallback, query, headers, Bytes::new()).await
+}
+
+/// `POST /clickhouse/query` (ASAPQuery's ClickHouse route): the query
+/// ([`clickhouse_http::parse_query`]), received now. Answered from the
+/// plan as TabSeparated ([`dispatcher`] matches a planned SQL query
+/// whatever absolute time its window is written with), forwarded to
+/// ClickHouse with the client's credentials
+/// ([`clickhouse_http::credential_headers`], [`answer_or_forward`]), or,
+/// without a ClickHouse server, refused (501, the reason as text, as
+/// ASAPQuery answers a query it does not support); 400 without a query. A
+/// query asking for another format than TabSeparated (`default_format`,
+/// `X-ClickHouse-Format`) is not answered from the plan; the format is
+/// forwarded.
+async fn clickhouse_post(
+    State(plane): State<Arc<DataPlane>>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let fallback = plane
+        .clickhouse_fallback
+        .as_ref()
+        .map(|fallback| fallback.post.clone());
+    clickhouse_query(&plane, fallback, query, headers, body).await
+}
+
+/// `GET /clickhouse/ping`: up, as ASAPQuery's ClickHouse adapter answers.
+async fn clickhouse_ping() -> Response {
+    let body = serde_json::json!({"status": "ok", "adapter": "ClickHouseHTTP", "version": "1.0.0"});
+    axum::Json(body).into_response()
+}
+
+async fn clickhouse_query(
+    plane: &Arc<DataPlane>,
+    fallback: Option<Arc<dyn FallbackClient>>,
+    query: Option<String>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -279,12 +327,29 @@ async fn clickhouse_query(
         Ok(request) => request,
         Err(missing) => return (StatusCode::BAD_REQUEST, missing.to_string()).into_response(),
     };
-    let credentials = clickhouse_http::credential_headers(query.as_deref(), header);
-    answer_or_forward(&route, &request, &credentials, |result| {
+    let format = clickhouse_http::requested_format(query.as_deref(), header);
+    let mut forwarded_headers = clickhouse_http::credential_headers(query.as_deref(), header);
+    if let Some(format) = &format {
+        forwarded_headers.push(("X-ClickHouse-Format".into(), format.clone()));
+    }
+    let encode = |result: &QueryResult| {
         let body = clickhouse_http::tab_separated(result).map_err(|e| e.to_string())?;
         let content_type = clickhouse_http::TAB_SEPARATED_CONTENT_TYPE;
         Ok(([(header::CONTENT_TYPE, content_type)], body).into_response())
-    })
+    };
+    let answer = match format {
+        Some(format) if !clickhouse_http::is_tab_separated(&format) => Err(format),
+        _ => Ok(encode),
+    };
+    let refuse = |reason: &str| (StatusCode::NOT_IMPLEMENTED, reason.to_string()).into_response();
+    answer_or_forward(
+        plane,
+        fallback,
+        &request,
+        &forwarded_headers,
+        answer,
+        refuse,
+    )
     .await
 }
 
@@ -339,10 +404,19 @@ async fn elastic_query(
         .map(|value| (header::AUTHORIZATION.to_string(), value.to_string()))
         .into_iter()
         .collect();
-    answer_or_forward(route, &request, &authorization, |result| {
+    let fallback = Some(route.fallback.clone());
+    let encode = |result: &QueryResult| {
         let body = elastic_http::search_response(result).map_err(|e| e.to_string())?;
         Ok(axum::Json(body).into_response())
-    })
+    };
+    answer_or_forward(
+        &route.plane,
+        fallback,
+        &request,
+        &authorization,
+        Ok::<_, String>(encode),
+        not_answered,
+    )
     .await
 }
 
@@ -355,20 +429,34 @@ async fn refuse_elastic_get() -> Response {
 
 /// Answers `request` from the plan through the dispatcher, written by
 /// `encode` (`x-asap-execution: plan`; 501 with the reason when the
-/// protocol cannot express the result). Otherwise sends it to the route's
-/// fallback with `forwarded_headers` (the client's credentials) and
-/// answers with the server's status, `Content-Type` and body
-/// (`x-asap-execution: forwarded`, and `x-asap-forward-reason` for a
+/// protocol cannot express the result), unless `encode` is the format the
+/// client asked for that the plan's answers are not written in. Otherwise
+/// sends it to `fallback` with `forwarded_headers` (the client's
+/// credentials) and answers with the server's status, `Content-Type` and
+/// body (`x-asap-execution: forwarded`, and `x-asap-forward-reason` for a
 /// planned query the plan did not answer); 502 with the reason when the
-/// server cannot be reached or its response cannot be read.
+/// server cannot be reached or its response cannot be read. Without a
+/// fallback, or under `--no-forward`, the query is refused with the
+/// reason, written by `refuse` (`x-asap-execution: refused`).
 async fn answer_or_forward(
-    route: &FallbackRoute,
+    plane: &DataPlane,
+    fallback: Option<Arc<dyn FallbackClient>>,
     request: &QueryRequest,
     forwarded_headers: &[(String, String)],
-    encode: impl FnOnce(&QueryResult) -> Result<Response, String>,
+    encode: Result<impl FnOnce(&QueryResult) -> Result<Response, String>, String>,
+    refuse: impl FnOnce(&str) -> Response,
 ) -> Response {
-    let reason = match route.plane.engine.dispatcher().dispatch(request).await {
-        Ok(result) => {
+    let dispatched = match encode {
+        Ok(encode) => plane
+            .engine
+            .dispatcher()
+            .dispatch(request)
+            .await
+            .map(|result| (result, encode)),
+        Err(format) => Err(NotAnswerableReason::Format(format)),
+    };
+    let reason = match dispatched {
+        Ok((result, encode)) => {
             return match encode(&result) {
                 Ok(mut response) => {
                     response
@@ -379,15 +467,23 @@ async fn answer_or_forward(
                 Err(reason) => (StatusCode::NOT_IMPLEMENTED, reason).into_response(),
             };
         }
-        Err(reason) => {
-            match Fallback::new(reason, &request.query, route.plane.no_forward) {
-                Fallback::Forward { reason } => reason,
-                // A route with a fallback is never served with --no-forward.
-                Fallback::Refuse { reason } => return not_answered(&reason),
-            }
-        }
+        Err(reason) => reason,
     };
-    let upstream = match route.fallback.execute(request, forwarded_headers).await {
+    let no_forward = plane.no_forward || fallback.is_none();
+    let decision = Fallback::new(reason, &request.query, no_forward);
+    let (Fallback::Forward { reason }, Some(fallback)) = (&decision, fallback) else {
+        let reason = match decision {
+            Fallback::Refuse { reason } => reason,
+            Fallback::Forward { reason } => reason.unwrap_or_default(),
+        };
+        let mut response = refuse(&reason);
+        response
+            .headers_mut()
+            .insert(EXECUTION_HEADER, HeaderValue::from_static("refused"));
+        return response;
+    };
+    let reason = reason.clone();
+    let upstream = match fallback.execute(request, forwarded_headers).await {
         Ok(upstream) => upstream,
         Err(error) => return (StatusCode::BAD_GATEWAY, error.message).into_response(),
     };

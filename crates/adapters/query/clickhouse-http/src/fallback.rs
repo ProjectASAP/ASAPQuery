@@ -12,8 +12,11 @@ use reqwest::header::{self, HeaderName, HeaderValue};
 
 /// Sends queries to one ClickHouse server's HTTP interface.
 pub struct ClickHouseHttpFallback {
-    /// `<base URL>/?database=<database>`, where every query is posted.
+    /// `<base URL>/?database=<database>`, where every query is sent.
     query_url: String,
+    /// Whether a query is sent by `GET` (in the URL, which ClickHouse runs
+    /// read-only) rather than posted.
+    by_get: bool,
     client: reqwest::Client,
 }
 
@@ -25,10 +28,22 @@ impl ClickHouseHttpFallback {
         let database: String = form_urlencoded::byte_serialize(database.as_bytes()).collect();
         Self {
             query_url: format!("{}/?database={database}", base_url.trim_end_matches('/')),
+            by_get: false,
             client: reqwest::Client::builder()
                 .timeout(timeout)
                 .build()
                 .expect("reqwest client with only a timeout set"),
+        }
+    }
+
+    /// The same server's client that sends every query by `GET`, the
+    /// query in the URL, so ClickHouse applies its rule for a `GET`: the
+    /// query runs read-only.
+    pub fn by_get(&self) -> Self {
+        Self {
+            query_url: self.query_url.clone(),
+            by_get: true,
+            client: self.client.clone(),
         }
     }
 }
@@ -54,7 +69,16 @@ impl FallbackClient for ClickHouseHttpFallback {
         if let QueryEval::Range { .. } = request.eval {
             return Err(FallbackError::new("ClickHouse has no range queries"));
         }
-        let mut upstream = self.client.post(&self.query_url);
+        let mut upstream = match self.by_get {
+            true => self
+                .client
+                .get(&self.query_url)
+                .query(&[("query", &request.query)]),
+            false => self
+                .client
+                .post(&self.query_url)
+                .body(request.query.clone()),
+        };
         for (name, value) in headers {
             if let (Ok(name), Ok(value)) = (
                 HeaderName::try_from(name.as_str()),
@@ -64,7 +88,6 @@ impl FallbackClient for ClickHouseHttpFallback {
             }
         }
         let upstream = upstream
-            .body(request.query.clone())
             .send()
             .await
             .map_err(|error| FallbackError::new(format!("forwarding to ClickHouse: {error}")))?;

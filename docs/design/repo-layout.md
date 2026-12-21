@@ -274,11 +274,12 @@ so they use the seam: each parses its request into a `QueryRequest`, calls
 `QueryDispatcher::dispatch` (through `ExecutorQueryEngine::execute`, with
 `QueryResult`), and
 sends what the plan does not answer to its protocol's `FallbackClient`
-(`ClickHouseHttpFallback`, `ElasticHttpFallback`). Only a PromQL request can
-be the plan's: the control plane plans PromQL workloads, and `storage` holds
-time series, while ASAPPlanner lowers SQL to `Table` scans and has no
-Elasticsearch frontend. So today every ClickHouse and Elasticsearch query is
-forwarded, even one whose text equals a planned PromQL query.
+(`ClickHouseHttpFallback`, `ElasticHttpFallback`). A ClickHouse SQL request
+is the plan's when it is a planned SQL query but for its window's absolute
+time (`sql_window`); the control plane plans SQL workloads over tables that
+are stored metrics (`SqlTable`), so a `Table` scan reads its metric's
+samples. ASAPPlanner has no Elasticsearch frontend, so every Elasticsearch
+query is forwarded.
 
 `PlanInstaller` installs once, as #935's I14 does: the engines refuse a
 second plan. A retryable install comes with tracker-delivered plans.
@@ -295,8 +296,10 @@ second plan. A retryable install comes with tracker-delivered plans.
   Write) and `POST /v1/metrics` (OTLP over HTTP). Forward mode delivers
   only Remote Write bodies to the raw store, which would miss their samples;
 - with forward mode on: every other path, proxied to the raw store;
-- with `--clickhouse-url`: `/clickhouse/query`; with `--elastic-url`:
-  `POST /_sql` and `/_search`.
+- always: `GET`/`POST /clickhouse/query` and `GET /clickhouse/ping`
+  (unanswered queries forwarded with `--clickhouse-url`, else refused, in
+  forward mode too); with
+  `--elastic-url`: `POST /_sql` and `/_search`.
 
 `/metrics` is rendered in `data-plane` (`metrics_endpoint.rs`) from the
 measurements `internal-metrics` keeps, so `internal-metrics` stays a leaf.
@@ -383,7 +386,7 @@ runs the query engine. What the plan does not answer:
 | Raw data | `RawDataStore` in memory | raw samples in `storage`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `data-plane` |
 | Sketch kernels | move out of `asap-executor` into a shared ASAPPlanner crate (#935's decision 48) | through `asap-executor` and `asap_sketchlib` | No change until that crate exists |
 | Adapters' dependency | the whole engine crate | `common` only | as in the dependency graph above |
-| SQL and Query DSL queries | planned and answered from views | the control plane plans PromQL only; `storage` holds no tables | The ClickHouse and Elasticsearch routes forward every query; planned answers need table sources (ingest, a raw table store, a SQL catalog for the control plane) |
+| SQL and Query DSL queries | planned and answered from views | ClickHouse SQL planned over tables that are stored metrics; no Query DSL frontend | ClickHouse SQL answered from the plan; Query DSL forwarded |
 
 ## Where the current files go
 
@@ -399,7 +402,7 @@ runs the query engine. What the plan does not answer:
 | `data_plane/src/remote_write.rs` | `crates/adapters/ingest/prometheus-remote-write/` (the series interning stays in `crates/data-plane/`) |
 | ASAPQuery's VictoriaMetrics Remote Write and OTLP decoders | `crates/adapters/ingest/{victoriametrics-remote-write,otlp}/`, served on ASAPQuery's routes (`/api/v1/import`, `/v1/metrics`) when forward mode is off |
 | `data_plane/src/prometheus.rs` | `crates/adapters/query/prometheus-http/` |
-| ASAPQuery's ClickHouse and Elastic query adapters and fallback clients | `crates/adapters/query/{clickhouse-http,elastic-http}/`, served on ASAPQuery's routes (`/clickhouse/query`, `/_sql`, `/_search`) when their server is given |
+| ASAPQuery's ClickHouse and Elastic query adapters and fallback clients | `crates/adapters/query/{clickhouse-http,elastic-http}/`, served on ASAPQuery's routes (`/clickhouse/query` always, `/_sql` and `/_search` when their server is given) |
 | `data_plane/src/metrics.rs` | `crates/internal-metrics/` (the `/metrics` renderer, `metrics_endpoint.rs`, stays in `crates/data-plane/`) |
 | `data_plane/src/{lib,main}.rs` | `crates/data-plane/` |
 | `data_plane/tests/` | `crates/data-plane/tests/`: each starts the engine or the HTTP routes. Unit tests move with their code, and tests of one crate alone go to that crate's `tests/` (`crates/storage/tests/`) |

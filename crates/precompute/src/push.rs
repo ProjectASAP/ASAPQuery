@@ -166,14 +166,10 @@ impl DataStore for PushStore {
         request: &RawDataRequest,
         _context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let Source::TimeSeries { metric } = source else {
-            return Err(Error::Invalid(format!(
-                "the data plane stores time series only, not {source:?}"
-            )));
-        };
+        let metric = storage::store::stored_metric(source);
         let (sender, receiver) = unbounded();
         let reader = Reader {
-            metric: metric.clone(),
+            metric: metric.to_string(),
             schema: request.schema.clone(),
             schema_key: format!("{:?}", request.schema),
             sender: Some(sender),

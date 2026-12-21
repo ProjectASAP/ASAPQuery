@@ -267,18 +267,38 @@ cost and predicted usage per node and per query. The data facts the plan
 assumed are printed. The Planner returns a plan only when its executor
 compiles it; otherwise the control plane fails.
 
+SQL workloads: the control plane plans a workload whose language is
+`{"sql": "clickhouse_sql"}` over the tables `--sql-tables tables.json`
+names, each a stored metric's samples (`[{"name": "cpu_usage",
+"time_column": "time", "label_columns": ["L1", "L2"]}]`: columns time,
+`value` and the labels). The data plane serves ClickHouse's routes on
+ASAPQuery's paths, `GET` and `POST /clickhouse/query` (`query` in the URL,
+a form or the body; TabSeparated answers) and `GET /clickhouse/ping`. A
+request is the plan's when it is a planned SQL query but for its window's
+absolute time, as ASAPQuery matches SQL: the planned `... WHERE time
+BETWEEN DATEADD(s, -10, NOW()) AND NOW()` answers `... BETWEEN DATEADD(s,
+-10, '2025-10-01 00:00:10') AND '2025-10-01 00:00:10'` evaluated at
+00:00:10. Datetime strings are read as UTC (ClickHouse and ASAPQuery read
+them in the server's time zone). The plan answers in TabSeparated, label
+columns by name, then the value, as ASAPQuery's ClickHouse adapter writes
+them; a request for another format (`default_format`,
+`X-ClickHouse-Format`) is forwarded. A planned window is the Planner's
+`(T - w, T]` whether the query writes `BETWEEN` (SQL's `[T - w, T]`) or
+`time >= … AND time < …` (`[T - w, T)`): a sample stamped exactly at a
+window's start, or for the half-open form at its end, is counted
+differently from ClickHouse.
+
 `--clickhouse-url URL` (with `--clickhouse-database`, default `default`)
-serves ClickHouse's query route on ASAPQuery's path, `POST /clickhouse/query`
-(`query` in the URL, a form or the body; a `GET` gets 405, because
-ClickHouse runs a `GET` read-only and the data plane forwards a `POST`),
-and `--elastic-url URL` (with `--elastic-index`) Elasticsearch's,
-`POST /_sql` and `POST /_search`. Each query goes through the plan first;
-the control plane plans PromQL only, so today every one is forwarded to its
-server with the client's credentials (`Authorization`; for ClickHouse also
-`X-ClickHouse-User` and `X-ClickHouse-Key`, or `user` and `password` in the
-URL), and the server's answer is returned as is
-(`x-asap-execution: forwarded`). Without the flag the routes are not
-served; neither flag can be used with `--no-forward`.
+forwards every ClickHouse query the plan does not answer to that server (a
+query received by `GET` is sent by `GET`, which ClickHouse runs
+read-only); without it they are refused (501 with the reason, as ASAPQuery
+answers a query it does not support), in forward mode too. `--elastic-url URL` (with `--elastic-index`) serves
+Elasticsearch's routes, `POST /_sql` and `POST /_search`, all forwarded.
+Forwarded queries carry the client's credentials (`Authorization`; for
+ClickHouse also `X-ClickHouse-User` and `X-ClickHouse-Key`, or `user` and
+`password` in the URL), and the server's answer is returned as is
+(`x-asap-execution: forwarded`). Neither flag can be used with
+`--no-forward`.
 
 `--forward-timeout-seconds` bounds each forwarded query (default 120, matching
 Prometheus's default query timeout); a query that runs longer gets 502.

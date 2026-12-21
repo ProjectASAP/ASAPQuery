@@ -124,9 +124,10 @@ struct Args {
     /// it was for incomplete.
     #[arg(long)]
     collector_views: Option<PathBuf>,
-    /// A ClickHouse server's HTTP interface base URL: serves ClickHouse's
-    /// query route, `/clickhouse/query`, which forwards every query the plan
-    /// does not answer to it. Cannot be used with `--no-forward`.
+    /// A ClickHouse server's HTTP interface base URL: ClickHouse's query
+    /// route, `/clickhouse/query`, forwards every query the plan does not
+    /// answer to it; without it they are refused. Cannot be used with
+    /// `--no-forward`.
     #[arg(long, conflicts_with = "no_forward")]
     clickhouse_url: Option<String>,
     /// OTLP resource attributes, by their OTLP names, that are labels of

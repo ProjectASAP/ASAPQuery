@@ -479,17 +479,14 @@ impl Ingestion {
         let mut query_time_lookback_ms: HashMap<String, Option<i64>> = HashMap::new();
         for scan in index.below(&dag.roots, &view_ids) {
             let node = index.nodes[&scan];
-            if let Operator::NonASAP(NonASAPOp::Scan {
-                source: Source::TimeSeries { metric },
-                ..
-            }) = &node.payload
-            {
+            if let Operator::NonASAP(NonASAPOp::Scan { source, .. }) = &node.payload {
+                let metric = storage::store::stored_metric(source);
                 let margin_ms = millis(options.view_retention_margin_ms);
                 let lookback = node
                     .retention_ms
                     .map(|retention| millis(retention).saturating_add(margin_ms));
                 let entry = query_time_lookback_ms
-                    .entry(metric.clone())
+                    .entry(metric.to_string())
                     .or_insert(Some(0));
                 *entry = match (*entry, lookback) {
                     (Some(a), Some(b)) => Some(a.max(b)),
