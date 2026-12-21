@@ -185,6 +185,19 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
     series
 }
 
+/// Every series of `metric` interned so far, in the order first seen. The
+/// interner never forgets a series, so this includes series no longer
+/// sent. A scan of every series interned.
+pub fn series_of_metric(metric: &str) -> Vec<&'static Series> {
+    let interner = interner().read().expect("interner lock");
+    interner
+        .series
+        .iter()
+        .copied()
+        .filter(|series| &*series.metric == metric)
+        .collect()
+}
+
 /// The interned series whose identity text is `identity`, if one is: a
 /// query result row of an input series, rather than one whose labels the
 /// query changed.

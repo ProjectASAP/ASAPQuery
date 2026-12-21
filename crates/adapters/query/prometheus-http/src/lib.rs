@@ -11,6 +11,10 @@ use serde_json::{json, Value};
 use common::{Answer, LabelSet, ResultSample, MAX_RANGE_STEPS, MAX_TIME_MS};
 
 pub mod fallback;
+mod normal_form;
+pub mod rqe;
+
+pub use normal_form::promql_normal_form;
 
 /// Parameters of an instant query, from its URL query and form body.
 pub struct InstantQuery {
@@ -291,7 +295,7 @@ fn separator(bytes: &[u8], at: &mut usize, c: u8) -> Option<()> {
 /// As Prometheus: the whole seconds, plus the fraction rounded to the
 /// millisecond (which keeps a sub-millisecond fraction exact at large
 /// times, where `seconds * 1000` would not).
-fn checked_seconds_to_ms(seconds: f64) -> Option<i64> {
+pub fn checked_seconds_to_ms(seconds: f64) -> Option<i64> {
     if !seconds.is_finite() || seconds.abs() > (MAX_TIME_MS / 1000) as f64 {
         return None;
     }
