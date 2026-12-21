@@ -432,7 +432,7 @@ const COUNTER_ANSWERS_BEFORE_SHARING: &str = "asap_lane_fixtures/rate_and_increa
 /// merged the thirty 10 s windows of each 5 min range one after another.
 /// Since multi-level chains, the plan also keeps 60 s windows merged from
 /// the 10 s ones and covers the range with both, so a counter state's
-/// `total_increase` adds the same window increases in a different order:
+/// `reset_correction` adds the same resets' values in a different order:
 /// the floating-point sum can differ in its last bits, while the merge is
 /// the same. Two plans of today (shared chain, chain alone) still agree bit
 /// for bit.

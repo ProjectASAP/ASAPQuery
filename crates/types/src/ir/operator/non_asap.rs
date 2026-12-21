@@ -31,6 +31,8 @@ pub struct BinaryOperator {
     /// Conditional exact rewrites (such as temporal average from sum/count)
     /// require finite operands and quotient. Zero/subnormal results are valid;
     /// overflow must fall back to the original query rather than emit infinity.
+    /// A NaN numerator over a finite nonzero divisor is NaN: a NaN sum comes
+    /// from a NaN sample (or +Inf and -Inf), which makes the mean NaN.
     #[serde(default)]
     pub checked_finite_division: bool,
     pub kind: BinaryOpKind,

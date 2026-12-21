@@ -10,10 +10,14 @@ pub struct IncreaseAccumulator {
     pub starting_timestamp: i64,
     pub last_seen_value: f64,
     pub last_seen_timestamp: i64,
-    /// Sum of monotonic deltas, adding the post-reset value whenever the
-    /// counter decreases. This is the reset correction Prometheus applies.
-    #[serde(default)]
-    pub total_increase: f64,
+    /// The sum of the value before each counter reset (a sample below the
+    /// one before it), which Prometheus adds to `last - first`. A NaN
+    /// sample compares false, so it is never a reset: as in Prometheus, a
+    /// NaN between the first and last samples leaves the increase finite.
+    /// Required when decoding: a state that holds an increase in its place
+    /// instead (field `total_increase`) is refused, not read as a
+    /// correction of 0.
+    pub reset_correction: f64,
     #[serde(default)]
     pub sample_count: u64,
 }
@@ -28,14 +32,12 @@ impl IncreaseAccumulator {
             (right, left)
         };
         let mut merged = first.clone();
-        if second.starting_timestamp > merged.last_seen_timestamp {
-            merged.total_increase += if second.starting_value >= merged.last_seen_value {
-                second.starting_value - merged.last_seen_value
-            } else {
-                second.starting_value
-            };
+        if second.starting_timestamp > merged.last_seen_timestamp
+            && second.starting_value < merged.last_seen_value
+        {
+            merged.reset_correction += merged.last_seen_value;
         }
-        merged.total_increase += second.total_increase;
+        merged.reset_correction += second.reset_correction;
         merged.sample_count = merged.sample_count.saturating_add(second.sample_count);
         if second.last_seen_timestamp > merged.last_seen_timestamp {
             merged.last_seen_value = second.last_seen_value;
@@ -51,13 +53,12 @@ impl IncreaseAccumulator {
         last_seen_value: f64,
         last_seen_timestamp: i64,
     ) -> Self {
-        let total_increase = if last_seen_timestamp <= starting_timestamp {
-            0.0
-        } else if last_seen_value >= starting_value {
-            last_seen_value - starting_value
-        } else {
-            last_seen_value
-        };
+        let reset_correction =
+            if last_seen_timestamp > starting_timestamp && last_seen_value < starting_value {
+                starting_value
+            } else {
+                0.0
+            };
         let sample_count = if last_seen_timestamp > starting_timestamp {
             2
         } else {
@@ -68,7 +69,7 @@ impl IncreaseAccumulator {
             starting_timestamp,
             last_seen_value,
             last_seen_timestamp,
-            total_increase,
+            reset_correction,
             sample_count,
         }
     }
@@ -80,10 +81,8 @@ impl IncreaseAccumulator {
         if timestamp == self.last_seen_timestamp {
             return;
         }
-        if value >= self.last_seen_value {
-            self.total_increase += value - self.last_seen_value;
-        } else {
-            self.total_increase += value;
+        if value < self.last_seen_value {
+            self.reset_correction += self.last_seen_value;
         }
         self.last_seen_value = value;
         self.last_seen_timestamp = timestamp;
@@ -115,6 +114,14 @@ impl AggregateCore for IncreaseAccumulator {
 }
 
 impl IncreaseAccumulator {
+    /// The counter's increase from the first to the last sample, as
+    /// Prometheus `extrapolatedRate` reads it: `last - first` plus the
+    /// value before each reset. Example: 70, 80, NaN, 5 reads 5 - 70 = -65
+    /// (the NaN hides the reset), and 70, 80, 5 reads 5 - 70 + 80 = 15.
+    fn delta(&self) -> f64 {
+        self.last_seen_value - self.starting_value + self.reset_correction
+    }
+
     /// PromQL-style increase or rate, extrapolated to `range_ms` when given.
     pub(crate) fn extrapolated_value(
         &self,
@@ -128,9 +135,9 @@ impl IncreaseAccumulator {
             let sampled_interval_seconds =
                 (self.last_seen_timestamp - self.starting_timestamp) as f64 / 1000.0;
             return Ok(if is_rate {
-                self.total_increase / sampled_interval_seconds
+                self.delta() / sampled_interval_seconds
             } else {
-                self.total_increase
+                self.delta()
             });
         };
         if range_ms.1 <= range_ms.0 {
@@ -141,7 +148,7 @@ impl IncreaseAccumulator {
                 first_sample: (self.starting_timestamp, self.starting_value),
                 last_sample_ms: self.last_seen_timestamp,
                 sample_count: self.sample_count,
-                delta: self.total_increase,
+                delta: self.delta(),
             },
             range_ms,
             true,
@@ -246,6 +253,62 @@ mod tests {
         assert_eq!(instant_rate((10_000, 5.), (20_000, 8.)), Some(0.3));
         assert_eq!(instant_rate((10_000, 8.), (20_000, 3.)), Some(0.3));
         assert_eq!(instant_rate((20_000, 5.), (20_000, 8.)), None);
+    }
+
+    /// The counter state of `samples`, `(time_ms, value)` in time order.
+    fn counter(samples: &[(i64, f64)]) -> IncreaseAccumulator {
+        let (first_ms, first) = samples[0];
+        let mut state = IncreaseAccumulator::new(first, first_ms, first, first_ms);
+        for &(time_ms, value) in &samples[1..] {
+            state.update(value, time_ms);
+        }
+        state
+    }
+
+    // Prometheus `extrapolatedRate` reads `last - first` plus the value
+    // before each reset (`currPoint.F < prevValue`), so a NaN sample is a
+    // sample: a NaN first or last sample makes the increase NaN, while a
+    // NaN between them compares false and is never a reset, leaving the
+    // increase finite and hiding a reset right after it. Prometheus 3.5
+    // answers `increase` over the window `(0 s, 60 s]` of samples every
+    // 10 s alike: 70, 80, NaN, 100, 110, 120 is 60; 70, 80, NaN, 5, 15, 25
+    // is -54; one ending in NaN is NaN. One state built over all samples
+    // and one merged from two windows read the same.
+    #[test]
+    fn a_nan_sample_reads_as_prometheus_extrapolated_rate() {
+        let nan = f64::NAN;
+        let same = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
+        for (values, expected) in [
+            ([70., 80., nan, 100., 110., 120.], 60.),
+            ([70., 80., nan, 5., 15., 25.], -54.),
+            ([70., 80., 90., 100., 110., nan], nan),
+            ([nan, 80., 90., 100., 110., 120.], nan),
+            ([nan; 6], nan),
+            ([70., 80., 90., 5., 15., 25.], 54.),
+            // +Inf then 100 is a reset adding +Inf; Prometheus answers +Inf.
+            ([70., 80., f64::INFINITY, 100., 110., 120.], f64::INFINITY),
+        ] {
+            let samples: Vec<(i64, f64)> = (1..=6).map(|i| 10_000 * i).zip(values).collect();
+            let whole = counter(&samples);
+            let increase = |state: &IncreaseAccumulator| {
+                state.extrapolated_value(Some((0, 60_000)), false).unwrap()
+            };
+            for split in 1..samples.len() {
+                let merged = IncreaseAccumulator::merge_pair(
+                    &counter(&samples[split..]),
+                    &counter(&samples[..split]),
+                );
+                assert!(
+                    same(increase(&merged), increase(&whole)),
+                    "{values:?} split at {split}"
+                );
+            }
+            let answer = increase(&whole);
+            assert!(
+                same(answer, expected),
+                "{values:?}: {answer}, expected {expected}"
+            );
+        }
     }
 
     #[test]

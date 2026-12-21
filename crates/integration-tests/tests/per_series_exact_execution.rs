@@ -94,8 +94,19 @@ fn without_name(query: &str, answers: Vec<(BTreeMap<String, String>, f64)>) -> V
 /// Run `root` at query time over `samples`, bound at its `Scan` of `x`:
 /// each answered series' labels and value, by `instance`.
 fn run(root: &Rc<OperatorNode>, samples: &[RawDataSample]) -> Vec<(BTreeMap<String, String>, f64)> {
+    let mut answers = unsorted_answers(root, samples);
+    answers.sort_by(|a, b| a.0["instance"].cmp(&b.0["instance"]));
+    answers
+}
+
+/// Run `root` at query time over `samples`: each answer's labels and
+/// value, in the order the run emits them.
+fn unsorted_answers(
+    root: &Rc<OperatorNode>,
+    samples: &[RawDataSample],
+) -> Vec<(BTreeMap<String, String>, f64)> {
     let batches = execute_series(root, samples, EVALUATION_MS);
-    let mut answers: Vec<_> = batches
+    batches
         .iter()
         .flat_map(|batch| {
             batch.to_rows().into_iter().map(|row| {
@@ -107,9 +118,7 @@ fn run(root: &Rc<OperatorNode>, samples: &[RawDataSample]) -> Vec<(BTreeMap<Stri
                 (labels, value.expect("a Float64 answer"))
             })
         })
-        .collect();
-    answers.sort_by(|a, b| a.0["instance"].cmp(&b.0["instance"]));
-    answers
+        .collect()
 }
 
 /// Asserts `query` over `samples` answers `expected`, a NaN matching a NaN.
@@ -542,4 +551,77 @@ fn per_entity_distinct_count_reads_every_column() {
         counts,
         BTreeMap::from([("NULL".to_string(), 0.0), ("k".to_string(), 2.0)])
     );
+}
+
+/// The six samples of each series at 250 s, 260 s, …, 300 s, the window
+/// `(240 s, 300 s]` of a `[1m]` range at 300 s: `nan` is NaN throughout
+/// (as a summary quantile with no observations exports), `mid` has one NaN
+/// inside, `last` ends with one, `reset` has a NaN just before a counter
+/// reset (80 → NaN → 5), and `clean` none.
+fn nan_samples() -> Vec<RawDataSample> {
+    let nan = f64::NAN;
+    [
+        series("clean", &[70.0, 80.0, 90.0, 100.0, 110.0, 120.0]),
+        series("last", &[70.0, 80.0, 90.0, 100.0, 110.0, nan]),
+        series("mid", &[70.0, 80.0, nan, 100.0, 110.0, 120.0]),
+        series("nan", &[nan; 6]),
+        series("reset", &[70.0, 80.0, nan, 5.0, 15.0, 25.0]),
+    ]
+    .concat()
+}
+
+// A NaN sample answers as Prometheus 3.5 does (`promtool test rules` over
+// these samples): the planned exact plan answers NaN for that series
+// instead of failing the query, and the other series are unaffected.
+// - `sum_over_time` and `avg_over_time` add the NaN (Kahan sum), so their
+//   value is NaN; `min`/`max_over_time` skip a NaN unless every sample is
+//   one (`f.F > max || math.IsNaN(max)`).
+// - `rate`/`increase` read `last - first` plus the value before each reset
+//   (`extrapolatedRate`): a NaN first or last sample makes it NaN, while a
+//   NaN inside is never a reset (`curr < prev` is false), so `mid` reads 60
+//   and `reset` reads 25 - 70 = -45, extrapolated 6/5 to -54, as Prometheus
+//   answers.
+// - `irate` reads the last two samples (`instantValue`).
+#[test]
+fn planned_nan_samples_answer_as_prometheus() {
+    let samples = nan_samples();
+    let nan = f64::NAN;
+    for (query, [clean, last, mid, all_nan, reset]) in [
+        ("sum_over_time(x[1m])", [570.0, nan, nan, nan, nan]),
+        ("avg_over_time(x[1m])", [95.0, nan, nan, nan, nan]),
+        ("count_over_time(x[1m])", [6.0; 5]),
+        ("max_over_time(x[1m])", [120.0, 110.0, 120.0, nan, 80.0]),
+        ("min_over_time(x[1m])", [70.0, 70.0, 70.0, nan, 5.0]),
+        ("increase(x[1m])", [60.0, nan, 60.0, nan, -54.0]),
+        ("rate(x[1m])", [1.0, nan, 1.0, nan, -0.9]),
+        ("irate(x[1m])", [1.0, nan, 1.0, nan, 1.0]),
+        // NaN sorts below every number (`vectorByValueHeap.Less`).
+        (
+            "quantile_over_time(0.5, x[1m])",
+            [95.0, 85.0, 90.0, nan, 20.0],
+        ),
+        (
+            "sum by (instance) (rate(x[1m])) / sum by (instance) (rate(x[1m]))",
+            [1.0, nan, 1.0, nan, 1.0],
+        ),
+    ] {
+        let answers_of = without_name(query, run(&planned(query), &samples));
+        let expected = ["clean", "last", "mid", "nan", "reset"]
+            .into_iter()
+            .zip([clean, last, mid, all_nan, reset])
+            .collect::<Vec<_>>();
+        assert_same(query, &answers_of, &expected);
+    }
+    // Across series, a NaN series makes the mean NaN and `max` skips it.
+    for (query, expected) in [
+        ("avg(avg_over_time(x[1m]))", nan),
+        ("sum(rate(x[1m]))", nan),
+        ("max(max_over_time(x[1m]))", 120.0),
+    ] {
+        let answers_of: Vec<_> = unsorted_answers(&planned(query), &samples)
+            .into_iter()
+            .map(|(labels, value)| (format!("{labels:?}"), value))
+            .collect();
+        assert_same(query, &answers_of, &[("{}", expected)]);
+    }
 }

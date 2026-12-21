@@ -402,8 +402,14 @@ pub(crate) fn state_view_bytes(
 /// | SUM | `sum`, `compensation` (f64), `seen` (presence word, last) |
 /// | COUNT | `count` (u64) |
 /// | MIN, MAX | presence word, `value` (f64) |
-/// | counter (rate, increase) | presence word, `starting_value` (f64), `starting_timestamp` (i64), `last_seen_value` (f64), `last_seen_timestamp` (i64), `total_increase` (f64), `sample_count` (u64) |
+/// | counter (rate, increase) | presence word, `starting_value` (f64), `starting_timestamp` (i64), `last_seen_value` (f64), `last_seen_timestamp` (i64), `reset_correction` (f64), `sample_count` (u64) |
 /// | irate | twice (older first): presence word, `timestamp` (i64), `value` (f64) |
+///
+/// A counter's sixth word is its reset correction, the sum of the values
+/// before its resets; a record that holds the counter's whole increase
+/// there instead (as executors before the reset correction wrote it) has
+/// the same layout but reads wrong answers, so stored views holding such
+/// records must be rebuilt.
 pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
     let mut out = Vec::with_capacity(56);
     let mut word = |value: u64| out.extend_from_slice(&value.to_le_bytes());
@@ -431,7 +437,7 @@ pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
             word(c.starting_timestamp as u64);
             word(c.last_seen_value.to_bits());
             word(c.last_seen_timestamp as u64);
-            word(c.total_increase.to_bits());
+            word(c.reset_correction.to_bits());
             word(c.sample_count);
         }
         ScalarState::LastTwoSamples(samples) => {
@@ -544,7 +550,7 @@ impl MappedRecords {
                 starting_timestamp: i64_at(record, 16),
                 last_seen_value: f64_at(record, 24),
                 last_seen_timestamp: i64_at(record, 32),
-                total_increase: f64_at(record, 40),
+                reset_correction: f64_at(record, 40),
                 sample_count: u64_at(record, 48),
             })),
             ExactKind::IRate => {

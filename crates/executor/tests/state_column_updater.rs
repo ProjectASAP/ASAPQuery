@@ -491,8 +491,13 @@ fn per_sample_updates_keep_each_kernels_input_contract() {
     let group = rate.add_group().unwrap();
     rate.update(group, 1.0, 100).unwrap();
     assert!(rate.update(group, 2.0, 100).is_err());
-    assert!(rate.update(group, f64::INFINITY, 200).is_err());
+    // A Prometheus stale marker ends a series and is not a sample; NaN and
+    // ±Inf are samples, as in PromQL's `rate`.
+    let stale_marker = f64::from_bits(0x7ff0_0000_0000_0002);
+    assert!(rate.update(group, stale_marker, 200).is_err());
     rate.update(group, 3.0, 200).unwrap();
+    rate.update(group, f64::NAN, 300).unwrap();
+    rate.update(group, f64::INFINITY, 400).unwrap();
     let mut dd = updater(&sketch(
         SketchAlgorithm::DDSketch,
         SketchParams::DDSketch { alpha: 0.01 },

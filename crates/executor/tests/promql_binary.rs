@@ -156,6 +156,39 @@ fn compiled_binary_matches_series_and_preserves_checked_division() {
     assert!(evaluate(vec![row("a", "api", 1.)], vec![row("b", "api", 0.)]).is_err());
 }
 
+// A mean read as a sum vector over a count vector
+// (`checked_finite_division`) answers NaN for a series whose sum is NaN, as
+// PromQL's `avg_over_time` over a NaN sample does, and keeps the other
+// series' means.
+#[test]
+fn checked_finite_division_answers_nan_for_a_nan_sum() {
+    let mean = program_for(BinaryOperator {
+        kind: BinaryOpKind::Arithmetic(ArithmeticOpKind::Div),
+        vector_match: None,
+        checked_relative_division: false,
+        checked_finite_division: true,
+    });
+    let rows = evaluate_with(
+        mean,
+        vec![row("sum", "api", 570.), row("sum", "worker", f64::NAN)],
+        vec![row("count", "api", 6.), row("count", "worker", 6.)],
+    )
+    .unwrap();
+    let mut means: Vec<(String, f64)> = rows
+        .iter()
+        .map(|row| {
+            let Value::Float64(value) = row[1] else {
+                panic!("a Float64 mean: {row:?}")
+            };
+            (format!("{:?}", row[0]), value)
+        })
+        .collect();
+    means.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(means.len(), 2);
+    assert_eq!(means[0].1, 95.);
+    assert!(means[1].1.is_nan(), "{means:?}");
+}
+
 #[test]
 fn duplicate_matching_identity_is_rejected() {
     assert!(evaluate(

@@ -560,6 +560,12 @@ mod tests {
             assert_ne!(old, json);
             assert!(serde_json::from_str::<ExactAccumulator>(&old).is_err());
         }
+        // A counter state holding its increase (`total_increase`) rather
+        // than its reset correction is refused, not read with a correction
+        // of 0.
+        let increase_state = json.replace(r#""reset_correction""#, r#""total_increase""#);
+        assert_ne!(increase_state, json);
+        assert!(serde_json::from_str::<ExactAccumulator>(&increase_state).is_err());
     }
 
     // Decoding rejects population states that differ from the declared family.

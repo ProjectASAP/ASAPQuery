@@ -108,11 +108,11 @@ impl StateColumnUpdater {
         // Validate now, not when the sample is applied: a held sample is
         // applied by `seal`, which cannot fail, so every held sample must
         // be one its state takes. Released samples skip the check.
-        let (Value::Float64(value), FieldDataType::ExactAggregate(kind, _)) = (value, &self.family)
+        let (Value::Float64(value), FieldDataType::ExactAggregate(..)) = (value, &self.family)
         else {
             return Err(operator_error("summary update requires Float64"));
         };
-        super::super::factory::exact_accumulator_input(*kind, *value).map_err(operator_error)?;
+        super::super::factory::exact_accumulator_input(*value).map_err(operator_error)?;
         let index = group as usize;
         let Some(CounterOrder {
             latest_applied_ms,

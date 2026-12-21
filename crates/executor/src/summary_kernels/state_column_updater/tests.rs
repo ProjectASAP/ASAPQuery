@@ -30,8 +30,9 @@ fn exact_memory_is_the_buffer_capacity() {
 
 // A state column of exact sums takes +Inf and NaN, as the exact kernel
 // does (`AccumulatorUpdater`): PromQL's `sum` over `q / 0` is +Inf, over
-// `0 / 0` NaN. A rate column still refuses a non-finite sample, and a
-// sum or count column a stale marker, which is not a sample.
+// `0 / 0` NaN. A rate column takes NaN too (PromQL's `rate` over a NaN
+// sample is a value), and a sum, count or rate column refuses a stale
+// marker, which is not a sample.
 #[test]
 fn an_exact_sum_column_takes_non_finite_values() {
     let sum = FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum);
@@ -49,10 +50,10 @@ fn an_exact_sum_column_takes_non_finite_values() {
     let rate = FieldDataType::ExactAggregate(ExactKind::Counter, ExactParams::Counter);
     let mut updater = StateColumnUpdater::new(&rate, None).unwrap();
     updater.ensure_groups(1).unwrap();
-    assert!(updater.update(0, f64::NAN, 0).is_err());
+    updater.update(0, f64::NAN, 0).unwrap();
     let stale = f64::from_bits(crate::values::STALE_MARKER);
     let count = FieldDataType::ExactAggregate(ExactKind::Count, ExactParams::Count);
-    for column in [sum, count] {
+    for column in [sum, count, rate] {
         let mut updater = StateColumnUpdater::new(&column, None).unwrap();
         updater.ensure_groups(1).unwrap();
         assert!(updater.update(0, stale, 0).is_err(), "{column:?}");
@@ -240,10 +241,10 @@ fn the_planner_prices_each_sealed_exact_state_at_its_size() {
     }
 }
 
-// A counter that resets keeps its reset-corrected increase through
-// sealing: 10, 20, then a reset to 5, then 15 is an increase of 25 (10 to
-// 20, then 5 after the reset, then 10), with four samples, read back
-// alike from the sealed record; a group with one sample still has too few.
+// A counter that resets keeps its reset correction through sealing: 10,
+// 20, then a reset to 5, then 15 adds the 20 before the reset (an increase
+// of 15 - 10 + 20 = 25), with four samples, read back alike from the
+// sealed record; a group with one sample still has too few.
 #[test]
 fn sealed_counter_records_keep_resets() {
     let family = FieldDataType::ExactAggregate(ExactKind::Counter, ExactParams::Counter);
@@ -264,7 +265,7 @@ fn sealed_counter_records_keep_resets() {
     let ScalarState::Counter(Some(counter)) = records.get(0) else {
         panic!("group 0 has a counter")
     };
-    assert_eq!(counter.total_increase, 25.0);
+    assert_eq!(counter.reset_correction, 20.0);
     assert_eq!(counter.sample_count, 4);
     for (group, expected) in expected.iter().enumerate() {
         assert_eq!(format!("{:?}", records.get(group)), format!("{expected:?}"));

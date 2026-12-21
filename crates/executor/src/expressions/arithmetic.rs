@@ -33,11 +33,21 @@ pub fn evaluate_binary(
         return Err(invalid());
     }
     if operator.checked_relative_division || operator.checked_finite_division {
-        if operator.kind != BinaryOpKind::Arithmetic(ArithmeticOpKind::Div)
-            || !left.is_finite()
-            || !right.is_finite()
-            || right == 0.
-        {
+        let division = operator.kind == BinaryOpKind::Arithmetic(ArithmeticOpKind::Div);
+        if !division || !left.is_finite() || !right.is_finite() || right == 0. {
+            // A NaN sum over a nonzero count is PromQL's mean too: a NaN
+            // sample, or +Inf and -Inf samples, make both NaN. (A finite
+            // sum that overflows and then meets the opposite infinity is
+            // also NaN, where Prometheus' incremental mean is that
+            // infinity.)
+            if operator.checked_finite_division
+                && division
+                && left.is_nan()
+                && right.is_finite()
+                && right != 0.
+            {
+                return Ok(Value::Float64(left));
+            }
             return Err(invalid());
         }
         let value = left / right;
@@ -74,4 +84,43 @@ fn compare(op: &planner_types::ir::scalar::CompareOpKind, left: f64, right: f64)
         CompareOpKind::Ge => left >= right,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expressions::binary::{BinaryOpKind, BinaryOperator};
+    use crate::values::Value;
+    use planner_types::ir::scalar::ArithmeticOpKind;
+
+    // A mean read as sum / count (`checked_finite_division`) answers NaN for
+    // a NaN sum, as Prometheus' `avg_over_time` and `avg` do over a NaN
+    // sample, and still refuses an infinite sum, which may be an overflow
+    // where Prometheus' incremental mean stays finite, and a zero count.
+    #[test]
+    fn checked_finite_division_reads_a_nan_sum_as_a_nan_mean() {
+        let mean = BinaryOperator {
+            kind: BinaryOpKind::Arithmetic(ArithmeticOpKind::Div),
+            vector_match: None,
+            checked_relative_division: false,
+            checked_finite_division: true,
+        };
+        assert!(
+            matches!(evaluate_binary(&mean, f64::NAN, 3.), Ok(Value::Float64(v)) if v.is_nan())
+        );
+        assert!(matches!(evaluate_binary(&mean, 6., 3.), Ok(Value::Float64(v)) if v == 2.));
+        for (sum, count) in [(f64::INFINITY, 3.), (f64::NAN, 0.), (6., 0.)] {
+            assert!(
+                evaluate_binary(&mean, sum, count).is_err(),
+                "{sum} / {count}"
+            );
+        }
+        // The relative-value certificate still needs finite operands.
+        let relative = BinaryOperator {
+            checked_relative_division: true,
+            checked_finite_division: false,
+            ..mean
+        };
+        assert!(evaluate_binary(&relative, f64::NAN, 3.).is_err());
+    }
 }
