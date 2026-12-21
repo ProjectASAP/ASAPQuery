@@ -139,6 +139,36 @@ mod tests {
         assert_eq!(raw.len(), 3);
     }
 
+    /// Many requests at one time (200 of 1000 series each) cost one hash
+    /// lookup per sample: a pane's times are read back from the raw data
+    /// once, when the shard first sees the pane, not per request. Raw data
+    /// here gains a sample behind the shard's back after the first request;
+    /// a shard reading the pane per request would drop its resend.
+    #[test]
+    fn a_pane_is_read_back_once_however_many_requests_share_a_time() {
+        let mut raw = RawData::for_metrics(&["m_sample_times".to_string()], 10_000);
+        let mut seen = SampleTimes::default();
+        let request = || -> Vec<RawSample> {
+            (0..1_000)
+                .map(|i| sample(&format!("s{i}"), 5_000, 1.0))
+                .collect()
+        };
+        let (kept, _) = seen.keep_new(request(), &raw);
+        raw.append(&kept);
+        raw.append(&[sample("unseen", 5_000, 1.0)]);
+        let mut dropped = 0;
+        for _ in 1..200 {
+            let (kept, repeated) = seen.keep_new(request(), &raw);
+            assert!(kept.is_empty());
+            dropped += repeated.len();
+        }
+        assert_eq!(dropped, 199 * 1_000);
+        let (kept, _) = seen.keep_new(vec![sample("unseen", 5_000, 1.0)], &raw);
+        assert_eq!(kept.len(), 1, "the pane was read back again");
+        let times_held: usize = seen.by_pane.values().map(|times| times.len()).sum();
+        assert_eq!(times_held, 1_001);
+    }
+
     /// Once the watermark passed a pane, its times are forgotten; a late
     /// sample there is checked against the raw data, read back once.
     #[test]

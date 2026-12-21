@@ -320,6 +320,15 @@ measurements `internal-metrics` keeps, so `internal-metrics` stays a leaf.
 - **Future samples.** A sample more than `--max-future-ms` (default 5 min)
   ahead of the wall clock is dropped and counted
   (`samples_dropped_future`).
+- **Repeated samples.** A sample at a time its series already has (a
+  sender's retry, or an overlapping batch) is dropped on its ingest shard
+  before raw data or push mode see it, in window and push mode: the first
+  value is kept, as Prometheus does, and the others, whatever their
+  values, are counted (`samples_duplicate`,
+  `asap_samples_total{outcome="dropped_duplicate"}`). Each shard keeps a
+  set of `(series, time)` per pane the watermark has not passed (a late
+  sample reads its pane's times back from raw data once), so the check is
+  one hash lookup per sample however many requests share a time.
 - **Late samples.** A sample of a window already committed, while the
   window is within its views' retention, is merged into it
   (`samples_merged_late`): the committer batches a window's late samples,
