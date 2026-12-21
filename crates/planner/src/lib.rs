@@ -54,8 +54,8 @@ pub mod intent;
 mod installable;
 pub use installable::{
     assumed_data_facts, installable_plan_of, plan_installable, selected_plan_report,
-    InstallablePlan, InstallablePlanError, InstalledHole, PredictedNodeUsage, PredictedQueryUsage,
-    PredictedUsage, SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
+    InstallablePlan, InstallablePlanError, InstalledFreeVariable, PredictedNodeUsage,
+    PredictedQueryUsage, PredictedUsage, SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
 };
 
 // What a deployment runtime needs to build a `UserInput` and read an

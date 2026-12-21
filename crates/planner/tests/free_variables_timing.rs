@@ -1,7 +1,7 @@
-//! The planner plans a workload whose queries read holes. Stage 2 takes
+//! The planner plans a workload whose queries read free variables. Stage 2 takes
 //! each group's execution timing from its binding time, the planning modes
-//! differ by which candidates may serve a hole (`HoleServing`), a hole
-//! relation is costed by its declared rows, and the executor reads a hole
+//! differ by which candidates may serve a free variable (`FreeVariableServing`), a free variable
+//! relation is costed by its declared rows, and the executor reads a free variable
 //! relation from the rows bound to it for the run. The triage tables have
 //! 300 hosts and 1000 users (`data()`).
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 use asap_accuracy::NoMeasuredGuarantees;
 use asap_executor::physical_planner::compile;
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::sources::{BoundHoleRelations, InMemoryDataStore};
+use asap_executor::sources::{BoundFreeVariableRelations, InMemoryDataStore};
 use asap_executor::values::{Batch, Value};
 use asap_frontend_sil::parse_intents;
 use asap_planner::intent::IntentPlanningMode;
@@ -25,25 +25,25 @@ use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::deployment_capabilities::{CandidateExclusion, DeploymentCapabilities};
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::properties::ExecutionTiming;
-use asap_types::ir::{HoleId, NonASAPOp, QueryRoot};
+use asap_types::ir::{FreeVariableId, NonASAPOp, QueryRoot};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
 use asap_types::stages::{
-    BindingTime, HoleServing, LogicalASAPMemoCandidates, OriginOfCandidateForMemoGroup,
+    BindingTime, FreeVariableServing, LogicalASAPMemoCandidates, OriginOfCandidateForMemoGroup,
     PhysicalASAPMemoCandidates, SearchSpacePruning,
 };
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    DataWorkload, HoleDomain, HoleValue, PlanningWorkload, Predictability, Query, QueryLanguage,
-    QueryRequirements, QueryWorkload, RepeatedDemand, RepeatingEntry, RepetitionInterval,
-    SqlDialect, TimestampMs,
+    DataWorkload, FreeVariableDomain, FreeVariableValue, PlanningWorkload, Predictability, Query,
+    QueryLanguage, QueryRequirements, QueryWorkload, RepeatedDemand, RepeatingEntry,
+    RepetitionInterval, SqlDialect, TimestampMs,
 };
 use futures::{executor::block_on, TryStreamExt};
 
-use super::holes_lift::triage;
-use super::sil_holes::{
-    catalog, data, hole_relation_nodes, intent_text, passes_1_and_2_serving, plan_in_mode,
-    table_schema, with_choice_holes, with_holes, ChoiceAt, Lowered, MODES, TRIAGE_Q1, TRIAGE_Q2,
-    WINDOW_CHOICE,
+use super::free_variables_lift::triage;
+use super::sil_free_variables::{
+    catalog, data, free_variable_relation_nodes, intent_text, passes_1_and_2_serving, plan_in_mode,
+    table_schema, with_choice_free_variables, with_free_variables, ChoiceAt, Lowered, MODES,
+    TRIAGE_Q1, TRIAGE_Q2, WINDOW_CHOICE,
 };
 use super::sil_intents::data as ingesting;
 use super::sil_intents::round_query_of;
@@ -58,8 +58,8 @@ async fn triage_stage2() -> PhysicalASAPMemoCandidates {
 }
 
 /// The groups of `logical` whose binding time is `Round` or `Ask` (they
-/// read a hole), by index.
-fn groups_reading_holes(logical: &LogicalASAPMemoCandidates) -> Vec<usize> {
+/// read a free variable), by index.
+fn groups_reading_free_variables(logical: &LogicalASAPMemoCandidates) -> Vec<usize> {
     logical
         .memo
         .groups()
@@ -90,7 +90,7 @@ fn alternatives_of(
 }
 
 /// `lowered`'s queries as one workload, every query every 10 s, query `i`
-/// under `targets[i]`, its hole table declared.
+/// under `targets[i]`, its free variable table declared.
 fn workload_of(
     lowered: &Lowered,
     targets: &[AccuracyTarget],
@@ -118,7 +118,7 @@ fn workload_of(
             query_batch: None,
             repeating_queries: Some(targets.iter().map(entry).collect()),
             group_latency_bounds: Vec::new(),
-            holes: lowered.holes.clone(),
+            free_variables: lowered.free_variables.clone(),
         },
         data_workload: Some(data.clone()),
     };
@@ -140,7 +140,7 @@ fn plan_of(
 ) -> PhysicalASAPDAG {
     let parsed = workload_of(lowered, targets, data);
     optimize(&Stage1ToStage3Pass, OptimizationInput::new(&parsed, models))
-        .expect("a workload with holes plans")
+        .expect("a workload with free variables plans")
         .plan
 }
 
@@ -181,7 +181,7 @@ fn auth_rows() -> Batch {
 }
 
 /// The rows query `root` of `dag` answers at [`EVALUATION_MS`] over
-/// [`auth_rows`] (also bound as `flows`), with each hole of `bound` bound to
+/// [`auth_rows`] (also bound as `flows`), with each free variable of `bound` bound to
 /// its hosts (a one-column `host` relation).
 fn run_query(
     dag: &PhysicalASAPDAG,
@@ -203,25 +203,25 @@ fn run_query(
             )
             .unwrap();
     }
-    let mut store = BoundHoleRelations::new(Arc::new(store));
-    for (hole, hosts) in bound {
-        let schema =
-            dag.nodes
-                .iter()
-                .find_map(|node| match &node.payload {
-                    PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::HoleRelation {
-                        id,
-                        schema,
-                    }) if id.0 == *hole => Some(Arc::new(schema.clone())),
-                    _ => None,
-                })
-                .expect("the plan reads the hole");
+    let mut store = BoundFreeVariableRelations::new(Arc::new(store));
+    for (free_variable, hosts) in bound {
+        let schema = dag
+            .nodes
+            .iter()
+            .find_map(|node| match &node.payload {
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::FreeVariableRelation {
+                    id,
+                    schema,
+                }) if id.0 == *free_variable => Some(Arc::new(schema.clone())),
+                _ => None,
+            })
+            .expect("the plan reads the free variable");
         let rows = hosts
             .iter()
             .map(|host| vec![Value::Utf8((*host).into())])
             .collect();
         store = store.bind(
-            HoleId::new(*hole),
+            FreeVariableId::new(*free_variable),
             vec![Batch::try_new(schema, rows).unwrap()],
         );
     }
@@ -252,14 +252,14 @@ fn run_query(
 
 // ── Stage 2: timing from binding time ───────────────────────────────────
 
-/// A group that reads a hole (the hole relation, the semi-join of `auth`
+/// A group that reads a free variable (the free variable relation, the semi-join of `auth`
 /// with `$Y`, the states over the bound rows and q2's root) is offered at
 /// query time only and within one evaluation: its rows change with each
 /// round's binding.
 #[tokio::test]
-async fn a_group_reading_a_hole_is_offered_query_time_within_one_evaluation() {
+async fn a_group_reading_a_free_variable_is_offered_query_time_within_one_evaluation() {
     let physical = triage_stage2().await;
-    let groups = groups_reading_holes(&physical.logical_candidates);
+    let groups = groups_reading_free_variables(&physical.logical_candidates);
     assert!(!groups.is_empty(), "the triage memo reads $Y");
     let mut offered = 0;
     for group in groups {
@@ -279,17 +279,17 @@ async fn a_group_reading_a_hole_is_offered_query_time_within_one_evaluation() {
     assert!(offered > 0, "the groups reading $Y have alternatives");
 }
 
-/// A state kept without the hole stays offered at ingestion
+/// A state kept without the free variable stays offered at ingestion
 /// time and across evaluations: the key selection's fine state, the exact
-/// count per (host, user) of `auth`, reads no hole. Its chain of panes
+/// count per (host, user) of `auth`, reads no free variable. Its chain of panes
 /// (below the `TimeRange` the selection reads over panes) is kept at
 /// ingestion time.
 #[tokio::test]
-async fn a_static_state_below_a_hole_is_offered_ingestion_time() {
+async fn a_static_state_below_a_free_variable_is_offered_ingestion_time() {
     let physical = triage_stage2().await;
     let memo = &physical.logical_candidates.memo;
     let mut fine_states = Vec::new();
-    for selection in super::holes_lift::key_selections(memo) {
+    for selection in super::free_variables_lift::key_selections(memo) {
         let fine = selection.fine;
         fine_states.push(fine.0 as usize);
         if let asap_types::ir::Operator::NonASAP(NonASAPOp::TimeRange { child, .. }) =
@@ -317,21 +317,21 @@ async fn a_static_state_below_a_hole_is_offered_ingestion_time() {
     );
 }
 
-// ── Planning a workload with holes ──────────────────────────────────────
+// ── Planning a workload with free variables ──────────────────────────────────────
 
-/// A workload whose queries read holes, with its hole table, plans: q2's
-/// plan reads `HoleRelation(triage.Y)`, at query time and not kept across
+/// A workload whose queries read free variables, with its free variable table, plans: q2's
+/// plan reads `FreeVariableRelation(triage.Y)`, at query time and not kept across
 /// evaluations.
 #[tokio::test]
-async fn a_workload_with_holes_plans() {
-    let lowered = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+async fn a_workload_with_free_variables_plans() {
+    let lowered = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
     let dag = plan_of(
         &lowered,
         &[AccuracyTarget::exact(), AccuracyTarget::exact()],
         &data(),
         PlanningModels::builtin(),
     );
-    let [relation] = hole_relation_nodes(&dag, "triage.Y")[..] else {
+    let [relation] = free_variable_relation_nodes(&dag, "triage.Y")[..] else {
         panic!("one triage.Y relation: {dag:#?}");
     };
     let relation = dag.nodes.iter().find(|node| node.id == relation).unwrap();
@@ -342,28 +342,37 @@ async fn a_workload_with_holes_plans() {
     ));
 }
 
-/// A query reading a choice hole (q5's window, `TimeRange.range` a choice
+/// A query reading a choice free variable (q5's window, `TimeRange.range` a choice
 /// of 5 minutes and 1 hour), which the planner does not plan, is refused
-/// with `ChoiceHoleInQuery`, never a panic.
+/// with `ChoiceFreeVariableInQuery`, never a panic.
 #[tokio::test]
-async fn a_query_reading_a_choice_hole_is_refused() {
-    let lowered = with_choice_holes(
+async fn a_query_reading_a_choice_free_variable_is_refused() {
+    let lowered = with_choice_free_variables(
         "w",
         WINDOW_CHOICE,
         &[ChoiceAt {
             query_id: "q5",
             key: "range",
             alternatives: vec![
-                (HoleValue::WindowRange(Duration::from_secs(300)), 0.6),
-                (HoleValue::WindowRange(Duration::from_secs(3600)), 0.4),
+                (
+                    FreeVariableValue::WindowRange(Duration::from_secs(300)),
+                    0.6,
+                ),
+                (
+                    FreeVariableValue::WindowRange(Duration::from_secs(3600)),
+                    0.4,
+                ),
             ],
         }],
     )
     .await;
-    let [hole] = lowered.holes.as_slice() else {
-        panic!("one hole: {:?}", lowered.holes);
+    let [free_variable] = lowered.free_variables.as_slice() else {
+        panic!("one free variable: {:?}", lowered.free_variables);
     };
-    assert!(matches!(hole.domain, HoleDomain::Choice { .. }), "{hole:?}");
+    assert!(
+        matches!(free_variable.domain, FreeVariableDomain::Choice { .. }),
+        "{free_variable:?}"
+    );
     let parsed = workload_of(&lowered, &[AccuracyTarget::exact()], &data());
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         optimize(
@@ -372,26 +381,26 @@ async fn a_query_reading_a_choice_hole_is_refused() {
         )
         .map(|_| ())
     }))
-    .expect("a choice hole is refused, not a panic");
+    .expect("a choice free variable is refused, not a panic");
     match outcome {
-        Err(OptimizeError::Input(OptimizationInputError::ChoiceHoleInQuery {
-            hole: refused,
+        Err(OptimizeError::Input(OptimizationInputError::ChoiceFreeVariableInQuery {
+            free_variable: refused,
             query_index,
         })) => {
-            assert_eq!(refused, hole.id);
+            assert_eq!(refused, free_variable.id);
             assert_eq!(query_index, 0);
         }
-        other => panic!("expected ChoiceHoleInQuery: {other:?}"),
+        other => panic!("expected ChoiceFreeVariableInQuery: {other:?}"),
     }
 }
 
-/// A threshold hole in a `HAVING` (`COUNT(DISTINCT dst) > $theta`, the
+/// A threshold free variable in a `HAVING` (`COUNT(DISTINCT dst) > $theta`, the
 /// ddos intent's q1) lowers to a semi-join of the `Aggregate`'s rows with
-/// the one-row hole relation; the join keeps some of those rows, so it
+/// the one-row free variable relation; the join keeps some of those rows, so it
 /// keeps their unique key (`host`), and the intent plans.
 #[tokio::test]
-async fn a_having_threshold_hole_keeps_its_aggregate_s_key_and_plans() {
-    let lowered = with_holes("ddos", super::sil_query_parameters::DDOS).await;
+async fn a_having_threshold_free_variable_keeps_its_aggregate_s_key_and_plans() {
+    let lowered = with_free_variables("ddos", super::sil_query_parameters::DDOS).await;
     let targets: Vec<AccuracyTarget> = lowered
         .queries
         .iter()
@@ -403,12 +412,12 @@ async fn a_having_threshold_hole_keeps_its_aggregate_s_key_and_plans() {
 
 // ── The planning modes' switch ──────────────────────────────────────────
 
-/// Under `HoleServing::QueryTimeOnly`, Pass 2 adds no candidate of
-/// origin `Lift` (no state kept without the hole serves it); under
+/// Under `FreeVariableServing::QueryTimeOnly`, Pass 2 adds no candidate of
+/// origin `Lift` (no state kept without the free variable serves it); under
 /// `StaticStates` the triage q2 gets its key selection.
 #[tokio::test]
-async fn on_demand_holes_keeps_no_lift_candidate() {
-    let lowered = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+async fn on_demand_free_variables_keeps_no_lift_candidate() {
+    let lowered = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
     let roots: Vec<QueryRoot> = lowered
         .queries
         .iter()
@@ -422,7 +431,7 @@ async fn on_demand_holes_keeps_no_lift_candidate() {
         let logical = passes_1_and_2_serving(
             &roots,
             &targets,
-            &lowered.holes,
+            &lowered.free_variables,
             &data(),
             &NoMeasuredGuarantees,
             serving,
@@ -444,8 +453,8 @@ async fn on_demand_holes_keeps_no_lift_candidate() {
         }
         candidates
     };
-    let query_time_only = candidates(HoleServing::QueryTimeOnly);
-    let static_states = candidates(HoleServing::StaticStates);
+    let query_time_only = candidates(FreeVariableServing::QueryTimeOnly);
+    let static_states = candidates(FreeVariableServing::StaticStates);
     let lift = |candidates: &BTreeMap<String, Vec<(OriginOfCandidateForMemoGroup, String)>>| {
         candidates
             .values()
@@ -535,7 +544,7 @@ fn replace_group_ids(text: &str, mut name: impl FnMut(usize) -> String) -> Strin
 
 // ── The binder's values are the heaviest ────────────────────────────────
 
-/// A hole holds the heaviest values of its column when its upstream
+/// A free variable holds the heaviest values of its column when its upstream
 /// is a top-k ranked by `count(*)`, grouped by that one column, over every
 /// row of its source in the window. (a) does; a ranking by a sum (b), two
 /// keys (c), filtered rows (d) or an ordering by the key (f) do not. (e)
@@ -552,16 +561,16 @@ async fn a_count_ranked_upstream_binds_the_heaviest_values() {
         ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host HAVING count(*) > 5 ORDER BY c DESC LIMIT 10 REQUIRE EXACT;", false),
         ("q1 EVERY 10s: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY host LIMIT 10 REQUIRE EXACT;", false),
     ] {
-        let lowered = with_holes("triage", &format!("{binder}\n{reader}")).await;
-        let hole = lowered
-            .holes
+        let lowered = with_free_variables("triage", &format!("{binder}\n{reader}")).await;
+        let free_variable = lowered
+            .free_variables
             .iter()
-            .find(|hole| hole.id.0 == "triage.Y")
+            .find(|free_variable| free_variable.id.0 == "triage.Y")
             .unwrap_or_else(|| panic!("{binder}: $Y not declared"));
-        let HoleDomain::Relation {
+        let FreeVariableDomain::Relation {
             holds_heaviest_values,
             ..
-        } = &hole.domain
+        } = &free_variable.domain
         else {
             panic!("$Y is a relation");
         };
@@ -569,7 +578,7 @@ async fn a_count_ranked_upstream_binds_the_heaviest_values() {
     }
 }
 
-// ── The executor reads a bound hole relation ────────────────────────────
+// ── The executor reads a bound free variable relation ────────────────────────────
 
 /// The triage q2 planned at rest (every node at
 /// query time) compiles, and a run with `$Y` bound to hosts `h0` and `h1`
@@ -577,8 +586,8 @@ async fn a_count_ranked_upstream_binds_the_heaviest_values() {
 /// `h{i % 3}`, user `u{i % 4}`), rows 0, 1, 3, 4, 6, 7, 9, 10, which give
 /// `u0` 2, `u1` 2, `u2` 2, `u3` 2. Unbound, the run fails.
 #[tokio::test]
-async fn the_executor_reads_the_rows_bound_to_a_hole() {
-    let lowered = with_holes(
+async fn the_executor_reads_the_rows_bound_to_a_free_variable() {
+    let lowered = with_free_variables(
         "triage",
         &format!(
             "{TRIAGE_Q1}\nq2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;"
@@ -608,7 +617,7 @@ async fn the_executor_reads_the_rows_bound_to_a_hole() {
     assert_eq!(counts, expected);
     assert!(
         run_query(&dag, 1, &[]).is_err(),
-        "an unbound hole is an error"
+        "an unbound free variable is an error"
     );
 }
 
@@ -616,7 +625,7 @@ async fn the_executor_reads_the_rows_bound_to_a_hole() {
 /// an absolute error target, with the exact counts, the key-selection
 /// merge and a count over the bound rows excluded: a per-binding readout.
 async fn per_binding_readout_plan() -> PhysicalASAPDAG {
-    let lowered = with_holes(
+    let lowered = with_free_variables(
         "triage",
         "q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H AND ts > $now - INTERVAL '10 minutes' REQUIRE ERROR abs <= 0.01 DELTA 0.05;",
     )
@@ -689,7 +698,7 @@ async fn a_per_binding_readout_of_a_missing_or_empty_binding_counts_zero() {
     }
 }
 
-// ── Scans selected by a hole, and the answers ───────────────────────────
+// ── Scans selected by a free variable, and the answers ───────────────────────────
 
 /// The cost per second of each plan node of operator `kind`, in node order.
 fn node_costs(
@@ -713,7 +722,7 @@ fn twenty_hosts() -> DataWorkload {
 const TOP_5: &str = "q1: ($Y, _) := SELECT host, count(*) AS c FROM flows
     WHERE ts > $now - INTERVAL '10 minutes' GROUP BY host ORDER BY c DESC LIMIT 5 REQUIRE EXACT;";
 
-/// A `Scan` whose rows a hole semi-join selects (through its window)
+/// A `Scan` whose rows a free variable semi-join selects (through its window)
 /// is charged for the rows the join keeps, as a scan of the written-out
 /// IN-list is: q2 over `auth` (6,000,000 rows in 10 minutes, `$Y` 5 of 20
 /// hosts, uniform) charges its scan and window for 1,500,000 rows, the same
@@ -721,7 +730,7 @@ const TOP_5: &str = "q1: ($Y, _) := SELECT host, count(*) AS c FROM flows
 /// Every candidate runs at query time (no ingestion-time candidate), so
 /// both programs scan `flows` (q1) and `auth` (q2) at query time.
 #[tokio::test]
-async fn a_scan_selected_by_a_hole_is_charged_for_the_rows_it_keeps() {
+async fn a_scan_selected_by_a_free_variable_is_charged_for_the_rows_it_keeps() {
     use asap_planner::OperatorKind;
     let q2 = "q2: SELECT user, count(*) AS c FROM auth
         WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;";
@@ -742,25 +751,32 @@ async fn a_scan_selected_by_a_hole_is_charged_for_the_rows_it_keeps() {
                 &catalog(),
                 &twenty_hosts(),
                 PlanningModels::builtin().with_deployment_capabilities(&capabilities),
-                IntentPlanningMode::IntentOnDemandHoles,
+                IntentPlanningMode::IntentOnDemandFreeVariables,
             )
             .await
             .expect("the intent plans")
             .1
         }
     };
-    let with_hole = report_of(q2.to_string()).await;
+    let with_free_variable = report_of(q2.to_string()).await;
     let literal = report_of(q2.replace("$Y", "('h1', 'h2', 'h3', 'h4', 'h5')")).await;
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
     for kind in [OperatorKind::Scan, OperatorKind::TimeRange] {
-        let (hole, written) = (
-            node_costs(&with_hole, kind).iter().sum::<f64>(),
+        let (free_variable, written) = (
+            node_costs(&with_free_variable, kind).iter().sum::<f64>(),
             node_costs(&literal, kind).iter().sum::<f64>(),
         );
-        assert!(close(hole, written), "{kind:?}: {hole} vs {written}");
+        assert!(
+            close(free_variable, written),
+            "{kind:?}: {free_variable} vs {written}"
+        );
     }
-    let scan: f64 = node_costs(&with_hole, OperatorKind::Scan).iter().sum();
-    let join: f64 = node_costs(&with_hole, OperatorKind::Join).iter().sum();
+    let scan: f64 = node_costs(&with_free_variable, OperatorKind::Scan)
+        .iter()
+        .sum();
+    let join: f64 = node_costs(&with_free_variable, OperatorKind::Join)
+        .iter()
+        .sum();
     assert!(join <= 1e-3 * scan, "join {join} vs scan {scan}");
 }
 
@@ -769,10 +785,10 @@ async fn a_scan_selected_by_a_hole_is_charged_for_the_rows_it_keeps() {
 async fn answers(
     queries: &str,
     query_id: &str,
-    serving: HoleServing,
+    serving: FreeVariableServing,
     hosts: &[&str],
 ) -> Vec<Vec<Value>> {
-    let lowered = with_holes("triage", queries).await;
+    let lowered = with_free_variables("triage", queries).await;
     let index = lowered
         .queries
         .iter()
@@ -783,7 +799,7 @@ async fn answers(
         &lowered,
         &targets,
         &data_at_rest(),
-        PlanningModels::builtin().with_hole_serving(serving),
+        PlanningModels::builtin().with_free_variable_serving(serving),
     );
     let bound: Vec<(&str, &[&str])> = match hosts.is_empty() && !queries.contains("$Y") {
         true => Vec::new(),
@@ -792,19 +808,22 @@ async fn answers(
     run_query(&dag, index, &bound).expect("the query runs")
 }
 
-/// A plan reading a hole answers as the query with the bound values
+/// A plan reading a free variable answers as the query with the bound values
 /// written out: q2 (users of `$Y`'s hosts) with `$Y` = {h0, h2}, under
-/// both hole servings, and `NOT IN`, equal the rows of the same query
+/// both free variable servings, and `NOT IN`, equal the rows of the same query
 /// with `('h0', 'h2')` in place of `$Y`, on the same 12 rows.
 #[tokio::test]
-async fn hole_plans_answer_as_the_written_out_query() {
+async fn free_variable_plans_answer_as_the_written_out_query() {
     let q2 = "q2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y
         AND ts > $now - INTERVAL '10 minutes' GROUP BY user REQUIRE EXACT;";
     for reader in [q2.to_string(), q2.replace("host IN $Y", "host NOT IN $Y")] {
         let written_out = reader.replace("$Y", "('h0', 'h2')");
-        let expected = answers(&written_out, "q2", HoleServing::QueryTimeOnly, &[]).await;
+        let expected = answers(&written_out, "q2", FreeVariableServing::QueryTimeOnly, &[]).await;
         assert!(!expected.is_empty(), "{written_out}");
-        for serving in [HoleServing::QueryTimeOnly, HoleServing::StaticStates] {
+        for serving in [
+            FreeVariableServing::QueryTimeOnly,
+            FreeVariableServing::StaticStates,
+        ] {
             let got = answers(
                 &format!("{TRIAGE_Q1}\n{reader}"),
                 "q2",
@@ -853,7 +872,7 @@ fn reads_host_user_state(plan: &asap_planner::intent::IntentPlan, query_id: &str
 /// count through key selection and a merge by user (C1) when that is
 /// cheaper, and counts the bound rows at query time (C13) when it is not:
 /// (a) 20 hosts and 50 users, q2 every round: C1, cheaper than the plan
-/// without kept states for the hole (on-demand holes); (b) 300 hosts and
+/// without kept states for the free variable (on-demand free variables); (b) 300 hosts and
 /// 1,000,000 users, q2 in 1% of the rounds: C13, at the on-demand plan's
 /// cost.
 #[tokio::test]
@@ -878,7 +897,7 @@ async fn triage_q2_under_require_exact_picks_c1_or_c13_by_cost() {
             }
         };
         let (full, full_report) = plan(IntentPlanningMode::IntentFull).await;
-        let (_, on_demand_report) = plan(IntentPlanningMode::IntentOnDemandHoles).await;
+        let (_, on_demand_report) = plan(IntentPlanningMode::IntentOnDemandFreeVariables).await;
         let full_cost = full_report.cost_per_second.unwrap();
         let on_demand_cost = on_demand_report.cost_per_second.unwrap();
         assert_eq!(reads_host_user_state(&full, "q2"), kept, "{reader}");
@@ -899,7 +918,9 @@ async fn triage_q2_under_require_exact_picks_c1_or_c13_by_cost() {
 /// `GROUP BY user` over 20,000 declared users) holds at most 20,000 rows.
 #[tokio::test]
 async fn a_binding_of_more_than_ten_thousand_rows_plans() {
-    use asap_planner::intent::{lower_intents_with_holes, plan_intents, IntentPlanningOptions};
+    use asap_planner::intent::{
+        lower_intents_with_free_variables, plan_intents, IntentPlanningOptions,
+    };
     let data = ingesting(300, 20_000, 1_000.0);
     let intents = parse_intents(
         "INTENT big EVERY 10s;
@@ -910,20 +931,24 @@ async fn a_binding_of_more_than_ten_thousand_rows_plans() {
     )
     .unwrap();
     let catalog = catalog();
-    let lowered =
-        lower_intents_with_holes(&intents, &catalog, &data, &IntentPlanningOptions::default())
-            .await
-            .expect("a binding of 20,000 rows lowers");
-    let hole = &lowered.parsed.query_workload().holes[0];
+    let lowered = lower_intents_with_free_variables(
+        &intents,
+        &catalog,
+        &data,
+        &IntentPlanningOptions::default(),
+    )
+    .await
+    .expect("a binding of 20,000 rows lowers");
+    let free_variable = &lowered.parsed.query_workload().free_variables[0];
     assert!(
         matches!(
-            hole.domain,
-            HoleDomain::Relation {
+            free_variable.domain,
+            FreeVariableDomain::Relation {
                 max_rows: 20_000,
                 ..
             }
         ),
-        "{hole:?}"
+        "{free_variable:?}"
     );
     plan_intents(
         &intents,
@@ -939,7 +964,7 @@ async fn a_binding_of_more_than_ten_thousand_rows_plans() {
 /// Mode inversion. A brute-force login intent (`q1` binds the users failing
 /// most, `q2` their sources, `q3` the targets of those sources) over
 /// `login_fail` at 5,000 rows a second: each mode searches a superset of
-/// the plans of the one before it (query at a time, the intent with holes
+/// the plans of the one before it (query at a time, the intent with free variables
 /// bound on demand, the intent in full), so its plan never costs more.
 #[tokio::test]
 async fn an_intent_mode_never_costs_more_than_a_narrower_one() {
@@ -967,12 +992,12 @@ GROUP (q1, q2, q3) LATENCY <= 2000ms;",
 }
 
 /// Mode inversion, error spike: q1 binds the services erring most over a
-/// minute, q2 their top codes, q3 the hosts of both (two holes in one
+/// minute, q2 their top codes, q3 the hosts of both (two free variables in one
 /// query); the modes' costs nest as in
 /// [`an_intent_mode_never_costs_more_than_a_narrower_one`].
 #[tokio::test]
 #[ignore = "the intent modes cost more when a dependent query has WITH RATE (#1629)"]
-async fn an_intent_mode_never_costs_more_with_two_holes_in_one_query() {
+async fn an_intent_mode_never_costs_more_with_two_free_variables_in_one_query() {
     modes_nest(
         "INTENT errspike EVERY 10s;
 q1: ($S, _) := SELECT service, count(*) AS v FROM errlog WHERE ts > $now - INTERVAL '1 minute' GROUP BY service HAVING count(*) > 40000

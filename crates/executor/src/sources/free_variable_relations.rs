@@ -1,24 +1,24 @@
-//! The rows bound to a plan's holes for one run, over the store that holds
+//! The rows bound to a plan's free variables for one run, over the store that holds
 //! its raw data and materialized views.
 
 use super::*;
-use planner_types::ir::HoleId;
+use planner_types::ir::FreeVariableId;
 use std::collections::BTreeMap;
 
-/// `store` with the rows of each bound hole: what a runtime hands one query
+/// `store` with the rows of each bound free variable: what a runtime hands one query
 /// run of a round. Raw data and materialized views are read from `store`;
-/// a `HoleRelation` reads the rows bound to its hole.
+/// a `FreeVariableRelation` reads the rows bound to its free variable.
 ///
 /// Example: q2 reads `host IN $Y`; after q1 returns hosts `a` and `b`, the
-/// round runs q2 over `BoundHoleRelations::new(store).bind(HoleId::new("triage.Y"),
+/// round runs q2 over `BoundFreeVariableRelations::new(store).bind(FreeVariableId::new("triage.Y"),
 /// vec![rows_a_b])`.
-pub struct BoundHoleRelations {
+pub struct BoundFreeVariableRelations {
     store: Arc<dyn DataStore>,
-    relations: BTreeMap<HoleId, Vec<Batch>>,
+    relations: BTreeMap<FreeVariableId, Vec<Batch>>,
 }
 
-impl BoundHoleRelations {
-    /// `store` with no hole bound.
+impl BoundFreeVariableRelations {
+    /// `store` with no free variable bound.
     pub fn new(store: Arc<dyn DataStore>) -> Self {
         Self {
             store,
@@ -26,15 +26,15 @@ impl BoundHoleRelations {
         }
     }
 
-    /// These bindings with `hole` bound to `batches` (replacing an earlier
+    /// These bindings with `free_variable` bound to `batches` (replacing an earlier
     /// binding of it). An empty `batches` binds no row.
-    pub fn bind(mut self, hole: HoleId, batches: Vec<Batch>) -> Self {
-        self.relations.insert(hole, batches);
+    pub fn bind(mut self, free_variable: FreeVariableId, batches: Vec<Batch>) -> Self {
+        self.relations.insert(free_variable, batches);
         self
     }
 }
 
-impl DataStore for BoundHoleRelations {
+impl DataStore for BoundFreeVariableRelations {
     fn read_raw_data(
         &self,
         source: &Source,
@@ -53,20 +53,19 @@ impl DataStore for BoundHoleRelations {
         self.store.read_materialized_view(view, request, context)
     }
 
-    fn read_hole_relation(
+    fn read_free_variable_relation(
         &self,
-        hole: &HoleId,
+        free_variable: &FreeVariableId,
         schema: &SchemaRef,
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let batches = self
-            .relations
-            .get(hole)
-            .ok_or_else(|| Error::Invalid(format!("hole {} is not bound", hole.0)))?;
+        let batches = self.relations.get(free_variable).ok_or_else(|| {
+            Error::Invalid(format!("free variable {} is not bound", free_variable.0))
+        })?;
         if let Some(batch) = batches.iter().find(|batch| batch.schema() != schema) {
             return Err(Error::Invalid(format!(
-                "hole {} is bound to rows of {:?}, not of its relation's {:?}",
-                hole.0,
+                "free variable {} is bound to rows of {:?}, not of its relation's {:?}",
+                free_variable.0,
                 batch.schema().fields,
                 schema.fields
             )));

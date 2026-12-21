@@ -1,7 +1,7 @@
 //! One Count-Min answers a sum of point counts over any bound key set within
 //! the sum of the per-key bounds. A sum over at most `m` keys errs by at most
 //! `m · e / width · N`, failing with probability at most `m · e^{-depth}` (a
-//! union bound): the bound a key-set hole's summed readout is sized with.
+//! union bound): the bound a key-set free variable's summed readout is sized with.
 
 use asap_sketchlib::{CountMinSketch, DataInput, RegularPath, Vector2D};
 

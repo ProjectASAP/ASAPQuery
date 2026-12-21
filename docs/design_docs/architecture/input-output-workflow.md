@@ -112,7 +112,7 @@ struct QueryWorkload {
     query_batch: Option<Vec<BatchEntry>>,
     repeating_queries: Option<Vec<RepeatingEntry>>,
     group_latency_bounds: Vec<GroupLatencyBound>, // default empty
-    holes: Vec<Hole>, // default empty
+    free_variables: Vec<FreeVariable>, // default empty
 }
 ```
 
@@ -122,7 +122,7 @@ struct QueryWorkload {
 | `query_batch` | Optional | Finite one-time query entries. `None` means there is no batch portion. |
 | `repeating_queries` | Optional | Recurrent query entries. `None` means there is no repeating portion. |
 | `group_latency_bounds` | Optional | Bounds on the summed latency of groups of queries, each `{query_indices, max_latency_ms}` (positions in the entry stream). Cost model 1 keeps each within Graham's bound of its schedule, best effort ([Stage 3 under cost model 1](stage3-cost-model-1-latency-and-raw-rows.md)); cost model 3's `lowest_mean_latency` bounds the summed latency. Example: two queries a round runs one after the other within 15 ms, `{"query_indices": [0, 1], "max_latency_ms": 15.0}`. |
-| `holes` | Optional | The hole table: each hole the queries' IR reads (a `HoleRelation` leaf or a `Slot::Hole`), once, as `{id, domain, bound_by}`. A row hole's domain is `Relation {schema, max_rows, expected_rows, holds_heaviest_values}`: `max_rows` is a true bound (accuracy splits a failure probability over it), `expected_rows` an estimate cost reads. `bound_by` is `Asker` or `Upstream {query_index, output_positions}`. Example: `host IN $Y`, `$Y` the top 5 hosts of query 0's column 1: `{"id": "triage.Y", "domain": {"Relation": {"schema": …, "max_rows": 5, "expected_rows": null}}, "bound_by": {"Upstream": {"query_index": 0, "output_positions": [1]}}}`. Each declared hole must be read, and a hole an upstream query binds is read only by later queries. |
+| `free_variables` | Optional | The free variable table: each free variable the queries' IR reads (a `FreeVariableRelation` leaf or a `Slot::FreeVariable`), once, as `{id, domain, bound_by}`. A row free variable's domain is `Relation {schema, max_rows, expected_rows, holds_heaviest_values}`: `max_rows` is a true bound (accuracy splits a failure probability over it), `expected_rows` an estimate cost reads. `bound_by` is `Asker` or `Upstream {query_index, output_positions}`. Example: `host IN $Y`, `$Y` the top 5 hosts of query 0's column 1: `{"id": "triage.Y", "domain": {"Relation": {"schema": …, "max_rows": 5, "expected_rows": null}}, "bound_by": {"Upstream": {"query_index": 0, "output_positions": [1]}}}`. Each declared free variable must be read, and a free variable an upstream query binds is read only by later queries. |
 
 Both entry collections may be present. `QueryWorkload::entries()` normalizes
 them into one ordered stream: batch entries first, followed by repeating

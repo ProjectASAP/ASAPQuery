@@ -25,8 +25,8 @@ use asap_cost::{group_latencies, group_latency_ms, plan_cost, LatencyLimit, Plan
 
 use asap_frontend_sil::parse_intents;
 use asap_planner::intent::{
-    lower_intents_with_holes, plan_intents, IntentPlanningMode, IntentPlanningOptions,
-    IntentsWithHoles,
+    lower_intents_with_free_variables, plan_intents, IntentPlanningMode, IntentPlanningOptions,
+    IntentsWithFreeVariables,
 };
 use asap_planner::{
     run_planning, run_planning_over, run_planning_until, CostInputs, DeploymentCapabilities,
@@ -38,10 +38,11 @@ use asap_stage3_plan_selection::Selection;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::stages::{
-    HoleServing, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId,
+    FreeVariableServing, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId,
 };
 use asap_types::workload::{
-    DataWorkload, GroupLatencyBound, Hole, QueryRecurrence, QueryWorkloadEntry, RepeatedDemand,
+    DataWorkload, FreeVariable, GroupLatencyBound, QueryRecurrence, QueryWorkloadEntry,
+    RepeatedDemand,
 };
 use serde_json::{json, Value};
 
@@ -760,12 +761,12 @@ pub(crate) fn every_costed_plan_of(
 }
 
 /// Every plan of the Stage 2 output of `run` over queries `entries`, which read
-/// the holes `holes` declares, each with what `plan_cost` says of it under
+/// the free variables `free_variables` declares, each with what `plan_cost` says of it under
 /// `cost_inputs`.
 fn every_costed_plan_in(
     run: PlanningRun,
     entries: &[QueryWorkloadEntry],
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
     data: &DataWorkload,
     cost_inputs: &CostInputs,
 ) -> Vec<(PhysicalASAPDAG, PlanCost)> {
@@ -793,7 +794,7 @@ fn every_costed_plan_in(
     plans
         .into_iter()
         .map(|dag| {
-            let (cost, _) = plan_cost(&dag, entries, data, cost_inputs, holes).unwrap();
+            let (cost, _) = plan_cost(&dag, entries, data, cost_inputs, free_variables).unwrap();
             (dag, cost)
         })
         .collect()
@@ -1208,7 +1209,7 @@ async fn g1_group_bound_matches_the_oracle() {
 /// G2. A dependency lengthens the critical path: q1 reads `$A`, which q0
 /// binds, so q1 starts after q0 and CP is l0 + l1. Some bound that admits a
 /// plan of independent queries then admits a dearer one or none; the plan is
-/// the oracle's for each bound. The dependency comes from the hole
+/// the oracle's for each bound. The dependency comes from the free variable
 /// (`ParsedWorkload::query_dependencies`).
 #[tokio::test]
 async fn g2_a_dependent_runs_after_its_binder() {
@@ -1264,14 +1265,17 @@ fn data_of_m_by_a() -> DataWorkload {
     serde_json::from_value(workload["data_workload"].clone()).unwrap()
 }
 
-/// [`binder_and_dependent`] lowered with its holes.
-async fn binder_and_dependent_lowered(rate: Option<f64>, group_bound_ms: f64) -> IntentsWithHoles {
+/// [`binder_and_dependent`] lowered with its free variables.
+async fn binder_and_dependent_lowered(
+    rate: Option<f64>,
+    group_bound_ms: f64,
+) -> IntentsWithFreeVariables {
     let intents = parse_intents(&binder_and_dependent(rate, group_bound_ms)).unwrap();
     let options = IntentPlanningOptions {
         mode: IntentPlanningMode::IntentFull,
         ..Default::default()
     };
-    lower_intents_with_holes(&intents, &SqlCatalog::new(), &data_of_m_by_a(), &options)
+    lower_intents_with_free_variables(&intents, &SqlCatalog::new(), &data_of_m_by_a(), &options)
         .await
         .unwrap()
 }
@@ -1288,7 +1292,7 @@ async fn binder_and_dependent_combinations(
     let parsed = &lowered.parsed;
     let entries: Vec<_> = parsed.query_workload().entries().collect();
     let data = parsed.data_workload().unwrap();
-    let holes = &parsed.query_workload().holes;
+    let free_variables = &parsed.query_workload().free_variables;
     let capabilities = intent_capabilities();
     let settings: CostInputs =
         serde_json::from_value(cost_model_1(table.to_vec(), json!({}))).unwrap();
@@ -1296,7 +1300,7 @@ async fn binder_and_dependent_combinations(
     let models = PlanningModels::builtin()
         .with_cost_inputs(&settings)
         .with_deployment_capabilities(&capabilities)
-        .with_hole_serving(HoleServing::StaticStates);
+        .with_free_variable_serving(FreeVariableServing::StaticStates);
     let search = PlanSearchSettings::default();
     let run = run_planning_over(parsed, models, search, RunUntil::Stage2).unwrap();
     let dependencies: Vec<(usize, usize)> = parsed
@@ -1304,14 +1308,18 @@ async fn binder_and_dependent_combinations(
         .iter()
         .map(|dependency| (dependency.upstream, dependency.dependent))
         .collect();
-    assert_eq!(dependencies, [(0, 1)], "q1 reads the hole q0 binds");
+    assert_eq!(
+        dependencies,
+        [(0, 1)],
+        "q1 reads the free variable q0 binds"
+    );
     let on_two_cores: CostInputs =
         serde_json::from_value(with_cores(table.to_vec(), Some(2))).unwrap();
     let group = [GroupLatencyBound {
         query_indices: vec![0, 1],
         max_latency_ms: f64::MAX,
     }];
-    let costed = every_costed_plan_in(run, &entries, holes, data, &settings);
+    let costed = every_costed_plan_in(run, &entries, free_variables, data, &settings);
     let mut plans: Vec<Combination> = costed
         .iter()
         .map(|(dag, cost)| {
@@ -1378,7 +1386,8 @@ async fn check_binder_and_dependent(
     let workload = lowered.parsed.query_workload();
     let entries: Vec<_> = workload.entries().collect();
     let dag = &planned.plan.dag;
-    let (cost, _) = plan_cost(dag, &entries, &data, &cost_inputs, &workload.holes).unwrap();
+    let (cost, _) =
+        plan_cost(dag, &entries, &data, &cost_inputs, &workload.free_variables).unwrap();
     let chosen = Combination::of(dag, &cost);
     assert!(
         chosen.is_one_of(all),

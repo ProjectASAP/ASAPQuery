@@ -97,8 +97,8 @@ pub enum ScalarExpr<C = Rc<OperatorNode>, Col = ColumnId> {
     EvalTimestamp,
     /// Query parameter `$number` (numbered from 1), as in a prepared
     /// statement, of the type inferred from the expression it is compared
-    /// with. A SIL free variable: the lowering with holes replaces it by a
-    /// join with its hole's relation, so a planned query never holds one.
+    /// with. A SIL free variable: the lowering with free variables replaces it by a
+    /// join with its free variable's relation, so a planned query never holds one.
     QueryParameter {
         number: usize,
         data_type: DataType,

@@ -71,7 +71,7 @@ fn promql_workload(queries: &[(&str, f64)]) -> PlanningWorkload {
                     .collect(),
             ),
             group_latency_bounds: Vec::new(),
-            holes: Vec::new(),
+            free_variables: Vec::new(),
         },
         data_workload: Some(DataWorkload {
             arrival: DataArrival::Ingesting {
@@ -102,7 +102,7 @@ async fn plan_sql(queries: &[&str]) -> PlanOutput {
             query_batch: None,
             repeating_queries: Some(queries.iter().map(|query| repeating(query, 0.01)).collect()),
             group_latency_bounds: Vec::new(),
-            holes: Vec::new(),
+            free_variables: Vec::new(),
         },
         // `lineitem` at rest, holding a million rows.
         data_workload: Some(DataWorkload {

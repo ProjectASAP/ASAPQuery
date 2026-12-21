@@ -19,7 +19,7 @@ The LogicalASAPDAG will share/reuse the NonASAP operator and ScalarExpr nodes in
 | `SummaryMerge` | state × N → state | implemented (#560: identical schemas); coverage check in #646; rollup with `group_by` |
 | `SummarySubtract` | state × state → state | reserved |
 | `SummaryDelete` | state → state without one key | reserved |
-| `SummaryJoin` | state × binding rows → value per row | implemented: the per-binding readout of a hole (§5.8) |
+| `SummaryJoin` | state × binding rows → value per row | implemented: the per-binding readout of a free variable (§5.8) |
 | `Extension` | state → state, named by an extension | reserved |
 
 §5 walks through each of them.
@@ -910,7 +910,7 @@ Rejected: counter states (`Rate`, `Increase`), which merge consecutive windows o
 **Other uses of coverage.** The planner also uses coverage to read or reuse a state without merging:
 
 - **Slice:** from a `by[region, job]` state, a query for `region = 'us'` by job reads only the `us` groups ✓. A query for `value < 50` ✗: `value` is not a grouping column, and a sketch cannot be filtered after it is built.
-- **Key selection:** a semi- or anti-join of summary states with a hole relation, on the states' key columns only, keeps or drops whole states, so its output is still state with the states' unique keys (`selects_states_by_join`), and a merge may read it (`selected_from`). Its coverage is the states' with the join, over the rows they are built from, as the first operator below the build in `unlifted_operators`: from the exact counts kept by `(user, host)` over the last 10 minutes of `auth`, the semi-join with `$Y` on `host` covers what the counts over `auth ⋉ Y` do, and the merge by `user` above it what `count(*) … WHERE host IN $Y GROUP BY user` does.
+- **Key selection:** a semi- or anti-join of summary states with a free variable relation, on the states' key columns only, keeps or drops whole states, so its output is still state with the states' unique keys (`selects_states_by_join`), and a merge may read it (`selected_from`). Its coverage is the states' with the join, over the rows they are built from, as the first operator below the build in `unlifted_operators`: from the exact counts kept by `(user, host)` over the last 10 minutes of `auth`, the semi-join with `$Y` on `host` covers what the counts over `auth ⋉ Y` do, and the merge by `user` above it what `count(*) … WHERE host IN $Y GROUP BY user` does.
 - **Reuse:** a stored state answers a query when the definitions are equal and the query's rows are all in the state, with any difference covered by a slice. A stored `by[region, job]` state over `(t − 5m, t]` answers p99 by job over the last 5 minutes for `region = 'us'` ✓, but not over the last 1 minute ✗: time is not a grouping column, so minutes 2–5 cannot be taken out.
 
 ### 5.7 Reserved operators (not implemented)
@@ -934,8 +934,8 @@ result                         (────────────────
 
 ### 5.8 `SummaryJoin`: state × binding rows → value per row
 
-The per-binding readout of a query with a hole (holes rule R3). For each row of
-`outer` (the binding rows, a hole relation), it reads one count from the state
+The per-binding readout of a query with a free variable (free variables rule R3). For each row of
+`outer` (the binding rows, a free variable relation), it reads one count from the state
 of `inner` that the row selects, at the readout parameter in the row's
 `parameter` column:
 
@@ -954,12 +954,12 @@ the KLL kept for each row's host (`partition_keys: [(0, host)]`) at its
 guarantee does not depend on the bound value.
 
 Each bound key is read once by construction, as the semi-join it replaces
-counts a row once. A relation hole holds distinct rows (the binder dedupes
+counts a row once. A relation free variable holds distinct rows (the binder dedupes
 them), but a `$Y` of `(host, user)` binding `host` may still hold a host twice,
 so the readout's binding rows are `$Y` deduplicated by the bound key (an item),
 or the lowest threshold by key (`min(thresh)` by host, since a row above any of
 a host's thresholds counts once). A threshold without equal columns is read
-only from a one-row hole.
+only from a one-row free variable.
 
 ## 6. Key code interfaces
 
@@ -1068,7 +1068,7 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
     },
     // The per-binding readout (§5.8).
     SummaryJoin {
-        outer: C,               // the binding rows (a hole relation)
+        outer: C,               // the binding rows (a free variable relation)
         inner: C,               // the states, one per partition value
         partition_keys: Vec<(ColumnId, ColumnId)>,  // (outer column, state partition column)
         query: StatisticKind,   // ItemFrequency or Rank (the count above a threshold)

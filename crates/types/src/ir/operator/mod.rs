@@ -16,7 +16,7 @@
 pub mod agg_intent;
 pub mod arguments;
 pub mod asap;
-pub mod hole_join;
+pub mod free_variable_join;
 pub mod input;
 pub mod kind;
 pub mod maintained_population;
@@ -32,5 +32,7 @@ pub use arguments::{
     VectorGrouping, VectorMatch, VectorMatchKind, WindowFrame, WindowFrameBound, WindowFrameOffset,
     WindowFrameUnits, WindowFuncKind,
 };
-pub use hole_join::{hole_join_commutes_with_window, hole_key_columns, HoleJoin};
+pub use free_variable_join::{
+    free_variable_join_commutes_with_window, free_variable_key_columns, FreeVariableJoin,
+};
 pub use kind::OperatorKind;

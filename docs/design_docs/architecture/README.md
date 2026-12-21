@@ -51,7 +51,7 @@ target.
 | Shared IR | `asap-types` | The unified operator IR (`ir`: one `OperatorNode` before and after ASAP optimization), schemas, workloads, guarantees, the types one stage hands the next (`stages`) and exported plan data (`plan`) |
 | Front-end common | `frontend-common` | Name-based `UnresolvedOp` tree shared by the front ends, and `resolve_root` into the operator IR |
 | Query frontends | `frontend-sql`, `frontend-promql`, `frontend-metricsql` | Stage 0, lowering: parse source languages and produce canonical Pre-ASAP queries |
-| Intent frontend | `frontend-sil` | Parse and check SIL intents (queries whose results bind the holes of later queries, run in rounds); the planner facade (`asap_planner::intent`) lowers them to a SQL workload and plans it |
+| Intent frontend | `frontend-sil` | Parse and check SIL intents (queries whose results bind the free variables of later queries, run in rounds); the planner facade (`asap_planner::intent`) lowers them to a SQL workload and plans it |
 | Stage 0 hash-consing | `stage0-memo` | Stage 0, hash-consing: the memo groups of the workload's query roots |
 | Logical ASAP-aware optimization | `stage1-pass1-per-computation-candidates`, `stage1-pass2-reuse-candidates` | Stage 1: per-computation candidates (Pass 1), ASAP-aware CSE (Pass 2) |
 | Physical ASAP-aware optimization | `stage2-physical-optimization` | Stage 2: each logical candidate's timing and lifetime, the physical edges and the pruned alternatives |
@@ -107,9 +107,9 @@ PhysicalASAPMemoCandidates                      Stage 2
   │     physical, entries, data, cost_inputs, final_results_cache)
   ▼
 (PhysicalASAPDAG, Selection)                    Stage 3
-  │ asap_planner::installable_plan_of(plan, entries, holes)
+  │ asap_planner::installable_plan_of(plan, entries, free_variables)
   ▼
-InstallablePlan { wire_version, dag, query_texts, holes }
+InstallablePlan { wire_version, dag, query_texts, free_variables }
   │ .materialized_views() → Vec<MaterializedView>
   │ .raw_data_retention() → Vec<RawDataRetention>
   │ asap_executor::physical_planner::compile(&dag, &views, &roots)
@@ -135,7 +135,7 @@ each root's batches
 | `Selection` | Stage 3's report: `accepted_accuracy_per_query`, `pruned_candidates`, the selected plan's cost per second and latency, the MILP's size and times | `stage3-plan-selection/src/report.rs` |
 | `RetentionShare` | Stage 3's internal MILP variable for $h_v$, how long a candidate kept across evaluations retains its output, as a share of its longest need; not public | `stage3-plan-selection/src/milp/retention.rs` |
 | `PhysicalASAPDAG` | The selected plan: nodes with their timing, lifetime and `retention_ms`, edges, one root per query; `plan_id()` is its content id | `types/src/plan/physical_asap_dag.rs` |
-| `InstallablePlan` | What a runtime installs: `wire_version`, `dag`, `query_texts`, `holes` (each `InstalledHole`: id, domain, binder, reader nodes); `installable_plan_of` refuses a plan the executor cannot compile, and validation one whose hole readers do not all run at query time | `planner/src/installable/mod.rs` |
+| `InstallablePlan` | What a runtime installs: `wire_version`, `dag`, `query_texts`, `free_variables` (each `InstalledFreeVariable`: id, domain, binder, reader nodes); `installable_plan_of` refuses a plan the executor cannot compile, and validation one whose free variable readers do not all run at query time | `planner/src/installable/mod.rs` |
 | `MaterializedView` | One stored output of the plan: `node_id`, `plan_id()` (with `node_id`, its address in one installed plan), `view_state_key()`, `refresh()`, `coverage()`, `inputs`, `retention_ms()` | `types/src/plan/materialized_view/mod.rs` |
 | `ViewStateKey` | What a view's stored state is, in any plan: `definition_id`, `state_format_version` (`STATE_FORMAT_VERSION`; a stored key of another format is refused), `window`, `logical_properties`; a store keys states by it and the concrete selection | `types/src/plan/materialized_view/view_state_key.rs` |
 | `SelectedPlanReport` | `plan_installable`'s report beside the plan: cost per second, `predicted_usage`, the assumed data facts, the optimality gap | `planner/src/installable/mod.rs` |

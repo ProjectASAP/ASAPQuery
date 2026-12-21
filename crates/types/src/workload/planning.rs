@@ -118,30 +118,37 @@ pub enum WorkloadError {
         /// The workload's query count.
         query_count: usize,
     },
-    /// Bad input: query `query_index` reads hole `hole` bound by
+    /// Bad input: query `query_index` reads free variable `free_variable` bound by
     /// query `upstream_query_index`, which is not before it.
-    #[error("query {query_index} reads {hole} bound by query {upstream_query_index}, which is not before it")]
-    HoleUpstreamNotBefore {
-        hole: String,
+    #[error("query {query_index} reads {free_variable} bound by query {upstream_query_index}, which is not before it")]
+    FreeVariableUpstreamNotBefore {
+        free_variable: String,
         query_index: usize,
         upstream_query_index: usize,
     },
-    /// Bad input: the hole table declares hole `hole` twice.
-    #[error("hole {hole} is declared twice")]
-    HoleDeclaredTwice { hole: String },
-    /// Bad input: query `query_index` reads hole `hole`, which the hole
+    /// Bad input: the free variable table declares free variable `free_variable` twice.
+    #[error("free variable {free_variable} is declared twice")]
+    FreeVariableDeclaredTwice { free_variable: String },
+    /// Bad input: query `query_index` reads free variable `free_variable`, which the free variable
     /// table does not declare.
-    #[error("query {query_index} reads hole {hole}, which is not declared")]
-    UndeclaredHole { hole: String, query_index: usize },
-    /// Bad input: the hole table declares hole `hole`, which no query reads.
-    #[error("hole {hole} is declared but no query reads it")]
-    UnreadHole { hole: String },
-    /// Bad input: hole `hole`'s domain or source is invalid (a
+    #[error("query {query_index} reads free variable {free_variable}, which is not declared")]
+    UndeclaredFreeVariable {
+        free_variable: String,
+        query_index: usize,
+    },
+    /// Bad input: the free variable table declares free variable
+    /// `free_variable`, which no query reads.
+    #[error("free variable {free_variable} is declared but no query reads it")]
+    UnreadFreeVariable { free_variable: String },
+    /// Bad input: free variable `free_variable`'s domain or source is invalid (a
     /// choice's probabilities, an empty choice, a zero row bound, an
     /// expected size above the bound, output positions not matching the
     /// relation's columns).
-    #[error("hole {hole}: {reason}")]
-    InvalidHoleDomain { hole: String, reason: String },
+    #[error("free variable {free_variable}: {reason}")]
+    InvalidFreeVariableDomain {
+        free_variable: String,
+        reason: String,
+    },
     /// Bad input: a source's stream norm bound that is negative or not
     /// finite.
     #[error("a stream norm must be finite and non-negative, got {0}")]
@@ -251,7 +258,7 @@ mod tests {
                     range_evaluation: None,
                 }]),
                 group_latency_bounds: Vec::new(),
-                holes: Vec::new(),
+                free_variables: Vec::new(),
             },
             data_workload: Some(DataWorkload {
                 arrival: DataArrival::Ingesting {

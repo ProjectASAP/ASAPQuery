@@ -615,7 +615,7 @@ fn edge_roles<C: Copy + PartialEq>(operator: &Operator<C>) -> Vec<(C, EdgeRole)>
             NonASAPOp::TimeRangeCover { levels, .. } => vec![Input; levels.len()],
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::PromqlVectorFromScalar(_) => vec![],
             NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }

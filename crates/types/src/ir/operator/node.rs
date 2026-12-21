@@ -29,7 +29,7 @@ use super::non_asap::NonASAPOp;
 use super::AggIntent;
 use crate::ir::schema::Schema;
 use crate::ir::SchemaDerivationError;
-use crate::ir::{HoleId, Slot};
+use crate::ir::{FreeVariableId, Slot};
 
 /// The output category of an operator, derived from the operation and its
 /// inputs. Matching column schemas do not make categories interchangeable.
@@ -111,7 +111,7 @@ impl<C> Operator<C> {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
-                | NonASAPOp::HoleRelation { .. }
+                | NonASAPOp::FreeVariableRelation { .. }
                 | NonASAPOp::Filter { .. }
                 | NonASAPOp::Project { .. }
                 | NonASAPOp::Aggregate { .. }
@@ -182,7 +182,7 @@ impl<C> Operator<C> {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
-                | NonASAPOp::HoleRelation { .. }
+                | NonASAPOp::FreeVariableRelation { .. }
                 | NonASAPOp::Filter { .. }
                 | NonASAPOp::Project { .. }
                 | NonASAPOp::Aggregate { .. }
@@ -228,7 +228,7 @@ impl<C> Operator<C> {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
-                | NonASAPOp::HoleRelation { .. }
+                | NonASAPOp::FreeVariableRelation { .. }
                 | NonASAPOp::Filter { .. }
                 | NonASAPOp::Project { .. }
                 | NonASAPOp::Aggregate { .. }
@@ -285,7 +285,7 @@ impl<C> Operator<C> {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
-                | NonASAPOp::HoleRelation { .. }
+                | NonASAPOp::FreeVariableRelation { .. }
                 | NonASAPOp::Aggregate { .. }
                 | NonASAPOp::Join { .. }
                 | NonASAPOp::SetOp { .. }
@@ -720,11 +720,11 @@ mod tests {
     }
 }
 
-/// What a hole fills where an operator reads it: the kind of value a
-/// `Slot` holds, or the rows of a hole relation of `schema`. A hole's
-/// declared domain must be of this kind (`MemoGroupError::HoleKindMismatch`).
+/// What a free variable fills where an operator reads it: the kind of value a
+/// `Slot` holds, or the rows of a free variable relation of `schema`. A free variable's
+/// declared domain must be of this kind (`MemoGroupError::FreeVariableKindMismatch`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum HoleUse<'a> {
+pub(crate) enum FreeVariableUse<'a> {
     WindowRange,
     Reduction,
     Measure,
@@ -734,50 +734,61 @@ pub(crate) enum HoleUse<'a> {
 }
 
 impl<C> Operator<C> {
-    /// The holes this operator's own arguments read: every `Slot::Hole`
+    /// The free variables this operator's own arguments read: every `Slot::FreeVariable`
     /// among its fields (`TimeRange.range`, `Limit.n`,
     /// `Aggregate.reduction`, each measure, `Quantile.q`, `TopK.k`) and a
-    /// `HoleRelation`'s id. Not its children's.
+    /// `FreeVariableRelation`'s id. Not its children's.
     ///
-    /// Example: `TimeRange { range: Hole("q5.c0"), .. }` reads `{q5.c0}`;
-    /// a `Join` over a `HoleRelation("triage.Y")` reads nothing
+    /// Example: `TimeRange { range: FreeVariable("q5.c0"), .. }` reads `{q5.c0}`;
+    /// a `Join` over a `FreeVariableRelation("triage.Y")` reads nothing
     /// itself (its right child does).
-    pub fn own_holes(&self) -> BTreeSet<HoleId> {
-        self.hole_uses()
+    pub fn own_free_variables(&self) -> BTreeSet<FreeVariableId> {
+        self.free_variable_uses()
             .into_iter()
-            .map(|(hole, _)| hole.clone())
+            .map(|(free_variable, _)| free_variable.clone())
             .collect()
     }
 
-    /// Each hole this operator's own arguments read, with what it fills.
-    pub(crate) fn hole_uses(&self) -> Vec<(&HoleId, HoleUse<'_>)> {
+    /// Each free variable this operator's own arguments read, with what it fills.
+    pub(crate) fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
         use NonASAPOp::*;
         let Operator::NonASAP(op) = self else {
             return Vec::new();
         };
         let mut uses = Vec::new();
         match op {
-            HoleRelation { id, schema } => uses.push((id, HoleUse::Relation(schema))),
-            TimeRange { range, .. } => uses.extend(range.hole().map(|h| (h, HoleUse::WindowRange))),
+            FreeVariableRelation { id, schema } => {
+                uses.push((id, FreeVariableUse::Relation(schema)))
+            }
+            TimeRange { range, .. } => uses.extend(
+                range
+                    .free_variable()
+                    .map(|h| (h, FreeVariableUse::WindowRange)),
+            ),
             Limit { n, .. } => uses.extend(
                 n.iter()
-                    .filter_map(Slot::hole)
-                    .map(|h| (h, HoleUse::RowCount)),
+                    .filter_map(Slot::free_variable)
+                    .map(|h| (h, FreeVariableUse::RowCount)),
             ),
             Aggregate {
                 reduction,
                 measures,
                 ..
             } => {
-                uses.extend(reduction.hole().map(|h| (h, HoleUse::Reduction)));
+                uses.extend(
+                    reduction
+                        .free_variable()
+                        .map(|h| (h, FreeVariableUse::Reduction)),
+                );
                 for measure in measures {
                     match measure {
-                        Slot::Hole(h) => uses.push((h, HoleUse::Measure)),
-                        Slot::Value(AggIntent::Quantile { q, .. }) => {
-                            uses.extend(q.hole().map(|h| (h, HoleUse::QuantileLevel)))
-                        }
+                        Slot::FreeVariable(h) => uses.push((h, FreeVariableUse::Measure)),
+                        Slot::Value(AggIntent::Quantile { q, .. }) => uses.extend(
+                            q.free_variable()
+                                .map(|h| (h, FreeVariableUse::QuantileLevel)),
+                        ),
                         Slot::Value(AggIntent::TopK { k }) => {
-                            uses.extend(k.hole().map(|h| (h, HoleUse::RowCount)))
+                            uses.extend(k.free_variable().map(|h| (h, FreeVariableUse::RowCount)))
                         }
                         Slot::Value(_) => {}
                     }
@@ -807,21 +818,21 @@ impl<C> Operator<C> {
 }
 
 impl OperatorNode {
-    /// The holes the tree under this node reads: every node's own holes
-    /// (`Operator::own_holes`), each shared node visited once.
-    pub fn reads_holes(&self) -> BTreeSet<HoleId> {
-        let mut holes = BTreeSet::new();
+    /// The free variables the tree under this node reads: every node's own free variables
+    /// (`Operator::own_free_variables`), each shared node visited once.
+    pub fn reads_free_variables(&self) -> BTreeSet<FreeVariableId> {
+        let mut free_variables = BTreeSet::new();
         let mut visited = HashSet::new();
         let mut pending = vec![self];
         while let Some(node) = pending.pop() {
             if !visited.insert(node as *const OperatorNode) {
                 continue;
             }
-            holes.extend(
+            free_variables.extend(
                 node.operator
-                    .hole_uses()
+                    .free_variable_uses()
                     .into_iter()
-                    .map(|(hole, _)| hole.clone()),
+                    .map(|(free_variable, _)| free_variable.clone()),
             );
             pending.extend(
                 node.operator
@@ -830,6 +841,6 @@ impl OperatorNode {
                     .map(|child| child.as_ref()),
             );
         }
-        holes
+        free_variables
     }
 }

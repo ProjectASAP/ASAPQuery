@@ -132,7 +132,7 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
         summary_input: C,
         key: ColumnId,
     },
-    /// A per-binding readout (holes rule R3): for each row of `outer`, one
+    /// A per-binding readout (free variables rule R3): for each row of `outer`, one
     /// count read from the state of `inner` that row selects, at the
     /// readout parameter taken from the row's `parameter` column. Output:
     /// `outer`'s columns, then the count. Example: `count(*) … WHERE host
@@ -142,7 +142,7 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
     /// the count of values above the threshold (the KLL's exact count n
     /// minus its rank at it).
     SummaryJoin {
-        /// The binding rows: a hole relation, or rows over it.
+        /// The binding rows: a free variable relation, or rows over it.
         outer: C,
         /// The states: `SummaryAgg` rows, one per value of their partition
         /// columns.
@@ -1117,7 +1117,7 @@ pub fn selected_from<I: OperatorInput>(node: &I) -> Option<I> {
             | NonASAPOp::TimeRange { child, .. }
             | NonASAPOp::TimeShift { child, .. },
         ) if node.result_kind() == OperatorResultKind::State => Some(child),
-        // A semi- or anti-join with a hole relation by the states' keys
+        // A semi- or anti-join with a free variable relation by the states' keys
         // selects the bound keys' states.
         Operator::NonASAP(NonASAPOp::Join { left, .. })
             if node.result_kind() == OperatorResultKind::State =>

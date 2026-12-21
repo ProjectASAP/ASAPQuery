@@ -1,33 +1,34 @@
-//! Lowering an intent with its holes in the IR ([`lower_intents_with_holes`]):
-//! each row hole becomes a semi- or anti-join with a `HoleRelation` leaf.
+//! Lowering an intent with its free variables in the IR ([`lower_intents_with_free_variables`]):
+//! each row free variable becomes a semi- or anti-join with a `FreeVariableRelation` leaf.
 //! No query parameter is left in the result.
 //!
-//! Each query's text is written with its holes as query parameters
+//! Each query's text is written with its free variables as query parameters
 //! (`host IN ($1)`, `count(*) > $2`), lowered to IR, then rewritten:
 //! parameter `$n` is found by its number, never by a value. A conjunct
 //! comparing with a parameter becomes a join where the conjunct stood:
 //! above a `Scan` whose predicates held it, in place of a `Filter`
 //! conjunct, or above an `Aggregate` whose `HAVING` held it; a join below a
 //! window moves above it. A weighted choice stays one query per
-//! alternative (`q3#0`, `q3#1`), each with its own row holes.
+//! alternative (`q3#0`, `q3#1`), each with its own row free variables.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use asap_frontend_sil::sql_without_order_by_and_limit;
-use asap_frontend_sil::{HolePosition, Intent, IntentQuery};
+use asap_frontend_sil::{FreeVariablePosition, Intent, IntentQuery};
 use asap_frontend_sql::lower_sql;
 use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::operator::arguments::JoinKind;
-use asap_types::ir::operator::hole_join_commutes_with_window;
+use asap_types::ir::operator::free_variable_join_commutes_with_window;
 use asap_types::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{
-    ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, Predicate, QueryRoot, ScalarExpr,
+    ExprSemantics, FreeVariableId, NonASAPOp, Operator, OperatorNode, Predicate, QueryRoot,
+    ScalarExpr,
 };
 use asap_types::workload::{
-    DataWorkload, GroupLatencyBound, Hole, HoleDomain, HoleSource, PlanningWorkload, QueryLanguage,
-    QueryRequirements, QueryWorkload,
+    DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, GroupLatencyBound,
+    PlanningWorkload, QueryLanguage, QueryRequirements, QueryWorkload,
 };
 
 use super::{
@@ -38,22 +39,22 @@ use super::{
 use crate::{PlanError, SqlCatalog};
 use asap_types::workload::parsed_workload::ParsedWorkload;
 
-/// The intents lowered with their holes in the IR: the workload
+/// The intents lowered with their free variables in the IR: the workload
 /// `plan_intents` plans, and how a data plane runs it in rounds.
 #[derive(Debug, Clone)]
-pub struct IntentsWithHoles {
+pub struct IntentsWithFreeVariables {
     /// One entry per planned query (each alternative of a choice), its
     /// text with query parameters (`host IN ($1)`), on its clock's
     /// interval at its requested fraction, with its requirements, and its
-    /// root lowered with its holes (`roots()[i]` answers entry `i`);
-    /// `query_workload().holes` is the hole table, `data_workload()` the
+    /// root lowered with its free variables (`roots()[i]` answers entry `i`);
+    /// `query_workload().free_variables` is the free variable table, `data_workload()` the
     /// data.
     pub parsed: ParsedWorkload,
     pub intent_rounds: Vec<IntentRound>,
 }
 
-/// The variable a hole id names: `Y` of `triage.Y` and of `ddos.Y#1`.
-pub(super) fn variable_of(id: &HoleId) -> &str {
+/// The variable a free variable id names: `Y` of `triage.Y` and of `ddos.Y#1`.
+pub(super) fn variable_of(id: &FreeVariableId) -> &str {
     let name = id.0.split_once('.').map_or(id.0.as_str(), |(_, name)| name);
     name.split_once('#').map_or(name, |(variable, _)| variable)
 }
@@ -79,29 +80,29 @@ struct BinderFacts {
     holds_heaviest_values: bool,
     requested_fraction: f64,
     /// The named choice (`W`) and alternative the binder is one of, if
-    /// any: its readers take the same alternative, and read a hole of
+    /// any: its readers take the same alternative, and read a free variable of
     /// their own per alternative (`ddos.U#0`).
     named_choice: Option<(String, usize)>,
 }
 
 /// Lower `intents` over `catalog`'s tables and `data`'s facts: each query
 /// (each alternative of a choice) in round order, its text with query
-/// parameters lowered and each hole rewritten to a semi- or anti-join with
-/// its hole relation; on its clock's interval, requested at its trigger
+/// parameters lowered and each free variable rewritten to a semi- or anti-join with
+/// its free variable relation; on its clock's interval, requested at its trigger
 /// rate times its upstreams' fraction (the smallest), its requirements
-/// carried. A hole bound by an upstream query holds at most the binder
+/// carried. A free variable bound by an upstream query holds at most the binder
 /// column's distinct values the planner can bound (Stage 0's $n_q$ of the
-/// binder's root, with the holes declared so far, or the column's declared
+/// binder's root, with the free variables declared so far, or the column's declared
 /// distinct values, the smaller), and is expected to hold `KEYS ~n`; a
-/// hole the asker binds holds one row. Hole ids are `{intent}.{variable}`, and
+/// free variable the asker binds holds one row. Free variable ids are `{intent}.{variable}`, and
 /// `{intent}.{variable}#{i}` when an alternative `i` of a named choice binds
 /// it (each alternative binds its own rows).
-pub async fn lower_intents_with_holes(
+pub async fn lower_intents_with_free_variables(
     intents: &[Intent],
     catalog: &SqlCatalog,
     data: &DataWorkload,
     options: &IntentPlanningOptions,
-) -> Result<IntentsWithHoles, IntentError> {
+) -> Result<IntentsWithFreeVariables, IntentError> {
     // A query with a choice is overridden by its written id (`q3` for
     // `q3#0`, `q3#1`).
     let written_id = |query: &IntentQuery| -> String {
@@ -116,7 +117,7 @@ pub async fn lower_intents_with_holes(
         let reads_a_variable = intents
             .iter()
             .flat_map(|intent| &intent.queries)
-            .any(|query| &written_id(query) == query_id && !query.holes.is_empty());
+            .any(|query| &written_id(query) == query_id && !query.free_variables.is_empty());
         if !reads_a_variable || !(*rate > 0.0 && *rate <= 1.0) {
             return Err(IntentError::InvalidRateOverride(format!(
                 "{query_id}: {rate} (a query of the intent reading a variable, a rate in (0, 1])"
@@ -125,7 +126,7 @@ pub async fn lower_intents_with_holes(
     }
     let mut entries = Vec::new();
     let mut roots = Vec::new();
-    let mut hole_table: Vec<Hole> = Vec::new();
+    let mut free_variable_table: Vec<FreeVariable> = Vec::new();
     let mut intent_rounds = Vec::new();
     let mut group_latency_bounds = Vec::new();
     for intent in intents {
@@ -182,7 +183,7 @@ pub async fn lower_intents_with_holes(
             let (text, parameters) = query.text_with_query_parameters();
             let with_parameters =
                 super::lower_query_text(query, &text, catalog, &mut promql).await?;
-            // Its row holes, one per variable, in the order of their first
+            // Its row free variables, one per variable, in the order of their first
             // parameter.
             let mut variables: Vec<&String> = Vec::new();
             for variable in &parameters {
@@ -191,11 +192,11 @@ pub async fn lower_intents_with_holes(
                 }
             }
             let parameter_types = parameter_types(&with_parameters);
-            let unsupported = |reason: String| IntentError::UnsupportedHoleShape {
+            let unsupported = |reason: String| IntentError::UnsupportedFreeVariableShape {
                 query_id: query_id.clone(),
                 reason,
             };
-            let mut row_holes = Vec::new();
+            let mut row_free_variables = Vec::new();
             for variable in &variables {
                 let binder = binder_of(variable);
                 let max_rows = match binder {
@@ -214,19 +215,20 @@ pub async fn lower_intents_with_holes(
                     Some(binder) => binder.expected_rows.map(|rows| rows.min(max_rows)),
                     None => Some(1),
                 };
-                let compared = query.holes.iter().any(|hole| {
-                    &hole.variable == *variable && hole.position == HolePosition::Comparison
+                let compared = query.free_variables.iter().any(|free_variable| {
+                    &free_variable.variable == *variable
+                        && free_variable.position == FreeVariablePosition::Comparison
                 });
                 if compared && max_rows != 1 {
-                    return Err(IntentError::ScalarHoleNeedsOneRow {
+                    return Err(IntentError::ScalarFreeVariableNeedsOneRow {
                         query_id: query_id.clone(),
                         variable: variable.to_string(),
                         values: max_rows,
                     });
                 }
-                let row_hole = match binder {
-                    Some(binder) => RowHole {
-                        id: HoleId::new(match &binder.named_choice {
+                let row_free_variable = match binder {
+                    Some(binder) => RowFreeVariable {
+                        id: FreeVariableId::new(match &binder.named_choice {
                             Some((_, index)) => format!("{}.{variable}#{index}", intent.name),
                             None => format!("{}.{variable}", intent.name),
                         }),
@@ -234,7 +236,7 @@ pub async fn lower_intents_with_holes(
                             unsupported(format!("${variable}'s binder column is not a plain value"))
                         })?,
                         column: Some(binder.column_name.clone()),
-                        bound_by: HoleSource::Upstream {
+                        bound_by: FreeVariableSource::Upstream {
                             query_index: binder.query_index,
                             output_positions: vec![binder.output_position],
                         },
@@ -253,23 +255,24 @@ pub async fn lower_intents_with_holes(
                             QueryLanguage::PromQL => Some(DataType::Utf8),
                             _ => parameter_types.get(&(first + 1)).cloned(),
                         };
-                        RowHole {
-                            id: HoleId::new(format!("{}.{variable}", intent.name)),
+                        RowFreeVariable {
+                            id: FreeVariableId::new(format!("{}.{variable}", intent.name)),
                             data_type: data_type.ok_or_else(|| {
                                 unsupported(format!("${variable}'s type is not inferred"))
                             })?,
                             column: None,
-                            bound_by: HoleSource::Asker,
+                            bound_by: FreeVariableSource::Asker,
                             max_rows,
                             expected_rows,
                             holds_heaviest_values: false,
                         }
                     }
                 };
-                row_holes.push(row_hole);
+                row_free_variables.push(row_free_variable);
             }
-            // Parameter `$n`'s hole is `row_holes[hole_of_parameter[n - 1]]`.
-            let hole_of_parameter: Vec<usize> = parameters
+            // Parameter `$n`'s free variable is
+            // `row_free_variables[free_variable_of_parameter[n - 1]]`.
+            let free_variable_of_parameter: Vec<usize> = parameters
                 .iter()
                 .map(|variable| {
                     variables
@@ -280,34 +283,37 @@ pub async fn lower_intents_with_holes(
                 .collect();
             let root = rewrite(
                 &with_parameters,
-                &mut QueryRowHoles {
-                    holes: &mut row_holes,
-                    hole_of_parameter: &hole_of_parameter,
+                &mut QueryRowFreeVariables {
+                    free_variables: &mut row_free_variables,
+                    free_variable_of_parameter: &free_variable_of_parameter,
                 },
                 &mut HashMap::new(),
             )
             .map_err(unsupported)?;
             if holds_a_parameter(&root) {
                 return Err(unsupported(
-                    "a hole stands where no semi-join can replace it: under OR or NOT, or \
+                    "a free variable stands where no semi-join can replace it: under OR or NOT, or \
                      outside a WHERE or HAVING conjunct"
                         .to_string(),
                 ));
             }
-            let mut holes_read = Vec::new();
-            for row_hole in &row_holes {
-                let hole = row_hole.declaration();
-                match hole_table.iter().find(|declared| declared.id == hole.id) {
-                    Some(declared) if *declared != hole => {
+            let mut free_variables_read = Vec::new();
+            for row_free_variable in &row_free_variables {
+                let free_variable = row_free_variable.declaration();
+                match free_variable_table
+                    .iter()
+                    .find(|declared| declared.id == free_variable.id)
+                {
+                    Some(declared) if *declared != free_variable => {
                         return Err(unsupported(format!(
-                            "hole {} is declared differently by two queries",
-                            hole.id.0
+                            "free variable {} is declared differently by two queries",
+                            free_variable.id.0
                         )))
                     }
                     Some(_) => {}
-                    None => hole_table.push(hole.clone()),
+                    None => free_variable_table.push(free_variable.clone()),
                 }
-                holes_read.push(hole.id);
+                free_variables_read.push(free_variable.id);
             }
             let query_index = entries.len();
             if query.output_variables.iter().any(Option::is_some) {
@@ -315,7 +321,7 @@ pub async fn lower_intents_with_holes(
                     &[QueryRoot::Operator(root.clone())],
                     &[None],
                     data,
-                    &hole_table,
+                    &free_variable_table,
                 )
                 .ok();
                 // The most distinct values the binder's column
@@ -415,7 +421,7 @@ pub async fn lower_intents_with_holes(
                 query_id,
                 query_index,
                 output_variables: query.output_variables.clone(),
-                holes: holes_read,
+                free_variables: free_variables_read,
                 accuracy: query.accuracy.clone(),
                 max_latency_ms: query.max_latency_ms,
                 exclusive_choice: query.exclusive_choice.clone(),
@@ -478,26 +484,26 @@ pub async fn lower_intents_with_holes(
             query_batch: None,
             repeating_queries: Some(entries),
             group_latency_bounds,
-            holes: hole_table,
+            free_variables: free_variable_table,
         },
         data_workload: Some(data.clone()),
     };
-    Ok(IntentsWithHoles {
+    Ok(IntentsWithFreeVariables {
         parsed: ParsedWorkload::from_roots(workload, roots).map_err(PlanError::from)?,
         intent_rounds,
     })
 }
 
-/// A row hole of one query and what declares it. `column` and `data_type`
-/// are the binder's result column's name and type; for a hole the asker
+/// A row free variable of one query and what declares it. `column` and `data_type`
+/// are the binder's result column's name and type; for a free variable the asker
 /// binds, the name of the column it is first compared with (`None` until
 /// then) and its first parameter's type. `max_rows` is the most rows its
 /// binder returns (one for the asker's).
-struct RowHole {
-    id: HoleId,
+struct RowFreeVariable {
+    id: FreeVariableId,
     data_type: DataType,
     column: Option<String>,
-    bound_by: HoleSource,
+    bound_by: FreeVariableSource,
     max_rows: u64,
     /// `KEYS ~n` (at most `max_rows`); one for the asker's.
     expected_rows: Option<u64>,
@@ -506,17 +512,17 @@ struct RowHole {
     holds_heaviest_values: bool,
 }
 
-impl RowHole {
+impl RowFreeVariable {
     fn schema(&self) -> Schema {
         let name = self.column.clone().unwrap_or_else(|| self.id.0.clone());
         Schema::new(vec![Field::plain(name, self.data_type.clone(), false)])
     }
 
-    /// The hole relation leaf.
+    /// The free variable relation leaf.
     fn relation(&self) -> Rc<OperatorNode> {
         let schema = self.schema();
         Rc::new(OperatorNode::with_schema(
-            Operator::NonASAP(NonASAPOp::HoleRelation {
+            Operator::NonASAP(NonASAPOp::FreeVariableRelation {
                 id: self.id.clone(),
                 schema: schema.clone(),
             }),
@@ -524,12 +530,12 @@ impl RowHole {
         ))
     }
 
-    /// The hole's declaration: a relation of the binder's column, at most
-    /// `max_rows` rows; one row for a hole the asker binds.
-    fn declaration(&self) -> Hole {
-        Hole {
+    /// The free variable's declaration: a relation of the binder's column, at most
+    /// `max_rows` rows; one row for a free variable the asker binds.
+    fn declaration(&self) -> FreeVariable {
+        FreeVariable {
             id: self.id.clone(),
-            domain: HoleDomain::Relation {
+            domain: FreeVariableDomain::Relation {
                 schema: self.schema(),
                 max_rows: self.max_rows,
                 expected_rows: self.expected_rows,
@@ -540,19 +546,19 @@ impl RowHole {
     }
 }
 
-/// The row holes of one query and the hole each query parameter reads:
-/// parameter `$n` reads `holes[hole_of_parameter[n - 1]]`.
-struct QueryRowHoles<'a> {
-    holes: &'a mut [RowHole],
-    hole_of_parameter: &'a [usize],
+/// The row free variables of one query and the free variable each query parameter reads:
+/// parameter `$n` reads `free_variables[free_variable_of_parameter[n - 1]]`.
+struct QueryRowFreeVariables<'a> {
+    free_variables: &'a mut [RowFreeVariable],
+    free_variable_of_parameter: &'a [usize],
 }
 
-/// `node` with every conjunct comparing with a query parameter of `holes`
-/// replaced by a semi- or anti-join with its hole's relation, each shared
+/// `node` with every conjunct comparing with a query parameter of `free_variables`
+/// replaced by a semi- or anti-join with its free variable's relation, each shared
 /// node rewritten once.
 fn rewrite(
     node: &Rc<OperatorNode>,
-    holes: &mut QueryRowHoles,
+    free_variables: &mut QueryRowFreeVariables,
     rewritten: &mut HashMap<*const OperatorNode, Rc<OperatorNode>>,
 ) -> Result<Rc<OperatorNode>, String> {
     if let Some(done) = rewritten.get(&Rc::as_ptr(node)) {
@@ -560,7 +566,7 @@ fn rewrite(
     }
     let mut failure = None;
     let operator = node.operator.map_children(|child| {
-        rewrite(child, holes, rewritten).unwrap_or_else(|reason| {
+        rewrite(child, free_variables, rewritten).unwrap_or_else(|reason| {
             failure.get_or_insert(reason);
             child.clone()
         })
@@ -583,7 +589,7 @@ fn rewrite(
                     .flat_map(|p| p.0.conjuncts().into_iter().cloned())
                     .collect(),
                 &schema,
-                holes,
+                free_variables,
             );
             let predicates = match joins.is_empty() {
                 true => predicates,
@@ -594,15 +600,15 @@ fn rewrite(
                 predicates,
                 schema,
             }));
-            joined(scan, joins, holes.holes)?
+            joined(scan, joins, free_variables.free_variables)?
         }
         Operator::NonASAP(NonASAPOp::Filter { pred, child }) => {
             let (joins, kept) = split(
                 pred.0.conjuncts().into_iter().cloned().collect(),
                 &child.schema,
-                holes,
+                free_variables,
             );
-            let joined = joined(child, joins, holes.holes)?;
+            let joined = joined(child, joins, free_variables.free_variables)?;
             match kept.len() {
                 0 => joined,
                 _ => with_schema(Operator::NonASAP(NonASAPOp::Filter {
@@ -622,7 +628,7 @@ fn rewrite(
             let (joins, kept) = split(
                 having.0.conjuncts().into_iter().cloned().collect(),
                 &node.schema,
-                holes,
+                free_variables,
             );
             let aggregate = with_schema(Operator::NonASAP(NonASAPOp::Aggregate {
                 reduction,
@@ -632,12 +638,12 @@ fn rewrite(
                 having: (!kept.is_empty()).then(|| Predicate(ScalarExpr::conjunction(kept))),
                 child,
             }));
-            joined(aggregate, joins, holes.holes)?
+            joined(aggregate, joins, free_variables.free_variables)?
         }
-        // A hole join below a window moves above it, so the window is the
-        // one a reader without the hole has too.
+        // A free variable join below a window moves above it, so the window is the
+        // one a reader without the free variable has too.
         operator @ Operator::NonASAP(NonASAPOp::TimeRange { .. } | NonASAPOp::TimeShift { .. }) => {
-            above_hole_joins(operator, node.schema.clone())
+            above_free_variable_joins(operator, node.schema.clone())
         }
         operator => with_schema(operator),
     };
@@ -662,20 +668,20 @@ fn rederived(operator: Operator, lowered: &Schema) -> Rc<OperatorNode> {
     Rc::new(OperatorNode::with_schema(operator, schema))
 }
 
-/// `window` (a `TimeRange` or `TimeShift` of schema `schema`) with the hole
-/// joins directly below it moved above it: `TimeRange(Semi(x, H))` is
-/// `Semi(TimeRange(x), H)`. A semi- or anti-join with a hole relation only
+/// `window` (a `TimeRange` or `TimeShift` of schema `schema`) with the free variable
+/// joins directly below it moved above it: `TimeRange(Semi(x, F))` is
+/// `Semi(TimeRange(x), F)`. A semi- or anti-join with a free variable relation only
 /// drops rows, by columns the window keeps, and the window only drops or
 /// shifts rows by time, so they commute; a join reading the time index
 /// stays below.
-fn above_hole_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
+fn above_free_variable_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
     let child = window.children()[0].clone();
-    let Some(asap_types::ir::operator::HoleJoin {
+    let Some(asap_types::ir::operator::FreeVariableJoin {
         kind,
         pred,
         left,
         right,
-    }) = child.non_asap().and_then(NonASAPOp::hole_join)
+    }) = child.non_asap().and_then(NonASAPOp::free_variable_join)
     else {
         return rederived(window, &schema);
     };
@@ -684,10 +690,10 @@ fn above_hole_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
         Operator::NonASAP(NonASAPOp::TimeRange { kind, .. }) => *kind,
         _ => asap_types::ir::TimeRangeKind::Range,
     };
-    if !hole_join_commutes_with_window(&pred.0, &left.schema, window_kind) {
+    if !free_variable_join_commutes_with_window(&pred.0, &left.schema, window_kind) {
         return rederived(window, &schema);
     }
-    let below = above_hole_joins(window.map_children(|_| left.clone()), schema);
+    let below = above_free_variable_joins(window.map_children(|_| left.clone()), schema);
     // The window keeps every column the join reads, so the join derives
     // over it as it did below it.
     Rc::new(
@@ -697,15 +703,15 @@ fn above_hole_joins(window: Operator, schema: Schema) -> Rc<OperatorNode> {
             left: below,
             right: right.clone(),
         }))
-        .expect("a hole join derives over the window as below it"),
+        .expect("a free variable join derives over the window as below it"),
     )
 }
 
 /// One conjunct comparing with a query parameter, turned into a join: the
-/// parameter's hole (by index), the join kind, and the comparison, with
+/// parameter's free variable (by index), the join kind, and the comparison, with
 /// the relation's column standing where the parameter stood.
 struct ParameterJoin {
-    hole: usize,
+    free_variable: usize,
     kind: JoinKind,
     /// The expression compared with the parameter, over the left input.
     compared: ScalarExpr,
@@ -713,7 +719,7 @@ struct ParameterJoin {
     parameter_type: DataType,
     op: CompareOpKind,
     /// Whether the parameter was the left operand (`$T < bytes`).
-    hole_on_left: bool,
+    free_variable_on_left: bool,
 }
 
 /// `exprs`, conjuncts over `input`, split into the ones that compare with
@@ -723,12 +729,12 @@ struct ParameterJoin {
 fn split(
     exprs: Vec<ScalarExpr>,
     input: &Schema,
-    holes: &QueryRowHoles,
+    free_variables: &QueryRowFreeVariables,
 ) -> (Vec<ParameterJoin>, Vec<ScalarExpr>) {
     let mut joins = Vec::new();
     let mut kept = Vec::new();
     for expr in exprs {
-        match parameter_join(&expr, holes) {
+        match parameter_join(&expr, free_variables) {
             Some(join) => {
                 let nullable = match &join.compared {
                     ScalarExpr::Column(index) => {
@@ -748,10 +754,10 @@ fn split(
 }
 
 /// The parameter number and the label of a PromQL label value set,
-/// `label=~"$n"`: SIL writes a label hole so, and refuses a `=~` matcher
+/// `label=~"$n"`: SIL writes a label free variable so, and refuses a `=~` matcher
 /// on `"$<digits>"` written by the user, so the PromQL lowering's regex
 /// match on that text is always a parameter. It reads exact membership of
-/// the label's value in the hole's rows, not a regex.
+/// the label's value in the free variable's rows, not a regex.
 fn promql_label_parameter(expr: &ScalarExpr) -> Option<(usize, &ScalarExpr)> {
     let ScalarExpr::Compare {
         left,
@@ -773,28 +779,37 @@ fn promql_label_parameter(expr: &ScalarExpr) -> Option<(usize, &ScalarExpr)> {
 /// or a PromQL label value set `x=~"$n"`, with `x` holding no parameter;
 /// `None` otherwise, which leaves a parameter in the query and the query
 /// unsupported.
-fn parameter_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<ParameterJoin> {
-    let hole_of = |number: usize| holes.hole_of_parameter.get(number.checked_sub(1)?).copied();
+fn parameter_join(
+    expr: &ScalarExpr,
+    free_variables: &QueryRowFreeVariables,
+) -> Option<ParameterJoin> {
+    let free_variable_of = |number: usize| {
+        free_variables
+            .free_variable_of_parameter
+            .get(number.checked_sub(1)?)
+            .copied()
+    };
     let parameter = |expr: &ScalarExpr| match expr {
         ScalarExpr::QueryParameter { number, data_type } => {
-            Some((hole_of(*number)?, data_type.clone()))
+            Some((free_variable_of(*number)?, data_type.clone()))
         }
         _ => None,
     };
-    let join = |hole, parameter_type, compared: &ScalarExpr, op, kind, hole_on_left| {
-        (!expr_holds_a_parameter(compared)).then(|| ParameterJoin {
-            hole,
-            kind,
-            compared: compared.clone(),
-            parameter_type,
-            op,
-            hole_on_left,
-        })
-    };
+    let join =
+        |free_variable, parameter_type, compared: &ScalarExpr, op, kind, free_variable_on_left| {
+            (!expr_holds_a_parameter(compared)).then(|| ParameterJoin {
+                free_variable,
+                kind,
+                compared: compared.clone(),
+                parameter_type,
+                op,
+                free_variable_on_left,
+            })
+        };
     if let Some((number, label)) = promql_label_parameter(expr) {
-        let hole = hole_of(number)?;
+        let free_variable = free_variable_of(number)?;
         return join(
-            hole,
+            free_variable,
             DataType::Utf8,
             label,
             CompareOpKind::Eq,
@@ -811,13 +826,13 @@ fn parameter_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<ParameterJ
             let [item] = list.as_slice() else {
                 return None;
             };
-            let (hole, parameter_type) = parameter(item)?;
+            let (free_variable, parameter_type) = parameter(item)?;
             let kind = match negated {
                 true => JoinKind::Anti,
                 false => JoinKind::Semi,
             };
             join(
-                hole,
+                free_variable,
                 parameter_type,
                 compared,
                 CompareOpKind::Eq,
@@ -828,50 +843,54 @@ fn parameter_join(expr: &ScalarExpr, holes: &QueryRowHoles) -> Option<ParameterJ
         ScalarExpr::Compare {
             left, op, right, ..
         } => match (parameter(left), parameter(right)) {
-            (None, Some((hole, t))) => join(hole, t, left, op.clone(), JoinKind::Semi, false),
-            (Some((hole, t)), None) => join(hole, t, right, op.clone(), JoinKind::Semi, true),
+            (None, Some((free_variable, t))) => {
+                join(free_variable, t, left, op.clone(), JoinKind::Semi, false)
+            }
+            (Some((free_variable, t)), None) => {
+                join(free_variable, t, right, op.clone(), JoinKind::Semi, true)
+            }
             _ => None,
         },
         _ => None,
     }
 }
 
-/// `left` under one join per `joins`, innermost first. A hole whose type
+/// `left` under one join per `joins`, innermost first. A free variable whose type
 /// differs from its parameter's is compared as SQL would: an Int64 side
 /// cast to Float64; any other pair is not supported.
 fn joined(
     left: Rc<OperatorNode>,
     joins: Vec<ParameterJoin>,
-    holes: &mut [RowHole],
+    free_variables: &mut [RowFreeVariable],
 ) -> Result<Rc<OperatorNode>, String> {
     joins.into_iter().try_fold(left, |left, join| {
-        let hole = &mut holes[join.hole];
-        if hole.column.is_none() {
-            hole.column = match &join.compared {
+        let free_variable = &mut free_variables[join.free_variable];
+        if free_variable.column.is_none() {
+            free_variable.column = match &join.compared {
                 ScalarExpr::Column(index) => left.schema.fields.get(*index).map(|f| f.name.clone()),
                 _ => None,
             };
         }
-        let hole_type = hole.data_type.clone();
+        let free_variable_type = free_variable.data_type.clone();
         let as_float = |expr: ScalarExpr| ScalarExpr::Cast {
             expr: Box::new(expr),
             to: DataType::Float64,
             try_cast: false,
         };
         let relation_column = ScalarExpr::Column(left.schema.fields.len());
-        let (compared, relation_column) = match (&join.parameter_type, &hole_type) {
+        let (compared, relation_column) = match (&join.parameter_type, &free_variable_type) {
             (a, b) if a == b => (join.compared, relation_column),
             (DataType::Float64, DataType::Int64) => (join.compared, as_float(relation_column)),
             (DataType::Int64, DataType::Float64) => (as_float(join.compared), relation_column),
-            (parameter_type, hole_type) => {
+            (parameter_type, free_variable_type) => {
                 return Err(format!(
-                    "hole {} of type {hole_type:?} is compared with an expression of type \
+                    "free variable {} of type {free_variable_type:?} is compared with an expression of type \
                      {parameter_type:?}",
-                    hole.id.0
+                    free_variable.id.0
                 ))
             }
         };
-        let (lhs, rhs) = match join.hole_on_left {
+        let (lhs, rhs) = match join.free_variable_on_left {
             true => (relation_column, compared),
             false => (compared, relation_column),
         };
@@ -886,7 +905,7 @@ fn joined(
                 semantics: ExprSemantics::Sql,
             }),
             left,
-            right: hole.relation(),
+            right: free_variable.relation(),
         }))
         .map(Rc::new)
         .map_err(|error| error.to_string())
@@ -927,12 +946,12 @@ mod tests {
     use asap_types::ir::operator::arguments::Source;
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::TimeRangeKind;
-    use asap_types::test_support::holes::hole_relation;
+    use asap_types::test_support::free_variables::free_variable_relation;
     use std::time::Duration;
 
     use super::*;
 
-    /// A hole join whose predicate reads the time index (`ts = T.t`)
+    /// A free variable join whose predicate reads the time index (`ts = T.t`)
     /// stays below the window: the window would drop rows the join keeps.
     /// One on another column (`host = Y.host`) moves above it.
     #[test]
@@ -969,7 +988,7 @@ mod tests {
                         semantics: ExprSemantics::Sql,
                     }),
                     left: scan.clone(),
-                    right: hole_relation("t.X", &Schema::new(vec![relation])),
+                    right: free_variable_relation("t.X", &Schema::new(vec![relation])),
                 }))
                 .unwrap(),
             );
@@ -978,17 +997,17 @@ mod tests {
                 kind: TimeRangeKind::Range,
                 child: join.clone(),
             });
-            let lowered = above_hole_joins(window, join.schema.clone());
+            let lowered = above_free_variable_joins(window, join.schema.clone());
             let on_top = matches!(lowered.operator, Operator::NonASAP(NonASAPOp::Join { .. }));
             assert_eq!(on_top, moves, "column {column}");
         }
     }
 
-    /// C5. Over the series `[ts, value, host]`, a hole join on a label
+    /// C5. Over the series `[ts, value, host]`, a free variable join on a label
     /// (`host = Y.host`) moves above an instant window, and one on the
     /// sample value (`value > Y.t`) stays below it: the window keeps each
     /// series' latest row, so the two orders keep different rows
-    /// (`hole_join_commutes_with_window`, which Pass 2 reads too).
+    /// (`free_variable_join_commutes_with_window`, which Pass 2 reads too).
     #[test]
     fn a_join_moves_above_an_instant_window_only_by_its_labels() {
         let schema = Schema::with_time_index(
@@ -1034,7 +1053,7 @@ mod tests {
                         semantics: ExprSemantics::Sql,
                     }),
                     left: scan.clone(),
-                    right: hole_relation("t.X", &Schema::new(vec![relation])),
+                    right: free_variable_relation("t.X", &Schema::new(vec![relation])),
                 }))
                 .unwrap(),
             );
@@ -1043,7 +1062,7 @@ mod tests {
                 kind: TimeRangeKind::Instant,
                 child: join.clone(),
             });
-            let lowered = above_hole_joins(window, join.schema.clone());
+            let lowered = above_free_variable_joins(window, join.schema.clone());
             let on_top = matches!(lowered.operator, Operator::NonASAP(NonASAPOp::Join { .. }));
             assert_eq!(on_top, moves, "column {column}");
         }

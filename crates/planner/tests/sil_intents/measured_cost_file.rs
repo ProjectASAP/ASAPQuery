@@ -300,8 +300,12 @@ async fn full_intent_keeps_the_measured_cheaper_state_and_predicts_its_upkeep() 
         ("rca", &["node_metrics"][..], 7.9),
     ] {
         let (plan, report) = planned(intent, IntentPlanningMode::IntentFull, &inputs).await;
-        let (_, on_demand) =
-            planned(intent, IntentPlanningMode::IntentOnDemandHoles, &inputs).await;
+        let (_, on_demand) = planned(
+            intent,
+            IntentPlanningMode::IntentOnDemandFreeVariables,
+            &inputs,
+        )
+        .await;
         assert!(
             keeps_state_for_dependents(&report, &on_demand),
             "{intent}: no state kept for the dependent queries"
@@ -342,7 +346,7 @@ async fn drill_cnt_keeps_q2s_state_once_its_hosts_hold_their_share_of_the_series
     let (_, full_report) = planned("drill_cnt", IntentPlanningMode::IntentFull, &inputs).await;
     let (_, on_demand) = planned(
         "drill_cnt",
-        IntentPlanningMode::IntentOnDemandHoles,
+        IntentPlanningMode::IntentOnDemandFreeVariables,
         &inputs,
     )
     .await;
@@ -354,7 +358,7 @@ async fn drill_cnt_keeps_q2s_state_once_its_hosts_hold_their_share_of_the_series
     .await;
     let (_, formula_on_demand) = planned(
         "drill_cnt",
-        IntentPlanningMode::IntentOnDemandHoles,
+        IntentPlanningMode::IntentOnDemandFreeVariables,
         &CostInputs::default(),
     )
     .await;

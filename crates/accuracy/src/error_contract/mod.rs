@@ -11,31 +11,33 @@ use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, ScalarExpr};
 use asap_types::stages::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::summary_type::{ExactKind, SummaryInputExpr};
-use asap_types::workload::HoleDomain;
+use asap_types::workload::FreeVariableDomain;
 
 /// The most rows `group` returns per evaluation when the bound comes from
-/// a hole relation: a hole relation's `max_rows`, carried up through a
+/// a free variable relation: a free variable relation's `max_rows`, carried up through a
 /// per-binding readout (one row per binding row) and the operators that
 /// return at most their input's rows (`Filter`, `Project`, `Dedup`, an
 /// `Aggregate`). Example: the rows of a per-binding readout over `$Y`, at
 /// most 3. `None` for any other input, such as the rows of `auth ⋉ Y`
 /// (bounded by `auth`, not by `$Y`): an absolute-error sum over them has no
 /// contract.
-fn rows_bounded_by_a_hole_relation(memo: &Memo, group: MemoGroupId) -> Option<f64> {
+fn rows_bounded_by_a_free_variable_relation(memo: &Memo, group: MemoGroupId) -> Option<f64> {
     match &memo.groups()[group.0 as usize].expression {
-        Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) => match &memo.hole(id)?.domain {
-            HoleDomain::Relation { max_rows, .. } => Some(*max_rows as f64),
-            HoleDomain::Choice { .. } => None,
-        },
+        Operator::NonASAP(NonASAPOp::FreeVariableRelation { id, .. }) => {
+            match &memo.free_variable(id)?.domain {
+                FreeVariableDomain::Relation { max_rows, .. } => Some(*max_rows as f64),
+                FreeVariableDomain::Choice { .. } => None,
+            }
+        }
         Operator::ASAP(ASAPOp::SummaryJoin { outer, .. }) => {
-            rows_bounded_by_a_hole_relation(memo, *outer)
+            rows_bounded_by_a_free_variable_relation(memo, *outer)
         }
         Operator::NonASAP(
             NonASAPOp::Filter { child, .. }
             | NonASAPOp::Project { child, .. }
             | NonASAPOp::Dedup { child, .. }
             | NonASAPOp::Aggregate { child, .. },
-        ) => rows_bounded_by_a_hole_relation(memo, *child),
+        ) => rows_bounded_by_a_free_variable_relation(memo, *child),
         _ => None,
     }
 }
@@ -73,15 +75,15 @@ fn rows_bounded_by_a_hole_relation(memo: &Memo, group: MemoGroupId) -> Option<f6
 ///   literal (`q * 2`, `q / 1000`);
 /// - a `Filter` whose predicate reads only columns copied from a source
 ///   (lineage `SourceColumn`, labels and keys): $\beta = 1$ in any metric;
-/// - a semi- or anti-join with a hole relation whose predicate reads only
+/// - a semi- or anti-join with a free variable relation whose predicate reads only
 ///   such columns of its left input (a key selection, `host IN $Y`):
 ///   $\beta = 1$ in any metric;
 /// - an `Aggregate` (or exact accumulator build) of counts ($\beta = 0$),
 ///   min and max (absolute or relative, $\beta = 1$), avg (absolute,
 ///   $\beta = 1$) and sum and avg of values of one sign (relative,
 ///   $\beta = 1$, [`values_of_one_sign`]), and sum over at most n rows a
-///   hole relation bounds (absolute, $\beta = n$,
-///   [`rows_bounded_by_a_hole_relation`]), without measure filters or
+///   free variable relation bounds (absolute, $\beta = n$,
+///   [`rows_bounded_by_a_free_variable_relation`]), without measure filters or
 ///   `HAVING`, whose group-by keys are copied from a source as a
 ///   `Filter`'s predicate columns are (a count by an estimate has no
 ///   bound);
@@ -132,14 +134,14 @@ pub(crate) fn error_contract(
             NonASAPOp::Filter { pred, child } => (pred.0.operator_refs().is_empty()
                 && copied_from_a_source(memo, *child, pred.0.columns_referenced()))
             .then(|| uniform(1.0)),
-            // A key selection: a semi- or anti-join with a hole relation
+            // A key selection: a semi- or anti-join with a free variable relation
             // comparing only left columns copied from a source keeps or
             // drops whole rows, as a key filter does.
             NonASAPOp::Join { .. } => {
-                let join = op.hole_join_where(|right| {
+                let join = op.free_variable_join_where(|right| {
                     memo.groups()[right.0 as usize]
                         .expression
-                        .is_hole_relation()
+                        .is_free_variable_relation()
                 })?;
                 let width = memo.groups()[join.left.0 as usize]
                     .group_properties
@@ -180,10 +182,11 @@ pub(crate) fn error_contract(
                             factor = factor.max(1.0)
                         }
                         Slot::Value(AggIntent::Avg { .. }) if absolute => factor = factor.max(1.0),
-                        // A sum of at most n values a hole relation bounds
+                        // A sum of at most n values a free variable relation bounds
                         // errs by at most the sum of their errors.
                         Slot::Value(AggIntent::Sum { .. }) if absolute => {
-                            factor = factor.max(rows_bounded_by_a_hole_relation(memo, *child)?)
+                            factor =
+                                factor.max(rows_bounded_by_a_free_variable_relation(memo, *child)?)
                         }
                         Slot::Value(AggIntent::Sum { col })
                         | Slot::Value(AggIntent::Avg { col })

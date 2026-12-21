@@ -3437,20 +3437,20 @@ fn a_reader_needs_a_forwarding_producer_without_its_offset() {
 #[test]
 fn a_semi_join_needs_a_shift_below_it_without_its_offset() {
     use asap_types::ir::schema::{DataType, Field, Schema};
-    use asap_types::ir::{HoleId, NonASAPOp, Predicate, ScalarExpr};
-    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    use asap_types::ir::{FreeVariableId, NonASAPOp, Predicate, ScalarExpr};
+    use asap_types::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
     let jobs = || Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
-    let declared = Hole {
-        id: HoleId::new("t.Y"),
-        domain: HoleDomain::Relation {
+    let declared = FreeVariable {
+        id: FreeVariableId::new("t.Y"),
+        domain: FreeVariableDomain::Relation {
             schema: jobs(),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Asker,
+        bound_by: FreeVariableSource::Asker,
     };
-    let mut memo = Memo::with_holes(&DataWorkload::default(), &[declared]);
+    let mut memo = Memo::with_free_variables(&DataWorkload::default(), &[declared]);
     let m = scan(&mut memo);
     let hour_ago = group(&mut memo, shift(3_600_000, m));
     let width = memo.groups()[hour_ago.0 as usize]
@@ -3458,10 +3458,10 @@ fn a_semi_join_needs_a_shift_below_it_without_its_offset() {
         .schema
         .fields
         .len();
-    let hole = group(
+    let free_variable = group(
         &mut memo,
-        Operator::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("t.Y"),
+        Operator::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("t.Y"),
             schema: jobs(),
         }),
     );
@@ -3476,7 +3476,7 @@ fn a_semi_join_needs_a_shift_below_it_without_its_offset() {
                 semantics: ExprSemantics::Promql,
             }),
             left: hour_ago,
-            right: hole,
+            right: free_variable,
         }),
     );
     let last_5m = range(&mut memo, 300, semi);
@@ -3486,7 +3486,7 @@ fn a_semi_join_needs_a_shift_below_it_without_its_offset() {
         &[
             (own_candidate(m), NONE),
             (own_candidate(hour_ago), NONE),
-            (own_candidate(hole), NONE),
+            (own_candidate(free_variable), NONE),
             (own_candidate(semi), NONE),
             (own_candidate(last_5m), NONE),
         ],

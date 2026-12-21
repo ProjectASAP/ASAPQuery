@@ -428,7 +428,7 @@ executor, and a deployment runtime.
 
 | Layer | Holds | Owner | Analogue |
 | --- | --- | --- | --- |
-| **Planner** | `InstallablePlan`: the selected physical ASAP DAG (each node's materialization and, for a materialized view, its retention), the query texts and the holes they read | ASAPPlanner (deployment-agnostic) | Flink's JobGraph |
+| **Planner** | `InstallablePlan`: the selected physical ASAP DAG (each node's materialization and, for a materialized view, its retention), the query texts and the free variables they read | ASAPPlanner (deployment-agnostic) | Flink's JobGraph |
 | **Executor: operator library** | `PhysicalOperator` and the native operators | `asap-executor` | DataFusion's `ExecutionPlan` nodes |
 | **Executor: compiled plan** | `compile(dag, views, roots)` → `CompiledPhysicalDAG` with raw data and materialized view slots | `asap-executor` | DataFusion's physical planner, which resolves tables while planning; ours leaves them as slots |
 | **Executor: deployment interface** | `DataStore` (`read_raw_data`, `read_materialized_view`), `RawDataRequest`, `MaterializedViewRequest`, `instantiate` | `asap-executor` defines it; the deployment implements it | DataFusion's `TableProvider` and catalog |
@@ -441,18 +441,18 @@ pub struct InstallablePlan {
     pub wire_version: u32,            // INSTALLABLE_PLAN_WIRE_VERSION; versions the whole file
     pub dag: PhysicalASAPDAG,         // materialized-view and query-time Scan nodes carry retention_ms
     pub query_texts: Vec<String>,     // query i is answered by dag.roots[i]
-    pub holes: Vec<InstalledHole>,    // empty (omitted) for a workload without holes
+    pub free_variables: Vec<InstalledFreeVariable>,    // empty (omitted) for a workload without free variables
 }
-/// A hole the queries read: what it may hold, who binds it, and the
-/// query-time nodes reading it (its `HoleRelation` leaves). A runtime binds
+/// A free variable the queries read: what it may hold, who binds it, and the
+/// query-time nodes reading it (its `FreeVariableRelation` leaves). A runtime binds
 /// its rows before each run of a reader, and refuses a binding outside
 /// `domain` (more rows than `max_rows` would break the plan's accuracy
 /// split). Validation checks that each reader, and every node above it,
 /// runs at query time and is not kept across evaluations.
-pub struct InstalledHole {
-    pub id: HoleId,
-    pub domain: HoleDomain,
-    pub bound_by: HoleSource,         // the asker, or an upstream query's result columns
+pub struct InstalledFreeVariable {
+    pub id: FreeVariableId,
+    pub domain: FreeVariableDomain,
+    pub bound_by: FreeVariableSource,         // the asker, or an upstream query's result columns
     pub reader_node_ids: Vec<PhysicalASAPNodeId>,
 }
 impl InstallablePlan {

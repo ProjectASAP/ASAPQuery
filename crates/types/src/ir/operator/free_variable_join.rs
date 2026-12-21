@@ -1,7 +1,7 @@
-//! A hole's key selection: a semi- or anti-join whose right input is a
-//! hole relation. It keeps (semi) or drops (anti) its left input's rows
-//! whose key the hole holds, as they are. Example: q2's `host IN $Y` is
-//! `Join { Semi, host = Y.host, Scan(auth), HoleRelation(triage.Y) }`.
+//! A free variable's key selection: a semi- or anti-join whose right input is a
+//! free variable relation. It keeps (semi) or drops (anti) its left input's rows
+//! whose key the free variable holds, as they are. Example: q2's `host IN $Y` is
+//! `Join { Semi, host = Y.host, Scan(auth), FreeVariableRelation(triage.Y) }`.
 
 use std::rc::Rc;
 
@@ -11,34 +11,34 @@ use crate::ir::scalar::{resolve_column_ref, ColumnRef, CompareOpKind, Predicate,
 use crate::ir::schema::{ColumnId, Schema};
 use crate::ir::{Operator, OperatorNode, TimeRangeKind};
 
-/// The parts of a semi- or anti-join with a hole relation.
+/// The parts of a semi- or anti-join with a free variable relation.
 #[derive(Debug)]
-pub struct HoleJoin<'a, C> {
+pub struct FreeVariableJoin<'a, C> {
     /// `Semi` or `Anti`.
     pub kind: JoinKind,
-    /// Over the left input's columns, then the hole relation's.
+    /// Over the left input's columns, then the free variable relation's.
     pub pred: &'a Predicate<C>,
     pub left: &'a C,
-    /// The hole relation.
+    /// The free variable relation.
     pub right: &'a C,
 }
 
 impl<C> NonASAPOp<C> {
-    /// This operator as a hole's key selection, when it is a semi- or
-    /// anti-join and `is_hole_relation` says its right input is a hole
+    /// This operator as a free variable's key selection, when it is a semi- or
+    /// anti-join and `is_free_variable_relation` says its right input is a free variable
     /// relation. Children are ids (a memo group, a DAG node) the caller
-    /// resolves; [`NonASAPOp::hole_join`] for a tree.
-    pub fn hole_join_where(
+    /// resolves; [`NonASAPOp::free_variable_join`] for a tree.
+    pub fn free_variable_join_where(
         &self,
-        is_hole_relation: impl FnOnce(&C) -> bool,
-    ) -> Option<HoleJoin<'_, C>> {
+        is_free_variable_relation: impl FnOnce(&C) -> bool,
+    ) -> Option<FreeVariableJoin<'_, C>> {
         match self {
             NonASAPOp::Join {
                 kind: kind @ (JoinKind::Semi | JoinKind::Anti),
                 pred,
                 left,
                 right,
-            } => is_hole_relation(right).then(|| HoleJoin {
+            } => is_free_variable_relation(right).then(|| FreeVariableJoin {
                 kind: kind.clone(),
                 pred,
                 left,
@@ -50,26 +50,32 @@ impl<C> NonASAPOp<C> {
 }
 
 impl<C> Operator<C> {
-    /// Whether this is a hole relation leaf (`NonASAPOp::HoleRelation`).
-    pub fn is_hole_relation(&self) -> bool {
-        matches!(self, Operator::NonASAP(NonASAPOp::HoleRelation { .. }))
+    /// Whether this is a free variable relation leaf (`NonASAPOp::FreeVariableRelation`).
+    pub fn is_free_variable_relation(&self) -> bool {
+        matches!(
+            self,
+            Operator::NonASAP(NonASAPOp::FreeVariableRelation { .. })
+        )
     }
 }
 
 impl NonASAPOp<Rc<OperatorNode>> {
-    /// This operator as a hole's key selection
-    /// ([`NonASAPOp::hole_join_where`]) in a tree.
-    pub fn hole_join(&self) -> Option<HoleJoin<'_, Rc<OperatorNode>>> {
-        self.hole_join_where(|right| right.operator.is_hole_relation())
+    /// This operator as a free variable's key selection
+    /// ([`NonASAPOp::free_variable_join_where`]) in a tree.
+    pub fn free_variable_join(&self) -> Option<FreeVariableJoin<'_, Rc<OperatorNode>>> {
+        self.free_variable_join_where(|right| right.operator.is_free_variable_relation())
     }
 }
 
-/// The keys a hole join's predicate `pred` selects: each equality between
+/// The keys a free variable join's predicate `pred` selects: each equality between
 /// a column of the left input (of `left_width` columns) and a column of
-/// the hole relation, as `(left column, hole relation column)`. Example:
+/// the free variable relation, as `(left column, free_variable relation column)`. Example:
 /// over `[host, user]`, `host = Y.host` (`Column(0) = Column(2)`) gives
 /// `[(0, 0)]`; `n > Y.theta` and `host = 'a'` give none.
-pub fn hole_key_columns<C>(pred: &ScalarExpr<C>, left_width: usize) -> Vec<(ColumnId, ColumnId)> {
+pub fn free_variable_key_columns<C>(
+    pred: &ScalarExpr<C>,
+    left_width: usize,
+) -> Vec<(ColumnId, ColumnId)> {
     pred.conjuncts()
         .into_iter()
         .filter_map(|conjunct| match conjunct {
@@ -91,8 +97,8 @@ pub fn hole_key_columns<C>(pred: &ScalarExpr<C>, left_width: usize) -> Vec<(Colu
         .collect()
 }
 
-/// Whether a hole join whose predicate is `pred` (over its left input's
-/// columns, of schema `left`, then the hole relation's) computes the same
+/// Whether a free variable join whose predicate is `pred` (over its left input's
+/// columns, of schema `left`, then the free variable relation's) computes the same
 /// rows above and below a window of `kind` over its left input. A range
 /// window keeps rows by their time alone, so any predicate not reading the
 /// time column commutes with it. An instant window keeps each series'
@@ -102,7 +108,7 @@ pub fn hole_key_columns<C>(pred: &ScalarExpr<C>, left_width: usize) -> Vec<(Colu
 /// `value > Y.t` keeps the latest row over the threshold below the window
 /// and a series whose latest row is over it above. A `TimeShift` moves the
 /// window, as a range does.
-pub fn hole_join_commutes_with_window<C>(
+pub fn free_variable_join_commutes_with_window<C>(
     pred: &ScalarExpr<C>,
     left: &Schema,
     kind: TimeRangeKind,
@@ -133,11 +139,11 @@ mod tests {
         }
     }
 
-    /// Over `[host, n]` and a hole of `[host, theta]`: `host = Y.host`
+    /// Over `[host, n]` and a free variable of `[host, theta]`: `host = Y.host`
     /// either way round selects `(0, 0)`; `n > Y.theta`, `host = 'a'` and
     /// an equality between two left columns select nothing.
     #[test]
-    fn a_hole_join_selects_the_keys_it_equates_with_the_hole() {
+    fn a_free_variable_join_selects_the_keys_it_equates_with_the_free_variable() {
         let column = ScalarExpr::Column;
         let pred = ScalarExpr::conjunction(vec![
             compare(CompareOpKind::Eq, column(0), column(2)),
@@ -150,15 +156,16 @@ mod tests {
             ),
             compare(CompareOpKind::Eq, column(0), column(1)),
         ]);
-        assert_eq!(hole_key_columns(&pred, 2), [(0, 0), (0, 0)]);
+        assert_eq!(free_variable_key_columns(&pred, 2), [(0, 0), (0, 0)]);
     }
 
-    /// A semi-join with a hole relation is a hole join; one with a scan is
+    /// A semi-join with a free variable relation is a free variable join; one with a scan is
     /// not.
     #[test]
-    fn only_a_join_with_a_hole_relation_is_a_hole_join() {
+    fn only_a_join_with_a_free_variable_relation_is_a_free_variable_join() {
         let schema = Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
-        let hole = crate::test_support::holes::hole_relation("triage.Y", &schema);
+        let free_variable =
+            crate::test_support::free_variables::free_variable_relation("triage.Y", &schema);
         let values = Rc::new(OperatorNode::with_schema(
             Operator::NonASAP(NonASAPOp::Values {
                 rows: vec![],
@@ -176,15 +183,15 @@ mod tests {
             left: values.clone(),
             right: right.clone(),
         };
-        assert!(join(&hole).hole_join().is_some());
-        assert!(join(&values).hole_join().is_none());
+        assert!(join(&free_variable).free_variable_join().is_some());
+        assert!(join(&values).free_variable_join().is_none());
     }
 
     /// Over a series `[ts, value, host]`: a label comparison commutes with
     /// both windows; a value comparison only with a range window; a time
     /// comparison with neither.
     #[test]
-    fn a_hole_join_commutes_with_an_instant_window_only_by_its_labels() {
+    fn a_free_variable_join_commutes_with_an_instant_window_only_by_its_labels() {
         let series = Schema::with_time_index(
             vec![
                 Field::plain("ts", DataType::Timestamp, false),
@@ -203,12 +210,20 @@ mod tests {
         };
         for (column, range, instant) in [(2, true, true), (1, true, false), (0, false, false)] {
             assert_eq!(
-                hole_join_commutes_with_window(&reading(column), &series, TimeRangeKind::Range),
+                free_variable_join_commutes_with_window(
+                    &reading(column),
+                    &series,
+                    TimeRangeKind::Range
+                ),
                 range,
                 "column {column}"
             );
             assert_eq!(
-                hole_join_commutes_with_window(&reading(column), &series, TimeRangeKind::Instant),
+                free_variable_join_commutes_with_window(
+                    &reading(column),
+                    &series,
+                    TimeRangeKind::Instant
+                ),
                 instant,
                 "column {column}"
             );

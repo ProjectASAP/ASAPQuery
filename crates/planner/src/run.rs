@@ -19,7 +19,8 @@ use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::SearchSpacePruning;
 use asap_types::stages::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
 use asap_types::workload::{
-    parsed_workload::ParsedWorkload, DataWorkload, GroupLatencyBound, Hole, QueryWorkloadEntry,
+    parsed_workload::ParsedWorkload, DataWorkload, FreeVariable, GroupLatencyBound,
+    QueryWorkloadEntry,
 };
 
 use crate::models::PlanningModels;
@@ -169,7 +170,7 @@ pub fn run_planning(
 }
 
 /// [`run_planning`] without group latency bounds, stopped after the stage
-/// `until`: the stages after it do not run. The queries read no holes and
+/// `until`: the stages after it do not run. The queries read no free variables and
 /// have no dependencies; [`run_planning_over`] plans a workload that has them.
 pub fn run_planning_until(
     roots: &[QueryRoot],
@@ -193,9 +194,9 @@ pub fn run_planning_until(
 
 /// The planning stages over `workload` up to and including `until`, as the
 /// workload pass runs them ([`Stage1ToStage3Pass`]): its roots, those of a
-/// time-series language with each series' identity as a column; its hole
+/// time-series language with each series' identity as a column; its free variable
 /// table; Stage 3 under its group latency bounds and the dependencies its
-/// holes give (`ParsedWorkload::query_dependencies`).
+/// free variables give (`ParsedWorkload::query_dependencies`).
 pub fn run_planning_over(
     workload: &ParsedWorkload,
     models: PlanningModels<'_>,
@@ -222,7 +223,7 @@ pub fn run_planning_over(
     Ok(run_stages(
         &roots,
         &entries,
-        &workload.query_workload().holes,
+        &workload.query_workload().free_variables,
         latency_targets,
         &data,
         models,
@@ -231,14 +232,14 @@ pub fn run_planning_over(
     )?)
 }
 
-/// [`run_planning_until`] over queries that read the holes `holes`
-/// declares (`QueryWorkload::holes`), Stage 3 under `latency_targets`.
+/// [`run_planning_until`] over queries that read the free variables `free_variables`
+/// declares (`QueryWorkload::free_variables`), Stage 3 under `latency_targets`.
 /// [`run_planning_over`] reads both from the workload.
 #[allow(clippy::too_many_arguments)]
 fn run_stages(
     roots: &[QueryRoot],
     entries: &[QueryWorkloadEntry],
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
     latency_targets: LatencyTargets<'_>,
     data: &DataWorkload,
     models: PlanningModels<'_>,
@@ -257,7 +258,7 @@ fn run_stages(
             (!models.ignore_accuracy_guarantees).then(|| entry.requirements.accuracy.clone())
         })
         .collect();
-    let initial = memo_of_queries(roots, &accuracy_targets, data, holes)?;
+    let initial = memo_of_queries(roots, &accuracy_targets, data, free_variables)?;
     let mut run = PlanningRun {
         stage0_memo: settings.inspect.then(|| initial.clone()),
         pass1_memo: None,
@@ -302,7 +303,7 @@ fn run_stages(
             models.evidence,
             &exclusions,
             settings.search_space_pruning,
-            models.hole_serving,
+            models.free_variable_serving,
         );
         report.pass2_ms = elapsed_ms(started);
         let logical = logical_asap_candidates.insert(

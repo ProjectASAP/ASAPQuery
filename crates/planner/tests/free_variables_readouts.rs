@@ -1,6 +1,6 @@
 //! Per-binding readouts (R3) and threshold readouts (R2), and the accuracy
 //! of what they serve. A per-binding readout is a `SummaryJoin`: one
-//! estimate per row of the hole relation, read from a state kept over a
+//! estimate per row of the free variable relation, read from a state kept over a
 //! static input.
 
 use std::collections::BTreeSet;
@@ -22,16 +22,16 @@ use asap_types::stages::{
     OriginOfCandidateForMemoGroup,
 };
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, StatisticKind};
-use asap_types::test_support::holes::hole_relation;
-use asap_types::workload::{Hole, HoleDomain};
+use asap_types::test_support::free_variables::free_variable_relation;
+use asap_types::workload::{FreeVariable, FreeVariableDomain};
 
-use super::holes_lift::{
-    exact_count, expression, fine_state, key_selections, measure_over, names, pruned, reads_holes,
-    sized_intent, triage,
+use super::free_variables_lift::{
+    exact_count, expression, fine_state, key_selections, measure_over, names, pruned,
+    reads_free_variables, sized_intent, triage,
 };
-use super::sil_holes::{
-    column, compare, data, join, passes_over_root, relation_hole, scan, BYTES, HOST, THR_Q1,
-    TRIAGE_Q1, WIDTH,
+use super::sil_free_variables::{
+    column, compare, data, join, passes_over_root, relation_free_variable, scan, BYTES, HOST,
+    THR_Q1, TRIAGE_Q1, WIDTH,
 };
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -167,8 +167,8 @@ fn binding_rows(memo: &Memo, outer: MemoGroupId) -> &Operator<MemoGroupId> {
     }
 }
 
-/// Whether the `count(*)` group over the hole's rows (an `Aggregate` of
-/// `Count` that reads a hole) has a `Lift` candidate reading `readout`:
+/// Whether the `count(*)` group over the free variable's rows (an `Aggregate` of
+/// `Count` that reads a free variable) has a `Lift` candidate reading `readout`:
 /// `sum(count)` over it (through `Filter(count > 0)` when grouped), or
 /// `coalesce(sum, 0)` over that sum.
 fn count_reads_readout(memo: &Memo, readout: MemoGroupId) -> bool {
@@ -194,7 +194,7 @@ fn count_reads_readout(memo: &Memo, readout: MemoGroupId) -> bool {
                 if matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)])
         );
         count
-            && reads_holes(memo, MemoGroupId(index as u32))
+            && reads_free_variables(memo, MemoGroupId(index as u32))
             && group.candidates.iter().any(|candidate| {
                 let operator = &candidate.expression.operator;
                 candidate.origin == OriginOfCandidateForMemoGroup::Lift
@@ -231,7 +231,7 @@ fn global_count_over(
 /// the hosts in `$Y` is the sum of one Count-Min over `host` (one state,
 /// `K = ∅`, kept over the last 10 minutes of `auth`) read for
 /// `ItemFrequency` at each row of `Y`. Its rows are `Y`'s columns then the estimate, and
-/// the state reads no hole.
+/// the state reads no free variable.
 #[tokio::test]
 async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     let logical = triage(
@@ -251,7 +251,7 @@ async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     ));
     assert!(matches!(
         binding_rows(memo, readout.outer),
-        Operator::NonASAP(NonASAPOp::HoleRelation { .. })
+        Operator::NonASAP(NonASAPOp::FreeVariableRelation { .. })
     ));
     assert_eq!(readout.partition_keys, vec![]);
     assert_eq!(readout.parameter, 0, "the item is Y.host");
@@ -262,7 +262,7 @@ async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     );
     assert!(partitions.is_empty(), "{partitions:?}");
     assert!(item.contains("host"), "{item}");
-    assert!(!reads_holes(memo, readout.inner));
+    assert!(!reads_free_variables(memo, readout.inner));
     let schema = names(memo, readout.candidate.group);
     assert_eq!(schema.len(), 2, "{schema:?}");
     assert_eq!(schema[0], "host");
@@ -272,7 +272,7 @@ async fn a_per_binding_readout_reads_one_estimate_per_bound_row() {
     );
 }
 
-/// A sum in absolute error over rows a hole relation bounds scales the
+/// A sum in absolute error over rows a free variable relation bounds scales the
 /// error by the relation's `max_rows`: over `$Y` (at most 3 rows) its
 /// contract is β = 3. Over an unbounded input (`auth`) it has none, as
 /// today.
@@ -295,41 +295,42 @@ fn a_sum_over_bound_rows_scales_the_absolute_error_by_max_rows() {
             .expect("a global sum"),
         )
     };
-    let contract_of_root = |root: Rc<OperatorNode>, holes: &[asap_types::workload::Hole]| {
-        let memo = memo_of_queries(
-            &[QueryRoot::Operator(root)],
-            &[Some(absolute(0.01))],
-            &data(),
-            holes,
-        )
-        .expect("a valid memo");
-        let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
-        let order = memo.topological_order().expect("no cycle");
-        let root_group = memo.output_groups()[0].1;
-        let group = &memo.groups()[root_group.0 as usize];
-        let own = group
-            .candidates
-            .iter()
-            .position(|candidate| candidate.expression.operator == group.expression)
-            .expect("the sum's own expression");
-        ErrorMetricsOfMemo::of(&memo, &order)
-            .error_contract(
-                CandidateForMemoGroupId {
-                    group: root_group,
-                    index_in_group: own,
-                },
-                AccuracyMetric::ABSOLUTE_STREAM_L1,
+    let contract_of_root =
+        |root: Rc<OperatorNode>, free_variables: &[asap_types::workload::FreeVariable]| {
+            let memo = memo_of_queries(
+                &[QueryRoot::Operator(root)],
+                &[Some(absolute(0.01))],
+                &data(),
+                free_variables,
             )
-            .map(|contract| {
-                (
-                    contract.error_factor_per_input.clone(),
-                    contract.linear_bound_holds_up_to_per_input.clone(),
+            .expect("a valid memo");
+            let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
+            let order = memo.topological_order().expect("no cycle");
+            let root_group = memo.output_groups()[0].1;
+            let group = &memo.groups()[root_group.0 as usize];
+            let own = group
+                .candidates
+                .iter()
+                .position(|candidate| candidate.expression.operator == group.expression)
+                .expect("the sum's own expression");
+            ErrorMetricsOfMemo::of(&memo, &order)
+                .error_contract(
+                    CandidateForMemoGroupId {
+                        group: root_group,
+                        index_in_group: own,
+                    },
+                    AccuracyMetric::ABSOLUTE_STREAM_L1,
                 )
-            })
-    };
-    let declared = [relation_hole("t.Y", &values)];
+                .map(|contract| {
+                    (
+                        contract.error_factor_per_input.clone(),
+                        contract.linear_bound_holds_up_to_per_input.clone(),
+                    )
+                })
+        };
+    let declared = [relation_free_variable("t.Y", &values)];
     assert_eq!(
-        contract_of_root(sum_of(hole_relation("t.Y", &values), 1), &declared),
+        contract_of_root(sum_of(free_variable_relation("t.Y", &values), 1), &declared),
         Some((vec![3.0], vec![None]))
     );
     assert_eq!(contract_of_root(sum_of(scan("auth"), BYTES), &[]), None);
@@ -339,9 +340,9 @@ fn a_sum_over_bound_rows_scales_the_absolute_error_by_max_rows() {
         JoinKind::Semi,
         compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
         scan("auth"),
-        hole_relation("t.Y", &hosts),
+        free_variable_relation("t.Y", &hosts),
     );
-    let declared = [relation_hole("t.Y", &hosts)];
+    let declared = [relation_free_variable("t.Y", &hosts)];
     assert_eq!(contract_of_root(sum_of(semi, BYTES), &declared), None);
 }
 
@@ -361,10 +362,14 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
                 compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
                 compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
             ]),
-            hole_relation("t.Y", &thresholds),
+            free_variable_relation("t.Y", &thresholds),
             join_above_window,
         );
-        let logical = passes_over_root(root, absolute(0.01), &[relation_hole("t.Y", &thresholds)]);
+        let logical = passes_over_root(
+            root,
+            absolute(0.01),
+            &[relation_free_variable("t.Y", &thresholds)],
+        );
         let memo = &logical.memo;
         let readouts = per_binding_readouts(memo);
         let rank = readouts
@@ -381,7 +386,7 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
         assert_eq!(outer_column, 0, "Y.host");
         assert_eq!(inner_names[inner_column], "host");
         assert_eq!(rank.parameter, 1, "the lowest threshold of the row's host");
-        assert!(!reads_holes(memo, rank.inner));
+        assert!(!reads_free_variables(memo, rank.inner));
         // Per host, the lowest of its thresholds: a row above any counts once.
         assert!(
             matches!(
@@ -399,7 +404,7 @@ fn a_per_host_threshold_reads_each_hosts_kll_at_its_threshold() {
     }
 }
 
-/// A threshold without equal columns is read only from a one-row hole: over
+/// A threshold without equal columns is read only from a one-row free variable: over
 /// a `$T` of up to 3 rows a row counts once (for the lowest threshold)
 /// where a sum over the rows would count it up to 3 times, so no
 /// per-binding readout is added.
@@ -409,13 +414,13 @@ fn a_threshold_over_several_rows_is_refused() {
     for join_above_window in [true, false] {
         let root = global_count_over(
             compare(column(BYTES), CompareOpKind::Gt, column(WIDTH)),
-            hole_relation("t.T", &thresholds),
+            free_variable_relation("t.T", &thresholds),
             join_above_window,
         );
         let logical = passes_over_root(
             root.clone(),
             absolute(0.01),
-            &[relation_hole("t.T", &thresholds)],
+            &[relation_free_variable("t.T", &thresholds)],
         );
         assert!(
             per_binding_readouts(&logical.memo).is_empty(),
@@ -423,14 +428,14 @@ fn a_threshold_over_several_rows_is_refused() {
             per_binding_readouts(&logical.memo)
         );
         // Its twin: from a one-row `$T`, the count above `$T` is read.
-        let one_row = Hole {
-            domain: HoleDomain::Relation {
+        let one_row = FreeVariable {
+            domain: FreeVariableDomain::Relation {
                 schema: thresholds.clone(),
                 max_rows: 1,
                 expected_rows: None,
                 holds_heaviest_values: false,
             },
-            ..relation_hole("t.T", &thresholds)
+            ..relation_free_variable("t.T", &thresholds)
         };
         let logical = passes_over_root(root, absolute(0.01), &[one_row]);
         assert!(per_binding_readouts(&logical.memo)
@@ -451,10 +456,14 @@ fn a_binding_is_deduplicated_by_its_bound_key() {
     for join_above_window in [true, false] {
         let root = global_count_over(
             compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
-            hole_relation("t.Y", &pairs),
+            free_variable_relation("t.Y", &pairs),
             join_above_window,
         );
-        let logical = passes_over_root(root, absolute(0.01), &[relation_hole("t.Y", &pairs)]);
+        let logical = passes_over_root(
+            root,
+            absolute(0.01),
+            &[relation_free_variable("t.Y", &pairs)],
+        );
         let memo = &logical.memo;
         let readout = per_binding_readouts(memo)
             .into_iter()
@@ -502,7 +511,7 @@ async fn a_repeated_binding_is_counted_once() {
         };
         assert!(matches!(
             expression(memo, *child),
-            Operator::NonASAP(NonASAPOp::HoleRelation { .. })
+            Operator::NonASAP(NonASAPOp::FreeVariableRelation { .. })
         ));
         assert_eq!(cols, &vec![readout.parameter], "dedupes by the bound key");
     }
@@ -673,13 +682,13 @@ async fn an_asker_bound_key_must_hold_for_the_lightest_value() {
     assert_eq!(kept_count_min_widths(&logical), BTreeSet::from([2719]));
 }
 
-/// A threshold hole `bytes > $T` (`$T` = q1's `max(bytes)`, one row) keeps
+/// A threshold free variable `bytes > $T` (`$T` = q1's `max(bytes)`, one row) keeps
 /// the KLL builds whose rank error meets the target: under absolute
 /// (stream-L1) 0.01 at δ 0.05, k 269, 547, 1404 and 2863 (2.296 / k^0.9723
 /// = 0.0100 at k 269). DDSketch has no `Rank` readout and is never read at
 /// a threshold.
 #[tokio::test]
-async fn a_threshold_hole_keeps_the_kll_builds_whose_rank_error_meets_the_target() {
+async fn a_threshold_free_variable_keeps_the_kll_builds_whose_rank_error_meets_the_target() {
     let logical = sized_intent(
         "thr",
         &format!(

@@ -140,7 +140,7 @@ fn non_asap_samples() -> Vec<NonASAPOp<()>> {
         match sample {
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Aggregate { .. }

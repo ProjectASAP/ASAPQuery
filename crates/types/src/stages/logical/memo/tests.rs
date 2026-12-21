@@ -735,12 +735,12 @@ fn job_schema() -> crate::ir::schema::Schema {
     Schema::new(vec![Field::plain("job", DataType::Utf8, false)])
 }
 
-/// A memo declaring 20 `job`s on `latency` and hole `i.J`, a relation of
-/// at most 3 jobs, with `input` and the hole relation added; gives the memo
+/// A memo declaring 20 `job`s on `latency` and free variable `i.J`, a relation of
+/// at most 3 jobs, with `input` and the free variable relation added; gives the memo
 /// and the two groups.
-fn memo_with_job_hole(input: Operator<MemoGroupId>) -> (Memo, MemoGroupId, MemoGroupId) {
-    use crate::ir::HoleId;
-    use crate::workload::{Hole, HoleDomain, HoleSource};
+fn memo_with_job_free_variable(input: Operator<MemoGroupId>) -> (Memo, MemoGroupId, MemoGroupId) {
+    use crate::ir::FreeVariableId;
+    use crate::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
     let data = DataWorkload {
         sources: [(
             "latency".to_string(),
@@ -753,24 +753,24 @@ fn memo_with_job_hole(input: Operator<MemoGroupId>) -> (Memo, MemoGroupId, MemoG
         .into(),
         ..Default::default()
     };
-    let hole = Hole {
-        id: HoleId::new("i.J"),
-        domain: HoleDomain::Relation {
+    let free_variable = FreeVariable {
+        id: FreeVariableId::new("i.J"),
+        domain: FreeVariableDomain::Relation {
             schema: job_schema(),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![0],
         },
     };
-    let mut memo = Memo::with_holes(&data, std::slice::from_ref(&hole));
+    let mut memo = Memo::with_free_variables(&data, std::slice::from_ref(&free_variable));
     let input = memo.find_or_add_group(input).unwrap();
     let relation = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::HoleRelation {
-            id: hole.id,
+        .find_or_add_group(Operator::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: free_variable.id,
             schema: job_schema(),
         }))
         .unwrap();
@@ -822,18 +822,18 @@ fn max_values_of_a_quantile_per_job(memo: &mut Memo, input: MemoGroupId) -> Opti
     memo.max_values_per_evaluation(quantile)
 }
 
-/// A semi-join with a hole relation on `job = $J` keeps at most the hole's
+/// A semi-join with a free variable relation on `job = $J` keeps at most the free variable's
 /// rows of `job`'s values: a KLL per job above `Semi(latency, $J)` with
 /// `$J` of at most 3 rows reads at most 3 values (a query's δ splits over
 /// 3, not 20); an anti-join, or a comparison other than equality, keeps
 /// the 20.
 #[test]
-fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
+fn max_values_per_evaluation_bounds_a_key_selected_by_a_free_variable() {
     use crate::ir::operator::arguments::JoinKind;
     use crate::ir::scalar::expr_ir::CompareOpKind;
     use crate::ir::schema::DataType;
     let (mut memo, input, relation) =
-        memo_with_job_hole(scan("latency", &[("job", DataType::Utf8)], vec![]));
+        memo_with_job_free_variable(scan("latency", &[("job", DataType::Utf8)], vec![]));
     for (kind, op, values) in [
         (JoinKind::Semi, CompareOpKind::Eq, 3),
         (JoinKind::Anti, CompareOpKind::Eq, 20),
@@ -848,12 +848,12 @@ fn max_values_per_evaluation_bounds_a_key_selected_by_a_hole() {
     }
 }
 
-/// A hole's key restriction holds through a semi-join that is not a hole
+/// A free variable's key restriction holds through a semi-join that is not a free variable
 /// join (a SQL `job IN (SELECT job FROM jobs)` subquery) above it: it keeps
 /// some of its left input's rows, so a KLL per job over
 /// `Semi(Semi(latency, $J), jobs)` still reads at most `$J`'s 3 values.
 #[test]
-fn a_hole_restriction_holds_through_a_subquery_semi_join_above_it() {
+fn a_free_variable_restriction_holds_through_a_subquery_semi_join_above_it() {
     use crate::ir::operator::arguments::{JoinKind, Source};
     use crate::ir::scalar::expr_ir::CompareOpKind;
     use crate::ir::schema::DataType;
@@ -863,13 +863,14 @@ fn a_hole_restriction_holds_through_a_subquery_semi_join_above_it() {
     else {
         unreachable!("a scan")
     };
-    let (mut memo, input, relation) = memo_with_job_hole(Operator::NonASAP(NonASAPOp::Scan {
-        source: Source::Table {
-            table_ref: "latency".into(),
-        },
-        predicates: vec![],
-        schema,
-    }));
+    let (mut memo, input, relation) =
+        memo_with_job_free_variable(Operator::NonASAP(NonASAPOp::Scan {
+            source: Source::Table {
+                table_ref: "latency".into(),
+            },
+            predicates: vec![],
+            schema,
+        }));
     // The subquery's rows: a relation of jobs.
     let jobs = memo
         .find_or_add_group(Operator::NonASAP(NonASAPOp::Values {

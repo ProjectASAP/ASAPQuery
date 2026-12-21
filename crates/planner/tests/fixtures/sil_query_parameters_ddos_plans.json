@@ -3,7 +3,7 @@
     "cost_per_second": "3.29940546915e2",
     "nodes": [
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -11,7 +11,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -31,7 +31,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -96,7 +96,7 @@
       ]
     ]
   },
-  "intent_on_demand_holes": {
+  "intent_on_demand_free_variables": {
     "cost_per_second": "3.30270099518e2",
     "nodes": [
       [
@@ -116,7 +116,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -132,7 +132,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -152,7 +152,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -185,7 +185,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -201,7 +201,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [
@@ -229,7 +229,7 @@
         "QueryTime"
       ],
       [
-        "HoleRelation",
+        "FreeVariableRelation",
         "QueryTime"
       ],
       [

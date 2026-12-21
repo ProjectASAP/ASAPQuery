@@ -20,8 +20,8 @@ use crate::plan::resident_windows::{
     WindowReadsPerSecond,
 };
 use crate::{
-    hole_selection_of_scan, node_resource_usage_and_cost, CachedViewWindows, HoleSelectionOfScan,
-    NodeResourceUsageAndCost, ProducerOutput,
+    free_variable_selection_of_scan, node_resource_usage_and_cost, CachedViewWindows,
+    FreeVariableSelectionOfScan, NodeResourceUsageAndCost, ProducerOutput,
 };
 use crate::{lookup_at_scale, StateFamily};
 use crate::{
@@ -41,7 +41,7 @@ use asap_types::plan::time_window::{read_back_ms, windows_readers_need, TimeInde
 use asap_types::stages::{anchor_is_evaluation_time, Lifetime, StorageMedium};
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
-    greatest_common_divisor, AssumedDataFact, DataWorkload, Hole, QueryWorkloadEntry,
+    greatest_common_divisor, AssumedDataFact, DataWorkload, FreeVariable, QueryWorkloadEntry,
 };
 
 /// One candidate's usage and cost over the whole workload: `usage` is
@@ -172,14 +172,14 @@ pub struct RecommendedThreads {
 /// evaluates; the formulas are scaled by `settings.frozen_calibration_factor`
 /// (1 when unset).
 ///
-/// `holes` is the workload's hole table (`QueryWorkload::holes`), from
-/// which a hole relation's rows are costed.
+/// `free_variables` is the workload's free variable table (`QueryWorkload::free_variables`), from
+/// which a free variable relation's rows are costed.
 pub fn plan_cost(
     dag: &PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
     data: &DataWorkload,
     settings: &CostInputs,
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
 ) -> Result<(PlanCost, CalibrationFit), (PhysicalASAPNodeId, AnalyticalCostError)> {
     let nodes = &node_map(dag);
     let first = dag.nodes.first().map(|n| n.id).unwrap_or_default();
@@ -283,7 +283,7 @@ pub fn plan_cost(
                 phase_ms: 0,
             })
     };
-    // Each node's consumers, for a scan's hole selection.
+    // Each node's consumers, for a scan's free variable selection.
     let mut consumers_of: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
     for (&consumer, producers) in &producers_of {
         for &producer in producers {
@@ -317,8 +317,8 @@ pub fn plan_cost(
             evaluation_grid_of(node.id),
             data,
             settings,
-            holes,
-            hole_selection_in_plan(dag, nodes, &consumers_of, node),
+            free_variables,
+            free_variable_selection_in_plan(dag, nodes, &consumers_of, node),
         )
         .map_err(|error| (node.id, error))?;
         if let Some(unstored) = one_batch_nodes.get(&node.id) {
@@ -330,7 +330,7 @@ pub fn plan_cost(
                 evaluation_grid_of(node.id),
                 data,
                 settings,
-                holes,
+                free_variables,
                 None,
             )
             .map_err(|error| (node.id, error))?;
@@ -1035,17 +1035,17 @@ fn raw_read_ms(dag: &PhysicalASAPDAG, node: &PhysicalASAPDAGNode) -> Option<u64>
     reaches_back_ms?.checked_sub(shift_ms)
 }
 
-/// The hole selection pushed into `node` of `dag` ([`HoleSelectionOfScan`]):
+/// The free variable selection pushed into `node` of `dag` ([`FreeVariableSelectionOfScan`]):
 /// `Some` when it is a query-time `Scan` that is not materialized, no
 /// query's root, whose one consumer reads it as the left input of a
-/// semi-join with a hole relation ([`hole_selection_of_scan`]). A shared
+/// semi-join with a free variable relation ([`free_variable_selection_of_scan`]). A shared
 /// scan reads every row its consumers need, so it selects none.
-fn hole_selection_in_plan<'a>(
+fn free_variable_selection_in_plan<'a>(
     dag: &PhysicalASAPDAG,
     nodes: &HashMap<PhysicalASAPNodeId, &'a PhysicalASAPDAGNode>,
     consumers_of: &HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
     node: &PhysicalASAPDAGNode,
-) -> Option<HoleSelectionOfScan<'a>> {
+) -> Option<FreeVariableSelectionOfScan<'a>> {
     if dag.roots.contains(&node.id) {
         return None;
     }
@@ -1058,7 +1058,7 @@ fn hole_selection_in_plan<'a>(
         .children()
         .iter()
         .position(|&&child| child == node.id)?;
-    hole_selection_of_scan(node, &consumer.payload, input_index, |child| {
+    free_variable_selection_of_scan(node, &consumer.payload, input_index, |child| {
         nodes.get(child).map(|node| &node.payload)
     })
 }

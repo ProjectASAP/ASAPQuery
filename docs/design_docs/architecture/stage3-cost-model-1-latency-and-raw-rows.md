@@ -17,9 +17,9 @@ the algorithm, then the code interface.
 
 Inputs that shape the bounds:
 
-- **Dependencies.** A query that reads a hole an upstream query binds starts
+- **Dependencies.** A query that reads a free variable an upstream query binds starts
   after that query returns (`ParsedWorkload::query_dependencies`). They come
-  from the hole table only; a workload has no other way to state them.
+  from the free variable table only; a workload has no other way to state them.
 - **Cores.** `DataPlaneExecution::cpu_cores`: the cores the data
   plane's ingest, precompute and query work share. Without it, a group bound
   holds its critical path only and rounds are not checked.
@@ -43,7 +43,7 @@ Data and deployment facts these read:
   window; default, rows spread evenly over the series held.
 - `CostInputs::series_key_columns`: per table, the columns that identify a
   series in the store. A scan selects series only by predicates (and a
-  hole's key selection) on those columns; any other predicate filters every
+  free variable's key selection) on those columns; any other predicate filters every
   row of the window read.
 - `DataPlaneExecution::bytes_per_cached_label_column` and
   `extra_raw_data_retention_ms`: the memory raw rows kept for repeated reads
@@ -51,7 +51,7 @@ Data and deployment facts these read:
   data plane keeps them.
 
 Without these inputs every cost is as before, except one: an IN-list of
-literals, or a hole's bound values compared in a scan, costs at most 3
+literals, or a free variable's bound values compared in a scan, costs at most 3
 comparisons per row (1 + 3 × 2.4 = 8.2 ns), since the executor looks each
 row up in a hash set; before, it cost 1 + 2.4 ns per listed value.
 
@@ -108,8 +108,8 @@ selected readers read. Two mechanisms make the selection's cost equal what
   may need; at most one is selected, and only where a selected reader needs
   exactly that length.
 
-A semi- or anti-join with a hole reads what its readers read but outputs
-only the rows the hole selects, so it is no forwarding node. Its hole's key
+A semi- or anti-join with a free variable reads what its readers read but outputs
+only the rows the free variable selects, so it is no forwarding node. Its free variable's key
 selection is pushed into an unshared scan below it.
 
 ## 3. Code interface
@@ -117,8 +117,8 @@ selection is pushed into an unshared scan below it.
 | Item | Crate | Role |
 |---|---|---|
 | `select_plan(physical, entries, LatencyTargets { group_latency_bounds, query_dependencies }, data, cost_inputs, final_results_cache)` | `asap-stage3-plan-selection` | selection under the targets |
-| `run_planning_over(&ParsedWorkload, models, settings, until)` | `asap-planner` | the stages over a workload with its holes, group bounds and dependencies |
-| `ParsedWorkload::query_dependencies()` | `asap-types` | dependencies from the hole table |
+| `run_planning_over(&ParsedWorkload, models, settings, until)` | `asap-planner` | the stages over a workload with its free variables, group bounds and dependencies |
+| `ParsedWorkload::query_dependencies()` | `asap-types` | dependencies from the free variable table |
 | `LatencyLimit`, `ALLOWED_ABOVE_LEAST_LATENCY`, `group_latency_ms`, `group_latencies`, `exceeded_latency_targets` | `asap-cost` | the one rule for "within a limit", and the report's values |
 | `SelectedPlanReport::exceeded_latency_targets` | `asap-planner` | targets the plan is predicted to exceed; `IntentPlan::latency_target_name` names them by the intent's ids |
 | `TimeIndexedPlan::forwards_what_it_reads` | `asap-types` | which nodes forward the rows they read |

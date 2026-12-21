@@ -189,7 +189,7 @@ impl InputTimeAccess {
                 reads(InputRows::CurrentTimeOnly)
             }
             // A semi- or anti-join keeps some of its left input's rows as
-            // they are (a hole's key selection, `host IN $Y`), so it reads
+            // they are (a free variable's key selection, `host IN $Y`), so it reads
             // the rows its readers read: `TimeRange(10m, Semi(Scan, Y))`
             // scans the last 10 minutes.
             Operator::NonASAP(NonASAPOp::Join {
@@ -199,7 +199,7 @@ impl InputTimeAccess {
             Operator::NonASAP(
                 NonASAPOp::Scan { .. }
                 | NonASAPOp::Values { .. }
-                | NonASAPOp::HoleRelation { .. }
+                | NonASAPOp::FreeVariableRelation { .. }
                 | NonASAPOp::Filter { .. }
                 | NonASAPOp::Project { .. }
                 | NonASAPOp::Aggregate { .. }
@@ -256,7 +256,7 @@ pub trait TimeIndexedPlan {
     /// back, as far back as they read: a query-time `TimeShift` without `@`
     /// or a query-time chain ([`InputRows::WhatItsReadersRead`]). A semi- or
     /// anti-join also reads what its readers read, but outputs only the rows
-    /// a hole selects.
+    /// a free variable selects.
     fn forwards_what_it_reads(&self, node: Self::Node) -> bool {
         self.input_time_access(node).reads == InputRows::WhatItsReadersRead
             && matches!(
@@ -692,7 +692,7 @@ mod tests {
 
     /// At query time a `TimeShift(1h)` and a chain forward what they read; a
     /// semi- or anti-join reads what its readers read too, but outputs only
-    /// the rows a hole selects; a `TimeRange(5m)` reads its own window.
+    /// the rows a free variable selects; a `TimeRange(5m)` reads its own window.
     #[test]
     fn a_shift_or_chain_forwards_what_it_reads_and_a_join_does_not() {
         use crate::ir::operator::Reduction;

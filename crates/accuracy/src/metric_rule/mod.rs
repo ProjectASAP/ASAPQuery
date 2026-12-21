@@ -13,7 +13,7 @@ use asap_types::ir::operator::AggIntent;
 use asap_types::ir::{NonASAPOp, Operator, QueryRoot, ScalarExpr, Slot};
 use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId};
 use asap_types::summary_type::SketchStatistic;
-use asap_types::workload::{HoleDomain, HoleValue};
+use asap_types::workload::{FreeVariableDomain, FreeVariableValue};
 
 use crate::error_contract::{error_contract, ErrorContract};
 use crate::estimate_dependence::{takes_each_value_from_one_input, values_chosen_by_estimate};
@@ -111,7 +111,7 @@ impl ErrorMetricsOfMemo {
     /// The statistics a readout of `statistic` in group `group` must hold
     /// for: `statistic`, and, when it reads a level of a quantile-level
     /// choice an aggregate above it reads, every level of that choice. Pass
-    /// 1 sizes `Quantile { q: Hole }` by the choice's largest level, and
+    /// 1 sizes `Quantile { q: FreeVariable }` by the choice's largest level, and
     /// the build must serve every alternative alone. Without such a choice
     /// (the common case) it borrows `statistic`, allocating nothing.
     ///
@@ -390,7 +390,7 @@ pub fn query_roots_with_target(
 mod tests;
 
 /// Per group, by group id: the levels of every quantile-level choice
-/// (`Quantile { q: Hole }` with a choice of `HoleValue::QuantileLevel`s)
+/// (`Quantile { q: FreeVariable }` with a choice of `FreeVariableValue::QuantileLevel`s)
 /// that an aggregate at or above it reads, through any candidate's inputs.
 /// `order` is the memo's topological order (`Memo::topological_order`).
 /// Example: `approx_percentile_cont(bytes, {0.5, 0.99})`'s aggregate and
@@ -408,17 +408,17 @@ fn quantile_levels_below_choices(memo: &Memo, order: &[MemoGroupId]) -> Vec<Vec<
                 .iter()
                 .filter_map(|measure| match measure {
                     Slot::Value(AggIntent::Quantile {
-                        q: Slot::Hole(hole),
+                        q: Slot::FreeVariable(free_variable),
                         ..
-                    }) => memo.hole(hole),
+                    }) => memo.free_variable(free_variable),
                     _ => None,
                 })
-                .flat_map(|hole| match &hole.domain {
-                    HoleDomain::Choice { alternatives } => alternatives.as_slice(),
-                    HoleDomain::Relation { .. } => &[],
+                .flat_map(|free_variable| match &free_variable.domain {
+                    FreeVariableDomain::Choice { alternatives } => alternatives.as_slice(),
+                    FreeVariableDomain::Relation { .. } => &[],
                 })
                 .filter_map(|alternative| match alternative.value {
-                    HoleValue::QuantileLevel(q) => Some(q),
+                    FreeVariableValue::QuantileLevel(q) => Some(q),
                     _ => None,
                 })
                 .collect()

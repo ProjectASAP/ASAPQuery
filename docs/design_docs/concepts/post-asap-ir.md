@@ -60,8 +60,8 @@ Implemented:
   over a tumbling-window chain it merges the windows that range selects. The timing pass does
   not place it yet (`ExecutionDataStateError::UnimplementedOperator`).
 - `SummaryJoin { outer, inner, partition_keys, query, parameter }`: the
-  per-binding readout of a query with a hole (holes rule R3). For each row of
-  `outer` (the binding rows, a hole relation), it reads one count from the
+  per-binding readout of a query with a free variable (free variables rule R3). For each row of
+  `outer` (the binding rows, a free variable relation), it reads one count from the
   state of `inner` that the row selects (`partition_keys`, pairs of an `outer`
   column and a state partition column; empty for one state), at the readout
   parameter in the row's `parameter` column: `ItemFrequency`, the count of the
@@ -70,11 +70,11 @@ Implemented:
   then the count. Example: `count(*) … WHERE host IN $Y` is the sum of
   `SummaryJoin { inner: Count-Min over host, outer: Dedup(Y by host),
   partition_keys: [], query: ItemFrequency, parameter: 0 }`. A relation
-  hole holds distinct rows (the binder dedupes them, as SQL's `IN` reads a
+  free variable holds distinct rows (the binder dedupes them, as SQL's `IN` reads a
   set), but a `$Y` of `(host, user)` may still bind a host twice: the
   readout reads `$Y` deduplicated by the bound key, so its sum counts each
   bound key once, as the semi-join counts a row once. A threshold is read
-  from a one-row hole only, or per value of the equal columns at the
+  from a one-row free variable only, or per value of the equal columns at the
   lowest threshold (`min(thresh)` by host).
 
 Reserved (migrated but unimplemented; schema derivation rejects them with
@@ -92,11 +92,11 @@ computation and its update input. Stage 2 (physical ASAP-aware optimization) dec
 whether and when that state is maintained. Physical binding and runtime
 execution implement the actual build and update operations. Not every summary family supports incremental maintenance.
 
-A semi- or anti-join of summary states with a hole relation (a query's
+A semi- or anti-join of summary states with a free variable relation (a query's
 bound rows, such as `$Y`), on the states' key columns only, selects whole
 states: its output is still state, keeps the states' unique keys, and a
-`SummaryMerge` may read it. This is how a state kept without the hole serves
-a query that reads it (the key selection of the holes design): the exact
+`SummaryMerge` may read it. This is how a state kept without the free variable serves
+a query that reads it (the key selection of the free variables design): the exact
 counts kept by `(user, host)` semi-joined with `$Y` on `host`, merged by
 `user`, answer `count(*) … WHERE host IN $Y GROUP BY user`. A join with
 anything else, or on a state column, still requires its inputs read out
@@ -213,7 +213,7 @@ converts a selected, timed tree into a `PhysicalASAPDAG` with stable node IDs
 and typed edges (`compile_physical_asap_workload` does the same for a batch,
 with one root per query). The plan file a runtime installs,
 `asap_planner::InstallablePlan`, carries the selected DAG with the query
-texts and the holes they read (each hole's domain, binder and reader nodes),
+texts and the free variables they read (each free variable's domain, binder and reader nodes),
 versioned as a whole by `wire_version` (`INSTALLABLE_PLAN_WIRE_VERSION`).
 Physical compilation consumes `PhysicalASAPDAG` and produces a separate
 physical DAG.

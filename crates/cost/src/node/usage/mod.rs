@@ -17,7 +17,7 @@
     clippy::match_wildcard_for_single_variants
 )]
 
-use asap_types::ir::{HoleId, Slot};
+use asap_types::ir::{FreeVariableId, Slot};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::measured::{filtered_read, repeated_read_at_scale};
@@ -48,7 +48,9 @@ use asap_types::ir::operator::arguments::{
     BinaryOpKind, JoinKind, PromQLVectorSetOpKind, RelationalSetOpKind,
 };
 use asap_types::ir::operator::tumbling_window_chain::mean_cover_windows_per_level;
-use asap_types::ir::operator::{hole_key_columns, AggIntent, GroupKeys, Reduction, Source};
+use asap_types::ir::operator::{
+    free_variable_key_columns, AggIntent, GroupKeys, Reduction, Source,
+};
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarExpr};
 use asap_types::ir::schema::{ColumnId, Field, FieldDataType, Schema};
@@ -71,7 +73,7 @@ use asap_types::workload::bounds::{
 use asap_types::workload::{
     AssumedDataFact, DataArrival, DataFactAssumption, DataWorkload, ONE_SECOND_MS,
 };
-use asap_types::workload::{Hole, HoleDomain};
+use asap_types::workload::{FreeVariable, FreeVariableDomain};
 
 /// One node's cost per second of wall time, with how it was measured. A
 /// node is one operator node of the candidate's physical plan DAG
@@ -251,7 +253,7 @@ fn state_family<'a>(
         Payload::NonASAP(
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::Aggregate { .. }
             | NonASAPOp::Join { .. }
             | NonASAPOp::SetOp { .. }
@@ -280,25 +282,25 @@ fn state_family<'a>(
     })
 }
 
-/// The rows a hole relation returns per evaluation, from its declaration
-/// `hole`: its expected rows, else its row bound (`HoleDomain::Relation`);
+/// The rows a free variable relation returns per evaluation, from its declaration
+/// `free_variable`: its expected rows, else its row bound (`FreeVariableDomain::Relation`);
 /// `None` for a choice. No producer feeds the leaf, so its cost reads them
-/// from the hole table. Example: `$Y`, q1's top 3 hosts, returns 3.
-fn hole_relation_rows(hole: &Hole) -> Option<u64> {
-    match &hole.domain {
-        HoleDomain::Relation {
+/// from the free variable table. Example: `$Y`, q1's top 3 hosts, returns 3.
+fn free_variable_relation_rows(free_variable: &FreeVariable) -> Option<u64> {
+    match &free_variable.domain {
+        FreeVariableDomain::Relation {
             max_rows,
             expected_rows,
             ..
         } => Some(expected_rows.unwrap_or(*max_rows)),
-        HoleDomain::Choice { .. } => None,
+        FreeVariableDomain::Choice { .. } => None,
     }
 }
 
-/// The rows `by_predicates` keeps (all of them when `None`) that a hole's key
+/// The rows `by_predicates` keeps (all of them when `None`) that a free variable's key
 /// selection `selected` keeps too: the shares multiply, and the kept values
 /// are the selection's.
-fn and_selected_by_hole<'a>(
+fn and_selected_by_free_variable<'a>(
     by_predicates: Option<kept_share::KeptShare<'a>>,
     selected: kept_share::KeptShare<'a>,
 ) -> kept_share::KeptShare<'a> {
@@ -329,36 +331,36 @@ pub struct ColumnBuild<'a> {
     pub cpu_ms_per_second: f64,
 }
 
-/// A hole's key selection pushed into a query-time `Scan` that is not
+/// A free variable's key selection pushed into a query-time `Scan` that is not
 /// materialized: its one consumer is `Join { Semi, pred }(scan,
-/// HoleRelation(hole))`, so the scan reads only the rows of the keys the
-/// hole binds, as a scan of `key IN (the bound values)` does, and the join
+/// FreeVariableRelation(free_variable))`, so the scan reads only the rows of the keys the
+/// free variable binds, as a scan of `key IN (the bound values)` does, and the join
 /// passes them on. Example: `Semi(Scan(auth), Y)` on `host = Y.host`, `$Y`
 /// 5 of 20 hosts: the scan reads a quarter of the rows in its window.
 #[derive(Debug, Clone, Copy)]
-pub struct HoleSelectionOfScan<'a> {
-    /// The hole whose relation selects the rows.
-    pub hole: &'a HoleId,
-    /// The join's predicate, over the scan's columns then the hole's.
+pub struct FreeVariableSelectionOfScan<'a> {
+    /// The free variable whose relation selects the rows.
+    pub free_variable: &'a FreeVariableId,
+    /// The join's predicate, over the scan's columns then the free variable's.
     pub pred: &'a ScalarExpr<PhysicalASAPNodeId>,
 }
 
-/// The selection `consumer` makes of `scan` ([`HoleSelectionOfScan`]),
+/// The selection `consumer` makes of `scan` ([`FreeVariableSelectionOfScan`]),
 /// `payload_of` giving the payload of `consumer`'s child by its id (the
-/// hole relation, for a hole join): `Some` when `scan` is a
+/// free variable relation, for a free variable join): `Some` when `scan` is a
 /// query-time `Scan` that is not kept (`Lifetime::None`) and `consumer`
-/// reads it as its left input (`input_index` 0) in a semi-join with a hole
-/// relation equating a scan column with a hole column
-/// ([`hole_key_columns`]); `None` otherwise (an anti-join, `n > Y.theta`,
+/// reads it as its left input (`input_index` 0) in a semi-join with a free variable
+/// relation equating a scan column with a free variable column
+/// ([`free_variable_key_columns`]); `None` otherwise (an anti-join, `n > Y.theta`,
 /// a materialized scan). The node-local conditions only: the caller checks
 /// that `consumer` is the scan's only reader and the scan is not a root,
 /// which `plan_cost` reads from the DAG and Stage 3 from the edge.
-pub fn hole_selection_of_scan<'a>(
+pub fn free_variable_selection_of_scan<'a>(
     scan: &PhysicalASAPDAGNode,
     consumer: &'a Payload,
     input_index: usize,
     payload_of: impl Fn(&PhysicalASAPNodeId) -> Option<&'a Payload>,
-) -> Option<HoleSelectionOfScan<'a>> {
+) -> Option<FreeVariableSelectionOfScan<'a>> {
     if !matches!(scan.payload, Payload::NonASAP(NonASAPOp::Scan { .. }))
         || scan.output_state.timing != ExecutionTiming::QueryTime
         || scan.lifetime != Lifetime::None
@@ -369,34 +371,39 @@ pub fn hole_selection_of_scan<'a>(
     let Payload::NonASAP(op) = consumer else {
         return None;
     };
-    let join =
-        op.hole_join_where(|right| payload_of(right).is_some_and(Payload::is_hole_relation))?;
-    let Payload::NonASAP(NonASAPOp::HoleRelation { id, .. }) = payload_of(join.right)? else {
+    let join = op.free_variable_join_where(|right| {
+        payload_of(right).is_some_and(Payload::is_free_variable_relation)
+    })?;
+    let Payload::NonASAP(NonASAPOp::FreeVariableRelation { id, .. }) = payload_of(join.right)?
+    else {
         return None;
     };
     (join.kind == JoinKind::Semi
-        && !hole_key_columns(&join.pred.0, scan.output_schema.fields.len()).is_empty())
-    .then_some(HoleSelectionOfScan {
-        hole: id,
+        && !free_variable_key_columns(&join.pred.0, scan.output_schema.fields.len()).is_empty())
+    .then_some(FreeVariableSelectionOfScan {
+        free_variable: id,
         pred: &join.pred.0,
     })
 }
 
-/// The names of the columns of `left_fields` a hole join's predicate
-/// `pred` equates with the hole's ([`hole_key_columns`]): the keys it
+/// The names of the columns of `left_fields` a free variable join's predicate
+/// `pred` equates with the free variable's ([`free_variable_key_columns`]): the keys it
 /// selects. Example: `host = Y.host` gives `[host]`; `n > Y.theta` none.
-fn hole_key_column_names<'a, C>(pred: &ScalarExpr<C>, left_fields: &'a [Field]) -> Vec<&'a str> {
-    hole_key_columns(pred, left_fields.len())
+fn free_variable_key_column_names<'a, C>(
+    pred: &ScalarExpr<C>,
+    left_fields: &'a [Field],
+) -> Vec<&'a str> {
+    free_variable_key_columns(pred, left_fields.len())
         .into_iter()
         .map(|(column, _)| left_fields[column].name.as_str())
         .collect()
 }
 
-/// Whether hole `hole` holds the heaviest values of its column.
-fn holds_heaviest_values(hole: &Hole) -> bool {
+/// Whether free variable `free_variable` holds the heaviest values of its column.
+fn holds_heaviest_values(free_variable: &FreeVariable) -> bool {
     matches!(
-        hole.domain,
-        HoleDomain::Relation {
+        free_variable.domain,
+        FreeVariableDomain::Relation {
             holds_heaviest_values: true,
             ..
         }
@@ -590,11 +597,11 @@ pub struct OutputFacts<'a> {
     /// `host` is not among its columns. An operator computing a new key
     /// above the chain (a time bucket) would add groups beyond it.
     pub key_group_count_bound: Option<u64>,
-    /// The hole whose key selection a `Scan` costed with one
-    /// ([`HoleSelectionOfScan`]) already applied to its rows; `None` for
-    /// any other node. Its semi-join with that hole passes them on with no
+    /// The free variable whose key selection a `Scan` costed with one
+    /// ([`FreeVariableSelectionOfScan`]) already applied to its rows; `None` for
+    /// any other node. Its semi-join with that free variable passes them on with no
     /// work per row.
-    pub selected_by_hole: Option<HoleId>,
+    pub selected_by_free_variable: Option<FreeVariableId>,
 }
 
 /// `kept` (what IN-lists leave of each restricted column, as in
@@ -940,14 +947,15 @@ pub fn output_interval_ms<C>(payload: &Operator<C>, window_ms: Option<u64>) -> u
 ///
 /// [`executions_per_second`]: crate::plan::execution_demand::executions_per_second
 ///
-/// `holes` is the workload's hole table (`QueryWorkload::holes`): a hole
-/// relation returns the rows its declaration expects (`expected_rows`,
-/// else `max_rows`), as no producer feeds the leaf.
+/// `free_variables` is the workload's free variable table
+/// (`QueryWorkload::free_variables`): a free variable relation returns the
+/// rows its declaration expects (`expected_rows`, else `max_rows`), as no
+/// producer feeds the leaf.
 ///
-/// `hole_selection`, for a query-time `Scan` that is not materialized and
-/// whose one consumer is a semi-join with a hole relation
-/// ([`hole_selection_of_scan`]): the scan reads only the rows of the keys
-/// the hole binds, and that consumer passes them on with no work per row.
+/// `free_variable_selection`, for a query-time `Scan` that is not materialized and
+/// whose one consumer is a semi-join with a free variable relation
+/// ([`free_variable_selection_of_scan`]): the scan reads only the rows of the keys
+/// the free variable binds, and that consumer passes them on with no work per row.
 #[allow(clippy::too_many_arguments)]
 pub fn node_resource_usage_and_cost<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
@@ -957,8 +965,8 @@ pub fn node_resource_usage_and_cost<'a>(
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
     settings: &'a CostInputs,
-    holes: &[Hole],
-    hole_selection: Option<HoleSelectionOfScan<'_>>,
+    free_variables: &[FreeVariable],
+    free_variable_selection: Option<FreeVariableSelectionOfScan<'_>>,
 ) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError> {
     node_usage_and_cost_terms(
         node,
@@ -968,8 +976,8 @@ pub fn node_resource_usage_and_cost<'a>(
         evaluation_grid,
         data,
         settings,
-        holes,
-        hole_selection,
+        free_variables,
+        free_variable_selection,
     )
     .map(|(usage, _)| usage)
 }
@@ -987,8 +995,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
     settings: &'a CostInputs,
-    holes: &[Hole],
-    hole_selection: Option<HoleSelectionOfScan<'_>>,
+    free_variables: &[FreeVariable],
+    free_variable_selection: Option<FreeVariableSelectionOfScan<'_>>,
 ) -> Result<(NodeResourceUsageAndCost<'a>, NodeCostTerms), AnalyticalCostError> {
     // How the executor runs the plan; its row layout sets what a
     // per-series state's row holds beside its state.
@@ -1240,7 +1248,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         }
     };
     // The share of rows a `Scan`'s predicates, a `Filter`'s or a semi- or
-    // anti-join with a hole relation keeps, and the restricted columns'
+    // anti-join with a free variable relation keeps, and the restricted columns'
     // values it leaves (`kept_share`); `None` for any other node.
     let mut kept_by_predicate: Option<kept_share::KeptShare<'a>> = None;
     // For a `Scan`, what its predicates on the series key keep: the series
@@ -1257,7 +1265,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         Payload::NonASAP(
             NonASAPOp::Scan { .. }
             | NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Join { .. }
@@ -1427,9 +1435,9 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         }
         .filter(|declared| declared.distinct > 0)
     };
-    // The share of a semi- or anti-join with a hole (of `bound_rows` rows)
+    // The share of a semi- or anti-join with a free variable (of `bound_rows` rows)
     // keeps of rows of `fields`, equal on the columns `pred` equates with
-    // the hole's ([`kept_share::share_of_rows_of_bound_keys`]), from what
+    // the free variable's ([`kept_share::share_of_rows_of_bound_keys`]), from what
     // `kept` leaves of them. A key's declared values hold only for a source
     // column the rows pass on unchanged (in `unchanged`). `None` when it
     // selects no key or a key's distinct values are unknown (keeping every
@@ -1442,7 +1450,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                                    unchanged: &BTreeSet<&str>,
                                    kept: &BTreeMap<&'a str, KeptValues>|
      -> Option<kept_share::KeptShare<'a>> {
-        let key_columns = hole_key_column_names(pred, fields);
+        let key_columns = free_variable_key_column_names(pred, fields);
         let declared = key_columns
             .iter()
             .all(|column| unchanged.contains(column))
@@ -1461,7 +1469,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 if !key_columns.is_empty() {
                     assumed_data_facts.push(AssumedDataFact {
                         sources: sources.iter().map(|s| s.to_string()).collect(),
-                        assumption: DataFactAssumption::HoleKeyDistinctValues {
+                        assumption: DataFactAssumption::FreeVariableKeyDistinctValues {
                             columns: key_columns
                                 .iter()
                                 .map(|column| column.to_string())
@@ -1473,14 +1481,14 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             }
         }
     };
-    // Whether its left input's rows are already the ones its hole selects
-    // (a semi-join over a scan costed with that hole's selection): it then
+    // Whether its left input's rows are already the ones its free variable selects
+    // (a semi-join over a scan costed with that free variable's selection): it then
     // passes them on with no work per row.
-    let mut left_selected_by_its_hole = false;
-    // The hole its own rows are selected by, a `Scan` given
-    // `hole_selection`: what its consumer reads as `left_selected_by_its_hole`.
-    let mut selected_by_hole: Option<HoleId> = None;
-    // The bound values a scan compares each row with for `hole_selection`.
+    let mut left_selected_by_its_free_variable = false;
+    // The free variable its own rows are selected by, a `Scan` given
+    // `free_variable_selection`: what its consumer reads as `left_selected_by_its_free_variable`.
+    let mut selected_by_free_variable: Option<FreeVariableId> = None;
+    // The bound values a scan compares each row with for `free_variable_selection`.
     let mut bound_values_compared_per_row: Option<u64> = None;
     match &node.payload {
         Payload::NonASAP(NonASAPOp::Scan {
@@ -1498,19 +1506,25 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     declared_values,
                 ));
             }
-            // A hole's key selection pushed into it, from what its
+            // A free variable's key selection pushed into it, from what its
             // predicates leave.
-            let selection = hole_selection.and_then(|selection| {
-                let hole = holes.iter().find(|hole| &hole.id == selection.hole)?;
-                Some((selection, hole, hole_relation_rows(hole)?))
+            let selection = free_variable_selection.and_then(|selection| {
+                let free_variable = free_variables
+                    .iter()
+                    .find(|free_variable| &free_variable.id == selection.free_variable)?;
+                Some((
+                    selection,
+                    free_variable,
+                    free_variable_relation_rows(free_variable)?,
+                ))
             });
-            if let Some((selection, hole, bound_rows)) = selection {
+            if let Some((selection, free_variable, bound_rows)) = selection {
                 let before = kept_by_predicate
                     .as_ref()
                     .map(|kept| kept.kept_values_per_column.clone())
                     .unwrap_or_default();
                 if let Some(selected) = share_of_bound_keys(
-                    holds_heaviest_values(hole),
+                    holds_heaviest_values(free_variable),
                     selection.pred,
                     &schema.fields,
                     bound_rows,
@@ -1518,13 +1532,15 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     &unchanged_columns,
                     &before,
                 ) {
-                    kept_by_predicate =
-                        Some(and_selected_by_hole(kept_by_predicate.take(), selected));
-                    selected_by_hole = Some(hole.id.clone());
+                    kept_by_predicate = Some(and_selected_by_free_variable(
+                        kept_by_predicate.take(),
+                        selected,
+                    ));
+                    selected_by_free_variable = Some(free_variable.id.clone());
                     bound_values_compared_per_row = Some(bound_rows);
                 }
             }
-            // The series it reads: those its predicates and a hole's
+            // The series it reads: those its predicates and a free variable's
             // selection keep, on the series key's columns alone when the
             // deployment names the key.
             selected_by_predicate = match settings
@@ -1547,32 +1563,35 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                             declared_values,
                         )
                     });
-                    // A hole's selection selects series by its key columns that
+                    // A free variable's selection selects series by its key columns that
                     // are series-key columns, alone: `(host, port)` pairs bind
                     // at most as many hosts. Whatever its distinct values, the
                     // fact is the selection's above, not assumed again here.
-                    let by_hole = selection.and_then(|(selection, hole, bound_rows)| {
-                        let keyed: Vec<&str> =
-                            hole_key_column_names(selection.pred, &schema.fields)
-                                .into_iter()
-                                .filter(|column| key_columns.contains(column))
-                                .collect();
-                        let declared = declared_values_of_keys(&keyed)?;
-                        let before = by_predicates
-                            .as_ref()
-                            .map(|kept| kept.kept_values_per_column.clone())
-                            .unwrap_or_default();
-                        Some(kept_share::share_of_rows_of_bound_keys(
-                            &keyed,
-                            bound_rows,
-                            declared,
-                            holds_heaviest_values(hole),
-                            false,
-                            &before,
-                        ))
-                    });
-                    match by_hole {
-                        Some(selected) => Some(and_selected_by_hole(by_predicates, selected)),
+                    let by_free_variable =
+                        selection.and_then(|(selection, free_variable, bound_rows)| {
+                            let keyed: Vec<&str> =
+                                free_variable_key_column_names(selection.pred, &schema.fields)
+                                    .into_iter()
+                                    .filter(|column| key_columns.contains(column))
+                                    .collect();
+                            let declared = declared_values_of_keys(&keyed)?;
+                            let before = by_predicates
+                                .as_ref()
+                                .map(|kept| kept.kept_values_per_column.clone())
+                                .unwrap_or_default();
+                            Some(kept_share::share_of_rows_of_bound_keys(
+                                &keyed,
+                                bound_rows,
+                                declared,
+                                holds_heaviest_values(free_variable),
+                                false,
+                                &before,
+                            ))
+                        });
+                    match by_free_variable {
+                        Some(selected) => {
+                            Some(and_selected_by_free_variable(by_predicates, selected))
+                        }
                         None => by_predicates,
                     }
                 }
@@ -1590,22 +1609,23 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 ));
             }
         }
-        // A semi- or anti-join with a hole relation keeps the rows of the
+        // A semi- or anti-join with a free variable relation keeps the rows of the
         // bound keys, as `key IN (…)` would
         // ([`kept_share::share_of_rows_of_bound_keys`]); unknown distinct
-        // values keep them all. Only an equality with the hole's column
+        // values keep them all. Only an equality with the free variable's column
         // selects keys: `status >= $c` or `n > $theta` keeps every row.
-        // Over a scan its hole already selected, it keeps every row.
+        // Over a scan its free variable already selected, it keeps every row.
         Payload::NonASAP(NonASAPOp::Join {
             kind: kind @ (JoinKind::Semi | JoinKind::Anti),
             pred,
             ..
         }) => {
             if let [left, right] = producers {
-                if let Payload::NonASAP(NonASAPOp::HoleRelation { id, .. }) = right.payload {
-                    left_selected_by_its_hole = *kind == JoinKind::Semi
-                        && left.output_facts.selected_by_hole.as_ref() == Some(id);
-                    if left_selected_by_its_hole {
+                if let Payload::NonASAP(NonASAPOp::FreeVariableRelation { id, .. }) = right.payload
+                {
+                    left_selected_by_its_free_variable = *kind == JoinKind::Semi
+                        && left.output_facts.selected_by_free_variable.as_ref() == Some(id);
+                    if left_selected_by_its_free_variable {
                         // Its rows are the left input's, as selected.
                         kept_by_predicate = Some(kept_share::KeptShare {
                             share: 1.0,
@@ -1618,9 +1638,9 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         });
                     } else {
                         kept_by_predicate = share_of_bound_keys(
-                            holes
+                            free_variables
                                 .iter()
-                                .find(|hole| &hole.id == id)
+                                .find(|free_variable| &free_variable.id == id)
                                 .is_some_and(holds_heaviest_values),
                             &pred.0,
                             &left.output_schema.fields,
@@ -1628,7 +1648,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                             *kind == JoinKind::Anti,
                             &left.output_facts.unchanged_columns,
                             // Its rows are the left input's: what IN-lists
-                            // and holes below left of them.
+                            // and free variables below left of them.
                             &left.output_facts.kept_values_per_column,
                         );
                     }
@@ -2450,7 +2470,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             }
             NonASAPOp::TimeRange { range, kind, .. } => {
                 // A range keeps its window's samples, at the rate its
-                // input's rows arrive (what predicates and hole
+                // input's rows arrive (what predicates and free variable
                 // selections below leave of its sources' rate); an instant
                 // selector the latest sample of each series.
                 // Unknown rate or series: no fewer than its input.
@@ -2498,7 +2518,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 )
             }
             NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Join { .. }
@@ -2516,12 +2536,12 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 // state on as it is, its row holding only its own columns
                 // beside it: a `Project` dropping a label drops its bytes.
                 let out = match (operator, producers.first()) {
-                    // A hole relation returns its declared rows.
-                    (NonASAPOp::HoleRelation { id, .. }, _) => {
-                        match holes
+                    // A free variable relation returns its declared rows.
+                    (NonASAPOp::FreeVariableRelation { id, .. }, _) => {
+                        match free_variables
                             .iter()
-                            .find(|hole| &hole.id == id)
-                            .and_then(hole_relation_rows)
+                            .find(|free_variable| &free_variable.id == id)
+                            .and_then(free_variable_relation_rows)
                         {
                             Some(rows) => edge(rows)?,
                             None => input,
@@ -2570,7 +2590,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                             estimate.peak_memory_bytes(),
                             estimate.scan_bytes(),
                         )
-                    } else if left_selected_by_its_hole {
+                    } else if left_selected_by_its_free_variable {
                         charged(NodeCostTerms::default(), 0, 0)
                     } else {
                         (estimate, terms)
@@ -3261,7 +3281,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         Payload::ASAP(ASAPOp::SummaryMergeWindows { .. }) => narrower_states_merged_per_execution,
         Payload::NonASAP(
             NonASAPOp::Values { .. }
-            | NonASAPOp::HoleRelation { .. }
+            | NonASAPOp::FreeVariableRelation { .. }
             | NonASAPOp::Filter { .. }
             | NonASAPOp::Project { .. }
             | NonASAPOp::Aggregate { .. }
@@ -3296,8 +3316,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         // One readout per binding row.
         Payload::ASAP(ASAPOp::SummaryJoin { .. }) => out.rows,
     };
-    // A semi-join over the rows its hole already selected does no work.
-    let units = match left_selected_by_its_hole {
+    // A semi-join over the rows its free variable already selected does no work.
+    let units = match left_selected_by_its_free_variable {
         true => 0,
         false => units,
     };
@@ -4033,7 +4053,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             raw_rows_retained_at_ingestion: raw_rows_materialized_at_ingestion,
             kept_values_per_column,
             key_group_count_bound,
-            selected_by_hole,
+            selected_by_free_variable,
         },
         work_ms_per_execution: node_ms,
         cpu_ops_per_second: own_cpu_ops * per_second,

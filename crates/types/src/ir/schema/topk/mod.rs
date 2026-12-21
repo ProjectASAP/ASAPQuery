@@ -133,7 +133,7 @@ pub(crate) fn exact_topk_unique_keys<I: OperatorInput>(
 
 /// The name of a top-k aggregate's ranked value column: the aggregate's
 /// first output name if it gives a non-empty one, else `topk_{k}`, or
-/// `topk_{hole}` when `k` is a hole.
+/// `topk_{free_variable}` when `k` is a free variable.
 pub(crate) fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> String {
     output_names
         .first()
@@ -141,7 +141,7 @@ pub(crate) fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> Stri
         .cloned()
         .unwrap_or_else(|| match k {
             Slot::Value(k) => format!("topk_{k}"),
-            Slot::Hole(hole) => format!("topk_{}", hole.0),
+            Slot::FreeVariable(free_variable) => format!("topk_{}", free_variable.0),
         })
 }
 

@@ -416,7 +416,7 @@ pub fn select_plan(
         &physical
             .logical_candidates
             .memo
-            .holes()
+            .free_variables()
             .cloned()
             .collect::<Vec<_>>(),
     ) {

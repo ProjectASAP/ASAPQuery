@@ -525,33 +525,33 @@ fn a_limit_keeps_its_inputs_error_and_chooses_its_values_by_estimate() {
     assert!(!chosen[readout.0 as usize]);
 }
 
-/// A semi- or anti-join with a hole relation on a key copied from a source
+/// A semi- or anti-join with a free variable relation on a key copied from a source
 /// keeps or drops whole rows, as a key filter does: a key selection of the
 /// KLL states of `latency` by `job` with `$J` (`job = J.job`) has β = 1 in
 /// every metric, so a query under a relative target may read the states
 /// it selects approximately. A join comparing the computed state with the
-/// hole (`state > J.t`) has no contract.
+/// free variable (`state > J.t`) has no contract.
 #[test]
-fn a_key_selection_with_a_hole_has_a_unit_contract() {
+fn a_key_selection_with_a_free_variable_has_a_unit_contract() {
     use asap_types::ir::operator::arguments::JoinKind;
     use asap_types::ir::schema::{Field, Schema};
-    use asap_types::ir::{HoleId, ScalarExpr};
-    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    use asap_types::ir::{FreeVariableId, ScalarExpr};
+    use asap_types::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
     let job_schema = Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
-    let hole = Hole {
-        id: HoleId::new("i.J"),
-        domain: HoleDomain::Relation {
+    let free_variable = FreeVariable {
+        id: FreeVariableId::new("i.J"),
+        domain: FreeVariableDomain::Relation {
             schema: job_schema.clone(),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![0],
         },
     };
-    let mut memo = Memo::with_holes(&DataWorkload::default(), &[hole]);
+    let mut memo = Memo::with_free_variables(&DataWorkload::default(), &[free_variable]);
     let g1 = memo
         .find_or_add_group(scan("latency", &[("job", DataType::Utf8)], vec![]))
         .unwrap();
@@ -565,8 +565,8 @@ fn a_key_selection_with_a_hole_has_a_unit_contract() {
         }))
         .unwrap();
     let relation = memo
-        .find_or_add_group(Operator::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("i.J"),
+        .find_or_add_group(Operator::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("i.J"),
             schema: job_schema,
         }))
         .unwrap();

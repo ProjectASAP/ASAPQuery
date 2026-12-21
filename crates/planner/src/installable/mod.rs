@@ -38,12 +38,12 @@ use asap_types::plan::physical_asap_dag::{
     PhysicalASAPNodeId,
 };
 
-use asap_types::ir::HoleId;
+use asap_types::ir::FreeVariableId;
 use asap_types::stages::Lifetime;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    AssumedDataFact, DataWorkload, Hole, HoleDomain, HoleSource, QueryDependency, QueryWorkload,
-    QueryWorkloadEntry,
+    AssumedDataFact, DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource,
+    QueryDependency, QueryWorkload, QueryWorkloadEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,60 +69,64 @@ pub struct InstallablePlan {
     /// One per workload query, in `QueryWorkload::entries()` order, as the
     /// workload gave it: query `i` is answered by `dag.roots[i]`.
     pub query_texts: Vec<String>,
-    /// The holes the queries read, in the workload's hole table order:
+    /// The free variables the queries read, in the workload's free variable table order:
     /// each one's domain (what a binding may hold, e.g. at most
     /// `max_rows` rows), who binds it and the plan nodes that read it.
-    /// Empty (and left out of the JSON) for a workload without holes.
+    /// Empty (and left out of the JSON) for a workload without free variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub holes: Vec<InstalledHole>,
+    pub free_variables: Vec<InstalledFreeVariable>,
 }
 
-/// A hole of the installed plan: the values it may hold, who binds it, and
-/// the query-time nodes that read it. A runtime binds the hole's rows
+/// A free variable of the installed plan: the values it may hold, who binds it, and
+/// the query-time nodes that read it. A runtime binds the free variable's rows
 /// before each run of a query reading it, as the input of these nodes, and
 /// refuses a binding outside the domain: more rows than a relation's
 /// `max_rows` would break the plan's accuracy split (a query's failure
 /// probability is shared among at most `max_rows` selected keys).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct InstalledHole {
-    pub id: HoleId,
-    /// The hole table's domain of the hole, as planned.
-    pub domain: HoleDomain,
-    pub bound_by: HoleSource,
-    /// The nodes whose own expression reads the hole (its `HoleRelation`
+pub struct InstalledFreeVariable {
+    pub id: FreeVariableId,
+    /// The free variable table's domain of the free variable, as planned.
+    pub domain: FreeVariableDomain,
+    pub bound_by: FreeVariableSource,
+    /// The nodes whose own expression reads the free variable (its `FreeVariableRelation`
     /// leaves); each runs at query time and is not kept across
     /// evaluations.
     pub reader_node_ids: Vec<PhysicalASAPNodeId>,
 }
 
-/// The installed holes of `dag` for hole table `holes`: each hole with the
-/// nodes whose own expression reads it, in table order.
-fn installed_holes(dag: &PhysicalASAPDAG, holes: &[Hole]) -> Vec<InstalledHole> {
-    let mut readers: BTreeMap<HoleId, Vec<PhysicalASAPNodeId>> = BTreeMap::new();
+/// The installed free variables of `dag` for free variable table
+/// `free_variables`: each free variable with the nodes whose own expression
+/// reads it, in table order.
+fn installed_free_variables(
+    dag: &PhysicalASAPDAG,
+    free_variables: &[FreeVariable],
+) -> Vec<InstalledFreeVariable> {
+    let mut readers: BTreeMap<FreeVariableId, Vec<PhysicalASAPNodeId>> = BTreeMap::new();
     for node in &dag.nodes {
-        for hole in node.payload.own_holes() {
-            readers.entry(hole).or_default().push(node.id);
+        for free_variable in node.payload.own_free_variables() {
+            readers.entry(free_variable).or_default().push(node.id);
         }
     }
-    holes
+    free_variables
         .iter()
-        .map(|hole| InstalledHole {
-            id: hole.id.clone(),
-            domain: hole.domain.clone(),
-            bound_by: hole.bound_by.clone(),
-            reader_node_ids: readers.remove(&hole.id).unwrap_or_default(),
+        .map(|free_variable| InstalledFreeVariable {
+            id: free_variable.id.clone(),
+            domain: free_variable.domain.clone(),
+            bound_by: free_variable.bound_by.clone(),
+            reader_node_ids: readers.remove(&free_variable.id).unwrap_or_default(),
         })
         .collect()
 }
 
-/// Checks the installed holes `holes` of `dag`: each is read by a node,
-/// and every node reading a hole, itself or through an input, runs at
+/// Checks the installed free variables `free_variables` of `dag`: each is read by a node,
+/// and every node reading a free variable, itself or through an input, runs at
 /// query time and is not kept across evaluations (a kept or ingestion-time
 /// state would hold one binding's rows for another's).
-fn check_hole_readers(
+fn check_free_variable_readers(
     dag: &PhysicalASAPDAG,
-    holes: &[InstalledHole],
+    free_variables: &[InstalledFreeVariable],
 ) -> Result<(), InstallablePlanError> {
     let mut consumers: BTreeMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = BTreeMap::new();
     for edge in &dag.edges {
@@ -131,14 +135,14 @@ fn check_hole_readers(
             .or_default()
             .push(edge.consumer);
     }
-    // Each node reading a hole, itself or through an input, with one hole
+    // Each node reading a free variable, itself or through an input, with one free variable
     // it reads.
-    let mut hole_read_by: BTreeMap<PhysicalASAPNodeId, &HoleId> = BTreeMap::new();
-    let mut pending: Vec<(PhysicalASAPNodeId, &HoleId)> = Vec::new();
-    for installed in holes {
+    let mut free_variable_read_by: BTreeMap<PhysicalASAPNodeId, &FreeVariableId> = BTreeMap::new();
+    let mut pending: Vec<(PhysicalASAPNodeId, &FreeVariableId)> = Vec::new();
+    for installed in free_variables {
         if installed.reader_node_ids.is_empty() {
-            return Err(InstallablePlanError::HoleNotInPlan {
-                hole: installed.id.clone(),
+            return Err(InstallablePlanError::FreeVariableNotInPlan {
+                free_variable: installed.id.clone(),
             });
         }
         pending.extend(
@@ -148,27 +152,27 @@ fn check_hole_readers(
                 .map(|&node| (node, &installed.id)),
         );
     }
-    while let Some((node, hole)) = pending.pop() {
-        if hole_read_by.insert(node, hole).is_none() {
+    while let Some((node, free_variable)) = pending.pop() {
+        if free_variable_read_by.insert(node, free_variable).is_none() {
             pending.extend(
                 consumers
                     .get(&node)
                     .into_iter()
                     .flatten()
-                    .map(|&c| (c, hole)),
+                    .map(|&c| (c, free_variable)),
             );
         }
     }
     for node in &dag.nodes {
-        let Some(hole) = hole_read_by.get(&node.id) else {
+        let Some(free_variable) = free_variable_read_by.get(&node.id) else {
             continue;
         };
         if node.output_state.timing != ExecutionTiming::QueryTime
             || matches!(node.lifetime, Lifetime::AcrossEvaluations(_))
         {
-            return Err(InstallablePlanError::HoleReadBeforeQueryTime {
+            return Err(InstallablePlanError::FreeVariableReadBeforeQueryTime {
                 node: node.id,
-                hole: (*hole).clone(),
+                free_variable: (*free_variable).clone(),
             });
         }
     }
@@ -345,7 +349,10 @@ pub struct PredictedQueryUsage {
 pub enum InstallablePlanError {
     /// Bad input (a plan file): written for another plan-file format; `None`
     /// for a file without `wire_version`, written before version 11.
-    #[error("unsupported installable plan wire version {0:?}")]
+    #[error(
+        "unsupported installable plan wire version {} (expected {INSTALLABLE_PLAN_WIRE_VERSION})",
+        .0.map_or_else(|| "none".to_string(), |version| version.to_string())
+    )]
     UnsupportedWireVersion(Option<u32>),
     /// Bad input (a plan file): not JSON of an [`InstallablePlan`].
     #[error("plan file: {0}")]
@@ -387,17 +394,17 @@ pub enum InstallablePlanError {
         node_id: PhysicalASAPNodeId,
         reason: String,
     },
-    /// Internal bug, or bad input (a plan file): no plan node reads a hole
+    /// Internal bug, or bad input (a plan file): no plan node reads a free variable
     /// of the workload.
-    #[error("no plan node reads hole {}", hole.0)]
-    HoleNotInPlan { hole: HoleId },
+    #[error("no plan node reads free variable {}", free_variable.0)]
+    FreeVariableNotInPlan { free_variable: FreeVariableId },
     /// Internal bug, or bad input (a plan file): plan node `node` reads
-    /// hole `hole` (itself or through an input) and runs before query time
+    /// free variable `free_variable` (itself or through an input) and runs before query time
     /// or is kept across evaluations.
-    #[error("plan node {node} reads hole {} before query time or across evaluations", hole.0)]
-    HoleReadBeforeQueryTime {
+    #[error("plan node {node} reads free variable {} before query time or across evaluations", free_variable.0)]
+    FreeVariableReadBeforeQueryTime {
         node: PhysicalASAPNodeId,
-        hole: HoleId,
+        free_variable: FreeVariableId,
     },
 }
 
@@ -430,7 +437,7 @@ pub async fn plan_installable(
 
 /// [`plan_installable`] of a workload already lowered to IR (`parsed`):
 /// Stages 1-3, then the installable plan and its report. An intent's
-/// queries are planned so, as the lowering with holes built them.
+/// queries are planned so, as the lowering with free variables built them.
 pub(crate) fn plan_parsed(
     parsed: &ParsedWorkload,
     models: PlanningModels<'_>,
@@ -455,7 +462,7 @@ pub(crate) fn plan_parsed(
 
 /// `plan` (the selected DAG of a workload whose entries are `entries`)
 /// installable, with its cost report under `cost_inputs` and its installed
-/// holes from hole table `holes`: the last step of [`plan_installable`],
+/// free variables from free variable table `free_variables`: the last step of [`plan_installable`],
 /// also run on a DAG built from several planner runs (intent planning's
 /// query-at-a-time mode).
 pub(crate) fn installable_with_report(
@@ -466,15 +473,14 @@ pub(crate) fn installable_with_report(
     data: &DataWorkload,
     cost_inputs: &asap_cost::CostInputs,
 ) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
-    let holes = &query_workload.holes;
-    let (cost, _) = asap_cost::plan_cost(&plan, entries, data, cost_inputs, holes).map_err(
-        |(node_id, error)| {
+    let free_variables = &query_workload.free_variables;
+    let (cost, _) = asap_cost::plan_cost(&plan, entries, data, cost_inputs, free_variables)
+        .map_err(|(node_id, error)| {
             PlanError::Installable(InstallablePlanError::PlanCostFailed {
                 node_id,
                 reason: error.to_string(),
             })
-        },
-    )?;
+        })?;
     let assumed_data_facts = assumed_data_facts(&plan, &cost, data);
     let mut report = selected_plan_report(&cost, assumed_data_facts);
     report.exceeded_latency_targets = asap_cost::exceeded_latency_targets(
@@ -486,13 +492,14 @@ pub(crate) fn installable_with_report(
         data,
         cost_inputs,
     );
-    let installable = installable_plan_of(plan, entries, holes).map_err(PlanError::Installable)?;
+    let installable =
+        installable_plan_of(plan, entries, free_variables).map_err(PlanError::Installable)?;
     Ok((installable, report))
 }
 
 /// The installable plan of `plan`, the plan Stage 3 built for a workload
 /// whose entries are `entries` (in `QueryWorkload::entries()` order) and
-/// whose hole table is `holes`: what
+/// whose free variable table is `free_variables`: what
 /// [`plan_installable`] returns after planning, without its cost report.
 /// [`InstallablePlan::of_dag`], with each view's refresh and the query run
 /// compiled ([`executor_compiles`]): a plan the Planner's executor cannot
@@ -500,10 +507,10 @@ pub(crate) fn installable_with_report(
 pub fn installable_plan_of(
     plan: PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
 ) -> Result<InstallablePlan, InstallablePlanError> {
     let query_texts: Vec<String> = entries.iter().map(|entry| entry.query.0.clone()).collect();
-    let plan = InstallablePlan::of_dag(plan, query_texts, holes)?;
+    let plan = InstallablePlan::of_dag(plan, query_texts, free_variables)?;
     executor_compiles(&plan.dag, &plan.materialized_views()?)?;
     Ok(plan)
 }
@@ -603,7 +610,7 @@ impl InstallablePlan {
     }
 
     /// The plan of `dag` answering `query_texts` (one per root, in workload
-    /// order), the holes of hole table `holes` installed (each with the
+    /// order), the free variables of free variable table `free_variables` installed (each with the
     /// nodes reading it), checked as [`Self::validate`] checks a plan file:
     /// the DAG's
     /// validity, one text per root, no standalone scalar query, and each
@@ -615,14 +622,14 @@ impl InstallablePlan {
     pub fn of_dag(
         dag: PhysicalASAPDAG,
         query_texts: Vec<String>,
-        holes: &[Hole],
+        free_variables: &[FreeVariable],
     ) -> Result<Self, InstallablePlanError> {
-        let holes = installed_holes(&dag, holes);
+        let free_variables = installed_free_variables(&dag, free_variables);
         let plan = InstallablePlan {
             wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
             dag,
             query_texts,
-            holes,
+            free_variables,
         };
         plan.validate()?;
         Ok(plan)
@@ -630,7 +637,7 @@ impl InstallablePlan {
 
     /// Checks a plan, e.g. one read from a plan file, for what is not
     /// derived from its DAG: its wire version, the DAG's validity, one query
-    /// text per root and no standalone scalar query, each hole read by a
+    /// text per root and no standalone scalar query, each free variable read by a
     /// node and every node reading it at query time and not kept across
     /// evaluations, and each view's and query-time scan's retention
     /// covering how far back it is read (which derives the views,
@@ -642,7 +649,7 @@ impl InstallablePlan {
             )));
         }
         check_queries(&self.dag, &self.query_texts)?;
-        check_hole_readers(&self.dag, &self.holes)?;
+        check_free_variable_readers(&self.dag, &self.free_variables)?;
         self.materialized_views()?;
         self.raw_data_retention()?;
         Ok(())

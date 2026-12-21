@@ -681,24 +681,26 @@ fn an_exclusive_choice_is_one_reader_at_its_summed_fraction() {
     );
 }
 
-/// A hole relation is costed at its declared rows, wherever the plan is
-/// costed (`plan_cost` reads them from the hole table it is given): the
+/// A free variable relation is costed at its declared rows, wherever the plan is
+/// costed (`plan_cost` reads them from the free variable table it is given): the
 /// `Dedup` over `$Y` passes the expected 2 rows when `expected_rows` is
 /// declared, else `max_rows` 3, and the 1-row default only without the
 /// declaration.
 #[test]
-fn plan_cost_reads_a_hole_relations_declared_rows() {
+fn plan_cost_reads_a_free_variable_relations_declared_rows() {
     use asap_types::ir::schema::{DataType, Field, Schema};
-    use asap_types::ir::HoleId;
-    use asap_types::workload::{DataWorkload, Hole, HoleDomain, HoleSource};
+    use asap_types::ir::FreeVariableId;
+    use asap_types::workload::{
+        DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource,
+    };
     let hosts = Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
     let query_time = ExecutionTiming::QueryTime;
     let dag = PhysicalASAPDAG::new(
         vec![
             node(
                 0,
-                Operator::NonASAP(NonASAPOp::HoleRelation {
-                    id: HoleId::new("triage.Y"),
+                Operator::NonASAP(NonASAPOp::FreeVariableRelation {
+                    id: FreeVariableId::new("triage.Y"),
                     schema: hosts.clone(),
                 }),
                 query_time,
@@ -718,36 +720,36 @@ fn plan_cost_reads_a_hole_relations_declared_rows() {
         vec![],
     )
     .unwrap();
-    let hole = |expected_rows| Hole {
-        id: HoleId::new("triage.Y"),
-        domain: HoleDomain::Relation {
+    let free_variable = |expected_rows| FreeVariable {
+        id: FreeVariableId::new("triage.Y"),
+        domain: FreeVariableDomain::Relation {
             schema: hosts.clone(),
             max_rows: 3,
             expected_rows,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1],
         },
     };
-    let dedup_detail = |holes: &[Hole]| {
+    let dedup_detail = |free_variables: &[FreeVariable]| {
         let (cost, _) = crate::plan_cost(
             &dag,
             &entries(&[fixed(10_000, 0)], None),
             &DataWorkload::default(),
             &crate::CostInputs::default(),
-            holes,
+            free_variables,
         )
         .unwrap();
         cost.per_node[&1].detail.clone()
     };
-    for (holes, passes) in [
-        (vec![hole(Some(2))], "pass 2 rows"),
-        (vec![hole(None)], "pass 3 rows"),
+    for (free_variables, passes) in [
+        (vec![free_variable(Some(2))], "pass 2 rows"),
+        (vec![free_variable(None)], "pass 3 rows"),
         (vec![], "pass 1 rows"),
     ] {
-        let detail = dedup_detail(&holes);
+        let detail = dedup_detail(&free_variables);
         assert!(detail.contains(passes), "{detail}");
     }
 }

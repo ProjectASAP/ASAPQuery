@@ -57,9 +57,9 @@ use asap_cost::plan::execution_demand::{
     context_executions_per_second, executions_per_second as rate_of_materialized,
 };
 use asap_cost::{
-    hole_selection_of_scan, keep_columns_restricted_in, node_resource_usage_and_cost,
+    free_variable_selection_of_scan, keep_columns_restricted_in, node_resource_usage_and_cost,
     output_interval_ms, raw_data_cost_per_second, AnswerCache, CachedViewWindows, CostInputs,
-    HoleSelectionOfScan, NodeResourceUsageAndCost, ProducerOutput, RawRowsShortOfRange,
+    FreeVariableSelectionOfScan, NodeResourceUsageAndCost, ProducerOutput, RawRowsShortOfRange,
 };
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -73,7 +73,7 @@ use asap_types::stages::{
     PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId, StorageMedium,
 };
 use asap_types::workload::bounds::source_name;
-use asap_types::workload::{DataWorkload, Hole, QueryWorkloadEntry};
+use asap_types::workload::{DataWorkload, FreeVariable, QueryWorkloadEntry};
 
 use crate::plan::candidate_node;
 use crate::resident_windows::{resident_reads, ResidentRead};
@@ -322,10 +322,10 @@ pub(crate) fn execution_quantities(
     quantity: Quantity,
 ) -> ExecutionCosts {
     let memo = &physical.logical_candidates.memo;
-    // The memo's hole table: a hole relation returns its declared rows, and
-    // a semi-join with one keeps the heaviest values' share when its hole
+    // The memo's free variable table: a free variable relation returns its declared rows, and
+    // a semi-join with one keeps the heaviest values' share when its free variable
     // holds them, as `plan_cost` reads them.
-    let holes: Vec<Hole> = memo.holes().cloned().collect();
+    let free_variables: Vec<FreeVariable> = memo.free_variables().cloned().collect();
     let count = physical.physical_candidates.len();
     let executions = selectable.executions();
     // Each candidate's node, its inputs numbered 0.. (the ids do not
@@ -488,39 +488,40 @@ pub(crate) fn execution_quantities(
     // reading `scan_read_ms` per execution.
     // `evaluation_grid`: the grid of the context it runs in, which a
     // `TimeRangeCover`'s windows are averaged over.
-    let cost_reading = |v: PhysicalCandidateId,
-                        node: &PhysicalASAPDAGNode,
-                        inputs: &[ProducerOutput<'_>],
-                        per_second: f64,
-                        scan_read_ms: Option<u64>,
-                        evaluation_grid: Option<EvaluationGrid>,
-                        hole_selection: Option<HoleSelectionOfScan<'_>>| {
-        cost_node(
-            physical,
-            v,
-            node,
-            inputs,
-            per_second,
-            scan_read_ms,
-            evaluation_grid,
-            data,
-            cost_inputs,
-            &holes,
-            hole_selection,
-        )
-        .map_err(|error| error.to_string())
-        .and_then(|usage| {
-            let (own, raw_data) = quantity_of(quantity, &usage, node, cost_inputs)?;
-            Ok(QuantityAtRate {
-                own,
-                raw_data,
-                columns: columns_built(quantity, &usage, cost_inputs),
+    let cost_reading =
+        |v: PhysicalCandidateId,
+         node: &PhysicalASAPDAGNode,
+         inputs: &[ProducerOutput<'_>],
+         per_second: f64,
+         scan_read_ms: Option<u64>,
+         evaluation_grid: Option<EvaluationGrid>,
+         free_variable_selection: Option<FreeVariableSelectionOfScan<'_>>| {
+            cost_node(
+                physical,
+                v,
+                node,
+                inputs,
                 per_second,
-                kept_result_bytes: usage.kept_result_bytes,
-                output_bytes: usage.output_facts.statistics.bytes as f64,
+                scan_read_ms,
+                evaluation_grid,
+                data,
+                cost_inputs,
+                &free_variables,
+                free_variable_selection,
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|usage| {
+                let (own, raw_data) = quantity_of(quantity, &usage, node, cost_inputs)?;
+                Ok(QuantityAtRate {
+                    own,
+                    raw_data,
+                    columns: columns_built(quantity, &usage, cost_inputs),
+                    per_second,
+                    kept_result_bytes: usage.kept_result_bytes,
+                    output_bytes: usage.output_facts.statistics.bytes as f64,
+                })
             })
-        })
-    };
+        };
     // The evaluation grid of a context, which a cover's windows are
     // averaged over; `None` for a context not on one evaluation grid.
     let context_grid = |context| match selectable.context(context) {
@@ -561,7 +562,7 @@ pub(crate) fn execution_quantities(
                     None,
                     data,
                     cost_inputs,
-                    &holes,
+                    &free_variables,
                     None,
                 )
                 .map_err(|error| {
@@ -608,7 +609,7 @@ pub(crate) fn execution_quantities(
             evaluation_grid,
             data,
             cost_inputs,
-            &holes,
+            &free_variables,
             None,
         )
         .ok()?;
@@ -662,7 +663,7 @@ pub(crate) fn execution_quantities(
                 None,
                 data,
                 cost_inputs,
-                &holes,
+                &free_variables,
                 None,
             );
             if let Ok(usage) = costed {
@@ -989,17 +990,17 @@ pub(crate) fn execution_quantities(
             let evaluation_grid = context_grid(selectable.executions()[consumer].context);
             // A scan that is not materialized reads, in its one consumer's
             // run, what that consumer reads: on this edge. When that
-            // consumer is a semi-join with a hole relation reading it as
-            // its left input, the scan reads only the rows the hole
+            // consumer is a semi-join with a free variable relation reading it as
+            // its left input, the scan reads only the rows the free variable
             // selects, which the consumer passes on
-            // ([`asap_cost::hole_selection_of_scan`]), as `plan_cost`
+            // ([`asap_cost::free_variable_selection_of_scan`]), as `plan_cost`
             // charges them.
             let unshared_scan_read_ms =
                 scan_read_ms.filter(|_| nodes[u.0].lifetime == Lifetime::None);
             // The consumer's node numbers its inputs 0..; input `i` is its
             // candidate's `i`-th child group.
-            let hole_selection = unshared_scan_read_ms.and_then(|_| {
-                hole_selection_of_scan(
+            let free_variable_selection = unshared_scan_read_ms.and_then(|_| {
+                free_variable_selection_of_scan(
                     &nodes[u.0],
                     &nodes[c.0].payload,
                     e.input_index_of_consumer,
@@ -1010,7 +1011,7 @@ pub(crate) fn execution_quantities(
                 )
             });
             // The unshared scan, costed once at its rate for this edge's
-            // read: its usage (with the hole's selection, its output is what
+            // read: its usage (with the free variable's selection, its output is what
             // the consumer reads) and the cost its read adds to its own.
             let scan_on_edge = match unshared_scan_read_ms {
                 Some(read_ms) => {
@@ -1030,8 +1031,8 @@ pub(crate) fn execution_quantities(
                         None,
                         data,
                         cost_inputs,
-                        &holes,
-                        hole_selection,
+                        &free_variables,
+                        free_variable_selection,
                     )
                     .ok()?;
                     let (reading_own, _) =
@@ -1049,7 +1050,7 @@ pub(crate) fn execution_quantities(
                     let read = executions[producer].read_back.unwrap_or(need);
                     output_by_length.get(&(u, read)).cloned()
                 });
-                inputs[e.input_index_of_consumer] = match (&scan_on_edge, hole_selection) {
+                inputs[e.input_index_of_consumer] = match (&scan_on_edge, free_variable_selection) {
                     (Some((selected, _)), Some(_)) => {
                         selected.producer_output(&nodes[u.0].payload, &nodes[u.0].output_schema)
                     }
@@ -1455,7 +1456,7 @@ fn logical_output<'a: 'b, 'b, 'c>(
 /// ([`ingestion_window_ms`]) or, for a
 /// query-time `Scan` or a node that reads what its readers read of raw rows
 /// kept at ingestion time, `scan_read_ms` per execution, with
-/// `hole_selection` when its consumer selects its rows by a hole.
+/// `free_variable_selection` when its consumer selects its rows by a free variable.
 #[allow(clippy::too_many_arguments)]
 fn cost_node<'a>(
     physical: &PhysicalASAPMemoCandidates,
@@ -1467,8 +1468,8 @@ fn cost_node<'a>(
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
     cost_inputs: &'a CostInputs,
-    holes: &[Hole],
-    hole_selection: Option<HoleSelectionOfScan<'_>>,
+    free_variables: &[FreeVariable],
+    free_variable_selection: Option<FreeVariableSelectionOfScan<'_>>,
 ) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError> {
     let window_ms = match node.output_state.timing {
         ExecutionTiming::QueryTime => scan_read_ms,
@@ -1482,8 +1483,8 @@ fn cost_node<'a>(
         evaluation_grid,
         data,
         cost_inputs,
-        holes,
-        hole_selection,
+        free_variables,
+        free_variable_selection,
     )
 }
 

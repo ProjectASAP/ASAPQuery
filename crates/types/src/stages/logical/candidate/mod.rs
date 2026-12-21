@@ -118,10 +118,10 @@ pub enum OriginOfCandidateForMemoGroup {
     Rollup,
     /// A top-k read from another group's ranking.
     TopKReuse,
-    /// A group with holes computed from a state kept over a static input
+    /// A group with free variables computed from a state kept over a static input
     /// (the lift rule's cut, R1): key selection over a finer state (R4).
     Lift,
-    /// A semi-join with a hole relation computed below the `TimeRange`
+    /// A semi-join with a free variable relation computed below the `TimeRange`
     /// over its scan, so the scan's one consumer selects its rows.
     SemiJoinBelowTimeRange,
 }

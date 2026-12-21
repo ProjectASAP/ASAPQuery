@@ -213,9 +213,9 @@ pub struct SourceFacts {
     /// The skew of rows over a label's values (default: none declared): the
     /// Zipf exponent s such that the value of rank i holds a share of the
     /// rows proportional to 1/i^s, e.g. `{"host": 1.0}`. A semi-join with
-    /// a hole holding the heaviest k of the label's N declared values (a SIL
+    /// a free variable holding the heaviest k of the label's N declared values (a SIL
     /// binding from an upstream count-ranked top-k,
-    /// `HoleDomain::Relation::holds_heaviest_values`) keeps H_k(s)/H_N(s) of
+    /// `FreeVariableDomain::Relation::holds_heaviest_values`) keeps H_k(s)/H_N(s) of
     /// the rows (0.299 for 10 of 10,000 at s = 1); any other k values keep
     /// k/N. Omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

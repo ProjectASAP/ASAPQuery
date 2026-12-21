@@ -110,14 +110,15 @@ pub fn with_promql_series_identity(
                     schema.add_unique_key(vec![schema.fields.len() - 1, time]);
                 }
             }
-            // A semi- or anti-join with a hole relation keeps some of its
+            // A semi- or anti-join with a free variable relation keeps some of its
             // left input's rows (series) as they are, identity included;
-            // the hole relation's rows carry no series.
-            Operator::NonASAP(NonASAPOp::HoleRelation { .. }) => {
+            // the free variable relation's rows carry no series.
+            Operator::NonASAP(NonASAPOp::FreeVariableRelation { .. }) => {
                 cache.insert(Rc::as_ptr(node), Rc::clone(node));
                 return Ok(Rc::clone(node));
             }
-            Operator::NonASAP(join @ NonASAPOp::Join { .. }) if join.hole_join().is_some() => {}
+            Operator::NonASAP(join @ NonASAPOp::Join { .. })
+                if join.free_variable_join().is_some() => {}
             Operator::NonASAP(
                 NonASAPOp::TimeRange { .. }
                 | NonASAPOp::Limit { .. }
@@ -422,14 +423,14 @@ mod tests {
         assert!(with_promql_series_identity(&root).is_ok());
     }
 
-    /// `rate(m{instance=~"$H"}[5m])` with its hole: a semi-join of the
-    /// scan with the hole relation `web.H` below the range. Realization
+    /// `rate(m{instance=~"$H"}[5m])` with its free variable: a semi-join of the
+    /// scan with the free variable relation `web.H` below the range. Realization
     /// carries the identity through the join (it keeps its left input's
-    /// rows) and moves the predicate's hole column past it: `instance =
+    /// rows) and moves the predicate's free variable column past it: `instance =
     /// H.instance` reads `Column(2) = Column(3)` before and `Column(2) =
     /// Column(4)` after.
     #[test]
-    fn realization_carries_the_identity_through_a_hole_semi_join() {
+    fn realization_carries_the_identity_through_a_free_variable_semi_join() {
         use crate::ir::operator::JoinKind;
         let scan = node(NonASAPOp::Scan {
             source: Source::TimeSeries { metric: "m".into() },
@@ -444,15 +445,15 @@ mod tests {
                 vec![],
             ),
         });
-        let hole = crate::test_support::holes::hole_relation(
+        let free_variable = crate::test_support::free_variables::free_variable_relation(
             "web.H",
             &Schema::new(vec![Field::plain("instance", DataType::Utf8, false)]),
         );
-        let eq = |hole_column| {
+        let eq = |free_variable_column| {
             Predicate(ScalarExpr::Compare {
                 left: Box::new(ScalarExpr::Column(2)),
                 op: CompareOpKind::Eq,
-                right: Box::new(ScalarExpr::Column(hole_column)),
+                right: Box::new(ScalarExpr::Column(free_variable_column)),
                 semantics: ExprSemantics::Sql,
             })
         };
@@ -460,7 +461,7 @@ mod tests {
             kind: JoinKind::Semi,
             pred: eq(3),
             left: scan,
-            right: hole,
+            right: free_variable,
         });
         let root = node(NonASAPOp::TimeRange {
             range: Slot::Value(Duration::from_secs(300)),

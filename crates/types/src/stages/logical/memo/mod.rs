@@ -2,7 +2,7 @@
 //! over its groups; the operations over the whole memo
 //! (concepts doc `memo-groups-properties-requirements.md`, section 3).
 
-use crate::ir::{HoleId, Slot};
+use crate::ir::{FreeVariableId, Slot};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod hash_consing;
@@ -14,7 +14,7 @@ use super::group::{
 };
 use crate::accuracy::AccuracyTarget;
 use crate::ir::operator::arguments::{JoinKind, Reduction, Source, SourceColumn};
-use crate::ir::operator::hole_join::{hole_key_columns, HoleJoin};
+use crate::ir::operator::free_variable_join::{free_variable_key_columns, FreeVariableJoin};
 use crate::ir::operator::input::InputOrTemporaryBuild;
 use crate::ir::operator::AggIntent;
 use crate::ir::schema::{ColumnId, DataType, FieldDataType, Schema};
@@ -26,7 +26,9 @@ use crate::stages::{
 };
 use crate::summary_type::SketchStatistic;
 use crate::workload::bounds::{declared_max_distinct_per_evaluation, smaller_known, source_name};
-use crate::workload::{series_facts, DataArrival, DataWorkload, Hole, HoleDomain, SourceFacts};
+use crate::workload::{
+    series_facts, DataArrival, DataWorkload, FreeVariable, FreeVariableDomain, SourceFacts,
+};
 use hash_consing::{expression_hash, same_candidate, same_expression};
 
 /// The memo, Stage 0's and Stage 1's one type: the memo groups, each with
@@ -50,9 +52,9 @@ pub struct Memo {
     /// The data workload's arrival (`DataWorkload::arrival`), fixed at
     /// construction ([`Self::data_arrival`]).
     data_arrival: DataArrival,
-    /// The holes the queries read, by id, fixed at construction: a group's
-    /// `reads_holes` and `binding_time` read them.
-    pub(super) holes: BTreeMap<HoleId, Hole>,
+    /// The free variables the queries read, by id, fixed at construction: a group's
+    /// `reads_free_variables` and `binding_time` read them.
+    pub(super) free_variables: BTreeMap<FreeVariableId, FreeVariable>,
 }
 
 /// One query of the memo: its root over groups, its accuracy target and
@@ -75,35 +77,35 @@ impl Memo {
     /// (`GroupProperties::column_signs`), and its arrival is `data`'s
     /// ([`Self::data_arrival`]).
     pub fn new(data: &DataWorkload) -> Self {
-        Self::with_holes(data, &[])
+        Self::with_free_variables(data, &[])
     }
 
-    /// [`Self::new`] for queries that read `holes`, each declared once: a
-    /// group reading a hole `holes` does not declare is refused
-    /// ([`MemoGroupError::UndeclaredHole`]).
-    pub fn with_holes(data: &DataWorkload, holes: &[Hole]) -> Self {
+    /// [`Self::new`] for queries that read `free_variables`, each declared once: a
+    /// group reading a free variable `free_variables` does not declare is refused
+    /// ([`MemoGroupError::UndeclaredFreeVariable`]).
+    pub fn with_free_variables(data: &DataWorkload, free_variables: &[FreeVariable]) -> Self {
         Self {
             groups: Vec::new(),
             queries: Vec::new(),
             groups_by_expression_hash: HashMap::new(),
             source_facts: data.sources.clone(),
             data_arrival: data.arrival,
-            holes: holes
+            free_variables: free_variables
                 .iter()
-                .map(|hole| (hole.id.clone(), hole.clone()))
+                .map(|free_variable| (free_variable.id.clone(), free_variable.clone()))
                 .collect(),
         }
     }
 
-    /// The hole table the memo was built with, in id order.
-    pub fn holes(&self) -> impl Iterator<Item = &Hole> {
-        self.holes.values()
+    /// The free variable table the memo was built with, in id order.
+    pub fn free_variables(&self) -> impl Iterator<Item = &FreeVariable> {
+        self.free_variables.values()
     }
 
-    /// The declaration of hole `id`, from the hole table the memo was built
-    /// with; `None` for a hole it does not declare.
-    pub fn hole(&self, id: &HoleId) -> Option<&Hole> {
-        self.holes.get(id)
+    /// The declaration of free variable `id`, from the free variable table the memo was built
+    /// with; `None` for a free variable it does not declare.
+    pub fn free_variable(&self, id: &FreeVariableId) -> Option<&FreeVariable> {
+        self.free_variables.get(id)
     }
 
     /// How the data the memo's sources hold arrives
@@ -191,15 +193,15 @@ impl Memo {
                         .or_default()
                         .push(column.column.as_str());
                 }
-                let restricted = self.columns_restricted_by_holes(input);
+                let restricted = self.columns_restricted_by_free_variables(input);
                 columns_per_scan.into_iter().try_fold(
                     1u64,
                     |product, ((source, scan_ordinal), columns)| {
                         let (facts, _) = series_facts(&self.source_facts, source_name(source))?;
                         let declared = facts.declared_distinct_combinations(&columns);
-                        // A key a hole restricts takes at most its rows'
+                        // A key a free variable restricts takes at most its rows'
                         // values, the scan's other keys what they declare.
-                        let by_holes = restricted
+                        let by_free_variables = restricted
                             .iter()
                             .filter(|(column, _)| {
                                 &column.source == source
@@ -221,8 +223,10 @@ impl Memo {
                             })
                             .min();
                         let series = facts.series_count.filter(|_| source.is_time_series());
-                        product
-                            .checked_mul(smaller_known(smaller_known(declared, by_holes), series)?)
+                        product.checked_mul(smaller_known(
+                            smaller_known(declared, by_free_variables),
+                            series,
+                        )?)
                     },
                 )
             }
@@ -235,13 +239,18 @@ impl Memo {
         smaller_known(by_keys, by_rows)
     }
 
-    /// Group `group`'s expression as a hole's key selection (a semi- or
-    /// anti-join whose right input is a hole relation's group), if it is
+    /// Group `group`'s expression as a free variable's key selection (a semi- or
+    /// anti-join whose right input is a free variable relation's group), if it is
     /// one.
-    pub fn hole_join(&self, group: MemoGroupId) -> Option<HoleJoin<'_, MemoGroupId>> {
+    pub fn free_variable_join(
+        &self,
+        group: MemoGroupId,
+    ) -> Option<FreeVariableJoin<'_, MemoGroupId>> {
         match &self.groups[group.0 as usize].expression {
-            Operator::NonASAP(op) => op.hole_join_where(|right| {
-                self.groups[right.0 as usize].expression.is_hole_relation()
+            Operator::NonASAP(op) => op.free_variable_join_where(|right| {
+                self.groups[right.0 as usize]
+                    .expression
+                    .is_free_variable_relation()
             }),
             Operator::ASAP(_) => None,
         }
@@ -265,30 +274,35 @@ impl Memo {
         facts.declared_distinct_combinations(&[source_column.column.as_str()])
     }
 
-    /// The source columns that semi-joins with a hole relation below
-    /// `group` restrict by an equality, each with the hole's most rows,
+    /// The source columns that semi-joins with a free variable relation below
+    /// `group` restrict by an equality, each with the free variable's most rows,
     /// through operators that keep some of their input's rows (a filter, a
     /// time range or shift, a projection, a sort, a limit, a dedup, and a
-    /// semi- or anti-join's left input). Example: `job = $J` over a hole of
+    /// semi- or anti-join's left input). Example: `job = $J` over a free variable of
     /// at most 3 rows leaves `job` at most 3 values.
-    fn columns_restricted_by_holes(&self, group: MemoGroupId) -> Vec<(&SourceColumn, u64)> {
+    fn columns_restricted_by_free_variables(
+        &self,
+        group: MemoGroupId,
+    ) -> Vec<(&SourceColumn, u64)> {
         let mut restricted = Vec::new();
         let mut current = group;
         loop {
-            if let Some(join) = self.hole_join(current) {
+            if let Some(join) = self.free_variable_join(current) {
                 let max_rows = match &self.groups[join.right.0 as usize].expression {
-                    Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) => {
-                        match self.holes.get(id).map(|hole| &hole.domain) {
-                            Some(HoleDomain::Relation { max_rows, .. }) => Some(*max_rows),
-                            _ => None,
-                        }
-                    }
+                    Operator::NonASAP(NonASAPOp::FreeVariableRelation { id, .. }) => match self
+                        .free_variables
+                        .get(id)
+                        .map(|free_variable| &free_variable.domain)
+                    {
+                        Some(FreeVariableDomain::Relation { max_rows, .. }) => Some(*max_rows),
+                        _ => None,
+                    },
                     _ => None,
                 };
                 if let (JoinKind::Semi, Some(max_rows)) = (&join.kind, max_rows) {
                     let left_properties = &self.groups[join.left.0 as usize].group_properties;
                     let width = left_properties.schema.fields.len();
-                    for (column, _) in hole_key_columns(&join.pred.0, width) {
+                    for (column, _) in free_variable_key_columns(&join.pred.0, width) {
                         if let Some(ColumnLineage::SourceColumn(source_column)) =
                             left_properties.column_lineage.get(column)
                         {
@@ -380,10 +394,12 @@ impl Memo {
         match op {
             NonASAPOp::Scan { source, .. } => facts(source)?.rows_held,
             NonASAPOp::Values { rows, .. } => u64::try_from(rows.len()).ok(),
-            NonASAPOp::HoleRelation { id, .. } => match &self.holes.get(id)?.domain {
-                HoleDomain::Relation { max_rows, .. } => Some(*max_rows),
-                HoleDomain::Choice { .. } => None,
-            },
+            NonASAPOp::FreeVariableRelation { id, .. } => {
+                match &self.free_variables.get(id)?.domain {
+                    FreeVariableDomain::Relation { max_rows, .. } => Some(*max_rows),
+                    FreeVariableDomain::Choice { .. } => None,
+                }
+            }
             NonASAPOp::TimeRange { range, kind, child } => {
                 let window_rows = match &self.groups[child.0 as usize].expression {
                     Operator::NonASAP(NonASAPOp::Scan { source, .. }) => {

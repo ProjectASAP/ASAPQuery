@@ -33,8 +33,8 @@ use std::collections::BTreeSet;
 use asap_accuracy::{AccuracyEvidence, ErrorMetricsOfMemo};
 use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::stages::{
-    CandidateError, CandidateForMemoGroupId, HoleServing, LogicalASAPMemoCandidates, LogicalEdge,
-    Memo, MemoGroupError, PrunedLogicalCandidate, SearchSpacePruning,
+    CandidateError, CandidateForMemoGroupId, FreeVariableServing, LogicalASAPMemoCandidates,
+    LogicalEdge, Memo, MemoGroupError, PrunedLogicalCandidate, SearchSpacePruning,
 };
 use asap_types::workload::QueryWorkloadEntry;
 use dead_candidates::eliminate_dead_candidates;
@@ -62,10 +62,10 @@ pub enum Pass2RuleError {
 
 /// Stage 1, Pass 2 (concepts doc, section 3, "Stage 1, Pass 2"), in order:
 /// 1. rollup from the finest common group;
-/// 2. top-k reuse, each hole semi-join over a scan's time range also
+/// 2. top-k reuse, each free variable semi-join over a scan's time range also
 ///    below it (`semi_join_below_time_range`), then key selection over the
-///    states of groups with holes and per-binding readouts (`lift`: rules
-///    R1, R3 and R4 of the holes design);
+///    states of groups with free variables and per-binding readouts (`lift`: rules
+///    R1, R3 and R4 of the free variables design);
 /// 3. reach, caps and readout requirements;
 /// 4. dead-candidate elimination over the logical edges;
 /// 5. chain groups for the surviving state groups (and each key selection
@@ -88,7 +88,7 @@ pub enum Pass2RuleError {
 ///
 /// `entries[i]` is query `i`'s workload entry (its evaluation grid);
 /// `exclusions` are the deployment's (`DeploymentCapabilities::exclusions`),
-/// which rule 1 reads for θ ranges. Under `hole_serving`
+/// which rule 1 reads for θ ranges. Under `free_variable_serving`
 /// `QueryTimeOnly`, step 2 adds no `lift` candidate.
 pub fn generate_logical_asap_memo_candidates(
     pass1: Memo,
@@ -96,14 +96,15 @@ pub fn generate_logical_asap_memo_candidates(
     evidence: &dyn AccuracyEvidence,
     exclusions: &[DeploymentExclusion],
     search_space_pruning: SearchSpacePruning,
-    hole_serving: HoleServing,
+    free_variable_serving: FreeVariableServing,
 ) -> Result<LogicalASAPMemoCandidates, Pass2RuleError> {
     let mut memo = pass1;
     rollup::add_rollup_candidates(&mut memo)?;
     topk::add_topk_candidates(&mut memo)?;
     semi_join_below_time_range::add_semi_joins_below_time_ranges(&mut memo)?;
-    let serves_holes_from_static_states = hole_serving == HoleServing::StaticStates;
-    let key_selections = if serves_holes_from_static_states {
+    let serves_free_variables_from_static_states =
+        free_variable_serving == FreeVariableServing::StaticStates;
+    let key_selections = if serves_free_variables_from_static_states {
         let key_selections = lift::add_key_selection_candidates(&mut memo)?;
         lift::add_per_binding_readout_candidates(&mut memo)?;
         key_selections
@@ -138,7 +139,7 @@ pub fn generate_logical_asap_memo_candidates(
         &candidates_of(&before_chains),
         &edges_before_chains,
     )?;
-    if serves_holes_from_static_states {
+    if serves_free_variables_from_static_states {
         lift::add_key_selections_over_panes(&mut memo, &key_selections)?;
     }
     rules::filter_below_window_merge::add_filters_below_window_merges(&mut memo)?;

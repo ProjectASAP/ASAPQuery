@@ -1,8 +1,8 @@
 //! IN-list selectivity end to end: `asap_planner` over the `drill_cnt`
 //! intent's facts at scale x1, q1 the top 10 hosts of `flows`, q2 the users
 //! of `auth` under `host IN (k literal hosts)`, and a PromQL label matcher.
-//! (A SIL binding is a hole semi-join, not an IN-list: the planner's
-//! `sil_intents` and `holes_timing` tests cover it.) Fixtures in
+//! (A SIL binding is a free variable semi-join, not an IN-list: the planner's
+//! `sil_intents` and `free_variables_timing` tests cover it.) Fixtures in
 //! `tests/inlist_selectivity/`: `data.json` (`drill_cnt.x1/data.json`),
 //! `tables.json`, and `query_workload.json` (q1 and q2, q2's IN-list as
 //! `{in_list}`).

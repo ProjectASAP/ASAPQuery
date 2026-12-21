@@ -80,7 +80,7 @@ pub enum AggIntent<C = ColumnId> {
     /// (the sample value).
     Quantile {
         col: Option<C>,
-        #[serde(with = "crate::ir::hole::slot_f64")]
+        #[serde(with = "crate::ir::free_variable::slot_f64")]
         q: Slot<f64>,
     },
     /// Heavy-hitter top-k. The group-by keys live on
@@ -629,7 +629,7 @@ impl<C: Clone> AggIntent<C> {
             AggIntent::Quantile { q, .. } => col(
                 &match q {
                     Slot::Value(q) => format!("quantile_{}", quantile_suffix(*q)),
-                    Slot::Hole(hole) => format!("quantile_{}", hole.0),
+                    Slot::FreeVariable(free_variable) => format!("quantile_{}", free_variable.0),
                 },
                 DataType::Float64,
                 false,

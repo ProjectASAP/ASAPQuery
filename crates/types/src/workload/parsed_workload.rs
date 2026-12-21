@@ -11,8 +11,10 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::ir::{HoleId, OperatorNode, QueryRoot, ScalarExpr};
-use crate::workload::{DataWorkload, HoleSource, PlanningWorkload, QueryWorkload, WorkloadError};
+use crate::ir::{FreeVariableId, OperatorNode, QueryRoot, ScalarExpr};
+use crate::workload::{
+    DataWorkload, FreeVariableSource, PlanningWorkload, QueryWorkload, WorkloadError,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParsedWorkloadError {
@@ -92,7 +94,7 @@ impl ParsedWorkload {
     /// precondition of the lowering that produced `self`.
     pub fn validate(&self) -> Result<(), WorkloadError> {
         self.workload.validate()?;
-        self.validate_holes()
+        self.validate_free_variables()
     }
 
     /// The roots, in entry order: `roots[i]` answers entry `i`.
@@ -121,25 +123,25 @@ impl ParsedWorkload {
         Ok(roots.into_iter().map(|(_, root)| root).collect())
     }
 
-    /// Which queries start after which: a query reading a hole that an
-    /// upstream query binds (`HoleSource::Upstream`) starts after that
+    /// Which queries start after which: a query reading a free variable that an
+    /// upstream query binds (`FreeVariableSource::Upstream`) starts after that
     /// query returns. Example: q1 binding `$Y` and q2 reading `host IN $Y`
     /// give `{upstream: 0, dependent: 1}`. One entry per pair, by dependent
     /// then upstream.
     pub fn query_dependencies(&self) -> Vec<QueryDependency> {
-        let holes = &self.workload.query_workload.holes;
+        let free_variables = &self.workload.query_workload.free_variables;
         let mut dependencies: Vec<QueryDependency> = self
-            .holes_read()
+            .free_variables_read()
             .flat_map(|(dependent, read)| {
-                holes
+                free_variables
                     .iter()
-                    .filter(move |hole| read.contains(&hole.id))
-                    .filter_map(move |hole| match hole.bound_by {
-                        HoleSource::Upstream { query_index, .. } => Some(QueryDependency {
+                    .filter(move |free_variable| read.contains(&free_variable.id))
+                    .filter_map(move |free_variable| match free_variable.bound_by {
+                        FreeVariableSource::Upstream { query_index, .. } => Some(QueryDependency {
                             upstream: query_index,
                             dependent,
                         }),
-                        HoleSource::Asker => None,
+                        FreeVariableSource::Asker => None,
                     })
             })
             .collect();
@@ -147,47 +149,51 @@ impl ParsedWorkload {
         dependencies.dedup();
         dependencies
     }
-    /// Each query's entry index and the holes its root reads, operator
+    /// Each query's entry index and the free variables its root reads, operator
     /// roots first, then scalar roots.
-    pub fn holes_read(&self) -> impl Iterator<Item = (usize, BTreeSet<HoleId>)> + '_ {
+    pub fn free_variables_read(
+        &self,
+    ) -> impl Iterator<Item = (usize, BTreeSet<FreeVariableId>)> + '_ {
         let operator_roots = self
             .operator_indices
             .iter()
             .zip(&self.exprs)
-            .map(|(&index, root)| (index, root.reads_holes()));
+            .map(|(&index, root)| (index, root.reads_free_variables()));
         let scalar_roots = self.scalars.iter().map(|(index, expr)| {
-            let holes = expr
+            let free_variables = expr
                 .operator_refs()
                 .into_iter()
-                .flat_map(|node| node.reads_holes())
+                .flat_map(|node| node.reads_free_variables())
                 .collect();
-            (*index, holes)
+            (*index, free_variables)
         });
         operator_roots.chain(scalar_roots)
     }
 
-    /// Checks the holes the queries read against the hole table: each read
-    /// hole is declared, each declared hole is read, and a hole an upstream
-    /// query binds is read only after that query.
-    fn validate_holes(&self) -> Result<(), WorkloadError> {
-        let table = &self.workload.query_workload.holes;
+    /// Checks the free variables the queries read against the free variable
+    /// table: each read free variable is declared, each declared free variable
+    /// is read, and a free variable an upstream query binds is read only after
+    /// that query.
+    fn validate_free_variables(&self) -> Result<(), WorkloadError> {
+        let table = &self.workload.query_workload.free_variables;
         let mut read = BTreeSet::new();
-        for (query_index, holes) in self.holes_read() {
-            for id in holes {
-                let hole = table.iter().find(|hole| hole.id == id).ok_or_else(|| {
-                    WorkloadError::UndeclaredHole {
-                        hole: id.0.clone(),
+        for (query_index, free_variables) in self.free_variables_read() {
+            for id in free_variables {
+                let free_variable = table
+                    .iter()
+                    .find(|free_variable| free_variable.id == id)
+                    .ok_or_else(|| WorkloadError::UndeclaredFreeVariable {
+                        free_variable: id.0.clone(),
                         query_index,
-                    }
-                })?;
-                if let HoleSource::Upstream {
+                    })?;
+                if let FreeVariableSource::Upstream {
                     query_index: upstream,
                     ..
-                } = hole.bound_by
+                } = free_variable.bound_by
                 {
                     if upstream >= query_index {
-                        return Err(WorkloadError::HoleUpstreamNotBefore {
-                            hole: id.0.clone(),
+                        return Err(WorkloadError::FreeVariableUpstreamNotBefore {
+                            free_variable: id.0.clone(),
                             query_index,
                             upstream_query_index: upstream,
                         });
@@ -196,9 +202,12 @@ impl ParsedWorkload {
                 read.insert(id);
             }
         }
-        match table.iter().find(|hole| !read.contains(&hole.id)) {
-            Some(unread) => Err(WorkloadError::UnreadHole {
-                hole: unread.id.0.clone(),
+        match table
+            .iter()
+            .find(|free_variable| !read.contains(&free_variable.id))
+        {
+            Some(unread) => Err(WorkloadError::UnreadFreeVariable {
+                free_variable: unread.id.0.clone(),
             }),
             None => Ok(()),
         }

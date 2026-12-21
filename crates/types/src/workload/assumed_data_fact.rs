@@ -51,11 +51,11 @@ pub enum DataFactAssumption {
     /// to an `increase`), or ingestion may reject the sample and fail.
     InOrderArrival,
     /// The sources declare no `distinct_values_per_label` for `columns`,
-    /// the key columns a semi- or anti-join with a hole relation selects
+    /// the key columns a semi- or anti-join with a free variable relation selects
     /// by (or the rows do not pass them on unchanged from a source), so it
     /// is costed as keeping every row of its input rather than the bound
     /// keys' share. Cost only.
-    HoleKeyDistinctValues { columns: Vec<String> },
+    FreeVariableKeyDistinctValues { columns: Vec<String> },
     /// The sources declare no skew for `column`
     /// (`SourceFacts::zipf_exponent_per_label`), so an IN-list keeping k of
     /// its N declared values is costed as keeping k/N of the rows. A
@@ -81,7 +81,7 @@ impl AssumedDataFact {
         match self.assumption {
             DataFactAssumption::DDSketchValueMagnitudeRange { .. } => false,
             DataFactAssumption::InOrderArrival => true,
-            DataFactAssumption::HoleKeyDistinctValues { .. } => false,
+            DataFactAssumption::FreeVariableKeyDistinctValues { .. } => false,
             DataFactAssumption::UniformRowsPerValue { .. } => false,
             DataFactAssumption::HeaviestValuesOfAnotherSource { .. } => false,
         }
@@ -129,10 +129,10 @@ impl fmt::Display for AssumedDataFact {
                  that an ingestion-time rate, increase or irate state reads are taken to arrive \
                  in timestamp order"
             )?,
-            DataFactAssumption::HoleKeyDistinctValues { columns } => write!(
+            DataFactAssumption::FreeVariableKeyDistinctValues { columns } => write!(
                 f,
                 "{sources} declares no distinct_values_per_label for {}, so a semi-join with a \
-                 hole relation on it is costed as keeping every row",
+                 free variable relation on it is costed as keeping every row",
                 columns.join(", ")
             )?,
             DataFactAssumption::UniformRowsPerValue { column } => write!(

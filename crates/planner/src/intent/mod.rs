@@ -1,9 +1,9 @@
 //! Planning a SIL intent ([`plan_intents`]): lower each intent's queries
-//! with their holes in the IR ([`lower_intents_with_holes`]: each hole a
-//! semi- or anti-join with its hole relation, sized by the planner's own
+//! with their free variables in the IR ([`lower_intents_with_free_variables`]: each free variable a
+//! semi- or anti-join with its free variable relation, sized by the planner's own
 //! estimate of its binder's result rows), plan that workload, and say how
 //! a data plane runs the plan round by round ([`IntentRound`]) and binds
-//! its holes (`InstallablePlan::holes`).
+//! its free variables (`InstallablePlan::free_variables`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -13,15 +13,17 @@ use asap_frontend_sil::{ExclusiveChoice, Intent, IntentGroupLatencyBound, Intent
 use asap_frontend_sql::lower_sql;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::AggIntent;
-use asap_types::ir::{HoleId, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot};
+use asap_types::ir::{
+    FreeVariableId, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot,
+};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::HoleServing;
+use asap_types::stages::FreeVariableServing;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{bounds::source_name, AssumedDataFact, DataFactAssumption};
 use asap_types::workload::{
-    DataWorkload, HoleDomain, HoleSource, PlanningWorkload, Predictability, Query, QueryLanguage,
-    QueryRequirements, QueryWorkload, QueryWorkloadEntry, RepeatedDemand, RepeatingEntry,
-    RepetitionInterval, SqlDialect, TimestampMs,
+    DataWorkload, FreeVariableDomain, FreeVariableSource, PlanningWorkload, Predictability, Query,
+    QueryLanguage, QueryRequirements, QueryWorkload, QueryWorkloadEntry, RepeatedDemand,
+    RepeatingEntry, RepetitionInterval, SqlDialect, TimestampMs,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,44 +31,44 @@ use asap_cost::LatencyTarget;
 
 use crate::installable::{installable_with_report, plan_parsed};
 
-mod holes;
+mod free_variables;
 use crate::{
     InstallablePlan, LoweringError, PlanError, PlanningModels, SelectedPlanReport, SqlCatalog,
 };
-pub use holes::{lower_intents_with_holes, IntentsWithHoles};
+pub use free_variables::{lower_intents_with_free_variables, IntentsWithFreeVariables};
 
 /// How much of the intent the planner sees at once (the "value of the
 /// intent" comparison): which queries are planned together, and which
-/// candidates may compute a part that reads a hole
-/// ([`HoleServing`]).
+/// candidates may compute a part that reads a free variable
+/// ([`FreeVariableServing`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentPlanningMode {
     /// Each query planned alone: no state shared across queries; a part
-    /// that reads a hole runs over the bound rows at query time
-    /// (`HoleServing::QueryTimeOnly`).
+    /// that reads a free variable runs over the bound rows at query time
+    /// (`FreeVariableServing::QueryTimeOnly`).
     QueryAtATime,
     /// The queries planned together (sharing allowed), but a part that
-    /// reads a hole runs over the bound rows at query time
-    /// (`HoleServing::QueryTimeOnly`): no state kept for every value a hole
+    /// reads a free variable runs over the bound rows at query time
+    /// (`FreeVariableServing::QueryTimeOnly`): no state kept for every value a free variable
     /// may take.
-    IntentOnDemandHoles,
-    /// The queries planned together, and a part that reads a hole may also
-    /// read a state kept without the hole, selected by the bound rows at
+    IntentOnDemandFreeVariables,
+    /// The queries planned together, and a part that reads a free variable may also
+    /// read a state kept without the free variable, selected by the bound rows at
     /// query time (key selection, per-binding readouts;
-    /// `HoleServing::StaticStates`), when cheaper.
+    /// `FreeVariableServing::StaticStates`), when cheaper.
     #[default]
     IntentFull,
 }
 
 impl IntentPlanningMode {
-    /// Which candidates may compute a part that reads a hole in this mode.
-    fn hole_serving(self) -> HoleServing {
+    /// Which candidates may compute a part that reads a free variable in this mode.
+    fn free_variable_serving(self) -> FreeVariableServing {
         match self {
-            IntentPlanningMode::QueryAtATime | IntentPlanningMode::IntentOnDemandHoles => {
-                HoleServing::QueryTimeOnly
+            IntentPlanningMode::QueryAtATime | IntentPlanningMode::IntentOnDemandFreeVariables => {
+                FreeVariableServing::QueryTimeOnly
             }
-            IntentPlanningMode::IntentFull => HoleServing::StaticStates,
+            IntentPlanningMode::IntentFull => FreeVariableServing::StaticStates,
         }
     }
 }
@@ -87,7 +89,7 @@ pub struct IntentPlanningOptions {
 pub struct IntentPlan {
     pub planning_mode: IntentPlanningMode,
     /// The selected plan, as `plan_installable` returns it, with its
-    /// installed holes.
+    /// installed free variables.
     pub plan: InstallablePlan,
     /// One per clock of each intent (its queries on one interval), in
     /// program order, an intent's clocks in the order of their first query.
@@ -141,8 +143,8 @@ pub struct IntentRound {
 }
 
 /// One query of a round. Its plan root is `plan.dag.roots[query_index]`;
-/// a round skips it when a hole it reads, bound by an upstream query
-/// (`plan.holes[..].bound_by`), has no rows.
+/// a round skips it when a free variable it reads, bound by an upstream query
+/// (`plan.free_variables[..].bound_by`), has no rows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntentRoundQuery {
@@ -151,8 +153,8 @@ pub struct IntentRoundQuery {
     pub query_index: usize,
     /// The variable each result column binds; `None` for `_`.
     pub output_variables: Vec<Option<String>>,
-    /// The holes its root reads, each an entry of `plan.holes`.
-    pub holes: Vec<HoleId>,
+    /// The free variables its root reads, each an entry of `plan.free_variables`.
+    pub free_variables: Vec<FreeVariableId>,
     pub accuracy: AccuracyTarget,
     pub max_latency_ms: Option<f64>,
     /// The weighted choice it is one alternative of (`q1#0` of `q1`'s
@@ -186,16 +188,16 @@ pub enum IntentError {
     BindingSizeUnknown { variable: String },
     /// Bad input: a comparison reads a variable that may hold several values.
     #[error("query {query_id} compares with ${variable}, which may hold {values} values")]
-    ScalarHoleNeedsOneRow {
+    ScalarFreeVariableNeedsOneRow {
         query_id: String,
         variable: String,
         values: u64,
     },
-    /// Unsupported: a hole where no semi- or anti-join can stand for it
+    /// Unsupported: a free variable where no semi- or anti-join can stand for it
     /// (under `OR` or `NOT`, outside a `WHERE` or `HAVING` conjunct), or of
     /// a type its comparison cannot take.
     #[error("query {query_id}: {reason}")]
-    UnsupportedHoleShape { query_id: String, reason: String },
+    UnsupportedFreeVariableShape { query_id: String, reason: String },
     /// Bad input: a rate override outside (0, 1] or for an unknown query.
     #[error("trigger rate override: {0}")]
     InvalidRateOverride(String),
@@ -262,16 +264,16 @@ fn promql_lowering_workload(data: &DataWorkload) -> PlanningWorkload {
             query_batch: None,
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            holes: Vec::new(),
+            free_variables: Vec::new(),
         },
         data_workload: Some(data.clone()),
     }
 }
 
 /// `text`, query `query`'s text with a query parameter (`$1`, `$2`, …) for
-/// each hole, lowered to IR: SQL over `catalog`, PromQL in `promql`
-/// ([`promql_lowering_workload`]). The lowering with holes then replaces
-/// each parameter's conjunct by a hole join.
+/// each free variable, lowered to IR: SQL over `catalog`, PromQL in `promql`
+/// ([`promql_lowering_workload`]). The lowering with free variables then replaces
+/// each parameter's conjunct by a free variable join.
 async fn lower_query_text(
     query: &IntentQuery,
     text: &str,
@@ -516,11 +518,11 @@ pub async fn plan_intents(
     models: PlanningModels<'_>,
     options: &IntentPlanningOptions,
 ) -> Result<(IntentPlan, SelectedPlanReport), IntentError> {
-    let lowered = lower_intents_with_holes(intents, catalog, data, options).await?;
-    let models = models.with_hole_serving(options.mode.hole_serving());
+    let lowered = lower_intents_with_free_variables(intents, catalog, data, options).await?;
+    let models = models.with_free_variable_serving(options.mode.free_variable_serving());
     let (plan, mut report) = match options.mode {
         IntentPlanningMode::QueryAtATime => plan_query_at_a_time(&lowered, models)?,
-        IntentPlanningMode::IntentOnDemandHoles | IntentPlanningMode::IntentFull => {
+        IntentPlanningMode::IntentOnDemandFreeVariables | IntentPlanningMode::IntentFull => {
             plan_parsed(&lowered.parsed, models)?
         }
     };
@@ -546,12 +548,12 @@ pub async fn plan_intents(
     ))
 }
 
-/// The data facts `lowered` assumes (cost only): a hole holding the
+/// The data facts `lowered` assumes (cost only): a free variable holding the
 /// heaviest values of a column its binder ranks over other sources than
 /// the query reading it, costed as that query's sources' heaviest values.
 /// Example: q1 ranks the hosts of `flows`, q2 reads `host IN $Y` over
 /// `auth`. A fact may repeat; [`plan_intents`] keeps each once.
-fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedDataFact> {
+fn heaviest_values_of_another_source(lowered: &IntentsWithFreeVariables) -> Vec<AssumedDataFact> {
     let roots = lowered.parsed.roots();
     let sources_of = |index: usize| -> BTreeSet<String> {
         roots[index]
@@ -567,21 +569,21 @@ fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedD
         .flat_map(|round| &round.queries)
     {
         let sources = sources_of(query.query_index);
-        for id in &query.holes {
-            let hole = lowered
+        for id in &query.free_variables {
+            let free_variable = lowered
                 .parsed
                 .query_workload()
-                .holes
+                .free_variables
                 .iter()
                 .find(|h| &h.id == id)
-                .expect("a query's holes are in the hole table");
+                .expect("a query's free variables are in the free variable table");
             let (
-                HoleDomain::Relation {
+                FreeVariableDomain::Relation {
                     holds_heaviest_values: true,
                     ..
                 },
-                HoleSource::Upstream { query_index, .. },
-            ) = (&hole.domain, &hole.bound_by)
+                FreeVariableSource::Upstream { query_index, .. },
+            ) = (&free_variable.domain, &free_variable.bound_by)
             else {
                 continue;
             };
@@ -592,7 +594,7 @@ fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedD
             facts.push(AssumedDataFact {
                 sources: sources.iter().cloned().collect(),
                 assumption: DataFactAssumption::HeaviestValuesOfAnotherSource {
-                    variable: holes::variable_of(id).to_string(),
+                    variable: free_variables::variable_of(id).to_string(),
                     ranked_sources: ranked_sources.into_iter().collect(),
                 },
             });
@@ -603,32 +605,32 @@ fn heaviest_values_of_another_source(lowered: &IntentsWithHoles) -> Vec<AssumedD
 
 /// Each query of `lowered` planned alone (no state shared across queries),
 /// the plans concatenated into one DAG and costed together. A query's
-/// workload declares only the holes its root reads, each bound by the asker:
+/// workload declares only the free variables its root reads, each bound by the asker:
 /// a single-query workload has no upstream query, and both binding times
 /// (`Round`, `Ask`) are above ingestion, so its plan is the same. The
-/// installed holes are the program's, with their binders.
+/// installed free variables are the program's, with their binders.
 fn plan_query_at_a_time(
-    lowered: &IntentsWithHoles,
+    lowered: &IntentsWithFreeVariables,
     models: PlanningModels<'_>,
 ) -> Result<(InstallablePlan, SelectedPlanReport), IntentError> {
     let program = lowered.parsed.query_workload();
     let data = lowered.parsed.data_workload().cloned().unwrap_or_default();
     let entries = program.repeating_queries.as_deref().unwrap_or_default();
-    let mut read_per_query: Vec<BTreeSet<HoleId>> = vec![BTreeSet::new(); entries.len()];
-    for (index, read) in lowered.parsed.holes_read() {
+    let mut read_per_query: Vec<BTreeSet<FreeVariableId>> = vec![BTreeSet::new(); entries.len()];
+    for (index, read) in lowered.parsed.free_variables_read() {
         read_per_query[index] = read;
     }
     let roots = lowered.parsed.roots();
     let mut dags = Vec::new();
     for (index, ((entry, root), read)) in entries.iter().zip(roots).zip(read_per_query).enumerate()
     {
-        let holes = program
-            .holes
+        let free_variables = program
+            .free_variables
             .iter()
-            .filter(|hole| read.contains(&hole.id))
-            .map(|hole| asap_types::workload::Hole {
-                bound_by: HoleSource::Asker,
-                ..hole.clone()
+            .filter(|free_variable| read.contains(&free_variable.id))
+            .map(|free_variable| asap_types::workload::FreeVariable {
+                bound_by: FreeVariableSource::Asker,
+                ..free_variable.clone()
             })
             .collect();
         let workload = PlanningWorkload {
@@ -637,7 +639,7 @@ fn plan_query_at_a_time(
                 query_batch: None,
                 repeating_queries: Some(vec![entry.clone()]),
                 group_latency_bounds: Vec::new(),
-                holes,
+                free_variables,
             },
             data_workload: Some(data.clone()),
         };

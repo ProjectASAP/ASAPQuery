@@ -108,15 +108,15 @@ pub(super) fn time_window_operator(
         _ => return Ok(None),
     };
     // A semi- or anti-join keeps some of its left input's rows as they are
-    // (a hole's key selection): the range reads its left input's rows.
+    // (a free variable's key selection): the range reads its left input's rows.
     let mut below = below;
     while let Some(Payload::NonASAP(op)) = below.map(|node| &nodes[&node].payload) {
-        let hole_join = op.hole_join_where(|right| {
+        let free_variable_join = op.free_variable_join_where(|right| {
             nodes
                 .get(&(*right as NodeId))
-                .is_some_and(|node| node.payload.is_hole_relation())
+                .is_some_and(|node| node.payload.is_free_variable_relation())
         });
-        if hole_join.is_none() {
+        if free_variable_join.is_none() {
             break;
         }
         below = below.and_then(|node| first_input(node, dependencies));

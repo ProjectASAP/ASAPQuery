@@ -14,17 +14,17 @@ use column_properties::column_lineage_and_signs;
 
 use crate::ir::operator::arguments::{AtModifier, Source, TimeShift};
 use crate::ir::operator::input::OperatorInput;
-use crate::ir::operator::node::HoleUse;
+use crate::ir::operator::node::FreeVariableUse;
 use crate::ir::scalar::column_resolution::ResolveError;
 use crate::ir::schema::topk::ranked_column;
 use crate::ir::schema::{ColumnId, FieldDataType, Schema};
 use crate::ir::ASAPOp;
 use crate::ir::SchemaDerivationError;
-use crate::ir::{HoleId, Operator, OperatorResultKind};
+use crate::ir::{FreeVariableId, Operator, OperatorResultKind};
 use crate::ir::{NonASAPOp, ScalarExpr};
 use crate::stages::{CandidateForMemoGroup, Memo};
 use crate::summary_type::SketchAlgorithm;
-use crate::workload::{Hole, HoleDomain, HoleSource, HoleValue};
+use crate::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource, FreeVariableValue};
 
 /// A group, by index in the memo's groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
@@ -104,15 +104,15 @@ pub struct GroupProperties {
     /// The sources the `Scan`s below this group read: a `Scan`'s own, else
     /// the union over its input groups.
     pub scanned_sources: BTreeSet<Source>,
-    /// The holes the group reads: the ones its own expression
-    /// reads ([`Operator::own_holes`]), unioned with every input
+    /// The free variables the group reads: the ones its own expression
+    /// reads ([`Operator::own_free_variables`]), unioned with every input
     /// group's, including groups referenced from scalars (`IN (SELECT ..)`).
-    /// Example: `Scan(auth) ⋉ HoleRelation(triage.Y)` reads
+    /// Example: `Scan(auth) ⋉ FreeVariableRelation(triage.Y)` reads
     /// `{triage.Y}`; the `Scan(auth)` below it reads nothing.
-    pub reads_holes: BTreeSet<HoleId>,
+    pub reads_free_variables: BTreeSet<FreeVariableId>,
     /// The latest time all of the group's inputs are known (rule R0): the
     /// maximum of `Ingestion` for a `Scan`, `Planning` for a `Values`, per
-    /// hole it reads `Round` (bound by an upstream query) or `Ask`
+    /// free variable it reads `Round` (bound by an upstream query) or `Ask`
     /// (bound by the asker), and its input groups' binding times. The
     /// evaluation time (`$now`) does not count
     /// ([`Self::depends_on_evaluation_time`] carries it).
@@ -126,7 +126,7 @@ pub struct GroupProperties {
 pub enum BindingTime {
     /// Before deployment: a constant in the query text (`VALUES`).
     Planning,
-    /// As each row arrives: a `Scan` and anything over it reading no hole.
+    /// As each row arrives: a `Scan` and anything over it reading no free variable.
     Ingestion,
     /// Each round, from an upstream query's result (`host IN $Y`).
     Round,
@@ -200,15 +200,15 @@ pub enum MemoGroupError {
     /// selections not proven to relate as the family's merge requires).
     #[error("invalid aggregate coverage: {0}")]
     Coverage(#[from] CoverageError),
-    /// It reads a hole the memo's hole table does not declare.
-    #[error("hole {0:?} is read but not declared")]
-    UndeclaredHole(HoleId),
-    /// It reads a hole at a position its declared domain does not
-    /// fit: a `Slot<Duration>` hole whose domain holds no ranges, or a
-    /// hole relation whose schema is not the declared one.
-    #[error("hole {hole:?} is read as {read_as}, but its domain is {declared}")]
-    HoleKindMismatch {
-        hole: HoleId,
+    /// It reads a free variable the memo's free variable table does not declare.
+    #[error("free variable {0:?} is read but not declared")]
+    UndeclaredFreeVariable(FreeVariableId),
+    /// It reads a free variable at a position its declared domain does not
+    /// fit: a `Slot<Duration>` free variable whose domain holds no ranges, or a
+    /// free variable relation whose schema is not the declared one.
+    #[error("free variable {free_variable:?} is read as {read_as}, but its domain is {declared}")]
+    FreeVariableKindMismatch {
+        free_variable: FreeVariableId,
         read_as: String,
         declared: String,
     },
@@ -251,10 +251,10 @@ pub(super) fn derive_group_properties(
         .into_iter()
         .map(MemoGroupAsInput::group_properties)
         .collect();
-    let (reads_holes, binding_time) = holes_and_binding_time(
+    let (reads_free_variables, binding_time) = free_variables_and_binding_time(
         matches!(expression, Operator::NonASAP(NonASAPOp::Scan { .. })),
-        expression.hole_uses(),
-        &memo.holes,
+        expression.free_variable_uses(),
+        &memo.free_variables,
         &inputs,
     )?;
     Ok(GroupProperties {
@@ -266,75 +266,81 @@ pub(super) fn derive_group_properties(
         aggregate_coverage,
         shareable_when_equal: operator.is_shareable_when_equal(),
         scanned_sources: operator.scanned_sources(),
-        reads_holes,
+        reads_free_variables,
         binding_time,
     })
 }
 
-/// The holes a group reads, its own `hole_uses` and its `inputs`' (each
+/// The free variables a group reads, its own `free_variable_uses` and its `inputs`' (each
 /// input group's properties), and its binding time (rule R0): `Ingestion`
-/// for a `Scan`, else `Planning`, raised to `Round` by a hole an upstream
-/// query binds, to `Ask` by a hole the asker binds, and to every input's
-/// binding time. Fails when an own hole is not in `holes` (the memo's hole
-/// table), or is declared with a domain of another kind than its use.
-fn holes_and_binding_time(
+/// for a `Scan`, else `Planning`, raised to `Round` by a free variable an upstream
+/// query binds, to `Ask` by a free variable the asker binds, and to every input's
+/// binding time. Fails when an own free variable is not in `free_variables`
+/// (the memo's free variable table), or is declared with a domain of another kind than its use.
+fn free_variables_and_binding_time(
     scan: bool,
-    hole_uses: Vec<(&HoleId, HoleUse<'_>)>,
-    holes: &BTreeMap<HoleId, Hole>,
+    free_variable_uses: Vec<(&FreeVariableId, FreeVariableUse<'_>)>,
+    free_variables: &BTreeMap<FreeVariableId, FreeVariable>,
     inputs: &[&GroupProperties],
-) -> Result<(BTreeSet<HoleId>, BindingTime), MemoGroupError> {
-    let mut reads_holes = BTreeSet::new();
+) -> Result<(BTreeSet<FreeVariableId>, BindingTime), MemoGroupError> {
+    let mut reads_free_variables = BTreeSet::new();
     let mut binding_time = match scan {
         true => BindingTime::Ingestion,
         false => BindingTime::Planning,
     };
-    for (id, hole_use) in hole_uses {
-        let hole = holes
+    for (id, free_variable_use) in free_variable_uses {
+        let free_variable = free_variables
             .get(id)
-            .ok_or_else(|| MemoGroupError::UndeclaredHole(id.clone()))?;
-        if !fits(hole_use, &hole.domain) {
-            return Err(MemoGroupError::HoleKindMismatch {
-                hole: id.clone(),
-                read_as: format!("{hole_use:?}"),
-                declared: format!("{:?}", hole.domain),
+            .ok_or_else(|| MemoGroupError::UndeclaredFreeVariable(id.clone()))?;
+        if !fits(free_variable_use, &free_variable.domain) {
+            return Err(MemoGroupError::FreeVariableKindMismatch {
+                free_variable: id.clone(),
+                read_as: format!("{free_variable_use:?}"),
+                declared: format!("{:?}", free_variable.domain),
             });
         }
-        binding_time = binding_time.max(match hole.bound_by {
-            HoleSource::Upstream { .. } => BindingTime::Round,
-            HoleSource::Asker => BindingTime::Ask,
+        binding_time = binding_time.max(match free_variable.bound_by {
+            FreeVariableSource::Upstream { .. } => BindingTime::Round,
+            FreeVariableSource::Asker => BindingTime::Ask,
         });
-        reads_holes.insert(id.clone());
+        reads_free_variables.insert(id.clone());
     }
     for input in inputs {
-        reads_holes.extend(input.reads_holes.iter().cloned());
+        reads_free_variables.extend(input.reads_free_variables.iter().cloned());
         binding_time = binding_time.max(input.binding_time);
     }
-    Ok((reads_holes, binding_time))
+    Ok((reads_free_variables, binding_time))
 }
 
-/// Whether a hole of `domain` may fill `hole_use`: a choice of values of
+/// Whether a free variable of `domain` may fill `free_variable_use`: a choice of values of
 /// the slot's kind, or a relation of the same schema.
-fn fits(hole_use: HoleUse<'_>, domain: &HoleDomain) -> bool {
-    match (hole_use, domain) {
+fn fits(free_variable_use: FreeVariableUse<'_>, domain: &FreeVariableDomain) -> bool {
+    match (free_variable_use, domain) {
         (
-            HoleUse::Relation(schema),
-            HoleDomain::Relation {
+            FreeVariableUse::Relation(schema),
+            FreeVariableDomain::Relation {
                 schema: declared, ..
             },
         ) => schema == declared,
-        (HoleUse::Relation(_), HoleDomain::Choice { .. }) | (_, HoleDomain::Relation { .. }) => {
-            false
+        (FreeVariableUse::Relation(_), FreeVariableDomain::Choice { .. })
+        | (_, FreeVariableDomain::Relation { .. }) => false,
+        (slot, FreeVariableDomain::Choice { alternatives }) => {
+            alternatives.iter().all(|alternative| {
+                matches!(
+                    (slot, &alternative.value),
+                    (
+                        FreeVariableUse::WindowRange,
+                        FreeVariableValue::WindowRange(_)
+                    ) | (FreeVariableUse::Reduction, FreeVariableValue::Reduction(_))
+                        | (FreeVariableUse::Measure, FreeVariableValue::Measure(_))
+                        | (
+                            FreeVariableUse::QuantileLevel,
+                            FreeVariableValue::QuantileLevel(_)
+                        )
+                        | (FreeVariableUse::RowCount, FreeVariableValue::RowCount(_))
+                )
+            })
         }
-        (slot, HoleDomain::Choice { alternatives }) => alternatives.iter().all(|alternative| {
-            matches!(
-                (slot, &alternative.value),
-                (HoleUse::WindowRange, HoleValue::WindowRange(_))
-                    | (HoleUse::Reduction, HoleValue::Reduction(_))
-                    | (HoleUse::Measure, HoleValue::Measure(_))
-                    | (HoleUse::QuantileLevel, HoleValue::QuantileLevel(_))
-                    | (HoleUse::RowCount, HoleValue::RowCount(_))
-            )
-        }),
     }
 }
 

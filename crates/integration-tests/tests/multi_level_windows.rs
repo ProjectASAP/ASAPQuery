@@ -312,7 +312,7 @@ async fn a_cover_is_charged_on_its_readers_grid() {
         wire_version: asap_planner::INSTALLABLE_PLAN_WIRE_VERSION,
         dag: dag.clone(),
         query_texts: vec![],
-        holes: vec![],
+        free_variables: vec![],
     };
     let cost = plan_cost(&plan.dag, &entries, &data, &CostInputs::default(), &[])
         .unwrap()

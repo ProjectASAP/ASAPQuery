@@ -1,5 +1,5 @@
 //! `SummaryJoin`, the per-binding readout: one estimate per row of its
-//! outer input (the rows bound to a hole), read from the state its
+//! outer input (the rows bound to a free variable), read from the state its
 //! partition keys select at the row's parameter.
 //!
 //! Example: `count(*) … WHERE host = $H` over one Count-Min over `host`:
@@ -241,7 +241,7 @@ mod tests {
         Batch::try_new(schema, rows).unwrap()
     }
 
-    /// `(host, threshold)` rows bound to a hole, either may be NULL.
+    /// `(host, threshold)` rows bound to a free variable, either may be NULL.
     fn bindings(rows: &[(Value, Value)]) -> Batch {
         let schema = Arc::new(Schema::new(vec![
             SummaryField::plain("host", DataType::Utf8, true),

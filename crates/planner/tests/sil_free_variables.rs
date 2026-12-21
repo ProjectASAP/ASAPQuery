@@ -1,14 +1,14 @@
-//! Holes in the IR and in the memo (tests T3 to T5, T11 to T37 and T45
-//! to T48 of the holes test plan). The lowering with holes
-//! (`lower_intents_with_holes`) turns each row hole into a semi- or anti-join
-//! with a `HoleRelation` leaf and each operator hole into a
-//! `Slot::Hole`; the memo derives `reads_holes` and `binding_time` (rule
-//! R0). The planner plans `lower_intents_with_holes`' workload; a hole no
+//! Free variables in the IR and in the memo (tests T3 to T5, T11 to T37 and T45
+//! to T48 of the free variables test plan). The lowering with free variables
+//! (`lower_intents_with_free_variables`) turns each row free variable into a semi- or anti-join
+//! with a `FreeVariableRelation` leaf and each operator free variable into a
+//! `Slot::FreeVariable`; the memo derives `reads_free_variables` and `binding_time` (rule
+//! R0). The planner plans `lower_intents_with_free_variables`' workload; a free variable no
 //! workload declares is refused.
 //!
 //! Expected values are written by hand from the SIL text and the design,
-//! never computed by the code under test. A slot is replaced by a hole
-//! through `asap_types::test_support::holes`.
+//! never computed by the code under test. A slot is replaced by a free variable
+//! through `asap_types::test_support::free_variables`.
 
 use asap_types::ir::Slot;
 use std::collections::BTreeSet;
@@ -24,8 +24,8 @@ use asap_frontend_sil::parse_intents;
 use asap_frontend_sil::Intent;
 use asap_frontend_sql::lower_sql;
 use asap_planner::intent::{
-    lower_intents_with_holes, plan_intents, IntentError, IntentPlan, IntentPlanningMode,
-    IntentPlanningOptions, IntentsWithHoles,
+    lower_intents_with_free_variables, plan_intents, IntentError, IntentPlan, IntentPlanningMode,
+    IntentPlanningOptions, IntentsWithFreeVariables,
 };
 use asap_planner::{
     optimize, OptimizationInput, PlanningModels, SelectedPlanReport, SqlCatalog, Stage1ToStage3Pass,
@@ -39,23 +39,24 @@ use asap_types::ir::operator::input::OperatorInput;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{
-    ExprSemantics, HoleId, NonASAPOp, Operator, OperatorNode, OperatorResultKind, Predicate,
-    QueryRoot, ScalarExpr, TimeRangeKind,
+    ExprSemantics, FreeVariableId, NonASAPOp, Operator, OperatorNode, OperatorResultKind,
+    Predicate, QueryRoot, ScalarExpr, TimeRangeKind,
 };
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
 use asap_types::stages::{
-    BindingTime, CandidateForMemoGroupId, HoleServing, LogicalASAPMemoCandidates, Memo, MemoGroup,
-    MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
+    BindingTime, CandidateForMemoGroupId, FreeVariableServing, LogicalASAPMemoCandidates, Memo,
+    MemoGroup, MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
 };
 use asap_types::summary_type::{SketchParams, SketchStatistic};
-use asap_types::test_support::holes::{
-    hole_relation, hole_relation_id, hole_relations_in, pointer_to, with_hole,
+use asap_types::test_support::free_variables::{
+    free_variable_relation, free_variable_relation_id, free_variable_relations_in, pointer_to,
+    with_free_variable,
 };
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    DataWorkload, Hole, HoleDomain, HoleSource, HoleValue, PlanningWorkload, Predictability, Query,
-    QueryRequirements, QueryWorkloadEntry, RepeatedDemand, RepeatingEntry, RepetitionInterval,
-    TimestampMs, WeightedValue,
+    DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, FreeVariableValue,
+    PlanningWorkload, Predictability, Query, QueryRequirements, QueryWorkloadEntry, RepeatedDemand,
+    RepeatingEntry, RepetitionInterval, TimestampMs, WeightedValue,
 };
 use serde_json::{json, Value};
 
@@ -82,7 +83,7 @@ pub(super) fn table_schema() -> Schema {
 pub(super) const HOST: usize = 1;
 pub(super) const DST: usize = 3;
 pub(super) const BYTES: usize = 4;
-/// The first column of a hole relation joined to a table: `left ++ right`.
+/// The first column of a free variable relation joined to a table: `left ++ right`.
 pub(super) const WIDTH: usize = 8;
 
 /// `flows` and `auth`; `events`, whose `host` may be NULL; `packets`, with
@@ -128,23 +129,23 @@ pub(super) fn intent_text(name: &str, queries: &str) -> String {
     format!("INTENT {name} EVERY 10s;\n{queries}")
 }
 
-/// One query lowered with its holes: its id (`q3#0` for an alternative)
+/// One query lowered with its free variables: its id (`q3#0` for an alternative)
 /// and its root.
 pub(super) struct LoweredQuery {
     pub(super) query_id: String,
     pub(super) root: Rc<OperatorNode>,
 }
 
-/// An intent lowered with its holes, as the tests read it: the queries in
-/// workload order (an upstream hole's `query_index` is a position here)
-/// and the hole table.
+/// An intent lowered with its free variables, as the tests read it: the queries in
+/// workload order (an upstream free variable's `query_index` is a position here)
+/// and the free variable table.
 pub(super) struct Lowered {
     pub(super) queries: Vec<LoweredQuery>,
-    pub(super) holes: Vec<Hole>,
+    pub(super) free_variables: Vec<FreeVariable>,
 }
 
-impl From<IntentsWithHoles> for Lowered {
-    fn from(intents: IntentsWithHoles) -> Self {
+impl From<IntentsWithFreeVariables> for Lowered {
+    fn from(intents: IntentsWithFreeVariables) -> Self {
         let mut queries: Vec<(usize, LoweredQuery)> = intents
             .intent_rounds
             .iter()
@@ -166,15 +167,15 @@ impl From<IntentsWithHoles> for Lowered {
         queries.sort_by_key(|(index, _)| *index);
         Lowered {
             queries: queries.into_iter().map(|(_, query)| query).collect(),
-            holes: intents.parsed.query_workload().holes.clone(),
+            free_variables: intents.parsed.query_workload().free_variables.clone(),
         }
     }
 }
 
-/// `text` (whole intents) lowered with holes, or why it is refused.
+/// `text` (whole intents) lowered with free variables, or why it is refused.
 pub(super) async fn lowered_text(text: &str) -> Result<Lowered, IntentError> {
     let intents = parse_intents(text).expect("a well-formed intent");
-    lower_intents_with_holes(
+    lower_intents_with_free_variables(
         &intents,
         &catalog(),
         &data(),
@@ -184,17 +185,17 @@ pub(super) async fn lowered_text(text: &str) -> Result<Lowered, IntentError> {
     .map(Lowered::from)
 }
 
-pub(super) async fn with_holes(name: &str, queries: &str) -> Lowered {
+pub(super) async fn with_free_variables(name: &str, queries: &str) -> Lowered {
     lowered_text(&intent_text(name, queries))
         .await
-        .expect("the intent lowers with holes")
+        .expect("the intent lowers with free variables")
 }
 
 /// The planning modes, each searching a superset of the plans of the one
 /// before it.
 pub(super) const MODES: [IntentPlanningMode; 3] = [
     IntentPlanningMode::QueryAtATime,
-    IntentPlanningMode::IntentOnDemandHoles,
+    IntentPlanningMode::IntentOnDemandFreeVariables,
     IntentPlanningMode::IntentFull,
 ];
 
@@ -213,15 +214,18 @@ pub(super) async fn plan_in_mode(
     plan_intents(intents, catalog, data, models, &options).await
 }
 
-/// The ids of `dag`'s hole relation nodes of `hole`.
-pub(super) fn hole_relation_nodes(dag: &PhysicalASAPDAG, hole: &str) -> Vec<usize> {
+/// The ids of `dag`'s free variable relation nodes of `free_variable`.
+pub(super) fn free_variable_relation_nodes(
+    dag: &PhysicalASAPDAG,
+    free_variable: &str,
+) -> Vec<usize> {
     dag.nodes
         .iter()
         .filter(|node| {
             matches!(
                 &node.payload,
-                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::HoleRelation { id, .. })
-                    if id.0 == hole
+                PhysicalASAPOperatorPayload::NonASAP(NonASAPOp::FreeVariableRelation { id, .. })
+                    if id.0 == free_variable
             )
         })
         .map(|node| node.id)
@@ -236,11 +240,11 @@ pub(super) fn query<'a>(lowered: &'a Lowered, query_id: &str) -> &'a LoweredQuer
         .unwrap_or_else(|| panic!("no lowered {query_id}"))
 }
 
-pub(super) fn id(id: &str) -> HoleId {
-    HoleId::new(id)
+pub(super) fn id(id: &str) -> FreeVariableId {
+    FreeVariableId::new(id)
 }
 
-fn ids(list: &[&str]) -> BTreeSet<HoleId> {
+fn ids(list: &[&str]) -> BTreeSet<FreeVariableId> {
     list.iter().map(|i| id(i)).collect()
 }
 
@@ -258,14 +262,14 @@ pub(super) fn nodes(root: &Rc<OperatorNode>) -> Vec<Rc<OperatorNode>> {
     out
 }
 
-/// The semi- or anti-joins of `root` whose right input is hole relation
-/// `hole`.
-pub(super) fn joins_over(root: &Rc<OperatorNode>, hole: &str) -> Vec<Rc<OperatorNode>> {
+/// The semi- or anti-joins of `root` whose right input is free variable relation
+/// `free_variable`.
+pub(super) fn joins_over(root: &Rc<OperatorNode>, free_variable: &str) -> Vec<Rc<OperatorNode>> {
     nodes(root)
         .into_iter()
         .filter(|node| match &node.operator {
             Operator::NonASAP(NonASAPOp::Join { right, .. }) => {
-                hole_relation_id(right) == Some(id(hole))
+                free_variable_relation_id(right) == Some(id(free_variable))
             }
             _ => false,
         })
@@ -318,7 +322,7 @@ fn is_comparison(
         || *pred == compare(column(right_column), mirrored, column(left_column))
 }
 
-/// The memo of every query lowered with holes, with every hole they declare
+/// The memo of every query lowered with free variables, with every free variable they declare
 /// (each once).
 fn memo(lowered: &Lowered) -> Memo {
     let roots: Vec<QueryRoot> = lowered
@@ -326,23 +330,23 @@ fn memo(lowered: &Lowered) -> Memo {
         .iter()
         .map(|q| QueryRoot::Operator(q.root.clone()))
         .collect();
-    memo_of(roots, &lowered.holes)
+    memo_of(roots, &lowered.free_variables)
 }
 
-/// The declarations of the holes `query` reads, in table order.
-pub(super) fn holes_of(lowered: &Lowered, query: &LoweredQuery) -> Vec<Hole> {
-    let read = query.root.reads_holes();
+/// The declarations of the free variables `query` reads, in table order.
+pub(super) fn free_variables_of(lowered: &Lowered, query: &LoweredQuery) -> Vec<FreeVariable> {
+    let read = query.root.reads_free_variables();
     lowered
-        .holes
+        .free_variables
         .iter()
-        .filter(|hole| read.contains(&hole.id))
+        .filter(|free_variable| read.contains(&free_variable.id))
         .cloned()
         .collect()
 }
 
-fn memo_of(roots: Vec<QueryRoot>, holes: &[Hole]) -> Memo {
+fn memo_of(roots: Vec<QueryRoot>, free_variables: &[FreeVariable]) -> Memo {
     let targets = vec![None; roots.len()];
-    let memo = memo_of_queries(&roots, &targets, &data(), holes).expect("a valid memo");
+    let memo = memo_of_queries(&roots, &targets, &data(), free_variables).expect("a valid memo");
     assert_properties_are_monotone(&memo);
     memo
 }
@@ -362,7 +366,7 @@ fn index_of(lowered: &Lowered, query_id: &str) -> usize {
         .unwrap_or_else(|| panic!("no lowered {query_id}"))
 }
 
-/// The groups whose expression is a hole relation, or a `kind` operator.
+/// The groups whose expression is a free variable relation, or a `kind` operator.
 fn groups_of_kind<'m>(memo: &'m Memo, kind: &str) -> Vec<&'m MemoGroup> {
     memo.groups()
         .iter()
@@ -377,22 +381,25 @@ fn group(memo: &Memo, id: MemoGroupId) -> &MemoGroup {
     &memo.groups()[id.0 as usize]
 }
 
-/// R0 and the union rule hold on every group (T29): its `reads_holes` is
-/// its own expression's holes unioned with its input groups', so a
+/// R0 and the union rule hold on every group (T29): its `reads_free_variables` is
+/// its own expression's free variables unioned with its input groups', so a
 /// child's set is a subset of its parent's; its binding time is at least
 /// every input group's.
 fn assert_properties_are_monotone(memo: &Memo) {
     for (index, g) in memo.groups().iter().enumerate() {
-        let mut expected = g.expression.own_holes();
+        let mut expected = g.expression.own_free_variables();
         for child in g.expression.children() {
             let child = group(memo, *child);
-            expected.extend(child.group_properties.reads_holes.iter().cloned());
+            expected.extend(child.group_properties.reads_free_variables.iter().cloned());
             assert!(
                 child.group_properties.binding_time <= g.group_properties.binding_time,
                 "group {index}: an input binds later"
             );
         }
-        assert_eq!(g.group_properties.reads_holes, expected, "group {index}");
+        assert_eq!(
+            g.group_properties.reads_free_variables, expected,
+            "group {index}"
+        );
     }
 }
 
@@ -428,22 +435,22 @@ pub(super) fn join(
     )
 }
 
-/// `auth ⋉ Y on host`: `host` (1) against the hole relation's `host`,
+/// `auth ⋉ Y on host`: `host` (1) against the free variable relation's `host`,
 /// column `WIDTH` of the concatenated schema.
 fn auth_semi_join_y(y: &str) -> Rc<OperatorNode> {
     join(
         JoinKind::Semi,
         compare(column(HOST), CompareOpKind::Eq, column(WIDTH)),
         scan("auth"),
-        hole_relation(y, &host_schema()),
+        free_variable_relation(y, &host_schema()),
     )
 }
 
-/// T3. A hole relation is a leaf of its declared schema, every column
+/// T3. A free variable relation is a leaf of its declared schema, every column
 /// non-null (the binder drops NULLs, A11), a relation, never a scan.
 #[test]
-fn a_hole_relation_is_a_leaf_of_its_declared_non_null_schema() {
-    let relation = hole_relation("triage.Y", &host_schema());
+fn a_free_variable_relation_is_a_leaf_of_its_declared_non_null_schema() {
+    let relation = free_variable_relation("triage.Y", &host_schema());
     assert_eq!(relation.schema, host_schema());
     assert!(relation.schema.fields.iter().all(|f| !f.nullable));
     assert_eq!(relation.result_kind, OperatorResultKind::Relation);
@@ -460,7 +467,7 @@ fn a_hole_relation_is_a_leaf_of_its_declared_non_null_schema() {
 /// the left schema with the time index kept, so a `TimeRange` validates
 /// above it.
 #[test]
-fn a_semi_join_over_a_hole_relation_validates_under_a_time_range() {
+fn a_semi_join_over_a_free_variable_relation_validates_under_a_time_range() {
     let semi = auth_semi_join_y("triage.Y");
     assert_eq!(semi.schema, table_schema());
     assert_eq!(semi.schema.time_index, Some(0));
@@ -491,7 +498,7 @@ fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
             compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
         ]),
         scan("auth"),
-        hole_relation("t.Y", &thresholds),
+        free_variable_relation("t.Y", &thresholds),
     );
     per_key.validate_structure().expect("per-key threshold");
     let pairs = Schema::new(vec![
@@ -505,12 +512,12 @@ fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
             compare(column(DST), CompareOpKind::Eq, column(WIDTH + 1)),
         ]),
         scan("auth"),
-        hole_relation("t.Y", &pairs),
+        free_variable_relation("t.Y", &pairs),
     );
     tuple.validate_structure().expect("tuple IN");
 }
 
-// ── 2.3 Lowering with holes ──────────────────────────────────────────
+// ── 2.3 Lowering with free variables ──────────────────────────────────────────
 
 /// T11. `host IN $Y` lowers to `Join{Semi, auth.host = Y.host, .., Y}`
 /// with no IN-list left, and `Y` is declared as a relation of `[host
@@ -518,8 +525,8 @@ fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
 /// result is a top-k, `[c, host]` (M1's binder tests), so that is column 1;
 /// ranked by `count(*)` over every `flows` row, it holds the heaviest hosts.
 #[tokio::test]
-async fn an_in_list_hole_lowers_to_a_semi_join() {
-    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+async fn an_in_list_free_variable_lowers_to_a_semi_join() {
+    let p = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
     let q2 = query(&p, "q2");
     let joins = joins_over(&q2.root, "triage.Y");
     assert_eq!(joins.len(), 1, "{:#?}", q2.root);
@@ -535,22 +542,22 @@ async fn an_in_list_hole_lowers_to_a_semi_join() {
         "an IN-list is left beside the join"
     );
     assert_eq!(
-        holes_of(&p, q2),
-        vec![Hole {
+        free_variables_of(&p, q2),
+        vec![FreeVariable {
             id: id("triage.Y"),
-            domain: HoleDomain::Relation {
+            domain: FreeVariableDomain::Relation {
                 schema: host_schema(),
                 max_rows: 3,
                 expected_rows: None,
                 holds_heaviest_values: true,
             },
-            bound_by: HoleSource::Upstream {
+            bound_by: FreeVariableSource::Upstream {
                 query_index: 0,
                 output_positions: vec![1],
             },
         }]
     );
-    assert!(holes_of(&p, query(&p, "q1")).is_empty());
+    assert!(free_variables_of(&p, query(&p, "q1")).is_empty());
 }
 
 /// No plan of any lowering fixture, in any planning mode, holds a query
@@ -558,7 +565,7 @@ async fn an_in_list_hole_lowers_to_a_semi_join() {
 #[tokio::test]
 async fn no_sentinel_or_query_parameter_reaches_any_plan() {
     // `max(host)` (q0 of `H_Q0`) has no update the executor runs over Utf8,
-    // so that fixture does not install (#1622); its holes plan as `THR_GT`'s
+    // so that fixture does not install (#1622); its free variables plan as `THR_GT`'s
     // do.
     for (name, text) in lowering_fixtures()
         .into_iter()
@@ -615,7 +622,7 @@ fn lowering_fixtures() -> Vec<(&'static str, String)> {
 /// T13. `host NOT IN $Y` lowers to an anti-join over a non-null relation.
 #[tokio::test]
 async fn not_in_lowers_to_an_anti_join() {
-    let p = with_holes(
+    let p = with_free_variables(
         "triage",
         &format!(
             "{TRIAGE_Q1}\n{}",
@@ -627,7 +634,7 @@ async fn not_in_lowers_to_an_anti_join() {
     let joins = joins_over(&q2.root, "triage.Y");
     assert_eq!(joins.len(), 1);
     assert_eq!(join_parts(&joins[0]).0, JoinKind::Anti);
-    let relations = hole_relations_in(&q2.root);
+    let relations = free_variable_relations_in(&q2.root);
     assert_eq!(relations.len(), 1);
     assert!(relations[0].2.fields.iter().all(|f| !f.nullable));
 }
@@ -638,11 +645,11 @@ const THR_LT_WRITTEN_LEFT: &str =
 const H_Q0: &str = "q0 EVERY 10s: ($H) := SELECT max(host) AS x FROM flows REQUIRE EXACT;";
 const H_EQ: &str = "q2: SELECT count(*) AS n FROM auth WHERE host = $H REQUIRE EXACT;";
 
-/// T14. A comparison hole is a semi-join with a one-row relation:
+/// T14. A comparison free variable is a semi-join with a one-row relation:
 /// `bytes > T.m` whichever side `$T` is written on, `host = H.x`.
 #[tokio::test]
-async fn comparison_holes_lower_to_one_row_semi_joins() {
-    for (binder, reader, hole, column_name, data_type, op, left_column) in [
+async fn comparison_free_variables_lower_to_one_row_semi_joins() {
+    for (binder, reader, free_variable, column_name, data_type, op, left_column) in [
         (
             THR_Q1,
             THR_GT,
@@ -671,9 +678,9 @@ async fn comparison_holes_lower_to_one_row_semi_joins() {
             HOST,
         ),
     ] {
-        let p = with_holes("thr", &format!("{binder}\n{reader}")).await;
+        let p = with_free_variables("thr", &format!("{binder}\n{reader}")).await;
         let q2 = query(&p, "q2");
-        let joins = joins_over(&q2.root, hole);
+        let joins = joins_over(&q2.root, free_variable);
         assert_eq!(joins.len(), 1, "{reader}");
         let (kind, pred, left, _) = join_parts(&joins[0]);
         assert_eq!(kind, JoinKind::Semi);
@@ -682,8 +689,8 @@ async fn comparison_holes_lower_to_one_row_semi_joins() {
             "{reader}: {pred:?}"
         );
         assert_eq!(
-            holes_of(&p, q2)[0].domain,
-            HoleDomain::Relation {
+            free_variables_of(&p, q2)[0].domain,
+            FreeVariableDomain::Relation {
                 schema: Schema::new(vec![Field::plain(column_name, data_type, false)]),
                 max_rows: 1,
                 expected_rows: None,
@@ -697,11 +704,11 @@ async fn comparison_holes_lower_to_one_row_semi_joins() {
 pub(super) const HAVING_T: &str =
     "q2: SELECT user, count(*) AS c FROM auth GROUP BY user HAVING count(*) > $T REQUIRE EXACT;";
 
-/// T15. A hole in HAVING is a semi-join above the aggregate, over its count
+/// T15. A free variable in HAVING is a semi-join above the aggregate, over its count
 /// column, and the conjunct is gone from `having`.
 #[tokio::test]
-async fn a_having_hole_lowers_above_the_aggregate() {
-    let p = with_holes("thr", &format!("{THR_Q1}\n{HAVING_T}")).await;
+async fn a_having_free_variable_lowers_above_the_aggregate() {
+    let p = with_free_variables("thr", &format!("{THR_Q1}\n{HAVING_T}")).await;
     let q2 = query(&p, "q2");
     let joins = joins_over(&q2.root, "thr.T");
     assert_eq!(joins.len(), 1);
@@ -735,14 +742,14 @@ const SAME_Y_TWICE: &str =
     "q2: SELECT count(*) AS n FROM auth WHERE host IN $Y AND dst IN $Y REQUIRE EXACT;";
 
 /// T16. One variable read twice is two semi-joins over one relation, one
-/// declared hole.
+/// declared free variable.
 #[tokio::test]
-async fn one_variable_read_twice_is_one_hole_relation() {
-    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{SAME_Y_TWICE}")).await;
+async fn one_variable_read_twice_is_one_free_variable_relation() {
+    let p = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{SAME_Y_TWICE}")).await;
     let q2 = query(&p, "q2");
     assert_eq!(joins_over(&q2.root, "triage.Y").len(), 2);
     assert_eq!(
-        holes_of(&p, q2)
+        free_variables_of(&p, q2)
             .iter()
             .map(|h| h.id.clone())
             .collect::<Vec<_>>(),
@@ -750,10 +757,10 @@ async fn one_variable_read_twice_is_one_hole_relation() {
     );
 }
 
-/// A hole under `OR` has no semi-join to stand for it: the intent is
-/// refused with `UnsupportedHoleShape`, its reason naming `OR`.
+/// A free variable under `OR` has no semi-join to stand for it: the intent is
+/// refused with `UnsupportedFreeVariableShape`, its reason naming `OR`.
 #[tokio::test]
-async fn unsupported_hole_shapes_are_refused_with_their_reason() {
+async fn unsupported_free_variable_shapes_are_refused_with_their_reason() {
     let text = intent_text(
         "triage",
         &format!(
@@ -762,72 +769,72 @@ async fn unsupported_hole_shapes_are_refused_with_their_reason() {
         ),
     );
     match lowered_text(&text).await {
-        Err(IntentError::UnsupportedHoleShape { query_id, reason }) => {
+        Err(IntentError::UnsupportedFreeVariableShape { query_id, reason }) => {
             assert_eq!(query_id, "q2");
             assert!(reason.contains("OR"), "{reason}");
         }
         Err(other) => panic!("another error: {other:?}"),
-        Ok(_) => panic!("a hole under OR was lowered"),
+        Ok(_) => panic!("a free variable under OR was lowered"),
     }
 }
 
-/// A choice in a query, its alternatives as values of the hole at slot
+/// A choice in a query, its alternatives as values of the free variable at slot
 /// `key` (`"k"` of a top-k, `"q"` of a quantile measure).
 pub(super) struct ChoiceAt<'a> {
     pub(super) query_id: &'a str,
     pub(super) key: &'a str,
-    pub(super) alternatives: Vec<(HoleValue, f64)>,
+    pub(super) alternatives: Vec<(FreeVariableValue, f64)>,
 }
 
 pub(super) const WINDOW_CHOICE: &str = "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
     WHERE ts > $now - {INTERVAL '5 minutes': 0.6, INTERVAL '1 hour': 0.4} GROUP BY host REQUIRE EXACT;";
 
 /// `queries` (intent `name`) with each query of `choices` as one query
-/// reading choice hole `{query_id}.c0`: its first alternative (`q7#0`) with
-/// the slot at `key` replaced by the hole, the hole declared with the
+/// reading choice free variable `{query_id}.c0`: its first alternative (`q7#0`) with
+/// the slot at `key` replaced by the free variable, the free variable declared with the
 /// choice's alternatives. The lowering plans each alternative as its own
-/// query; the memo and Pass 2 take a choice hole directly.
-pub(super) async fn with_choice_holes(
+/// query; the memo and Pass 2 take a choice free variable directly.
+pub(super) async fn with_choice_free_variables(
     name: &str,
     queries: &str,
     choices: &[ChoiceAt<'_>],
 ) -> Lowered {
-    let p = with_holes(name, queries).await;
+    let p = with_free_variables(name, queries).await;
     let mut lowered = Lowered {
         queries: Vec::new(),
-        holes: p.holes.clone(),
+        free_variables: p.free_variables.clone(),
     };
     for choice in choices {
         let first = query(&p, &format!("{}#0", choice.query_id));
         let pointer = pointer_to(&first.root, choice.key)
             .unwrap_or_else(|| panic!("no {} in {}", choice.key, choice.query_id));
-        let hole = format!("{}.c0", choice.query_id);
+        let free_variable = format!("{}.c0", choice.query_id);
         lowered.queries.push(LoweredQuery {
             query_id: choice.query_id.to_string(),
-            root: with_hole(&first.root, &pointer, &hole),
+            root: with_free_variable(&first.root, &pointer, &free_variable),
         });
         lowered
-            .holes
-            .push(self::choice(&hole, choice.alternatives.clone()));
+            .free_variables
+            .push(self::choice(&free_variable, choice.alternatives.clone()));
     }
     lowered
 }
 
-fn choice(hole: &str, alternatives: Vec<(HoleValue, f64)>) -> Hole {
-    Hole {
-        id: id(hole),
-        domain: HoleDomain::Choice {
+fn choice(free_variable: &str, alternatives: Vec<(FreeVariableValue, f64)>) -> FreeVariable {
+    FreeVariable {
+        id: id(free_variable),
+        domain: FreeVariableDomain::Choice {
             alternatives: alternatives
                 .into_iter()
                 .map(|(value, probability)| WeightedValue { value, probability })
                 .collect(),
         },
-        bound_by: HoleSource::Asker,
+        bound_by: FreeVariableSource::Asker,
     }
 }
 
-/// T23 (A3). `$Y` bound in two intents is two holes, `a.Y` and `b.Y`, and
-/// two hole relation groups in the memo over both.
+/// T23 (A3). `$Y` bound in two intents is two free variables, `a.Y` and `b.Y`, and
+/// two free variable relation groups in the memo over both.
 #[tokio::test]
 async fn variables_are_scoped_by_intent() {
     let one = |name: &str| intent_text(name, &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}"));
@@ -837,9 +844,10 @@ async fn variables_are_scoped_by_intent() {
         one("b").replace("q1 ", "q3 ").replace("q2:", "q4:")
     );
     let p = lowered_text(&text).await.unwrap();
-    let declared: BTreeSet<HoleId> = p.holes.iter().map(|h| h.id.clone()).collect();
+    let declared: BTreeSet<FreeVariableId> =
+        p.free_variables.iter().map(|h| h.id.clone()).collect();
     assert_eq!(declared, ids(&["a.Y", "b.Y"]));
-    assert_eq!(groups_of_kind(&memo(&p), "HoleRelation").len(), 2);
+    assert_eq!(groups_of_kind(&memo(&p), "FreeVariableRelation").len(), 2);
 }
 
 /// T24 (A8). An upstream's output position is the binder column (found
@@ -847,7 +855,7 @@ async fn variables_are_scoped_by_intent() {
 /// position: in a top-k `[c, h]`, `$H` is column 1 and `$C` column 0.
 #[tokio::test]
 async fn an_upstream_position_is_the_binder_column() {
-    let p = with_holes(
+    let p = with_free_variables(
         "t",
         "q1: ($H, $C) := SELECT host AS h, count(*) AS c FROM flows
              GROUP BY host ORDER BY c DESC LIMIT 5 REQUIRE EXACT;
@@ -857,8 +865,8 @@ async fn an_upstream_position_is_the_binder_column() {
     .await;
     for (reader, position) in [("q2", 1), ("q3", 0)] {
         assert_eq!(
-            holes_of(&p, query(&p, reader))[0].bound_by,
-            HoleSource::Upstream {
+            free_variables_of(&p, query(&p, reader))[0].bound_by,
+            FreeVariableSource::Upstream {
                 query_index: 0,
                 output_positions: vec![position],
             }
@@ -868,10 +876,10 @@ async fn an_upstream_position_is_the_binder_column() {
 
 // ── 2.4 Memo properties ─────────────────────────────────────────────────
 
-/// T25. Per hole shape, the root reads exactly the hole, every `Scan` group
-/// reads nothing, and the hole relation group reads its own id.
+/// T25. Per free variable shape, the root reads exactly the free variable, every `Scan` group
+/// reads nothing, and the free variable relation group reads its own id.
 #[tokio::test]
-async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
+async fn each_free_variable_shape_is_read_by_its_root_and_its_relation_only() {
     let cases: Vec<(&str, String, &str, &str)> = vec![
         (
             "triage",
@@ -892,23 +900,26 @@ async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
         ("thr", format!("{H_Q0}\n{H_EQ}"), "q2", "thr.H"),
         ("thr", format!("{THR_Q1}\n{HAVING_T}"), "q2", "thr.T"),
     ];
-    for (name, text, reader, hole) in cases {
-        let p = with_holes(name, &text).await;
+    for (name, text, reader, free_variable) in cases {
+        let p = with_free_variables(name, &text).await;
         let memo = memo(&p);
         assert_eq!(
             root_group(&memo, index_of(&p, reader))
                 .group_properties
-                .reads_holes,
-            ids(&[hole]),
+                .reads_free_variables,
+            ids(&[free_variable]),
             "{text}"
         );
         for scan in groups_of_kind(&memo, "Scan") {
-            assert!(scan.group_properties.reads_holes.is_empty(), "{text}");
+            assert!(
+                scan.group_properties.reads_free_variables.is_empty(),
+                "{text}"
+            );
         }
-        for relation in groups_of_kind(&memo, "HoleRelation") {
+        for relation in groups_of_kind(&memo, "FreeVariableRelation") {
             assert_eq!(
-                relation.group_properties.reads_holes,
-                ids(&[hole]),
+                relation.group_properties.reads_free_variables,
+                ids(&[free_variable]),
                 "{text}"
             );
         }
@@ -921,7 +932,7 @@ async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
             compare(column(BYTES), CompareOpKind::Gt, column(WIDTH + 1)),
         ]),
         scan("auth"),
-        hole_relation(
+        free_variable_relation(
             "t.Y",
             &Schema::new(vec![
                 Field::plain("host", DataType::Utf8, false),
@@ -931,25 +942,28 @@ async fn each_hole_shape_is_read_by_its_root_and_its_relation_only() {
     );
     let memo = memo_of(
         vec![QueryRoot::Operator(per_key.clone())],
-        &[relation_hole("t.Y", &per_key.operator.children()[1].schema)],
+        &[relation_free_variable(
+            "t.Y",
+            &per_key.operator.children()[1].schema,
+        )],
     );
     assert_eq!(
-        root_group(&memo, 0).group_properties.reads_holes,
+        root_group(&memo, 0).group_properties.reads_free_variables,
         ids(&["t.Y"])
     );
 }
 
-/// A hole relation `id` of `schema`, up to 3 rows, bound by query 0.
-pub(super) fn relation_hole(hole: &str, schema: &Schema) -> Hole {
-    Hole {
-        id: id(hole),
-        domain: HoleDomain::Relation {
+/// A free variable relation `id` of `schema`, up to 3 rows, bound by query 0.
+pub(super) fn relation_free_variable(free_variable: &str, schema: &Schema) -> FreeVariable {
+    FreeVariable {
+        id: id(free_variable),
+        domain: FreeVariableDomain::Relation {
             schema: schema.clone(),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: (0..schema.fields.len()).collect(),
         },
@@ -969,8 +983,12 @@ fn node_of_kind(root: &Rc<OperatorNode>, kind: &str) -> Rc<OperatorNode> {
 }
 
 /// `node` with its own slot under JSON key `key` (e.g. `range`, under the
-/// operator variant `variant`) replaced by a hole.
-fn hole_at(node: &Rc<OperatorNode>, key_path: &str, hole: &str) -> Rc<OperatorNode> {
+/// operator variant `variant`) replaced by a free variable.
+fn free_variable_at(
+    node: &Rc<OperatorNode>,
+    key_path: &str,
+    free_variable: &str,
+) -> Rc<OperatorNode> {
     let (first, rest) = key_path.split_once('/').unwrap_or((key_path, ""));
     let base = pointer_to(node, first).unwrap_or_else(|| panic!("no {first} in {node:#?}"));
     let pointer = if rest.is_empty() {
@@ -978,14 +996,14 @@ fn hole_at(node: &Rc<OperatorNode>, key_path: &str, hole: &str) -> Rc<OperatorNo
     } else {
         format!("{base}/{rest}")
     };
-    with_hole(node, &pointer, hole)
+    with_free_variable(node, &pointer, free_variable)
 }
 
-/// T26. Every slot field is read by `own_holes`: a node with a hole only
-/// in that field reads exactly that hole; a hole relation reads its own
+/// T26. Every slot field is read by `own_free_variables`: a node with a free variable only
+/// in that field reads exactly that free variable; a free variable relation reads its own
 /// id; a join over it reads nothing itself.
 #[tokio::test]
-async fn own_holes_covers_every_slot_field() {
+async fn own_free_variables_covers_every_slot_field() {
     let window = node_of_kind(
         &lowered_sql("SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host").await,
         "TimeRange",
@@ -1018,26 +1036,30 @@ async fn own_holes_covers_every_slot_field() {
         (&quantile, "Aggregate/measures/0/q"),
         (&top_k, "Aggregate/measures/0/k"),
     ] {
-        let holed = hole_at(node, key_path, "x.c0");
-        assert_eq!(holed.operator.own_holes(), ids(&["x.c0"]), "{key_path}");
+        let with_free_variable = free_variable_at(node, key_path, "x.c0");
+        assert_eq!(
+            with_free_variable.operator.own_free_variables(),
+            ids(&["x.c0"]),
+            "{key_path}"
+        );
         assert!(
-            node.operator.own_holes().is_empty(),
-            "{key_path} without a hole"
+            node.operator.own_free_variables().is_empty(),
+            "{key_path} without a free variable"
         );
     }
     let semi = auth_semi_join_y("triage.Y");
-    assert!(semi.operator.own_holes().is_empty());
+    assert!(semi.operator.own_free_variables().is_empty());
     assert_eq!(
-        semi.operator.children()[1].operator.own_holes(),
+        semi.operator.children()[1].operator.own_free_variables(),
         ids(&["triage.Y"])
     );
 }
 
-/// T27. A group reads the holes of the groups its scalars reference: the
+/// T27. A group reads the free variables of the groups its scalars reference: the
 /// subquery's group reads `{Y}`, the root `{Y, T}`.
 #[tokio::test]
-async fn reads_holes_unions_inputs_and_scalar_subqueries() {
-    let p = with_holes(
+async fn reads_free_variables_unions_inputs_and_scalar_subqueries() {
+    let p = with_free_variables(
         "triage",
         &format!(
             "{TRIAGE_Q1}
@@ -1051,12 +1073,12 @@ async fn reads_holes_unions_inputs_and_scalar_subqueries() {
     assert_eq!(
         root_group(&memo, index_of(&p, "q2"))
             .group_properties
-            .reads_holes,
+            .reads_free_variables,
         ids(&["triage.Y", "triage.T"])
     );
     assert!(
         memo.groups().iter().any(|g| {
-            g.group_properties.reads_holes == ids(&["triage.Y"])
+            g.group_properties.reads_free_variables == ids(&["triage.Y"])
                 && g.group_properties.scanned_sources.iter().all(|s| {
                     *s == Source::Table {
                         table_ref: "flows".into(),
@@ -1068,7 +1090,7 @@ async fn reads_holes_unions_inputs_and_scalar_subqueries() {
 }
 
 /// T28 (A10). Binding times: `Planning` for `VALUES`, `Ingestion` for a
-/// scan and a window over `now()`, `Round` above an upstream-bound hole,
+/// scan and a window over `now()`, `Round` above an upstream-bound free variable,
 /// `Ask` above an asker-bound one, and `Ask` beats `Round`.
 #[tokio::test]
 async fn binding_time_is_the_latest_input() {
@@ -1090,7 +1112,7 @@ async fn binding_time_is_the_latest_input() {
     );
     assert_eq!(bt(&scanned, 0), BindingTime::Ingestion);
 
-    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
+    let p = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
     let triage = memo(&p);
     assert_eq!(bt(&triage, index_of(&p, "q2")), BindingTime::Round);
     for scan in groups_of_kind(&triage, "Scan") {
@@ -1102,13 +1124,16 @@ async fn binding_time_is_the_latest_input() {
         key: "range",
         alternatives: vec![
             (
-                HoleValue::WindowRange(Duration::from_secs(minutes * 60)),
+                FreeVariableValue::WindowRange(Duration::from_secs(minutes * 60)),
                 0.5,
             ),
-            (HoleValue::WindowRange(Duration::from_secs(3600)), 0.5),
+            (
+                FreeVariableValue::WindowRange(Duration::from_secs(3600)),
+                0.5,
+            ),
         ],
     };
-    let p = with_choice_holes(
+    let p = with_choice_free_variables(
         "w",
         "q5 EVERY 10s: SELECT host, sum(bytes) FROM flows
          WHERE ts > $now - {INTERVAL '5 minutes': 0.5, INTERVAL '1 hour': 0.5} GROUP BY host REQUIRE EXACT;",
@@ -1121,14 +1146,14 @@ async fn binding_time_is_the_latest_input() {
         "INTERVAL '10 minutes'",
         "{INTERVAL '10 minutes': 0.5, INTERVAL '1 hour': 0.5}",
     );
-    let mut p = with_choice_holes(
+    let mut p = with_choice_free_variables(
         "triage",
         &format!("{TRIAGE_Q1}\n{both_kinds}"),
         &[window_choice(10)],
     )
     .await;
-    // q1, then q5 reading both holes.
-    let q1 = query(&with_holes("triage", TRIAGE_Q1).await, "q1")
+    // q1, then q5 reading both free variables.
+    let q1 = query(&with_free_variables("triage", TRIAGE_Q1).await, "q1")
         .root
         .clone();
     p.queries.insert(
@@ -1145,7 +1170,7 @@ async fn binding_time_is_the_latest_input() {
     let joins = groups_of_kind(&memo, "Join");
     assert_eq!(joins.len(), 1);
     assert_eq!(joins[0].group_properties.binding_time, BindingTime::Ask);
-    let relations = groups_of_kind(&memo, "HoleRelation");
+    let relations = groups_of_kind(&memo, "FreeVariableRelation");
     assert_eq!(
         relations[0].group_properties.binding_time,
         BindingTime::Round
@@ -1153,7 +1178,7 @@ async fn binding_time_is_the_latest_input() {
 }
 
 /// T29 (I4, I5). The union rule and monotone binding times hold on every
-/// group of hole-free memos too (the helper `memo_of` checks every memo of
+/// group of memos without free variables too (the helper `memo_of` checks every memo of
 /// this file).
 #[tokio::test]
 async fn properties_are_monotone_on_every_group() {
@@ -1164,16 +1189,16 @@ async fn properties_are_monotone_on_every_group() {
         memo_of(vec![QueryRoot::Operator(lowered_sql(sql).await)], &[]);
     }
     for (name, text) in lowering_fixtures() {
-        memo(&with_holes(name, &text).await);
+        memo(&with_free_variables(name, &text).await);
     }
 }
 
-/// T30 (I2). A hole-free subtree under a hole query is shared with
-/// hole-free queries: one `Scan(auth)` group reached by both, reading
+/// T30 (I2). A subtree without free variables under a query with free variables is
+/// shared with queries without free variables: one `Scan(auth)` group reached by both, reading
 /// nothing, bound at ingestion.
 #[tokio::test]
-async fn a_hole_free_subtree_is_shared_with_hole_free_queries() {
-    let p = with_holes(
+async fn a_subtree_without_free_variables_is_shared_with_queries_without_them() {
+    let p = with_free_variables(
         "triage",
         &format!(
             "{TRIAGE_Q1}\n{TRIAGE_Q2}\nq3 EVERY 10s: SELECT host, count(*) FROM auth GROUP BY host REQUIRE EXACT;"
@@ -1192,22 +1217,25 @@ async fn a_hole_free_subtree_is_shared_with_hole_free_queries() {
     assert_eq!(auth_scans.len(), 1);
     let reached: BTreeSet<usize> = auth_scans[0].reached_by_queries().iter().copied().collect();
     assert!(reached.contains(&index_of(&p, "q2")) && reached.contains(&index_of(&p, "q3")));
-    assert!(auth_scans[0].group_properties.reads_holes.is_empty());
+    assert!(auth_scans[0]
+        .group_properties
+        .reads_free_variables
+        .is_empty());
     assert_eq!(
         auth_scans[0].group_properties.binding_time,
         BindingTime::Ingestion
     );
 }
 
-/// Two readers of one hole over different windows (10 minutes and 1 hour)
-/// share the scan and the hole relation; the semi-join sits above each
+/// Two readers of one free variable over different windows (10 minutes and 1 hour)
+/// share the scan and the free variable relation; the semi-join sits above each
 /// window, so there is one join group per window, each bound each round.
 #[tokio::test]
-async fn a_hole_shared_by_two_windows_shares_its_scan_and_relation() {
+async fn a_free_variable_shared_by_two_windows_shares_its_scan_and_relation() {
     let hour = TRIAGE_Q2
         .replace("q2:", "q3:")
         .replace("INTERVAL '10 minutes'", "INTERVAL '1 hour'");
-    let p = with_holes("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}\n{hour}")).await;
+    let p = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}\n{hour}")).await;
     let memo = memo(&p);
     let joins = groups_of_kind(&memo, "Join");
     assert_eq!(joins.len(), 2, "one auth ⋉ Y group per window");
@@ -1215,7 +1243,7 @@ async fn a_hole_shared_by_two_windows_shares_its_scan_and_relation() {
         .iter()
         .all(|join| join.group_properties.binding_time == BindingTime::Round));
     for shared in [
-        groups_of_kind(&memo, "HoleRelation"),
+        groups_of_kind(&memo, "FreeVariableRelation"),
         groups_of_kind(&memo, "Scan")
             .into_iter()
             .filter(|g| {
@@ -1238,90 +1266,106 @@ fn expressions(memo: &Memo) -> Vec<Value> {
         .collect()
 }
 
-/// T32 (I2). What a hole may hold is not part of the expression: one root
+/// T32 (I2). What a free variable may hold is not part of the expression: one root
 /// with `Y` declared at most 3 or at most 10 rows gives the same groups.
 #[test]
-fn hole_domains_do_not_split_groups() {
+fn free_variable_domains_do_not_split_groups() {
     let root = QueryRoot::Operator(auth_semi_join_y("triage.Y"));
-    let mut small = relation_hole("triage.Y", &host_schema());
+    let mut small = relation_free_variable("triage.Y", &host_schema());
     let mut large = small.clone();
-    if let HoleDomain::Relation { max_rows, .. } = &mut large.domain {
+    if let FreeVariableDomain::Relation { max_rows, .. } = &mut large.domain {
         *max_rows = 10;
     }
-    small.bound_by = HoleSource::Asker;
-    large.bound_by = HoleSource::Asker;
+    small.bound_by = FreeVariableSource::Asker;
+    large.bound_by = FreeVariableSource::Asker;
     let a = memo_of(vec![root.clone()], &[small]);
     let b = memo_of(vec![root], &[large]);
     assert_eq!(expressions(&a), expressions(&b));
 }
 
-/// T33 (I2). Two holes with equal domains are two groups each: identity is
+/// T33 (I2). Two free variables with equal domains are two groups each: identity is
 /// the id, never the domain.
 #[test]
-fn different_holes_with_equal_domains_are_different_groups() {
+fn different_free_variables_with_equal_domains_are_different_groups() {
     let y = auth_semi_join_y("a.Y");
     let z = auth_semi_join_y("a.Z");
-    let hole = |name: &str| Hole {
-        bound_by: HoleSource::Asker,
-        ..relation_hole(name, &host_schema())
+    let free_variable = |name: &str| FreeVariable {
+        bound_by: FreeVariableSource::Asker,
+        ..relation_free_variable(name, &host_schema())
     };
     let memo = memo_of(
         vec![QueryRoot::Operator(y), QueryRoot::Operator(z)],
-        &[hole("a.Y"), hole("a.Z")],
+        &[free_variable("a.Y"), free_variable("a.Z")],
     );
-    assert_eq!(groups_of_kind(&memo, "HoleRelation").len(), 2);
+    assert_eq!(groups_of_kind(&memo, "FreeVariableRelation").len(), 2);
     assert_eq!(groups_of_kind(&memo, "Join").len(), 2);
     assert_eq!(groups_of_kind(&memo, "Scan").len(), 1);
 }
 
-pub(super) fn window_hole(hole: &str) -> Hole {
+pub(super) fn window_free_variable(free_variable: &str) -> FreeVariable {
     choice(
-        hole,
+        free_variable,
         vec![
-            (HoleValue::WindowRange(Duration::from_secs(300)), 0.5),
-            (HoleValue::WindowRange(Duration::from_secs(3600)), 0.5),
+            (
+                FreeVariableValue::WindowRange(Duration::from_secs(300)),
+                0.5,
+            ),
+            (
+                FreeVariableValue::WindowRange(Duration::from_secs(3600)),
+                0.5,
+            ),
         ],
     )
 }
 
-/// T34 (I2). `TimeRange{Hole(W)}` and `TimeRange{Value(5m)}` are two
+/// T34 (I2). `TimeRange{FreeVariable(W)}` and `TimeRange{Value(5m)}` are two
 /// groups, though 5 min is one of `W`'s values.
 #[tokio::test]
-async fn a_hole_and_a_value_are_different_groups() {
+async fn a_free_variable_and_a_value_are_different_groups() {
     let root = lowered_sql(
         "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
     )
     .await;
-    let holed = hole_at(&root, "TimeRange/range", "w.c0");
+    let with_free_variable = free_variable_at(&root, "TimeRange/range", "w.c0");
     let memo = memo_of(
-        vec![QueryRoot::Operator(root), QueryRoot::Operator(holed)],
-        &[window_hole("w.c0")],
+        vec![
+            QueryRoot::Operator(root),
+            QueryRoot::Operator(with_free_variable),
+        ],
+        &[window_free_variable("w.c0")],
     );
     assert_eq!(groups_of_kind(&memo, "TimeRange").len(), 2);
 }
 
-/// T35 (I6, I7). A hole no declaration names, a window hole declared as a
+/// T35 (I6, I7). A free variable no declaration names, a window free variable declared as a
 /// quantile level, and a relation declared with another schema are
 /// refused.
 #[tokio::test]
-async fn undeclared_or_mistyped_holes_are_refused() {
+async fn undeclared_or_mistyped_free_variables_are_refused() {
     let root = lowered_sql(
         "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
     )
     .await;
-    let holed = QueryRoot::Operator(hole_at(&root, "TimeRange/range", "w.c0"));
-    let memo =
-        |holes: &[Hole]| memo_of_queries(std::slice::from_ref(&holed), &[None], &data(), holes);
+    let with_free_variable =
+        QueryRoot::Operator(free_variable_at(&root, "TimeRange/range", "w.c0"));
+    let memo = |free_variables: &[FreeVariable]| {
+        memo_of_queries(
+            std::slice::from_ref(&with_free_variable),
+            &[None],
+            &data(),
+            free_variables,
+        )
+    };
     assert!(
-        matches!(memo(&[]), Err(MemoGroupError::UndeclaredHole(ref h)) if *h == id("w.c0")),
+        matches!(memo(&[]), Err(MemoGroupError::UndeclaredFreeVariable(ref h)) if *h == id("w.c0")),
         "{:?}",
         memo(&[]).map(|_| ())
     );
-    let quantile = choice("w.c0", vec![(HoleValue::QuantileLevel(0.5), 1.0)]);
+    let quantile = choice("w.c0", vec![(FreeVariableValue::QuantileLevel(0.5), 1.0)]);
     assert!(
-        matches!(memo(&[quantile]), Err(MemoGroupError::HoleKindMismatch { ref hole, .. }) if *hole == id("w.c0")),
+        matches!(memo(&[quantile]), Err(MemoGroupError::FreeVariableKindMismatch { ref free_variable, .. }) if *free_variable == id("w.c0")),
     );
-    let other_schema = relation_hole(
+    let other_schema = relation_free_variable(
         "triage.Y",
         &Schema::new(vec![Field::plain("host", DataType::Int64, false)]),
     );
@@ -1332,13 +1376,13 @@ async fn undeclared_or_mistyped_holes_are_refused() {
             &data(),
             &[other_schema]
         ),
-        Err(MemoGroupError::HoleKindMismatch { .. })
+        Err(MemoGroupError::FreeVariableKindMismatch { .. })
     ));
 }
 
-/// The hole-free memos T36 compares with their pre-change form: a PromQL
+/// The memos without free variables T36 compares with their pre-change form: a PromQL
 /// rate, an SQL rollup, and the triage intent's binder).
-async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
+async fn roots_without_free_variables() -> Vec<(&'static str, Vec<QueryRoot>)> {
     let promql: PlanningWorkload = serde_json::from_value(json!({
         "query_workload": {"language": "promql", "query_batch": null, "repeating_queries": [{
             "query": "sum by (job) (rate(http_requests_total[5m]))",
@@ -1356,7 +1400,7 @@ async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
         QueryRoot::Operator(lowered_sql("SELECT host, count(*) FROM auth GROUP BY host").await),
     ];
     let triage = vec![QueryRoot::Operator(
-        query(&with_holes("triage", TRIAGE_Q1).await, "q1")
+        query(&with_free_variables("triage", TRIAGE_Q1).await, "q1")
             .root
             .clone(),
     )];
@@ -1372,26 +1416,26 @@ async fn hole_free_roots() -> Vec<(&'static str, Vec<QueryRoot>)> {
 
 const BASELINE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/holes_step2_hole_free_memos.json"
+    "/tests/fixtures/free_variables_step2_memos_without_free_variables.json"
 );
 
-/// T36 (I3, I8). Memos without holes are unchanged: every group reads no
-/// hole and is bound at ingestion when it scans a source, else at
+/// T36 (I3, I8). Memos without free variables are unchanged: every group reads no
+/// free variable and is bound at ingestion when it scans a source, else at
 /// planning; the groups' expressions, in id order, equal the pre-change
-/// dump in `tests/fixtures/holes_step2_hole_free_memos.json` (written from
-/// the base branch with `ASAP_WRITE_HOLES_BASELINE=1`).
+/// dump in `tests/fixtures/free_variables_step2_memos_without_free_variables.json` (written from
+/// the base branch with `ASAP_WRITE_FREE_VARIABLES_BASELINE=1`).
 #[tokio::test]
-async fn memos_without_holes_are_unchanged() {
+async fn memos_without_free_variables_are_unchanged() {
     let mut memos = Vec::new();
     let mut dump = serde_json::Map::new();
-    for (name, roots) in hole_free_roots().await {
+    for (name, roots) in roots_without_free_variables().await {
         let targets = vec![None; roots.len()];
         let memo = memo_of_queries(&roots, &targets, &data(), &[]).expect("a valid memo");
         dump.insert(name.to_string(), Value::Array(expressions(&memo)));
         memos.push((name, memo));
     }
     let dump = Value::Object(dump);
-    if std::env::var_os("ASAP_WRITE_HOLES_BASELINE").is_some() {
+    if std::env::var_os("ASAP_WRITE_FREE_VARIABLES_BASELINE").is_some() {
         std::fs::write(BASELINE, serde_json::to_string_pretty(&dump).unwrap()).unwrap();
     }
     let baseline: Value =
@@ -1400,7 +1444,7 @@ async fn memos_without_holes_are_unchanged() {
     for (name, memo) in memos {
         for (index, g) in memo.groups().iter().enumerate() {
             assert!(
-                g.group_properties.reads_holes.is_empty(),
+                g.group_properties.reads_free_variables.is_empty(),
                 "{name} group {index}"
             );
             let expected = if g.group_properties.scanned_sources.is_empty() {
@@ -1417,20 +1461,20 @@ async fn memos_without_holes_are_unchanged() {
     }
 }
 
-// ── 2.5 The planner never plans a hole ──────────────────────────────────
+// ── 2.5 The planner never plans a free variable ──────────────────────────────────
 
-/// T37 (I9). A hole that reaches Stages 1 to 3 is refused with an error,
-/// never a panic and never read as a value: a semi-join over a hole
-/// relation, and a window whose range is a hole.
+/// T37 (I9). A free variable that reaches Stages 1 to 3 is refused with an error,
+/// never a panic and never read as a value: a semi-join over a free variable
+/// relation, and a window whose range is a free variable.
 #[tokio::test]
-async fn planning_a_hole_is_refused_cleanly() {
+async fn planning_a_free_variable_is_refused_cleanly() {
     let window = lowered_sql(
         "SELECT host, sum(bytes) FROM flows WHERE ts > now() - INTERVAL '5 minutes' GROUP BY host",
     )
     .await;
     let roots = [
         auth_semi_join_y("triage.Y"),
-        hole_at(&window, "TimeRange/range", "w.c0"),
+        free_variable_at(&window, "TimeRange/range", "w.c0"),
     ];
     for root in roots {
         let workload: PlanningWorkload = serde_json::from_value(json!({
@@ -1451,20 +1495,20 @@ async fn planning_a_hole_is_refused_cleanly() {
             )
             .map(|_| ())
         }));
-        let result = outcome.expect("planning a hole must not panic");
-        assert!(result.is_err(), "a hole was planned");
+        let result = outcome.expect("planning a free variable must not panic");
+        assert!(result.is_err(), "a free variable was planned");
     }
 }
 
-/// T45 (the asker case, design "Holes bound by the asker"). A row hole no
+/// T45 (the asker case, design "Free variables bound by the asker"). A row free variable no
 /// query of the intent binds is bound by the asker at each ask: `host =
 /// $H` with `$H` unbound is a semi-join with a one-row relation of
 /// `[host Utf8]`, `max_rows` 1, `expected_rows` 1, bound by `Asker`, and
 /// the root's binding time is `Ask`, not `Round`. SIL refuses an unbound
 /// variable today (`SilError::UnboundVariable`).
 #[tokio::test]
-async fn an_unbound_variable_is_a_row_hole_the_asker_binds() {
-    let p = with_holes(
+async fn an_unbound_variable_is_a_row_free_variable_the_asker_binds() {
+    let p = with_free_variables(
         "a",
         "q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H REQUIRE EXACT;",
     )
@@ -1479,16 +1523,16 @@ async fn an_unbound_variable_is_a_row_hole_the_asker_binds() {
         "{pred:?}"
     );
     assert_eq!(
-        holes_of(&p, q2),
-        vec![Hole {
+        free_variables_of(&p, q2),
+        vec![FreeVariable {
             id: id("a.H"),
-            domain: HoleDomain::Relation {
+            domain: FreeVariableDomain::Relation {
                 schema: host_schema(),
                 max_rows: 1,
                 expected_rows: Some(1),
                 holds_heaviest_values: false,
             },
-            bound_by: HoleSource::Asker,
+            bound_by: FreeVariableSource::Asker,
         }]
     );
     let memo = memo(&p);
@@ -1503,7 +1547,7 @@ async fn an_unbound_variable_is_a_row_hole_the_asker_binds() {
 /// anti-join on `host = Y.host` alone would keep.
 #[tokio::test]
 async fn not_in_over_a_nullable_column_drops_its_nulls() {
-    let p = with_holes(
+    let p = with_free_variables(
         "triage",
         &format!(
             "{TRIAGE_Q1}\nq2: SELECT count(*) AS n FROM events WHERE host NOT IN $Y REQUIRE EXACT;"
@@ -1532,7 +1576,7 @@ async fn not_in_over_a_nullable_column_drops_its_nulls() {
 /// `bytes > $H` gives a Float64 relation `[bytes]`.
 #[tokio::test]
 async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
-    let p = with_holes(
+    let p = with_free_variables(
         "a",
         "q1 EVERY 10s: ($P, _) := SELECT port, count(*) AS c FROM packets
              GROUP BY port ORDER BY c DESC LIMIT 3 REQUIRE EXACT;
@@ -1540,23 +1584,23 @@ async fn an_asker_variable_takes_the_type_of_its_own_comparison() {
     )
     .await;
     let q2 = query(&p, "q2");
-    let asker = holes_of(&p, q2)
+    let asker = free_variables_of(&p, q2)
         .into_iter()
-        .find(|hole| hole.id == id("a.H"))
-        .expect("the asker's hole");
+        .find(|free_variable| free_variable.id == id("a.H"))
+        .expect("the asker's free variable");
     assert_eq!(
         asker.domain,
-        HoleDomain::Relation {
+        FreeVariableDomain::Relation {
             schema: Schema::new(vec![Field::plain("bytes", DataType::Float64, false)]),
             max_rows: 1,
             expected_rows: Some(1),
             holds_heaviest_values: false,
         }
     );
-    assert_eq!(asker.bound_by, HoleSource::Asker);
+    assert_eq!(asker.bound_by, FreeVariableSource::Asker);
 }
 
-// ── Step 3: sizing a hole by its largest value ─────────────────────────────
+// ── Step 3: sizing a free variable by its largest value ─────────────────────────────
 
 /// Pass 1 and Pass 2 (every listed θ) over the memo of `lowered`, each query
 /// with accuracy target `target` (the one its `REQUIRE` clause states),
@@ -1584,55 +1628,55 @@ pub(super) fn sized_with_targets(
         .map(|q| QueryRoot::Operator(q.root.clone()))
         .collect();
     let targets: Vec<Option<AccuracyTarget>> = targets.iter().cloned().map(Some).collect();
-    passes_1_and_2(&roots, &targets, &lowered.holes, data, evidence)
+    passes_1_and_2(&roots, &targets, &lowered.free_variables, data, evidence)
 }
 
-/// [`passes_1_and_2`] over the one query `root` under `target` with hole
-/// table `holes`, over [`data`], with no measured accuracy.
+/// [`passes_1_and_2`] over the one query `root` under `target` with free variable
+/// table `free_variables`, over [`data`], with no measured accuracy.
 pub(super) fn passes_over_root(
     root: Rc<OperatorNode>,
     target: AccuracyTarget,
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
 ) -> LogicalASAPMemoCandidates {
     passes_1_and_2(
         &[QueryRoot::Operator(root)],
         &[Some(target)],
-        holes,
+        free_variables,
         &data(),
         &NoMeasuredGuarantees,
     )
 }
 
 /// Pass 1 and Pass 2 (every listed θ) over the memo of `roots` with
-/// `targets` and hole table `holes`, over `data`, with `evidence`; every
+/// `targets` and free variable table `free_variables`, over `data`, with `evidence`; every
 /// query every 10 s.
 pub(super) fn passes_1_and_2(
     roots: &[QueryRoot],
     targets: &[Option<AccuracyTarget>],
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
     data: &DataWorkload,
     evidence: &dyn AccuracyEvidence,
 ) -> LogicalASAPMemoCandidates {
     passes_1_and_2_serving(
         roots,
         targets,
-        holes,
+        free_variables,
         data,
         evidence,
-        HoleServing::StaticStates,
+        FreeVariableServing::StaticStates,
     )
 }
 
-/// [`passes_1_and_2`] with Pass 2 under `hole_serving`.
+/// [`passes_1_and_2`] with Pass 2 under `free_variable_serving`.
 pub(super) fn passes_1_and_2_serving(
     roots: &[QueryRoot],
     targets: &[Option<AccuracyTarget>],
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
     data: &DataWorkload,
     evidence: &dyn AccuracyEvidence,
-    hole_serving: HoleServing,
+    free_variable_serving: FreeVariableServing,
 ) -> LogicalASAPMemoCandidates {
-    let memo = memo_of_queries(roots, targets, data, holes).expect("a valid memo");
+    let memo = memo_of_queries(roots, targets, data, free_variables).expect("a valid memo");
     let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
     let entry = QueryWorkloadEntry::from(&RepeatingEntry {
         query: Query("q".into()),
@@ -1657,7 +1701,7 @@ pub(super) fn passes_1_and_2_serving(
         evidence,
         &[],
         every_theta,
-        hole_serving,
+        free_variable_serving,
     )
     .expect("Pass 2 runs")
 }
@@ -1689,17 +1733,17 @@ pub(super) fn kept_parameters(logical: &LogicalASAPMemoCandidates) -> Vec<Sketch
         .collect()
 }
 
-/// T49. A `k` hole is sized by its largest `k`: Pass 1 builds the top-k as
+/// T49. A `k` free variable is sized by its largest `k`: Pass 1 builds the top-k as
 /// for `LIMIT 50`, so Pass 2's heap check prunes exactly the listed heaps
 /// smaller than 50 (the listed sizes are 10, 20, 50, …, 10 000), and for
 /// `{3, 20}` those smaller than 20. (Under any target a top-k ranked by
 /// estimates accepts no error metric, so the metric rule prunes every heap
 /// too; the heap check is the one that names `k`.)
 #[tokio::test]
-async fn a_top_k_hole_prunes_the_heaps_smaller_than_its_largest_k() {
+async fn a_top_k_free_variable_prunes_the_heaps_smaller_than_its_largest_k() {
     const HEAPS: [u32; 10] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000];
     for (limit, largest) in [("{3: 0.5, 50: 0.5}", 50), ("{3: 0.5, 20: 0.5}", 20)] {
-        let p = with_choice_holes(
+        let p = with_choice_free_variables(
             "w",
             &format!(
                 "q7 EVERY 10s: SELECT host, count(*) AS c FROM flows GROUP BY host
@@ -1709,8 +1753,8 @@ async fn a_top_k_hole_prunes_the_heaps_smaller_than_its_largest_k() {
                 query_id: "q7",
                 key: "k",
                 alternatives: vec![
-                    (HoleValue::RowCount(3), 0.5),
-                    (HoleValue::RowCount(largest as usize), 0.5),
+                    (FreeVariableValue::RowCount(3), 0.5),
+                    (FreeVariableValue::RowCount(largest as usize), 0.5),
                 ],
             }],
         )
@@ -1768,15 +1812,15 @@ fn quantile_levels(query_id: &str, p05: f64) -> ChoiceAt<'_> {
         query_id,
         key: "q",
         alternatives: vec![
-            (HoleValue::QuantileLevel(0.5), p05),
-            (HoleValue::QuantileLevel(0.99), 1.0 - p05),
+            (FreeVariableValue::QuantileLevel(0.5), p05),
+            (FreeVariableValue::QuantileLevel(0.99), 1.0 - p05),
         ],
     }
 }
 
 /// [`quantile_choice`] as one query `q6` reading its level choice `q6.c0`.
 async fn with_quantile_choice(require: &str) -> Lowered {
-    with_choice_holes(
+    with_choice_free_variables(
         "w",
         &quantile_choice(require),
         &[quantile_levels("q6", 0.3)],
@@ -1796,14 +1840,14 @@ fn kll_ks(kept: &[SketchParams]) -> Vec<u32> {
         .collect()
 }
 
-/// T55. A quantile-level hole keeps the builds whose guarantee holds for
+/// T55. A quantile-level free variable keeps the builds whose guarantee holds for
 /// every level: KLL's rank error (`2.296 / k^0.9723`: 0.0199 at k 132,
 /// 0.0100 at k 269) and DDSketch's relative error (`alpha`) do not depend
 /// on `q`. Under rank 0.01 the kept KLL builds are k 269, 547, 1404 and
 /// 2863 and no DDSketch; under relative 0.01 the kept DDSketch builds are
 /// alpha 0.01, 0.005, 0.002 and 0.001 and no KLL.
 #[tokio::test]
-async fn a_quantile_level_hole_keeps_the_builds_that_hold_for_every_level() {
+async fn a_quantile_level_free_variable_keeps_the_builds_that_hold_for_every_level() {
     let rank = AccuracyTarget::max_error(0.01)
         .failure_probability(0.05)
         .accuracy_metric(AccuracyMetric::Rank);
@@ -1847,14 +1891,14 @@ async fn a_quantile_level_hole_keeps_the_builds_that_hold_for_every_level() {
 }
 
 /// T67. Measured accuracy is checked at every level of a quantile-level
-/// hole, not only at the largest one Pass 1 sizes the readout by. The
+/// free variable, not only at the largest one Pass 1 sizes the readout by. The
 /// deployment measured KLL k = 547 at rank error 0.008 for the 0.99
 /// quantile but 0.012 for the 0.5 quantile (δ = 0.01): under rank 0.01 the
 /// 0.5 alternative would miss, so k 547 is not kept. k 269, 1404 and 2863
 /// have no measurement and keep their theoretical guarantee (0.0100 at
 /// k 269), which does not depend on the level.
 #[tokio::test]
-async fn measured_accuracy_is_checked_at_every_level_of_a_quantile_level_hole() {
+async fn measured_accuracy_is_checked_at_every_level_of_a_quantile_level_free_variable() {
     let measured_at = |q: f64, error: f64| MeasuredAccuracyEntry {
         sketch: SketchParams::Kll { k: 547 },
         statistic: SketchStatistic::Quantile { q },
@@ -1907,7 +1951,7 @@ async fn a_level_is_dropped_only_when_its_builds_match_a_stricter_one_at_every_l
             .failure_probability(0.05)
             .accuracy_metric(AccuracyMetric::Rank)
     };
-    let p = with_choice_holes(
+    let p = with_choice_free_variables(
         "w",
         "q6 EVERY 10s: SELECT approx_percentile_cont(bytes, {0.5: 0.3, 0.99: 0.7}) AS p
             FROM flows REQUIRE ERROR rank <= 0.009 DELTA 0.05;

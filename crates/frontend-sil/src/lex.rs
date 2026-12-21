@@ -47,7 +47,7 @@ impl Token {
     }
 }
 
-/// The comparison operators: a hole beside one is in a scalar position.
+/// The comparison operators: a free variable beside one is in a scalar position.
 pub(crate) const COMPARISONS: [&str; 7] = ["=", "<>", "!=", "<", "<=", ">", ">="];
 
 /// The tokens of `source`, comments dropped.

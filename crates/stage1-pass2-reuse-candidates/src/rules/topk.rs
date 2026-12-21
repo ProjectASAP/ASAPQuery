@@ -81,7 +81,7 @@ fn topk(operator: &Operator<MemoGroupId>) -> Option<(MemoGroupId, Reduction, usi
     else {
         return None;
     };
-    // A `k` hole has no one `k` to reuse a narrower top-k for.
+    // A `k` free variable has no one `k` to reuse a narrower top-k for.
     let [Slot::Value(AggIntent::TopK { k: Slot::Value(k) })] = measures.as_slice() else {
         return None;
     };

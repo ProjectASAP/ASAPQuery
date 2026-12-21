@@ -166,7 +166,7 @@ impl FuzzWorkload {
                 query_batch: None,
                 repeating_queries: Some(self.queries.iter().map(|q| q.entry.clone()).collect()),
                 group_latency_bounds: Vec::new(),
-                holes: Vec::new(),
+                free_variables: Vec::new(),
             },
             data_workload: Some(self.data.clone()),
         }
@@ -525,7 +525,7 @@ impl Planner {
             &entries,
             &data,
             &cost_inputs,
-            &planning.query_workload.holes,
+            &planning.query_workload.free_variables,
         )
         .map_err(|(node, e)| format!("plan cost, node {node}: {e}"))?;
         let cost_per_second = cost
@@ -666,7 +666,7 @@ impl Planner {
             &entries,
             &workload.data,
             &self.cost_inputs(),
-            &workload.planning_workload().query_workload.holes,
+            &workload.planning_workload().query_workload.free_variables,
         )
         .map_err(|(node, e)| format!("witness: node {node}: {e}"))?;
         let cost_per_second = cost

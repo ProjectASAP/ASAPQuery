@@ -44,10 +44,10 @@ pub use model::{
 pub use node::cost_terms::{node_cost_terms, CostConstant, NodeCostTerms};
 pub use node::operator_statistics::EdgeStatistics;
 pub use node::usage::{
-    hole_selection_of_scan, keep_columns_restricted_in, node_resource_usage_and_cost,
+    free_variable_selection_of_scan, keep_columns_restricted_in, node_resource_usage_and_cost,
     output_interval_ms, reads_one_batch_of, summary_type_name, CachedViewWindows, ColumnBuild,
-    HoleSelectionOfScan, NodeCost, NodeMemoryAndDisk, NodeResourceUsageAndCost, OutputFacts,
-    PhaseTimes, ProducerOutput, RawRowsShortOfRange,
+    FreeVariableSelectionOfScan, NodeCost, NodeMemoryAndDisk, NodeResourceUsageAndCost,
+    OutputFacts, PhaseTimes, ProducerOutput, RawRowsShortOfRange,
 };
 pub use plan::cost::{
     close_together, ingest_decode_cpu_core_seconds_per_second, ingest_threads_building_copies,

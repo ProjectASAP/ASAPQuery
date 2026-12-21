@@ -193,7 +193,7 @@ use asap_types::stages::{
     SearchSpacePruning,
 };
 use asap_types::workload::{
-    DataArrival, DataWorkload, Hole, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,
+    DataArrival, DataWorkload, FreeVariable, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,
 };
 use serde_json::{json, Value};
 
@@ -319,9 +319,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     }
     let (catalog, table_names) = sql_catalog(&tables)?;
     let (described, roots, entries, data) = lowered_together(&workloads, &catalog, &table_names)?;
-    let holes: Vec<Hole> = workloads
+    let free_variables: Vec<FreeVariable> = workloads
         .iter()
-        .flat_map(|(_, workload)| workload.query_workload.holes.iter().cloned())
+        .flat_map(|(_, workload)| workload.query_workload.free_variables.iter().cloned())
         .collect();
     // Plan with the executor's summary families when the deployment declares
     // none.
@@ -376,8 +376,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             .map_err(|e| format!("--cost-inputs: {e}"))?;
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
         let plan = InstallablePlan::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
-        let (cost, _) = asap_cost::plan_cost(&plan.dag, &entries, &data, &cost_inputs, &holes)
-            .map_err(|(node, e)| format!("--price-plan {path}: node {node}: {e}"))?;
+        let (cost, _) =
+            asap_cost::plan_cost(&plan.dag, &entries, &data, &cost_inputs, &free_variables)
+                .map_err(|(node, e)| format!("--price-plan {path}: node {node}: {e}"))?;
         let facts = assumed_data_facts(&plan.dag, &cost, &data);
         let report = asap_planner::selected_plan_report(&cost, facts);
         let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
@@ -403,7 +404,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         .ok()
         .and_then(|run| run.run.selection.as_ref().ok())
         .and_then(|(plan, _)| {
-            asap_cost::plan_cost(plan, &entries, &data, &cost_inputs, &holes).ok()
+            asap_cost::plan_cost(plan, &entries, &data, &cost_inputs, &free_variables).ok()
         })
         .map(|(cost, _)| cost);
     // The plan report `plan_installable` returns beside the plan.
@@ -439,7 +440,8 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         .and_then(|run| run.run.selection.as_ref().ok())
         .map(|(plan, _)| {
             let query_texts = entries.iter().map(|entry| entry.query.0.clone()).collect();
-            InstallablePlan::of_dag(plan.clone(), query_texts, &holes).map_err(|e| e.to_string())
+            InstallablePlan::of_dag(plan.clone(), query_texts, &free_variables)
+                .map_err(|e| e.to_string())
         });
     // Whether the Planner's executor compiles it: reported, never blocking.
     let executor_can_run = installable

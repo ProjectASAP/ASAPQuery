@@ -1,7 +1,7 @@
 //! The capability map (tests T40 to T44 and T46): what each summary
 //! type's readouts serve, whether it lists its keys (R7) and adds over
 //! disjoint subsets (R3), the new sketch statistics, and the table of legal
-//! and illegal (state, hole) pairs (the capability check). Every
+//! and illegal (state, free variable) pairs (the capability check). Every
 //! expected value is read off the design doc's "Capability map" and
 //! "Every candidate for one example" tables (the sketch rows as the pinned
 //! `asap_sketchlib` row says today), never computed by the code under test.
@@ -10,14 +10,14 @@ use std::collections::BTreeSet;
 
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, FieldDataType};
-use asap_types::ir::HoleId;
+use asap_types::ir::FreeVariableId;
 use asap_types::summary_type::{
-    absorbed_holes, lists_keys_after, ExactKind, HoleRead, HoleShape, MergedError, Readout,
-    ReadoutCapability, SketchAlgorithm, SketchStatistic, StateAtCut, StatisticKind,
-    SummaryTypeCapability,
+    absorbed_free_variables, lists_keys_after, ExactKind, FreeVariableRead, FreeVariableShape,
+    MergedError, Readout, ReadoutCapability, SketchAlgorithm, SketchStatistic, StateAtCut,
+    StatisticKind, SummaryTypeCapability,
 };
 
-use HoleShape::*;
+use FreeVariableShape::*;
 use MergedError::{Approximate as A, AsIfBuiltOverUnion as U, Exact as E};
 use StatisticKind as S;
 
@@ -29,12 +29,12 @@ fn exact(kind: ExactKind) -> FieldDataType {
     FieldDataType::exact(kind)
 }
 
-/// One expected readout: what it reads, its merged error, the hole shapes
+/// One expected readout: what it reads, its merged error, the free variable shapes
 /// its readout parameter serves, whether it adds over disjoint subsets.
 fn r(
     kind: StatisticKind,
     error: MergedError,
-    served: &[HoleShape],
+    served: &[FreeVariableShape],
     adds: bool,
 ) -> ReadoutCapability {
     ReadoutCapability {
@@ -45,7 +45,7 @@ fn r(
     }
 }
 
-fn finalized(served: &[HoleShape], adds: bool) -> ReadoutCapability {
+fn finalized(served: &[FreeVariableShape], adds: bool) -> ReadoutCapability {
     ReadoutCapability {
         readout: Readout::FinalizedValue,
         merged_error: E,
@@ -60,9 +60,9 @@ fn sorted(mut readouts: Vec<ReadoutCapability>) -> Vec<ReadoutCapability> {
 }
 
 /// T40. The capability map, row by row: for each summary type, whether it
-/// lists its keys (R7) and each readout with its merged error, the hole
+/// lists its keys (R7) and each readout with its merged error, the free variable
 /// shape its readout parameter absorbs (R2) and whether it adds over disjoint
-/// subsets (R3). A Hydra's readouts also serve a row hole on any
+/// subsets (R3). A Hydra's readouts also serve a row free variable on any
 /// combination of its dimensions (the "Hydra subpopulation" readout row),
 /// adding as the readout they wrap. The hashmap rows: Sum and Count add,
 /// Min and Max do not ("yes for Count, Sum").
@@ -329,9 +329,9 @@ fn state(
     }
 }
 
-fn hole(id: &str, shape: HoleShape, columns: &[&str]) -> HoleRead {
-    HoleRead {
-        hole: HoleId::new(id),
+fn free_variable(id: &str, shape: FreeVariableShape, columns: &[&str]) -> FreeVariableRead {
+    FreeVariableRead {
+        free_variable: FreeVariableId::new(id),
         shape,
         columns: columns.iter().map(|c| c.to_string()).collect(),
     }
@@ -341,41 +341,41 @@ fn columns(columns: &[&str]) -> BTreeSet<String> {
     columns.iter().map(|c| c.to_string()).collect()
 }
 
-fn ids(ids: &[&str]) -> BTreeSet<HoleId> {
-    ids.iter().map(|id| HoleId::new(*id)).collect()
+fn ids(ids: &[&str]) -> BTreeSet<FreeVariableId> {
+    ids.iter().map(|id| FreeVariableId::new(*id)).collect()
 }
 
-/// (case, state, holes, absorbed, lists its keys after the holes, the
+/// (case, state, free variables, absorbed, lists its keys after the free variables, the
 /// served group's keys).
 type LegalityRow = (
     &'static str,
     StateAtCut,
-    Vec<HoleRead>,
+    Vec<FreeVariableRead>,
     &'static [&'static str],
     Option<bool>,
     &'static [&'static str],
 );
 
-/// T43. The legal and illegal (state, hole) pairs: which holes a state at a cut
-/// serves for every value of their domain ([`absorbed_holes`]), and
+/// T43. The legal and illegal (state, free variable) pairs: which free variables a state at a cut
+/// serves for every value of their domain ([`absorbed_free_variables`]), and
 /// whether it still lists the keys a `GROUP BY` above it outputs
-/// ([`lists_keys_after`], R7). `absorbed_holes` is the capability
-/// check: a hole it does not serve keeps the candidate at query time.
+/// ([`lists_keys_after`], R7). `absorbed_free_variables` is the capability
+/// check: a free variable it does not serve keeps the candidate at query time.
 ///
 /// The triage rows are the design's candidates C1 to C12 for
 /// `SELECT user, count(*) FROM auth WHERE host IN $Y AND ts > now() - 10m
 /// GROUP BY user ORDER BY count(*) DESC LIMIT $k`, with `Y` = `host IN $Y`
 /// and `k` = `LIMIT $k` where the candidate's readout absorbs it (R2).
 #[test]
-fn a_state_serves_only_the_holes_its_row_absorbs() {
+fn a_state_serves_only_the_free_variables_its_row_absorbs() {
     use SketchAlgorithm as Alg;
-    let y = || hole("triage.Y", KeyValue, &["host"]);
-    let k = || hole("triage.k", RowCount, &[]);
-    let t = || hole("thr.T", Threshold, &["bytes"]);
+    let y = || free_variable("triage.Y", KeyValue, &["host"]);
+    let k = || free_variable("triage.k", RowCount, &[]);
+    let t = || free_variable("thr.T", Threshold, &["bytes"]);
     let count_hashmap = exact(ExactKind::Count);
-    // (case, state, holes, served, lists its keys after the holes)
+    // (case, state, free variables, served, lists its keys after the free variables)
     let rows: Vec<LegalityRow> = vec![
-        // Threshold holes: served by a Rank readout over the threshold's
+        // Threshold free variables: served by a Rank readout over the threshold's
         // own column (open question 3, decided 12-14).
         (
             "KLL over bytes serves bytes > $T",
@@ -515,11 +515,11 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
             None,
             &["user"],
         ),
-        // Operator holes served by a readout parameter (R2).
+        // Operator free variables served by a readout parameter (R2).
         (
             "a quantile level: KLL",
             state(sketch(Alg::KLL), &[], &[], Some("bytes")),
-            vec![hole("q.c0", QuantileLevel, &[])],
+            vec![free_variable("q.c0", QuantileLevel, &[])],
             &["q.c0"],
             None,
             &[],
@@ -527,7 +527,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a quantile level: DDSketch",
             state(sketch(Alg::DDSketch), &[], &[], Some("bytes")),
-            vec![hole("q.c0", QuantileLevel, &[])],
+            vec![free_variable("q.c0", QuantileLevel, &[])],
             &["q.c0"],
             None,
             &[],
@@ -535,7 +535,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "q4's aggregate function: one UnivMon over dst",
             state(sketch(Alg::UnivMon), &["host"], &["dst"], None),
-            vec![hole("q4.c0", FrequencyMomentFunction, &[])],
+            vec![free_variable("q4.c0", FrequencyMomentFunction, &[])],
             &["q4.c0"],
             None,
             &[],
@@ -543,7 +543,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "q4's aggregate function: an HLL over dst does not",
             state(sketch(Alg::HLL), &["host"], &["dst"], None),
-            vec![hole("q4.c0", FrequencyMomentFunction, &[])],
+            vec![free_variable("q4.c0", FrequencyMomentFunction, &[])],
             &[],
             None,
             &[],
@@ -558,42 +558,50 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         ),
         (
             // A Bloom filter's false positives are not matched to a target:
-            // only an exact set absorbs an existence hole.
-            "an existence hole: a Bloom filter does not",
+            // only an exact set absorbs an existence free variable.
+            "an existence free variable: a Bloom filter does not",
             state(sketch(Alg::Bloom), &[], &["host"], None),
-            vec![hole("x.H", Membership, &["host"])],
+            vec![free_variable("x.H", Membership, &["host"])],
             &[],
             None,
             &[],
         ),
         (
-            "an existence hole: a set (SetAggregator)",
+            "an existence free variable: a set (SetAggregator)",
             state(sketch(Alg::SetAggregator), &[], &["host"], None),
-            vec![hole("x.H", Membership, &["host"])],
+            vec![free_variable("x.H", Membership, &["host"])],
             &["x.H"],
             None,
             &[],
         ),
         (
-            "an existence hole: HLL does not",
+            "an existence free variable: HLL does not",
             state(sketch(Alg::HLL), &[], &["host"], None),
-            vec![hole("x.H", Membership, &["host"])],
+            vec![free_variable("x.H", Membership, &["host"])],
             &[],
             None,
             &[],
         ),
         (
-            "a group-key hole: CocoSketch",
+            "a group-key free variable: CocoSketch",
             state(sketch(Alg::CocoSketch), &[], &["region", "service"], None),
-            vec![hole("g.c0", GroupKeySubset, &["region", "service"])],
+            vec![free_variable(
+                "g.c0",
+                GroupKeySubset,
+                &["region", "service"],
+            )],
             &["g.c0"],
             None,
             &[],
         ),
         (
-            "a group-key hole: hashmap rolled up (R6)",
+            "a group-key free variable: hashmap rolled up (R6)",
             state(count_hashmap.clone(), &["region", "service"], &[], None),
-            vec![hole("g.c0", GroupKeySubset, &["region", "service"])],
+            vec![free_variable(
+                "g.c0",
+                GroupKeySubset,
+                &["region", "service"],
+            )],
             &["g.c0"],
             None,
             &[],
@@ -602,7 +610,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a window range: KLL merges its panes",
             state(sketch(Alg::KLL), &[], &[], Some("bytes")),
-            vec![hole("q5.c0", WindowRange, &[])],
+            vec![free_variable("q5.c0", WindowRange, &[])],
             &["q5.c0"],
             None,
             &[],
@@ -610,7 +618,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a window range: HLLHip has no merge",
             state(sketch(Alg::HLLHip), &[], &["user"], None),
-            vec![hole("q5.c0", WindowRange, &[])],
+            vec![free_variable("q5.c0", WindowRange, &[])],
             &[],
             None,
             &[],
@@ -618,7 +626,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a window range: a counter merges consecutive windows",
             state(exact(ExactKind::Counter), &["instance"], &[], None),
-            vec![hole("q5.c0", WindowRange, &[])],
+            vec![free_variable("q5.c0", WindowRange, &[])],
             &["q5.c0"],
             None,
             &[],
@@ -626,14 +634,14 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a window range: IRate does not merge",
             state(exact(ExactKind::IRate), &["instance"], &[], None),
-            vec![hole("q5.c0", WindowRange, &[])],
+            vec![free_variable("q5.c0", WindowRange, &[])],
             &[],
             None,
             &[],
         ),
         // Exact computations and keys outside the state.
         (
-            "an exact computation serves no hole",
+            "an exact computation serves no free variable",
             state(FieldDataType::Plain(DataType::Int64), &["host"], &[], None),
             vec![y()],
             &[],
@@ -651,7 +659,7 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "Hydra KLL, dimension host: Y and q per subpopulation",
             state(sketch(Alg::HydraKLL), &["host"], &[], Some("bytes")),
-            vec![y(), hole("q.c0", QuantileLevel, &[])],
+            vec![y(), free_variable("q.c0", QuantileLevel, &[])],
             &["triage.Y", "q.c0"],
             None,
             &[],
@@ -661,40 +669,44 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
         (
             "a counter per instance does not merge instances into other groups",
             state(exact(ExactKind::Counter), &["instance"], &[], None),
-            vec![hole("x.I", KeyValue, &["instance"])],
+            vec![free_variable("x.I", KeyValue, &["instance"])],
             &[],
             None,
             &[],
         ),
-        // R4 needs no merge when the hole's columns are the group's keys:
+        // R4 needs no merge when the free variable's columns are the group's keys:
         // `rate(..) WHERE instance IN $Y GROUP BY instance`.
         (
             "a counter per instance serves instance IN $Y grouped by instance",
             state(exact(ExactKind::Counter), &["instance"], &[], None),
-            vec![hole("x.I", KeyValue, &["instance"])],
+            vec![free_variable("x.I", KeyValue, &["instance"])],
             &["x.I"],
             None,
             &["instance"],
         ),
         // R6: a state that merges groups rolls up to any key subset.
         (
-            "a group-key hole: HLL per (region, service) rolled up",
+            "a group-key free variable: HLL per (region, service) rolled up",
             state(sketch(Alg::HLL), &["region", "service"], &["user"], None),
-            vec![hole("g.c0", GroupKeySubset, &["region", "service"])],
+            vec![free_variable(
+                "g.c0",
+                GroupKeySubset,
+                &["region", "service"],
+            )],
             &["g.c0"],
             None,
             &[],
         ),
     ];
-    for (case, state, holes, served, lists, group) in rows {
+    for (case, state, free_variables, served, lists, group) in rows {
         assert_eq!(
-            absorbed_holes(&state, &columns(group), &holes, None),
+            absorbed_free_variables(&state, &columns(group), &free_variables, None),
             ids(served),
             "{case}"
         );
         if let Some(lists) = lists {
             assert_eq!(
-                lists_keys_after(&state, &holes),
+                lists_keys_after(&state, &free_variables),
                 lists,
                 "{case}: lists keys"
             );
@@ -708,33 +720,35 @@ fn a_state_serves_only_the_holes_its_row_absorbs() {
 /// heavy user within `$Y` need not be in the global heap), and its TopK
 /// readout does not absorb `k`.
 #[test]
-fn a_global_heap_cannot_list_the_keys_of_a_hole_subset() {
+fn a_global_heap_cannot_list_the_keys_of_a_free_variable_subset() {
     let state = state(
         sketch(SketchAlgorithm::CountMinSketchWithHeap),
         &[],
         &["host", "user"],
         None,
     );
-    let holes = [
-        hole("triage.Y", KeyValue, &["host"]),
-        hole("triage.k", RowCount, &[]),
+    let free_variables = [
+        free_variable("triage.Y", KeyValue, &["host"]),
+        free_variable("triage.k", RowCount, &[]),
     ];
-    assert!(!absorbed_holes(&state, &columns(&["user"]), &holes, None)
-        .contains(&HoleId::new("triage.k")));
-    assert!(!lists_keys_after(&state, &holes));
+    assert!(
+        !absorbed_free_variables(&state, &columns(&["user"]), &free_variables, None)
+            .contains(&FreeVariableId::new("triage.k"))
+    );
+    assert!(!lists_keys_after(&state, &free_variables));
     // Without `Y` the same heap lists its keys and serves `k`.
     assert_eq!(
-        absorbed_holes(&state, &columns(&["user"]), &holes[1..], None),
+        absorbed_free_variables(&state, &columns(&["user"]), &free_variables[1..], None),
         ids(&["triage.k"])
     );
-    assert!(lists_keys_after(&state, &holes[1..]));
+    assert!(lists_keys_after(&state, &free_variables[1..]));
 }
 
 /// T46. The capability check matches the target's accuracy metric
 /// (design, open question 3): KLL's rank readout absorbs a threshold under
 /// an absolute or rank target, not a relative one; KLL's quantile absorbs a
 /// quantile level under a rank target only, DDSketch's under a relative
-/// target only; an exact hashmap absorbs its key hole under any target.
+/// target only; an exact hashmap absorbs its key free variable under any target.
 /// UnivMon's entropy bounds an absolute error, not a relative one; a Bloom
 /// filter's membership bounds none, a set's every metric.
 #[test]
@@ -743,9 +757,9 @@ fn an_absorbing_readout_must_bound_the_target_metric() {
     let kll = state(sketch(SketchAlgorithm::KLL), &[], &[], Some("bytes"));
     let ddsketch = state(sketch(SketchAlgorithm::DDSketch), &[], &[], Some("bytes"));
     let hashmap = state(exact(ExactKind::Count), &["host", "user"], &[], None);
-    let t = [hole("thr.T", Threshold, &["bytes"])];
-    let q = [hole("q.c0", QuantileLevel, &[])];
-    let y = [hole("triage.Y", KeyValue, &["host"])];
+    let t = [free_variable("thr.T", Threshold, &["bytes"])];
+    let q = [free_variable("q.c0", QuantileLevel, &[])];
+    let y = [free_variable("triage.Y", KeyValue, &["host"])];
     let readout = |summary_type: &FieldDataType, kind: StatisticKind| {
         SummaryTypeCapability::readout_capabilities(summary_type)
             .into_iter()
@@ -770,11 +784,11 @@ fn an_absorbing_readout_must_bound_the_target_metric() {
     assert!(readout(&set, S::Membership).bounds_metric(&set, &AccuracyMetric::Relative));
     let check = |case: &str,
                  state: &StateAtCut,
-                 holes: &[HoleRead],
+                 free_variables: &[FreeVariableRead],
                  metric: AccuracyMetric,
                  absorbed: &[&str]| {
         assert_eq!(
-            absorbed_holes(state, &BTreeSet::new(), holes, Some(&metric)),
+            absorbed_free_variables(state, &BTreeSet::new(), free_variables, Some(&metric)),
             ids(absorbed),
             "{case}"
         );

@@ -2,7 +2,7 @@
 //!
 //! An intent is a set of SQL queries planned together; a query's result
 //! columns may bind variables (`q1: ($Y, _) := SELECT host, …`) that later
-//! queries read as holes in constant positions (`host IN $Y`,
+//! queries read as free variables in constant positions (`host IN $Y`,
 //! `bytes > $T`). A query reading no variable runs on its own clock
 //! (`q3 EVERY 60s:`, the intent's `EVERY` being the default); a query
 //! reading a variable runs in its upstreams' rounds, when their results
@@ -10,14 +10,14 @@
 //! planning). [`parse_intents`] parses and checks a program; the planner
 //! facade (`asap_planner::intent`) lowers each query's text with query
 //! parameters ([`IntentQuery::text_with_query_parameters`]), turns each
-//! parameter into a hole of the IR, and plans the result as a
-//! `PlanningWorkload` with holes.
+//! parameter into a free variable of the IR, and plans the result as a
+//! `PlanningWorkload` with free variables.
 //!
 //! A query written `PROMQL <text>` is PromQL; a program's queries are all
 //! SQL or all PromQL. A PromQL query reads a variable only as a label
 //! value set (`{host=~"$H"}`), and takes a weighted choice only as a
 //! duration (`[{5m: 0.6, 1h: 0.4}]`; after `offset` it parses and plans,
-//! but is not yet a hole). `{host=~"$H"}` is exact membership of `host`'s
+//! but is not yet a free variable). `{host=~"$H"}` is exact membership of `host`'s
 //! value in `$H`'s rows, not a regex:
 //!
 //! ```text
@@ -114,11 +114,11 @@ pub struct IntentQuery {
     /// The language of its text: SQL, or PromQL when written
     /// `PROMQL <text>`.
     pub language: QueryLanguage,
-    /// The query text as written (SQL, or PromQL after `PROMQL`), holes
+    /// The query text as written (SQL, or PromQL after `PROMQL`), free variables
     /// (`$Y`, `$now`, `"$H"`) included.
     pub text_template: String,
-    /// Each hole reading a variable, in text order (`$now` is not one).
-    pub holes: Vec<Hole>,
+    /// Each free variable reading a variable, in text order (`$now` is not one).
+    pub free_variables: Vec<FreeVariable>,
     /// `REQUIRE EXACT` or `REQUIRE ERROR m <= ε [DELTA δ]`.
     pub accuracy: AccuracyTarget,
     /// `LATENCY <= d`, in milliseconds; `None` when not given.
@@ -129,7 +129,7 @@ pub struct IntentQuery {
     /// plane runs the query whenever its bindings are non-empty.
     pub trigger_rate: f64,
     /// `KEYS ~n`: the result rows per round the user expects. An estimate:
-    /// cost reads it as the rows a hole the query binds is expected to
+    /// cost reads it as the rows a free variable the query binds is expected to
     /// hold; it never bounds them.
     pub declared_result_rows: Option<u64>,
     /// The choice this query is one alternative of, when its text holds
@@ -166,21 +166,21 @@ pub struct ExclusiveChoice {
     pub probability: f64,
 }
 
-/// One hole of a query's text.
+/// One free variable of a query's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hole {
+pub struct FreeVariable {
     /// The variable it reads, without `$`.
     pub variable: String,
     /// Where it stands.
-    pub position: HolePosition,
+    pub position: FreeVariablePosition,
     /// Its byte range in `text_template` (`$Y`).
     pub byte_range: std::ops::Range<usize>,
 }
 
-/// Where a hole stands in its query.
+/// Where a free variable stands in its query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HolePosition {
+pub enum FreeVariablePosition {
     /// `col IN $Y` (SQL) or `{col=~"$Y"}` (PromQL): a set of values, of
     /// which `col`'s must be one (exact membership; in PromQL not a regex).
     InList,
@@ -210,7 +210,7 @@ pub enum SilError {
         intent: String,
         queries: Vec<String>,
     },
-    /// A hole reads a variable no query binds where it may hold several
+    /// A free variable reads a variable no query binds where it may hold several
     /// values (`host IN $Z`); in a comparison the asker binds it.
     #[error("query {query_id} reads ${variable}, which no query binds")]
     UnboundVariable { query_id: String, variable: String },
@@ -221,13 +221,13 @@ pub enum SilError {
         first: String,
         second: String,
     },
-    /// A hole outside `IN $x` or a comparison operand (SQL), or outside a
+    /// A free variable outside `IN $x` or a comparison operand (SQL), or outside a
     /// label value set `=~"$x"` (PromQL).
     #[error("query {query_id}: ${variable} is not in a constant position (IN list, comparison or PromQL label value set)")]
-    HoleInNonConstantPosition { query_id: String, variable: String },
-    /// A `PARAM` declaration: a hole is bound by a query's output, or by
+    FreeVariableInNonConstantPosition { query_id: String, variable: String },
+    /// A `PARAM` declaration: a free variable is bound by a query's output, or by
     /// the asker when no query binds it.
-    #[error("client parameters are not supported (PARAM ${variable}); a hole is bound by a query's output or by the asker")]
+    #[error("client parameters are not supported (PARAM ${variable}); a free variable is bound by a query's output or by the asker")]
     ClientParameterNotSupported { variable: String },
     /// A binder named `$now`.
     #[error("query {query_id} binds the built-in ${variable}")]
@@ -275,24 +275,25 @@ pub fn sql_without_order_by_and_limit(sql: &str) -> String {
 }
 
 impl IntentQuery {
-    /// The query's text with `$now` as `now()` and each hole as a query
+    /// The query's text with `$now` as `now()` and each free variable as a query
     /// parameter, numbered from 1 in text order, as in a prepared
-    /// statement: `col IN $x` as `col IN ($n)`, a comparison hole as `$n`,
+    /// statement: `col IN $x` as `col IN ($n)`, a comparison free variable as `$n`,
     /// a PromQL label value set `"$x"` as `"$n"`. Also returns the variable
     /// each parameter reads: `$n` reads the `n - 1`th.
     /// `host IN $H AND n > $theta` is `host IN ($1) AND n > $2` with
     /// `["H", "theta"]`.
     pub fn text_with_query_parameters(&self) -> (String, Vec<String>) {
         let mut variables = Vec::new();
-        let query_text = parse::substitute(&self.text_template, &self.holes, |hole| {
-            variables.push(hole.variable.clone());
-            let parameter = format!("${}", variables.len());
-            match (&self.language, hole.position) {
-                (QueryLanguage::PromQL, _) => format!("\"{parameter}\""),
-                (_, HolePosition::InList) => format!("({parameter})"),
-                (_, HolePosition::Comparison) => parameter,
-            }
-        });
+        let query_text =
+            parse::substitute(&self.text_template, &self.free_variables, |free_variable| {
+                variables.push(free_variable.variable.clone());
+                let parameter = format!("${}", variables.len());
+                match (&self.language, free_variable.position) {
+                    (QueryLanguage::PromQL, _) => format!("\"{parameter}\""),
+                    (_, FreeVariablePosition::InList) => format!("({parameter})"),
+                    (_, FreeVariablePosition::Comparison) => parameter,
+                }
+            });
         (query_text, variables)
     }
 
@@ -304,12 +305,12 @@ impl IntentQuery {
         parse::result_column_names(&self.text_template)
     }
 
-    /// The variables its holes read, each once, in text order.
+    /// The variables its free variables read, each once, in text order.
     pub fn input_variables(&self) -> Vec<&str> {
         let mut seen = Vec::new();
-        for hole in &self.holes {
-            if !seen.contains(&hole.variable.as_str()) {
-                seen.push(hole.variable.as_str());
+        for free_variable in &self.free_variables {
+            if !seen.contains(&free_variable.variable.as_str()) {
+                seen.push(free_variable.variable.as_str());
             }
         }
         seen

@@ -457,7 +457,7 @@ pub(crate) fn nested_aggregates(memo: &Memo, outer: MemoGroupId) -> Option<Neste
             resolve_column_ref(&ColumnRef::SampleValue, schema(memo, inner)).ok()?
         }
         Slot::Value(Reduction::Reduce(keys)) if !keys.is_without() => keys.len(),
-        Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => return None,
+        Slot::Value(Reduction::Reduce(_)) | Slot::FreeVariable(_) => return None,
     };
     let read = match outer_measure.value()?.input_cols().first() {
         Some(&column) => column,

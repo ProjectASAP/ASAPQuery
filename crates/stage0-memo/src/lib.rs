@@ -15,7 +15,7 @@ use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::{OperatorNode, QueryRoot};
 use asap_types::stages::{Memo, MemoGroupError, MemoGroupId, MemoQuery};
 use asap_types::workload::bounds::{series_read, values_per_result};
-use asap_types::workload::{DataWorkload, Hole};
+use asap_types::workload::{DataWorkload, FreeVariable};
 
 /// Stage 0: the memo groups of the workload's query roots, query `i`
 /// being `roots[i]` with accuracy target `accuracy_targets[i]` (`None`:
@@ -25,25 +25,25 @@ use asap_types::workload::{DataWorkload, Hole};
 /// values, `Memo::max_values_per_evaluation`); a `Scan`'s column signs are
 /// the ones `data` declares, which the memo holds (`Memo::new`). Fails
 /// with the first node whose expression is not valid over its children's
-/// groups, or that reads a hole `holes` does not declare
-/// (`MemoGroupError::UndeclaredHole`) or declares with a domain of
-/// another kind (`MemoGroupError::HoleKindMismatch`). `holes`
-/// declares every hole the roots read, once each; `&[]` for a
-/// workload without holes; a group's `binding_time` reads who binds each.
+/// groups, or that reads a free variable `free_variables` does not declare
+/// (`MemoGroupError::UndeclaredFreeVariable`) or declares with a domain of
+/// another kind (`MemoGroupError::FreeVariableKindMismatch`). `free_variables`
+/// declares every free variable the roots read, once each; `&[]` for a
+/// workload without free variables; a group's `binding_time` reads who binds each.
 /// The facade validates the roots first, so an invalid expression is a
 /// frontend bug.
 pub fn memo_of_queries(
     roots: &[QueryRoot],
     accuracy_targets: &[Option<AccuracyTarget>],
     data: &DataWorkload,
-    holes: &[Hole],
+    free_variables: &[FreeVariable],
 ) -> Result<Memo, MemoGroupError> {
     assert_eq!(
         roots.len(),
         accuracy_targets.len(),
         "one accuracy target per query"
     );
-    let mut memo = Memo::with_holes(data, holes);
+    let mut memo = Memo::with_free_variables(data, free_variables);
     let mut group_of_node = GroupOfNode::new();
     for root in roots {
         for node in root.operator_refs() {

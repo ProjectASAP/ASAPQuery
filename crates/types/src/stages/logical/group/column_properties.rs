@@ -253,7 +253,7 @@ fn non_asap_columns(
                 })
                 .collect()
         }
-        Values { .. } | HoleRelation { .. } => all_computed(output.fields.len()),
+        Values { .. } | FreeVariableRelation { .. } => all_computed(output.fields.len()),
         // The scalar's value, every other column `Unknown`.
         PromqlVectorFromScalar(expr) => {
             let mut columns = all_computed(output.fields.len());
@@ -729,7 +729,7 @@ fn measure_sign(measure: &AggIntent, input: ValueSign) -> ValueSign {
         Sum { .. } | Avg { .. } | Min { .. } | Max { .. } | LastOverTime | FirstOverTime => input,
         Quantile { q, .. } => match q {
             Slot::Value(q) => quantile_sign(*q, input),
-            Slot::Hole(_) => Unknown,
+            Slot::FreeVariable(_) => Unknown,
         },
         // A counter's rate and increase are non-negative; over a value of
         // another sign a decrease reads as a reset, so no sign is known.

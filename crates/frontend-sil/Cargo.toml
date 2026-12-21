@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 # SIL (Structured Intent Language) frontend: parses an intent (a set of
-# SQL queries whose holes are bound by upstream query outputs) and checks
+# SQL queries whose free variables are bound by upstream query outputs) and checks
 # it. It produces SQL texts for the SQL frontend; the planner facade
 # orchestrates the lowering, which needs the SQL frontend and Stage 0.
 [dependencies]

@@ -18,7 +18,7 @@ use crate::ir::scalar::{Predicate, ProjectItem, ScalarExpr, SortKey};
 use crate::ir::schema::aggregate_schema::aggregate_output_schema;
 use crate::ir::schema::{ColumnId, DataType, Field, FieldDataType, Schema};
 use crate::ir::SchemaDerivationError;
-use crate::ir::{HoleId, Slot};
+use crate::ir::{FreeVariableId, Slot};
 
 /// All semantics owned by a binary operator.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -69,11 +69,11 @@ pub enum NonASAPOp<C = Rc<OperatorNode>> {
         predicates: Vec<Predicate<C>>,
         schema: Schema,
     },
-    /// Leaf. The rows bound to hole `id` at binding time: a relation of
+    /// Leaf. The rows bound to free variable `id` at binding time: a relation of
     /// `schema`, every column non-null (the binder drops NULLs, so `host
     /// NOT IN $Y` is an anti-join with no NULL case). `host IN $Y` is
-    /// `Join { Semi, host = Y.host, .., HoleRelation(Y) }`.
-    HoleRelation { id: HoleId, schema: Schema },
+    /// `Join { Semi, host = Y.host, .., FreeVariableRelation(Y) }`.
+    FreeVariableRelation { id: FreeVariableId, schema: Schema },
     /// SQL `VALUES` rows, or the one empty row of a `SELECT` without `FROM`.
     /// Row expressions have no input-column scope.
     Values {
@@ -230,7 +230,10 @@ impl<C> NonASAPOp<C> {
     pub(crate) fn inputs(&self) -> Vec<&C> {
         use NonASAPOp::*;
         match self {
-            Scan { .. } | Values { .. } | HoleRelation { .. } | PromqlVectorFromScalar(_) => {
+            Scan { .. }
+            | Values { .. }
+            | FreeVariableRelation { .. }
+            | PromqlVectorFromScalar(_) => {
                 vec![]
             }
             Filter { child, .. }
@@ -296,7 +299,7 @@ impl<C> NonASAPOp<C> {
             | Dedup { .. }
             | Limit { .. }
             | BinaryOp { .. }
-            | HoleRelation { .. }
+            | FreeVariableRelation { .. }
             | TimeRange { .. }
             | TimeRangeCover { .. }
             | TimeShift { .. }
@@ -391,7 +394,7 @@ impl<C> NonASAPOp<C> {
                     .collect(),
                 schema: schema.clone(),
             },
-            HoleRelation { id, schema } => HoleRelation {
+            FreeVariableRelation { id, schema } => FreeVariableRelation {
                 id: id.clone(),
                 schema: schema.clone(),
             },
@@ -580,7 +583,7 @@ impl<C> NonASAPOp<C> {
         use NonASAPOp::*;
         match self {
             Scan { .. } => "Scan",
-            HoleRelation { .. } => "HoleRelation",
+            FreeVariableRelation { .. } => "FreeVariableRelation",
             Values { .. } => "Values",
             Filter { .. } => "Filter",
             Project { .. } => "Project",
@@ -675,7 +678,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
             }
             Scan { .. }
             | Values { .. }
-            | HoleRelation { .. }
+            | FreeVariableRelation { .. }
             | Filter { .. }
             | Project { .. }
             | Aggregate { .. }
@@ -700,7 +703,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
     pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         use NonASAPOp::*;
         Ok(match self {
-            Scan { schema, .. } | Values { schema, .. } | HoleRelation { schema, .. } => {
+            Scan { schema, .. } | Values { schema, .. } | FreeVariableRelation { schema, .. } => {
                 schema.clone()
             }
 
@@ -712,13 +715,16 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 filters,
                 ..
             } => {
-                let schema_hole =
-                    |hole: &HoleId| SchemaDerivationError::SchemaDependsOnHole(hole.0.clone());
+                let schema_free_variable = |free_variable: &FreeVariableId| {
+                    SchemaDerivationError::SchemaDependsOnFreeVariable(free_variable.0.clone())
+                };
                 let reduction = match reduction {
                     Slot::Value(reduction) => reduction,
-                    Slot::Hole(hole) => return Err(schema_hole(hole)),
+                    Slot::FreeVariable(free_variable) => {
+                        return Err(schema_free_variable(free_variable))
+                    }
                 };
-                let measures = measure_values(measures).map_err(schema_hole)?;
+                let measures = measure_values(measures).map_err(schema_free_variable)?;
                 if let [AggIntent::TopK { k, .. }] = measures.as_slice() {
                     let name = crate::ir::schema::topk::topk_output_name(k, output_names);
                     let cols =
@@ -922,14 +928,14 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 let l = left.schema();
                 let r = right.schema();
                 if matches!(kind, JoinKind::Semi | JoinKind::Anti) {
-                    // A semi- or anti-join with a hole relation keeps some of
+                    // A semi- or anti-join with a free variable relation keeps some of
                     // `left`'s rows as they are (whole states selected by
                     // their keys, or an `Aggregate`'s rows over a `HAVING`
-                    // threshold hole), so `left`'s keys stay unique. Other
-                    // semi-joins keep no keys: only the holes' lowering
+                    // threshold free variable), so `left`'s keys stay unique. Other
+                    // semi-joins keep no keys: only the free variables' lowering
                     // reads them, and keeping them would change plans of
                     // unrelated SQL.
-                    let unique_keys = if right.operator().is_hole_relation() {
+                    let unique_keys = if right.operator().is_free_variable_relation() {
                         l.unique_keys.clone()
                     } else {
                         Vec::new()
@@ -1067,7 +1073,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
                 Source::Table { .. } => OperatorResultKind::Relation,
             },
             Values { .. }
-            | HoleRelation { .. } | SQLWindowFunc { .. } => OperatorResultKind::Relation,
+            | FreeVariableRelation { .. } | SQLWindowFunc { .. } => OperatorResultKind::Relation,
             // The windows it selects from time-indexed states.
             TimeRangeCover { .. } => OperatorResultKind::State,
             TimeRange { child, .. } if child.result_kind() == OperatorResultKind::Relation => {
@@ -1108,7 +1114,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
             | PromqlInfoEnrich { child, .. }
             | PromqlSeriesSample { child, .. } => readable(child.result_kind()),
             // Selecting whole states by their key columns keeps them states:
-            // the key selection of a summary state by a hole's bound rows.
+            // the key selection of a summary state by a free variable's bound rows.
             Join {
                 kind,
                 left,
@@ -1170,9 +1176,9 @@ impl<I: OperatorInput> NonASAPOp<I> {
                     predicate(pred, schema)?;
                 }
             }
-            HoleRelation { schema, .. } => {
+            FreeVariableRelation { schema, .. } => {
                 if schema.fields.iter().any(|field| field.nullable) {
-                    return Err(invalid("a hole relation's columns are not null"));
+                    return Err(invalid("a free variable relation's columns are not null"));
                 }
             }
             Values { rows, schema } => {
@@ -1236,13 +1242,13 @@ impl<I: OperatorInput> NonASAPOp<I> {
                     no_state(left, "Join")?;
                 }
                 no_state(right, "Join")?;
-                // A semi- or anti-join with a hole relation keeps the left
+                // A semi- or anti-join with a free variable relation keeps the left
                 // input's rows (or series, of a PromQL vector, or states)
-                // whose key the hole holds: its left may be any rows.
-                let selects_by_hole = self
-                    .hole_join_where(|right| right.operator().is_hole_relation())
+                // whose key the free variable holds: its left may be any rows.
+                let selects_by_free_variable = self
+                    .free_variable_join_where(|right| right.operator().is_free_variable_relation())
                     .is_some();
-                if !selects_by_hole && left.result_kind() != OperatorResultKind::Relation
+                if !selects_by_free_variable && left.result_kind() != OperatorResultKind::Relation
                     || right.result_kind() != OperatorResultKind::Relation
                 {
                     return Err(invalid("SQL join requires relations"));
@@ -1543,10 +1549,10 @@ fn selects_states<I: OperatorInput>(child: &I, pred: &Predicate<I>) -> bool {
 }
 
 /// Whether a join keeps or drops whole states of `left` by their plain
-/// (key) columns: a semi- or anti-join of summary states with a hole
+/// (key) columns: a semi- or anti-join of summary states with a free variable
 /// relation whose predicate reads no state column of `left` (the key
-/// selection of the holes rule R4). Example: the states kept per `(host,
-/// user)` semi-joined with a hole relation on `host` keep the states of the
+/// selection of the free variables rule R4). Example: the states kept per `(host,
+/// user)` semi-joined with a free_variable relation on `host` keep the states of the
 /// bound hosts.
 fn selects_states_by_join<I: OperatorInput>(
     kind: &JoinKind,
@@ -1557,7 +1563,7 @@ fn selects_states_by_join<I: OperatorInput>(
     let fields = &left.schema().fields;
     matches!(kind, JoinKind::Semi | JoinKind::Anti)
         && left.result_kind() == OperatorResultKind::State
-        && right.operator().is_hole_relation()
+        && right.operator().is_free_variable_relation()
         && pred
             .0
             .columns_referenced()
@@ -1600,13 +1606,15 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-/// The values of an aggregate's `measures`, or the first hole among them.
-pub(crate) fn measure_values(measures: &[Slot<AggIntent>]) -> Result<Vec<AggIntent>, &HoleId> {
+/// The values of an aggregate's `measures`, or the first free variable among them.
+pub(crate) fn measure_values(
+    measures: &[Slot<AggIntent>],
+) -> Result<Vec<AggIntent>, &FreeVariableId> {
     measures
         .iter()
         .map(|measure| match measure {
             Slot::Value(measure) => Ok(measure.clone()),
-            Slot::Hole(hole) => Err(hole),
+            Slot::FreeVariable(free_variable) => Err(free_variable),
         })
         .collect()
 }
@@ -2332,11 +2340,11 @@ mod tests {
         assert_eq!(operators[2].children(), vec![&1, &12, &11, &13]);
     }
 
-    /// A semi- or anti-join with a hole relation keeps `left`'s unique
-    /// keys (an `Aggregate`'s `host` over a `HAVING n > $theta` hole); a
+    /// A semi- or anti-join with a free variable relation keeps `left`'s unique
+    /// keys (an `Aggregate`'s `host` over a `HAVING n > $theta` free variable); a
     /// semi-join with any other relation keeps none.
     #[test]
-    fn a_hole_semi_or_anti_join_keeps_the_left_unique_keys() {
+    fn a_free_variable_semi_or_anti_join_keeps_the_left_unique_keys() {
         let left = || {
             node(scan(
                 vec![
@@ -2347,8 +2355,8 @@ mod tests {
                 vec![vec![0]],
             ))
         };
-        let hole = node(NonASAPOp::HoleRelation {
-            id: HoleId::new("ddos.theta"),
+        let free_variable = node(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("ddos.theta"),
             schema: Schema::new(vec![col("theta", DataType::Int64, false)]),
         });
         let other = node(scan(
@@ -2371,7 +2379,7 @@ mod tests {
         };
         for kind in [JoinKind::Semi, JoinKind::Anti] {
             assert_eq!(
-                join(kind.clone(), &hole).schema().unique_keys,
+                join(kind.clone(), &free_variable).schema().unique_keys,
                 vec![vec![0]]
             );
             assert!(join(kind, &other).schema().unique_keys.is_empty());

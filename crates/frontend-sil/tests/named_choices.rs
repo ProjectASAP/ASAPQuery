@@ -84,8 +84,13 @@ fn a_declared_choice_parses_and_is_read_by_name() {
             "{id}: {}",
             q.text_template
         );
-        // `$W` is no hole: only `$U` (q3) is.
-        assert!(q.holes.iter().all(|hole| hole.variable == "U"), "{id}");
+        // `$W` is no free variable: only `$U` (q3) is.
+        assert!(
+            q.free_variables
+                .iter()
+                .all(|free_variable| free_variable.variable == "U"),
+            "{id}"
+        );
     }
 
     let promql = one(DDOS_PROMQL);
@@ -214,10 +219,10 @@ fn named_choice_errors_are_named() {
         )),
         SilError::InvalidChoice { ref query_id, .. } if query_id == "q1"
     ));
-    // Undeclared, `$W` is a hole in a non-constant position.
+    // Undeclared, `$W` is a free variable in a non-constant position.
     assert_eq!(
         error(&with_declaration("", READER)),
-        SilError::HoleInNonConstantPosition {
+        SilError::FreeVariableInNonConstantPosition {
             query_id: "q1".into(),
             variable: "W".into(),
         }

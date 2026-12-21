@@ -11,7 +11,7 @@ use super::{
     MaterializedViewRefresh, RefreshWindow, ViewStateKey,
 };
 use crate::ir::operator::asap::ASAPOp;
-use crate::ir::operator::hole_join::HoleJoin;
+use crate::ir::operator::free_variable_join::FreeVariableJoin;
 use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
@@ -238,16 +238,16 @@ impl<'a> ViewIndex<'a> {
         }
     }
 
-    /// Node `id` as a hole's key selection (a semi- or anti-join with a
-    /// hole relation), if it is one.
-    pub(super) fn hole_join(
+    /// Node `id` as a free variable's key selection (a semi- or anti-join with a
+    /// free variable relation), if it is one.
+    pub(super) fn free_variable_join(
         &self,
         id: PhysicalASAPNodeId,
-    ) -> Option<HoleJoin<'a, PhysicalASAPNodeId>> {
-        self.relational(id)?.hole_join_where(|right| {
+    ) -> Option<FreeVariableJoin<'a, PhysicalASAPNodeId>> {
+        self.relational(id)?.free_variable_join_where(|right| {
             self.nodes
                 .get(right)
-                .is_some_and(|node| node.payload.is_hole_relation())
+                .is_some_and(|node| node.payload.is_free_variable_relation())
         })
     }
 

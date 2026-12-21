@@ -225,7 +225,7 @@ pub(crate) fn realize_keyed_additive_summary_input(
                 ),
             }
         }
-        Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => {
+        Slot::Value(Reduction::Reduce(_)) | Slot::FreeVariable(_) => {
             // Unsupported: an empty or without grouping does not identify ranked items.
             return None;
         }

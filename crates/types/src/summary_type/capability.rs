@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 
 use crate::accuracy::AccuracyMetric;
 use crate::ir::schema::FieldDataType;
-use crate::ir::HoleId;
+use crate::ir::FreeVariableId;
 pub use asap_sketchlib::{MergedError, StatisticKind};
 
 /// What one summary type can do: its row of the capability table.
@@ -56,12 +56,12 @@ pub struct SupportedSummary {
     pub readouts: Vec<StatisticKind>,
 }
 
-/// The shape of a hole a readout parameter absorbs (rule R2), or that a
+/// The shape of a free variable a readout parameter absorbs (rule R2), or that a
 /// merge absorbs (rule R5): the second table of the design's capability
-/// map. A state serves a hole of this shape for every value of its domain.
+/// map. A state serves a free variable of this shape for every value of its domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum HoleShape {
-    /// A row hole on a key column: `col = $H`, `col IN $Y`. Served by an
+pub enum FreeVariableShape {
+    /// A row free variable on a key column: `col = $H`, `col IN $Y`. Served by an
     /// `ItemFrequency` readout on an item column, or by key selection on a
     /// keyed state's partition column (R4).
     KeyValue,
@@ -69,21 +69,21 @@ pub enum HoleShape {
     Threshold,
     /// A quantile level `q`.
     QuantileLevel,
-    /// An aggregate-function hole over frequency moments (distinct, L2,
+    /// An aggregate-function free variable over frequency moments (distinct, L2,
     /// entropy): `GSum` with `g` bound.
     FrequencyMomentFunction,
     /// A result size `k` (`LIMIT $k`, `topk($k, ..)`), up to a heap's
     /// capacity.
     RowCount,
-    /// An existence hole: `$x` in a set.
+    /// An existence free variable: `$x` in a set.
     Membership,
-    /// A group-key hole: group by any subset of the full key.
+    /// A group-key free variable: group by any subset of the full key.
     GroupKeySubset,
-    /// A row hole on any combination of a Hydra's dimensions.
+    /// A row free variable on any combination of a Hydra's dimensions.
     Subpopulation,
-    /// Any row hole, applied to the sampled rows.
+    /// Any row free variable, applied to the sampled rows.
     AnyRowPredicate,
-    /// A window-range hole: a pane chain of a state that merges in time,
+    /// A window-range free variable: a pane chain of a state that merges in time,
     /// the bound range's panes merged (R5).
     WindowRange,
 }
@@ -102,9 +102,9 @@ pub struct ReadoutCapability {
     pub readout: Readout,
     /// The error of the readout from a merged state.
     pub merged_error: MergedError,
-    /// The hole shapes the readout parameter absorbs (R2). Example: KLL's
+    /// The free variable shapes the readout parameter absorbs (R2). Example: KLL's
     /// `Rank` serves `Threshold`; its `Quantile` serves `QuantileLevel`.
-    pub readout_parameters: BTreeSet<HoleShape>,
+    pub readout_parameters: BTreeSet<FreeVariableShape>,
     /// Whether the readout over disjoint subsets adds up to the readout
     /// over their union (R3): `Total`, `ItemFrequency`, `Rank`, a count's
     /// or a sum's finalized value; not `Distinct` or `Quantile`.
@@ -127,38 +127,38 @@ pub struct StateAtCut {
     pub value_column: Option<String>,
 }
 
-/// One hole an operator between the cut and the group reads: its
+/// One free variable an operator between the cut and the group reads: its
 /// id, its shape and the columns it applies to (empty for an
-/// operator hole such as `q` or `k`).
+/// operator free variable such as `q` or `k`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct HoleRead {
-    pub hole: HoleId,
-    pub shape: HoleShape,
+pub struct FreeVariableRead {
+    pub free_variable: FreeVariableId,
+    pub shape: FreeVariableShape,
     pub columns: Vec<String>,
 }
 
-/// The holes of `holes` that `state` absorbs for every value of their
+/// The free variables of `free_variables` that `state` absorbs for every value of their
 /// domains (rules R2 to R6), so that the cut keeps nothing that depends on
-/// them: the capability check. A hole is absorbed when
-/// - a row hole (`KeyValue`, `Subpopulation`) is on partition columns of
-///   `state` (R4: the readout selects the bound partitions; when the hole's
+/// them: the capability check. A free variable is absorbed when
+/// - a row free variable (`KeyValue`, `Subpopulation`) is on partition columns of
+///   `state` (R4: the readout selects the bound partitions; when the free variable's
 ///   columns are not among the served group's `group_columns`, it merges
 ///   them, which needs a state that merges groups; a Hydra reads them as a
 ///   subpopulation),
 ///   or on item columns read by an additive readout of its shape (R3:
-///   `ItemFrequency` per bound item, summed), or any row hole a sample
+///   `ItemFrequency` per bound item, summed), or any row free variable a sample
 ///   serves;
 /// - a threshold is on `state`'s value column and a readout serves it
 ///   (`Rank`: total − rank(T));
-/// - a group-key hole is on partition columns of a state that merges
+/// - a group-key free variable is on partition columns of a state that merges
 ///   groups, or on item columns of a key-subset readout (R6);
-/// - an operator hole's shape is served by a readout (R2: `q`, `k`, a
-///   frequency-moment function), and a `k` only when no row hole selects
+/// - an operator free variable's shape is served by a readout (R2: `q`, `k`, a
+///   frequency-moment function), and a `k` only when no row free variable selects
 ///   by an item column (the heap holds the top keys of the whole state, not
 ///   of a subset);
-/// - an existence hole is read by an exact membership readout (a set), not
+/// - an existence free variable is read by an exact membership readout (a set), not
 ///   a Bloom filter, whose false positives are not matched to a target, or
-///   by a sample, which serves any row hole;
+///   by a sample, which serves any row free variable;
 /// - a window range falls on a state that merges in time (R5).
 ///
 /// `group_columns` are the key columns of the group the state serves (its
@@ -168,111 +168,123 @@ pub struct HoleRead {
 /// too: KLL's rank serves a threshold under an absolute or rank target, its
 /// quantile only under a rank target; DDSketch's quantile only under a
 /// relative one. An exact computation (a plain value) absorbs nothing. The
-/// group's `reads_holes` minus this set keeps a candidate at query time.
+/// group's `reads_free_variables` minus this set keeps a candidate at query time.
 ///
 /// Example: a KLL over `bytes` absorbs `bytes > $T`; a DDSketch over
 /// `bytes` does not (no `Rank` readout).
-pub fn absorbed_holes(
+pub fn absorbed_free_variables(
     state: &StateAtCut,
     group_columns: &BTreeSet<String>,
-    holes: &[HoleRead],
+    free_variables: &[FreeVariableRead],
     accuracy_metric: Option<&AccuracyMetric>,
-) -> BTreeSet<HoleId> {
+) -> BTreeSet<FreeVariableId> {
     let readouts = SummaryTypeCapability::readout_capabilities(&state.summary_type);
-    let absorbing = |shape: HoleShape| {
+    let absorbing = |shape: FreeVariableShape| {
         readouts.iter().filter(move |readout| {
             readout.readout_parameters.contains(&shape)
                 && accuracy_metric
                     .is_none_or(|metric| readout.bounds_metric(&state.summary_type, metric))
         })
     };
-    let serves = |shape: HoleShape| absorbing(shape).next().is_some();
-    let serves_additively =
-        |shape: HoleShape| absorbing(shape).any(|readout| readout.adds_over_disjoint_subsets);
+    let serves = |shape: FreeVariableShape| absorbing(shape).next().is_some();
+    let serves_additively = |shape: FreeVariableShape| {
+        absorbing(shape).any(|readout| readout.adds_over_disjoint_subsets)
+    };
     let within = |columns: &[String], set: &dyn Fn(&String) -> bool| {
         !columns.is_empty() && columns.iter().all(set)
     };
-    let on_partitions =
-        |hole: &HoleRead| within(&hole.columns, &|c| state.partition_columns.contains(c));
-    let on_items = |hole: &HoleRead| within(&hole.columns, &|c| state.item_columns.contains(c));
-    let on_group = |hole: &HoleRead| within(&hole.columns, &|c| group_columns.contains(c));
-    let selects_items = holes
+    let on_partitions = |free_variable: &FreeVariableRead| {
+        within(&free_variable.columns, &|c| {
+            state.partition_columns.contains(c)
+        })
+    };
+    let on_items = |free_variable: &FreeVariableRead| {
+        within(&free_variable.columns, &|c| state.item_columns.contains(c))
+    };
+    let on_group = |free_variable: &FreeVariableRead| {
+        within(&free_variable.columns, &|c| group_columns.contains(c))
+    };
+    let selects_items = free_variables
         .iter()
-        .any(|hole| hole.shape.selects_rows() && on_items(hole));
+        .any(|free_variable| free_variable.shape.selects_rows() && on_items(free_variable));
     let hydra = SummaryTypeCapability::shares_one_state_across_groups(&state.summary_type);
     let merges_groups = SummaryTypeCapability::merges_groups(&state.summary_type);
     let merge = SummaryTypeCapability::of(&state.summary_type).merge_inputs;
-    holes
+    free_variables
         .iter()
-        .filter(|hole| match hole.shape {
-            HoleShape::KeyValue | HoleShape::Subpopulation => {
-                (on_partitions(hole)
+        .filter(|free_variable| match free_variable.shape {
+            FreeVariableShape::KeyValue | FreeVariableShape::Subpopulation => {
+                (on_partitions(free_variable)
                     && if hydra {
-                        serves(HoleShape::Subpopulation)
+                        serves(FreeVariableShape::Subpopulation)
                     } else {
-                        !readouts.is_empty() && (on_group(hole) || merges_groups)
+                        !readouts.is_empty() && (on_group(free_variable) || merges_groups)
                     })
-                    || (on_items(hole) && serves_additively(HoleShape::KeyValue))
-                    || serves(HoleShape::AnyRowPredicate)
+                    || (on_items(free_variable) && serves_additively(FreeVariableShape::KeyValue))
+                    || serves(FreeVariableShape::AnyRowPredicate)
             }
-            HoleShape::Threshold => {
-                hole.columns.len() == 1
-                    && state.value_column.as_ref() == hole.columns.first()
-                    && serves(HoleShape::Threshold)
-                    || serves(HoleShape::AnyRowPredicate)
+            FreeVariableShape::Threshold => {
+                free_variable.columns.len() == 1
+                    && state.value_column.as_ref() == free_variable.columns.first()
+                    && serves(FreeVariableShape::Threshold)
+                    || serves(FreeVariableShape::AnyRowPredicate)
             }
-            HoleShape::RowCount => !selects_items && serves(HoleShape::RowCount),
-            HoleShape::GroupKeySubset => {
-                (on_partitions(hole) && merges_groups)
-                    || (on_items(hole) && serves(HoleShape::GroupKeySubset))
+            FreeVariableShape::RowCount => !selects_items && serves(FreeVariableShape::RowCount),
+            FreeVariableShape::GroupKeySubset => {
+                (on_partitions(free_variable) && merges_groups)
+                    || (on_items(free_variable) && serves(FreeVariableShape::GroupKeySubset))
             }
-            HoleShape::Membership => {
-                absorbing(HoleShape::Membership)
+            FreeVariableShape::Membership => {
+                absorbing(FreeVariableShape::Membership)
                     .any(|readout| readout.merged_error == MergedError::Exact)
-                    || serves(HoleShape::AnyRowPredicate)
+                    || serves(FreeVariableShape::AnyRowPredicate)
             }
-            HoleShape::QuantileLevel
-            | HoleShape::FrequencyMomentFunction
-            | HoleShape::AnyRowPredicate => serves(hole.shape),
-            HoleShape::WindowRange => merge.is_some() && !readouts.is_empty(),
+            FreeVariableShape::QuantileLevel
+            | FreeVariableShape::FrequencyMomentFunction
+            | FreeVariableShape::AnyRowPredicate => serves(free_variable.shape),
+            FreeVariableShape::WindowRange => merge.is_some() && !readouts.is_empty(),
         })
-        .map(|hole| hole.hole.clone())
+        .map(|free_variable| free_variable.free_variable.clone())
         .collect()
 }
 
-/// Whether `state`, after the row selections of `holes`, lists the keys a
-/// group above it outputs (R7): its row lists its keys, and no hole selects
+/// Whether `state`, after the row selections of `free_variables`, lists the keys a
+/// group above it outputs (R7): its row lists its keys, and no free variable selects
 /// rows by an item column, after which a heap no longer holds the subset's
 /// top keys. Example: one Count-Min with heap over `user` per `host` lists
 /// the users of the hosts in `$Y`; one global Count-Min with heap over
 /// `(host, user)` does not (a heavy user within `$Y` need not be in the
 /// global heap).
-pub fn lists_keys_after(state: &StateAtCut, holes: &[HoleRead]) -> bool {
+pub fn lists_keys_after(state: &StateAtCut, free_variables: &[FreeVariableRead]) -> bool {
     SummaryTypeCapability::lists_keys(&state.summary_type)
-        && !holes.iter().any(|hole| {
-            hole.shape.selects_rows() && hole.columns.iter().any(|c| state.item_columns.contains(c))
+        && !free_variables.iter().any(|free_variable| {
+            free_variable.shape.selects_rows()
+                && free_variable
+                    .columns
+                    .iter()
+                    .any(|c| state.item_columns.contains(c))
         })
 }
 
-impl HoleShape {
-    /// Whether a hole of this shape selects rows (a row hole), rather than
+impl FreeVariableShape {
+    /// Whether a free variable of this shape selects rows (a row free variable), rather than
     /// choosing how rows are read.
     fn selects_rows(self) -> bool {
         matches!(
             self,
-            HoleShape::KeyValue
-                | HoleShape::Threshold
-                | HoleShape::Membership
-                | HoleShape::Subpopulation
-                | HoleShape::AnyRowPredicate
+            FreeVariableShape::KeyValue
+                | FreeVariableShape::Threshold
+                | FreeVariableShape::Membership
+                | FreeVariableShape::Subpopulation
+                | FreeVariableShape::AnyRowPredicate
         )
     }
 }
 
 /// The readout parameters a statistic serves and whether it adds over
 /// disjoint subsets: the capability map's readout table.
-fn statistic_readout(kind: StatisticKind) -> (&'static [HoleShape], bool) {
-    use HoleShape::*;
+fn statistic_readout(kind: StatisticKind) -> (&'static [FreeVariableShape], bool) {
+    use FreeVariableShape::*;
     use StatisticKind as S;
     match kind {
         S::Total => (&[], true),
@@ -458,13 +470,13 @@ impl SummaryTypeCapability {
     }
 
     /// Each readout one state of `summary_type` answers, with its merged
-    /// error, the hole shapes its readout parameter absorbs and whether it
+    /// error, the free variable shapes its readout parameter absorbs and whether it
     /// adds over disjoint subsets: the capability map's row. A keyed exact
     /// state (a hashmap) has one exact `FinalizedValue` readout, which
     /// selects keys (R4) and rolls up to a key subset (R6); a Hydra's
     /// readouts also read any subpopulation.
     pub fn readout_capabilities(summary_type: &FieldDataType) -> Vec<ReadoutCapability> {
-        use HoleShape::{GroupKeySubset, KeyValue, Subpopulation};
+        use FreeVariableShape::{GroupKeySubset, KeyValue, Subpopulation};
         if let FieldDataType::ExactAggregate(kind, _) = summary_type {
             let (readout_parameters, adds_over_disjoint_subsets) = match kind {
                 ExactKind::Sum | ExactKind::Count => (vec![KeyValue, GroupKeySubset], true),
@@ -484,7 +496,8 @@ impl SummaryTypeCapability {
             .iter()
             .map(|&(kind, merged_error)| {
                 let (shapes, adds_over_disjoint_subsets) = statistic_readout(kind);
-                let mut readout_parameters: BTreeSet<HoleShape> = shapes.iter().copied().collect();
+                let mut readout_parameters: BTreeSet<FreeVariableShape> =
+                    shapes.iter().copied().collect();
                 if hydra {
                     readout_parameters.insert(Subpopulation);
                 }

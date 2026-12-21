@@ -12,9 +12,9 @@ enum Node {
     MaterializedView(MaterializedViewSlot),
     /// A raw data slot: a `Scan` leaf, read by its `Source`.
     RawData(RawDataSlot),
-    /// A hole relation slot: a `HoleRelation` leaf, read by its hole from
+    /// A free variable relation slot: a `FreeVariableRelation` leaf, read by its free variable from
     /// the rows the run binds to it.
-    HoleRelation(HoleRelationSlot),
+    FreeVariableRelation(FreeVariableRelationSlot),
     Operator {
         inputs: Vec<NodeId>,
         operator: Operator,
@@ -52,12 +52,12 @@ pub(super) struct RawDataSlot {
     pub(super) read_window: Option<TimeWindow>,
 }
 
-/// A `HoleRelation` leaf: what [`CompiledPhysicalDAG::instantiate`] turns
-/// into a `Scan` reading the rows the run's [`DataStore`] binds to `hole`.
+/// A `FreeVariableRelation` leaf: what [`CompiledPhysicalDAG::instantiate`] turns
+/// into a `Scan` reading the rows the run's [`DataStore`] binds to `free_variable`.
 #[derive(Clone)]
 #[cfg_attr(any(test, feature = "test-support"), derive(serde::Serialize))]
-pub(super) struct HoleRelationSlot {
-    pub(super) hole: planner_types::ir::HoleId,
+pub(super) struct FreeVariableRelationSlot {
+    pub(super) free_variable: planner_types::ir::FreeVariableId,
     pub(super) schema: SchemaRef,
 }
 
@@ -111,12 +111,12 @@ impl CompiledPhysicalDAG {
     pub(super) fn add_raw_data(&mut self, id: NodeId, slot: RawDataSlot) -> Result<(), Error> {
         self.insert(id, Node::RawData(slot))
     }
-    pub(super) fn add_hole_relation(
+    pub(super) fn add_free_variable_relation(
         &mut self,
         id: NodeId,
-        slot: HoleRelationSlot,
+        slot: FreeVariableRelationSlot,
     ) -> Result<(), Error> {
-        self.insert(id, Node::HoleRelation(slot))
+        self.insert(id, Node::FreeVariableRelation(slot))
     }
     pub(super) fn add(
         &mut self,
@@ -136,7 +136,9 @@ impl CompiledPhysicalDAG {
     /// Protocol adapters can retain labels that are outside a closed physical schema.
     pub fn row_source(&self, id: NodeId) -> Option<NodeId> {
         match self.nodes.get(&id)? {
-            Node::MaterializedView(_) | Node::RawData(_) | Node::HoleRelation(_) => Some(id),
+            Node::MaterializedView(_) | Node::RawData(_) | Node::FreeVariableRelation(_) => {
+                Some(id)
+            }
             Node::Operator { inputs, operator } => {
                 let index = operator.row_preserving_input()?;
                 self.row_source(*inputs.get(index)?)
@@ -149,7 +151,7 @@ impl CompiledPhysicalDAG {
     pub fn certified_pruning_keys(&self, id: NodeId) -> Option<&[(usize, usize)]> {
         match self.nodes.get(&id)? {
             Node::Operator { operator, .. } => operator.certified_pruning_keys(),
-            Node::MaterializedView(_) | Node::RawData(_) | Node::HoleRelation(_) => None,
+            Node::MaterializedView(_) | Node::RawData(_) | Node::FreeVariableRelation(_) => None,
         }
     }
     /// The operator node `id` runs, by name: the Planner's own tests check
@@ -159,7 +161,7 @@ impl CompiledPhysicalDAG {
         match self.nodes.get(&id)? {
             Node::MaterializedView(_) => Some("MaterializedView"),
             Node::RawData(_) => Some("Scan"),
-            Node::HoleRelation(_) => Some("HoleRelation"),
+            Node::FreeVariableRelation(_) => Some("FreeVariableRelation"),
             Node::Operator { operator, .. } => Some(operator.name()),
         }
     }
@@ -176,7 +178,9 @@ impl CompiledPhysicalDAG {
         {
             Node::MaterializedView(MaterializedViewSlot { schema, .. })
             | Node::RawData(RawDataSlot { schema, .. })
-            | Node::HoleRelation(HoleRelationSlot { schema, .. }) => Ok(schema.clone()),
+            | Node::FreeVariableRelation(FreeVariableRelationSlot { schema, .. }) => {
+                Ok(schema.clone())
+            }
             Node::Operator { operator, .. } => Ok(operator.output_schema()),
         }
     }
@@ -192,7 +196,7 @@ impl CompiledPhysicalDAG {
             match node {
                 Node::MaterializedView(MaterializedViewSlot { schema, .. })
                 | Node::RawData(RawDataSlot { schema, .. })
-                | Node::HoleRelation(HoleRelationSlot { schema, .. }) => {
+                | Node::FreeVariableRelation(FreeVariableRelationSlot { schema, .. }) => {
                     dag.add(id, vec![], UnboundInput(schema.clone()), lifetime)?
                 }
                 Node::Operator { inputs, operator } => {
@@ -206,7 +210,7 @@ impl CompiledPhysicalDAG {
     /// Bind every input slot to `store` and validate. Opens no reader:
     /// each slot becomes a `Scan` that reads `store` when the run starts, a
     /// raw data slot by its `Source`, a materialized view slot by its
-    /// `MaterializedView` and a hole relation slot by its hole.
+    /// `MaterializedView` and a free variable relation slot by its free variable.
     pub fn instantiate(
         &self,
         store: Arc<dyn DataStore>,
@@ -225,9 +229,12 @@ impl CompiledPhysicalDAG {
                     );
                     dag.add(id, vec![], scan, lifetime)?;
                 }
-                Node::HoleRelation(slot) => {
-                    let scan =
-                        Scan::hole_relation(store.clone(), slot.hole.clone(), slot.schema.clone());
+                Node::FreeVariableRelation(slot) => {
+                    let scan = Scan::free_variable_relation(
+                        store.clone(),
+                        slot.free_variable.clone(),
+                        slot.schema.clone(),
+                    );
                     dag.add(id, vec![], scan, lifetime)?;
                 }
                 Node::RawData(slot) => {

@@ -1,33 +1,35 @@
 //! SIL free variables in PromQL queries. A query written `PROMQL <text>` is
 //! a PromQL query. Its free variables stand at two positions: a label
-//! matcher's value set (`{host=~"$H"}`, a row hole bound by an upstream
+//! matcher's value set (`{host=~"$H"}`, a row free variable bound by an upstream
 //! query) and a range or offset duration written as a weighted choice
 //! (`[{5m: 0.6, 1h: 0.4}]`, one query per alternative). The lowering with
-//! holes restores a label value set as the SQL path does: a semi-join with
-//! the hole's `HoleRelation`.
+//! free variables restores a label value set as the SQL path does: a semi-join with
+//! the free variable's `FreeVariableRelation`.
 //!
 //! Expected values are written by hand from the SIL text, never computed by
 //! the code under test.
 
 use std::rc::Rc;
 
-use asap_frontend_sil::{parse_intents, HolePosition, SilError};
+use asap_frontend_sil::{parse_intents, FreeVariablePosition, SilError};
 use asap_planner::intent::{
-    lower_intents_with_holes, IntentError, IntentPlanningMode, IntentPlanningOptions,
+    lower_intents_with_free_variables, IntentError, IntentPlanningMode, IntentPlanningOptions,
 };
 use asap_planner::{plan_installable, FrontendInput, PlanningModels, SqlCatalog, UserInput};
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::schema::{DataType, Field, Schema};
-use asap_types::ir::{HoleId, OperatorNode};
-use asap_types::test_support::holes::walk;
+use asap_types::ir::{FreeVariableId, OperatorNode};
+use asap_types::test_support::free_variables::walk;
 use asap_types::workload::{
-    DataWorkload, Hole, HoleDomain, HoleSource, PlanningWorkload, QueryLanguage,
+    DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, PlanningWorkload,
+    QueryLanguage,
 };
 use serde_json::{json, Value};
 
-use super::sil_holes::{
-    column, compare, holes_of, id, join_parts, joins_over, plan_in_mode, query, Lowered, MODES,
+use super::sil_free_variables::{
+    column, compare, free_variables_of, id, join_parts, joins_over, plan_in_mode, query, Lowered,
+    MODES,
 };
 use super::sil_intents::round_query_of;
 
@@ -62,17 +64,17 @@ fn intent_text(queries: &str) -> String {
     format!("INTENT web EVERY 10s;\n{queries}")
 }
 
-/// `queries` (intent `web`) lowered with their holes in the IR.
-pub(super) async fn with_holes(queries: &str) -> Lowered {
+/// `queries` (intent `web`) lowered with their free variables in the IR.
+pub(super) async fn with_free_variables(queries: &str) -> Lowered {
     let intents = parse_intents(&intent_text(queries)).expect("a well-formed intent");
-    lower_intents_with_holes(
+    lower_intents_with_free_variables(
         &intents,
         &SqlCatalog::new(),
         &data(),
         &IntentPlanningOptions::default(),
     )
     .await
-    .expect("the intent lowers with holes")
+    .expect("the intent lowers with free variables")
     .into()
 }
 
@@ -91,7 +93,7 @@ fn operators_of_kind(root: &Rc<OperatorNode>, kind: &str) -> Vec<Value> {
 /// `PROMQL` marks a PromQL query, and a weighted choice in a range
 /// selector's brackets is one query per alternative: `q2#0` over 5 minutes,
 /// `q2#1` over 1 hour, each reading `$H` through its semi-join; no choice
-/// hole is declared.
+/// free variable is declared.
 #[tokio::test]
 async fn a_window_range_choice_is_one_query_per_alternative() {
     let intents = parse_intents(&intent_text(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")))
@@ -109,7 +111,7 @@ async fn a_window_range_choice_is_one_query_per_alternative() {
         ["q1", "q2#0", "q2#1"]
     );
 
-    let p = with_holes(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
+    let p = with_free_variables(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
     for (alternative, secs) in [("q2#0", 300), ("q2#1", 3600)] {
         let q2 = query(&p, alternative);
         let ranges = operators_of_kind(&q2.root, "TimeRange");
@@ -118,25 +120,25 @@ async fn a_window_range_choice_is_one_query_per_alternative() {
         assert_eq!(joins_over(&q2.root, "web.H").len(), 1, "{alternative}");
     }
     assert!(p
-        .holes
+        .free_variables
         .iter()
-        .all(|hole| matches!(hole.domain, HoleDomain::Relation { .. })));
+        .all(|free_variable| matches!(free_variable.domain, FreeVariableDomain::Relation { .. })));
 }
 
-/// `{host=~"$H"}` reads `$H` as a set of values (an IN-list hole) and
+/// `{host=~"$H"}` reads `$H` as a set of values (an IN-list free variable) and
 /// lowers to a semi-join of the series on `host` with `H`'s relation:
 /// `[host Utf8]`, at most 100 rows (q1's top 100), expected 100 (q1's
 /// `KEYS ~100`), bound by q1's column 1.
 /// No regex matcher on `host` is left.
 #[tokio::test]
-async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
+async fn a_label_value_set_is_a_semi_join_with_the_free_variable_relation() {
     let intents = parse_intents(&intent_text(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}"))).unwrap();
     let q2 = &intents[0].queries[1];
-    assert_eq!(q2.holes.len(), 1);
-    assert_eq!(q2.holes[0].variable, "H");
-    assert_eq!(q2.holes[0].position, HolePosition::InList);
+    assert_eq!(q2.free_variables.len(), 1);
+    assert_eq!(q2.free_variables[0].variable, "H");
+    assert_eq!(q2.free_variables[0].position, FreeVariablePosition::InList);
 
-    let p = with_holes(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
+    let p = with_free_variables(&format!("{Q1_TOP_HOSTS}\n{Q2_LOGINS}")).await;
     let q2 = query(&p, "q2#0");
     let joins = joins_over(&q2.root, "web.H");
     assert_eq!(joins.len(), 1, "{:#?}", q2.root);
@@ -154,15 +156,15 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
     );
     let json = serde_json::to_string(&q2.root).unwrap();
     assert!(!json.contains("Regex"), "a regex matcher is left: {json}");
-    assert!(holes_of(&p, q2).contains(&Hole {
+    assert!(free_variables_of(&p, q2).contains(&FreeVariable {
         id: id("web.H"),
-        domain: HoleDomain::Relation {
+        domain: FreeVariableDomain::Relation {
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
             max_rows: 100,
             expected_rows: Some(100),
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1],
         },
@@ -174,7 +176,7 @@ async fn a_label_value_set_is_a_semi_join_with_the_hole_relation() {
 #[tokio::test]
 #[ignore = "needs TimeShift's offset as a slot (#1609)"]
 async fn an_offset_choice_is_a_time_shift_per_alternative() {
-    let p = with_holes(
+    let p = with_free_variables(
         "q3 EVERY 10s: PROMQL sum(rate(logins_total[5m] offset {5m: 0.5, 1h: 0.5})) REQUIRE EXACT;",
     )
     .await;
@@ -209,7 +211,7 @@ async fn free_variables_elsewhere_are_refused() {
             parse_intents(&intent_text(&format!("{Q1_TOP_HOSTS}\n{text}"))).expect_err(text);
         assert_eq!(
             error,
-            SilError::HoleInNonConstantPosition {
+            SilError::FreeVariableInNonConstantPosition {
                 query_id: "q2".into(),
                 variable: variable.into(),
             },
@@ -232,7 +234,7 @@ async fn free_variables_elsewhere_are_refused() {
             vec![],
         ),
     );
-    let error = lower_intents_with_holes(&intents, &catalog, &data(), &Default::default())
+    let error = lower_intents_with_free_variables(&intents, &catalog, &data(), &Default::default())
         .await
         .expect_err("SQL and PromQL in one program");
     assert!(
@@ -266,7 +268,7 @@ fn a_dollar_outside_a_value_set_is_not_a_variable() {
     ] {
         let intents = parse_intents(&intent_text(text)).unwrap_or_else(|e| panic!("{text}: {e}"));
         let q1 = &intents[0].queries[0];
-        assert!(q1.holes.is_empty(), "{text}");
+        assert!(q1.free_variables.is_empty(), "{text}");
         assert!(q1.text_template.contains("$"), "{text}");
     }
 }
@@ -304,7 +306,7 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
         &SqlCatalog::new(),
         &data(),
         PlanningModels::builtin(),
-        IntentPlanningMode::IntentOnDemandHoles,
+        IntentPlanningMode::IntentOnDemandFreeVariables,
     )
     .await
     .expect("a PromQL intent plans");
@@ -321,11 +323,11 @@ async fn a_bound_query_plans_as_the_written_out_promql() {
 }
 
 /// The two-query intent (q1 binds `$H`, q2 reads it over a
-/// 5-minute window) plans in each of the three modes: q2 reads hole
-/// `web.H` (at most 100 rows) through a semi-join with its hole relation.
+/// 5-minute window) plans in each of the three modes: q2 reads free variable
+/// `web.H` (at most 100 rows) through a semi-join with its free variable relation.
 /// A rate over a counter has no key
-/// selection over a kept state (its state is not keyed by the hole's
-/// column alone), so the full intent costs what on-demand holes cost.
+/// selection over a kept state (its state is not keyed by the free variable's
+/// column alone), so the full intent costs what on-demand free variables cost.
 #[tokio::test]
 async fn a_two_query_promql_intent_plans_in_every_mode() {
     let queries = format!(
@@ -346,8 +348,12 @@ q2: PROMQL sum by (user) (rate(logins_total{{host=~\"$H\"}}[5m])) REQUIRE EXACT;
         .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
         assert!(report.cost_per_second.is_some(), "{mode:?}");
         let q2 = round_query_of(&planned, "q2");
-        assert_eq!(q2.holes, [HoleId::new("web.H")], "{mode:?}");
-        let installed = &planned.plan.holes;
+        assert_eq!(
+            q2.free_variables,
+            [FreeVariableId::new("web.H")],
+            "{mode:?}"
+        );
+        let installed = &planned.plan.free_variables;
         assert_eq!(installed.len(), 1, "{mode:?}");
         let readers = &installed[0].reader_node_ids;
         assert!(!readers.is_empty(), "{mode:?}");
@@ -357,11 +363,11 @@ q2: PROMQL sum by (user) (rate(logins_total{{host=~\"$H\"}}[5m])) REQUIRE EXACT;
                 serde_json::to_value(&node.payload).unwrap()["NonASAP"]["Join"]["kind"] == "Semi"
                     && node.producers().iter().any(|p| readers.contains(p))
             }),
-            "{mode:?}: no semi-join reads the hole relation"
+            "{mode:?}: no semi-join reads the free variable relation"
         );
         costs.push(report.cost_per_second.unwrap());
     }
-    // [query at a time, on-demand holes, full].
+    // [query at a time, on-demand free variables, full].
     assert!(
         (costs[2] - costs[1]).abs() <= 1e-9 * costs[1],
         "full {} vs on-demand {}",

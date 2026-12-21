@@ -492,7 +492,7 @@ fn chain_path(memo: &Memo, state: MemoGroupId) -> Option<ChainPath> {
     else {
         return None;
     };
-    // A window-range hole has no fixed width to chain.
+    // A window-range free variable has no fixed width to chain.
     let window_ms = u64::try_from(range.value()?.as_millis())
         .ok()
         .filter(|&ms| ms > 0)?;

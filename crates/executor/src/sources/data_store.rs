@@ -4,7 +4,7 @@ use crate::{
     Error,
 };
 use planner_types::ir::operator::Source;
-use planner_types::ir::{HoleId, ScalarExpr};
+use planner_types::ir::{FreeVariableId, ScalarExpr};
 use planner_types::plan::materialized_view::MaterializedView;
 
 /// A deployment's raw data and stored materialized views, as one run reads
@@ -48,19 +48,22 @@ pub trait DataStore {
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error>;
 
-    /// The rows bound to hole `hole` for this run, in `schema` (the
-    /// `HoleRelation`'s): what the hole's upstream query returned this
+    /// The rows bound to free variable `free_variable` for this run, in `schema` (the
+    /// `FreeVariableRelation`'s): what the free variable's upstream query returned this
     /// round, or the asker's value. The executor reads them at query time
-    /// only. Default: an error, as a store binds no hole unless it says so
-    /// ([`super::BoundHoleRelations`] binds them over another store).
-    fn read_hole_relation(
+    /// only. Default: an error, as a store binds no free variable unless it says so
+    /// ([`super::BoundFreeVariableRelations`] binds them over another store).
+    fn read_free_variable_relation(
         &self,
-        hole: &HoleId,
+        free_variable: &FreeVariableId,
         schema: &SchemaRef,
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
         let _ = (schema, context);
-        Err(Error::Invalid(format!("hole {} is not bound", hole.0)))
+        Err(Error::Invalid(format!(
+            "free variable {} is not bound",
+            free_variable.0
+        )))
     }
 }
 

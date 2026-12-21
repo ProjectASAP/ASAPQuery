@@ -4,7 +4,7 @@
 use asap_accuracy::{AccuracyEvidence, NoMeasuredGuarantees};
 use asap_cost::CostInputs;
 use asap_types::deployment_capabilities::DeploymentCapabilities;
-use asap_types::stages::HoleServing;
+use asap_types::stages::FreeVariableServing;
 
 static DEFAULT_COST_INPUTS: std::sync::LazyLock<CostInputs> =
     std::sync::LazyLock::new(CostInputs::default);
@@ -44,11 +44,11 @@ pub struct PlanningModels<'a> {
     /// candidates on cost alone, e.g. a benchmark of sketch plans with no
     /// analytical guarantee. Default `false`.
     pub ignore_accuracy_guarantees: bool,
-    /// Which candidates may compute a group that reads a hole: Pass 2 adds
-    /// its `Lift` candidates (states kept without the hole) only under
+    /// Which candidates may compute a group that reads a free variable: Pass 2 adds
+    /// its `Lift` candidates (states kept without the free variable) only under
     /// `StaticStates`. A SIL intent's planning mode sets it. Default
     /// `StaticStates`.
-    pub hole_serving: HoleServing,
+    pub free_variable_serving: FreeVariableServing,
 }
 
 impl<'a> PlanningModels<'a> {
@@ -59,7 +59,7 @@ impl<'a> PlanningModels<'a> {
             cost_inputs: &DEFAULT_COST_INPUTS,
             deployment_capabilities: &DEFAULT_DEPLOYMENT,
             ignore_accuracy_guarantees: false,
-            hole_serving: HoleServing::default(),
+            free_variable_serving: FreeVariableServing::default(),
         }
     }
 
@@ -75,10 +75,13 @@ impl<'a> PlanningModels<'a> {
         self
     }
 
-    /// These models with `hole_serving` deciding which candidates may
-    /// compute a group that reads a hole.
-    pub fn with_hole_serving(mut self, hole_serving: HoleServing) -> Self {
-        self.hole_serving = hole_serving;
+    /// These models with `free_variable_serving` deciding which candidates may
+    /// compute a group that reads a free variable.
+    pub fn with_free_variable_serving(
+        mut self,
+        free_variable_serving: FreeVariableServing,
+    ) -> Self {
+        self.free_variable_serving = free_variable_serving;
         self
     }
 

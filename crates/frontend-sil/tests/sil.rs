@@ -1,8 +1,8 @@
-//! SIL parse and check: the grammar, the hole positions and the
+//! SIL parse and check: the grammar, the free variable positions and the
 //! well-formedness rules (one binder per variable, acyclic dependencies,
-//! holes only from query outputs and only in constant positions).
+//! free variables only from query outputs and only in constant positions).
 
-use asap_frontend_sil::{parse_intents, HolePosition, Intent, SilError};
+use asap_frontend_sil::{parse_intents, FreeVariablePosition, Intent, SilError};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 
 /// The contract's two-query drill-down: q1 binds the top hosts, q2 counts
@@ -34,7 +34,7 @@ fn intent(queries: &str) -> String {
 }
 
 /// Every field of the grammar lands in its place: round interval, binders,
-/// holes, accuracy, latency, default rate, group.
+/// free variables, accuracy, latency, default rate, group.
 #[test]
 fn parses_a_two_query_intent() {
     let intent = one(TRIAGE);
@@ -44,7 +44,7 @@ fn parses_a_two_query_intent() {
     assert_eq!(ids, ["q1", "q2"]);
     let (q1, q2) = (&intent.queries[0], &intent.queries[1]);
     assert_eq!(q1.output_variables, [Some("Y".to_string()), None]);
-    assert!(q1.holes.is_empty(), "$now is not a variable hole");
+    assert!(q1.free_variables.is_empty(), "$now is not a free variable");
     assert_eq!(
         q1.accuracy,
         AccuracyTarget::max_error(0.01)
@@ -55,10 +55,13 @@ fn parses_a_two_query_intent() {
     assert!(q1.text_template.trim_start().starts_with("SELECT host"));
     assert!(q1.text_template.trim_end().ends_with("LIMIT 10"));
     assert!(q2.output_variables.is_empty());
-    assert_eq!(q2.holes.len(), 1);
-    assert_eq!(q2.holes[0].variable, "Y");
-    assert_eq!(q2.holes[0].position, HolePosition::InList);
-    assert_eq!(&q2.text_template[q2.holes[0].byte_range.clone()], "$Y");
+    assert_eq!(q2.free_variables.len(), 1);
+    assert_eq!(q2.free_variables[0].variable, "Y");
+    assert_eq!(q2.free_variables[0].position, FreeVariablePosition::InList);
+    assert_eq!(
+        &q2.text_template[q2.free_variables[0].byte_range.clone()],
+        "$Y"
+    );
     assert_eq!(q2.accuracy, AccuracyTarget::exact());
     assert_eq!(q2.max_latency_ms, Some(100.0));
     assert_eq!(q2.trigger_rate, 1.0);
@@ -159,10 +162,10 @@ fn rejects_a_variable_bound_twice() {
     );
 }
 
-/// Only data is templated: a hole in LIMIT, the select list, GROUP BY, a
+/// Only data is templated: a free variable in LIMIT, the select list, GROUP BY, a
 /// function argument or arithmetic is refused.
 #[test]
-fn rejects_holes_in_non_constant_positions() {
+fn rejects_free_variables_in_non_constant_positions() {
     let binder = "q1: ($Y) := SELECT host FROM flows GROUP BY host REQUIRE EXACT;\n";
     for query in [
         "SELECT host FROM auth LIMIT $Y",
@@ -174,7 +177,7 @@ fn rejects_holes_in_non_constant_positions() {
         let text = intent(&format!("{binder}q2: {query} REQUIRE EXACT;"));
         assert_eq!(
             error(&text),
-            SilError::HoleInNonConstantPosition {
+            SilError::FreeVariableInNonConstantPosition {
                 query_id: "q2".into(),
                 variable: "Y".into()
             },
@@ -184,7 +187,7 @@ fn rejects_holes_in_non_constant_positions() {
 }
 
 /// No client parameters: a PARAM declaration is refused, and a comparison
-/// with a variable no query binds is a hole the asker binds.
+/// with a variable no query binds is a free variable the asker binds.
 #[test]
 fn rejects_a_client_parameter() {
     assert_eq!(
@@ -210,27 +213,34 @@ fn rejects_binding_now() {
     ));
 }
 
-/// `'$Y'` is a string, not a hole.
+/// `'$Y'` is a string, not a free variable.
 #[test]
-fn a_dollar_inside_a_string_is_not_a_hole() {
+fn a_dollar_inside_a_string_is_not_a_free_variable() {
     let intent = one(&intent(
         "q1: SELECT count(*) FROM auth WHERE note = '$Y and REQUIRE' REQUIRE EXACT;",
     ));
-    assert!(intent.queries[0].holes.is_empty());
+    assert!(intent.queries[0].free_variables.is_empty());
     assert!(intent.queries[0].text_template.contains("'$Y and REQUIRE'"));
 }
 
 /// Either side of a comparison is a scalar position.
 #[test]
-fn comparison_hole_is_scalar_position() {
+fn comparison_free_variable_is_scalar_position() {
     let intent = one(&intent(
         "q1: ($T) := SELECT max(bytes) FROM flows REQUIRE EXACT;
          q2: SELECT count(*) FROM flows WHERE bytes > $T AND $T <= bytes REQUIRE EXACT;",
     ));
-    let positions: Vec<_> = intent.queries[1].holes.iter().map(|h| h.position).collect();
+    let positions: Vec<_> = intent.queries[1]
+        .free_variables
+        .iter()
+        .map(|h| h.position)
+        .collect();
     assert_eq!(
         positions,
-        [HolePosition::Comparison, HolePosition::Comparison]
+        [
+            FreeVariablePosition::Comparison,
+            FreeVariablePosition::Comparison
+        ]
     );
     assert_eq!(intent.queries[1].input_variables(), ["T"]);
 }
@@ -582,7 +592,7 @@ fn a_dependent_query_may_carry_a_choice() {
     for query in dependents {
         assert_eq!(query.trigger_rate, 0.5);
         assert_eq!(query.input_variables(), ["Y"]);
-        assert_eq!(query.holes.len(), 1);
+        assert_eq!(query.free_variables.len(), 1);
     }
 }
 

@@ -148,7 +148,7 @@ mod tests {
                 }]),
                 repeating_queries: None,
                 group_latency_bounds: Vec::new(),
-                holes: Vec::new(),
+                free_variables: Vec::new(),
             },
             data_workload: Some(DataWorkload {
                 arrival: DataArrival::Unknown,

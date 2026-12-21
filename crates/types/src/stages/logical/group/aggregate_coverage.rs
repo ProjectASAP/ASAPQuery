@@ -310,7 +310,7 @@ pub(super) fn aggregate_coverage<'m>(
 }
 
 /// The coverage of a semi- or anti-join keeping the states of `left` whose
-/// keys a hole relation `right` binds (holes rule R4): `left`'s, with the
+/// keys a free variable relation `right` binds (free variables rule R4): `left`'s, with the
 /// join, over the rows the states are built from, as the first operator
 /// below the build. So `SummaryAgg(by (host, user))(TimeRange(10m, auth))`
 /// semi-joined with `Y` on `host` covers what `SummaryAgg(by (host,
@@ -329,7 +329,7 @@ fn of_key_selection<'m>(
     let state_fields = &left.schema().fields;
     let row_fields = &rows.schema().fields;
     let mut unmapped = None;
-    // A state key column is the input column of the same name; a hole
+    // A state key column is the input column of the same name; a free variable
     // relation column follows the rows' columns.
     let rows_pred = pred.0.map_columns(&mut |column| {
         if column >= state_fields.len() {

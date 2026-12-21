@@ -47,7 +47,7 @@ pub(super) struct KeptShare<'a> {
 /// gives what the sources declare about a column. Example: `host IN (10
 /// values)` with N = 10,000 keeps 0.001 of the rows; a second `host IN (5
 /// of them)` above keeps 5 of the 10 left, 0.5. (Listed values are not
-/// known to be the heaviest; a hole's can be, see the semi-join's share.)
+/// known to be the heaviest; a free variable's can be, see the semi-join's share.)
 pub(super) fn share_of_rows_kept<'a, C>(
     conjuncts: &[&ScalarExpr<C>],
     input_schema: &'a Schema,
@@ -140,14 +140,14 @@ fn narrow_column<'a>(
     }
 }
 
-/// What a semi-join (`anti`: an anti-join) with a hole relation of
+/// What a semi-join (`anti`: an anti-join) with a free variable relation of
 /// `bound_rows` rows keeps of its left input's rows, equal on
 /// `key_columns`, whose distinct value tuples are `declared` (the one key
 /// column's declaration, or the columns' values multiplied without a
 /// skew). A semi-join on one column narrows it as `key IN (…)` does
 /// ([`narrow_column`]): from the values left, the heaviest keys' share
 /// under the declared skew when `holds_heaviest_values`. An anti-join
-/// keeps the rows of the keys its hole does not bind, drawn from all the
+/// keeps the rows of the keys its free variable does not bind, drawn from all the
 /// declared ones, so it keeps that share of the values left too. Example:
 /// 10 bound hosts of 10,000 keep 0.001 of the rows and of the per-host
 /// states, and leave `host` 10 values; the heaviest 10 under Zipf(1) keep

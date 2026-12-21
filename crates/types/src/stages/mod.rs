@@ -9,13 +9,13 @@
 //! - `pruning` — what each stage removed and why ([`PrunedCandidate`],
 //!   [`PruneReason`]), one shape for every stage.
 
-mod hole_serving;
+mod free_variable_serving;
 mod logical;
 mod physical;
 mod pruning;
 mod search_space_pruning;
 
-pub use hole_serving::HoleServing;
+pub use free_variable_serving::FreeVariableServing;
 pub use logical::{
     listed_build_parameters, ranked_column_of_group, AggregateCoverage, AggregateDefinition,
     BindingTime, CandidateError, CandidateExpression, CandidateForMemoGroup,

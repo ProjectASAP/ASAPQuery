@@ -64,8 +64,9 @@ mod row_values;
 
 /// Compile computation without opening or retaining deployment readers.
 /// Every reachable `Scan` leaf is a raw data slot, read by its `Source`; its
-/// predicates must compile over its schema. Every reachable `HoleRelation`
-/// leaf is a hole relation slot, read by its hole from the run's bindings. Each of `views`
+/// predicates must compile over its schema. Every reachable `FreeVariableRelation`
+/// leaf is a free variable relation slot, read by its free variable from the
+/// run's bindings. Each of `views`
 /// ([`PhysicalASAPDAG::materialized_views`]) is a materialized view slot,
 /// read by its `MaterializedView`, with its node's `output_schema`; nothing
 /// below it is compiled.
@@ -229,18 +230,21 @@ fn compile_internal(
                     cover_reads: cover_reads_of(id, &graph),
                 },
             )?;
-        } else if let Payload::NonASAP(NonASAPOp::HoleRelation { id: hole, schema }) = &node.payload
+        } else if let Payload::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: free_variable,
+            schema,
+        }) = &node.payload
         {
-            // A hole relation slot reads the rows the run binds to its hole.
+            // A free variable relation slot reads the rows the run binds to its free variable.
             if *schema != node.output_schema {
                 return Err(invalid(format!(
-                    "hole relation {id}: schema differs from its output schema"
+                    "free variable relation {id}: schema differs from its output schema"
                 )));
             }
-            physical_dag.add_hole_relation(
+            physical_dag.add_free_variable_relation(
                 id,
-                compiled::HoleRelationSlot {
-                    hole: hole.clone(),
+                compiled::FreeVariableRelationSlot {
+                    free_variable: free_variable.clone(),
                     schema: output,
                 },
             )?;
@@ -925,11 +929,11 @@ fn compile_internal(
                 let [input_id] = inputs.as_slice() else {
                     return Err(invalid("per-entity summary requires one input"));
                 };
-                // A semi- or anti-join with a hole relation, above or below
+                // A semi- or anti-join with a free variable relation, above or below
                 // the range, only drops series: the summary reads the range
                 // and the source below it.
                 let Some(NonASAPOp::TimeRange { child, .. }) =
-                    below_hole_selections(&restored[input_id]).non_asap()
+                    below_free_variable_selections(&restored[input_id]).non_asap()
                 else {
                     return Err(invalid(
                         "per-entity summary requires a resolved raw time range",
@@ -937,8 +941,11 @@ fn compile_internal(
                 };
                 // A tumbling window reads its window through `TimeShift`s; the
                 // deployment supplies the shifted raw rows.
-                let source =
-                    below_hole_selections(below_time_shifts(child, |node| node.non_asap(), Ok)?);
+                let source = below_free_variable_selections(below_time_shifts(
+                    child,
+                    |node| node.non_asap(),
+                    Ok,
+                )?);
                 let Some(NonASAPOp::Scan { schema, .. }) = source.non_asap() else {
                     return Err(invalid("per-entity summary requires a resolved source"));
                 };
@@ -2306,12 +2313,14 @@ fn cover_reads_of(id: NodeId, graph: &CompileGraph<'_>) -> Option<Vec<CoverLevel
     (!reads.is_empty()).then_some(reads)
 }
 
-/// `node`, or the left input below the semi- and anti-joins with a hole
+/// `node`, or the left input below the semi- and anti-joins with a free variable
 /// relation at `node`: each keeps some of its left input's rows (series)
-/// as they are. Example: `Semi(TimeRange(Scan), HoleRelation(web.H))`
+/// as they are. Example: `Semi(TimeRange(Scan), FreeVariableRelation(web.H))`
 /// gives `TimeRange(Scan)`.
-fn below_hole_selections(mut node: &std::rc::Rc<OperatorNode>) -> &std::rc::Rc<OperatorNode> {
-    while let Some(join) = node.non_asap().and_then(NonASAPOp::hole_join) {
+fn below_free_variable_selections(
+    mut node: &std::rc::Rc<OperatorNode>,
+) -> &std::rc::Rc<OperatorNode> {
+    while let Some(join) = node.non_asap().and_then(NonASAPOp::free_variable_join) {
         node = join.left;
     }
     node

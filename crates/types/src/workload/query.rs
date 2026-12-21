@@ -9,7 +9,9 @@ use crate::stages::EvaluationGrid;
 use serde::{Deserialize, Serialize};
 
 use super::data::validate_rate;
-use super::{Hole, HoleDomain, HoleSource, HoleValue, Rate, WorkloadError};
+use super::{
+    FreeVariable, FreeVariableDomain, FreeVariableSource, FreeVariableValue, Rate, WorkloadError,
+};
 
 /// A raw query string in its source language, before any parsing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -646,17 +648,17 @@ pub struct QueryWorkload {
     /// latency of its queries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_latency_bounds: Vec<GroupLatencyBound>,
-    /// The holes the queries read, each declared once (ids unique); empty
-    /// (the default) for a workload without holes. A query reads a hole by
-    /// its id, as `Slot::Hole(id)` or a `HoleRelation { id, .. }` leaf.
+    /// The free variables the queries read, each declared once (ids unique); empty
+    /// (the default) for a workload without free variables. A query reads a free variable by
+    /// its id, as `Slot::FreeVariable(id)` or a `FreeVariableRelation { id, .. }` leaf.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub holes: Vec<Hole>,
+    pub free_variables: Vec<FreeVariable>,
 }
 
 /// A bound on the elapsed time of a group of queries issued together at a
 /// round's tick. Cost model 1 checks Graham's bound of their schedule,
 /// `CP + W / P_eff <= max_latency_ms` (`CP` the longest chain of their
-/// query-time latencies along the queries' dependencies through the holes
+/// query-time latencies along the queries' dependencies through the free variables
 /// they read (`ParsedWorkload::query_dependencies`), `W` their query-time
 /// work, `P_eff` the cores left by ingest and precompute); cost model 3's
 /// `lowest_mean_latency` checks `Σ_{q ∈ query_indices} L_q ≤
@@ -738,7 +740,7 @@ impl QueryWorkload {
                 }
             }
         }
-        validate_holes(&self.holes)?;
+        validate_free_variables(&self.free_variables)?;
         let query_count = self.entries().count();
         for (group_index, bound) in self.group_latency_bounds.iter().enumerate() {
             let mut indices = bound.query_indices.clone();
@@ -807,28 +809,31 @@ fn validate_entry(entry: &QueryWorkloadEntry) -> Result<(), WorkloadError> {
     Ok(())
 }
 
-/// Checks the hole table: each id is declared once, and each domain is
+/// Checks the free variable table: each id is declared once, and each domain is
 /// valid. A choice has at least one alternative, no value twice,
 /// probabilities in (0, 1] that add to 1, and quantile levels in [0, 1]
 /// (as a literal level: 0 reads the minimum, 1 the maximum); a
 /// relation has a row bound of at
 /// least 1 and at least its expected rows, and an upstream binds one
-/// output position per relation column. Which queries read a hole, and
+/// output position per relation column. Which queries read a free variable, and
 /// that its upstream comes before them, is checked with the queries' IR
 /// (`ParsedWorkload::validate`).
-fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
-    for (index, hole) in holes.iter().enumerate() {
-        let invalid = |reason: &str| WorkloadError::InvalidHoleDomain {
-            hole: hole.id.0.clone(),
+fn validate_free_variables(free_variables: &[FreeVariable]) -> Result<(), WorkloadError> {
+    for (index, free_variable) in free_variables.iter().enumerate() {
+        let invalid = |reason: &str| WorkloadError::InvalidFreeVariableDomain {
+            free_variable: free_variable.id.0.clone(),
             reason: reason.to_string(),
         };
-        if holes[..index].iter().any(|other| other.id == hole.id) {
-            return Err(WorkloadError::HoleDeclaredTwice {
-                hole: hole.id.0.clone(),
+        if free_variables[..index]
+            .iter()
+            .any(|other| other.id == free_variable.id)
+        {
+            return Err(WorkloadError::FreeVariableDeclaredTwice {
+                free_variable: free_variable.id.0.clone(),
             });
         }
-        match &hole.domain {
-            HoleDomain::Choice { alternatives } => {
+        match &free_variable.domain {
+            FreeVariableDomain::Choice { alternatives } => {
                 if alternatives.is_empty() {
                     return Err(invalid("a choice has no alternative"));
                 }
@@ -843,7 +848,7 @@ fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
                     return Err(invalid("the probabilities do not add to 1"));
                 }
                 if alternatives.iter().any(
-                    |a| matches!(a.value, HoleValue::QuantileLevel(q) if !(0.0..=1.0).contains(&q)),
+                    |a| matches!(a.value, FreeVariableValue::QuantileLevel(q) if !(0.0..=1.0).contains(&q)),
                 ) {
                     return Err(invalid("a quantile level is outside [0, 1]"));
                 }
@@ -856,7 +861,7 @@ fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
                     }
                 }
             }
-            HoleDomain::Relation {
+            FreeVariableDomain::Relation {
                 schema,
                 max_rows,
                 expected_rows,
@@ -868,9 +873,9 @@ fn validate_holes(holes: &[Hole]) -> Result<(), WorkloadError> {
                 if expected_rows.is_some_and(|expected| expected > *max_rows) {
                     return Err(invalid("expected_rows is above max_rows"));
                 }
-                if let HoleSource::Upstream {
+                if let FreeVariableSource::Upstream {
                     output_positions, ..
-                } = &hole.bound_by
+                } = &free_variable.bound_by
                 {
                     if output_positions.len() != schema.fields.len() {
                         return Err(invalid("one output position per relation column"));
@@ -1134,7 +1139,7 @@ mod tests {
             query_batch: None,
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            holes: Vec::new(),
+            free_variables: Vec::new(),
         }
     }
 

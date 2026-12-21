@@ -13,9 +13,9 @@
 //! downstream consumers rely on.
 
 use asap_types::ir::schema::series_identity::SeriesIdentityError;
-use asap_types::ir::HoleId;
+use asap_types::ir::FreeVariableId;
 use asap_types::workload::parsed_workload::ParsedWorkload;
-use asap_types::workload::{HoleDomain, WorkloadError};
+use asap_types::workload::{FreeVariableDomain, WorkloadError};
 
 use crate::models::PlanningModels;
 use crate::run::SelectionError;
@@ -36,21 +36,22 @@ impl<'a> OptimizationInput<'a> {
         Self { workload, models }
     }
 
-    /// Checks the workload, its hole table included, and that no query
-    /// reads a choice hole: the planner plans relation holes, not yet the
+    /// Checks the workload, its free variable table included, and that no query
+    /// reads a choice free variable: the planner plans relation free variables, not yet the
     /// choices a query's value is one of.
     pub fn validate(&self) -> Result<(), OptimizationInputError> {
         self.workload
             .validate()
             .map_err(OptimizationInputError::Workload)?;
-        let holes = &self.workload.query_workload().holes;
-        for (query_index, read) in self.workload.holes_read() {
-            let choice = holes.iter().find(|hole| {
-                read.contains(&hole.id) && matches!(hole.domain, HoleDomain::Choice { .. })
+        let free_variables = &self.workload.query_workload().free_variables;
+        for (query_index, read) in self.workload.free_variables_read() {
+            let choice = free_variables.iter().find(|free_variable| {
+                read.contains(&free_variable.id)
+                    && matches!(free_variable.domain, FreeVariableDomain::Choice { .. })
             });
-            if let Some(hole) = choice {
-                return Err(OptimizationInputError::ChoiceHoleInQuery {
-                    hole: hole.id.clone(),
+            if let Some(free_variable) = choice {
+                return Err(OptimizationInputError::ChoiceFreeVariableInQuery {
+                    free_variable: free_variable.id.clone(),
                     query_index,
                 });
             }
@@ -64,10 +65,13 @@ impl<'a> OptimizationInput<'a> {
 pub enum OptimizationInputError {
     #[error("workload: {0}")]
     Workload(WorkloadError),
-    /// Unsupported input: query `query_index` reads choice hole `hole`,
+    /// Unsupported input: query `query_index` reads choice free variable `free_variable`,
     /// which the planner does not plan yet.
-    #[error("query {query_index} reads choice hole {}, which the planner does not plan yet", hole.0)]
-    ChoiceHoleInQuery { hole: HoleId, query_index: usize },
+    #[error("query {query_index} reads choice free variable {}, which the planner does not plan yet", free_variable.0)]
+    ChoiceFreeVariableInQuery {
+        free_variable: FreeVariableId,
+        query_index: usize,
+    },
 }
 
 // ── Output ───────────────────────────────────────────────────────────────

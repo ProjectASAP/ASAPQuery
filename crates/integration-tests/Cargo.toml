@@ -39,7 +39,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 
 asap-executor = { path = "../executor", features = ["test-support"] }
-# The latency tests plan SIL intents whose queries read holes.
+# The latency tests plan SIL intents whose queries read free variables.
 asap-frontend-sil = { path = "../frontend-sil" }
 futures = "0.3"
 

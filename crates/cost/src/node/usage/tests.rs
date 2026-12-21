@@ -28,7 +28,7 @@ fn node(payload: Payload) -> PhysicalASAPDAGNode {
 }
 
 /// [`node_resource_usage_and_cost`] at rate `(1, 1.0)` (one computation,
-/// once a second), with no evaluation grid and no holes.
+/// once a second), with no evaluation grid and no free variables.
 fn usage_and_cost<'a>(
     node: &'a PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
@@ -52,11 +52,11 @@ fn usage_and_cost<'a>(
 
 /// [`node_resource_usage_and_cost`] of a query-time node at rate `(1, 0.1)`
 /// (one computation every 10 s), with no window or evaluation grid, in a
-/// workload declaring `holes`.
+/// workload declaring `free_variables`.
 fn at_query_time<'a>(
     node: &'a PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
-    holes: &[asap_types::workload::Hole],
+    free_variables: &[asap_types::workload::FreeVariable],
     data: &DataWorkload,
     settings: &'a CostInputs,
 ) -> NodeResourceUsageAndCost<'a> {
@@ -68,19 +68,19 @@ fn at_query_time<'a>(
         None,
         data,
         settings,
-        holes,
+        free_variables,
         None,
     )
     .unwrap()
 }
 
-/// [`usage_and_cost`] with no window, in a workload declaring `hole`.
-fn usage_and_cost_with_hole<'a>(
+/// [`usage_and_cost`] with no window, in a workload declaring `free_variable`.
+fn usage_and_cost_with_free_variable<'a>(
     node: &'a PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
     data: &DataWorkload,
     settings: &'a CostInputs,
-    hole: &asap_types::workload::Hole,
+    free_variable: &asap_types::workload::FreeVariable,
 ) -> NodeResourceUsageAndCost<'a> {
     node_resource_usage_and_cost(
         node,
@@ -90,7 +90,7 @@ fn usage_and_cost_with_hole<'a>(
         None,
         data,
         settings,
-        std::slice::from_ref(hole),
+        std::slice::from_ref(free_variable),
         None,
     )
     .unwrap()
@@ -143,7 +143,7 @@ fn a_merge_over_a_chain_s_windows_outputs_one_state_per_group() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let windows = node(Payload::NonASAP(NonASAPOp::TimeRange {
@@ -225,7 +225,7 @@ fn a_time_range_charges_each_window_read_from_a_store() {
                 state_input_rows: None,
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         };
         usage_and_cost(&windows, &[chain_output], None, &data, &settings)
@@ -316,7 +316,7 @@ fn an_operator_keeping_its_input_window_over_a_chain_or_its_windows_selects_what
                 state_input_rows: None,
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         };
         for &step in path {
@@ -377,7 +377,7 @@ fn a_merge_over_a_chain_s_windows_is_costed_by_the_chain_s_family() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let mut merge = node(Payload::ASAP(ASAPOp::SummaryMerge {
@@ -454,7 +454,7 @@ fn a_project_or_filter_over_states_passes_their_family_on() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     for passing in [
@@ -541,7 +541,7 @@ fn a_merge_over_a_rate_chain_s_windows_is_costed_by_the_rate_accumulator() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let mut merge = node(Payload::ASAP(ASAPOp::SummaryMerge {
@@ -617,7 +617,7 @@ fn raw_rows<'a>(
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     }
 }
@@ -885,7 +885,7 @@ fn a_query_time_chain_pays_the_time_range_over_the_rows_it_reads() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let chain = PhysicalASAPDAGNode {
@@ -1131,7 +1131,7 @@ fn a_merge_reading_one_state_per_group_passes_it_through() {
                 }),
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         };
         let merge = PhysicalASAPDAGNode {
@@ -1763,7 +1763,7 @@ fn a_kmv_rollup_merge_costs_per_hash_it_inserts() {
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let rollup = PhysicalASAPDAGNode {
@@ -1846,7 +1846,7 @@ fn a_rollup_merges_its_states_when_its_group_estimate_ties_its_input() {
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let merge_ms = |group_by: Option<Vec<usize>>| {
@@ -1921,7 +1921,7 @@ fn query_time_memory_is_held_only_while_the_node_computes() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let merge = PhysicalASAPDAGNode {
@@ -2072,7 +2072,7 @@ fn a_view_without_retention_is_not_costed() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let shift = PhysicalASAPDAGNode {
@@ -2162,7 +2162,7 @@ fn a_view_over_an_ingestion_time_chain_keeps_one_output_per_chain_window() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let usage = usage_and_cost(&shift, &[one_window_of_states], window_ms, &data, &settings);
@@ -2234,7 +2234,7 @@ fn ddsketch_build_cost(
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let settings = CostInputs::default();
@@ -2462,7 +2462,7 @@ fn ddsketch_assumed_facts_over_sources(
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let settings = CostInputs::default();
@@ -2658,7 +2658,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let mut chain = node(Payload::ASAP(ASAPOp::SummaryTumblingWindowChain {
@@ -2787,7 +2787,7 @@ fn a_finalize_charges_each_group_its_measured_time() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let finalize = node(Payload::ASAP(ASAPOp::FinalizeExactAccumulator {
@@ -2842,7 +2842,7 @@ fn a_per_series_aggregate_charges_the_labels_it_carries() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let ms_per_row = |labels: &[&str]| {
@@ -2969,7 +2969,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
             state_input_rows: Some(rows),
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let wider = ProducerOutput {
@@ -3085,7 +3085,7 @@ fn kll_estimate_us_per_group(producer: Payload, rows_per_state: u64, state_bytes
             }),
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let estimate = node(Payload::ASAP(ASAPOp::SummaryEstimate {
@@ -3644,7 +3644,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 state_input_rows: Some(rows_per_state),
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         };
         let windows = PhysicalASAPDAGNode {
@@ -3791,7 +3791,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 state_input_rows: Some(kmv_rows),
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         }],
         None,
@@ -3879,7 +3879,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                     }),
                     kept_values_per_column: BTreeMap::new(),
                     key_group_count_bound: None,
-                    selected_by_hole: None,
+                    selected_by_free_variable: None,
                 },
             }],
             None,
@@ -3920,7 +3920,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
                 state_input_rows: None,
                 kept_values_per_column: BTreeMap::new(),
                 key_group_count_bound: None,
-                selected_by_hole: None,
+                selected_by_free_variable: None,
             },
         }],
         None,
@@ -4143,7 +4143,7 @@ fn rows_of<'a>(producer: &'a PhysicalASAPDAGNode, rows: u64) -> ProducerOutput<'
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     }
 }
@@ -4365,7 +4365,7 @@ fn counter_sketch_charges_ms(shape: &CounterSketchShape) -> CounterSketchCharges
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let family = FieldDataType::Sketch(algorithm);
@@ -4644,7 +4644,7 @@ fn a_ddsketch_build_holds_open_states_and_keeps_sealed_ones() {
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let rows = StateInputRows {
@@ -4726,7 +4726,7 @@ fn a_measured_ddsketch_state_size_replaces_the_estimate() {
             states_last_merged: false,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let build = PhysicalASAPDAGNode {
@@ -5720,7 +5720,7 @@ fn a_merge_by_key_over_a_filtered_state_merges_the_kept_states() {
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     };
     let compensation = filter_node(
@@ -6330,7 +6330,7 @@ fn produced_rows<'a>(
             state_input_rows: None,
             kept_values_per_column: BTreeMap::new(),
             key_group_count_bound: None,
-            selected_by_hole: None,
+            selected_by_free_variable: None,
         },
     }
 }
@@ -6344,7 +6344,7 @@ fn produced_rows<'a>(
 fn a_key_selection_merge_is_costed_per_selected_partition_and_pane() {
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::{HoleId, Predicate, ScalarExpr};
+    use asap_types::ir::{FreeVariableId, Predicate, ScalarExpr};
     let settings = CostInputs::default();
     let data: DataWorkload = serde_json::from_value(serde_json::json!({
         "arrival": {"ingesting": {"rows_per_second": 1000.0}},
@@ -6369,26 +6369,27 @@ fn a_key_selection_merge_is_costed_per_selected_partition_and_pane() {
     };
     let binding = PhysicalASAPDAGNode {
         output_schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
-        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("triage.Y"),
+        ..node(Payload::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("triage.Y"),
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
         }))
     };
     // `$Y`, declared as q1's top 3 hosts: its node is costed at 3 rows.
-    let declared = asap_types::workload::Hole {
-        id: HoleId::new("triage.Y"),
-        domain: asap_types::workload::HoleDomain::Relation {
+    let declared = asap_types::workload::FreeVariable {
+        id: FreeVariableId::new("triage.Y"),
+        domain: asap_types::workload::FreeVariableDomain::Relation {
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
             max_rows: 3,
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: asap_types::workload::HoleSource::Upstream {
+        bound_by: asap_types::workload::FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1],
         },
     };
-    let binding_usage = usage_and_cost_with_hole(&binding, &[], &data, &settings, &declared);
+    let binding_usage =
+        usage_and_cost_with_free_variable(&binding, &[], &data, &settings, &declared);
     let semi = PhysicalASAPDAGNode {
         output_schema: states.output_schema.clone(),
         ..node(Payload::NonASAP(NonASAPOp::Join {
@@ -6447,14 +6448,14 @@ fn a_key_selection_merge_is_costed_per_selected_partition_and_pane() {
     );
 }
 
-/// A semi-join with a hole relation on a key no source declares distinct
+/// A semi-join with a free variable relation on a key no source declares distinct
 /// values for is costed as keeping every row, and records the assumption
 /// (cost only).
 #[test]
 fn a_key_selection_on_an_undeclared_key_keeps_every_row_and_says_so() {
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::{HoleId, Predicate, ScalarExpr};
+    use asap_types::ir::{FreeVariableId, Predicate, ScalarExpr};
     let settings = CostInputs::default();
     let data: DataWorkload = serde_json::from_value(serde_json::json!({
         "arrival": {"ingesting": {"rows_per_second": 1000.0}},
@@ -6478,8 +6479,8 @@ fn a_key_selection_on_an_undeclared_key_keeps_every_row_and_says_so() {
     };
     let binding = PhysicalASAPDAGNode {
         output_schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
-        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("triage.Y"),
+        ..node(Payload::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("triage.Y"),
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
         }))
     };
@@ -6518,7 +6519,7 @@ fn a_key_selection_on_an_undeclared_key_keeps_every_row_and_says_so() {
         usage.cost.assumed_data_facts,
         vec![AssumedDataFact {
             sources: vec!["auth".into()],
-            assumption: DataFactAssumption::HoleKeyDistinctValues {
+            assumption: DataFactAssumption::FreeVariableKeyDistinctValues {
                 columns: vec!["host".into()],
             },
         }]
@@ -6531,7 +6532,7 @@ fn a_key_selection_on_an_undeclared_key_keeps_every_row_and_says_so() {
 #[test]
 fn a_per_binding_readout_reads_one_estimate_per_binding_row() {
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::HoleId;
+    use asap_types::ir::FreeVariableId;
     use asap_types::summary_type::StatisticKind;
     let settings = CostInputs::default();
     let data = DataWorkload::default();
@@ -6552,8 +6553,8 @@ fn a_per_binding_readout_reads_one_estimate_per_binding_row() {
     };
     let binding = PhysicalASAPDAGNode {
         output_schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
-        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("triage.Y"),
+        ..node(Payload::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("triage.Y"),
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
         }))
     };
@@ -6688,40 +6689,42 @@ fn a_query_time_scan_selects_series_only_by_its_series_key() {
     }
 }
 
-/// Keyed by `host`, a hole's key selection pushed into the scan
+/// Keyed by `host`, a free variable's key selection pushed into the scan
 /// (`Semi(Scan(auth), $Y)` on `host = Y.host`, `$Y` 10 hosts) selects series
 /// as `host IN (10)` does: 10 series, their 6,000 rows, 0.333 ms. Keyed by
 /// `user`, it selects none and the scan reads every row. Neither assumes the
-/// hole key's distinct values: `host`'s are declared.
+/// free variable key's distinct values: `host`'s are declared.
 #[test]
-fn a_hole_selection_on_the_series_key_selects_series() {
+fn a_free_variable_selection_on_the_series_key_selects_series() {
     use asap_types::ir::operator::arguments::JoinKind;
     let scan = auth_scan(Vec::new(), ExecutionTiming::QueryTime);
-    let (_, join) = joined_with_host_hole(JoinKind::Semi, &auth_schema(), HOST);
+    let (_, join) = joined_with_host_free_variable(JoinKind::Semi, &auth_schema(), HOST);
     let Payload::NonASAP(NonASAPOp::Join { pred, .. }) = &join.payload else {
         unreachable!("a join")
     };
-    let hole = host_hole_of_10(false);
-    let (rows, work_ms, facts) = hole_selected_scan(&scan, &pred.0, &hole, "host");
+    let free_variable = host_free_variable_of_10(false);
+    let (rows, work_ms, facts) =
+        free_variable_selected_scan(&scan, &pred.0, &free_variable, "host");
     assert_eq!(rows, 6_000);
     assert_close(work_ms, 0.333, 1e-9, "10 host series");
-    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
-    let (rows, work_ms, facts) = hole_selected_scan(&scan, &pred.0, &hole, "user");
+    assert!(!assumes_free_variable_key_values(&facts), "{facts:?}");
+    let (rows, work_ms, facts) =
+        free_variable_selected_scan(&scan, &pred.0, &free_variable, "user");
     assert_eq!(rows, 6_000);
     assert_close(work_ms, 1_116.0, 1e-9, "every series and row");
-    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
+    assert!(!assumes_free_variable_key_values(&facts), "{facts:?}");
 }
 
-/// A hole of `(host, user)` pairs, 10 rows, keyed by `host` alone: the
+/// A free variable of `(host, user)` pairs, 10 rows, keyed by `host` alone: the
 /// pairs bind at most 10 hosts, so the scan reads those 10 host series (0.333
 /// ms), and the pairs' `user` filters the rows read. The key's distinct
 /// values are declared, so none are assumed.
 #[test]
-fn a_hole_selection_partly_on_the_series_key_selects_by_that_part() {
+fn a_free_variable_selection_partly_on_the_series_key_selects_by_that_part() {
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::{HoleId, ScalarExpr};
-    use asap_types::workload::{Hole, HoleDomain, HoleSource};
+    use asap_types::ir::{FreeVariableId, ScalarExpr};
+    use asap_types::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
     let scan = auth_scan(Vec::new(), ExecutionTiming::QueryTime);
     let width = auth_schema().fields.len();
     let equal = |left: usize, right: usize| ScalarExpr::Compare {
@@ -6731,9 +6734,9 @@ fn a_hole_selection_partly_on_the_series_key_selects_by_that_part() {
         semantics: asap_types::ir::ExprSemantics::Sql,
     };
     let pred = ScalarExpr::BoolAnd(vec![equal(HOST, width), equal(USER, width + 1)]);
-    let hole = Hole {
-        id: HoleId::new("triage.Y"),
-        domain: HoleDomain::Relation {
+    let free_variable = FreeVariable {
+        id: FreeVariableId::new("triage.Y"),
+        domain: FreeVariableDomain::Relation {
             schema: Schema::new(vec![
                 Field::plain("host", DataType::Utf8, false),
                 Field::plain("user", DataType::Utf8, false),
@@ -6742,33 +6745,33 @@ fn a_hole_selection_partly_on_the_series_key_selects_by_that_part() {
             expected_rows: None,
             holds_heaviest_values: false,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1, 2],
         },
     };
-    let (_, work_ms, facts) = hole_selected_scan(&scan, &pred, &hole, "host");
+    let (_, work_ms, facts) = free_variable_selected_scan(&scan, &pred, &free_variable, "host");
     assert_close(work_ms, 0.333, 1e-9, "10 host series");
-    assert!(!assumes_hole_key_values(&facts), "{facts:?}");
+    assert!(!assumes_free_variable_key_values(&facts), "{facts:?}");
 }
 
-/// Whether `facts` assume a hole key's distinct values.
-fn assumes_hole_key_values(facts: &[AssumedDataFact]) -> bool {
+/// Whether `facts` assume a free variable key's distinct values.
+fn assumes_free_variable_key_values(facts: &[AssumedDataFact]) -> bool {
     facts.iter().any(|fact| {
         matches!(
             fact.assumption,
-            asap_types::workload::DataFactAssumption::HoleKeyDistinctValues { .. }
+            asap_types::workload::DataFactAssumption::FreeVariableKeyDistinctValues { .. }
         )
     })
 }
 
 /// The measured scan of 10 min of `auth` (100,000 series) keyed by `key`,
-/// with `hole`'s key selection `pred` pushed in: (rows out, work ms, assumed
+/// with `free_variable`'s key selection `pred` pushed in: (rows out, work ms, assumed
 /// data facts).
-fn hole_selected_scan(
+fn free_variable_selected_scan(
     scan: &PhysicalASAPDAGNode,
     pred: &ScalarExpr<PhysicalASAPNodeId>,
-    hole: &asap_types::workload::Hole,
+    free_variable: &asap_types::workload::FreeVariable,
     key: &str,
 ) -> (u64, f64, Vec<AssumedDataFact>) {
     let settings = measured_scan_keyed(&[key]);
@@ -6780,9 +6783,9 @@ fn hole_selected_scan(
         None,
         &auth_data_with_series(100_000),
         &settings,
-        std::slice::from_ref(hole),
-        Some(HoleSelectionOfScan {
-            hole: &hole.id,
+        std::slice::from_ref(free_variable),
+        Some(FreeVariableSelectionOfScan {
+            free_variable: &free_variable.id,
             pred,
         }),
     )
@@ -6896,10 +6899,10 @@ fn a_merge_of_windows_pays_for_the_states_it_emits() {
     );
 }
 
-/// A semi-join with a hole holding the heaviest values of its column
+/// A semi-join with a free variable holding the heaviest values of its column
 /// (`holds_heaviest_values`: an upstream count-ranked top 10 hosts) keeps
 /// the heaviest 10 hosts' share of 6,000,000 rows under the column's
-/// declared Zipf(1) skew, H₁₀/H₁₀₀₀₀ = 0.2993; a hole of 10 other hosts
+/// declared Zipf(1) skew, H₁₀/H₁₀₀₀₀ = 0.2993; a free variable of 10 other hosts
 /// keeps 10/10 000.
 #[test]
 fn a_semi_join_on_the_heaviest_values_keeps_their_zipf_share() {
@@ -6913,9 +6916,9 @@ fn a_semi_join_on_the_heaviest_values_keeps_their_zipf_share() {
     }))
     .unwrap();
     let rows = auth_host_rows();
-    let (binding, semi) = joined_with_host_hole(JoinKind::Semi, &rows.output_schema, 1);
+    let (binding, semi) = joined_with_host_free_variable(JoinKind::Semi, &rows.output_schema, 1);
     let kept = |heaviest| {
-        usage_and_cost_with_hole(
+        usage_and_cost_with_free_variable(
             &semi,
             &[
                 produced_rows(&rows, 6_000_000, 24, &["auth"], StateFamily::None),
@@ -6923,7 +6926,7 @@ fn a_semi_join_on_the_heaviest_values_keeps_their_zipf_share() {
             ],
             &data,
             &settings,
-            &host_hole_of_10(heaviest),
+            &host_free_variable_of_10(heaviest),
         )
         .output_facts
         .statistics
@@ -6964,41 +6967,41 @@ fn skewed_auth(periodic: bool) -> DataWorkload {
 
 /// `$Y` (`triage.Y`), a one-column `host` relation of 10 rows bound by an
 /// upstream query, holding the heaviest hosts when `holds_heaviest_values`.
-fn host_hole_of_10(holds_heaviest_values: bool) -> asap_types::workload::Hole {
+fn host_free_variable_of_10(holds_heaviest_values: bool) -> asap_types::workload::FreeVariable {
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::HoleId;
-    use asap_types::workload::{Hole, HoleDomain, HoleSource};
-    Hole {
-        id: HoleId::new("triage.Y"),
-        domain: HoleDomain::Relation {
+    use asap_types::ir::FreeVariableId;
+    use asap_types::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
+    FreeVariable {
+        id: FreeVariableId::new("triage.Y"),
+        domain: FreeVariableDomain::Relation {
             schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
             max_rows: 10,
             expected_rows: None,
             holds_heaviest_values,
         },
-        bound_by: HoleSource::Upstream {
+        bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1],
         },
     }
 }
 
-/// `left_schema`'s rows joined with `$Y` ([`host_hole_of_10`]) on `host`
-/// (column `host_column` of `left_schema`), as a `kind` join: the hole
+/// `left_schema`'s rows joined with `$Y` ([`host_free_variable_of_10`]) on `host`
+/// (column `host_column` of `left_schema`), as a `kind` join: the free variable
 /// relation's node and the join's.
-fn joined_with_host_hole(
+fn joined_with_host_free_variable(
     kind: asap_types::ir::operator::arguments::JoinKind,
     left_schema: &Schema,
     host_column: usize,
 ) -> (PhysicalASAPDAGNode, PhysicalASAPDAGNode) {
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     use asap_types::ir::schema::DataType;
-    use asap_types::ir::{HoleId, Predicate, ScalarExpr};
+    use asap_types::ir::{FreeVariableId, Predicate, ScalarExpr};
     let host = || Schema::new(vec![Field::plain("host", DataType::Utf8, false)]);
     let binding = PhysicalASAPDAGNode {
         output_schema: host(),
-        ..node(Payload::NonASAP(NonASAPOp::HoleRelation {
-            id: HoleId::new("triage.Y"),
+        ..node(Payload::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("triage.Y"),
             schema: host(),
         }))
     };
@@ -7048,8 +7051,8 @@ fn states_kept_by_key_selection(
         }))
     };
     let host_column = keys.iter().position(|key| *key == "host").unwrap();
-    let (binding, join) = joined_with_host_hole(kind, &states.output_schema, host_column);
-    usage_and_cost_with_hole(
+    let (binding, join) = joined_with_host_free_variable(kind, &states.output_schema, host_column);
+    usage_and_cost_with_free_variable(
         &join,
         &[
             produced_rows(
@@ -7063,7 +7066,7 @@ fn states_kept_by_key_selection(
         ],
         data,
         &settings,
-        &host_hole_of_10(heaviest),
+        &host_free_variable_of_10(heaviest),
     )
     .output_facts
     .statistics
@@ -7128,14 +7131,14 @@ fn a_key_selection_over_states_keyed_beyond_the_key_follows_the_filter_rule() {
 /// not one per declared host the rows reach; by user, the selected series,
 /// 100,000 × 10/10,000 = 100.
 #[test]
-fn a_grouping_on_the_key_of_a_hole_has_the_bound_rows_as_groups() {
+fn a_grouping_on_the_key_of_a_free_variable_has_the_bound_rows_as_groups() {
     use asap_types::ir::operator::arguments::JoinKind;
     let data = auth_data(true);
     let settings = CostInputs::default();
     let scan = auth_scan(vec![], ExecutionTiming::QueryTime);
     let scan_usage = usage_and_cost(&scan, &[], Some(600_000), &data, &settings);
-    let (binding, semi) = joined_with_host_hole(JoinKind::Semi, &auth_schema(), HOST);
-    let semi_usage = usage_and_cost_with_hole(
+    let (binding, semi) = joined_with_host_free_variable(JoinKind::Semi, &auth_schema(), HOST);
+    let semi_usage = usage_and_cost_with_free_variable(
         &semi,
         &[
             produced(&scan, &scan_usage),
@@ -7143,7 +7146,7 @@ fn a_grouping_on_the_key_of_a_hole_has_the_bound_rows_as_groups() {
         ],
         &data,
         &settings,
-        &host_hole_of_10(false),
+        &host_free_variable_of_10(false),
     );
     let groups_by = |key: usize| {
         let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
@@ -7169,8 +7172,8 @@ fn a_grouping_on_the_key_of_a_hole_has_the_bound_rows_as_groups() {
 
 /// Over `data`, `Semi(input, $Y)` on `input`'s `host` (column
 /// `host_column` of `input_node`'s schema), `$Y` the heaviest 10 hosts
-/// ([`host_hole_of_10`]): the join node and its usage.
-fn heaviest_hosts_of_hole_over(
+/// ([`host_free_variable_of_10`]): the join node and its usage.
+fn heaviest_hosts_of_free_variable_over(
     input_node: &'static PhysicalASAPDAGNode,
     input: ProducerOutput<'static>,
     host_column: usize,
@@ -7182,14 +7185,14 @@ fn heaviest_hosts_of_hole_over(
     use asap_types::ir::operator::arguments::JoinKind;
     let settings = Box::leak(Box::new(CostInputs::default()));
     let (binding, mut semi) =
-        joined_with_host_hole(JoinKind::Semi, &input_node.output_schema, host_column);
+        joined_with_host_free_variable(JoinKind::Semi, &input_node.output_schema, host_column);
     semi.output_state = ExecutionDataState {
         timing: ExecutionTiming::QueryTime,
         ..input_node.output_state
     };
     let (binding, semi) = (Box::leak(Box::new(binding)), Box::leak(Box::new(semi)));
-    let hole = &host_hole_of_10(true);
-    let usage = usage_and_cost_with_hole(
+    let free_variable = &host_free_variable_of_10(true);
+    let usage = usage_and_cost_with_free_variable(
         semi,
         &[
             input,
@@ -7197,14 +7200,14 @@ fn heaviest_hosts_of_hole_over(
         ],
         data,
         settings,
-        hole,
+        free_variable,
     );
     (semi, usage)
 }
 
 /// Over `data`, `Semi(chain, $Y)` over the count chain of `auth` by `keys`,
 /// `$Y` the heaviest 10 hosts: the chain's node and usage and the join's.
-fn heaviest_hole_over_chain(
+fn heaviest_free_variable_over_chain(
     keys: Vec<usize>,
     data: &DataWorkload,
 ) -> (
@@ -7237,7 +7240,8 @@ fn heaviest_hole_over_chain(
         .iter()
         .position(|field| field.name == "host")
         .unwrap();
-    let (semi, semi_usage) = heaviest_hosts_of_hole_over(chain, chain_states, host_column, data);
+    let (semi, semi_usage) =
+        heaviest_hosts_of_free_variable_over(chain, chain_states, host_column, data);
     (chain, chain_usage.clone(), semi, semi_usage)
 }
 
@@ -7246,8 +7250,8 @@ fn heaviest_hole_over_chain(
 /// many series they hold, and each kept state folds its heavier host's
 /// rows (0.2993 of the rows over 10 states, not 10/10,000 of them).
 #[test]
-fn a_heaviest_hole_over_states_keyed_by_its_key_keeps_its_values() {
-    let (_, chain, _, semi) = heaviest_hole_over_chain(vec![HOST], &skewed_auth(true));
+fn a_heaviest_free_variable_over_states_keyed_by_its_key_keeps_its_values() {
+    let (_, chain, _, semi) = heaviest_free_variable_over_chain(vec![HOST], &skewed_auth(true));
     assert_eq!(chain.output_facts.statistics.rows, 10_000);
     assert_eq!(semi.output_facts.statistics.rows, 10);
     let folded = |usage: &NodeResourceUsageAndCost<'_>| {
@@ -7269,11 +7273,11 @@ fn a_heaviest_hole_over_states_keyed_by_its_key_keeps_its_values() {
 /// of the (host, user) states, merged by (host, user), folds exactly the
 /// rows the same semi-join over the merge of every state does.
 #[test]
-fn a_heaviest_hole_then_a_merge_folds_what_the_hole_over_the_merge_does() {
+fn a_heaviest_free_variable_then_a_merge_folds_what_the_free_variable_over_the_merge_does() {
     let data: &'static DataWorkload = Box::leak(Box::new(skewed_auth(false)));
     let settings: &'static CostInputs = Box::leak(Box::new(CostInputs::default()));
     let (chain_node, chain, semi_node, semi_first) =
-        heaviest_hole_over_chain(vec![HOST, USER], data);
+        heaviest_free_variable_over_chain(vec![HOST, USER], data);
     let merge = |group_by: Option<Vec<usize>>| PhysicalASAPDAGNode {
         output_state: semi_node.output_state,
         output_schema: chain_node.output_schema.clone(),
@@ -7300,7 +7304,7 @@ fn a_heaviest_hole_then_a_merge_folds_what_the_hole_over_the_merge_does() {
     );
     let merged = Box::leak(Box::new(merged));
     let (_, merged_then_semi) =
-        heaviest_hosts_of_hole_over(merge_all, produced(merge_all, merged), 1, data);
+        heaviest_hosts_of_free_variable_over(merge_all, produced(merge_all, merged), 1, data);
     let folded =
         |usage: &NodeResourceUsageAndCost<'_>| usage.output_facts.state_input_rows.unwrap();
     assert!(
@@ -7317,7 +7321,7 @@ fn a_heaviest_hole_then_a_merge_folds_what_the_hole_over_the_merge_does() {
 /// bounded by those 29,925 series (the kept `host` values it records), not
 /// by the 100 uniform hosts would keep.
 #[test]
-fn the_heaviest_hosts_of_a_hole_over_periodic_series_keep_their_row_share_of_the_series() {
+fn the_heaviest_hosts_of_a_free_variable_over_periodic_series_keep_their_row_share_of_the_series() {
     let data: &'static DataWorkload = Box::leak(Box::new(skewed_auth(true)));
     let settings: &'static CostInputs = Box::leak(Box::new(CostInputs::default()));
     let scan: &'static PhysicalASAPDAGNode =
@@ -7325,7 +7329,7 @@ fn the_heaviest_hosts_of_a_hole_over_periodic_series_keep_their_row_share_of_the
     let scan_usage = usage_and_cost(scan, &[], Some(600_000), data, settings);
     let scan_usage = Box::leak(Box::new(scan_usage));
     let (semi, semi_usage) =
-        heaviest_hosts_of_hole_over(scan, produced(scan, scan_usage), HOST, data);
+        heaviest_hosts_of_free_variable_over(scan, produced(scan, scan_usage), HOST, data);
     let aggregate = node(Payload::NonASAP(NonASAPOp::Aggregate {
         reduction: Slot::Value(Reduction::by(vec![USER])),
         measures: vec![Slot::Value(asap_types::ir::operator::AggIntent::Count)],
@@ -7346,10 +7350,10 @@ fn the_heaviest_hosts_of_a_hole_over_periodic_series_keep_their_row_share_of_the
 }
 
 /// What a `kind` join of 6,000 `auth` rows (`host` declared over 10,000
-/// values in `data`, `kept_hosts` the values IN-lists or holes below left
-/// of it) with `$Y` ([`host_hole_of_10`], not the heaviest) compared by
+/// values in `data`, `kept_hosts` the values IN-lists or free variables below left
+/// of it) with `$Y` ([`host_free_variable_of_10`], not the heaviest) compared by
 /// `op` keeps: its output rows and the assumptions it records.
-fn kept_by_hole_join(
+fn kept_by_free_variable_join(
     kind: asap_types::ir::operator::arguments::JoinKind,
     op: asap_types::ir::scalar::expr_ir::CompareOpKind,
     kept_hosts: Option<KeptValues>,
@@ -7357,7 +7361,7 @@ fn kept_by_hole_join(
 ) -> (u64, Vec<AssumedDataFact>) {
     use asap_types::ir::{Predicate, ScalarExpr};
     let rows = auth_host_rows();
-    let (binding, mut join) = joined_with_host_hole(kind, &rows.output_schema, 1);
+    let (binding, mut join) = joined_with_host_free_variable(kind, &rows.output_schema, 1);
     if let Payload::NonASAP(NonASAPOp::Join { pred, .. }) = &mut join.payload {
         *pred = Predicate(ScalarExpr::Compare {
             left: Box::new(ScalarExpr::Column(1)),
@@ -7377,7 +7381,13 @@ fn kept_by_hole_join(
         produced_rows(&binding, 10, 16, &[], StateFamily::None),
     ];
     let settings = CostInputs::default();
-    let usage = usage_and_cost_with_hole(&join, &inputs, data, &settings, &host_hole_of_10(false));
+    let usage = usage_and_cost_with_free_variable(
+        &join,
+        &inputs,
+        data,
+        &settings,
+        &host_free_variable_of_10(false),
+    );
     (
         usage.output_facts.statistics.rows,
         usage.cost.assumed_data_facts,
@@ -7394,14 +7404,14 @@ fn auth_of_10_000_hosts() -> DataWorkload {
     .unwrap()
 }
 
-/// A hole semi-join narrows a column from the values already left, as an
+/// A free variable semi-join narrows a column from the values already left, as an
 /// IN-list does: `host IN ('h1', …, 'h10') AND host IN $Y` over 6,000 rows
 /// of those 10 hosts keeps 10 of the 10 left, all 6,000 rows, not 10 of
 /// the declared 10,000 (6). Without anything left above, `host IN $Y`
 /// keeps 10/10,000 and records the uniform-rows assumption, as an
 /// IN-list does when no skew is declared.
 #[test]
-fn a_hole_semi_join_narrows_from_the_values_left() {
+fn a_free_variable_semi_join_narrows_from_the_values_left() {
     use asap_types::ir::operator::arguments::JoinKind;
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     let data = auth_of_10_000_hosts();
@@ -7409,9 +7419,11 @@ fn a_hole_semi_join_narrows_from_the_values_left() {
         distinct_value_count: 10,
         row_share: 0.001,
     };
-    let (rows, _) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Eq, Some(ten_hosts), &data);
+    let (rows, _) =
+        kept_by_free_variable_join(JoinKind::Semi, CompareOpKind::Eq, Some(ten_hosts), &data);
     assert_eq!(rows, 6_000);
-    let (rows, assumed) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Eq, None, &data);
+    let (rows, assumed) =
+        kept_by_free_variable_join(JoinKind::Semi, CompareOpKind::Eq, None, &data);
     assert_eq!(rows, 6);
     assert_eq!(
         assumed,
@@ -7429,14 +7441,14 @@ fn a_hole_semi_join_narrows_from_the_values_left() {
 /// the hosts `$Z` does not hold, 1 - 10/10,000 of them (5,994), not the
 /// 10 bound keys' complement of the declared values only.
 #[test]
-fn a_hole_anti_join_after_a_semi_join_keeps_the_values_left_it_does_not_bind() {
+fn a_free_variable_anti_join_after_a_semi_join_keeps_the_values_left_it_does_not_bind() {
     use asap_types::ir::operator::arguments::JoinKind;
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     let ten_hosts = KeptValues {
         distinct_value_count: 10,
         row_share: 0.001,
     };
-    let (rows, _) = kept_by_hole_join(
+    let (rows, _) = kept_by_free_variable_join(
         JoinKind::Anti,
         CompareOpKind::Eq,
         Some(ten_hosts),
@@ -7445,11 +7457,11 @@ fn a_hole_anti_join_after_a_semi_join_keeps_the_values_left_it_does_not_bind() {
     assert_eq!(rows, 5_994);
 }
 
-/// Only an equality with a hole's column selects keys: `host >= $Y`
+/// Only an equality with a free variable's column selects keys: `host >= $Y`
 /// keeps every row and records no assumption (it is not `host IN $Y`),
 /// whether or not the column declares its distinct values.
 #[test]
-fn a_hole_join_on_a_comparison_other_than_equality_keeps_every_row() {
+fn a_free_variable_join_on_a_comparison_other_than_equality_keeps_every_row() {
     use asap_types::ir::operator::arguments::JoinKind;
     use asap_types::ir::scalar::expr_ir::CompareOpKind;
     let undeclared: DataWorkload = serde_json::from_value(serde_json::json!({
@@ -7458,7 +7470,8 @@ fn a_hole_join_on_a_comparison_other_than_equality_keeps_every_row() {
     }))
     .unwrap();
     for data in [auth_of_10_000_hosts(), undeclared] {
-        let (rows, assumed) = kept_by_hole_join(JoinKind::Semi, CompareOpKind::Ge, None, &data);
+        let (rows, assumed) =
+            kept_by_free_variable_join(JoinKind::Semi, CompareOpKind::Ge, None, &data);
         assert_eq!(rows, 6_000);
         assert_eq!(assumed, vec![]);
     }
@@ -7696,12 +7709,12 @@ fn a_chain_over_folded_rows_counts_at_most_one_group_per_input_row() {
 
 /// A chain keeps the groups its keys take under the restrictions below it,
 /// though it drops the restricted column, and a merge of its windows (also
-/// read through a hole join) reaches no more: `auth` of 4 hosts, 20,000
+/// read through a free variable join) reaches no more: `auth` of 4 hosts, 20,000
 /// users and 20,000 series at 1,000 rows a second at random, `host IN` 2 of
 /// the hosts. The chain by user records 10,000 (the kept hosts' series);
 /// 10 min of its windows (300,000 kept rows) would reach all 20,000 users,
 /// but the merge outputs 10,000, as the bound passes through a time range
-/// and a semi-join with a hole above it.
+/// and a semi-join with a free variable above it.
 #[test]
 fn a_merge_of_a_chain_s_windows_reaches_at_most_the_groups_its_keys_take() {
     use asap_types::ir::operator::arguments::JoinKind;
@@ -7754,15 +7767,15 @@ fn a_merge_of_a_chain_s_windows_reaches_at_most_the_groups_its_keys_take() {
     );
     assert_eq!(merged.output_facts.statistics.rows, 10_000);
     // `Semi(TimeRange(chain), $Y)` on `user` passes the bound on.
-    let (binding, semi) = joined_with_host_hole(JoinKind::Semi, &range.output_schema, 1);
-    let hole = host_hole_of_10(false);
+    let (binding, semi) = joined_with_host_free_variable(JoinKind::Semi, &range.output_schema, 1);
+    let free_variable = host_free_variable_of_10(false);
     let semi_usage = at_query_time(
         &semi,
         &[
             produced(&range, &range_usage),
             produced_rows(&binding, 10, 16, &[], StateFamily::None),
         ],
-        std::slice::from_ref(&hole),
+        std::slice::from_ref(&free_variable),
         &data,
         &settings,
     );

@@ -80,7 +80,7 @@ fn a_stored_time_shift_over_a_chain_reads_the_chain_unbounded() {
 /// table's rows reads a `Relation`, so it keeps SQL's one row over no input
 /// rows, also when another summary operator sits between the build and the
 /// merge: `SummaryMerge([]) ← SummarySubtract ← SummaryAgg ← Scan(t)`, and
-/// over a key selection (a semi-join of the states with a hole relation),
+/// over a key selection (a semi-join of the states with a free variable relation),
 /// which may select no state: the merge returns SQL's one row (a count of
 /// 0). Over a PromQL series scan the same tree
 /// reads an instant vector (no row over an empty vector).
@@ -90,7 +90,7 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
     use planner_types::ir::operator::Reduction as IrReduction;
     use planner_types::ir::scalar::ScalarValue;
     use planner_types::ir::schema::Schema;
-    use planner_types::ir::{HoleId, Operator as IrOperator, Predicate, ScalarExpr};
+    use planner_types::ir::{FreeVariableId, Operator as IrOperator, Predicate, ScalarExpr};
     use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     use std::rc::Rc;
     let node = |operator| Rc::new(OperatorNode::with_schema(operator, Schema::default()));
@@ -122,13 +122,13 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
             left: build.clone(),
             right: build.clone(),
         }));
-        // The states of the keys a hole relation binds: possibly none.
+        // The states of the keys a free variable relation binds: possibly none.
         let selected = node(IrOperator::NonASAP(NonASAPOp::Join {
             kind: JoinKind::Semi,
             pred: Predicate(ScalarExpr::Literal(ScalarValue::Boolean(true))),
             left: build.clone(),
-            right: node(IrOperator::NonASAP(NonASAPOp::HoleRelation {
-                id: HoleId::new("t.Y"),
+            right: node(IrOperator::NonASAP(NonASAPOp::FreeVariableRelation {
+                id: FreeVariableId::new("t.Y"),
                 schema: Schema::default(),
             })),
         }));

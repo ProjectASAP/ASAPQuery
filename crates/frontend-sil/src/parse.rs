@@ -20,7 +20,7 @@
 //! ```
 //!
 //! Then the checks of [`check_intent`]: one binder per variable, every
-//! hole bound, no cycle (the queries are put in round order), each query
+//! free variable bound, no cycle (the queries are put in round order), each query
 //! on one clock, triggers and groups valid. A query with choices is first
 //! made one query per combination of alternatives ([`alternatives_of`]).
 
@@ -31,7 +31,8 @@ use asap_types::workload::{QueryLanguage, SqlDialect};
 
 use crate::lex::{statement_ends, tokens, Token, TokenKind, COMPARISONS};
 use crate::{
-    ExclusiveChoice, Hole, HolePosition, Intent, IntentGroupLatencyBound, IntentQuery, SilError,
+    ExclusiveChoice, FreeVariable, FreeVariablePosition, Intent, IntentGroupLatencyBound,
+    IntentQuery, SilError,
 };
 
 /// The built-in evaluation time.
@@ -544,8 +545,10 @@ fn parse_query(
     // choice reads the same, so all run on one clock at one trigger rate.
     let mut variables_read: Option<BTreeSet<String>> = None;
     for (index, (text_template, probability)) in alternatives.into_iter().enumerate() {
-        let holes = holes_of(&query_id, &text_template, &language).map_err(QueryError::Sil)?;
-        let variables: BTreeSet<String> = holes.iter().map(|h| h.variable.clone()).collect();
+        let free_variables =
+            free_variables_of(&query_id, &text_template, &language).map_err(QueryError::Sil)?;
+        let variables: BTreeSet<String> =
+            free_variables.iter().map(|h| h.variable.clone()).collect();
         if variables_read.get_or_insert_with(|| variables.clone()) != &variables {
             return Err(QueryError::Sil(SilError::InvalidChoice {
                 query_id,
@@ -554,7 +557,7 @@ fn parse_query(
                     .into(),
             }));
         }
-        if rate_given && holes.is_empty() {
+        if rate_given && free_variables.is_empty() {
             return Err(QueryError::Sil(SilError::InvalidTrigger {
                 query_id,
                 message: "WITH RATE is the chance a dependent query is triggered; \
@@ -577,7 +580,7 @@ fn parse_query(
             output_variables: output_variables.clone(),
             language: language.clone(),
             text_template,
-            holes,
+            free_variables,
             accuracy: accuracy.clone(),
             max_latency_ms,
             trigger_rate,
@@ -605,7 +608,7 @@ fn named_choices_read<'d>(text: &str, declared: &'d [DeclaredChoice]) -> Vec<&'d
     read
 }
 
-/// Why `$variable`, a choice, stands where a row hole would: as an IN-list
+/// Why `$variable`, a choice, stands where a row free variable would: as an IN-list
 /// item (`host IN $W`, `x IN ($W, 3)`) or as a whole comparison operand
 /// (`bytes > $W`); `None` when it does not. Inside an arithmetic operand of
 /// a comparison it is a value (`$now - $W < ts`).
@@ -644,7 +647,7 @@ fn choice_in_a_row_position(text: &str, variable: &str) -> Option<String> {
             && !arithmetic(previous)
             && !arithmetic(next);
         (in_list || operand).then(|| {
-            format!("${variable} is a choice, one value per round, not a row hole to compare with")
+            format!("${variable} is a choice, one value per round, not a row free variable to compare with")
         })
     })
 }
@@ -912,13 +915,17 @@ fn parse_require(statement: &str, toks: &[Token]) -> Result<(AccuracyTarget, Opt
     Ok((accuracy, latency))
 }
 
-/// The variable holes of `sql`, each in a constant position.
-fn holes_of(query_id: &str, sql: &str, language: &QueryLanguage) -> Result<Vec<Hole>, SilError> {
+/// The free variables of `sql`, each in a constant position.
+fn free_variables_of(
+    query_id: &str,
+    sql: &str,
+    language: &QueryLanguage,
+) -> Result<Vec<FreeVariable>, SilError> {
     if *language == QueryLanguage::PromQL {
-        return promql_holes_of(query_id, sql);
+        return promql_free_variables_of(query_id, sql);
     }
     let toks = tokens(sql);
-    let mut holes = Vec::new();
+    let mut free_variables = Vec::new();
     for (index, token) in toks.iter().enumerate() {
         if token.kind != TokenKind::Variable {
             continue;
@@ -941,28 +948,28 @@ fn holes_of(query_id: &str, sql: &str, language: &QueryLanguage) -> Result<Vec<H
             })
         };
         let position = if previous.is_some_and(|t| t.is_word(sql, "IN")) && !computes(next) {
-            HolePosition::InList
+            FreeVariablePosition::InList
         } else if (is_comparison(previous) && !computes(next))
             || (is_comparison(next) && !computes(previous))
         {
-            HolePosition::Comparison
+            FreeVariablePosition::Comparison
         } else {
-            return Err(SilError::HoleInNonConstantPosition {
+            return Err(SilError::FreeVariableInNonConstantPosition {
                 query_id: query_id.to_string(),
                 variable,
             });
         };
-        holes.push(Hole {
+        free_variables.push(FreeVariable {
             variable,
             position,
             byte_range: token.range.clone(),
         });
     }
-    Ok(holes)
+    Ok(free_variables)
 }
 
-/// The holes of a PromQL query: each label value set `=~"$x"`, the quoted
-/// value naming the variable, the hole's range the quoted text. It reads
+/// The free variables of a PromQL query: each label value set `=~"$x"`, the quoted
+/// value naming the variable, the free variable's range the quoted text. It reads
 /// exact membership of the label's value in `$x`'s rows, not a regex. Only
 /// a quoted string right after a matcher operator is read: one elsewhere
 /// (`label_replace(v, "dst", "$1", "host", "(.*)")`) or a regex that is no
@@ -970,10 +977,10 @@ fn holes_of(query_id: &str, sql: &str, language: &QueryLanguage) -> Result<Vec<H
 /// quotes (a metric name, a label, a function, a duration, `$now`), a
 /// variable after another matcher (`="$H"`, `!~"$H"`), and `=~"$1"`, which
 /// would read as the query parameter the lowering writes.
-fn promql_holes_of(query_id: &str, text: &str) -> Result<Vec<Hole>, SilError> {
+fn promql_free_variables_of(query_id: &str, text: &str) -> Result<Vec<FreeVariable>, SilError> {
     let toks = tokens(text);
-    let mut holes = Vec::new();
-    let refused = |variable: &str| SilError::HoleInNonConstantPosition {
+    let mut free_variables = Vec::new();
+    let refused = |variable: &str| SilError::FreeVariableInNonConstantPosition {
         query_id: query_id.to_string(),
         variable: variable.to_string(),
     };
@@ -1002,17 +1009,19 @@ fn promql_holes_of(query_id: &str, text: &str) -> Result<Vec<Hole>, SilError> {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_');
         let a_parameter = !variable.is_empty() && variable.bytes().all(|b| b.is_ascii_digit());
         match (matcher, names_a_variable) {
-            ("=~", true) if !variable.eq_ignore_ascii_case(NOW) => holes.push(Hole {
-                variable: variable.to_string(),
-                position: HolePosition::InList,
-                byte_range: token.range.clone(),
-            }),
+            ("=~", true) if !variable.eq_ignore_ascii_case(NOW) => {
+                free_variables.push(FreeVariable {
+                    variable: variable.to_string(),
+                    position: FreeVariablePosition::InList,
+                    byte_range: token.range.clone(),
+                })
+            }
             (_, true) => return Err(refused(variable)),
             ("=~", false) if a_parameter => return Err(refused(variable)),
             _ => {}
         }
     }
-    Ok(holes)
+    Ok(free_variables)
 }
 
 /// Checks one intent and puts its queries in round order.
@@ -1104,10 +1113,12 @@ fn check_intent(intent: &mut Intent) -> Result<(), SilError> {
                 // No query binds it: the asker gives one value at each ask,
                 // so it may stand only where one value does.
                 None if query
-                    .holes
+                    .free_variables
                     .iter()
-                    .filter(|hole| hole.variable == variable)
-                    .all(|hole| hole.position == HolePosition::Comparison) => {}
+                    .filter(|free_variable| free_variable.variable == variable)
+                    .all(|free_variable| {
+                        free_variable.position == FreeVariablePosition::Comparison
+                    }) => {}
                 None => {
                     return Err(SilError::UnboundVariable {
                         query_id: query.query_id.clone(),
@@ -1276,23 +1287,26 @@ fn resolve_intervals(
     Ok(())
 }
 
-/// `text` with `$now` as `now()` and each hole (a `$x` token, or a
-/// PromQL quoted `"$x"`) as `replacement(hole)`.
+/// `text` with `$now` as `now()` and each free variable (a `$x` token, or a
+/// PromQL quoted `"$x"`) as `replacement(free_variable)`.
 pub(crate) fn substitute(
     text: &str,
-    holes: &[Hole],
-    mut replacement: impl FnMut(&Hole) -> String,
+    free_variables: &[FreeVariable],
+    mut replacement: impl FnMut(&FreeVariable) -> String,
 ) -> String {
     let mut out = String::new();
     let mut at = 0;
     for token in tokens(text) {
-        let replaced = match holes.iter().find(|hole| hole.byte_range == token.range) {
-            Some(hole) => replacement(hole),
+        let replaced = match free_variables
+            .iter()
+            .find(|free_variable| free_variable.byte_range == token.range)
+        {
+            Some(free_variable) => replacement(free_variable),
             None if token.kind == TokenKind::Variable => {
-                // Every other `$x` is a hole, checked by `holes_of`.
+                // Every other `$x` is a free variable, checked by `free_variables_of`.
                 debug_assert!(
                     token.text(text)[1..].eq_ignore_ascii_case(NOW),
-                    "{} is neither a hole nor $now",
+                    "{} is neither a free variable nor $now",
                     token.text(text)
                 );
                 "now()".to_string()

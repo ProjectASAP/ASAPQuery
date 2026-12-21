@@ -1,14 +1,14 @@
-//! The lift rule's cut with key selection (holes design, rules R1 and R4):
-//! a summary state group over rows that a semi- or anti-join with a hole
+//! The lift rule's cut with key selection (free variables design, rules R1 and R4):
+//! a summary state group over rows that a semi- or anti-join with a free variable
 //! relation selects is also computed from the same state kept per value of
-//! the hole's columns over the static rows below the join, by selecting the
-//! bound partitions at query time and, when the hole's columns are not
+//! the free variable's columns over the static rows below the join, by selecting the
+//! bound partitions at query time and, when the free variable's columns are not
 //! among the state's keys, merging them.
 //!
 //! Example: the exact count by `user` over `TimeRange(10m, auth ⋉ Y on
 //! host)` gets the candidate `SummaryMerge { group_by: [user] }(Semi(F, Y
 //! on host))`, where `F` is the exact count by `(user, host)` over
-//! `TimeRange(10m, auth)`. `F` reads no hole, so it may be kept across
+//! `TimeRange(10m, auth)`. `F` reads no free variable, so it may be kept across
 //! evaluations; the selection and the merge read `Y` at query time.
 
 use std::collections::BTreeSet;
@@ -19,43 +19,44 @@ use crate::rules::candidates::{
 };
 use crate::Pass2RuleError;
 use asap_types::ir::operator::arguments::JoinKind;
-use asap_types::ir::operator::{AggIntent, HoleJoin, Reduction};
+use asap_types::ir::operator::{AggIntent, FreeVariableJoin, Reduction};
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::scalar::{ColumnRef, ScalarValue};
 use asap_types::ir::schema::{ColumnId, FieldDataType};
 use asap_types::ir::{
-    ASAPOp, ExprSemantics, HoleId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr, Slot,
+    ASAPOp, ExprSemantics, FreeVariableId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr,
+    Slot,
 };
 use asap_types::stages::{
     listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
 };
 use asap_types::summary_type::{
-    absorbed_holes, HoleRead, HoleShape, SketchAlgorithm, StateAtCut, StatisticKind,
-    SummaryInputExpr, SummaryUpdate,
+    absorbed_free_variables, FreeVariableRead, FreeVariableShape, SketchAlgorithm, StateAtCut,
+    StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
-use asap_types::workload::HoleDomain;
+use asap_types::workload::FreeVariableDomain;
 
-/// A column of a join's left input and a column of its hole relation.
+/// A column of a join's left input and a column of its free variable relation.
 type ColumnPair = (ColumnId, ColumnId);
 
-/// One semi- or anti-join with a hole relation between a state and its
+/// One semi- or anti-join with a free variable relation between a state and its
 /// static rows: its kind, its equi-join pairs (column of its left input,
-/// column of the hole relation), and the hole relation's group and id.
+/// column of the free variable relation), and the free variable relation's group and id.
 #[derive(Debug, Clone)]
 struct KeySelectionJoin {
     kind: JoinKind,
     pairs: Vec<ColumnPair>,
-    /// A threshold conjunct `left > right` (left column, hole relation
+    /// A threshold conjunct `left > right` (left column, free variable relation
     /// column): a per-binding rank readout serves it (R2), key selection
     /// does not.
     threshold: Option<ColumnPair>,
     relation: MemoGroupId,
-    hole: HoleId,
+    free_variable: FreeVariableId,
 }
 
-/// The rows below a state group, split at its hole joins: the row-wise
-/// layers (`TimeRange`, `TimeShift`, a `Filter` reading no hole) above the
-/// static rows, outermost first, and the hole joins, innermost first.
+/// The rows below a state group, split at its free variable joins: the row-wise
+/// layers (`TimeRange`, `TimeShift`, a `Filter` reading no free variable) above the
+/// static rows, outermost first, and the free variable joins, innermost first.
 struct LiftedRows {
     row_wise_layers: Vec<Operator<MemoGroupId>>,
     joins: Vec<KeySelectionJoin>,
@@ -76,11 +77,11 @@ pub(crate) struct KeySelection {
 }
 
 /// Adds, to every summary state group whose rows reach static rows through
-/// row-wise layers and equi semi- or anti-joins with hole relations only,
+/// row-wise layers and equi semi- or anti-joins with free variable relations only,
 /// the key-selection candidate over the fine state the capability check
-/// (`absorbed_holes`) accepts: one build per listed θ of the fine state,
+/// (`absorbed_free_variables`) accepts: one build per listed θ of the fine state,
 /// origin `Lift`. The fine state is keyed by the state's keys, then the
-/// hole columns that are not among them; it merges only when there are
+/// free variable columns that are not among them; it merges only when there are
 /// such columns. Returns the key selections it added.
 pub(crate) fn add_key_selection_candidates(
     memo: &mut Memo,
@@ -96,7 +97,7 @@ pub(crate) fn add_key_selection_candidates(
                     input,
                     reduction: Reduction::Reduce(by),
                     filter,
-                }) if !by.is_without() && !reads_no_hole(memo, *child) => (
+                }) if !by.is_without() && !reads_no_free_variable(memo, *child) => (
                     *child,
                     summary_type.clone(),
                     input.clone(),
@@ -128,12 +129,12 @@ pub(crate) fn add_key_selection_candidates(
             item_columns: input.item.as_ref().map(named_columns).unwrap_or_default(),
             value_column: named_columns(&input.weight).into_iter().next(),
         };
-        let holes: Vec<HoleRead> = lifted
+        let free_variables: Vec<FreeVariableRead> = lifted
             .joins
             .iter()
-            .map(|join| HoleRead {
-                hole: join.hole.clone(),
-                shape: HoleShape::KeyValue,
+            .map(|join| FreeVariableRead {
+                free_variable: join.free_variable.clone(),
+                shape: FreeVariableShape::KeyValue,
                 columns: join
                     .pairs
                     .iter()
@@ -141,8 +142,12 @@ pub(crate) fn add_key_selection_candidates(
                     .collect(),
             })
             .collect();
-        let absorbed = absorbed_holes(&state_at_cut, &name_of(&group_keys), &holes, None);
-        if !holes.iter().all(|hole| absorbed.contains(&hole.hole)) {
+        let absorbed =
+            absorbed_free_variables(&state_at_cut, &name_of(&group_keys), &free_variables, None);
+        if !free_variables
+            .iter()
+            .all(|free_variable| absorbed.contains(&free_variable.free_variable))
+        {
             continue;
         }
         // Partition `p` of the fine state is its column `p`.
@@ -354,7 +359,7 @@ pub(crate) fn add_key_selections_over_panes(
     Ok(())
 }
 
-/// The semi- or anti-join `operator` with a hole relation on column
+/// The semi- or anti-join `operator` with a free variable relation on column
 /// equalities and at most one threshold ([`KeySelectionJoin`]), and its left
 /// input; `None` for any other operator.
 fn key_selection_join(
@@ -364,17 +369,17 @@ fn key_selection_join(
     let Operator::NonASAP(op) = operator else {
         return None;
     };
-    let HoleJoin {
+    let FreeVariableJoin {
         kind,
         pred,
         left,
         right,
-    } = op.hole_join_where(|right| {
+    } = op.free_variable_join_where(|right| {
         memo.groups()[right.0 as usize]
             .expression
-            .is_hole_relation()
+            .is_free_variable_relation()
     })?;
-    let Operator::NonASAP(NonASAPOp::HoleRelation { id, .. }) =
+    let Operator::NonASAP(NonASAPOp::FreeVariableRelation { id, .. }) =
         &memo.groups()[right.0 as usize].expression
     else {
         return None;
@@ -391,25 +396,25 @@ fn key_selection_join(
             pairs,
             threshold,
             relation: *right,
-            hole: id.clone(),
+            free_variable: id.clone(),
         },
         *left,
     ))
 }
 
 /// The rows below a state ([`LiftedRows`]); `None` when anything but a
-/// row-wise layer or an equi semi- or anti-join with a hole relation reads
-/// a hole on the way down, or when no hole join is met.
+/// row-wise layer or an equi semi- or anti-join with a free variable relation reads
+/// a free variable on the way down, or when no free variable join is met.
 fn lifted_rows(memo: &Memo, rows: MemoGroupId) -> Option<LiftedRows> {
     let mut row_wise_layers = Vec::new();
     let mut joins = Vec::new();
     let mut current = rows;
-    while !reads_no_hole(memo, current) {
+    while !reads_no_free_variable(memo, current) {
         let expression = &memo.groups()[current.0 as usize].expression;
         match expression {
-            // A layer that reads a hole itself (a window-range hole) would
+            // A layer that reads a free variable itself (a window-range free variable) would
             // keep it in the static rows: no cut.
-            _ if !expression.own_holes().is_empty() => return None,
+            _ if !expression.own_free_variables().is_empty() => return None,
             Operator::NonASAP(
                 NonASAPOp::TimeRange { child, .. } | NonASAPOp::TimeShift { child, .. },
             ) => {
@@ -485,17 +490,17 @@ fn split_join_predicate<C>(
 }
 
 /// Adds, to every `count(*)` aggregate whose rows reach static rows
-/// through row-wise layers and one semi-join with a hole relation, the sum
-/// of one per-binding readout per bound row (holes rule R3, `SummaryJoin`)
+/// through row-wise layers and one semi-join with a free variable relation, the sum
+/// of one per-binding readout per bound row (free variables rule R3, `SummaryJoin`)
 /// over a state kept over the static rows:
-/// - on equalities alone (`host IN $Y`): a Count-Min over the hole's
+/// - on equalities alone (`host IN $Y`): a Count-Min over the free variable's
 ///   column, read for each row's item (`ItemFrequency`);
 /// - with a threshold (`bytes > $T`, per host `host = Y.host AND bytes >
 ///   Y.thresh`): a KLL over the threshold's column per value of the equal
 ///   columns, read for the count of values above each row's threshold
 ///   (`Rank`).
 ///
-/// The group's keys must be among the hole's equal columns (R7: the
+/// The group's keys must be among the free variable's equal columns (R7: the
 /// readout lists only the bound rows' keys). Example: `count(*) … WHERE
 /// host IN $Y` is `sum(count)` over `SummaryJoin { inner: Count-Min over
 /// host, outer: Dedup(Y by host), partition_keys: [], query: ItemFrequency,
@@ -515,7 +520,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
             }) if !by.is_without()
                 && matches!(measures.as_slice(), [Slot::Value(AggIntent::Count)])
                 && filters.iter().all(Option::is_none)
-                && !reads_no_hole(memo, *child) =>
+                && !reads_no_free_variable(memo, *child) =>
             {
                 (*child, by.keys().to_vec(), output_names.clone())
             }
@@ -530,7 +535,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
         if join.kind != JoinKind::Semi {
             continue;
         }
-        // R7: each group key is a column the hole binds, listed by its rows.
+        // R7: each group key is a column the free variable binds, listed by its rows.
         let Some(outer_keys) = group_keys
             .iter()
             .map(|key| {
@@ -574,15 +579,15 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
                 )
             }
         };
-        let (shape, hole_columns) = match join.threshold {
+        let (shape, free_variable_columns) = match join.threshold {
             None => (
-                HoleShape::KeyValue,
+                FreeVariableShape::KeyValue,
                 join.pairs
                     .iter()
                     .map(|&(left, _)| names[left].clone())
                     .collect(),
             ),
-            Some((value, _)) => (HoleShape::Threshold, vec![names[value].clone()]),
+            Some((value, _)) => (FreeVariableShape::Threshold, vec![names[value].clone()]),
         };
         let state_at_cut = StateAtCut {
             summary_type: FieldDataType::Sketch(summary_type),
@@ -590,14 +595,16 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
             item_columns: input.item.as_ref().map(named_columns).unwrap_or_default(),
             value_column: named_columns(&input.weight).into_iter().next(),
         };
-        let hole = HoleRead {
-            hole: join.hole.clone(),
+        let free_variable = FreeVariableRead {
+            free_variable: join.free_variable.clone(),
             shape,
-            columns: hole_columns,
+            columns: free_variable_columns,
         };
         let group_columns: BTreeSet<String> =
             group_keys.iter().map(|&k| names[k].clone()).collect();
-        if !absorbed_holes(&state_at_cut, &group_columns, &[hole], None).contains(&join.hole) {
+        if !absorbed_free_variables(&state_at_cut, &group_columns, &[free_variable], None)
+            .contains(&join.free_variable)
+        {
             continue;
         }
         let rows = static_rows_group(memo, &lifted)?;
@@ -616,7 +623,7 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
         };
         // The binding rows the readout reads, one count per row:
         // - each bound item once (`Dedup` by the item's column): a relation
-        //   hole holds distinct rows, but a `$Y` of `(host, user)` binding
+        //   free variable holds distinct rows, but a `$Y` of `(host, user)` binding
         //   `host` may hold a host twice, and the semi-join counts a row
         //   once however many rows of `$Y` match it;
         // - a single threshold only from a one-row `$T` (the count above
@@ -641,8 +648,9 @@ pub(crate) fn add_per_binding_readout_candidates(memo: &mut Memo) -> Result<(), 
             ),
             Some(_) if join.pairs.is_empty() => {
                 let one_row = matches!(
-                    memo.hole(&join.hole).map(|hole| &hole.domain),
-                    Some(HoleDomain::Relation { max_rows: 1, .. })
+                    memo.free_variable(&join.free_variable)
+                        .map(|free_variable| &free_variable.domain),
+                    Some(FreeVariableDomain::Relation { max_rows: 1, .. })
                 );
                 if !one_row {
                     continue;
@@ -822,10 +830,10 @@ fn equi_predicate(pairs: impl Iterator<Item = ColumnPair>) -> Predicate<MemoGrou
     })
 }
 
-fn reads_no_hole(memo: &Memo, group: MemoGroupId) -> bool {
+fn reads_no_free_variable(memo: &Memo, group: MemoGroupId) -> bool {
     memo.groups()[group.0 as usize]
         .group_properties
-        .reads_holes
+        .reads_free_variables
         .is_empty()
 }
 

@@ -102,7 +102,7 @@ const MOST_COMPARED_VALUES_OF_AN_IN_LIST: u32 = 3;
 /// evaluating `predicates` (their conjunction): `FILTER_OPERATIONS_PER_ROW`
 /// and `FILTER_OPERATIONS_PER_ROW_PER_COMPARED_VALUE` per value each row is
 /// compared with ([`compared_values`]), and with `bound_values` values when
-/// given: a hole's key selection pushed into a scan, charged as `key IN
+/// given: a free variable's key selection pushed into a scan, charged as `key IN
 /// (the bound values)` is. None without a predicate or bound values.
 /// Example: `host IN (2 values)` costs 1 + 2 x 2.4 = 5.8 per row, `host IN
 /// (10 values)` 8.2; `$Y` of 2 hosts and no predicate 5.8, of 5 hosts 8.2.
@@ -114,7 +114,7 @@ pub(crate) fn filter_terms_per_row<'e, C: 'e, Col: 'e>(
     if predicates.peek().is_none() && bound_values.is_none() {
         return NodeCostTerms::default();
     }
-    // A hole's bound values are looked up in a hash set, as an IN-list of
+    // A free variable's bound values are looked up in a hash set, as an IN-list of
     // constants is: at most `MOST_COMPARED_VALUES_OF_AN_IN_LIST`.
     let values: f64 = predicates.map(compared_values).sum::<f64>()
         + bound_values.map_or(0.0, |values| {

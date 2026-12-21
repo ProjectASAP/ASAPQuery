@@ -7,7 +7,7 @@
 mod assumed_data_fact;
 pub mod bounds;
 mod data;
-mod hole;
+mod free_variable;
 pub mod parsed_workload;
 pub use parsed_workload::QueryDependency;
 mod planning;
@@ -19,7 +19,9 @@ pub use data::{
     DataArrival, DataWorkload, DistinctSeriesInWindow, LabelSetDistinctValues,
     PrometheusMetricType, Rate, SourceFacts, StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,
 };
-pub use hole::{Hole, HoleDomain, HoleSource, HoleValue, WeightedValue};
+pub use free_variable::{
+    FreeVariable, FreeVariableDomain, FreeVariableSource, FreeVariableValue, WeightedValue,
+};
 pub use planning::{PlanningWorkload, WorkloadError};
 pub use query::{
     exclusive_choice_fraction, greatest_common_divisor, least_common_multiple, BatchEntry,

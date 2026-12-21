@@ -30,7 +30,7 @@ fn lower(query: &str, accuracy: &AccuracyTarget) -> Rc<OperatorNode> {
             }]),
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
-            holes: Vec::new(),
+            free_variables: Vec::new(),
         },
         data_workload: Some(DataWorkload::sampled_every(
             asap_frontend_promql::promql_metric_names(query).unwrap_or_default(),

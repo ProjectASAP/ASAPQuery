@@ -87,7 +87,7 @@ pub fn pass2_with_evidence(
         evidence,
         &[],
         every_theta,
-        asap_types::stages::HoleServing::default(),
+        asap_types::stages::FreeVariableServing::default(),
     )
     .unwrap()
 }

@@ -46,7 +46,7 @@ fn aggregate_fixture(query: &str, series: &[Vec<f64>]) -> Vec<f64> {
         Slot::Value(Reduction::PerEntity) => {
             series.iter().map(|values| aggregate(values)).collect()
         }
-        Slot::Value(Reduction::Reduce(_)) | Slot::Hole(_) => {
+        Slot::Value(Reduction::Reduce(_)) | Slot::FreeVariable(_) => {
             assert_eq!(reduction, &Reduction::by(vec![]));
             vec![aggregate(
                 &series.iter().flatten().copied().collect::<Vec<_>>(),
