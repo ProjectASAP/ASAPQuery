@@ -473,8 +473,17 @@ pub struct RawDataRetention {
     pub lookback_ms: Option<u64>,     // None = unbounded
 }
 pub struct IngestionRefreshGroup {
-    pub refresh_window: Option<RefreshWindow>, // None = an unbounded window, a group of its own
+    pub refresh: IngestionRefresh,             // periodic, once, or unbounded
     pub views: Vec<MaterializedView>,          // in dependency order
+}
+pub enum IngestionRefresh {
+    Periodic(RefreshWindow),          // one ingestion run per window
+    Once(AbsoluteWindow),             // one ingestion run over this window, never refreshed again
+    NoWindow,                         // unbounded, empty, or under different anchors: a group of its own
+}
+pub struct AbsoluteWindow {
+    pub start_ms: i64,                // (start_ms, end_ms], ms since the Unix epoch
+    pub end_ms: i64,
 }
 pub struct RefreshWindow {
     pub width_ms: u64,                // width of each window
@@ -494,7 +503,11 @@ impl MaterializedView {
     pub fn view_state_key(&self) -> &ViewStateKey;    // what its stored state is, in any plan
     pub fn coverage(&self) -> &ViewCoverage;          // definition_id and selection (logical)
     pub fn refresh(&self) -> MaterializedViewRefresh;
-    pub fn retention_ms(&self) -> u64;
+    pub fn retention(&self) -> ViewRetention;
+}
+pub enum ViewRetention {
+    BackFromNewestEvaluationMs(u64),  // the node's retention_ms
+    UntilPlanRemoved,                 // a view refreshed once
 }
 pub struct ViewStateKey {
     pub definition_id: String,                // what is computed (the memo group's coverage definition)
@@ -740,6 +753,26 @@ ingestion run per window `(e - W, e]`, `e ≡ p (mod W)`:
 The refresh window is derived from the DAG alone (time ranges, shifts and tumbling window
 widths), like the views and their retention. Sealing, lateness, threading and
 the alignment of the window grid stay the deployment's.
+
+**Refreshed once.** A view whose every window below is read under one
+absolute `@ <t>` (PromQL `m[w] @ T`, or a SQL range between two constant
+time bounds) has no periodic refresh window: its window `(start, end]` is
+fixed. It is refreshed once (`IngestionRefresh::Once`): one ingestion run
+over exactly that window, once ingestion has sealed its end, whose state is
+never refreshed again and is kept until the plan is removed
+(`ViewRetention::UntilPlanRemoved`; its JSON has `retention_ms: null`, and a
+runtime ignores the node's `retention_ms`, the one output Stage 3 costs).
+Every evaluation reads that one state,
+whatever its time; before it is built an evaluation is not ready. Views
+refreshed once over one window form one group. A runtime refuses the plan
+at install when the window starts before the rows it ingests and no raw
+data covering the window is kept, since no ingestion run would see those
+rows. The cost model keeps one output of such a view, but charges its build as
+one window of its width every window, as a periodic view of that width:
+an overcharge of a build that runs once, until the one-time build is
+reported apart from the cost per second. A view reading windows under an anchor beside windows relative
+to the evaluation time, or under two anchors or offsets, is refused
+(`IngestionBuildReadsWindowsOfDifferentAnchors`).
 
 Stage 3's cost assumes this grouping (`asap_cost::plan::execution_demand::computations`):
 a stateless ingestion-time node is charged once per refresh window of the

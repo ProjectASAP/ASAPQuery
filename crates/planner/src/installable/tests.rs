@@ -1,6 +1,7 @@
 use super::*;
 use asap_types::ir::Slot;
 use asap_types::plan::materialized_view::InstallableDagError;
+use asap_types::plan::materialized_view::ViewRetention;
 use asap_types::summary_type::{SketchAlgorithm, StatisticKind, SupportedSummary};
 use std::rc::Rc;
 
@@ -203,14 +204,19 @@ fn a_chain_is_installed_as_one_view() {
     let views = plan.materialized_views().unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].node_id, chain);
-    assert_eq!(views[0].retention_ms(), 3_600_000);
+    assert_eq!(
+        views[0].retention(),
+        ViewRetention::BackFromNewestEvaluationMs(3_600_000)
+    );
     let groups = plan.ingestion_refresh_groups().unwrap();
     assert_eq!(
-        groups[0].refresh_window,
-        Some(asap_types::plan::materialized_view::RefreshWindow {
-            width_ms: 600_000,
-            phase_ms: 0
-        })
+        groups[0].refresh,
+        asap_types::plan::materialized_view::IngestionRefresh::Periodic(
+            asap_types::plan::materialized_view::RefreshWindow {
+                width_ms: 600_000,
+                phase_ms: 0
+            }
+        )
     );
     assert!(plan.raw_data_retention().unwrap().is_empty());
     check_plan_compiles(&plan).unwrap();
@@ -258,9 +264,9 @@ fn a_time_shift_view_keeps_its_offset_more() {
     assert_eq!(
         views
             .iter()
-            .map(|view| view.retention_ms())
+            .map(|view| view.retention())
             .collect::<Vec<_>>(),
-        [600_000, 7_200_000]
+        [600_000, 7_200_000].map(ViewRetention::BackFromNewestEvaluationMs)
     );
 }
 
@@ -508,6 +514,17 @@ fn view_over_latency(
     root: Rc<asap_types::ir::OperatorNode>,
     timing: ExecutionTiming,
 ) -> (PhysicalASAPDAG, PhysicalASAPNodeId) {
+    let (dag, ids) = views_over_latency(&[view], root, timing);
+    (dag, ids[0])
+}
+
+/// [`view_over_latency`] with each of `views` kept across evaluations, and
+/// their node ids.
+fn views_over_latency(
+    views: &[&Rc<asap_types::ir::OperatorNode>],
+    root: Rc<asap_types::ir::OperatorNode>,
+    timing: ExecutionTiming,
+) -> (PhysicalASAPDAG, Vec<PhysicalASAPNodeId>) {
     use asap_types::ir::QueryRoot;
     use asap_types::plan::physical_asap_dag::ViewCoverage;
     use asap_types::stages::{Lifetime, StorageMedium};
@@ -516,9 +533,12 @@ fn view_over_latency(
             QueryRoot::Operator(root),
         ])
         .unwrap();
-    let view_id = nodes.iter().position(|n| Rc::ptr_eq(n, view)).unwrap();
-    let mut below = vec![view_id];
-    let mut pending = vec![view_id];
+    let view_ids: Vec<PhysicalASAPNodeId> = views
+        .iter()
+        .map(|view| nodes.iter().position(|n| Rc::ptr_eq(n, view)).unwrap())
+        .collect();
+    let mut below = view_ids.clone();
+    let mut pending = view_ids.clone();
     while let Some(id) = pending.pop() {
         for edge in dag.edges.iter().filter(|edge| edge.consumer == id) {
             below.push(edge.producer);
@@ -526,7 +546,7 @@ fn view_over_latency(
         }
     }
     for node in &mut dag.nodes {
-        if node.id == view_id {
+        if view_ids.contains(&node.id) {
             node.lifetime = Lifetime::AcrossEvaluations(StorageMedium::Memory);
             node.retention_ms = Some(0);
             node.view_coverage = Some(ViewCoverage::new("latency".into(), vec![]));
@@ -540,19 +560,29 @@ fn view_over_latency(
             edge.data_state_mut().timing = timing;
         }
     }
-    (dag, view_id)
+    (dag, view_ids)
 }
 
 /// A `SummaryAgg` of `sum by (job)` over `input`.
 fn sum_by_job(input: Rc<asap_types::ir::OperatorNode>) -> Rc<asap_types::ir::OperatorNode> {
+    use asap_types::summary_type::{ExactKind, ExactParams};
+    exact_by_job(input, ExactKind::Sum, ExactParams::Sum)
+}
+
+/// A `SummaryAgg` of the exact `kind` by `job` over `input`.
+fn exact_by_job(
+    input: Rc<asap_types::ir::OperatorNode>,
+    kind: asap_types::summary_type::ExactKind,
+    params: asap_types::summary_type::ExactParams,
+) -> Rc<asap_types::ir::OperatorNode> {
     use asap_types::ir::operator::Reduction;
     use asap_types::ir::scalar::ColumnRef;
     use asap_types::ir::schema::FieldDataType;
     use asap_types::ir::{ASAPOp, Operator};
-    use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
+    use asap_types::summary_type::SummaryUpdate;
     node(Operator::ASAP(ASAPOp::SummaryAgg {
         child: input,
-        summary_type: FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum),
+        summary_type: FieldDataType::ExactAggregate(kind, params),
         input: SummaryUpdate::column(ColumnRef::SampleValue),
         reduction: Reduction::by(vec![0]),
         filter: None,
@@ -716,4 +746,172 @@ fn a_range_under_an_anchor_installs_except_under_a_subquery() {
         at_query_time(subquery).check_raw_data_windows(),
         Err(InstallableDagError::UnsupportedRawDataWindow { .. })
     ));
+}
+
+/// `TimeRange(range_s)` over `TimeShift(offset_ms, @ at_ms)` over
+/// `TimeShift(below_offset_ms)` over the `latency` scan.
+fn anchored_range(
+    range_s: u64,
+    at_ms: i64,
+    offset_ms: i64,
+    below_offset_ms: i64,
+) -> Rc<asap_types::ir::OperatorNode> {
+    use asap_types::ir::operator::arguments::TimeShift;
+    use asap_types::ir::operator::AtModifier;
+    use asap_types::ir::{NonASAPOp, Operator, Slot, TimeRangeKind};
+    let below = node(Operator::NonASAP(NonASAPOp::TimeShift {
+        shift: TimeShift {
+            offset_ms: below_offset_ms,
+            at: None,
+        },
+        child: latency_scan(),
+    }));
+    let anchored = node(Operator::NonASAP(NonASAPOp::TimeShift {
+        shift: TimeShift {
+            offset_ms,
+            at: Some(AtModifier::Timestamp(at_ms)),
+        },
+        child: below,
+    }));
+    node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(std::time::Duration::from_secs(range_s)),
+        kind: TimeRangeKind::Range,
+        child: anchored,
+    }))
+}
+
+/// The rows of `ranges`, concatenated.
+fn concat(ranges: Vec<Rc<asap_types::ir::OperatorNode>>) -> Rc<asap_types::ir::OperatorNode> {
+    use asap_types::ir::{NonASAPOp, Operator};
+    node(Operator::NonASAP(NonASAPOp::Concat { children: ranges }))
+}
+
+/// The absolute window a `sum by (job)` state at ingestion time is computed
+/// from, and its refresh, over `input`.
+fn refresh_of_sum_over(
+    input: Rc<asap_types::ir::OperatorNode>,
+) -> (
+    Option<asap_types::plan::AbsoluteWindow>,
+    asap_types::plan::materialized_view::IngestionRefresh,
+) {
+    let state = sum_by_job(input);
+    let (dag, view) = view_over_latency(
+        &state,
+        finalized(state.clone()),
+        ExecutionTiming::IngestionTime,
+    );
+    (
+        asap_types::plan::time_window::absolute_window_computed_from(&dag, view),
+        dag.ingestion_refresh(view),
+    )
+}
+
+/// The window under `@ <t>` ends `t` minus the offsets at and below the
+/// anchor: `[2m] @ 3420 offset 1m` over a further `offset 30s` is
+/// `(3210 s, 3330 s]`. Windows under one anchor and offset take their
+/// union (`[1m]` and `[2m]` at 3420: `(3300 s, 3420 s]`); under two anchors,
+/// or one anchor at two offsets, there is no one window, so no ingestion
+/// run refreshes the state.
+#[test]
+fn the_absolute_window_ends_at_the_anchor_minus_the_offsets_below_it() {
+    use asap_types::plan::materialized_view::IngestionRefresh;
+    use asap_types::plan::AbsoluteWindow;
+    let window = |start_ms, end_ms| AbsoluteWindow { start_ms, end_ms };
+    let (offset, refresh) = refresh_of_sum_over(anchored_range(120, 3_420_000, 60_000, 30_000));
+    assert_eq!(offset, Some(window(3_210_000, 3_330_000)));
+    assert_eq!(
+        refresh,
+        IngestionRefresh::Once(window(3_210_000, 3_330_000))
+    );
+    let (union, _) = refresh_of_sum_over(concat(vec![
+        anchored_range(60, 3_420_000, 0, 0),
+        anchored_range(120, 3_420_000, 0, 0),
+    ]));
+    assert_eq!(union, Some(window(3_300_000, 3_420_000)));
+    for disagreeing in [
+        concat(vec![
+            anchored_range(60, 3_420_000, 0, 0),
+            anchored_range(60, 3_480_000, 0, 0),
+        ]),
+        concat(vec![
+            anchored_range(60, 3_420_000, 0, 0),
+            anchored_range(60, 3_420_000, 0, 30_000),
+        ]),
+    ] {
+        let (window, refresh) = refresh_of_sum_over(disagreeing);
+        assert_eq!(window, None);
+        assert_eq!(refresh, IngestionRefresh::NoWindow);
+    }
+}
+
+/// A state built at ingestion time from windows that no one ingestion run
+/// builds is refused at installation: a window under `@ 3420` beside one
+/// under `@ 3480`, and beside one relative to the evaluation time.
+#[test]
+fn a_view_over_windows_of_different_anchors_is_refused() {
+    use asap_types::ir::{NonASAPOp, Operator, Slot, TimeRangeKind};
+    use asap_types::plan::materialized_view::InstallableDagError;
+    let relative = node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(std::time::Duration::from_secs(60)),
+        kind: TimeRangeKind::Range,
+        child: latency_scan(),
+    }));
+    for input in [
+        concat(vec![
+            anchored_range(60, 3_420_000, 0, 0),
+            anchored_range(60, 3_480_000, 0, 0),
+        ]),
+        concat(vec![anchored_range(60, 3_420_000, 0, 0), relative]),
+    ] {
+        let state = sum_by_job(input);
+        let (dag, view) = view_over_latency(
+            &state,
+            finalized(state.clone()),
+            ExecutionTiming::IngestionTime,
+        );
+        assert_eq!(
+            dag.materialized_views(),
+            Err(
+                InstallableDagError::IngestionBuildReadsWindowsOfDifferentAnchors { node_id: view }
+            )
+        );
+    }
+}
+
+/// Two views over one fixed range, a `sum by (job)` state and a `max by
+/// (job)` state of `[2m] @ 3420`, are one refresh group: one ingestion run
+/// over `(3300 s, 3420 s]` builds both, and each is kept until the plan is
+/// removed (`retention_ms: null` in its JSON).
+#[test]
+fn views_over_one_fixed_range_are_refreshed_in_one_run() {
+    use asap_types::plan::materialized_view::{IngestionRefresh, ViewRetention};
+    use asap_types::plan::AbsoluteWindow;
+    use asap_types::summary_type::{ExactKind, ExactParams};
+    let sum = sum_by_job(anchored_range(120, 3_420_000, 0, 0));
+    let max = exact_by_job(
+        anchored_range(120, 3_420_000, 0, 0),
+        ExactKind::Max,
+        ExactParams::Max,
+    );
+    let root = concat(vec![finalized(sum.clone()), finalized(max.clone())]);
+    let (dag, views) = views_over_latency(&[&sum, &max], root, ExecutionTiming::IngestionTime);
+    let groups = dag.ingestion_refresh_groups().unwrap();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(
+        groups[0].refresh,
+        IngestionRefresh::Once(AbsoluteWindow {
+            start_ms: 3_300_000,
+            end_ms: 3_420_000
+        })
+    );
+    let mut grouped: Vec<_> = groups[0].views.iter().map(|view| view.node_id).collect();
+    grouped.sort_unstable();
+    let mut expected = views.clone();
+    expected.sort_unstable();
+    assert_eq!(grouped, expected);
+    for view in &groups[0].views {
+        assert_eq!(view.retention(), ViewRetention::UntilPlanRemoved);
+        let json = serde_json::to_value(view).unwrap();
+        assert_eq!(json["retention_ms"], serde_json::Value::Null);
+    }
 }

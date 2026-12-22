@@ -39,6 +39,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ir::operator::arguments::AtModifier;
 use crate::ir::operator::arguments::JoinKind;
 use crate::ir::operator::asap::ASAPOp;
 use crate::ir::operator::node::Operator;
@@ -87,6 +88,33 @@ impl TimeWindow {
         let millis = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
         let end = evaluation_time_ms.saturating_sub(millis(self.ends_before_evaluation_ms));
         (end.saturating_sub(millis(self.length_ms)), end)
+    }
+}
+
+/// The rows `(start_ms, end_ms]`, in ms since the Unix epoch, whatever the
+/// evaluation time: the window a `TimeRange` reads under an absolute `@`
+/// anchor ([`absolute_window_computed_from`]).
+///
+/// Example: `m[2m] @ 3420` is `AbsoluteWindow { start_ms: 3_300_000,
+/// end_ms: 3_420_000 }`; with `offset 1m`, 60,000 ms earlier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AbsoluteWindow {
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+impl AbsoluteWindow {
+    /// The time it spans, `end_ms - start_ms` (0 when empty or reversed).
+    pub fn width_ms(&self) -> u64 {
+        u64::try_from(self.end_ms.saturating_sub(self.start_ms)).unwrap_or(0)
+    }
+
+    /// The smallest window holding both.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            start_ms: self.start_ms.min(other.start_ms),
+            end_ms: self.end_ms.max(other.end_ms),
+        }
     }
 }
 
@@ -477,6 +505,121 @@ pub fn windows_computed_from<P: TimeIndexedPlan>(
         });
     }
     Some(windows)
+}
+
+/// The one `@ <t>` the `TimeShift`s directly below `node` are anchored
+/// at, as `(t, the sum of the offsets of that shift and of the shifts
+/// below it)`: a window over them ends that sum before `t` (a shift above
+/// the anchor does not move it). Over Stage 2's output every path down must
+/// give the same pair. `None` when a path has no anchor, two, one at `@
+/// start()` or `@ end()`, the paths disagree, or a sum overflows.
+///
+/// Example: `TimeRange(2m)` over `TimeShift(offset 1m, @ 3420)` over
+/// `TimeShift(30s)`: `(3_420_000, 90_000)`.
+pub(crate) fn anchor_below<P: TimeIndexedPlan>(plan: &P, node: P::Node) -> Option<(i64, i64)> {
+    let mut anchor: Option<(i64, i64)> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    // (a node, the anchor met so far, the offsets counted toward it)
+    let mut pending = vec![(node, None::<i64>, 0i64)];
+    while let Some((current, at_ms, offset_ms)) = pending.pop() {
+        if !seen.insert((current, at_ms, offset_ms)) {
+            continue;
+        }
+        let inputs = plan.inputs_of(current);
+        let mut path_ends = inputs.is_empty();
+        for input in inputs {
+            let Operator::NonASAP(NonASAPOp::TimeShift { shift, .. }) = plan.operator_of(input)
+            else {
+                path_ends = true;
+                continue;
+            };
+            let next = match (shift.at, at_ms) {
+                (None, _) => (at_ms, offset_ms.checked_add(shift.offset_ms)?),
+                (Some(AtModifier::Timestamp(t)), None) => (Some(t), shift.offset_ms),
+                (Some(_), _) => return None,
+            };
+            pending.push((input, next.0, next.1));
+        }
+        if path_ends {
+            let ended = (at_ms?, offset_ms);
+            if anchor.is_some_and(|anchor| anchor != ended) {
+                return None;
+            }
+            anchor = Some(ended);
+        }
+    }
+    anchor
+}
+
+/// Down: whether some window below `node` (each `TimeRange`, and each
+/// chain reached without passing one) is read through a `TimeShift`
+/// anchored with `@`.
+pub(crate) fn anchor_below_any<P: TimeIndexedPlan>(plan: &P, node: P::Node) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![node];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if plan.operator_of(id).covered_window_ms().is_none() {
+            pending.extend(plan.inputs_of(id));
+            continue;
+        }
+        // The shifts directly below the window.
+        let mut below = plan.inputs_of(id);
+        while let Some(input) = below.pop() {
+            if let Operator::NonASAP(NonASAPOp::TimeShift { shift, .. }) = plan.operator_of(input) {
+                if shift.at.is_some() {
+                    return true;
+                }
+                below.extend(plan.inputs_of(input));
+            }
+        }
+    }
+    false
+}
+
+/// Down: the absolute window of input rows `node`'s result is computed
+/// from when every window below it ([`windows_computed_from`]: each
+/// `TimeRange`, and each chain reached without passing one) is read under
+/// one `@ <t>` with one offset ([`anchor_below`]): their union, ending at
+/// `t` minus that offset. `None` when no window is below it, one is not
+/// read under such an anchor, or two are read under different anchors or
+/// offsets (no one ingestion run builds them).
+///
+/// Example: `sum(TimeRange(2m))` over `TimeShift(@ 3420)`: `(3_300_000,
+/// 3_420_000]`.
+pub fn absolute_window_computed_from<P: TimeIndexedPlan>(
+    plan: &P,
+    node: P::Node,
+) -> Option<AbsoluteWindow> {
+    let mut window: Option<AbsoluteWindow> = None;
+    let mut anchor: Option<(i64, i64)> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![node];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(length_ms) = plan.operator_of(id).covered_window_ms() else {
+            pending.extend(plan.inputs_of(id));
+            continue;
+        };
+        let (at_ms, offset_ms) = anchor_below(plan, id)?;
+        if anchor
+            .replace((at_ms, offset_ms))
+            .is_some_and(|met| met != (at_ms, offset_ms))
+        {
+            return None;
+        }
+        let end_ms = at_ms.checked_sub(offset_ms)?;
+        let read = AbsoluteWindow {
+            start_ms: end_ms.checked_sub(i64::try_from(length_ms).ok()?)?,
+            end_ms,
+        };
+        window = Some(window.map_or(read, |window| window.union(read)));
+    }
+    window
 }
 
 #[cfg(test)]

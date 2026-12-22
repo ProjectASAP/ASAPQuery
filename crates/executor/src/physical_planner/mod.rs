@@ -24,7 +24,7 @@ use planner_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
     PhysicalASAPOperatorPayload as Payload,
 };
-use planner_types::plan::time_window::{InputRows, TimeIndexedPlan};
+use planner_types::plan::time_window::{absolute_window_computed_from, InputRows, TimeIndexedPlan};
 use planner_types::plan::TimeWindow;
 use planner_types::summary_type::{
     ExactKind, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
@@ -216,17 +216,32 @@ fn compile_internal(
             // A chain's rows are read through the `TimeRange`s above it,
             // which select its windows; any other view's state is read for
             // the window of data it summarizes. Either is exact, so bounded.
-            let read_window = match node.payload.chain_tumbling_window_width_ms() {
-                Some(_) => window_read_above(id, &graph),
-                None => window_below(id, &graph),
-            }
-            .ok_or_else(|| invalid(format!("materialized view {id} is read unbounded")))?;
+            // A view refreshed once is read at its one absolute window.
+            let (read_window, read_at_ms) = match node.payload.chain_tumbling_window_width_ms() {
+                Some(_) => (window_read_above(id, &graph), None),
+                None => match window_below(id, &graph) {
+                    Some(window) => (Some(window), None),
+                    None => match absolute_window_computed_from(&graph, id) {
+                        Some(window) => (
+                            Some(TimeWindow {
+                                ends_before_evaluation_ms: 0,
+                                length_ms: window.width_ms(),
+                            }),
+                            Some(window.end_ms),
+                        ),
+                        None => (None, None),
+                    },
+                },
+            };
+            let read_window = read_window
+                .ok_or_else(|| invalid(format!("materialized view {id} is read unbounded")))?;
             physical_dag.add_materialized_view(
                 id,
                 compiled::MaterializedViewSlot {
                     view: (*view).clone(),
                     schema: output,
                     read_window,
+                    read_at_ms,
                     cover_reads: cover_reads_of(id, &graph),
                 },
             )?;

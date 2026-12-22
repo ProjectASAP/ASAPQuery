@@ -11,9 +11,9 @@ use crate::time_series;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, Value};
 use asap_planner::{
-    plan_installable, CandidateExclusion, CostInputs, DeploymentCapabilities, ExecutionTiming,
-    FrontendInput, InstallablePlan, OperatorKind, PlanningModels, PlanningWorkload,
-    SelectedPlanReport, UserInput,
+    plan_installable, AbsoluteWindow, CandidateExclusion, CostInputs, DeploymentCapabilities,
+    ExecutionTiming, FrontendInput, IngestionRefresh, InstallablePlan, OperatorKind,
+    PlanningModels, PlanningWorkload, SelectedPlanReport, UserInput, ViewRetention,
 };
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::summary_type::{ExactKind, SummaryFamily};
@@ -608,6 +608,119 @@ async fn ranges_under_an_absolute_anchor_read_the_window_ending_there() {
     );
 }
 
+/// `sum_over_time(m[2m] @ 3420)` on a deployment that keeps no raw data,
+/// alone, summed by job, and beside the trailing `sum_over_time(m[2m])`:
+/// each plans. The anchored sum is one state built once, in one ingestion
+/// run over `(3300 s, 3420 s]` (`IngestionRefresh::Once`), and kept until
+/// the plan is removed; the trailing sum keeps its periodic refresh.
+#[tokio::test]
+async fn a_range_under_an_absolute_anchor_plans_without_raw_data() {
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let once = IngestionRefresh::Once(AbsoluteWindow {
+        start_ms: 3_300_000,
+        end_ms: 3_420_000,
+    });
+    for queries in [
+        vec!["sum_over_time(m[2m] @ 3420)"],
+        vec!["sum by (job) (sum_over_time(m[2m] @ 3420))"],
+        vec!["sum_over_time(m[2m] @ 3420)", "sum_over_time(m[2m])"],
+    ] {
+        let entries: Vec<(&str, &str)> = queries.iter().map(|query| (*query, "")).collect();
+        let workload = every_minute_workload(&entries);
+        let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
+        let (plan, _) = plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+            .await
+            .unwrap_or_else(|error| panic!("{queries:?}: {error}"));
+        assert!(plan.raw_data_retention().unwrap().is_empty(), "{queries:?}");
+        let groups = plan.ingestion_refresh_groups().unwrap();
+        let once_groups: Vec<_> = groups
+            .iter()
+            .filter(|group| group.refresh == once)
+            .collect();
+        assert_eq!(once_groups.len(), 1, "{queries:?}: {groups:?}");
+        for view in &once_groups[0].views {
+            assert_eq!(view.retention(), ViewRetention::UntilPlanRemoved);
+        }
+    }
+}
+
+/// `sum by (job) (sum_over_time(m[2m] @ 3420))` beside the trailing
+/// `sum_over_time(m[2m])`, every minute on a deployment that keeps no raw
+/// data, answer as installed: the anchored sum from its one state, built
+/// in one ingestion run over `(3300 s, 3420 s]`, and the trailing sum from
+/// its chain, each equal to the sum of the raw samples of its window.
+#[tokio::test]
+async fn a_range_under_an_absolute_anchor_answers_from_its_one_state_beside_a_trailing_range() {
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let workload = every_minute_workload(&[
+        ("sum by (job) (sum_over_time(m[2m] @ 3420))", ""),
+        ("sum_over_time(m[2m])", ""),
+    ]);
+    let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
+    let (plan, _) = plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+        .await
+        .unwrap();
+    let samples = m_samples();
+    let answered = installed_answers(&plan, &samples);
+    let job = |sample: &RawDataSample| labels(&[("job", &sample.labels["job"])]);
+    let value = |sample: &RawDataSample| sample.value;
+    assert_answers_near(
+        &answered[0],
+        &exact_over_window(&samples, EVALUATION_MS - 3_420_000, 120_000, job, value),
+        1e-9,
+    );
+    assert_answers_near(
+        &answered[1],
+        &exact_over_window(&samples, 0, 120_000, labels_without_name, value),
+        1e-9,
+    );
+}
+
+/// `quantile_over_time(0.5, m[2m] @ 3420)` at rank error 0.01 on a
+/// deployment that keeps no raw data: the median is read from a sketch
+/// built once over `(3300 s, 3420 s]`. Each series `i` has the 8 samples
+/// `10 (i + 1) + k`, k = 13..=20, there, whose median (Prometheus
+/// interpolates) is `10 (i + 1) + 16.5`; rank error 0.01 of 8 samples
+/// allows at most one sample of rank, 1 apart in value.
+#[tokio::test]
+async fn a_sketch_under_an_absolute_anchor_answers_within_its_bound_without_raw_data() {
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let workload = every_minute_workload(&[(
+        "quantile_over_time(0.5, m[2m] @ 3420)",
+        r#""accuracy": {"accuracy_metric": "rank", "max_error": 0.01, "failure_probability": 0.01}"#,
+    )]);
+    let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
+    let (plan, _) = plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+        .await
+        .unwrap();
+    assert!(plan.dag.nodes.iter().any(|node| matches!(
+        node.payload,
+        Operator::ASAP(ASAPOp::SummaryAgg { .. })
+    ) && node.output_state.timing
+        == ExecutionTiming::IngestionTime));
+    let answered = installed_answers(&plan, &m_samples()).remove(0);
+    let expected: Vec<Answer> = [("a", "x"), ("b", "x"), ("c", "y"), ("d", "y")]
+        .iter()
+        .enumerate()
+        .map(|(i, (instance, job))| {
+            (
+                labels(&[("instance", instance), ("job", job)]),
+                (i as f64 + 1.0) * 10.0 + 16.5,
+            )
+        })
+        .collect();
+    assert_answers_near(&answered, &expected, 1.0);
+}
+
 /// `sum by (job) (count_over_time(m[1m]))` and `count_over_time(m[1m])`,
 /// every minute within absolute error 0.05, may share one tumbling-window
 /// chain of `m` built at query time: the plan installs and both queries
@@ -961,12 +1074,33 @@ fn try_installed_answers(
     let views = plan.materialized_views().unwrap();
     for view in &views {
         let node = dag.nodes.iter().find(|n| n.id == view.node_id).unwrap();
+        // A view refreshed once: one ingestion run over its window.
+        if let asap_planner::IngestionRefresh::Once(window) = dag.ingestion_refresh(view.node_id) {
+            let ingestion = Scope::Ingestion {
+                window_start_ms: window.start_ms,
+                window_end_ms: window.end_ms,
+            };
+            let batches = try_run(
+                dag,
+                time_series_tables(dag, samples),
+                &[],
+                &[view.node_id as u64],
+                context(ingestion),
+            )?
+            .remove(0);
+            let rows = batches.iter().flat_map(|batch| batch.to_rows()).collect();
+            let state = Batch::try_new(Arc::new(node.output_schema.clone()), rows).unwrap();
+            store
+                .append_materialized_view(view, (window.start_ms, window.end_ms), vec![state])
+                .unwrap();
+            continue;
+        }
         // A chain, or a wider level merged from a narrower one.
         let Some(tumbling_window_width_ms) = node.payload.chain_tumbling_window_width_ms() else {
             panic!("only tumbling-window chains are refreshed here: {node:?}");
         };
         let width_ms = tumbling_window_width_ms as i64;
-        let windows = (view.retention_ms() as i64 / width_ms).max(1);
+        let windows = (chain_retention_ms(view) as i64 / width_ms).max(1);
         // The windows oldest first, each built in its own ingestion run.
         for k in (0..windows).rev() {
             let end = EVALUATION_MS - k * width_ms;
@@ -1907,6 +2041,17 @@ async fn a_mean_over_an_infinite_or_overflowing_sum_answers_as_the_raw_samples()
                 &expected,
                 &format!("{query}, {deployment}"),
             );
+        }
+    }
+}
+
+/// A tumbling-window chain view's retention: how far back from the newest
+/// evaluation its windows are kept (a chain is never refreshed once).
+fn chain_retention_ms(view: &asap_planner::MaterializedView) -> u64 {
+    match view.retention() {
+        asap_planner::ViewRetention::BackFromNewestEvaluationMs(ms) => ms,
+        asap_planner::ViewRetention::UntilPlanRemoved => {
+            panic!("a chain is refreshed periodically")
         }
     }
 }

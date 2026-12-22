@@ -40,7 +40,7 @@ use asap_cost::PlanCost;
 use asap_types::ir::flat::flatten;
 use asap_types::ir::operator::Source;
 use asap_types::ir::QueryRoot;
-use asap_types::plan::materialized_view::MaterializedView;
+use asap_types::plan::materialized_view::{MaterializedView, ViewRetention};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::{
     AggregateCoverage, CandidateForMemoGroup, CandidateForMemoGroupId, ColumnLineage,
@@ -1542,7 +1542,14 @@ fn write_selection(
                     vec![
                         format!("n{}", view.node_id),
                         format!("{:?}", view.refresh()),
-                        format!("retention {} ms", view.retention_ms()),
+                        match view.retention() {
+                            ViewRetention::BackFromNewestEvaluationMs(ms) => {
+                                format!("retention {ms} ms")
+                            }
+                            ViewRetention::UntilPlanRemoved => {
+                                "kept until the plan is removed".to_string()
+                            }
+                        },
                     ]
                 })
                 .collect();

@@ -143,10 +143,12 @@ fn a_chain_whose_width_does_not_divide_the_readers_grid_fails_its_edge() {
     assert_eq!(live_widths, BTreeSet::from([5_000]));
 }
 
-/// A state under `@ T` adds no width; it reads a chain another query's
-/// width created when that width divides T.
+/// A state under `@ T` reads no chain, whether or not its window lies on
+/// another query's chain grid: its window is fixed, one state built once
+/// (or read from raw data), not chain windows kept for the plan's life. The
+/// unanchored state keeps its own chain.
 #[test]
-fn an_absolute_anchor_reuses_only_existing_chains() {
+fn an_absolute_anchor_reads_no_chain() {
     let mut memo = Memo::new(&DataWorkload::default());
     let input = scan_group(&mut memo, "m", &["job"], vec![]);
     let window = group(&mut memo, range(300_000, input));
@@ -167,33 +169,9 @@ fn an_absolute_anchor_reuses_only_existing_chains() {
     let logical = pass2(memo, &vec![entry(60_000); 3]);
     let widths = |state| chain_widths_serving(&logical.memo, state);
     assert_eq!(widths(state), BTreeSet::from([60_000]));
-    assert_eq!(widths(pinned[0]), BTreeSet::from([60_000]));
-    assert!(widths(pinned[1]).is_empty());
-}
-
-/// A state under `@ T` reads the chains the other states create whatever
-/// the memo order: listed before the query whose 60 s grid creates the
-/// chain, the state pinned at T = …040 s still reads it.
-#[test]
-fn an_absolute_anchor_reuses_a_chain_a_later_group_creates() {
-    let mut memo = Memo::new(&DataWorkload::default());
-    let input = scan_group(&mut memo, "m", &["job"], vec![]);
-    let at = group(
-        &mut memo,
-        shift(0, Some(AtModifier::Timestamp(1_700_000_040_000)), input),
-    );
-    let at_window = group(&mut memo, range(300_000, at));
-    let (pinned, pinned_root) =
-        exact_state(&mut memo, at_window, ExactKind::Sum, Reduction::PerEntity);
-    query(&mut memo, pinned_root, None);
-    let window = group(&mut memo, range(300_000, input));
-    let (state, root) = exact_state(&mut memo, window, ExactKind::Sum, Reduction::PerEntity);
-    query(&mut memo, root, None);
-    assert!(pinned.0 < state.0, "the pinned state comes first");
-    let logical = pass2(memo, &vec![entry(60_000); 2]);
-    let widths = |state| chain_widths_serving(&logical.memo, state);
-    assert_eq!(widths(state), BTreeSet::from([60_000]));
-    assert_eq!(widths(pinned), BTreeSet::from([60_000]));
+    for pinned in pinned {
+        assert!(widths(pinned).is_empty());
+    }
 }
 
 /// Chain groups come after the rollup

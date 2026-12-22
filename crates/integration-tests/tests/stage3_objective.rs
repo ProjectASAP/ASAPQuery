@@ -10,6 +10,7 @@ use asap_planner::{DeploymentCapabilities, PlanningModels};
 use asap_planner_cli::planning_stages::{lower_promql_roots, run_planning_stages_over};
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::NonASAPOp;
+use asap_types::plan::materialized_view::ViewRetention;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
@@ -872,7 +873,10 @@ fn cached_final_query_results_retain_a_range_panel_for_its_refresh_interval() {
         plan.materialized_views()
             .unwrap()
             .iter()
-            .map(|view| view.retention_ms())
+            .map(|view| match view.retention() {
+                ViewRetention::BackFromNewestEvaluationMs(ms) => ms,
+                ViewRetention::UntilPlanRemoved => u64::MAX,
+            })
             .max()
             .expect("the panel reads a view")
     };

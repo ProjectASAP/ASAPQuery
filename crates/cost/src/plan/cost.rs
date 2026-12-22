@@ -32,7 +32,7 @@ use asap_types::ir::operator::tumbling_window_chain::CoverLevel;
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::NonASAPOp;
-use asap_types::plan::materialized_view::RefreshWindow;
+use asap_types::plan::materialized_view::{ingestion_window_ms, RefreshWindow};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
     PhysicalASAPOperatorPayload as Payload,
@@ -304,9 +304,7 @@ pub fn plan_cost(
             })
             .collect();
         let window_ms = match node.output_state.timing {
-            ExecutionTiming::IngestionTime => {
-                dag.refresh_window(node.id).map(|window| window.width_ms)
-            }
+            ExecutionTiming::IngestionTime => ingestion_window_ms(dag, node.id),
             ExecutionTiming::QueryTime => raw_read_ms(dag, node),
         };
         let node_costed = node_resource_usage_and_cost(

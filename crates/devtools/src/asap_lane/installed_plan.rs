@@ -10,7 +10,10 @@ use asap_executor::physical_planner::CompiledPhysicalDAG;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{DataStore, InMemoryDataStore};
 use asap_executor::values::Batch;
-use asap_planner::{InstallablePlan, MaterializedView, MaterializedViewRefresh, RefreshWindow};
+use asap_planner::{
+    IngestionRefresh, InstallablePlan, MaterializedView, MaterializedViewRefresh, RefreshWindow,
+    ViewRetention,
+};
 use futures::executor::block_on;
 use futures::StreamExt;
 
@@ -80,9 +83,13 @@ impl InstalledPlan {
             let compiled =
                 asap_planner::compile_ingestion_refresh(&plan, group).map_err(not_executable)?;
             let first = group.views[0].node_id;
-            let window = group
-                .refresh_window
-                .ok_or_else(|| unsupported(format!("view {first} has no bounded window")))?;
+            // This harness refreshes windows as chunks arrive; a view
+            // refreshed once over an absolute window is not run here.
+            let IngestionRefresh::Periodic(window) = group.refresh else {
+                return Err(unsupported(format!(
+                    "view {first} is not refreshed on a periodic window"
+                )));
+            };
             refreshes.push(GroupRefresh {
                 window,
                 views: group.views.clone(),
@@ -144,7 +151,10 @@ impl InstalledPlan {
             let kept_ms = refresh
                 .views
                 .iter()
-                .map(MaterializedView::retention_ms)
+                .filter_map(|view| match view.retention() {
+                    ViewRetention::BackFromNewestEvaluationMs(ms) => Some(ms),
+                    ViewRetention::UntilPlanRemoved => None,
+                })
                 .max();
             let from_ms = ingested_until_ms - kept_ms.unwrap_or(0) as i64;
             for end_ms in window_ends(refresh.window, from_ms, ingested_until_ms) {
@@ -282,10 +292,10 @@ impl InstalledArm for InstalledPlan {
             .iter()
             .map(|view| {
                 format!(
-                    "n{} refreshed {:?}, kept {} ms",
+                    "n{} refreshed {:?}, kept {:?}",
                     view.node_id,
                     view.refresh(),
-                    view.retention_ms()
+                    view.retention()
                 )
             })
             .collect();

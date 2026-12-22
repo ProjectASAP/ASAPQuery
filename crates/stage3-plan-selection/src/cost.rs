@@ -64,7 +64,7 @@ use asap_cost::{
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::{NonASAPOp, Operator};
-use asap_types::plan::materialized_view::RefreshWindow;
+use asap_types::plan::materialized_view;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
@@ -1513,15 +1513,16 @@ fn raw_rows_of_unknown_number(
 }
 
 /// The time between two outputs of ingestion-time candidate `v`: the
-/// width of its refresh window, by the rule the installed plan refreshes
-/// it on (`RefreshWindow::computed_from` over the candidates, so
+/// width of its refresh window, or of the absolute window it is refreshed
+/// once over, by the rule the installed plan refreshes it on
+/// (`materialized_view::ingestion_window_ms` over the candidates, so
 /// `plan_cost` charges the same); `None` without one (one output per
 /// second).
 fn ingestion_window_ms(
     physical: &PhysicalASAPMemoCandidates,
     v: PhysicalCandidateId,
 ) -> Option<u64> {
-    RefreshWindow::computed_from(physical, v).map(|window| window.width_ms)
+    materialized_view::ingestion_window_ms(physical, v)
 }
 
 /// A candidate's `quantity` from its usage: its own, and a query-time

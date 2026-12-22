@@ -170,7 +170,12 @@ fn chain_plan() -> (PhysicalASAPDAG, PhysicalASAPNodeId, [PhysicalASAPNodeId; 2]
 fn a_chain_built_at_ingestion_answers_queries_through_its_time_ranges() {
     let (mut dag, chain, [now, shifted]) = chain_plan();
     let views = views_at(&mut dag, &[chain as u64]).unwrap();
-    assert_eq!(views[0].retention_ms(), 2 * HOUR_MS as u64);
+    assert_eq!(
+        views[0].retention(),
+        planner_types::plan::materialized_view::ViewRetention::BackFromNewestEvaluationMs(
+            2 * HOUR_MS as u64
+        )
+    );
     dag.materialized_views().unwrap();
     assert_eq!(
         dag.refresh_window(chain),

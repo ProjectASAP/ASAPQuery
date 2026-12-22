@@ -7781,3 +7781,156 @@ fn a_merge_of_a_chain_s_windows_reaches_at_most_the_groups_its_keys_take() {
     );
     assert_eq!(semi_usage.output_facts.key_group_count_bound, Some(10_000));
 }
+
+/// A per-series `sum_over_time` kept at ingestion time over a 120 s window
+/// (a view refreshed once over `(t - 120 s, t]`, or periodically) holds the
+/// whole window: each output row folds the 120 rows its series has there,
+/// as a summary built at ingestion time over that window counts them, not
+/// the one row of the second of arriving rows each execution reads (which
+/// made a query-time `sum by (job)` over it count 1 row per state while the
+/// same state built at ingestion counted 120). The same aggregate not kept
+/// (an ingestion-time step inside one run) still folds one second's row.
+#[test]
+fn an_aggregate_kept_at_ingestion_folds_its_window_s_rows() {
+    use asap_types::ir::operator::AggIntent;
+    use asap_types::stages::StorageMedium;
+    let settings = CostInputs::default();
+    let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(Duration::from_secs(120)),
+        kind: TimeRangeKind::Range,
+        child: 0,
+    }));
+    let not_kept = PhysicalASAPDAGNode {
+        output_state: ExecutionDataState::INGESTION_ROWS,
+        output_schema: per_series_carrying_job(None),
+        ..node(Payload::NonASAP(NonASAPOp::Aggregate {
+            reduction: Slot::Value(Reduction::PerEntity),
+            measures: vec![Slot::Value(AggIntent::Sum { col: None })],
+            output_names: vec![String::new()],
+            filters: vec![],
+            having: None,
+            child: 0,
+        }))
+    };
+    let kept = PhysicalASAPDAGNode {
+        lifetime: Lifetime::AcrossEvaluations(StorageMedium::Memory),
+        retention_ms: Some(120_000),
+        ..not_kept.clone()
+    };
+    let data = thousand_series_sampled_every(1_000);
+    // One second of arriving rows: one row of each of the 1,000 series.
+    let folded = |aggregate: &PhysicalASAPDAGNode| {
+        usage_and_cost(
+            aggregate,
+            &[raw_rows(&range, "latency", 1_000, 1_000)],
+            Some(120_000),
+            &data,
+            &settings,
+        )
+        .output_facts
+        .folded_per_row
+        .and_then(|folded| folded.folded_rows_per_state)
+    };
+    assert_eq!(folded(&kept), Some(120.0));
+    assert_eq!(folded(&not_kept), Some(1.0));
+}
+
+/// A per-series `sum_over_time` state refreshed once over a 120 s window
+/// (Stage 3 sets its `retention_ms` to the window, one output) keeps one
+/// state per series: its peak memory is one window's bytes, where the
+/// same state kept for two windows holds two. Its CPU is charged as one
+/// build of the window every window, as a periodic state of that width,
+/// an overcharge of a build that runs once.
+#[test]
+fn a_state_refreshed_once_keeps_one_window() {
+    use asap_types::stages::StorageMedium;
+    let settings = CostInputs::default();
+    let sum = FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum);
+    let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(Duration::from_secs(120)),
+        kind: TimeRangeKind::Range,
+        child: 0,
+    }));
+    let state = |retention_ms| PhysicalASAPDAGNode {
+        lifetime: Lifetime::AcrossEvaluations(StorageMedium::Memory),
+        retention_ms: Some(retention_ms),
+        output_state: ExecutionDataState::INGESTION_SUMMARY,
+        output_schema: per_series_carrying_job(Some(sum.clone())),
+        ..node(Payload::ASAP(ASAPOp::SummaryAgg {
+            child: 0,
+            summary_type: sum.clone(),
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::PerEntity,
+            filter: None,
+        }))
+    };
+    let data = thousand_series_sampled_every(1_000);
+    let memory = |state: &PhysicalASAPDAGNode| {
+        let usage = usage_and_cost(
+            state,
+            &[raw_rows(&range, "latency", 1_000, 1_000)],
+            Some(120_000),
+            &data,
+            &settings,
+        );
+        (
+            usage.cost.memory_and_disk.bytes_per_window,
+            usage.cost.memory_and_disk.peak_memory_bytes,
+        )
+    };
+    let (one_window_bytes, once_peak) = memory(&state(120_000));
+    let (_, two_windows_peak) = memory(&state(240_000));
+    assert!(one_window_bytes > 0);
+    assert!(
+        once_peak < two_windows_peak,
+        "{once_peak} vs {two_windows_peak}"
+    );
+}
+
+/// A finalized `sum` accumulator kept at ingestion time with a 120 s
+/// window: each of its rows folds what its state folded (120 rows of its
+/// series), as the kept aggregate does; the same finalize not kept passes
+/// on no fold of its own.
+#[test]
+fn a_finalized_accumulator_kept_at_ingestion_folds_its_state_s_rows() {
+    use asap_types::stages::StorageMedium;
+    let settings = CostInputs::default();
+    let sum = FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum);
+    let state = PhysicalASAPDAGNode {
+        output_schema: per_series_carrying_job(Some(sum.clone())),
+        ..node(Payload::ASAP(ASAPOp::SummaryAgg {
+            child: 0,
+            summary_type: sum,
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::PerEntity,
+            filter: None,
+        }))
+    };
+    let mut states = raw_rows(&state, "latency", 1_000, 1_000);
+    states.output_facts.state_input_rows = Some(StateInputRows {
+        folded_rows_per_state: Some(120.0),
+        ..StateInputRows::UNKNOWN
+    });
+    let not_kept = PhysicalASAPDAGNode {
+        output_state: ExecutionDataState::INGESTION_ROWS,
+        output_schema: per_series_carrying_job(None),
+        ..node(Payload::ASAP(ASAPOp::FinalizeExactAccumulator {
+            child: 0,
+            counter_readout: None,
+        }))
+    };
+    let kept = PhysicalASAPDAGNode {
+        lifetime: Lifetime::AcrossEvaluations(StorageMedium::Memory),
+        retention_ms: Some(120_000),
+        ..not_kept.clone()
+    };
+    let data = thousand_series_sampled_every(1_000);
+    let folded = |finalize: &PhysicalASAPDAGNode| {
+        usage_and_cost(finalize, &[states.clone()], Some(120_000), &data, &settings)
+            .output_facts
+            .folded_per_row
+            .and_then(|folded| folded.folded_rows_per_state)
+    };
+    assert_eq!(folded(&kept), Some(120.0));
+    assert_eq!(folded(&not_kept), None);
+}

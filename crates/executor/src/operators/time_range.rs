@@ -217,16 +217,21 @@ impl Operator {
 /// anchor's time minus `offset_ms`. `@ <t>` pins `t`; `@ start()` and `@
 /// end()` the request's bounds ([`RunContext::with_query_range`]), which an
 /// instant query (a run without them) has both at its evaluation time, as
-/// in Prometheus. An ingestion run has no anchor time.
+/// in Prometheus. An ingestion run under `@ <t>` is the run that refreshes
+/// a view once over the anchored window, so its input runs in the run's own
+/// context; an ingestion run has no request, so no `@ start()` or `@ end()`.
 pub(super) fn anchored_context(
     at: AtModifier,
     offset_ms: i64,
     context: &RunContext,
 ) -> Result<RunContext, Error> {
     let crate::runtime::Scope::Query { evaluation_time_ms } = context.scope else {
-        return Err(invalid(
-            "an @-anchored node is evaluated only at query time",
-        ));
+        return match at {
+            AtModifier::Timestamp(_) => Ok(context.clone()),
+            AtModifier::Start | AtModifier::End => Err(invalid(
+                "an @ start() or @ end() node is evaluated only at query time",
+            )),
+        };
     };
     let (start, end) = context
         .query_range()

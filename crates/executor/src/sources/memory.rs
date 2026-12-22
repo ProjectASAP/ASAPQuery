@@ -1,4 +1,5 @@
 use super::*;
+use planner_types::plan::materialized_view::ViewRetention;
 use planner_types::plan::physical_asap_dag::PhysicalASAPNodeId;
 use std::collections::BTreeMap;
 
@@ -186,8 +187,9 @@ impl InMemoryDataStore {
         Ok(())
     }
     /// Append `batches` as the rows of `view` covering `time_range_ms`
-    /// (`(start, end]`), then drop its rows ending `view.retention_ms()` or
-    /// more before `end` (the newest rows are always kept). Bad input when
+    /// (`(start, end]`), then drop its rows ending the view's retention or
+    /// more before `end` (the newest rows are always kept; a view kept until
+    /// the plan is removed drops none). Bad input when
     /// the range is empty or starts before the end of the rows appended
     /// last (the store is append-only).
     pub fn append_materialized_view(
@@ -210,7 +212,9 @@ impl InMemoryDataStore {
         }
         held_by_store(&batches);
         rows.push((time_range_ms, batches));
-        drop_rows_ending_before(rows, end, view.retention_ms());
+        if let ViewRetention::BackFromNewestEvaluationMs(retention_ms) = view.retention() {
+            drop_rows_ending_before(rows, end, retention_ms);
+        }
         Ok(())
     }
 }

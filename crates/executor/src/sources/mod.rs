@@ -61,8 +61,12 @@ enum ScanInput {
     /// the store's.
     MaterializedView {
         view: MaterializedView,
-        /// The rows a read selects, back from the evaluation time.
+        /// The rows a read selects, back from the evaluation time, or from
+        /// `read_at_ms`.
         read_window: TimeWindow,
+        /// For a view refreshed once over an absolute window, that
+        /// window's end: every run reads `read_window` back from it.
+        read_at_ms: Option<i64>,
         /// A chain read only as a level of `TimeRangeCover`s: a query run
         /// reads only the union of the windows they take from it.
         cover_reads: Option<Vec<CoverLevel>>,
@@ -108,6 +112,7 @@ impl Scan {
         view: MaterializedView,
         output: SchemaRef,
         read_window: TimeWindow,
+        read_at_ms: Option<i64>,
         cover_reads: Option<Vec<CoverLevel>>,
     ) -> Self {
         Self {
@@ -116,6 +121,7 @@ impl Scan {
             input: ScanInput::MaterializedView {
                 view,
                 read_window,
+                read_at_ms,
                 cover_reads,
             },
         }
@@ -196,8 +202,15 @@ impl PhysicalOperator<Batch, SchemaRef> for Scan {
             ScanInput::MaterializedView {
                 view,
                 read_window,
+                read_at_ms,
                 cover_reads,
-            } => self.start_materialized_view(view, *read_window, cover_reads.as_deref(), context),
+            } => self.start_materialized_view(
+                view,
+                *read_window,
+                *read_at_ms,
+                cover_reads.as_deref(),
+                context,
+            ),
             ScanInput::FreeVariableRelation { free_variable } => {
                 let rows =
                     self.store
@@ -214,15 +227,17 @@ impl Scan {
         &'a self,
         view: &'a MaterializedView,
         read_window: TimeWindow,
+        read_at_ms: Option<i64>,
         cover_reads: Option<&[CoverLevel]>,
         context: RunContext,
     ) -> Result<OutputStream<'a, Batch>, Error> {
         // A query run reads the window back from its evaluation time; an
         // ingestion run reads the window ending at its end, whatever the
-        // offset.
-        let at_ms = match context.scope {
-            Scope::Query { evaluation_time_ms } => evaluation_time_ms,
-            Scope::Ingestion { window_end_ms, .. } => window_end_ms.saturating_add(
+        // offset; any run reads a view refreshed once at its one window.
+        let at_ms = match (read_at_ms, &context.scope) {
+            (Some(at_ms), _) => at_ms,
+            (None, Scope::Query { evaluation_time_ms }) => *evaluation_time_ms,
+            (None, Scope::Ingestion { window_end_ms, .. }) => window_end_ms.saturating_add(
                 i64::try_from(read_window.ends_before_evaluation_ms).unwrap_or(i64::MAX),
             ),
         };

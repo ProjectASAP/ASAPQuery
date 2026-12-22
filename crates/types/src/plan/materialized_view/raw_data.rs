@@ -24,6 +24,13 @@ impl PhysicalASAPDAG {
     /// source read only at ingestion time is absent. Checks that each scan
     /// read through windows has a retention covering what the `TimeRange`s
     /// and `TimeShift`s above it read back.
+    ///
+    /// A source read only by views refreshed once
+    /// ([`IngestionRefresh::Once`](super::IngestionRefresh::Once)) is
+    /// absent: their one ingestion run reads arriving rows. When such a
+    /// window starts before the rows a runtime ingests, the runtime refuses
+    /// the plan at install unless it keeps raw data covering the window
+    /// itself; nothing here asks it to.
     pub fn raw_data_retention(&self) -> Result<Vec<RawDataRetention>, InstallableDagError> {
         let index = ViewIndex::new(self);
         let mut retention: Vec<RawDataRetention> = Vec::new();
@@ -170,8 +177,9 @@ impl ViewIndex<'_> {
     /// Checks that `time_range` (a `TimeRange`, or a
     /// `SummaryTumblingWindowChain`'s tumbling window) reads the `Scan`
     /// below it through `TimeShift`s without `@` summing to a non-negative
-    /// offset (a query-time `TimeRange` also through one `@ <t>`, which
-    /// fixes its window), and semi- or anti-joins with a free variable relation (each keeps
+    /// offset (a `TimeRange` also through one `@ <t>`, which fixes its
+    /// window: a query run evaluates it at `t`, an ingestion run refreshes
+    /// it once over that window), and semi- or anti-joins with a free variable relation (each keeps
     /// some of its left input's rows as they are, with their times: the
     /// window is its left input's), or says why its shape is unsupported. A `TimeRange` run at
     /// ingestion time may have no `TimeShift` or subquery above it; a query
@@ -192,15 +200,16 @@ impl ViewIndex<'_> {
         {
             return Err(unsupported("a subquery or a TimeShift above the range"));
         }
-        // A query run evaluates a range under `@ <t>` at `t`, so its window
-        // is fixed and no offset below it ends it after the evaluation; an
-        // ingestion run has no anchor time. The `Scan` below still reads and
-        // keeps every row of its source, not only the window (#1249).
-        // A subquery or a shift above the range evaluates it at other times,
-        // which the executor does not run under an anchor.
-        let anchor_evaluated = node.output_state.timing == ExecutionTiming::QueryTime
-            && matches!(node.payload, Operator::NonASAP(NonASAPOp::TimeRange { .. }))
-            && !self.re_timed_from_above.contains(&time_range);
+        // A range under `@ <t>` reads a fixed window, and no offset below
+        // it ends it after the evaluation: a query run evaluates it at `t`,
+        // and an ingestion run refreshes it once, over exactly that window
+        // (`IngestionRefresh::Once`). At query time the `Scan` below still
+        // reads and keeps every row of its source, not only the window
+        // (#1249). A subquery or a shift above the range evaluates it at
+        // other times, which the executor does not run under an anchor.
+        let anchor_evaluated =
+            matches!(node.payload, Operator::NonASAP(NonASAPOp::TimeRange { .. }))
+                && !self.re_timed_from_above.contains(&time_range);
         let mut anchored = false;
         let mut end_offset_ms = 0i64;
         let mut current = time_range;

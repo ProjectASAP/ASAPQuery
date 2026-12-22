@@ -282,8 +282,8 @@ fn views_differing_only_in_refresh_retention_or_medium_have_equal_view_state_key
         MaterializedViewRefresh::OnFirstRead
     );
     assert_ne!(
-        at_ingestion_view.retention_ms(),
-        on_first_read_view.retention_ms()
+        at_ingestion_view.retention(),
+        on_first_read_view.retention()
     );
     assert_eq!(
         at_ingestion_view.view_state_key(),

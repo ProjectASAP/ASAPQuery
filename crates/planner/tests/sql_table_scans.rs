@@ -16,8 +16,9 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::{Batch, Value};
 use asap_planner::{
-    plan_installable, DeploymentCapabilities, FrontendInput, InstallablePlan,
-    MaterializedViewRefresh, PlanningModels, PlanningWorkload, SqlCatalog, UserInput,
+    plan_installable, AbsoluteWindow, DeploymentCapabilities, FrontendInput, IngestionRefresh,
+    InstallablePlan, MaterializedViewRefresh, PlanningModels, PlanningWorkload, SqlCatalog,
+    UserInput, ViewRetention,
 };
 
 use asap_types::ir::operator::Source;
@@ -246,6 +247,18 @@ fn run_data_plane(plan: &InstallablePlan) -> Vec<Vec<Vec<Value>>> {
 
 /// [`run_data_plane`] over the table rows `rows`.
 fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec<Vec<Value>>> {
+    run_data_plane_at(plan, rows, EVALUATION_MS)
+}
+
+/// [`run_data_plane_over`] with the query run at `evaluation_ms`: a view
+/// refreshed once ([`IngestionRefresh::Once`]) is built from its window's
+/// rows whatever the evaluation time, every other view from the windows
+/// ending at [`EVALUATION_MS`].
+fn run_data_plane_at(
+    plan: &InstallablePlan,
+    rows: Vec<Vec<Value>>,
+    evaluation_ms: i64,
+) -> Vec<Vec<Vec<Value>>> {
     let dag = &plan.dag;
     let views = plan.materialized_views().unwrap();
     // The table's rows in the schema the plan's scans read.
@@ -275,7 +288,7 @@ fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec
             .map(|width_ms| width_ms as i64);
         let spans: Vec<(i64, i64)> = match width_ms {
             Some(width_ms) => {
-                let windows = (view.retention_ms() as i64 / width_ms).max(1);
+                let windows = (chain_retention_ms(view) as i64 / width_ms).max(1);
                 (0..windows)
                     .rev()
                     .map(|k| {
@@ -284,24 +297,26 @@ fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec
                     })
                     .collect()
             }
-            None => vec![dag
-                .refresh_window(view.node_id)
-                .map(|refresh| {
+            None => vec![match dag.ingestion_refresh(view.node_id) {
+                IngestionRefresh::Once(window) => Some((window.start_ms, window.end_ms)),
+                IngestionRefresh::Periodic(refresh) => Some(
                     asap_planner::TimeWindow {
                         ends_before_evaluation_ms: refresh.phase_ms,
                         length_ms: refresh.width_ms,
                     }
-                    .bounds_ms(EVALUATION_MS)
-                })
-                .into_iter()
-                .chain(
-                    view.inputs
-                        .materialized_views
-                        .iter()
-                        .flat_map(|id| built[&(*id as u64)].iter().map(|(_, span)| *span)),
-                )
-                .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
-                .expect("a materialized view reads something")],
+                    .bounds_ms(EVALUATION_MS),
+                ),
+                IngestionRefresh::NoWindow => None,
+            }
+            .into_iter()
+            .chain(
+                view.inputs
+                    .materialized_views
+                    .iter()
+                    .flat_map(|id| built[&(*id as u64)].iter().map(|(_, span)| *span)),
+            )
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+            .expect("a materialized view reads something")],
         };
         let mut states = Vec::new();
         for span in spans {
@@ -350,7 +365,7 @@ fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec
         }
     }
     let query = Scope::Query {
-        evaluation_time_ms: EVALUATION_MS,
+        evaluation_time_ms: evaluation_ms,
     };
     run_bound(dag, inputs, &table, &roots, query)
         .iter()
@@ -740,4 +755,93 @@ async fn a_fixed_range_with_literal_bounds_reads_the_rows_of_that_range() {
         assert_eq!(answer, &expected, "{text}");
     }
     assert_eq!(answers[0]["s2"], shown(&Value::Float64(75_649.0)));
+}
+
+/// A SUM per service over the fixed range `(T - 10 min, T - 5 min]` on a
+/// deployment that keeps no raw data, the query evaluated every minute: no
+/// window relative to the evaluation time holds the range, so it is one
+/// state built once. The plan keeps no raw data; its one view is refreshed
+/// at ingestion time, in one ingestion run over exactly the range
+/// (`IngestionRefresh::Once`), and kept until the plan is removed. Built
+/// from [`rows`], it answers at `T` and an hour later what the raw-scan
+/// plan answers.
+#[tokio::test]
+async fn a_fixed_range_is_built_once_and_answered_without_raw_data() {
+    let query = "SELECT service, SUM(latency) AS value FROM http \
+                 WHERE ts > TIMESTAMP '2027-01-15 07:50:00' \
+                 AND ts <= TIMESTAMP '2027-01-15 07:55:00' GROUP BY service";
+    let plan = plan_without_raw_data(&[query], EXACT).await;
+    assert!(plan.raw_data_retention().unwrap().is_empty(), "no raw data");
+    let range = AbsoluteWindow {
+        start_ms: EVALUATION_MS - 10 * MINUTE_MS,
+        end_ms: EVALUATION_MS - 5 * MINUTE_MS,
+    };
+    let groups = plan.ingestion_refresh_groups().unwrap();
+    assert_eq!(
+        groups.iter().map(|group| group.refresh).collect::<Vec<_>>(),
+        [IngestionRefresh::Once(range)]
+    );
+    for view in &groups[0].views {
+        assert_eq!(view.retention(), ViewRetention::UntilPlanRemoved);
+    }
+    let raw_scan = plan_for(
+        &[query],
+        EXACT,
+        MINUTE_MS as u64,
+        &DeploymentCapabilities::default(),
+    )
+    .await;
+    let expected = by_key(run_data_plane(&raw_scan).remove(0));
+    for evaluation_ms in [EVALUATION_MS, EVALUATION_MS + 60 * MINUTE_MS] {
+        let answer = run_data_plane_at(&plan, rows(), evaluation_ms).remove(0);
+        assert_eq!(by_key(answer), expected, "at {evaluation_ms}");
+    }
+    // Before its one ingestion run the view holds no state: the query run
+    // finds none for the range and fails (a runtime answers not ready).
+    let views = plan.materialized_views().unwrap();
+    let roots: Vec<u64> = plan.dag.roots.iter().map(|&root| root as u64).collect();
+    let compiled = compile(&plan.dag, &views, &roots).unwrap();
+    let schema = Arc::new(http_schema());
+    let table = Batch::try_new(schema.clone(), rows()).unwrap();
+    let store = InMemoryDataStore::default()
+        .with_raw_data(
+            Source::Table {
+                table_ref: "http".into(),
+            },
+            schema,
+            vec![table],
+        )
+        .unwrap();
+    let instance = compiled.instantiate(Arc::new(store)).unwrap();
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: EVALUATION_MS,
+        },
+        Limits::default(),
+    )
+    .unwrap();
+    let before = instance
+        .execute(compiled.roots(), context)
+        .map(|outputs| {
+            outputs
+                .into_iter()
+                .map(|output| block_on(output.try_collect::<Vec<_>>()))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .and_then(|outputs| outputs);
+    let Err(error) = before else {
+        panic!("no state before the view is built");
+    };
+    assert!(error.to_string().contains("has no rows"), "{error}");
+}
+
+/// A tumbling-window chain view's retention: how far back from the newest
+/// evaluation its windows are kept (a chain is never refreshed once).
+fn chain_retention_ms(view: &asap_planner::MaterializedView) -> u64 {
+    match view.retention() {
+        asap_planner::ViewRetention::BackFromNewestEvaluationMs(ms) => ms,
+        asap_planner::ViewRetention::UntilPlanRemoved => {
+            panic!("a chain is refreshed periodically")
+        }
+    }
 }

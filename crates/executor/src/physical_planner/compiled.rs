@@ -32,6 +32,9 @@ pub(super) struct MaterializedViewSlot {
     /// chain, the windows the `TimeRange`s above it select; for any other
     /// view, the data its state summarizes.
     pub(super) read_window: TimeWindow,
+    /// For a view refreshed once over an absolute window, its end:
+    /// `read_window` is back from it in every run.
+    pub(super) read_at_ms: Option<i64>,
     /// A chain read only as a level of `TimeRangeCover`s, each read: a query
     /// run reads only the union of the windows they take from it.
     pub(super) cover_reads:
@@ -225,6 +228,7 @@ impl CompiledPhysicalDAG {
                         slot.view.clone(),
                         slot.schema.clone(),
                         slot.read_window,
+                        slot.read_at_ms,
                         slot.cover_reads.clone(),
                     );
                     dag.add(id, vec![], scan, lifetime)?;
