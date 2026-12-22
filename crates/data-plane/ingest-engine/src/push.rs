@@ -8,7 +8,8 @@
 //! samples of one Remote Write request routed to the shard) is converted
 //! once per slot and handed, inline on the shard thread, to every `Scan`
 //! of the group that reads its metric, so one morsel reaches every view of
-//! its source with no queue between views and no copy of the samples (D2).
+//! its source with no queue between views and no copy of the samples
+//! (docs/design/parallel-precompute.md, D2).
 //! The summary builds fold each batch as it comes. The run's future is not
 //! `Send` (the executor's runs hold `Rc`s), so it lives in the shard's
 //! `LocalPool` and never leaves the shard thread.

@@ -279,7 +279,8 @@ enum PrecomputeJob {
 /// Why the engine did not take samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum IngestError {
-    /// More samples are queued than `max_queued_samples`; retry later.
+    /// A shard would queue more samples than `max_queued_samples`; retry
+    /// later.
     #[error("the engine is busy: too many samples queued")]
     Busy,
     /// The ingest thread has stopped; no sample will be ingested again.
@@ -345,8 +346,9 @@ pub struct PrecomputeOptions {
     pub ingestion: IngestionOptions,
     /// The most bytes one ingestion run may hold.
     pub run_memory_limit_bytes: usize,
-    /// Samples queued for the ingest shards beyond which `try_ingest` is
-    /// `Busy`.
+    /// Samples queued for one ingest shard beyond which `try_ingest` is
+    /// `Busy`: each shard's queue is bounded on its own, so all shards
+    /// together may queue this many times the shard count.
     pub max_queued_samples: u64,
     /// Refresh windows closed and not yet refreshed beyond which the
     /// ingest coordinator waits.

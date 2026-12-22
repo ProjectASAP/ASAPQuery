@@ -187,7 +187,8 @@ pub fn collector_sub_dag(
         }
     }
     if !sub_dag.roots.is_empty() {
-        // The collector loads it into the planner's types (decision 18).
+        // The collector loads it into the planner's types: check that its
+        // views derive.
         sub_dag
             .materialized_views()
             .map_err(InstallablePlanError::from)?;

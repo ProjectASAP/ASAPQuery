@@ -648,9 +648,7 @@ impl Ingestion {
     /// time may still come in a later request, as a scraper sends one
     /// timestamp over several requests, and a window ending there waits
     /// for them. A barrier states every sample at or before it was written,
-    /// so it counts whole when later. (Closing a window only once event
-    /// time is past its end follows the ASAPQuery precompute engine's
-    /// window manager, `closed_windows`.) The idle watermark counts when
+    /// so it counts whole when later. The idle watermark counts when
     /// later.
     pub fn watermark_ms(&self) -> Option<i64> {
         self.event_watermark_ms().max(self.idle_watermark_ms)
@@ -1698,8 +1696,8 @@ impl Precompute {
         Ok(Computed::Ran(merged))
     }
 
-    /// The second half of [`Self::refresh`]: appends a computed window's
-    /// rows to `views`.
+    /// After [`Self::compute`]: appends a computed window's rows to
+    /// `views`.
     pub fn commit(
         &self,
         window: ClosedWindow,

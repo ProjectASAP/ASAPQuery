@@ -11,9 +11,10 @@
 //!
 //! A fragment holds one view's rows of one window by column, compressed
 //! (zstd), so a cold read decodes one (view, window) without the record's
-//! other views. State and text columns are stored compact
-//! ([`crate::state_codec`]) and rebuilt in the executor's view
-//! layout when read. A text column holding each row's series label is not
+//! other views. Text columns, and DDSketch and exact state columns, are
+//! stored compact ([`crate::state_codec`]) and rebuilt in the executor's
+//! view layout when read; other states are stored in the view layout or
+//! by their serde form. A text column holding each row's series label is not
 //! stored: it is rebuilt from the series identity column.
 
 use std::borrow::Cow;
@@ -51,18 +52,9 @@ use crate::state_codec::{
     decode_states, decode_text_keys, encode_states, encode_text_keys, CompactKind,
 };
 
-/// The view file format version these segments are.
-///
-/// 7: the header names the executor's state format the states are written
-/// in ([`SegmentHeader::state_format_version`]). Older segments hold states
-/// of an older format (a counter's sixth word was its increase) and are
-/// set aside; their windows are not loaded.
-/// 6: a record head lists the views whose window it marks incomplete
-/// ([`RecordHead::incomplete`]); a record may hold marks alone. A data
-/// plane reading version 5 sets a version 6 segment aside instead of
-/// cutting it at the first head it cannot decode.
-/// 5: DDSketch states without `sum`, `min` and `max` (`asap_sketchlib`
-/// ASAPv1 kind `0x05 0x01`; a 64-byte view head).
+/// The view file format version these segments are. A segment of any
+/// other version is set aside (renamed `*.stale`); its windows are not
+/// loaded.
 pub(crate) const FORMAT_VERSION: u32 = 7;
 
 /// Frame kinds.

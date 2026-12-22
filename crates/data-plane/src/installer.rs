@@ -43,7 +43,7 @@ impl PlanInstaller {
     pub(crate) fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
-        // #935's plan id counts installs; v1's one install is plan 1.
+        // v1 installs one plan, as plan 1.
         let plan = InstalledPlan {
             id: PlanId(1),
             plan,

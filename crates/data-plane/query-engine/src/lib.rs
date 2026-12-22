@@ -112,8 +112,7 @@ impl CompiledQueries {
     /// Compiles each query's root of `plan`, whose views are `views`, and
     /// each query-time `OneEvaluation` node shared by several queries'
     /// runs, whose outputs `results` keeps. With `share_one_evaluation`
-    /// false, every run computes every node it reads, as one run per query
-    /// did before. Fails when a node other than a query-time
+    /// false, every run computes every node it reads. Fails when a node other than a query-time
     /// `OneEvaluation` one would be computed in several queries' runs.
     pub fn new(
         plan: &InstallablePlan,
@@ -301,13 +300,15 @@ impl CompiledQueries {
         }
     }
 
-    /// Answers the query planned at `root` at `time_ms` from `snapshot`, and keeps the answer in the result cache when it is final: the run
-    /// succeeded, so every view window it read was stored (a window is
-    /// appended once, when the watermark closes it, and never changes),
-    /// and, when the root reads raw data through a `Scan`, `time_ms` is at
-    /// or before the watermark the snapshot was published with (no sample
-    /// at or before it is expected any more). The result cache is not
-    /// read here: callers read it first ([`Self::cached`]).
+    /// Answers the query planned at `root` at `time_ms` from `snapshot`,
+    /// and keeps the answer in the result cache when it is final: the run
+    /// succeeded, so every view window it read was stored, and, when the
+    /// root reads raw data through a `Scan`, `time_ms` is at or before the
+    /// watermark the snapshot was published with (no sample at or before
+    /// it is expected any more). A late merge that later revises a window
+    /// it read makes the kept answer stale ([`ResultCache::get`]). The
+    /// result cache is not read here: callers read it first
+    /// ([`Self::cached`]).
     pub fn evaluate(
         &self,
         root: PhysicalASAPNodeId,

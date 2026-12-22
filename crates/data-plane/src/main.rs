@@ -82,7 +82,8 @@ struct Args {
     /// answered.
     #[arg(long, default_value_t = IngestionOptions::default().view_retention_margin_ms)]
     view_retention_margin_ms: u64,
-    /// Samples queued for the engine beyond which Remote Write gets 503.
+    /// Samples queued for one ingest shard beyond which Remote Write gets
+    /// 503.
     #[arg(long, default_value_t = EngineOptions::default().max_queued_samples)]
     max_queued_samples: u64,
     /// Refresh windows closed and not yet refreshed beyond which ingestion
