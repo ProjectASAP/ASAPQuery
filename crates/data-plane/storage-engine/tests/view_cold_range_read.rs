@@ -160,11 +160,13 @@ fn texts(batches: &[&Batch], index: usize) -> Vec<String> {
         .collect()
 }
 
-/// A read whose windows alternate between one series (read into
-/// dictionaries of their own texts) and 400 series (sharing the
+/// A read whose windows alternate between one series (decoded into
+/// dictionaries of their own texts) and 400 series (decoded over the
 /// segment's, which also hold another view's 2,000 series) reads back
 /// the texts written: every row's identity and labels, per window and
-/// with the windows concatenated.
+/// with the windows concatenated. The read hands both kinds of window out
+/// over the view's shared texts (its 400 series), so the decode path is
+/// not seen here.
 #[test]
 fn own_and_shared_dictionaries_read_back_the_written_texts() {
     const WINDOWS: i64 = 30;
@@ -179,8 +181,9 @@ fn own_and_shared_dictionaries_read_back_the_written_texts() {
     // The series identity, then the `job` and `instance` labels.
     let identity = 1;
     for (w, (read, written)) in (1..).zip(read.iter().zip(&written)) {
-        // Each path is taken: an own dictionary holds the window's texts
-        // only, the segment's every text of its records.
+        // Whether read into dictionaries of their own texts or sharing the
+        // segment's, a read hands out the view's shared texts: its 400
+        // series, not the segment's other view's.
         let values = read
             .column(identity)
             .as_any()
@@ -188,10 +191,7 @@ fn own_and_shared_dictionaries_read_back_the_written_texts() {
             .unwrap()
             .values()
             .len();
-        match view_series(w) {
-            1 => assert_eq!(values, 1, "window {w}"),
-            _ => assert!(values > 2_000, "window {w}: {values} values"),
-        }
+        assert_eq!(values, 400, "window {w}");
         for column in [identity, 2, 3] {
             assert_eq!(
                 texts(&[read], column),

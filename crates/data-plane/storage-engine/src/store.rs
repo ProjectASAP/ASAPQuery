@@ -32,7 +32,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
 use asap_executor::arrow::array::{
     Array, ArrayRef, DictionaryArray, Float64Array, StringArray, TimestampMillisecondArray,
@@ -1499,26 +1499,60 @@ impl WindowSlot {
 /// window's dictionary column of that view has this one values array, and
 /// a window holds only its rows' keys into it. Append-only: a text stays
 /// for as long as the data plane runs, as the series interner keeps its
-/// series.
+/// series, so a text's code (its series id, for the identity column) never
+/// changes and every values array built before is a prefix of the current
+/// one. A window read back from a segment adds the texts it holds, so the
+/// texts grow with every series read back as well as every series
+/// appended.
 #[derive(Default)]
 struct SharedTexts {
     code_of: HashMap<Arc<str>, u32>,
     texts: Vec<Arc<str>>,
-    /// The values array the windows share, rebuilt when a text is added.
+    /// The values array the windows share: the latest built, which may
+    /// lack the texts added since ([`Self::current_values`] rebuilds it).
     values: Option<ArrayRef>,
+    /// Every values array built so far, by address, held weakly: a window
+    /// keyed into one of them is keyed into the latest. A dead entry's
+    /// address may be reused, so an entry counts only while alive.
+    built: HashMap<usize, Weak<dyn Array>>,
+    /// For another dictionary's values (a segment's texts, or a window's
+    /// own), by address, held weakly: the code here of each of its entries
+    /// met so far (only those), so a segment read again maps keys, not
+    /// texts.
+    codes_of_foreign: HashMap<usize, ForeignCodes>,
+    /// Live entries of `built` and `codes_of_foreign` at their last
+    /// pruning: dead entries are dropped when a map doubles past it.
+    live_after_pruning: (usize, usize),
+}
+
+/// The codes of another dictionary's entries in a [`SharedTexts`].
+struct ForeignCodes {
+    values: Weak<dyn Array>,
+    code_of_entry: HashMap<u32, u32>,
+}
+
+/// `values`' address, the key of [`SharedTexts::built`] and
+/// [`SharedTexts::codes_of_foreign`].
+fn address(values: &ArrayRef) -> usize {
+    Arc::as_ptr(values) as *const u8 as usize
 }
 
 impl SharedTexts {
-    /// `column` re-keyed into the shared values; `None` when it is not a
-    /// dictionary of texts.
-    fn share(&mut self, column: &ArrayRef) -> Result<Option<ArrayRef>, Error> {
+    /// `column` keyed into the shared values (codes, which do not change,
+    /// over the latest array); `None` when it is not a dictionary of texts,
+    /// or, unless `may_rebuild`, when it holds a text the latest array
+    /// lacks (its texts are added, so the next rebuild has them). A column
+    /// keyed into an older shared array only changes array; another
+    /// dictionary's entries are coded once per dictionary.
+    fn share(&mut self, column: &ArrayRef, may_rebuild: bool) -> Result<Option<ArrayRef>, Error> {
         let Some(dictionary) = column
             .as_any()
             .downcast_ref::<DictionaryArray<UInt32Type>>()
         else {
             return Ok(None);
         };
-        let Some(own_values) = dictionary.values().as_any().downcast_ref::<StringArray>() else {
+        let Some(foreign_values) = dictionary.values().as_any().downcast_ref::<StringArray>()
+        else {
             return Ok(None);
         };
         if self
@@ -1528,57 +1562,122 @@ impl SharedTexts {
         {
             return Ok(Some(column.clone()));
         }
-        // The window's own entries, mapped to shared codes once each.
-        let mut added = false;
-        let mut code_of_entry: Vec<Option<u32>> = vec![None; own_values.len()];
+        let at = address(dictionary.values());
+        let alive = |weak: &Weak<dyn Array>| weak.strong_count() > 0;
+        let (keys, needed) = if self.built.get(&at).is_some_and(alive) {
+            (dictionary.keys().clone(), dictionary.values().len())
+        } else {
+            let mut foreign = match self.codes_of_foreign.remove(&at) {
+                Some(foreign) if alive(&foreign.values) => foreign,
+                _ => ForeignCodes {
+                    values: Arc::downgrade(dictionary.values()),
+                    code_of_entry: HashMap::new(),
+                },
+            };
+            let keyed = self.key_foreign(dictionary, foreign_values, &mut foreign);
+            self.codes_of_foreign.insert(at, foreign);
+            self.prune();
+            keyed?
+        };
+        let latest = self.values.clone().filter(|values| needed <= values.len());
+        let values = match (latest, may_rebuild) {
+            (Some(values), _) => values,
+            (None, true) => self.current_values(),
+            (None, false) => return Ok(None),
+        };
+        Ok(Some(Arc::new(
+            DictionaryArray::<UInt32Type>::try_new(keys, values)
+                .map_err(|e| Error::Invalid(e.to_string()))?,
+        )))
+    }
+
+    /// `dictionary`'s keys as codes here, through (and filling) `foreign`;
+    /// with the number of texts those codes need (the largest code + 1).
+    fn key_foreign(
+        &mut self,
+        dictionary: &DictionaryArray<UInt32Type>,
+        foreign_values: &StringArray,
+        foreign: &mut ForeignCodes,
+    ) -> Result<(UInt32Array, usize), Error> {
         let keys = dictionary.keys();
+        let mut needed = 0;
         let mut shared_keys = Vec::with_capacity(keys.len());
         for row in 0..keys.len() {
             if keys.is_null(row) {
                 shared_keys.push(None);
                 continue;
             }
-            let entry = keys.value(row) as usize;
-            let code = match code_of_entry[entry] {
-                Some(code) => code,
+            let entry = keys.value(row);
+            let code = match foreign.code_of_entry.get(&entry) {
+                Some(&code) => code,
                 None => {
-                    let text = own_values.value(entry);
-                    let code = match self.code_of.get(text) {
-                        Some(&code) => code,
-                        None => {
-                            let code = u32::try_from(self.texts.len()).map_err(|_| {
-                                Error::Invalid("more than u32::MAX texts in one view".into())
-                            })?;
-                            let text: Arc<str> = text.into();
-                            self.texts.push(text.clone());
-                            self.code_of.insert(text, code);
-                            added = true;
-                            code
-                        }
-                    };
-                    code_of_entry[entry] = Some(code);
+                    let code = self.code(foreign_values.value(entry as usize))?;
+                    foreign.code_of_entry.insert(entry, code);
                     code
                 }
             };
+            needed = needed.max(code as usize + 1);
             shared_keys.push(Some(code));
         }
-        if added || self.values.is_none() {
-            self.values = Some(Arc::new(StringArray::from_iter_values(
-                self.texts.iter().map(|text| &**text),
-            )));
-        }
-        let values = self.values.clone().expect("set above");
-        Ok(Some(Arc::new(
-            DictionaryArray::<UInt32Type>::try_new(UInt32Array::from(shared_keys), values)
-                .map_err(|e| Error::Invalid(e.to_string()))?,
-        )))
+        Ok((UInt32Array::from(shared_keys), needed))
     }
 
-    /// Bytes of the shared values (counted once per view column).
+    /// The code of `text`, added when new (the values array is rebuilt
+    /// when next asked for).
+    fn code(&mut self, text: &str) -> Result<u32, Error> {
+        if let Some(&code) = self.code_of.get(text) {
+            return Ok(code);
+        }
+        let code = u32::try_from(self.texts.len())
+            .map_err(|_| Error::Invalid("more than u32::MAX texts in one view".into()))?;
+        let text: Arc<str> = text.into();
+        self.texts.push(text.clone());
+        self.code_of.insert(text, code);
+        Ok(code)
+    }
+
+    /// The values array of every text so far, rebuilt when texts were added
+    /// since the latest.
+    fn current_values(&mut self) -> ArrayRef {
+        if let Some(values) = self.values.as_ref().filter(|v| v.len() == self.texts.len()) {
+            return values.clone();
+        }
+        let values: ArrayRef = Arc::new(StringArray::from_iter_values(
+            self.texts.iter().map(|text| &**text),
+        ));
+        self.built.insert(address(&values), Arc::downgrade(&values));
+        self.prune();
+        self.values = Some(values.clone());
+        values
+    }
+
+    /// Drops the dead entries of `built` and `codes_of_foreign` once
+    /// either holds twice the live entries of the last pruning, so pruning
+    /// costs a constant per entry added.
+    fn prune(&mut self) {
+        let (built, foreign) = self.live_after_pruning;
+        if self.built.len() <= 2 * built.max(8) && self.codes_of_foreign.len() <= 2 * foreign.max(8)
+        {
+            return;
+        }
+        self.built.retain(|_, weak| weak.strong_count() > 0);
+        self.codes_of_foreign
+            .retain(|_, foreign| foreign.values.strong_count() > 0);
+        self.live_after_pruning = (self.built.len(), self.codes_of_foreign.len());
+    }
+
+    /// Bytes of the shared values (counted once per view column) and of
+    /// the codes kept for other dictionaries' entries.
     fn bytes(&self) -> usize {
+        const CODE_ENTRY_BYTES: usize = 16;
         self.values
             .as_ref()
             .map_or(0, |values| values.get_array_memory_size())
+            + self
+                .codes_of_foreign
+                .values()
+                .map(|foreign| foreign.code_of_entry.len() * CODE_ENTRY_BYTES)
+                .sum::<usize>()
     }
 }
 
@@ -2038,43 +2137,18 @@ impl ViewStore {
         part: usize,
         batch: Batch,
     ) -> Result<Batch, Error> {
-        let schema = batch.schema().clone();
-        let mut changed = false;
-        let mut columns = Vec::with_capacity(schema.fields.len());
-        for (index, field) in schema.fields.iter().enumerate() {
-            if let Some(states) = batch.state_column(index) {
-                let indices = batch
-                    .column(index)
-                    .as_any()
-                    .downcast_ref::<UInt32Array>()
-                    .ok_or_else(|| Error::Invalid("state indices are not u32".into()))?
-                    .clone();
-                columns.push(BatchColumn::States {
-                    indices,
-                    states: states.clone(),
-                });
-                continue;
-            }
-            let column = batch.column(index);
-            let shared = if field.dtype == FieldDataType::Plain(DataType::Utf8) {
-                let texts = self.texts.entry((view, part, index)).or_default().clone();
-                let mut texts = texts.lock().unwrap_or_else(|e| e.into_inner());
-                texts.share(column)?
-            } else {
-                None
-            };
-            match shared {
-                Some(array) => {
-                    changed |= !Arc::ptr_eq(&array, column);
-                    columns.push(BatchColumn::Plain(array));
-                }
-                None => columns.push(BatchColumn::Plain(column.clone())),
+        for (index, field) in batch.schema().fields.iter().enumerate() {
+            if batch.state_column(index).is_none()
+                && field.dtype == FieldDataType::Plain(DataType::Utf8)
+            {
+                self.texts.entry((view, part, index)).or_default();
             }
         }
-        if !changed {
-            return Ok(batch);
-        }
-        Batch::try_from_columns(schema, columns)
+        keyed_into_shared_texts(
+            batch,
+            |index| self.texts.get(&(view, part, index)).cloned(),
+            true,
+        )
     }
 
     /// The end of `view`'s newest stored rows.
@@ -2084,7 +2158,62 @@ impl ViewStore {
             .last()
             .map(|window| window.time_range_ms.1)
     }
+}
 
+/// `batch` with each text column keyed into its shared texts
+/// (`texts_of(column index)`), when it has some: a window appended keys
+/// its own texts in (`may_rebuild`: the shared array is rebuilt with
+/// them); a window read keys its older shared array, or its segment's
+/// dictionary, into the latest one, so every window one run reads of a
+/// view part shares one array per text column, and the executor resolves
+/// each series once per run, not once per window. A window read that
+/// holds a text the latest array lacks is handed out as it is (its texts
+/// are added for the next read).
+fn keyed_into_shared_texts(
+    batch: Batch,
+    texts_of: impl Fn(usize) -> Option<Arc<Mutex<SharedTexts>>>,
+    may_rebuild: bool,
+) -> Result<Batch, Error> {
+    let schema = batch.schema().clone();
+    let mut changed = false;
+    let mut columns = Vec::with_capacity(schema.fields.len());
+    for (index, field) in schema.fields.iter().enumerate() {
+        if let Some(states) = batch.state_column(index) {
+            let indices = batch
+                .column(index)
+                .as_any()
+                .downcast_ref::<UInt32Array>()
+                .ok_or_else(|| Error::Invalid("state indices are not u32".into()))?
+                .clone();
+            columns.push(BatchColumn::States {
+                indices,
+                states: states.clone(),
+            });
+            continue;
+        }
+        let column = batch.column(index);
+        let shared = match (&field.dtype, texts_of(index)) {
+            (FieldDataType::Plain(DataType::Utf8), Some(texts)) => {
+                let mut texts = texts.lock().unwrap_or_else(|e| e.into_inner());
+                texts.share(column, may_rebuild)?
+            }
+            _ => None,
+        };
+        match shared {
+            Some(array) => {
+                changed |= !Arc::ptr_eq(&array, column);
+                columns.push(BatchColumn::Plain(array));
+            }
+            None => columns.push(BatchColumn::Plain(column.clone())),
+        }
+    }
+    if !changed {
+        return Ok(batch);
+    }
+    Batch::try_from_columns(schema, columns)
+}
+
+impl ViewStore {
     /// Bytes of the stored rows: each window in memory as counted when it
     /// was appended (states included, whether or not a run has read them
     /// since), each cached window as the cache charges it, each view's
@@ -2213,6 +2342,20 @@ impl ViewStore {
             .collect();
         let mut prefetched_bytes = vec![0u64; slots.len()];
         let (mut prefetched_to, mut bytes_ahead) = (0, 0u64);
+        let (texts, view_id) = (&self.texts, view.node_id);
+        // The view's shared texts rebuilt once, here, with the texts earlier
+        // reads added; the windows read below add texts but rebuild nothing
+        // (a window holding a text the array lacks is handed out as read),
+        // so a read holds a text column's lock for one rebuild at most.
+        for shared in texts
+            .range((view_id, 0, 0)..=(view_id, usize::MAX, usize::MAX))
+            .map(|(_, shared)| shared)
+        {
+            shared
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .current_values();
+        }
         Ok(stream::iter(0..slots.len())
             .flat_map(move |at| {
                 while prefetched_to < slots.len()
@@ -2227,7 +2370,19 @@ impl ViewStore {
                     vec![Err(Error::Cancelled)]
                 } else {
                     match slots[at].batches() {
-                        Ok(batches) => batches.iter().cloned().map(Ok).collect(),
+                        // Each part's text columns over the part's current
+                        // shared texts.
+                        Ok(batches) => batches
+                            .iter()
+                            .enumerate()
+                            .map(|(part, batch)| {
+                                keyed_into_shared_texts(
+                                    batch.clone(),
+                                    |index| texts.get(&(view_id, part, index)).cloned(),
+                                    false,
+                                )
+                            })
+                            .collect(),
                         Err(error) => vec![Err(error)],
                     }
                 };
