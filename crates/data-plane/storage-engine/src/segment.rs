@@ -1148,6 +1148,9 @@ fn compact_kind(family: &FieldDataType) -> Option<CompactKind> {
             ExactKind::Counter => CompactKind::Counter,
             ExactKind::IRate => CompactKind::LastTwoSamples,
             ExactKind::Last => CompactKind::LastSample,
+            // Stored in the executor's view layout: a running mean's
+            // 24-byte record (sum or mean, compensation, count).
+            ExactKind::Avg => return None,
         },
         _ => return None,
     })

@@ -1081,6 +1081,90 @@ async fn instant_selectors_answer_from_latest_sample_states_as_a_raw_scan() {
     }
 }
 
+/// A mean over time reads one running-mean state (the Planner's
+/// `ExactKind::Avg`) from views kept at ingestion time, and answers as
+/// the plan that scans the raw samples: an infinite sample gives +Inf, a
+/// series of 1e308 its (overflowing, incremental) mean, others their
+/// mean. Over the last minute, series `i1` holds `second`, `i2` has +Inf
+/// at 90 s, `i3` holds 1e308.
+#[tokio::test]
+async fn a_mean_over_time_from_one_running_mean_state_answers_as_a_raw_scan() {
+    use asap_executor::planner::ir::schema::FieldDataType;
+    use asap_executor::planner::summary_type::ExactKind;
+    let mut points = Vec::new();
+    for second in 1..=120 {
+        for (instance, value) in [
+            ("i1", second as f64),
+            ("i2", if second == 90 { f64::INFINITY } else { 1.0 }),
+            ("i3", 1e308),
+        ] {
+            points.push(Point {
+                labels: labels(&[("__name__", "data"), ("job", "a"), ("instance", instance)]),
+                timestamp_ms: EVALUATION_MS - 120_000 + second * 1000,
+                value,
+            });
+        }
+    }
+    let query = "avg_over_time(data[1m])";
+    let workload: PlanningWorkload = serde_json::from_str(&format!(
+        r#"{{"query_workload": {{"language": "promql", "repeating_queries": [{{
+              "query": {query:?},
+              "demand": {{"fixed_interval_at": {{"interval": 10000, "evaluation_phase": 0}}}},
+              "requirements": {{}},
+              "predictability": {{"predictable": {{"known_at": null}}}}}}]}},
+            "data_workload": {{"arrival": {{"ingesting": {{"rows_per_second": 3.0}}}},
+              "sources": {{"data": {{"series_count": 3, "metric_type": "gauge",
+                  "sample_interval": 1000}}}}}}}}"#
+    ))
+    .unwrap();
+    let keeps_running_means = |plan: &InstallablePlan| {
+        plan.dag.nodes.iter().any(|node| {
+            node.output_schema.fields.iter().any(|field| {
+                matches!(
+                    field.dtype,
+                    FieldDataType::ExactAggregate(ExactKind::Avg, _)
+                )
+            })
+        })
+    };
+    let stored = plan_without_raw_samples(&workload, false);
+    assert!(keeps_running_means(&stored), "no running-mean state");
+    let mut raw_scan_inputs = common::inputs(true);
+    raw_scan_inputs.deployment_capabilities.excluded_candidates =
+        serde_json::from_value(serde_json::json!([
+            {"summary_family": {"exact": "Avg"}},
+            {"summary_family": {"exact": "Sum"}},
+            {"summary_family": {"exact": "Count"}}
+        ]))
+        .unwrap();
+    let raw_scan = plan_workload(&workload, &raw_scan_inputs).unwrap().0;
+    assert!(!keeps_running_means(&raw_scan));
+    let (stored_app, _) = run(&stored, &points).await;
+    let (raw_scan_app, _) = run(&raw_scan, &points).await;
+    let answered = answer(&stored_app, query).await;
+    let expected = answer(&raw_scan_app, query).await;
+    assert_eq!(answered.len(), 3, "{answered:?}");
+    assert_eq!(
+        answered.len(),
+        expected.len(),
+        "{answered:?} vs {expected:?}"
+    );
+    for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
+        assert_eq!(labels, want_labels);
+        // Merged windows round apart from the samples in order: within a
+        // few roundings of the largest magnitude averaged (1e308 here).
+        assert!(
+            value == want || (value - want).abs() <= 16.0 * f64::EPSILON * want.abs().max(120.0),
+            "{labels:?}: {value} vs {want}"
+        );
+    }
+    assert_eq!(answered[1].1, f64::INFINITY, "{answered:?}");
+    assert!(
+        answered[2].1.is_finite() && answered[2].1 > 9e307,
+        "{answered:?}"
+    );
+}
+
 /// A NaN sample answers as Prometheus 3.5 does, not by failing the query:
 /// over `data` series `i1` (NaN at every sample), `i2` (the second number,
 /// 1..=120) and `i3` (stopping at 10 s), one sample a second over the two
