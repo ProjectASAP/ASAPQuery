@@ -90,7 +90,7 @@ const DEFAULT_WINDOW_CLOSE_DELAY_MS: u64 = 6_000;
 
 /// What the idle close allows for clock skew between the collector and
 /// the data plane, on top of the collector's close delay.
-pub const CLOCK_SKEW_ALLOWANCE_MS: u64 = 2_000;
+const CLOCK_SKEW_ALLOWANCE_MS: u64 = 2_000;
 
 impl Default for CollectorViewOptions {
     /// No collector views; today's collector closes a window 6 s after its

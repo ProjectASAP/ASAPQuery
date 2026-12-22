@@ -1030,7 +1030,7 @@ pub(crate) fn encode_fragment(
             Some(views) if compact.is_none() => view_column_of(views),
             _ => None,
         };
-        let (kind, mut flags, data): (u32, u32, Vec<u8>) = match &field.dtype {
+        let (kind, flags, data): (u32, u32, Vec<u8>) = match &field.dtype {
             _ if label_of_identity_column.is_some() => (
                 IDENTITY_LABEL,
                 label_of_identity_column.expect("checked"),
@@ -1120,9 +1120,6 @@ pub(crate) fn encode_fragment(
             (_, Some(bits)) => section(&mut out, &bits),
             (_, None) => (0, 0),
         };
-        if kind == TIMESTAMP && valid_len > 0 {
-            flags &= !CONSTANT;
-        }
         let at = descriptors_at + column * DESCRIPTOR_BYTES;
         for (i, word) in [
             u64::from(kind) | u64::from(flags) << 32,

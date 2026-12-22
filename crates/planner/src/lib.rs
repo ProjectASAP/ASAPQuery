@@ -52,7 +52,7 @@ pub struct SqlTable {
 
 /// The SQL catalog of `tables`: each table's columns are its time column
 /// (its time index), `value`, then its label columns.
-pub fn sql_catalog(tables: &[SqlTable]) -> SqlCatalog {
+fn sql_catalog(tables: &[SqlTable]) -> SqlCatalog {
     tables.iter().fold(SqlCatalog::new(), |catalog, table| {
         let columns = [
             Field::plain(&table.time_column, DataType::Timestamp, false),

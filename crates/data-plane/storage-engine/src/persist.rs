@@ -239,7 +239,8 @@ impl ViewFiles {
 
     /// Writes and deletes each view's windows by its retention (in ms,
     /// past the newest window).
-    pub fn with_view_retention_ms(
+    #[cfg(test)]
+    fn with_view_retention_ms(
         mut self,
         view_retention_ms: BTreeMap<PhysicalASAPNodeId, i64>,
     ) -> Self {

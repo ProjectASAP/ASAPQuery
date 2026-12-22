@@ -872,14 +872,6 @@ impl Ingestion {
         self.newest_sample_ms = self.newest_sample_ms.max(newest_ms);
     }
 
-    /// Closes and returns every window the watermark has passed (a
-    /// collector view's: through the newest its states were staged for),
-    /// oldest first within each group, groups in plan order (a group may
-    /// read the views of an earlier one).
-    pub(crate) fn close(&mut self) -> Vec<ClosedWindow> {
-        self.close_windows()
-    }
-
     /// Whether group `group` is a collector view's.
     pub(crate) fn is_collector_group(&self, group: usize) -> bool {
         self.groups[group].collector
@@ -902,7 +894,7 @@ impl Ingestion {
             return (current, Vec::new());
         }
         self.barrier_ms = Some(barrier_ms);
-        (barrier_ms, self.close_windows())
+        (barrier_ms, self.close())
     }
 
     /// Starts each group scanning `metric` at its first sample, and each
@@ -1059,9 +1051,11 @@ impl Ingestion {
         });
     }
 
-    /// Closes every window the watermark has passed, and every collector
-    /// view's window through the newest its states were staged for.
-    pub(crate) fn close_windows(&mut self) -> Vec<ClosedWindow> {
+    /// Closes and returns every window the watermark has passed (a
+    /// collector view's: through the newest its states were staged for),
+    /// oldest first within each group, groups in plan order (a group may
+    /// read the views of an earlier one).
+    pub(crate) fn close(&mut self) -> Vec<ClosedWindow> {
         let watermark = self.watermark_ms();
         // Per group, the time its windows close through.
         let closes_through: Vec<Option<i64>> = self
