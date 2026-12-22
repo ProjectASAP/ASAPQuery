@@ -6,6 +6,8 @@ description = "The wire contract between the ASAP collector and the backend that
 license = "MIT"
 
 [dependencies]
+# The OTLP-to-Prometheus label rules and the view state keys, re-exported.
+asap-collector-otlp = { path = "../asap-collector-otlp" }
 # The rev `asap-precompute-rs` pins; a dependent must pin the same rev, so
 # the planner types it passes in and out are one crate.
 asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "f36719d126417313e0f20e84eeb74dbde0e33199", package = "asap-types" }
