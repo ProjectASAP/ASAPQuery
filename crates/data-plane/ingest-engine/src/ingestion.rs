@@ -23,8 +23,9 @@
 //! event time taken to advance with the wall clock from the newest sample,
 //! so the last windows of a stream that stopped close without a barrier.
 //!
-//! Raw samples are kept while a window still to be closed or a query-time
-//! `Scan` (back to its `retention_ms`) reads them.
+//! Raw samples are kept while a window still to be closed reads them, or
+//! for as long as the plan's raw-data retention says (the Planner's
+//! `raw_data_retention()`, plus the retention margin).
 //!
 //! A sample in a closed window still within its views' retention is merged
 //! into the committed window. For an order-sensitive group, the window is
@@ -80,7 +81,7 @@ pub struct IngestionOptions {
     /// have started before the data plane did, so it is never refreshed.
     pub stream_start_ms: Option<i64>,
     /// How much longer than its `retention_ms` a view's rows, and a
-    /// query-time `Scan`'s raw samples, are kept. The plan's retention
+    /// metric's raw samples (its raw-data retention), are kept. The plan's retention
     /// counts back from the newest evaluation, but ingestion runs ahead of
     /// the queries it answers: a query at `T` reads windows ending up to
     /// `retention_ms` before `T` while newer windows have already been
@@ -140,7 +141,7 @@ pub struct IngestionStats {
     /// first is kept, as Prometheus does; these are dropped.
     pub samples_duplicate: u64,
     /// Samples with nowhere to go: older than every window still to be
-    /// refreshed and every query-time `Scan`'s retention, and in no
+    /// refreshed and their metric's raw-data retention, and in no
     /// committed window still within its views' retention; or routed to a
     /// committed window whose merge changed nothing or failed.
     pub samples_dropped_late: u64,
@@ -284,9 +285,10 @@ pub(crate) struct Ingestion {
     /// Raw-data pane width: the gcd of every group's window width and
     /// phase (and of `MAX_PANE_WIDTH_MS`), so panes tile every window.
     pane_width_ms: i64,
-    /// For each metric a query-time `Scan` reads, how far back it reads
-    /// (`None`: every sample).
-    query_time_lookback_ms: HashMap<String, Option<i64>>,
+    /// For each metric whose raw data the plan's queries read back (the
+    /// Planner's `raw_data_retention()`), how far back its samples are kept,
+    /// plus the retention margin (`None`: every sample).
+    raw_data_retention_ms: HashMap<String, Option<i64>>,
     options: IngestionOptions,
     newest_sample_ms: Option<i64>,
     /// The newest wall-clock time an ingest ran at: the watermark never
@@ -461,8 +463,6 @@ impl Ingestion {
             .iter()
             .flat_map(|g| [g.width_ms, g.phase_ms])
             .fold(MAX_PANE_WIDTH_MS, gcd);
-        // The `Scan`s the query run reads: below the roots, outside views.
-        let view_ids: HashSet<PhysicalASAPNodeId> = views.iter().map(|v| v.node_id).collect();
         let scanned_metrics = match &options.raw_metrics {
             RawMetrics::AllScanned => storage::store::scanned_metrics(&dag.nodes),
             RawMetrics::Listed(listed) => {
@@ -476,29 +476,24 @@ impl Ingestion {
                 listed.clone()
             }
         };
-        let mut query_time_lookback_ms: HashMap<String, Option<i64>> = HashMap::new();
-        for scan in index.below(&dag.roots, &view_ids) {
-            let node = index.nodes[&scan];
-            if let Operator::NonASAP(NonASAPOp::Scan { source, .. }) = &node.payload {
-                let metric = storage::store::stored_metric(source);
-                let margin_ms = millis(options.view_retention_margin_ms);
-                let lookback = node
-                    .retention_ms
-                    .map(|retention| millis(retention).saturating_add(margin_ms));
-                let entry = query_time_lookback_ms
-                    .entry(metric.to_string())
-                    .or_insert(Some(0));
-                *entry = match (*entry, lookback) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                    _ => None,
-                };
-            }
-        }
+        let margin_ms = millis(options.view_retention_margin_ms);
+        let raw_data_retention_ms = dag
+            .raw_data_retention()
+            .map_err(|e| IngestionError::Unsupported(e.to_string()))?
+            .iter()
+            .map(|retained| {
+                let lookback_ms = retained
+                    .lookback_ms()
+                    .map(|lookback| millis(lookback).saturating_add(margin_ms));
+                let metric = storage::store::stored_metric(retained.source());
+                (metric.to_string(), lookback_ms)
+            })
+            .collect();
         let mut ingestion = Self {
             groups: clocks,
             scanned_metrics: Arc::new(scanned_metrics),
             pane_width_ms,
-            query_time_lookback_ms,
+            raw_data_retention_ms,
             options,
             newest_sample_ms: None,
             newest_clock_ms: None,
@@ -572,14 +567,14 @@ impl Ingestion {
     }
 
     /// An empty raw store for the metrics the plan scans, in this
-    /// ingestion's panes: with push groups, only the metrics a query-time
-    /// `Scan` or a group built from raw data reads.
+    /// ingestion's panes: with push groups, only the metrics with a
+    /// raw-data retention or read by a group built from raw data.
     pub fn raw_data(&self) -> RawData {
         let kept: Vec<&String> = self
             .scanned_metrics
             .iter()
             .filter(|metric| {
-                self.query_time_lookback_ms.contains_key(*metric)
+                self.raw_data_retention_ms.contains_key(*metric)
                     || self
                         .groups
                         .iter()
@@ -630,10 +625,10 @@ impl Ingestion {
         self.groups[group].recomputes
     }
 
-    /// Whether a query run reads raw samples (a query-time `Scan`); if not,
-    /// only the refresh windows read them.
+    /// Whether the plan keeps raw samples for its queries (a raw-data
+    /// retention); if not, only the refresh windows read them.
     pub(crate) fn queries_read_raw_data(&self) -> bool {
-        !self.query_time_lookback_ms.is_empty()
+        !self.raw_data_retention_ms.is_empty()
     }
 
     /// The raw-data pane width.
@@ -745,7 +740,7 @@ impl Ingestion {
     /// which its samples are late, and whether a group still waits for its
     /// first sample.
     ///
-    /// A metric a query-time `Scan` reads is late at or before the
+    /// A metric with a raw-data retention is late at or before the
     /// watermark: an answer at a time the watermark has passed is final
     /// (kept in the result cache and the query-time results), so a sample
     /// it did not see must not change what a later run answers. Any other
@@ -783,7 +778,7 @@ impl Ingestion {
                     .enumerate()
                     .any(|(index, g)| self.is_push(index) && g.metrics.contains(metric));
                 let cutoff = if pushed { None } else { cutoff };
-                let late = if self.query_time_lookback_ms.contains_key(metric) {
+                let late = if self.raw_data_retention_ms.contains_key(metric) {
                     cutoff.max(watermark_ms)
                 } else {
                     cutoff
@@ -940,8 +935,8 @@ impl Ingestion {
     }
 
     /// Samples of `metric` at or before this are no longer read: older than
-    /// every window still to be refreshed and than what a query-time `Scan`
-    /// reads back from the watermark (less the allowed lateness, for
+    /// every window still to be refreshed and than its raw-data retention
+    /// back from the watermark (less the allowed lateness, for
     /// evaluations up to the newest sample). `None` while all are kept.
     /// With `for_recompute`, a group whose windows are computed again from
     /// late samples needs those of every window it, or a group reading it,
@@ -976,7 +971,7 @@ impl Ingestion {
                 return None;
             }
         }
-        if let Some(lookback) = self.query_time_lookback_ms.get(metric) {
+        if let Some(lookback) = self.raw_data_retention_ms.get(metric) {
             let watermark = self.watermark_ms()?;
             let lateness = millis(self.options.allowed_lateness_ms);
             if !lower(lookback.map(|l| watermark.saturating_sub(l).saturating_sub(lateness))) {
@@ -2355,4 +2350,46 @@ pub fn wall_clock_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use control_plane::test_support::one_query_plan;
+
+    use super::*;
+
+    /// A raw-data `Scan` read both through a `TimeRange` and whole (here,
+    /// as a root of its own) keeps every sample, as the Planner's
+    /// `raw_data_retention()` says, whatever `retention_ms` its bounded
+    /// reader gave it.
+    #[test]
+    fn raw_data_retention_is_the_planners() {
+        let mut plan = one_query_plan("quantile_over_time(0.99, data[5m])", true);
+        let scan = plan
+            .dag
+            .nodes
+            .iter()
+            .find(|node| matches!(node.payload, Operator::NonASAP(NonASAPOp::Scan { .. })))
+            .expect("a query-time Scan");
+        assert!(scan.retention_ms.is_some());
+        plan.dag.roots.push(scan.id);
+        plan.query_texts.push("data".into());
+        let retention = plan.dag.raw_data_retention().unwrap();
+        assert_eq!(retention.len(), 1);
+        assert_eq!(retention[0].lookback_ms(), None);
+
+        let (ingestion, _) = Ingestion::new(
+            &plan.dag,
+            &plan.materialized_views().unwrap(),
+            plan.ingestion_refresh_groups().unwrap(),
+            IngestionOptions::default(),
+            Limits { max_bytes: 1 << 30 },
+            &CollectorViewOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            ingestion.raw_data_retention_ms,
+            HashMap::from([("data".to_string(), None)])
+        );
+    }
 }
