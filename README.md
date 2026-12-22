@@ -77,8 +77,16 @@ Samples more than `--max-future-ms` (default 5 min) ahead of the wall clock
 are dropped. Remote Write gets 503 when admitting it would leave more than
 `--max-queued-samples` (default 2,000,000) samples waiting for an ingest
 shard it reaches (a request into an empty queue is always admitted), and
-500 if the engine has stopped, which also makes `/-/ready` fail. The
-ingest coordinator waits while `--max-precompute-backlog` (default 256) closed windows await
+500 if the engine's threads have exited, which also makes `/-/ready`
+fail. On SIGTERM or SIGINT the data plane shuts down: Remote Write, OTLP and
+barriers get 503 from then on (senders retry against the restarted data
+plane), every refreshed window still queued for the view files is written
+and synced, and the servers finish the requests in flight; it then exits 0.
+The whole shutdown takes at most `--shutdown-timeout-seconds` (default 20):
+past it, requests still in flight are dropped, and if refreshed windows are
+still unwritten it logs that they are lost and exits 1. Samples of windows
+still open are lost either way (raw samples are not persisted).
+The ingest coordinator waits while `--max-precompute-backlog` (default 256) closed windows await
 their refresh, so a precompute that cannot keep up pushes back on Remote
 Write. `/api/v1/status/asap` reports the engine's `ingestion` counters
 (samples accepted, late, future, unrouted; windows refreshed, failed,

@@ -549,7 +549,11 @@ async fn otlp_grpc_client(
 > {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(data_plane::serve_otlp_grpc(state, listener));
+    tokio::spawn(data_plane::serve_otlp_grpc(
+        state,
+        listener,
+        std::future::pending(),
+    ));
     let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
         .unwrap()
         .connect()

@@ -286,6 +286,10 @@ pub enum IngestError {
     /// The ingest thread has stopped; no sample will be ingested again.
     #[error("the engine has stopped")]
     Stopped,
+    /// [`InstalledPrecompute::stop`] was called: the data plane is shutting
+    /// down; retry against the restarted one.
+    #[error("the data plane is shutting down")]
+    ShuttingDown,
 }
 
 /// What the engine's threads publish to the HTTP side and to each other.
@@ -307,6 +311,9 @@ struct Shared {
     /// False once the ingest or precompute thread has exited, for any
     /// reason.
     running: Arc<AtomicBool>,
+    /// True once [`InstalledPrecompute::stop`] is called: writes are
+    /// refused from then on, while the threads finish.
+    stopping: AtomicBool,
     /// The ingestion counters: samples and skipped windows as of the last
     /// command the ingest thread ran, refreshed and failed windows as the
     /// precompute thread counts them.
@@ -505,6 +512,10 @@ pub struct InstalledPrecompute {
     max_precompute_backlog: u64,
     /// The installed plan's collector views.
     collector: Arc<CollectorViews>,
+    /// Gets `()` when the precompute thread exits having committed every
+    /// window queued and the persist threads wrote and synced each; is
+    /// disconnected without it when the thread failed or panicked.
+    precompute_exited: Arc<Mutex<Receiver<()>>>,
 }
 
 impl InstalledPrecompute {
@@ -636,6 +647,7 @@ impl InstalledPrecompute {
             precompute_backlog: AtomicU64::new(0),
             persist_backlog: Arc::default(),
             running: running.clone(),
+            stopping: AtomicBool::new(false),
             stats: Mutex::new(IngestionStats::default()),
             published,
             precompute_gate: Mutex::new(()),
@@ -768,7 +780,7 @@ impl InstalledPrecompute {
             }
             None => None,
         };
-        spawn_precompute(
+        let precompute_exited = spawn_precompute(
             precompute,
             views,
             persist,
@@ -792,6 +804,7 @@ impl InstalledPrecompute {
             max_queued_samples: options.max_queued_samples,
             max_precompute_backlog: options.max_precompute_backlog as u64,
             collector,
+            precompute_exited: Arc::new(Mutex::new(precompute_exited)),
         })
     }
 
@@ -799,14 +812,13 @@ impl InstalledPrecompute {
     /// ([`crate::collector`]), once the ingest coordinator has run the
     /// commands queued before, and returns once the windows they close are
     /// committed (and written, with persisted views). `Busy` while the
-    /// precompute backlog is full; `Stopped` when the engine has exited.
+    /// precompute backlog is full; `Stopped` when the engine has exited;
+    /// `ShuttingDown` once [`Self::stop`] was called.
     pub async fn ingest_collector_states(
         &self,
         batch: ViewStateBatch<&'static Series>,
     ) -> Result<CollectorStateIngestReport, IngestError> {
-        if !self.is_running() {
-            return Err(IngestError::Stopped);
-        }
+        self.check_takes_writes()?;
         if self.precompute_backlog() >= self.max_precompute_backlog {
             return Err(IngestError::Busy);
         }
@@ -828,18 +840,17 @@ impl InstalledPrecompute {
                 reply,
                 committed,
             }))
-            .map_err(|_| IngestError::Stopped)?;
-        report += done.await.map_err(|_| IngestError::Stopped)?;
-        windows_committed.await.map_err(|_| IngestError::Stopped)?;
+            .map_err(|_| self.stopped_error())?;
+        report += done.await.map_err(|_| self.stopped_error())?;
+        windows_committed.await.map_err(|_| self.stopped_error())?;
         Ok(report)
     }
 
     /// Queues `samples` for ingestion. `Busy` when the queue would hold
-    /// more than `max_queued_samples`; `Stopped` when the engine has exited.
+    /// more than `max_queued_samples`; `Stopped` when the engine has
+    /// exited; `ShuttingDown` once [`Self::stop`] was called.
     pub fn try_ingest(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
-        if !self.is_running() {
-            return Err(IngestError::Stopped);
-        }
+        self.check_takes_writes()?;
         // Each series' samples go to one shard, in order.
         let mut by_shard: Vec<Vec<RawSample>> = Vec::new();
         if self.shards.len() == 1 {
@@ -861,6 +872,9 @@ impl InstalledPrecompute {
             .admission
             .read()
             .unwrap_or_else(|e| e.into_inner());
+        // Checked again under the lock `stop` sets it under: a request is
+        // either queued before the stop or refused.
+        self.check_takes_writes()?;
         admit_shards(&self.shared.shard_queued, &counts, self.max_queued_samples)?;
         let shared = &self.shared;
         for (shard, samples) in by_shard.into_iter().enumerate() {
@@ -879,7 +893,7 @@ impl InstalledPrecompute {
                 for (queued, &later) in shared.shard_queued[shard..].iter().zip(&counts[shard..]) {
                     queued.fetch_sub(later, Ordering::SeqCst);
                 }
-                return Err(IngestError::Stopped);
+                return Err(self.stopped_error());
             }
         }
         Ok(())
@@ -888,6 +902,29 @@ impl InstalledPrecompute {
     /// Whether the ingest and precompute threads are still running.
     pub fn is_running(&self) -> bool {
         self.shared.running.load(Ordering::SeqCst)
+    }
+
+    /// Whether samples, collector states and barriers are taken:
+    /// `ShuttingDown` once [`Self::stop`] was called (its threads then
+    /// exit too), else `Stopped` once a thread has exited.
+    fn check_takes_writes(&self) -> Result<(), IngestError> {
+        if self.shared.stopping.load(Ordering::SeqCst) {
+            return Err(IngestError::ShuttingDown);
+        }
+        if !self.is_running() {
+            return Err(IngestError::Stopped);
+        }
+        Ok(())
+    }
+
+    /// Why a request the engine's threads did not answer failed:
+    /// `ShuttingDown` after [`Self::stop`], else `Stopped`.
+    fn stopped_error(&self) -> IngestError {
+        if self.shared.stopping.load(Ordering::SeqCst) {
+            IngestError::ShuttingDown
+        } else {
+            IngestError::Stopped
+        }
     }
 
     /// Samples queued and not yet ingested.
@@ -911,24 +948,54 @@ impl InstalledPrecompute {
     /// clock) is then answered from. Returns the barrier in force; see
     /// [`Ingestion::advance_watermark_at`].
     pub async fn advance_watermark(&self, barrier_ms: i64) -> Result<i64, IngestError> {
-        if !self.is_running() {
-            return Err(IngestError::Stopped);
-        }
+        self.check_takes_writes()?;
         let (reply, done) = oneshot::channel();
         self.commands
             .send(Command::AdvanceWatermark { barrier_ms, reply })
-            .map_err(|_| IngestError::Stopped)?;
-        done.await.map_err(|_| IngestError::Stopped)
+            .map_err(|_| self.stopped_error())?;
+        done.await.map_err(|_| self.stopped_error())
     }
 
-    /// For tests: stops the ingest thread after the commands queued before,
-    /// and the precompute thread once it has refreshed the windows queued
-    /// before. Samples queued between this call and the stop are
-    /// acknowledged and then lost; ingestion after the stop fails with
-    /// [`IngestError::Stopped`].
-    #[doc(hidden)]
+    /// Stops the engine: samples, collector states and barriers are
+    /// refused with [`IngestError::ShuttingDown`] from now on; the ingest thread
+    /// stops after the commands queued before, and the precompute thread
+    /// once it has committed the windows queued before and the persist
+    /// threads have written and synced them ([`Self::wait_stopped`]).
+    /// Samples of windows still open are lost: raw samples are not
+    /// persisted.
     pub fn stop(&self) {
+        {
+            // Under the lock `try_ingest` sends under, so no request is
+            // admitted after this.
+            let _admission = self
+                .shared
+                .admission
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            self.shared.stopping.store(true, Ordering::SeqCst);
+        }
         let _ = self.commands.send(Command::Stop);
+    }
+
+    /// Waits up to `timeout`, after [`Self::stop`], for the precompute
+    /// thread to exit. True when it exited having committed every window
+    /// queued and the persist threads wrote and synced each; false on
+    /// timeout, or when a thread failed (a write or sync error, a panic).
+    /// Call it once: a second call finds the thread gone and says false.
+    pub fn wait_stopped(&self, timeout: std::time::Duration) -> bool {
+        let exited = self
+            .precompute_exited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        exited.recv_timeout(timeout).is_ok()
+    }
+
+    /// For tests: marks the engine's threads exited, as a panic would,
+    /// without [`Self::stop`].
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn mark_exited(&self) {
+        self.shared.running.store(false, Ordering::SeqCst);
     }
 
     /// For tests: no refresh finishes while the guard is held.
@@ -1760,7 +1827,7 @@ fn spawn_precompute(
     options: PoolOptions,
     guard: RunningGuard,
     shared: &Arc<Shared>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Receiver<()>> {
     shared
         .metrics
         .precompute_threads
@@ -1845,22 +1912,27 @@ fn spawn_precompute(
             })?;
     }
     let shared = shared.clone();
+    let (exiting, exited) = channel::<()>();
     std::thread::Builder::new()
         .name("precompute".into())
         .spawn(move || {
             let _guard = guard;
-            serve_precompute(
+            let committed = serve_precompute(
                 &precompute,
                 views,
-                persist,
+                persist.as_ref(),
                 inbox,
                 workers,
                 &slots,
                 &options,
                 &shared,
             );
+            let written = persist.is_none_or(PersistPool::finish);
+            if committed && written {
+                let _ = exiting.send(());
+            }
         })?;
-    Ok(())
+    Ok(exited)
 }
 
 /// A counting semaphore: the windows taken from the backlog and not yet
@@ -2026,18 +2098,19 @@ impl TaskInputs {
 /// commits computed windows in window order per group, publishes the views
 /// once per pass and then queues the windows for the persist threads, and
 /// answers a barrier once every window before it is committed. Without
-/// `workers` it computes each window itself.
+/// `workers` it computes each window itself. Returns whether it committed
+/// every window queued before the jobs closed.
 #[allow(clippy::too_many_arguments)]
 fn serve_precompute(
     precompute: &Precompute,
     mut views: Arc<ViewStore>,
-    persist: Option<PersistPool>,
+    persist: Option<&PersistPool>,
     inbox: Receiver<PoolEvent>,
     workers: Option<Sender<WindowRun>>,
     slots: &Slots,
     options: &PoolOptions,
     shared: &Shared,
-) {
+) -> bool {
     // A window of a group split by series runs as one part per worker.
     let parts = if workers.is_some() {
         options.threads
@@ -2141,7 +2214,7 @@ fn serve_precompute(
                         };
                         if workers.send(run).is_err() {
                             tracing::error!("the precompute workers have stopped");
-                            return;
+                            return false;
                         }
                     }
                     None => {
@@ -2174,7 +2247,7 @@ fn serve_precompute(
         }
         for window in incomplete.drain(..) {
             for (group, range_ms, nodes) in precompute.mark_incomplete(window, &mut views) {
-                if let Some(persist) = &persist {
+                if let Some(persist) = persist {
                     persist.queue_incomplete(group, range_ms, nodes);
                 }
             }
@@ -2202,13 +2275,13 @@ fn serve_precompute(
         if committed {
             shared.published.publish_views(views.clone());
         }
-        if let Some(persist) = &persist {
+        if let Some(persist) = persist {
             for (group, range_ms, revision, appended, slots) in to_persist {
                 persist.queue(group, range_ms, appended, slots, revision);
             }
         }
         for (barrier_ms, reply) in tasks.passed_barriers() {
-            match &persist {
+            match persist {
                 // The barrier answers once the windows before it are also
                 // written (not necessarily synced), without the committer
                 // waiting for that.
@@ -2222,6 +2295,7 @@ fn serve_precompute(
         }
     }
     tracing::warn!("precompute stopped");
+    closed && tasks.is_empty()
 }
 
 /// Late samples or collector states of one window, waiting on the
@@ -3188,11 +3262,39 @@ mod tests {
         assert_eq!(running.stats().samples_accepted, 20);
         assert!(running.stats().windows_refreshed > 0);
         running.stop();
-        let stopped = Instant::now();
-        while running.is_running() {
-            assert!(stopped.elapsed() < std::time::Duration::from_secs(10));
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        assert!(running.wait_stopped(std::time::Duration::from_secs(10)));
+        assert!(!running.is_running());
+    }
+
+    /// Writes to an engine whose threads exited without a stop (a panic)
+    /// fail with `Stopped`, which senders must not retry forever; once
+    /// stopped, with `ShuttingDown`, which they retry against the restarted
+    /// data plane.
+    #[tokio::test]
+    async fn an_exited_engine_refuses_writes_as_stopped_and_a_stopped_one_as_shutting_down() {
+        use common::PlanId;
+        let engine = engine();
+        let installed = InstalledPlan {
+            id: PlanId(1),
+            plan: one_query_plan("sum_over_time(data[10s])", false),
+        };
+        engine.install(installed).unwrap();
+        let running = engine.installed().unwrap();
+        running.shared.running.store(false, Ordering::SeqCst);
+        assert_eq!(running.try_ingest(samples(1)), Err(IngestError::Stopped));
+        assert_eq!(
+            running.advance_watermark(1_000).await,
+            Err(IngestError::Stopped)
+        );
+        running.stop();
+        assert_eq!(
+            running.try_ingest(samples(1)),
+            Err(IngestError::ShuttingDown)
+        );
+        assert_eq!(
+            running.advance_watermark(1_000).await,
+            Err(IngestError::ShuttingDown)
+        );
     }
 
     /// One watermark closing more pushed windows than the precompute backlog

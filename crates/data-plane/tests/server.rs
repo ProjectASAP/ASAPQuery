@@ -307,7 +307,7 @@ async fn admits_a_large_request_into_an_empty_queue() {
 
 /// A Remote Write request without raw samples is accepted and not queued.
 /// The engine is stopped first, so queueing the request would fail it with
-/// 500 instead of 204.
+/// 503 instead of 204.
 #[tokio::test]
 async fn does_not_queue_empty_requests() {
     let state = data_plane("http://unused".into());
@@ -326,10 +326,12 @@ async fn does_not_queue_empty_requests() {
     assert_eq!(state.engine.queued_samples(), 0);
 }
 
-/// Once the engine thread has stopped, Remote Write gets 500 instead of a
-/// 503 that senders would retry forever, and the data plane is not ready.
+/// Once the engine is stopped (the data plane shuts down), Remote Write
+/// gets 503, which senders retry against the restarted data plane, and the
+/// data plane is not ready. (An engine whose thread died gives 500 instead,
+/// which senders would not retry forever.)
 #[tokio::test]
-async fn stopped_engine_fails_writes_and_readiness() {
+async fn stopped_engine_refuses_writes_and_readiness() {
     let state = data_plane("http://unused".into());
     let app = router(state.clone());
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
@@ -342,6 +344,21 @@ async fn stopped_engine_fails_writes_and_readiness() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(!state.engine.is_running());
+    assert_eq!(write(&app, 1).await, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (_, body) = get_json(&app, "/api/v1/status/asap").await;
+    assert_eq!(body["engine_running"], false);
+}
+
+/// Once the engine's threads have exited without a stop (a panic), Remote
+/// Write gets 500 instead of a 503 that senders would retry forever, and
+/// the data plane is not ready.
+#[tokio::test]
+async fn exited_engine_fails_writes_and_readiness() {
+    let state = data_plane("http://unused".into());
+    let app = router(state.clone());
+    state.engine.mark_exited();
     assert_eq!(write(&app, 1).await, StatusCode::INTERNAL_SERVER_ERROR);
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);

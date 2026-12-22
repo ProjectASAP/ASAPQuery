@@ -397,10 +397,31 @@ impl EngineHandle {
         self.precompute.advance_watermark(barrier_ms).await
     }
 
-    /// For tests: stops ingestion; see [`InstalledPrecompute::stop`].
-    #[doc(hidden)]
+    /// Stops ingestion: writes are refused from now on; see
+    /// [`InstalledPrecompute::stop`].
     pub fn stop(&self) {
         self.precompute.stop()
+    }
+
+    /// Refreshed windows queued for the persist threads and not yet
+    /// written.
+    pub fn persist_backlog_windows(&self) -> u64 {
+        self.precompute.persist_backlog().windows()
+    }
+
+    /// Waits up to `timeout`, after [`Self::stop`], for every committed
+    /// window to be written and synced; see
+    /// [`InstalledPrecompute::wait_stopped`].
+    pub fn wait_stopped(&self, timeout: std::time::Duration) -> bool {
+        self.precompute.wait_stopped(timeout)
+    }
+
+    /// For tests: marks the engine's threads exited, as a panic would; see
+    /// [`InstalledPrecompute::mark_exited`].
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn mark_exited(&self) {
+        self.precompute.mark_exited()
     }
 
     /// For tests: no refresh finishes while the guard is held.

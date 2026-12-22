@@ -722,7 +722,8 @@ counted (`asap_view_persist_over_bound_total`; the queue is
 once the windows before it are written, without the committer
 waiting. Each persist thread syncs its files (`fdatasync`) every
 `--view-sync-interval-ms` on its own timer, also when no window arrives,
-and writes and syncs everything queued when the engine stops;
+and writes and syncs everything queued when the engine stops (the binary
+stops it on SIGTERM or SIGINT and waits for that before exiting);
 the default, 5 s, is VictoriaMetrics' own default
 `-inmemoryDataFlushInterval` (v1.155.0: "The interval for guaranteed saving
 of in-memory data to disk ... (default 5s)"). A refreshed window is

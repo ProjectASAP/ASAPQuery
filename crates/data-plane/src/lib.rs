@@ -668,7 +668,8 @@ impl otlp::grpc::ExportMetrics for DataPlane {
 }
 
 /// Serves OTLP over gRPC on `listener` (port 4317 by convention) until the
-/// server fails: each export ingested as `/v1/metrics` ingests its body. A
+/// server fails, or until `shutdown` completes and the requests in flight
+/// are answered: each export ingested as `/v1/metrics` ingests its body. A
 /// message over Remote Write's compressed size limit, as sent, is refused
 /// with `ResourceExhausted`; one that gunzips past its decompressed size
 /// limit with `InvalidArgument` (`/v1/metrics`: 413 and 400). Not for
@@ -676,6 +677,7 @@ impl otlp::grpc::ExportMetrics for DataPlane {
 pub async fn serve_otlp_grpc(
     state: Arc<DataPlane>,
     listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let max_message_bytes = state.limits.max_compressed_bytes;
     let incoming = tonic::transport::server::TcpIncoming::from_listener(listener, true, None)
@@ -685,7 +687,7 @@ pub async fn serve_otlp_grpc(
             state,
             max_message_bytes,
         ))
-        .serve_with_incoming(incoming)
+        .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
     Ok(())
 }
@@ -750,11 +752,8 @@ async fn ingest_otlp(
                 ),
             ),
             Ok(_) => {}
-            Err(IngestError::Busy) => {
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    IngestError::Busy.to_string(),
-                ))
+            Err(error @ (IngestError::Busy | IngestError::ShuttingDown)) => {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
             }
             Err(IngestError::Stopped) => {
                 tracing::error!("OTLP collector states refused: the engine has stopped");
@@ -869,11 +868,8 @@ fn ingest(
     if !samples.is_empty() {
         match state.engine.try_ingest(samples) {
             Ok(()) => {}
-            Err(IngestError::Busy) => {
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    IngestError::Busy.to_string(),
-                ))
+            Err(error @ (IngestError::Busy | IngestError::ShuttingDown)) => {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
             }
             Err(IngestError::Stopped) => {
                 tracing::error!("{protocol} refused: the engine has stopped");
@@ -947,7 +943,9 @@ pub async fn ingest_file(
                 match engine.try_ingest(batch.clone()) {
                     Ok(()) => break,
                     Err(IngestError::Busy) => std::thread::sleep(Duration::from_millis(10)),
-                    Err(IngestError::Stopped) => return Err(IngestError::Stopped.to_string()),
+                    Err(error @ (IngestError::Stopped | IngestError::ShuttingDown)) => {
+                        return Err(error.to_string())
+                    }
                 }
             }
             count_sign_check(engine, &check);
@@ -1002,6 +1000,11 @@ async fn watermark(State(state): State<Arc<DataPlane>>, RawQuery(query): RawQuer
         Ok(barrier_ms) => {
             axum::Json(serde_json::json!({ "barrier_ms": barrier_ms })).into_response()
         }
+        Err(IngestError::ShuttingDown) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            IngestError::ShuttingDown.to_string(),
+        )
+            .into_response(),
         Err(error) => {
             tracing::error!(%error, "event-time barrier refused");
             (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()

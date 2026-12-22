@@ -113,6 +113,7 @@ pub struct PersistOptions {
 /// the threads is bounded by bytes.
 pub struct PersistPool {
     shards: Vec<Sender<PersistJob>>,
+    threads: Vec<std::thread::JoinHandle<bool>>,
     max_bytes: u64,
     backlog: Arc<PersistBacklog>,
     metrics: Arc<Metrics>,
@@ -128,20 +129,23 @@ impl PersistPool {
         metrics: Arc<Metrics>,
     ) -> std::io::Result<Self> {
         let unpersistable = Arc::new(options.unpersistable_views);
-        let mut shards = Vec::new();
+        let (mut shards, mut threads) = (Vec::new(), Vec::new());
         for (index, files) in files.split(options.threads).into_iter().enumerate() {
             let (shard, jobs) = channel();
             let (backlog, metrics) = (backlog.clone(), metrics.clone());
             let (delay, unpersistable) = (options.delay, unpersistable.clone());
-            std::thread::Builder::new()
-                .name(format!("persist-{index}"))
-                .spawn(move || {
-                    serve_persist(files, jobs, &backlog, &metrics, delay, &unpersistable)
-                })?;
+            threads.push(
+                std::thread::Builder::new()
+                    .name(format!("persist-{index}"))
+                    .spawn(move || {
+                        serve_persist(files, jobs, &backlog, &metrics, delay, &unpersistable)
+                    })?,
+            );
             shards.push(shard);
         }
         Ok(Self {
             shards,
+            threads,
             max_bytes: options.max_backlog_bytes,
             backlog,
             metrics,
@@ -149,9 +153,9 @@ impl PersistPool {
     }
 
     /// Queues a refreshed window of `revision` (0, or how many times late
-    /// samples revised it) for its group's persist thread, waiting while
-    /// the queue holds more than `max_bytes` (the wait is exported; a
-    /// window larger than the bound is still queued into an empty queue).
+    /// samples revised it) for its group's persist thread. It never waits:
+    /// a window queued while the queue holds more than `max_bytes` is
+    /// counted (`asap_view_persist_over_bound_total`).
     pub fn queue(
         &self,
         group: usize,
@@ -211,6 +215,24 @@ impl PersistPool {
         }
     }
 
+    /// Stops the persist threads once they have written and synced every
+    /// window queued, and waits for them. False when a thread failed to
+    /// write or sync one, or panicked.
+    pub fn finish(self) -> bool {
+        drop(self.shards);
+        let mut all_written = true;
+        for thread in self.threads {
+            match thread.join() {
+                Ok(written) => all_written &= written,
+                Err(_) => {
+                    tracing::error!("a persist thread panicked");
+                    all_written = false;
+                }
+            }
+        }
+        all_written
+    }
+
     /// Runs `reached` once every persist thread has written the windows
     /// queued before.
     pub fn barrier(&self, reached: impl FnOnce() + Send + 'static) {
@@ -228,7 +250,8 @@ impl PersistPool {
 
 /// The persist thread: writes each refreshed window's records to the view
 /// files, in order, and syncs them every sync interval, also when no window
-/// arrives; syncs everything when the precompute thread stops.
+/// arrives; syncs everything when the precompute thread stops. Returns
+/// whether every record was written and the last sync succeeded.
 fn serve_persist(
     mut files: ViewFiles,
     jobs: Receiver<PersistJob>,
@@ -236,7 +259,8 @@ fn serve_persist(
     metrics: &Metrics,
     delay: std::time::Duration,
     unpersistable: &BTreeSet<PhysicalASAPNodeId>,
-) {
+) -> bool {
+    let mut all_written = true;
     let wait = files.sync_interval().clamp(
         std::time::Duration::from_millis(1),
         std::time::Duration::from_secs(3600),
@@ -294,6 +318,7 @@ fn serve_persist(
                     }
                     Err(error) => {
                         tracing::error!(group, ?range_ms, %error, "persisting a window failed");
+                        all_written = false;
                         metrics
                             .view_windows_not_persisted
                             .fetch_add(views.len() as u64, Ordering::Relaxed);
@@ -338,7 +363,8 @@ fn serve_persist(
                     metrics.view_file_bytes.fetch_add(bytes, Ordering::Relaxed);
                 }
                 Err(error) => {
-                    tracing::error!(group, ?range_ms, %error, "persisting incomplete marks failed")
+                    tracing::error!(group, ?range_ms, %error, "persisting incomplete marks failed");
+                    all_written = false;
                 }
             },
             PersistJob::Barrier(barrier) => barrier.reached(),
@@ -348,7 +374,11 @@ fn serve_persist(
         Ok(ns) => {
             metrics.view_sync_ns.fetch_add(ns, Ordering::Relaxed);
         }
-        Err(error) => tracing::error!(%error, "syncing the view files failed"),
+        Err(error) => {
+            tracing::error!(%error, "syncing the view files failed");
+            all_written = false;
+        }
     }
     tracing::info!("persist stopped");
+    all_written
 }
