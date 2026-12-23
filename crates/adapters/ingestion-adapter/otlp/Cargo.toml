@@ -8,13 +8,13 @@ edition.workspace = true
 # adapter: it never sees an engine or a store. It depends on `prometheus-remote-write`, for the caller's
 # sample types (`SampleBuilder`), the in-place protobuf reader and the
 # series cache its decoder shares, on `common`, for the collector view
-# metrics it decodes (`CollectorViewMetric`), and on
-# `asap-collector-contract`, for the OTLP -> Prometheus label rules and the
-# view metadata and state key names.
+# metrics it decodes (`CollectorViewMetric`), and on `asap-collector-otlp`,
+# for the OTLP -> Prometheus label rules and the view metadata and state key
+# names.
 [dependencies]
 # The OTLP -> Prometheus label rules shared with the collector, and the key
 # names that mark a view metric and its states.
-asap-collector-contract.workspace = true
+asap-collector-otlp.workspace = true
 common.workspace = true
 prometheus_remote_write.workspace = true
 # The OTLP protobuf messages, for senders, tests and the replies (not
@@ -33,5 +33,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# The tests frame collector states as the collector does (`frame_sequence`).
+asap-collector-contract.workspace = true
 # The gRPC service's tests run its futures.
 tokio.workspace = true

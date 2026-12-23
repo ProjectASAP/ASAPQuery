@@ -115,7 +115,7 @@ Scope:
 |---|---|---|
 | Capabilities | `asap_collector_contract::capabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
 | Collector view rule | `crates/planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
-| Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table |
+| Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. The metadata keys and the label rules are in `asap-collector-otlp`, which has no dependencies and which the contract re-exports |
 | Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
@@ -139,7 +139,7 @@ Following the layout rules (adapters see no engine and no store):
 ```text
 crate / repository   depends on
 -------------------  ------------------------------------------------------
-otlp                 + common (CollectorViewMetric), + asap-collector-contract (the label rules, the metadata and state key names); adapters see no engine
+otlp                 + common (CollectorViewMetric), + asap-collector-otlp (the label rules, the metadata and state key names; no planner types); adapters see no engine
 precompute           + decoding ASAPv1 through storage's existing codec (persist.rs decode_sketch)
 control-plane        + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
 data-plane           reads CollectorViewsFile from asap-collector-contract, not from control-plane

@@ -148,7 +148,7 @@ rules:
 | Role | Crates | May depend on (workspace) | May use pinned ASAPPlanner crates |
 |---|---|---|---|
 | Leaves | `common`, `internal_metrics` | nothing | `common`: at most `asap-types`; `internal_metrics`: none |
-| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `prometheus_remote_write` (the shared sample decoding) | none |
+| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `prometheus_remote_write` (the shared sample decoding) | `asap-collector-otlp` only (the OTLP → Prometheus label rules and view-state key names shared with the collector; no planner types) |
 | Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common` | none |
 | Storage engine | `storage` | `common`, `internal_metrics` | `asap-executor` (it implements `DataStore`) |
 | Engines | `precompute` (ingest engine), `query` (query engine) | `common`, `internal_metrics`, `storage`; never each other, never an adapter | `asap-executor`; the ingest engine also `asap-collector-contract` |
@@ -168,7 +168,6 @@ needed, so the list only shrinks:
 
 | Edge | Why it exists | Removed when |
 |---|---|---|
-| `otlp` → `asap-collector-contract` | the adapter labels every point by the OTLP → Prometheus rules it shares with the collector, and finds a view metric and its states by the contract's metadata and state key names | those rules and names get a crate of their own |
 | `storage` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
 | `elastic_http` (the crate) | Elasticsearch routes; Elasticsearch DSL is out of v1 | the crate is deleted |
 

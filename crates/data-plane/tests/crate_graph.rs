@@ -109,6 +109,7 @@ const PLANNER_CRATES: &[&str] = &[
     "asap-types",
     "asap_sketchlib",
     "asap-collector-contract",
+    "asap-collector-otlp",
 ];
 
 /// The pinned crates workspace crate `name` (of `role`) may use in
@@ -117,7 +118,11 @@ fn planner_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
     match role {
         // Boundary types name the plan's IR types at most.
         Role::Common => &["asap-types"],
-        Role::InternalMetrics | Role::IngestionAdapter | Role::QueryAdapter => &[],
+        Role::InternalMetrics | Role::QueryAdapter => &[],
+        // The OTLP adapter labels points by the rules it shares with the
+        // collector and finds view metrics by the shared key names; those
+        // carry no planner types.
+        Role::IngestionAdapter => &["asap-collector-otlp"],
         // The store implements the executor's `DataStore`.
         Role::Storage => &["asap-executor"],
         // The ingest engine also ingests the collector's view states.
@@ -136,12 +141,6 @@ type Exception = (&'static str, &'static str);
 /// The forbidden edges the workspace has today, each with its reason and the
 /// step that removes it (the table in docs/design/repo-layout.md).
 const EXCEPTIONS: &[Exception] = &[
-    // The OTLP adapter labels every point by the OTLP -> Prometheus rules it
-    // shares with the collector, and names a view metric and its states by
-    // the contract's metadata and state keys; the view identity and the
-    // state sequence frames are the ingest engine's to read. Kept until the
-    // label rules and key names have a crate of their own.
-    ("otlp", "asap-collector-contract"),
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: ASAPPlanner encodes and decodes each
     // state type, and the store keeps bytes.

@@ -88,10 +88,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 
-use asap_collector_contract::metadata::{
+use asap_collector_otlp::metadata::{
     NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX, VIEW_SELECTION, VIEW_STATE_KEY,
 };
-use asap_collector_contract::prometheus_labels::{self, AttributeValue};
+use asap_collector_otlp::prometheus_labels::{self, AttributeValue};
 use common::{CollectorPointSeries, CollectorStatePoint, CollectorViewMetric};
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
@@ -348,7 +348,7 @@ fn gunzip<'a>(body: &[u8], max_bytes: usize, out: &'a mut Vec<u8>) -> Result<&'a
 }
 
 /// The labels a resource gives each of its series
-/// ([`asap_collector_contract::prometheus_labels::ResourceLabels`]: `job`,
+/// ([`asap_collector_otlp::prometheus_labels::ResourceLabels`]: `job`,
 /// `instance` and the promoted attributes), and their bytes.
 struct ResourceLabels {
     labels: prometheus_labels::ResourceLabels,

@@ -350,12 +350,18 @@ dependencies = [
 [[package]]
 name = "asap-collector-contract"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=d9d81ebbe8cddd268c133b021cc3c68f70d94ff6#d9d81ebbe8cddd268c133b021cc3c68f70d94ff6"
+source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8#d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8"
 dependencies = [
+ "asap-collector-otlp",
  "asap-types",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "asap-collector-otlp"
+version = "0.1.0"
+source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8#d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8"
 
 [[package]]
 name = "asap-cost"
@@ -2887,6 +2893,7 @@ name = "otlp"
 version = "0.1.0"
 dependencies = [
  "asap-collector-contract",
+ "asap-collector-otlp",
  "bytes",
  "common",
  "flate2",

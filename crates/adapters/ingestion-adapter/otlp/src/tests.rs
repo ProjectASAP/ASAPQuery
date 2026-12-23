@@ -471,7 +471,7 @@ fn attribute_names_are_escaped_as_prometheus_does() {
         ("", None),
     ] {
         assert_eq!(
-            asap_collector_contract::prometheus_labels::label_name(name).as_deref(),
+            asap_collector_otlp::prometheus_labels::label_name(name).as_deref(),
             label,
             "{name:?}"
         );
@@ -1414,10 +1414,9 @@ fn the_source_metric_wins_over_an_attribute_named_name_on_a_state() {
 /// decoding around the shared rules keeps them.
 #[test]
 fn labels_follow_the_shared_otlp_to_prometheus_table() {
-    let table: serde_json::Value = serde_json::from_str(
-        asap_collector_contract::prometheus_labels::GOLDEN_OTLP_PROMETHEUS_LABELS,
-    )
-    .unwrap();
+    let table: serde_json::Value =
+        serde_json::from_str(asap_collector_otlp::prometheus_labels::GOLDEN_OTLP_PROMETHEUS_LABELS)
+            .unwrap();
     let pairs = |value: &serde_json::Value| -> Vec<(String, String)> {
         value
             .as_array()
