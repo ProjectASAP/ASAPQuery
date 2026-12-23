@@ -57,7 +57,8 @@ mod scalar_refs;
 mod time_window;
 use time_window::{
     anchored_range_window, below_time_shifts, counter_window, first_input, node_below_shifts,
-    time_range_window, time_window_operator, window_below, window_read_above, CompileGraph,
+    offset_ms_of_shifts_below, time_range_window, time_window_operator, window_below,
+    window_read_above, CompileGraph,
 };
 
 mod row_values;
@@ -834,19 +835,36 @@ fn compile_internal(
                 };
                 // Refreshed: its newest window, `(T - length_ms, T]`. Built
                 // for its readers: the windows they read, whole tumbling
-                // windows.
-                let (end_offset_ms, length_ms, built_for_readers) =
+                // windows, read through the shifts below the chain (#1336).
+                // A shift passes its rows through with their own times, so
+                // over `TimeShift(s)` the chain keeps the rows in `(T - o -
+                // s - length_ms, T - o - s]` and stamps each window `s`
+                // later, at an end in `(T - o - length_ms, T - o]`, where the
+                // `TimeRange`s above select it. Refreshed, the ingestion
+                // run's window is the one it builds, whatever the shifts.
+                let (read_end_offset_ms, length_ms, built_for_readers) =
                     chain_input_window(id, &graph, "a tumbling-window chain", Some(width_ms))?;
+                let shift_ms = match built_for_readers {
+                    true => offset_ms_of_shifts_below(
+                        first_input(id, &dependencies),
+                        &nodes,
+                        &dependencies,
+                    )
+                    .unwrap_or(0),
+                    false => 0,
+                };
                 let window = Operator::time_range(
                     input.clone(),
                     time,
-                    end_offset_ms,
+                    read_end_offset_ms
+                        .checked_add(shift_ms)
+                        .ok_or_else(|| invalid("a chain's read overflows Int64"))?,
                     length_ms,
                     sample_value,
                     None,
                 )?;
                 let window = if built_for_readers {
-                    window.with_tumbling_window_ends(width_ms)?
+                    window.with_tumbling_window_ends(width_ms, shift_ms)?
                 } else {
                     window
                 };

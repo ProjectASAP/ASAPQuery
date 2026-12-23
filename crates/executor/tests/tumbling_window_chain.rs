@@ -444,3 +444,91 @@ fn a_time_shift_at_end_evaluates_its_input_at_the_requests_end() {
         direct_sums(2 * HOUR_MS - 5 * MINUTE_MS, 2 * HOUR_MS)
     );
 }
+
+/// `sum_over_time(latency[5m] offset <shift_ms>)` answered two ways, each
+/// in its own query run at `evaluation_time_ms`: through a chain of
+/// 1-minute windows over `TimeShift(shift_ms)`, and by the raw-scan plan (a
+/// per-job sum over `TimeRange(5m)` over the same shift). With
+/// `chain_is_unbound_view`, the chain is an ingestion-time view the run
+/// does not bind, so it is built for its readers, as a query-time chain
+/// is. Returns (through the chain, raw scan).
+fn chain_over_shift_and_raw_scan_answers(
+    shift_ms: i64,
+    chain_is_unbound_view: bool,
+    evaluation_time_ms: i64,
+) -> (BTreeMap<String, f64>, BTreeMap<String, f64>) {
+    let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+        child: shift(shift_ms, None, scan()),
+        summary_type: sum(),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+        tumbling_window_width_ms: MINUTE_MS as u64,
+    }));
+    let through_chain = finalized_sum(node(Operator::ASAP(ASAPOp::SummaryMerge {
+        children: vec![range(5 * MINUTE_MS, chain.clone())],
+        group_by: None,
+    })));
+    let raw_scan = finalized_sum(node(Operator::ASAP(ASAPOp::SummaryAgg {
+        child: range(5 * MINUTE_MS, shift(shift_ms, None, scan())),
+        summary_type: sum(),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+    })));
+    let answer = |root: &Rc<OperatorNode>, view: Option<&Rc<OperatorNode>>| {
+        let (mut dag, nodes) =
+            planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(
+                &[QueryRoot::Operator(root.clone())],
+            )
+            .unwrap();
+        if let Some(view) = view {
+            views_at(&mut dag, &[id_of(&nodes, view) as u64]).unwrap();
+        }
+        let root = id_of(&nodes, root) as u64;
+        let query = compile(&dag, &[], &[root]).unwrap();
+        let context =
+            RunContext::new(Scope::Query { evaluation_time_ms }, Limits::default()).unwrap();
+        let query = query.instantiate(Arc::new(store_with_samples())).unwrap();
+        sums_of(run(&query, &[root], context).remove(0))
+    };
+    (
+        answer(&through_chain, chain_is_unbound_view.then_some(&chain)),
+        answer(&raw_scan, None),
+    )
+}
+
+// A chain of 1-minute windows built for its readers over `TimeShift(s)`
+// (#1336), at query time or as an unbound ingestion-time view, read by
+// `TimeRange(5m)`: the query reads the raw window `(T - s - 5m, T - s]`,
+// so the chain builds its windows from those rows. Samples are on whole
+// minutes, so at T = 4 h with s = 30 s the window holds the samples at
+// T - 5m … T - 1m (`a` = 1185); a chain that ignores the shift keeps
+// only `(T - 5m, T - 30 s]` and drops the sample at T - 5m (`a` = 950).
+// Each answer equals the raw-scan plan's over the same shifted range.
+#[test]
+fn a_chain_built_for_its_readers_over_a_time_shift_reads_the_shifted_window() {
+    for chain_is_unbound_view in [false, true] {
+        for shift_ms in [30_000, 90_000, 2 * MINUTE_MS] {
+            for evaluation_time_ms in [4 * HOUR_MS, 4 * HOUR_MS - 30_000] {
+                let (through_chain, raw_scan) = chain_over_shift_and_raw_scan_answers(
+                    shift_ms,
+                    chain_is_unbound_view,
+                    evaluation_time_ms,
+                );
+                let case = format!(
+                    "unbound view {chain_is_unbound_view}, shift {shift_ms} ms, T {evaluation_time_ms}"
+                );
+                assert_eq!(
+                    raw_scan,
+                    direct_sums(
+                        evaluation_time_ms - shift_ms - 5 * MINUTE_MS,
+                        evaluation_time_ms - shift_ms
+                    ),
+                    "{case}"
+                );
+                assert_eq!(through_chain, raw_scan, "{case}");
+            }
+        }
+    }
+}

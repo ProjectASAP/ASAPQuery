@@ -153,7 +153,9 @@ impl TryFrom<UncheckedOperator> for Operator {
                     Some(ends) if ends.from_epoch => {
                         time_range.with_tumbling_window_ends_from_epoch(ends.width_ms)?
                     }
-                    Some(ends) => time_range.with_tumbling_window_ends(ends.width_ms)?,
+                    Some(ends) => {
+                        time_range.with_tumbling_window_ends(ends.width_ms, ends.shift_ms)?
+                    }
                     None => time_range,
                 };
                 let time_range = match cover_level {

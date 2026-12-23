@@ -348,6 +348,23 @@ pub(super) fn node_below_shifts(
     }
 }
 
+/// The sum of the offsets of the `TimeShift`s at and below `start`, down to
+/// the first node that is not one; `None` when one of them has an `@`
+/// anchor ([`below_shifts`]). A chain built for its readers over them reads
+/// its input that much earlier than its readers read it.
+///
+/// Example: `TimeShift(30s)` over `TimeShift(1m)` over a `Scan`: 90,000.
+pub(super) fn offset_ms_of_shifts_below(
+    start: Option<NodeId>,
+    nodes: &BTreeMap<NodeId, &PhysicalASAPDAGNode>,
+    dependencies: &BTreeMap<NodeId, Vec<NodeId>>,
+) -> Option<i64> {
+    match below_shifts(start, nodes, dependencies)? {
+        (_, offset_ms, None) => Some(offset_ms),
+        (_, _, Some(_)) => None,
+    }
+}
+
 /// The first node at or below `start` that is not a `TimeShift`, the sum
 /// of the offsets of the shifts passed, and the one of them anchored at `@
 /// <t>`, if any, as `t`: a range over them ends that sum before the

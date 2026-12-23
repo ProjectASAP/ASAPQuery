@@ -81,7 +81,7 @@ impl Operator {
     /// the epoch grid. Example: windows of 300,000 ms over a range ending
     /// at 6,105,000: a row at 6,060,000 ends at 6,300,000.
     pub fn with_tumbling_window_ends_from_epoch(self, width_ms: i64) -> Result<Self, Error> {
-        let mut operator = self.with_tumbling_window_ends(width_ms)?;
+        let mut operator = self.with_tumbling_window_ends(width_ms, 0)?;
         if let Kind::TimeRange {
             tumbling_window_ends: Some(ends),
             ..
@@ -137,7 +137,17 @@ impl Operator {
     /// groups its rows by that end. Example: with `E` = 600,000 and windows
     /// of 60,000 ms, rows at 540,001 and 600,000 end at 600,000, a row at
     /// 540,000 at 540,000.
-    pub fn with_tumbling_window_ends(mut self, width_ms: i64) -> Result<Self, Error> {
+    ///
+    /// Each end is stamped `shift_ms` later: the chain reads its rows
+    /// through `TimeShift`s summing to `shift_ms`, which keep the rows'
+    /// own times, and its readers select its windows at their shifted
+    /// ends. Example: with `shift_ms` = 30,000, the rows above end at
+    /// 630,000 and 570,000.
+    pub fn with_tumbling_window_ends(
+        mut self,
+        width_ms: i64,
+        shift_ms: i64,
+    ) -> Result<Self, Error> {
         let Kind::TimeRange {
             latest_per_series: None,
             tumbling_window_ends: slot,
@@ -160,6 +170,7 @@ impl Operator {
         *slot = Some(TumblingWindowEnds {
             width_ms,
             from_epoch: false,
+            shift_ms,
         });
         let mut output = (*self.output).clone();
         output.fields.push(result_field(
@@ -194,6 +205,15 @@ pub(super) struct TumblingWindowEnds {
     /// back from the range's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) from_epoch: bool,
+    /// How much later than its window's end each row is stamped: the sum
+    /// of the `TimeShift`s the rows are read through
+    /// ([`Operator::with_tumbling_window_ends`]); 0 from the epoch.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) shift_ms: i64,
+}
+
+fn is_zero(ms: &i64) -> bool {
+    *ms == 0
 }
 
 /// The column [`Operator::with_tumbling_window_ends`] appends: each row's
@@ -449,19 +469,20 @@ fn window_ends(
     TumblingWindowEnds {
         width_ms,
         from_epoch,
+        shift_ms,
     }: TumblingWindowEnds,
 ) -> Result<Batch, Error> {
     let times = timestamp_array(batch.column(time))
         .ok_or_else(|| invalid("time range column is not a timestamp"))?;
     // `end - t` is in `[k · width_ms, (k+1) · width_ms)` for the window
-    // ending at `end - k · width_ms`; from the epoch, `t` is in `(k ·
-    // width_ms, (k+1) · width_ms]`.
+    // ending at `end - k · width_ms`, stamped `shift_ms` later; from the
+    // epoch, `t` is in `(k · width_ms, (k+1) · width_ms]`.
     let ends: arrow::array::TimestampMillisecondArray = times
         .iter()
         .map(|t| {
             t.map(|t| match from_epoch {
                 true => (t - 1).div_euclid(width_ms) * width_ms + width_ms,
-                false => end - (end - t) / width_ms * width_ms,
+                false => end - (end - t) / width_ms * width_ms + shift_ms,
             })
         })
         .collect();
@@ -525,7 +546,7 @@ mod tests {
         .unwrap();
         let window = Operator::time_range(schema, 1, 0, 3 * MINUTE_MS, None, None)
             .unwrap()
-            .with_tumbling_window_ends(MINUTE_MS)
+            .with_tumbling_window_ends(MINUTE_MS, 0)
             .unwrap();
         let output = window.schema();
         let end = output
