@@ -209,6 +209,12 @@ them can take several minutes.
 subset of an ASAPQuery paper workload template that shows one kind of
 sharing; open one with **Open stage document or workload…**.
 
+The two paper sets (paper-rangeheavy-first7, paper-rollupheavy-first7; one
+workload each) are the first seven queries of the paper's W-RangeHeavy
+(PromQL) and W-RollupHeavy (SQL, with its `tables.json`) workloads, with
+their data workloads unchanged. They are planned with raw data retained,
+since without it W-RangeHeavy's first seven queries have no feasible plan.
+
 ## Document format
 
 The `asap-stage-pipeline/v2` document is described in the header comment of
