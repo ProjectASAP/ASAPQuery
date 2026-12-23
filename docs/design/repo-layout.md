@@ -48,7 +48,7 @@ ASAPQuery-backend/
 │   │   ├── ingest-engine/        # package ingest_engine: ingest shards, push pipelines, asap-executor ingestion
 │   │   ├── storage-engine/       # package storage_engine: view and raw-data stores: hot tier, segments, persistence, codecs
 │   │   └── query-engine/         # package query_engine: planned queries over the stores, result cache
-│   ├── common/                   # boundary types and the FallbackClient trait (see Boundaries)
+│   ├── common/                   # the types with no single owner (see Boundaries)
 │   ├── self-instrumentation/     # the backend's own measurements (data-plane renders /metrics)
 │   └── benchmarks/               # the backend alone: micro/ (benchmark binaries), scripts/ (profiling)
 ├── eval/                         # cross-system experiments for the paper
@@ -92,9 +92,10 @@ crate-graph test checks it.
   measurements of itself.
 - **`data-plane`**'s binary keeps the crate's name until a product name is
   decided (`[[bin]] name` can change it without moving code).
-- **No `utils` crate.** A helper goes in the crate that uses it. A helper two
-  crates use goes in the lower of the two in the dependency graph, or in
-  `common` if it is part of the boundary.
+- **No `utils` crate.** A type or helper lives in the crate that owns its
+  contract, and its users depend on that crate: the query boundary in
+  `query_engine`, the ingest boundary in `ingest_engine`, series ids and
+  times in `storage_engine`. `common` keeps only what no single crate owns.
 
 ### `crates/benchmarks/` versus `eval/`
 
@@ -148,8 +149,8 @@ rules:
 | Role | Crates | May depend on (workspace) | May use pinned external crates |
 |---|---|---|---|
 | Leaves | `common`, `self_instrumentation` | nothing | `common`: at most `asap-types`; `self_instrumentation`: none |
-| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `prometheus_remote_write` (the shared sample decoding) | `otlp`: `asap-collector-otlp` only (the OTLP → Prometheus label rules and view-state key names shared with the collector; no planner types) |
-| Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common` | none |
+| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `ingest_engine` (the ingest boundary's types); `prometheus_remote_write` (the shared protobuf wire decoding) | `otlp`: `asap-collector-otlp` only (the OTLP → Prometheus label rules and view-state key names shared with the collector; no planner types) |
+| Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common`; `query_engine` (the query boundary's types) | none |
 | Storage engine | `storage_engine` | `common`, `self_instrumentation` | `asap-executor` (it implements `DataStore`) |
 | Engines | `ingest_engine` (ingest engine), `query_engine` (query engine) | `common`, `self_instrumentation`, `storage_engine`; never each other, never an adapter | `asap-executor`; the ingest engine also `asap-collector-contract` |
 | Planner integration | `planner` (`crates/planner`) | `common` | `asap-planner`, `asap-types`, `asap-collector-contract` |
@@ -170,13 +171,15 @@ needed, so the list only shrinks:
 |---|---|---|
 | `storage_engine` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
 
-- Adapters never see an engine or a store. In ASAPQuery, adapters depend
-  on the whole engine crate (#935, "Not solved"); a separate `common` crate
-  closes that here. The ingestion adapters decode samples into the
-  caller's types (below), so `prometheus-remote-write` depends on nothing in
-  the workspace, `victoriametrics-remote-write` reads its protobuf
-  (zstd-compressed instead of snappy), and `otlp` uses its `SampleBuilder`,
-  in-place protobuf reader and series cache.
+- Each adapter depends on the engine whose boundary it speaks: a query
+  adapter on `query_engine` (`QueryRequest`, `QueryResult`,
+  `FallbackClient`), an ingestion adapter on `ingest_engine`
+  (`SampleBuilder`, and for `otlp` the collector view metrics). No engine
+  depends on an adapter, and no crate but `data-plane` does. The ingestion
+  adapters decode samples into the caller's types (below);
+  `victoriametrics-remote-write` reads Remote Write's protobuf
+  (zstd-compressed instead of snappy) with `prometheus-remote-write`'s
+  decoder, and `otlp` uses its in-place protobuf reader and series cache.
 - The engines do not depend on each other. There is no store trait, and
   no engine trait: each has one implementation, and a trait is added with
   its second implementation (decision 4).
@@ -211,17 +214,19 @@ The control plane has two callers of `install`:
 describe what this deployment's engines support and what its resources cost.
 They are not part of the data plane's interface.
 
-### Data plane parts (`crates/common`)
+### Data plane parts
 
-These are #935's types, with the same names, so adapters move unchanged:
+These are #935's types, with the same names, so adapters move unchanged.
+Each lives in the crate that owns its contract:
 
 ```rust
-// Plans (installer → engines)
+// crates/common: the installed plan both engines install (installer → engines)
 struct PlanId(u64);
 struct InstalledPlan { id: PlanId, plan: InstallablePlan }
 struct InstallError { message: String }
+fn holds_order_sensitive_state(schema: &Schema) -> bool;   // the planner and the ingest engine both apply it
 
-// Requests and results (adapters ↔ dispatcher)
+// crates/data-plane/query-engine: requests and results (adapters ↔ dispatcher)
 struct QueryRequest { language: QueryLanguage, query: String, eval: QueryEval }
 enum QueryEval { Instant { time_ms: i64 }, Range { start_ms: i64, end_ms: i64, step_ms: i64 } }
 enum QueryResult { Vector(InstantVector), Matrix(RangeVector), Scalar(Sample), Table(Table) }
@@ -240,14 +245,17 @@ trait FallbackClient {
 }
 
 type LabelSet = BTreeMap<String, String>;
-const MAX_TIME_MS: i64;   // the largest time, either side of the epoch, the data plane takes
+const MAX_RANGE_STEPS: i64;
+pub use asap_types::workload::{QueryLanguage, SqlDialect};   // with QueryRequest
+pub use storage_engine::MAX_TIME_MS;                          // the time bound a request stays within
 
-// From asap-types, which is all of ASAPPlanner `common` compiles
-use asap_types::plan::installable_plan::InstallablePlan;
-use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
-// Re-exported, so the query adapters, which use no ASAPPlanner crate, can
-// build a `QueryRequest`
-pub use asap_types::workload::{QueryLanguage, SqlDialect};
+// crates/data-plane/ingest-engine: the ingest boundary (ingestion adapters → engine)
+trait SampleBuilder { type Series: Copy; type Sample; fn intern(..) -> Self::Series; fn sample(..) -> Self::Sample; }
+struct CollectorViewMetric<Series> { name, metadata, series: Vec<CollectorPointSeries<Series>> }   // otlp → collector module
+pub use storage_engine::MAX_TIME_MS;
+
+// crates/data-plane/storage-engine
+const MAX_TIME_MS: i64;   // the largest time, either side of the epoch, the data plane takes
 ```
 
 The engines are concrete types with inherent methods, called by
@@ -279,8 +287,8 @@ labels into a `QueryResult`.
 
 The same holds on the ingest side. An ingest adapter builds no boundary
 batch type: its decoder takes the caller's series and sample types
-(the Remote Write decoder's `SampleBuilder`, which
-`victoriametrics-remote-write` and `otlp` reuse), so `data-plane` interns each new series into the store's series
+(the ingest engine's `SampleBuilder`, which every ingestion adapter's
+decoder builds through), so `data-plane` interns each new series into the store's series
 table and a Remote Write or OTLP request decodes straight into the ingest
 engine's samples, with no label copied per sample.
 
@@ -412,14 +420,15 @@ runs the query engine. What the plan does not answer:
 | View id | `(PlanId, PhysicalASAPNodeId)` | the plan file's hash, the refresh group and the node id | Keep it; a `PlanId` in the key comes with a second installed plan. On-disk recovery across plans needs ProjectASAP/ASAPPlanner#1429, as in #935 |
 | Raw data | `RawDataStore` in memory | raw samples in `storage_engine`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `data-plane` |
 | Sketch kernels | move out of `asap-executor` into a shared ASAPPlanner crate (#935's decision 48) | through `asap-executor` and `asap_sketchlib` | No change until that crate exists |
-| Adapters' dependency | the whole engine crate | `common` only | as in the dependency graph above |
+| Adapters' dependency | the whole engine crate | the engine whose boundary the adapter speaks (`query_engine` or `ingest_engine`) | as in #935; the boundary types live in that engine, by the owner rule |
 | SQL and Query DSL queries | planned and answered from views | ClickHouse SQL planned over tables that are stored metrics; no Query DSL frontend | ClickHouse SQL answered from the plan; Query DSL forwarded |
 
 ## Decisions
 
-1. **`common` lives in this repository**, in `crates/common`. This work
-   changes neither ASAPPlanner nor ASAPQuery. The types keep #935's names and
-   shapes, so ASAPQuery's adapters can move here without changes.
+1. **The boundary types live in this repository**, each in the crate that
+   owns its contract, with `crates/common` for the few no crate owns. This
+   work changes neither ASAPPlanner nor ASAPQuery. The types keep #935's
+   names and shapes, so ASAPQuery's adapters can move here without changes.
 2. **The workload tracker lives in `planner`.** It produces a planning
    input. The query adapters only report each query they receive to it.
 3. **No rename for now.** The binary keeps the `data-plane` name; a product

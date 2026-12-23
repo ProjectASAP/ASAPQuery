@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use crate::CollectorViewMetric;
 use asap_collector_contract::metadata::{
     view_metric_name, COLLECTOR_INSTANCE_ID, NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX,
     VIEW_SELECTION, VIEW_STATE_KEY,
@@ -14,7 +15,6 @@ use asap_collector_contract::metadata::{
 use asap_collector_contract::state_sequence::unframe_sequence;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use common::CollectorViewMetric;
 
 /// The collector states of one request, each series as `Series`, the
 /// adapter's series handle (interned as a raw sample's series is).

@@ -1,4 +1,4 @@
-use asap_types::workload::QueryLanguage;
+use asap_executor::planner::workload::QueryLanguage;
 
 /// One parsed query, independent of the protocol it arrived on.
 #[derive(Debug, Clone, PartialEq)]

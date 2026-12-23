@@ -57,7 +57,7 @@ impl PlanInstaller {
 
 #[cfg(test)]
 mod tests {
-    use common::AnswerSource;
+    use query_engine::AnswerSource;
     use storage_engine::store::PublishedStore;
 
     use super::*;

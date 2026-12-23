@@ -1,14 +1,15 @@
 //! The Prometheus HTTP API as the data plane speaks it: instant- and
 //! range-query parameters and results, and the [`fallback`] client that
 //! sends a request the data plane does not answer to a Prometheus-
-//! compatible server. An adapter: it depends on `common` only.
+//! compatible server. An adapter: it depends on the query engine for the
+//! query boundary's types only.
 
 use std::collections::BTreeMap;
 
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
-use common::{Answer, LabelSet, ResultSample, MAX_RANGE_STEPS, MAX_TIME_MS};
+use query_engine::{Answer, LabelSet, ResultSample, MAX_RANGE_STEPS, MAX_TIME_MS};
 
 pub mod fallback;
 

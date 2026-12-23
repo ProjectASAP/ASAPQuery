@@ -5,12 +5,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use asap_executor::runtime::Limits;
-use common::{
-    Answer, AnswerSource, EngineQueryResult, InstallError, InstalledPlan, InstantVector,
-    InstantVectorElement, LabelSet, QueryEngineError, QueryEval, QueryRequest, QueryResult,
-    RangeVector, RangeVectorElement, Sample, MAX_RANGE_STEPS,
+use crate::{
+    Answer, AnswerSource, EngineQueryResult, InstantVector, InstantVectorElement, LabelSet,
+    QueryEngineError, QueryEval, QueryRequest, QueryResult, RangeVector, RangeVectorElement,
+    Sample, MAX_RANGE_STEPS,
 };
+use asap_executor::runtime::Limits;
+use common::{InstallError, InstalledPlan};
 use storage_engine::store::{PublishedStore, QueryTimeResults};
 
 use crate::result_cache::ResultCache;
@@ -228,7 +229,8 @@ fn range_vector(steps: &[(i64, Answer)]) -> RangeVector {
 
 #[cfg(test)]
 mod tests {
-    use common::{PlanId, QueryLanguage};
+    use crate::QueryLanguage;
+    use common::PlanId;
     use planner::test_support::one_query_plan;
 
     use super::*;
@@ -302,12 +304,12 @@ mod tests {
         };
         assert_eq!(
             engine
-                .execute(&source(1), &steps(common::MAX_RANGE_STEPS))
+                .execute(&source(1), &steps(crate::MAX_RANGE_STEPS))
                 .await,
             Ok(EngineQueryResult::NotReady)
         );
         let refused = engine
-            .execute(&source(1), &steps(common::MAX_RANGE_STEPS + 1))
+            .execute(&source(1), &steps(crate::MAX_RANGE_STEPS + 1))
             .await
             .unwrap_err();
         assert!(
@@ -325,7 +327,7 @@ mod tests {
     fn answers_convert_to_boundary_results() {
         let labels = |job: &str| Arc::new(LabelSet::from([("job".to_string(), job.to_string())]));
         let (a, b) = (labels("a"), labels("b"));
-        let sample = |labels: &Arc<LabelSet>, value| common::ResultSample {
+        let sample = |labels: &Arc<LabelSet>, value| crate::ResultSample {
             labels: labels.clone(),
             value,
         };

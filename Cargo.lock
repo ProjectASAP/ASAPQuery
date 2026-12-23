@@ -350,7 +350,7 @@ dependencies = [
 [[package]]
 name = "asap-collector-contract"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8#d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8"
+source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=46069c20bfab90cb1fbe2a618a56f88fbe8df827#46069c20bfab90cb1fbe2a618a56f88fbe8df827"
 dependencies = [
  "asap-collector-otlp",
  "asap-types",
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "asap-collector-otlp"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8#d0c0b83efa069ba17d0464f7f706e8f69b5ca9f8"
+source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=46069c20bfab90cb1fbe2a618a56f88fbe8df827#46069c20bfab90cb1fbe2a618a56f88fbe8df827"
 
 [[package]]
 name = "asap-cost"
@@ -886,8 +886,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
- "common",
  "form_urlencoded",
+ "query_engine",
  "reqwest",
  "thiserror 1.0.69",
  "tokio",
@@ -923,7 +923,6 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "asap-types",
- "async-trait",
  "thiserror 1.0.69",
 ]
 
@@ -1732,7 +1731,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "csv",
- "prometheus_remote_write",
+ "ingest_engine",
  "serde_json",
 ]
 
@@ -2880,9 +2879,9 @@ dependencies = [
  "asap-collector-contract",
  "asap-collector-otlp",
  "bytes",
- "common",
  "flate2",
  "http-body-util",
+ "ingest_engine",
  "opentelemetry-proto",
  "prometheus_remote_write",
  "prost",
@@ -3103,8 +3102,8 @@ dependencies = [
  "async-trait",
  "axum",
  "bytes",
- "common",
  "form_urlencoded",
+ "query_engine",
  "reqwest",
  "ryu",
  "serde",
@@ -3119,6 +3118,7 @@ version = "0.1.0"
 dependencies = [
  "ahash",
  "hashbrown 0.15.5",
+ "ingest_engine",
  "prost",
  "snap",
  "thiserror 1.0.69",
@@ -3176,6 +3176,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asap-executor",
+ "async-trait",
  "common",
  "futures",
  "planner",
@@ -4376,6 +4377,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "victoriametrics_remote_write"
 version = "0.1.0"
 dependencies = [
+ "ingest_engine",
  "prometheus_remote_write",
  "prost",
  "thiserror 1.0.69",

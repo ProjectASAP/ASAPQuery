@@ -34,7 +34,6 @@ use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalA
 use asap_executor::planner::stages::Lifetime;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, Value};
-use common::{Answer, ResultSample};
 use futures::executor::block_on;
 use futures::StreamExt;
 use self_instrumentation::QueryMetrics;
@@ -45,12 +44,38 @@ use storage_engine::store::{
 use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
 
+mod answer;
 mod engine;
+mod fallback;
 mod reader_intervals;
+mod request;
+mod result;
 pub mod result_cache;
 pub mod workers;
 
+pub use answer::{AnswerSource, EngineQueryResult, QueryEngineError};
 pub use engine::{ExecutorQueryEngine, QueryOptions};
+pub use fallback::{FallbackClient, FallbackError, FallbackResponse};
+pub use request::{QueryEval, QueryRequest};
+pub use result::{
+    Answer, InstantVector, InstantVectorElement, QueryResult, RangeVector, RangeVectorElement,
+    ResultSample, Sample, Table, TableValue,
+};
+// `QueryRequest`'s language, and the time bound a request's times stay
+// within, re-exported so a query adapter needs only this crate.
+pub use asap_executor::planner::workload::{QueryLanguage, SqlDialect};
+pub use storage_engine::MAX_TIME_MS;
+
+/// The most steps after its start one range query may have, as Prometheus
+/// allows (`(end - start) / step`). The plan never evaluates a longer
+/// range: the Prometheus routes refuse it with 400, and
+/// `ExecutorQueryEngine::execute` with an error (the ClickHouse route
+/// sends it instant queries only today).
+pub const MAX_RANGE_STEPS: i64 = 11_000;
+
+/// One series' labels, name to value, `__name__` included, as query results
+/// carry them.
+pub type LabelSet = std::collections::BTreeMap<String, String>;
 
 /// Why the engine does not answer a query.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

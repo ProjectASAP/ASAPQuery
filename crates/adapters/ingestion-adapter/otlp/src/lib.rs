@@ -92,16 +92,16 @@ use asap_collector_otlp::metadata::{
     NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX, VIEW_SELECTION, VIEW_STATE_KEY,
 };
 use asap_collector_otlp::prometheus_labels::{self, AttributeValue};
-use common::{CollectorPointSeries, CollectorStatePoint, CollectorViewMetric};
+// The caller's series and sample types: the labels passed to
+// `SampleBuilder::intern` are sorted by name, each name once, `__name__`
+// among them.
+use ingest_engine::{
+    CollectorPointSeries, CollectorStatePoint, CollectorViewMetric, SampleBuilder,
+};
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
 use prometheus_remote_write::RemoteWriteError;
 use prost::Message;
-
-/// The caller's series and sample types, as the Remote Write decoder
-/// takes them: the labels passed to [`SampleBuilder::intern`] are sorted
-/// by name, each name once, `__name__` among them.
-pub use prometheus_remote_write::SampleBuilder;
 
 /// The OTLP protobuf messages, for senders and tests.
 pub use opentelemetry_proto::tonic as proto;
@@ -127,7 +127,7 @@ impl LabelOptions {
     /// trimmed, empty ones left out.
     pub fn from_flag(names: &[String]) -> Self {
         Self {
-            promote_resource_attributes: common::promoted_resource_attributes(names),
+            promote_resource_attributes: prometheus_labels::promoted_resource_attributes(names),
         }
     }
 }

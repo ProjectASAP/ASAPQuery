@@ -1,6 +1,6 @@
 //! The ClickHouse query route (`/clickhouse/query`): each request goes
 //! through the dispatcher, and what the plan does not answer reaches
-//! ClickHouse through its `common::FallbackClient`. The plan here is a PromQL plan,
+//! ClickHouse through its `query_engine::FallbackClient`. The plan here is a PromQL plan,
 //! so every such query is forwarded, even one whose text is a planned
 //! PromQL query, except in [`an_unplanned_sql_query_is_forwarded`] (SQL
 //! plans answered on the ClickHouse route: `planner_executor_parity.rs`).

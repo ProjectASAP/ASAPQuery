@@ -3,18 +3,19 @@
 //! does not answer falls back ([`Fallback`]).
 //!
 //! The Prometheus routes run queries through the query engine's own
-//! answers ([`common::Answer`]: labels shared with the
+//! answers ([`query_engine::Answer`]: labels shared with the
 //! interned series and the result cache), not through
-//! [`ExecutorQueryEngine::execute`]'s [`common::QueryResult`], which would
+//! [`ExecutorQueryEngine::execute`]'s [`query_engine::QueryResult`], which would
 //! copy every series' labels per query. The other protocols' routes
 //! ([`QueryDispatcher::dispatch`]) go through `execute`.
 
 use std::sync::{Arc, OnceLock};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use common::{
-    Answer, AnswerSource, EngineQueryResult, InstalledPlan, PlanId, QueryEngineError, QueryEval,
-    QueryLanguage, QueryRequest, QueryResult, SqlDialect,
+use common::{InstalledPlan, PlanId};
+use query_engine::{
+    Answer, AnswerSource, EngineQueryResult, QueryEngineError, QueryEval, QueryLanguage,
+    QueryRequest, QueryResult, SqlDialect,
 };
 use query_engine::{ExecutorQueryEngine, Unanswered};
 
@@ -338,7 +339,7 @@ mod tests {
         let request = |language, time_ms| QueryRequest {
             language,
             query: QUERY.into(),
-            eval: common::QueryEval::Instant { time_ms },
+            eval: query_engine::QueryEval::Instant { time_ms },
         };
         let Ok(QueryResult::Vector(vector)) = dispatcher
             .dispatch(&request(QueryLanguage::PromQL, 30_000))
@@ -354,7 +355,7 @@ mod tests {
                 .await,
             Err(NotAnswerableReason::NotReady(_))
         ));
-        let sql = QueryLanguage::SQL(common::SqlDialect::ClickhouseSQL);
+        let sql = QueryLanguage::SQL(query_engine::SqlDialect::ClickhouseSQL);
         assert_eq!(
             dispatcher.dispatch(&request(sql, 30_000)).await,
             Err(NotAnswerableReason::Unmatched)

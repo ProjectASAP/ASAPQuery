@@ -1,9 +1,9 @@
 //! Collector view metrics: an OTLP metric whose metadata names a view of
-//! the installed plan, as the OTLP adapter decoded it as OTLP
-//! (docs/design/collector-sketch-ingest.md, §4). The adapter does not read
-//! what the metadata or the state bytes mean: the ingest engine's
-//! collector module parses the view identity and the state sequence frames
-//! into its view states.
+//! the installed plan, as the OTLP adapter decodes it as OTLP and hands it
+//! to this engine (docs/design/collector-sketch-ingest.md, §4). The adapter
+//! does not read what the metadata or the state bytes mean:
+//! [`super::view_states_of`] parses the view identity and the state
+//! sequence frames into view states.
 
 /// One view metric of a request, its points grouped by series. A metric
 /// repeated under several resources (one a pod) is one entry.

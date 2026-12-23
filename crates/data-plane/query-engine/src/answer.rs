@@ -1,6 +1,7 @@
-use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use common::PlanId;
 
-use crate::{PlanId, QueryResult};
+use crate::QueryResult;
 
 /// What answers a query, as the dispatcher resolved it: the engine runs it
 /// without matching the query again.

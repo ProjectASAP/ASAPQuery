@@ -64,7 +64,7 @@ use storage_engine::store::{
     ViewStore,
 };
 
-use common::MAX_TIME_MS;
+use storage_engine::MAX_TIME_MS;
 
 use crate::collector::CollectorViewOptions;
 

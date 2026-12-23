@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 # VictoriaMetrics Remote Write: Prometheus Remote Write v1's protobuf,
-# zstd-compressed. An adapter: it depends only on the adapter whose
-# protobuf it reads, so it never sees an engine or a store.
+# zstd-compressed. An adapter: it decodes into the ingest engine's
+# `SampleBuilder` with the protobuf decoder of `prometheus-remote-write`.
 [dependencies]
+ingest_engine.workspace = true
 prometheus_remote_write.workspace = true
 zstd = "0.13"
 # `encode`, for senders and tests.

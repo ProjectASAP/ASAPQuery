@@ -8,7 +8,8 @@
 
 use std::io::Read;
 
-use prometheus_remote_write::{Limits, RemoteWriteError, SampleBuilder, KEPT_DECOMPRESSED_BYTES};
+use ingest_engine::SampleBuilder;
+use prometheus_remote_write::{Limits, RemoteWriteError, KEPT_DECOMPRESSED_BYTES};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum VictoriaMetricsRemoteWriteError {

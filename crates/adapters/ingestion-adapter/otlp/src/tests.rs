@@ -1,6 +1,6 @@
 use super::*;
 use asap_collector_contract::state_sequence::frame_sequence;
-use common::{CollectorPointSeries, CollectorStatePoint, LabelSet};
+use ingest_engine::{CollectorPointSeries, CollectorStatePoint};
 use proto::collector::metrics::v1::{ExportMetricsServiceRequest, ExportMetricsServiceResponse};
 use proto::common::v1::{any_value, AnyValue, InstrumentationScope, KeyValue};
 use proto::metrics::v1::{
@@ -9,6 +9,8 @@ use proto::metrics::v1::{
     Summary, SummaryDataPoint,
 };
 use proto::resource::v1::Resource;
+/// A series' labels, name to value, as the tests compare them.
+type LabelSet = std::collections::BTreeMap<String, String>;
 
 const LIMITS: Limits = Limits {
     max_decompressed_bytes: 128 * 1024 * 1024,

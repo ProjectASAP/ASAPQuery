@@ -100,7 +100,9 @@ fn main() -> anyhow::Result<()> {
             .with_context(|| format!("parsing {}", capabilities.display()))?;
         let (mut file, not_on_collector) = collector_sub_dag(&plan, &capabilities)?;
         file.promote_resource_attributes =
-            common::promoted_resource_attributes(&args.otlp_promote_resource_attributes);
+            asap_collector_contract::prometheus_labels::promoted_resource_attributes(
+                &args.otlp_promote_resource_attributes,
+            );
         // The data plane refuses views it cannot tell apart: check before
         // the collector gets the file.
         file.views_by_match_key().map_err(anyhow::Error::msg)?;

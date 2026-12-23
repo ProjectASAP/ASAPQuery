@@ -47,7 +47,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use clickhouse_http::fallback::ClickHouseHttpFallback;
-use common::{FallbackClient, QueryRequest, QueryResult};
 use declared_signs::{SignCheck, SignViolations};
 use dispatcher::{Fallback, NotAnswerableReason};
 use engine::{EngineHandle, EngineOptions};
@@ -55,6 +54,7 @@ use ingest_engine::engine::IngestError;
 use prometheus_http::fallback::PrometheusHttpFallback;
 use prometheus_http::{InstantQuery, RangeQuery};
 use query_engine::Unanswered;
+use query_engine::{FallbackClient, QueryRequest, QueryResult};
 
 /// Response header naming what answered a query: `plan` or `forwarded`, or
 /// `refused` when `--no-forward` refused to forward it.

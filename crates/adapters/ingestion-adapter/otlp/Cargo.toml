@@ -5,17 +5,18 @@ edition.workspace = true
 
 # OTLP (OpenTelemetry) metrics over HTTP and gRPC: request decoding into
 # the caller's samples, the replies, and the gRPC `MetricsService`. An
-# adapter: it never sees an engine or a store. It depends on `prometheus-remote-write`, for the caller's
-# sample types (`SampleBuilder`), the in-place protobuf reader and the
-# series cache its decoder shares, on `common`, for the collector view
-# metrics it decodes (`CollectorViewMetric`), and on `asap-collector-otlp`,
+# adapter: it depends on the ingest engine for the ingest boundary (the
+# caller's sample types, `SampleBuilder`, and the collector view metrics it
+# decodes, `CollectorViewMetric`), on `prometheus-remote-write` for the
+# in-place protobuf reader and the series cache its decoder shares, and on
+# `asap-collector-otlp`,
 # for the OTLP -> Prometheus label rules and the view metadata and state key
 # names.
 [dependencies]
 # The OTLP -> Prometheus label rules shared with the collector, and the key
 # names that mark a view metric and its states.
 asap-collector-otlp.workspace = true
-common.workspace = true
+ingest_engine.workspace = true
 prometheus_remote_write.workspace = true
 # The OTLP protobuf messages, for senders, tests and the replies (not
 # their generated gRPC server, which decodes each request into messages:

@@ -8,11 +8,14 @@
 //! [`pinned_crates_allowed`]. Build-dependencies are not checked. Each
 //! workspace crate has a role ([`role_of`]):
 //!
-//! - **leaves**: `common` (boundary types) and `self_instrumentation` (the data
-//!   plane's measurements of itself) depend on no workspace crate;
-//! - **ingestion adapters** (role `ingestion_adapter`) depend on `common` and on
-//!   `prometheus_remote_write` (the shared sample decoding);
-//! - **query adapters** (role `query_adapter`) depend on `common`;
+//! - **leaves**: `common` (the types with no single owner) and
+//!   `self_instrumentation` (the data plane's measurements of itself) depend
+//!   on no workspace crate;
+//! - **ingestion adapters** (role `ingestion_adapter`) depend on `common`,
+//!   on `ingest_engine` (the ingest boundary's types) and on
+//!   `prometheus_remote_write` (the shared protobuf wire decoding);
+//! - **query adapters** (role `query_adapter`) depend on `common` and on
+//!   `query_engine` (the query boundary's types);
 //! - the **storage engine** (`storage_engine`) depends on `common` and `self_instrumentation`;
 //! - the **engines** (the ingest engine `ingest_engine` and the query
 //!   engine `query_engine`) depend on `common`, `self_instrumentation` and `storage_engine`,
@@ -23,8 +26,10 @@
 //! - **data_plane** (the server: routes and wiring) may depend on every
 //!   crate;
 //! - in tests, the engines and `data_plane` may also depend on
-//!   `planner` to plan their workloads, and on any pinned ASAPPlanner
-//!   crate; no crate depends on `data_plane`.
+//!   `planner` to plan their workloads, and on any pinned external crate;
+//!   no crate depends on `data_plane`, and no crate but `data_plane`
+//!   depends on an adapter (an ingestion adapter on
+//!   `prometheus_remote_write`'s wire decoding aside).
 //!
 //! The edges the rules forbid but the workspace has today are listed, each
 //! with its reason and the step that removes it, in [`EXCEPTIONS`]. A new
@@ -36,7 +41,7 @@ use serde_json::Value;
 /// What a workspace crate is, for the dependency rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
-    /// `common`, a leaf: the boundary types between adapters and engines.
+    /// `common`, a leaf: the types with no single owner.
     Common,
     /// `self_instrumentation`, a leaf: the data plane's measurements of itself.
     SelfInstrumentation,
@@ -85,12 +90,15 @@ fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'st
             Some("common and self_instrumentation are leaves: no workspace dependency")
         }
         (IngestionAdapter, Common) => None,
+        (IngestionAdapter, Engine) if to.0 == "ingest_engine" => None,
         (IngestionAdapter, IngestionAdapter) if to.0 == "prometheus_remote_write" => None,
-        (IngestionAdapter, _) => {
-            Some("an ingestion adapter depends only on common and prometheus_remote_write")
-        }
+        (IngestionAdapter, _) => Some(
+            "an ingestion adapter depends only on common, ingest_engine and \
+             prometheus_remote_write (its wire decoding)",
+        ),
         (QueryAdapter, Common) => None,
-        (QueryAdapter, _) => Some("a query adapter depends only on common"),
+        (QueryAdapter, Engine) if to.0 == "query_engine" => None,
+        (QueryAdapter, _) => Some("a query adapter depends only on common and query_engine"),
         (StorageEngine, Common | SelfInstrumentation) => None,
         (StorageEngine, _) => {
             Some("storage_engine depends only on common and self_instrumentation")
@@ -320,8 +328,9 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
         package("query_engine", &["storage_engine"], &[]),
         // Forbidden: the ingest engine on the query engine.
         package("ingest_engine", &["storage_engine", "query_engine"], &[]),
-        // Forbidden: a query adapter on storage_engine.
-        package("prometheus_http", &["common", "storage_engine"], &[]),
+        // Allowed: a query adapter on the query engine. Forbidden: on
+        // storage_engine.
+        package("prometheus_http", &["common", "query_engine", "storage_engine"], &[]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
@@ -330,26 +339,38 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
              the two engines never depend on each other"
                 .to_string(),
             "forbidden [dependencies] edge prometheus_http -> storage_engine: \
-             a query adapter depends only on common"
+             a query adapter depends only on common and query_engine"
                 .to_string(),
         ]
     );
 }
 
 #[test]
-fn checker_allows_ingestion_adapters_only_the_shared_decoding() {
+fn checker_allows_ingestion_adapters_their_engine_and_the_shared_decoding() {
     let metadata = serde_json::json!({"packages": [
         package("common", &[], &[]),
-        package("prometheus_remote_write", &[], &[]),
-        package("victoriametrics_remote_write", &["prometheus_remote_write"], &[]),
-        // Forbidden: an ingestion adapter on another adapter's own code.
-        package("file_ingest", &["victoriametrics_remote_write"], &[]),
+        package("ingest_engine", &["common"], &[]),
+        package("query_engine", &["common"], &[]),
+        package("prometheus_remote_write", &["ingest_engine"], &[]),
+        package(
+            "victoriametrics_remote_write",
+            &["ingest_engine", "prometheus_remote_write"],
+            &[],
+        ),
+        // Forbidden: an ingestion adapter on another adapter's own code, and
+        // on the query engine.
+        package("file_ingest", &["victoriametrics_remote_write", "query_engine"], &[]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
             "forbidden [dependencies] edge file_ingest -> victoriametrics_remote_write: \
-             an ingestion adapter depends only on common and prometheus_remote_write"
+             an ingestion adapter depends only on common, ingest_engine and \
+             prometheus_remote_write (its wire decoding)"
+                .to_string(),
+            "forbidden [dependencies] edge file_ingest -> query_engine: \
+             an ingestion adapter depends only on common, ingest_engine and \
+             prometheus_remote_write (its wire decoding)"
                 .to_string(),
         ]
     );

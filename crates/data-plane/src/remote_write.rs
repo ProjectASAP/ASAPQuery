@@ -6,7 +6,8 @@
 use std::cell::RefCell;
 
 use ingest_engine::collector::{view_states_of, ViewStateBatch};
-use prometheus_remote_write::{Decoder, Limits, RemoteWriteError, SampleBuilder};
+use ingest_engine::SampleBuilder;
+use prometheus_remote_write::{Decoder, Limits, RemoteWriteError};
 use storage_engine::series_ids::{intern_pairs, Series};
 use storage_engine::store::RawSample;
 use victoriametrics_remote_write::VictoriaMetricsRemoteWriteError;

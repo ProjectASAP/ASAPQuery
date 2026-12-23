@@ -55,16 +55,19 @@ use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
-use common::MAX_TIME_MS;
 use self_instrumentation::Metrics;
 use storage_engine::persist::Asapv1Decoder;
 use storage_engine::series_ids::Series;
 use storage_engine::store::ColumnKind;
+use storage_engine::MAX_TIME_MS;
 
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
 
 mod staging;
+mod view_metrics;
 mod view_states;
+
+pub use view_metrics::{CollectorPointSeries, CollectorStatePoint, CollectorViewMetric};
 
 pub use view_states::{
     view_states_of, CollectorSeriesStates, CollectorViewStates, ViewIdentityError, ViewStateBatch,

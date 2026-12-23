@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use common::{
+use query_engine::{
     FallbackClient, FallbackError, FallbackResponse, QueryEval, QueryLanguage, QueryRequest,
     SqlDialect,
 };

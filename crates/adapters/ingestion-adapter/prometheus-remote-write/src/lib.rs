@@ -12,6 +12,7 @@ use prost::Message;
 pub mod series_cache;
 pub mod wire;
 
+use ingest_engine::SampleBuilder;
 use series_cache::SeriesCache;
 use wire::{Reader, Value};
 
@@ -79,21 +80,6 @@ pub enum RemoteWriteError {
     MissingMetricName,
     #[error("series has duplicate label {0:?}")]
     DuplicateLabel(String),
-}
-
-/// The caller's series and sample types, which a [`Decoder`] decodes
-/// into: for example, a caller interns each series into its own series
-/// table and builds its own sample type, so no sample is copied.
-pub trait SampleBuilder {
-    /// A series handle, kept in the decoder's cache for every series seen.
-    type Series: Copy;
-    type Sample;
-    /// The handle of a series seen for the first time: its labels, parsed
-    /// and validated (UTF-8, `__name__`, no duplicate label), as (name,
-    /// value) pairs in request order.
-    fn intern(&mut self, labels: &[(&str, &str)]) -> Self::Series;
-    /// One sample of `series`.
-    fn sample(series: Self::Series, timestamp_ms: i64, value: f64) -> Self::Sample;
 }
 
 /// A decoder's state, kept between requests: its decompression buffer and

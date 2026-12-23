@@ -7,14 +7,15 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use crate::AnswerSource;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use common::{AnswerSource, PlanId};
+use common::PlanId;
 use self_instrumentation::Timer;
 use storage_engine::store::PublishedStore;
 use tokio::sync::oneshot;
 
+use crate::Answer;
 use crate::{CompiledQueries, Snapshot, Unanswered};
-use common::Answer;
 
 type Reply<T> = oneshot::Sender<Result<T, Unanswered>>;
 

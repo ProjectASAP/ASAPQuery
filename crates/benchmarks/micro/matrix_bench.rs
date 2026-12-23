@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use common::ResultSample;
 use prometheus_http::range_response_body;
+use query_engine::ResultSample;
 
 fn main() {
     let args: Vec<usize> = std::env::args()

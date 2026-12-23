@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 # The Prometheus HTTP API: query parameters, response bodies, and the
-# fallback client of a Prometheus-compatible server. An adapter: of this
-# workspace it depends on `common` only, never on an engine or a store.
+# fallback client of a Prometheus-compatible server. An adapter: it
+# depends on the query engine for the query boundary (`QueryRequest`,
+# `QueryResult`, `FallbackClient`).
 [dependencies]
-common.workspace = true
-# `common::FallbackClient`'s async method.
+query_engine.workspace = true
+# `query_engine::FallbackClient`'s async method.
 async-trait.workspace = true
 ahash = "0.8"
 # A forwarded response's body, as reqwest returns it.

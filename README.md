@@ -402,7 +402,7 @@ not stored) with a Prometheus `execution` error (422,
 | Path | Holds |
 |---|---|
 | `crates/planner/` | package `planner`: workload → `asap-planner` → plan file |
-| `crates/common/` | package `common`: the engine boundary's types and the `FallbackClient` trait |
+| `crates/common/` | package `common`: the types no single crate owns (the installed plan, `holds_order_sensitive_state`); the query boundary's types live in `query_engine`, the ingest boundary's in `ingest_engine` |
 | `crates/data-plane/` | package `data_plane`: the binary, its CLI and HTTP routes, and the engine that wires the crates below |
 | `crates/data-plane/ingest-engine/` | package `ingest_engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool |
 | `crates/data-plane/query-engine/` | package `query_engine`: planned queries on the query workers, and the result cache |

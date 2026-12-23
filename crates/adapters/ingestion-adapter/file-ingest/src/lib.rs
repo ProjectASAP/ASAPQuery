@@ -26,7 +26,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use prometheus_remote_write::SampleBuilder;
+use ingest_engine::SampleBuilder;
 
 /// A file to ingest and how its rows become samples.
 #[derive(Debug, Clone, PartialEq)]

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 
-use common::{Answer, ResultSample};
+use crate::{Answer, ResultSample};
 use storage_engine::store::ViewStore;
 
 /// An entry's key: the query root and the evaluation time.

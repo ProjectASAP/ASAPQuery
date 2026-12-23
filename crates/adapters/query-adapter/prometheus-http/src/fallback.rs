@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use common::{
+use query_engine::{
     FallbackClient, FallbackError, FallbackResponse, QueryEval, QueryLanguage, QueryRequest,
 };
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -318,7 +318,7 @@ mod tests {
     async fn refuses_sql_and_reports_an_unreachable_server() {
         let fallback = PrometheusHttpFallback::new("http://127.0.0.1:1", Duration::from_secs(5));
         let mut request = QueryRequest {
-            language: QueryLanguage::SQL(common::SqlDialect::ClickhouseSQL),
+            language: QueryLanguage::SQL(query_engine::SqlDialect::ClickhouseSQL),
             query: "SELECT 1".into(),
             eval: QueryEval::Instant { time_ms: 0 },
         };

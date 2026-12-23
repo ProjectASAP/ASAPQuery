@@ -12,4 +12,10 @@ pub mod series_ids;
 mod state_codec;
 pub mod store;
 pub mod window_cache;
+
+/// The largest time, in milliseconds either side of the epoch, the data
+/// plane takes a sample at or answers a query at; beyond it a sample is
+/// dropped and a query refused, as Prometheus refuses a time it cannot
+/// represent. Leaves room for any window offset in the store's windows.
+pub const MAX_TIME_MS: i64 = i64::MAX / 4;
 pub(crate) mod xor_chunk;

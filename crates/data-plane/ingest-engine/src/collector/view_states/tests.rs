@@ -1,5 +1,5 @@
+use crate::{CollectorPointSeries, CollectorStatePoint};
 use asap_collector_contract::state_sequence::frame_sequence;
-use common::{CollectorPointSeries, CollectorStatePoint};
 
 use super::*;
 

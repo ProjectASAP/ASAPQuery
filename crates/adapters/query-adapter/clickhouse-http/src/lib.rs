@@ -1,13 +1,13 @@
 //! ClickHouse's HTTP interface as the data plane speaks it, on ASAPQuery's
 //! route (`/clickhouse/query`): the query, TabSeparated result
 //! bodies, and the [`fallback`] client that sends a query the data plane
-//! does not answer to a ClickHouse server. An adapter: it depends on
-//! `common` only.
+//! does not answer to a ClickHouse server. An adapter: it depends on the
+//! query engine for the query boundary's types only.
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
 
-use common::{QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect, TableValue};
+use query_engine::{QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect, TableValue};
 
 pub mod fallback;
 
@@ -186,7 +186,7 @@ fn write_float(body: &mut Vec<u8>, value: f64) {
 
 #[cfg(test)]
 mod tests {
-    use common::{InstantVector, InstantVectorElement, LabelSet, RangeVector, Table};
+    use query_engine::{InstantVector, InstantVectorElement, LabelSet, RangeVector, Table};
 
     use super::*;
 
@@ -325,7 +325,7 @@ mod tests {
             tab_separated(&range).unwrap_err().to_string(),
             "a ClickHouse response cannot hold a range result"
         );
-        let scalar = QueryResult::Scalar(common::Sample {
+        let scalar = QueryResult::Scalar(query_engine::Sample {
             timestamp_ms: 0,
             value: 1.0,
         });

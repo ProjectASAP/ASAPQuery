@@ -7,6 +7,9 @@ edition.workspace = true
 # store, on the query workers, and the result cache.
 [dependencies]
 asap-executor.workspace = true
+# `FallbackClient` is used as `Arc<dyn …>`, so its async method must be
+# object safe; native `async fn` in traits is not.
+async-trait.workspace = true
 common.workspace = true
 self_instrumentation.workspace = true
 storage_engine.workspace = true
