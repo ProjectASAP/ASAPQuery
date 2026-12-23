@@ -1,0 +1,52 @@
+# sql-group-by-shapes: SQL GROUP BY queries (tests/sql/clickhouse-sql-shapes.json), raw data not kept: views that combine series
+# plan views: 1 SummaryTumblingWindowChain, 7 SummaryTumblingWindowChain, 13 SummaryTumblingWindowChain, 19 SummaryTumblingWindowChain, 25 SummaryTumblingWindowChain, 35 SummaryTumblingWindowChain
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 1 (input), close-time workers 1
+refresh group g0 [10s views: 1,7,13,19,25,35]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
+query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+shared query-time node 27 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 32 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 37 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 39 (Project): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 46 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 1, close-time workers 1
+refresh group g0 [10s views: 1,7,13,19,25,35]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: a node combines series); one window at a time: no; waits for: -
+query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+shared query-time node 27 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 32 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 37 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 39 (Project): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 46 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 4 (input), close-time workers 4
+refresh group g0 [10s views: 1,7,13,19,25,35]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time node 27 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 32 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 37 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 39 (Project): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 46 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 4, close-time workers 4
+refresh group g0 [10s views: 1,7,13,19,25,35]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: a node combines series); one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time node 27 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 32 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 37 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 39 (Project): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 46 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 2, close-time 3, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 2, close-time workers 3
+refresh group g0 [10s views: 1,7,13,19,25,35]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: a node combines series); one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time node 27 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 32 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 37 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 39 (Project): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+shared query-time node 46 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait

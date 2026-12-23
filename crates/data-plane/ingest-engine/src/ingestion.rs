@@ -389,6 +389,8 @@ impl Ingestion {
             tracing::info!(
                 views = ?ids,
                 split_by_series = by_series,
+                serial = tasks.serial.last().copied().unwrap_or_default(),
+                reads = ?tasks.reads.last().cloned().unwrap_or_default(),
                 "refresh group: a window's run {}",
                 if by_series {
                     "is split by series over the precompute threads"

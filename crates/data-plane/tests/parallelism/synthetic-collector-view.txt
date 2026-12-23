@@ -1,0 +1,33 @@
+# synthetic-collector-view: a collector builds the per-series quantile view
+# collector views: 1
+# plan views: 1 SummaryTumblingWindowChain
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 1 (input), close-time workers 1
+refresh group g0 [10s views: 1]: no data parallelism; built: by the collector; one window at a time: no; waits for: -
+query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+shared query-time nodes: none
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 1, close-time workers 1
+refresh group g0 [10s views: 1]: no data parallelism; built: by the collector; one window at a time: no; waits for: -
+query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+shared query-time nodes: none
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 4 (input), close-time workers 4
+refresh group g0 [10s views: 1]: no data parallelism; built: by the collector; one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time nodes: none
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 4, close-time workers 4
+refresh group g0 [10s views: 1]: no data parallelism; built: by the collector; one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time nodes: none
+
+== threads: ingest 2, close-time 3, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 2, close-time workers 3
+refresh group g0 [10s views: 1]: no data parallelism; built: by the collector; one window at a time: no; waits for: -
+query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+shared query-time nodes: none
