@@ -423,7 +423,7 @@ def main():
 
 
 def planner_flags():
-    """The flags this control plane build takes (older builds take
+    """The flags this planner build takes (older builds take
     `--cost-model`, newer ones `--cost-inputs` and `--report`)."""
     try:
         return subprocess.run([BIN["planner"], "--help"], capture_output=True, text=True).stdout
@@ -432,7 +432,7 @@ def planner_flags():
 
 
 def plan(workload, plan_path, backend):
-    """Plan `workload` with the backend's control plane, offline. Returns
+    """Plan `workload` with the backend's planner, offline. Returns
     {planning_seconds, planning_cpu_seconds, planning_peak_rss_bytes, error}:
     the planner's one-time cost, never charged to an arm."""
     import time
@@ -509,7 +509,7 @@ def selection_summary(plan_json):
 
 
 def prepare_backend(out, promql):
-    """Each query planned alone by the backend's own control plane (and the
+    """Each query planned alone by the backend's own planner (and the
     plans merged), then the whole PromQL workload planned jointly. The data
     plane installs the joint plan (`plan.json`); `plan_alone_merged.json` is
     the merge of the per-query plans."""

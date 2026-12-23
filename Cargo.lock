@@ -1034,7 +1034,6 @@ dependencies = [
  "clickhouse_http",
  "common",
  "data_plane",
- "elastic_http",
  "file_ingest",
  "flate2",
  "form_urlencoded",
@@ -1695,19 +1694,6 @@ name = "either"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
-
-[[package]]
-name = "elastic_http"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "common",
- "reqwest",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
-]
 
 [[package]]
 name = "enquote"

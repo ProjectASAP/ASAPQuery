@@ -13,9 +13,9 @@ This document is for developers of the backend. It decides two things:
    plane, and between the data plane's parts. They follow ASAPQuery's
    [engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/main/.design_docs/asapplanner-engine-boundaries.md)
    (ProjectASAP/ASAPQuery#935), so that the protocol adapters ASAPQuery has
-   today (Prometheus, VictoriaMetrics and OTLP ingest; Prometheus, ClickHouse
-   and Elastic query endpoints and fallback clients) can move here against
-   the same types.
+   today (Prometheus, VictoriaMetrics and OTLP ingest; Prometheus and
+   ClickHouse query endpoints and fallback clients) can move here against
+   the same types. Elasticsearch's query endpoints are outside v1.
 
 The starting point: before this work the workspace had two crates.
 
@@ -42,7 +42,7 @@ ASAPQuery-backend/
 ├── crates/
 │   ├── adapters/
 │   │   ├── ingestion-adapter/    # prometheus-remote-write, victoriametrics-remote-write, otlp, file-ingest
-│   │   └── query-adapter/        # prometheus-http, clickhouse-http, elastic-http, fallback clients
+│   │   └── query-adapter/        # prometheus-http, clickhouse-http, fallback clients
 │   ├── planner/                  # workload → asap-planner → InstallablePlan
 │   ├── data-plane/               # the binary crate (Cargo.toml, src/, tests/, examples/): CLI, PlanInstaller, QueryDispatcher, HTTP routes, /metrics, wiring
 │   │   ├── ingest-engine/        # package ingest_engine: ingest shards, push pipelines, asap-executor ingestion
@@ -169,7 +169,6 @@ needed, so the list only shrinks:
 | Edge | Why it exists | Removed when |
 |---|---|---|
 | `storage_engine` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
-| `elastic_http` (the crate) | Elasticsearch routes; Elasticsearch DSL is out of v1 | the crate is deleted |
 
 - Adapters never see an engine or a store. In ASAPQuery, adapters depend
   on the whole engine crate (#935, "Not solved"); a separate `common` crate
@@ -290,17 +289,16 @@ The Prometheus HTTP routes forward what the plan does not answer verbatim:
 string, headers and body unchanged, so the response is byte-identical to the
 server's. `PrometheusHttpFallback` also implements `FallbackClient`.
 
-The ClickHouse and Elasticsearch routes have no request to forward verbatim,
-so they use the seam: each parses its request into a `QueryRequest`, calls
+The ClickHouse routes have no request to forward verbatim, so they use the
+seam: they parse a request into a `QueryRequest`, call
 `QueryDispatcher::dispatch` (through `ExecutorQueryEngine::execute`, with
 `QueryResult`), and
-sends what the plan does not answer to its protocol's `FallbackClient`
-(`ClickHouseHttpFallback`, `ElasticHttpFallback`). A ClickHouse SQL request
+send what the plan does not answer to ClickHouse's `FallbackClient`
+(`ClickHouseHttpFallback`). A ClickHouse SQL request
 is the plan's when it is a planned SQL query but for its window's absolute
 time (`sql_window`); the control plane plans SQL workloads over tables that
 are stored metrics (`SqlTable`), so a `Table` scan reads its metric's
-samples. ASAPPlanner has no Elasticsearch frontend, so every Elasticsearch
-query is forwarded.
+samples.
 
 `PlanInstaller` installs once, as #935's I14 does: the engines refuse a
 second plan. A retryable install comes with tracker-delivered plans.
@@ -319,8 +317,7 @@ second plan. A retryable install comes with tracker-delivered plans.
 - with forward mode on: every other path, proxied to the raw store;
 - always: `GET`/`POST /clickhouse/query` and `GET /clickhouse/ping`
   (unanswered queries forwarded with `--clickhouse-url`, else refused, in
-  forward mode too); with
-  `--elastic-url`: `POST /_sql` and `/_search`.
+  forward mode too).
 
 `/metrics` is rendered in `data-plane` (`metrics_endpoint.rs`) from the
 measurements `self-instrumentation` keeps, so `self-instrumentation` stays a leaf.
@@ -403,7 +400,7 @@ runs the query engine. What the plan does not answer:
   with a query the query engine cannot run is refused at install, and an
   unanswered query returns 422 (`errorType: execution`) with the reason and
   `x-asap-execution: refused`. `--no-forward` cannot be combined with
-  `--raw-store-url`, `--clickhouse-url` or `--elastic-url`.
+  `--raw-store-url` or `--clickhouse-url`.
 
 ### Where the backend differs from #935
 
@@ -428,7 +425,7 @@ runs the query engine. What the plan does not answer:
 3. **No rename for now.** The binary keeps the `data-plane` name; a product
    name can be set later with `[[bin]] name`.
 4. **A trait is added with its second implementation.** `FallbackClient` has
-   three (Prometheus, ClickHouse, Elasticsearch), called through `dyn` per
+   two (Prometheus, ClickHouse), called through `dyn` per
    forwarded request. The engines and stores have one each, so they are
    concrete types; #935's `IngestEngine`, `QueryEngine`, `ViewStore` and
    `RawDataStore` come back when a second engine or store does.

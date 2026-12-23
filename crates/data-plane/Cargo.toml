@@ -15,7 +15,6 @@ asap-executor.workspace = true
 asap-collector-contract.workspace = true
 clickhouse_http.workspace = true
 common.workspace = true
-elastic_http.workspace = true
 file_ingest.workspace = true
 self_instrumentation.workspace = true
 ingest_engine.workspace = true

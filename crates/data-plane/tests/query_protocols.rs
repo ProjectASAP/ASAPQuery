@@ -1,7 +1,6 @@
-//! The ClickHouse (`/clickhouse/query`) and Elasticsearch (`/_sql`,
-//! `/_search`) query routes: each request goes through the dispatcher,
-//! and what the plan does not answer reaches that protocol's server
-//! through its `common::FallbackClient`. The plan here is a PromQL plan,
+//! The ClickHouse query route (`/clickhouse/query`): each request goes
+//! through the dispatcher, and what the plan does not answer reaches
+//! ClickHouse through its `common::FallbackClient`. The plan here is a PromQL plan,
 //! so every such query is forwarded, even one whose text is a planned
 //! PromQL query, except in [`an_unplanned_sql_query_is_forwarded`] (SQL
 //! plans answered on the ClickHouse route: `planner_executor_parity.rs`).
@@ -19,7 +18,6 @@ use axum::Router;
 use clickhouse_http::fallback::ClickHouseHttpFallback;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane, EXECUTION_HEADER};
-use elastic_http::fallback::ElasticHttpFallback;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
 use prometheus_remote_write::{Label, Sample, TimeSeries};
@@ -32,9 +30,8 @@ const QUERY: &str = "sum by (job) (sum_over_time(data[1m]))";
 type Received = Arc<Mutex<Vec<(String, Option<String>, String)>>>;
 
 /// One server standing in for ClickHouse (`POST /`: a TabSeparated row, or
-/// 404 with ClickHouse's exception for a query on `missing`) and for
-/// Elasticsearch (`/_sql`, `/<index>/_search`: JSON naming the path). It
-/// records each request; its base URL.
+/// 404 with ClickHouse's exception for a query on `missing`). It records
+/// each request; its base URL.
 async fn upstream(received: Received) -> String {
     async fn record(
         State(received): State<Received>,
@@ -45,14 +42,7 @@ async fn upstream(received: Received) -> String {
         let authorization = headers
             .get(header::AUTHORIZATION)
             .map(|v| v.to_str().unwrap().to_string());
-        let answer = if uri.path() != "/" {
-            let body = format!("{{\"path\":\"{}\"}}", uri.path());
-            (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                body,
-            )
-        } else if body.contains("missing") {
+        let answer = if body.contains("missing") {
             let exception = "Code: 60. DB::Exception: Table default.missing does not exist.";
             (
                 StatusCode::NOT_FOUND,
@@ -71,8 +61,6 @@ async fn upstream(received: Received) -> String {
     }
     let app = Router::new()
         .route("/", post(record).get(record))
-        .route("/_sql", post(record))
-        .route("/:index/_search", post(record))
         .with_state(received);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -102,13 +90,11 @@ fn data_plane() -> DataPlane {
     .unwrap()
 }
 
-/// A data plane serving both protocols, forwarding to `url`.
+/// A data plane serving the ClickHouse routes, forwarding to `url`.
 fn app(url: &str) -> Router {
     let timeout = Duration::from_secs(5);
     let state = data_plane()
         .with_clickhouse_fallback(ClickHouseHttpFallback::new(url, "metrics", timeout))
-        .unwrap()
-        .with_elastic_fallback(ElasticHttpFallback::new(url, "logs", timeout))
         .unwrap();
     router(Arc::new(state))
 }
@@ -130,14 +116,6 @@ async fn send(
     let status = response.status();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, content_type, execution, body.to_vec())
-}
-
-fn json_post(uri: &str, body: &str) -> Request<Body> {
-    Request::post(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, "ApiKey k")
-        .body(Body::from(body.to_string()))
-        .unwrap()
 }
 
 /// A ClickHouse query, from the URL query, a form or a plain SQL body, is
@@ -404,73 +382,10 @@ async fn a_clickhouse_query_in_the_url_keeps_the_body() {
     );
 }
 
-/// An Elasticsearch SQL query is posted to `/_sql` and a Query DSL search
-/// to the index's `_search`, as sent, with the client's `Authorization`;
-/// a body that does not parse is 400 `parsing_exception` and a `GET` 400
-/// `illegal_argument_exception` (ASAPQuery's error bodies, sent with HTTP
-/// 400 as Elasticsearch sends them), without forwarding.
-#[tokio::test]
-async fn elasticsearch_queries_are_answered_by_elasticsearch() {
-    let received = Received::default();
-    let app = app(&upstream(received.clone()).await);
-    let json_type = Some("application/json".to_string());
-    let forwarded = Some("forwarded".to_string());
-    let sql = json_post("/_sql", r#"{"query": "SELECT COUNT(*) FROM logs;"}"#);
-    assert_eq!(
-        send(&app, sql).await,
-        (
-            StatusCode::OK,
-            json_type.clone(),
-            forwarded.clone(),
-            br#"{"path":"/_sql"}"#.to_vec()
-        )
-    );
-    let search = r#"{"query": {"match_all": {}}}"#;
-    let (status, _, execution, body) = send(&app, json_post("/_search", search)).await;
-    assert_eq!(
-        (status, execution, body),
-        (
-            StatusCode::OK,
-            forwarded,
-            br#"{"path":"/logs/_search"}"#.to_vec()
-        )
-    );
-    for (request, error_type) in [
-        (json_post("/_search", "not json"), "parsing_exception"),
-        (json_post("/_sql", "{}"), "parsing_exception"),
-        (
-            Request::get("/_search").body(Body::empty()).unwrap(),
-            "illegal_argument_exception",
-        ),
-    ] {
-        let (status, _, execution, body) = send(&app, request).await;
-        assert_eq!((status, execution), (StatusCode::BAD_REQUEST, None));
-        let body: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            (&body["error"]["type"], &body["status"]),
-            (&json!(error_type), &json!(400))
-        );
-    }
-    let received = received.lock().unwrap();
-    assert_eq!(received.len(), 2);
-    let (path, authorization, body) = &received[0];
-    assert_eq!(
-        (path.as_str(), authorization.as_deref()),
-        ("/_sql", Some("ApiKey k"))
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(body).unwrap(),
-        json!({"query": "SELECT COUNT(*) FROM logs", "fetch_size": 1000})
-    );
-    assert_eq!(received[1].0, "/logs/_search");
-    assert_eq!(received[1].2, search);
-}
-
 /// Without a ClickHouse server, a query the plan does not answer is
 /// refused (501, as ASAPQuery answers a query it does not support);
-/// without an Elasticsearch server its routes are not
-/// served (404, as before); `--no-forward` refuses either server; an
-/// unreachable server is 502.
+/// `--no-forward` refuses a ClickHouse server; an unreachable server is
+/// 502.
 #[tokio::test]
 async fn protocol_routes_need_their_server() {
     let without = router(Arc::new(data_plane()));
@@ -482,14 +397,6 @@ async fn protocol_routes_need_their_server() {
         (status, execution.as_deref()),
         (StatusCode::NOT_IMPLEMENTED, Some("refused"))
     );
-    for uri in ["/_sql", "/_search"] {
-        let request = Request::post(uri).body(Body::empty()).unwrap();
-        assert_eq!(
-            send(&without, request).await.0,
-            StatusCode::NOT_FOUND,
-            "{uri}"
-        );
-    }
     let refusing = || {
         DataPlane::with_options(
             common::one_query_plan_json(QUERY, 2, json!({})),
@@ -501,8 +408,6 @@ async fn protocol_routes_need_their_server() {
     let timeout = Duration::from_secs(5);
     let clickhouse = ClickHouseHttpFallback::new("http://127.0.0.1:1", "default", timeout);
     assert!(refusing().with_clickhouse_fallback(clickhouse).is_err());
-    let elastic = ElasticHttpFallback::new("http://127.0.0.1:1", "", timeout);
-    assert!(refusing().with_elastic_fallback(elastic).is_err());
     let app = app("http://127.0.0.1:1");
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
@@ -512,7 +417,7 @@ async fn protocol_routes_need_their_server() {
     assert!(body.starts_with(b"forwarding to ClickHouse: "));
 }
 
-/// In forward mode a protocol's routes still go to its own server, and
+/// In forward mode the ClickHouse route still goes to ClickHouse, and
 /// every other path is still proxied to the raw store.
 #[tokio::test]
 async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
@@ -521,23 +426,29 @@ async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
     let state = data_plane()
         .with_raw_forward(data_plane::raw_forward::RawForwardOptions::new(url.clone()))
         .unwrap()
-        .with_elastic_fallback(ElasticHttpFallback::new(
+        .with_clickhouse_fallback(ClickHouseHttpFallback::new(
             &url,
-            "logs",
+            "metrics",
             Duration::from_secs(5),
         ))
         .unwrap();
     let app = router(Arc::new(state));
-    let search = r#"{"query": {"match_all": {}}}"#;
-    let (status, _, execution, body) = send(&app, json_post("/_search", search)).await;
+    let request = Request::post("/clickhouse/query?query=SELECT%201")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, execution, body) = send(&app, request).await;
     assert_eq!(
         (status, execution.as_deref(), body),
-        (
-            StatusCode::OK,
-            Some("forwarded"),
-            br#"{"path":"/logs/_search"}"#.to_vec()
-        )
+        (StatusCode::OK, Some("forwarded"), b"1\n".to_vec())
     );
+    // ClickHouse's route reached the ClickHouse server (`POST /`, the query
+    // in the body), not the raw store's proxy.
+    {
+        let received = received.lock().unwrap();
+        assert_eq!(received.len(), 1);
+        assert!(received[0].0.starts_with("/?"), "{}", received[0].0);
+        assert_eq!(received[0].2, "SELECT 1");
+    }
     // The mock has no such route: its 404, proxied.
     let labels = Request::get("/api/v1/labels").body(Body::empty()).unwrap();
     let (status, _, execution, _) = send(&app, labels).await;

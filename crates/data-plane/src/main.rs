@@ -170,15 +170,6 @@ struct Args {
     /// The database forwarded ClickHouse queries run in.
     #[arg(long, default_value = "default")]
     clickhouse_database: String,
-    /// An Elasticsearch base URL: serves Elasticsearch's query routes,
-    /// `/_sql` and `/_search`, which forward every query the plan does not
-    /// answer to it. Cannot be used with `--no-forward`.
-    #[arg(long, conflicts_with = "no_forward")]
-    elastic_url: Option<String>,
-    /// The index (or index pattern) forwarded Query DSL searches read;
-    /// empty: every index.
-    #[arg(long, default_value = "")]
-    elastic_index: String,
     /// Forward mode: bytes of Remote Write bodies queued or in flight to the
     /// raw store beyond which writes are refused with 503.
     #[arg(long, default_value_t = data_plane::raw_forward::RawForwardOptions::new("").max_queued_bytes)]
@@ -461,14 +452,6 @@ async fn main() -> anyhow::Result<()> {
             forward_timeout,
         );
         state = state.with_clickhouse_fallback(fallback)?;
-    }
-    if let Some(url) = &args.elastic_url {
-        let fallback = elastic_http::fallback::ElasticHttpFallback::new(
-            url,
-            &args.elastic_index,
-            forward_timeout,
-        );
-        state = state.with_elastic_fallback(fallback)?;
     }
     let state = Arc::new(state);
     let state = match &args.raw_store_url {

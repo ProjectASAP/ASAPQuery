@@ -1,12 +1,11 @@
 //! Backend data plane: receives Prometheus Remote Write samples (and
 //! VictoriaMetrics Remote Write and OTLP) and serves the Prometheus and
-//! ClickHouse query APIs for an installed plan (and, when its server is
-//! given, the Elasticsearch query APIs).
+//! ClickHouse query APIs for an installed plan.
 //!
 //! The protocols are adapters: `prometheus_remote_write`,
 //! `victoriametrics_remote_write` and `otlp` decode ingest requests
 //! ([`remote_write`] interns their series into the store), and
-//! `prometheus_http`, `clickhouse_http` and `elastic_http` read query
+//! `prometheus_http` and `clickhouse_http` read query
 //! requests, write responses and send what the plan does not answer to
 //! their protocol's server.
 //!
@@ -86,9 +85,6 @@ pub struct DataPlane {
     /// The ClickHouse server that answers the `/clickhouse/query` queries
     /// the plan does not; `None`: they are refused.
     clickhouse_fallback: Option<ClickHouseFallback>,
-    /// The Elasticsearch server that answers `/_sql` and `/_search`;
-    /// `None`: the routes are not served.
-    elastic_fallback: Option<Arc<dyn FallbackClient>>,
 }
 
 impl DataPlane {
@@ -122,7 +118,6 @@ impl DataPlane {
             fallback: PrometheusHttpFallback::new(&prometheus_url, DEFAULT_FORWARD_TIMEOUT),
             raw_forward: None,
             clickhouse_fallback: None,
-            elastic_fallback: None,
         })
     }
 
@@ -142,20 +137,6 @@ impl DataPlane {
             get: Arc::new(fallback.by_get()),
             post: Arc::new(fallback),
         });
-        Ok(self)
-    }
-
-    /// Serves Elasticsearch's query routes, `/_sql` and `/_search`,
-    /// forwarding every query the plan does not answer to `fallback`.
-    /// Refused with `--no-forward`, which forbids forwarding.
-    pub fn with_elastic_fallback(
-        mut self,
-        fallback: impl FallbackClient + 'static,
-    ) -> anyhow::Result<Self> {
-        if self.no_forward {
-            anyhow::bail!("--elastic-url forwards unplanned queries, which --no-forward refuses");
-        }
-        self.elastic_fallback = Some(Arc::new(fallback));
         Ok(self)
     }
 
@@ -222,37 +203,13 @@ pub fn router(state: Arc<DataPlane>) -> Router {
     };
     // ClickHouse's routes, as ASAPQuery serves them: a planned SQL query
     // is answered from the plan, with or without a ClickHouse server.
-    let router = router
+    router
         .route(
             "/clickhouse/query",
             get(clickhouse_get).post(clickhouse_post),
         )
-        .route("/clickhouse/ping", get(clickhouse_ping));
-    // Elasticsearch's query routes, served only with its fallback, so
-    // without one the paths are as before (404, or proxied in forward
-    // mode).
-    let mut router = router.with_state(state.clone());
-    if let Some(fallback) = state.elastic_fallback.clone() {
-        let route = FallbackRoute {
-            plane: state.clone(),
-            fallback,
-        };
-        router = router.merge(
-            Router::new()
-                .route("/_sql", post(elastic_sql).get(refuse_elastic_get))
-                .route("/_search", post(elastic_search).get(refuse_elastic_get))
-                .with_state(route),
-        );
-    }
-    router
-}
-
-/// The state of one protocol's query routes: the data plane, and the
-/// server that answers what the plan does not.
-#[derive(Clone)]
-struct FallbackRoute {
-    plane: Arc<DataPlane>,
-    fallback: Arc<dyn FallbackClient>,
+        .route("/clickhouse/ping", get(clickhouse_ping))
+        .with_state(state)
 }
 
 /// The ClickHouse server's clients: a query received by `GET` is
@@ -354,80 +311,6 @@ async fn clickhouse_query(
         refuse,
     )
     .await
-}
-
-/// `POST /_sql` (ASAPQuery's Elasticsearch SQL route): the body's `query`,
-/// evaluated now ([`elastic_query`]).
-async fn elastic_sql(
-    State(route): State<FallbackRoute>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    elastic_query(
-        &route,
-        elastic_http::parse_sql(&body, ingest_engine::ingestion::wall_clock_ms()),
-        &headers,
-    )
-    .await
-}
-
-/// `POST /_search` (ASAPQuery's Query DSL route): the body, evaluated now
-/// ([`elastic_query`]).
-async fn elastic_search(
-    State(route): State<FallbackRoute>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    elastic_query(
-        &route,
-        elastic_http::parse_search(&body, ingest_engine::ingestion::wall_clock_ms()),
-        &headers,
-    )
-    .await
-}
-
-/// Answers a parsed Elasticsearch request from the plan as `_search` hits,
-/// or forwards it to Elasticsearch with the client's `Authorization`
-/// ([`answer_or_forward`]); a body that
-/// does not parse is 400 `parsing_exception`.
-async fn elastic_query(
-    route: &FallbackRoute,
-    parsed: Result<QueryRequest, elastic_http::BadRequestBody>,
-    headers: &HeaderMap,
-) -> Response {
-    let request = match parsed {
-        Ok(request) => request,
-        Err(bad) => {
-            return (StatusCode::BAD_REQUEST, axum::Json(bad.error_body())).into_response();
-        }
-    };
-    let authorization: Vec<(String, String)> = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| (header::AUTHORIZATION.to_string(), value.to_string()))
-        .into_iter()
-        .collect();
-    let fallback = Some(route.fallback.clone());
-    let encode = |result: &QueryResult| {
-        let body = elastic_http::search_response(result).map_err(|e| e.to_string())?;
-        Ok(axum::Json(body).into_response())
-    };
-    answer_or_forward(
-        &route.plane,
-        fallback,
-        &request,
-        &authorization,
-        Ok::<_, String>(encode),
-        not_answered,
-    )
-    .await
-}
-
-/// `GET /_sql` or `/_search`: 400 `illegal_argument_exception`;
-/// Elasticsearch queries are posted as JSON.
-async fn refuse_elastic_get() -> Response {
-    let body = elastic_http::get_refused_body();
-    (StatusCode::BAD_REQUEST, axum::Json(body)).into_response()
 }
 
 /// Answers `request` from the plan through the dispatcher, written by

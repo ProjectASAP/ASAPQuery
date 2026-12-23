@@ -6,7 +6,6 @@ members = [
     "crates/adapters/ingestion-adapter/prometheus-remote-write",
     "crates/adapters/ingestion-adapter/victoriametrics-remote-write",
     "crates/adapters/query-adapter/clickhouse-http",
-    "crates/adapters/query-adapter/elastic-http",
     "crates/adapters/query-adapter/prometheus-http",
     "crates/common",
     "crates/planner",
@@ -58,7 +57,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 clickhouse_http = { path = "crates/adapters/query-adapter/clickhouse-http" }
 planner = { path = "crates/planner" }
 common = { path = "crates/common" }
-elastic_http = { path = "crates/adapters/query-adapter/elastic-http" }
 file_ingest = { path = "crates/adapters/ingestion-adapter/file-ingest" }
 self_instrumentation = { path = "crates/self-instrumentation" }
 otlp = { path = "crates/adapters/ingestion-adapter/otlp" }

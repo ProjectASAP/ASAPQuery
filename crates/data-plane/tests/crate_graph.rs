@@ -27,10 +27,9 @@
 //!   crate; no crate depends on `data_plane`.
 //!
 //! The edges the rules forbid but the workspace has today are listed, each
-//! with its reason and the step that removes it, in [`EXCEPTIONS`], and the
-//! crates to delete in [`CRATES_TO_DELETE`]. A new workspace crate fails the
-//! test until it gets a role, and an entry of either list the workspace no
-//! longer needs fails it too, so both lists only shrink.
+//! with its reason and the step that removes it, in [`EXCEPTIONS`]. A new
+//! workspace crate fails the test until it gets a role, and an exception
+//! the workspace no longer needs fails it too, so the list only shrinks.
 
 use serde_json::Value;
 
@@ -152,21 +151,11 @@ const EXCEPTIONS: &[Exception] = &[
     ("storage_engine", "asap_sketchlib"),
 ];
 
-/// Workspace crates outside v1 scope, each with the step that deletes it.
-const CRATES_TO_DELETE: &[&str] = &[
-    // Elasticsearch routes; Elasticsearch DSL is out of v1. Deleted by C8.
-    "elastic_http",
-];
-
 /// One message per edge of `metadata` (the JSON of
 /// `cargo metadata --format-version 1 --no-deps`) that breaks a rule and is
-/// not in `exceptions`, one per unclassified crate not in `to_delete`, then
-/// one per entry of `exceptions` or `to_delete` the workspace no longer has.
-fn crate_graph_violations(
-    metadata: &Value,
-    exceptions: &[Exception],
-    to_delete: &[&str],
-) -> Vec<String> {
+/// not in `exceptions`, one per unclassified crate, then one per entry of
+/// `exceptions` the workspace no longer has.
+fn crate_graph_violations(metadata: &Value, exceptions: &[Exception]) -> Vec<String> {
     let packages = metadata["packages"]
         .as_array()
         .expect("cargo metadata lists `packages`");
@@ -179,12 +168,10 @@ fn crate_graph_violations(
     for package in packages {
         let from = package["name"].as_str().expect("package `name`");
         let Some(from_role) = role_of(from) else {
-            if !to_delete.contains(&from) {
-                violations.push(format!(
-                    "workspace crate `{from}` has no role: add it to `role_of` in \
-                     crates/data-plane/tests/crate_graph.rs"
-                ));
-            }
+            violations.push(format!(
+                "workspace crate `{from}` has no role: add it to `role_of` in \
+                 crates/data-plane/tests/crate_graph.rs"
+            ));
             continue;
         };
         for dependency in package["dependencies"].as_array().into_iter().flatten() {
@@ -236,13 +223,6 @@ fn crate_graph_violations(
             ));
         }
     }
-    for name in to_delete {
-        if !names.contains(name) {
-            violations.push(format!(
-                "crate `{name}` is gone: delete it from CRATES_TO_DELETE"
-            ));
-        }
-    }
     violations
 }
 
@@ -270,7 +250,7 @@ fn workspace_metadata() -> Value {
 
 #[test]
 fn workspace_crate_graph_follows_the_dependency_rules() {
-    let violations = crate_graph_violations(&workspace_metadata(), EXCEPTIONS, CRATES_TO_DELETE);
+    let violations = crate_graph_violations(&workspace_metadata(), EXCEPTIONS);
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
@@ -344,7 +324,7 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
         package("prometheus_http", &["common", "storage_engine"], &[]),
     ]});
     assert_eq!(
-        crate_graph_violations(&metadata, &[], &[]),
+        crate_graph_violations(&metadata, &[]),
         vec![
             "forbidden [dependencies] edge ingest_engine -> query_engine: \
              the two engines never depend on each other"
@@ -366,7 +346,7 @@ fn checker_allows_ingestion_adapters_only_the_shared_decoding() {
         package("file_ingest", &["victoriametrics_remote_write"], &[]),
     ]});
     assert_eq!(
-        crate_graph_violations(&metadata, &[], &[]),
+        crate_graph_violations(&metadata, &[]),
         vec![
             "forbidden [dependencies] edge file_ingest -> victoriametrics_remote_write: \
              an ingestion adapter depends only on common and prometheus_remote_write"
@@ -390,7 +370,7 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
         package("clickhouse_http", &["common", "asap-planner"], &["planner"]),
     ]});
     assert_eq!(
-        crate_graph_violations(&metadata, &[], &[]),
+        crate_graph_violations(&metadata, &[]),
         vec![
             "forbidden [dependencies] edge clickhouse_http -> asap-planner: \
              only the crates that need a pinned external crate use it"
@@ -403,7 +383,7 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
 }
 
 #[test]
-fn checker_rejects_an_unclassified_crate_and_stale_list_entries() {
+fn checker_rejects_an_unclassified_crate_and_a_stale_exception() {
     let metadata = serde_json::json!({"packages": [
         package("common", &["asap-planner"], &[]),
         package("new_crate", &[], &[]),
@@ -413,14 +393,13 @@ fn checker_rejects_an_unclassified_crate_and_stale_list_entries() {
         ("storage_engine", "asap_sketchlib"),
     ];
     assert_eq!(
-        crate_graph_violations(&metadata, &exceptions, &["elastic_http"]),
+        crate_graph_violations(&metadata, &exceptions),
         vec![
             "workspace crate `new_crate` has no role: add it to `role_of` in \
              crates/data-plane/tests/crate_graph.rs"
                 .to_string(),
             "exception storage_engine -> asap_sketchlib is no longer needed: delete it from EXCEPTIONS"
                 .to_string(),
-            "crate `elastic_http` is gone: delete it from CRATES_TO_DELETE".to_string(),
         ]
     );
 }

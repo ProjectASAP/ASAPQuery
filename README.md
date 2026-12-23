@@ -378,8 +378,9 @@ differently from ClickHouse.
 forwards every ClickHouse query the plan does not answer to that server (a
 query received by `GET` is sent by `GET`, which ClickHouse runs
 read-only); without it they are refused (501 with the reason, as ASAPQuery
-answers a query it does not support), in forward mode too. `--elastic-url URL` (with `--elastic-index`) serves
-Elasticsearch's routes, `POST /_sql` and `POST /_search`, all forwarded.
+answers a query it does not support), in forward mode too.
+Elasticsearch's query routes are not served: Elasticsearch DSL is outside
+v1.
 Forwarded queries carry the client's credentials (`Authorization`; for
 ClickHouse also `X-ClickHouse-User` and `X-ClickHouse-Key`, or `user` and
 `password` in the URL), and the server's answer is returned as is
@@ -429,7 +430,6 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/adapters/ingestion-adapter/file-ingest/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
 | `crates/adapters/ingestion-adapter/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
 | `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
-| `crates/adapters/query-adapter/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |
 | `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server; ASAPQuery's RQE trees (`rqe`), `POST /api/v1/rqe_query` |
 | `eval/` | comparisons with other systems and the live demo; see [eval/README.md](eval/README.md) |
 | `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, exporters and Grafana for the demo and the comparisons |
