@@ -18,10 +18,10 @@ and `../autosketch-vs-asap-synthetic-sla/`), as run on 2026-10-08.
 - sketch-bench#213 (2026-10-14) appended the denser grid's new configs to both curve
   directories: KLL `k` ∈ {25, 100, 400} and DDSketch α = 0.1, measured alone
   (`study_saturation.py --sketches/--configs`) and merged with
-  `sketch-bench/scripts/merge_study_parts.py`, which refuses a point measured twice. Their
+  `sketch-bench/scripts/studies/merge_study_parts.py`, which refuses a point measured twice. Their
   raw records are `raw/dense_*`.
 - `tables/`: the synthetic mixed-set workloads from
-  `sketch-bench/scripts/export_autosketch_eval_table.py --synthetic --keep-duplicate-queries` (RQEs, streams,
+  `sketch-bench/scripts/studies/export_autosketch_eval_table.py --synthetic --keep-duplicate-queries` (RQEs, streams,
   targets, data shapes) and `plan.tsv` (one run per table).
 
 AutoSketch's measured benchmark times are next to each figure's results

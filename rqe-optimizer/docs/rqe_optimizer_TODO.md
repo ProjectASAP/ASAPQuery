@@ -30,7 +30,7 @@ implemented, what is next, and what is intentionally deferred.
   counts, per-RQE eligibility, and the Cartesian mapping-space size.
 - Streaming mode reports periodic throughput and frontier-size progress, and
   can print initial example mappings.
-- `sketch-bench/scripts/study_saturation.py --phase optimizer-cost` measures the cost
+- `sketch-bench/scripts/studies/study_saturation.py --phase optimizer-cost` measures the cost
   table used by `small_problem` (sketch-bench#174), without changing ASAPQuery's
   exporter.
 - The MILP uses HiGHS to minimize `Objective::AUCCost { w_cpu, w_mem }`,

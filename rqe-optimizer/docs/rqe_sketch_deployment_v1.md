@@ -22,7 +22,7 @@ and per-RAQE latency.
 - **Cost table**: per configuration, measured memory per instance, CPU per
   insert, merge and query, and accuracy in its named `accuracy_metric`.
   Measured by
-  [`sketch-bench/scripts/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/study_saturation.py).
+  [`sketch-bench/scripts/studies/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/studies/study_saturation.py).
 - **Window**: the interval `[k × y, k × y + x)` an instance covers; `x` is the
   window size and `y` the slide.
 - **Instance**: one sketch or accumulator object holding one group's samples
@@ -73,7 +73,7 @@ lambda(metric) = card(metric.labels) / scrape_interval      samples/second
 `validate_facts` reports every missing or inconsistent fact up front.
 
 The cost table, measured by
-[`sketch-bench/scripts/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/study_saturation.py)
+[`sketch-bench/scripts/studies/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/studies/study_saturation.py)
 (sketch-bench#174), gives for each configuration:
 
 - memory per instance;
