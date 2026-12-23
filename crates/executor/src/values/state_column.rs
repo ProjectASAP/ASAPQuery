@@ -54,12 +54,12 @@ pub(crate) enum StateStorage {
 }
 
 /// The exact records of one column, each stored in the size its family
-/// needs (a MAX in 8 bytes and a validity bit, not in the 56 bytes of the
+/// needs (a MAX in 8 bytes and a validity bit, not in the size of the
 /// largest [`ScalarState`]), in buffers of exactly the column's length.
 /// [`Self::get`] gives record `index` back as a [`ScalarState`].
 pub(crate) enum ExactRecords {
-    /// SUM: the compensated sum and whether any sample was added.
-    Sum(Box<[(f64, f64, bool)]>),
+    /// SUM: its three words ([`ScalarState::sum_to_words`]).
+    Sum(Box<[[u64; 3]]>),
     /// COUNT.
     Count(Box<[u64]>),
     /// MIN; absent while empty.
@@ -130,14 +130,7 @@ impl ExactRecords {
             ExactKind::Sum => Self::Sum(
                 states
                     .into_iter()
-                    .map(|state| match state {
-                        ScalarState::Sum {
-                            sum,
-                            compensation,
-                            seen,
-                        } => (sum, compensation, seen),
-                        _ => wrong(),
-                    })
+                    .map(|state| state.sum_to_words().unwrap_or_else(wrong))
                     .collect(),
             ),
             ExactKind::Count => Self::Count(
@@ -201,14 +194,7 @@ impl ExactRecords {
     /// Record `index`.
     pub(crate) fn get(&self, index: usize) -> ScalarState {
         match self {
-            Self::Sum(records) => {
-                let (sum, compensation, seen) = records[index];
-                ScalarState::Sum {
-                    sum,
-                    compensation,
-                    seen,
-                }
-            }
+            Self::Sum(records) => ScalarState::sum_from_words(records[index]),
             Self::Count(records) => ScalarState::Count(records[index]),
             Self::Min(records) => ScalarState::Min(records.get(index)),
             Self::Max(records) => ScalarState::Max(records.get(index)),

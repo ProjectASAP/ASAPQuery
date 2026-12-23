@@ -19,7 +19,7 @@
 //! older format refuse them instead of misreading them.
 
 use crate::operators::aggregate::running::RunningAvg;
-use crate::summary_kernels::exact::ScalarState;
+use crate::summary_kernels::exact::{ScalarState, SUM_INTEGER, SUM_SEEN};
 use crate::summary_kernels::increase::IncreaseAccumulator;
 use crate::summary_kernels::{
     CountMinSketchAccumulator, DDSketchAccumulator, DatasketchesKLLAccumulator,
@@ -410,7 +410,7 @@ pub(crate) fn state_view_bytes(
 ///
 /// | kind | words |
 /// |---|---|
-/// | SUM | `sum`, `compensation` (f64), `seen` (presence word, last) |
+/// | SUM | `sum`, `compensation` (f64), or once it holds only Int64 values `integer_sum` (i128, low word first); flags word (bit 0: a value was added; bit 1: the first two words are `integer_sum`) |
 /// | COUNT | `count` (u64) |
 /// | MIN, MAX | presence word, `value` (f64) |
 /// | counter (rate, increase) | presence word, `starting_value` (f64), `starting_timestamp` (i64), `last_seen_value` (f64), `last_seen_timestamp` (i64), `reset_correction` (f64), `sample_count` (u64) |
@@ -420,20 +420,18 @@ pub(crate) fn state_view_bytes(
 ///
 /// A counter's sixth word is its reset correction, the sum of the values
 /// before its resets (state format 2; in format 1 it held the counter's
-/// whole increase). Changing what any word means bumps
+/// whole increase). A SUM's flags word and integer sum are state format 3
+/// (in format 2 the word was a presence word and an Int64 value was added
+/// to the Float64 sum). Changing what any word means bumps
 /// [`STATE_FORMAT_VERSION`].
 pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
     let mut out = Vec::with_capacity(56);
     let mut word = |value: u64| out.extend_from_slice(&value.to_le_bytes());
     match record {
-        ScalarState::Sum {
-            sum,
-            compensation,
-            seen,
-        } => {
-            word(sum.to_bits());
-            word(compensation.to_bits());
-            word(u64::from(*seen));
+        ScalarState::Sum { .. } => {
+            for sum_word in record.sum_to_words().expect("a SUM state") {
+                word(sum_word);
+            }
         }
         ScalarState::Count(count) => word(*count),
         ScalarState::Min(value) | ScalarState::Max(value) => {
@@ -492,8 +490,8 @@ fn record_size(kind: ExactKind) -> usize {
 /// The byte offsets of a record's presence words, each 0 or 1.
 fn presence_offsets(kind: ExactKind) -> &'static [usize] {
     match kind {
-        ExactKind::Sum => &[16],
-        ExactKind::Count => &[],
+        // A SUM's last word is a flags word ([`exact_record_bytes`]).
+        ExactKind::Sum | ExactKind::Count => &[],
         ExactKind::Avg => &[],
         ExactKind::Min | ExactKind::Max | ExactKind::Counter | ExactKind::Last => &[0],
         ExactKind::IRate => &[0, 24],
@@ -543,6 +541,7 @@ impl MappedRecords {
             presence_offsets(kind)
                 .iter()
                 .any(|&at| u64_at(record, at) > 1)
+                || kind == ExactKind::Sum && u64_at(record, 16) > SUM_SEEN | SUM_INTEGER
         }) {
             return Err(invalid(format!("{kind:?} record {index} is malformed")));
         }
@@ -564,11 +563,11 @@ impl MappedRecords {
         let record = self.record_bytes(index);
         let present = |at: usize| u64_at(record, at) == 1;
         match self.kind {
-            ExactKind::Sum => ScalarState::Sum {
-                sum: f64_at(record, 0),
-                compensation: f64_at(record, 8),
-                seen: present(16),
-            },
+            ExactKind::Sum => ScalarState::sum_from_words([
+                u64_at(record, 0),
+                u64_at(record, 8),
+                u64_at(record, 16),
+            ]),
             ExactKind::Count => ScalarState::Count(u64_at(record, 0)),
             ExactKind::Min => ScalarState::Min(present(0).then(|| f64_at(record, 8))),
             ExactKind::Max => ScalarState::Max(present(0).then(|| f64_at(record, 8))),
@@ -1107,11 +1106,25 @@ mod tests {
                     ScalarState::Sum {
                         sum: 7.25,
                         compensation: -1e-17,
+                        integer_sum: 0,
                         seen: true,
                     },
                     ScalarState::Sum {
                         sum: 0.0,
                         compensation: 0.0,
+                        integer_sum: i128::from(i64::MAX) * 3 + 1,
+                        seen: true,
+                    },
+                    ScalarState::Sum {
+                        sum: 0.0,
+                        compensation: 0.0,
+                        integer_sum: -1,
+                        seen: true,
+                    },
+                    ScalarState::Sum {
+                        sum: 0.0,
+                        compensation: 0.0,
+                        integer_sum: 0,
                         seen: false,
                     },
                 ],

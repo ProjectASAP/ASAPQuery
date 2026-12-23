@@ -25,7 +25,8 @@ use crate::stages::LogicalProperties;
 /// |---|---|
 /// | 1 | states as first written (a counter's sixth word, JSON `total_increase`, is its whole increase) |
 /// | 2 | a counter's sixth word, JSON `reset_correction`, is the sum of the values before its resets |
-pub const STATE_FORMAT_VERSION: u32 = 2;
+/// | 3 | a SUM keeps the exact integer sum of Int64 values (JSON `integer_sum`; its record's last word is a flags word) |
+pub const STATE_FORMAT_VERSION: u32 = 3;
 
 /// What a view's stored state is, in any plan and process, from the view
 /// node alone: what it computes (`definition_id`), the format its state is

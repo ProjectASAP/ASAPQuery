@@ -26,7 +26,7 @@
             }
           }
         },
-        "state_format_version": 2,
+        "state_format_version": 3,
         "window": {
           "tumbling": {
             "width_ms": 1000
@@ -55,7 +55,7 @@
         "logical_properties": {
           "parameters": null
         },
-        "state_format_version": 2,
+        "state_format_version": 3,
         "window": {
           "tumbling": {
             "width_ms": 5000
@@ -86,7 +86,7 @@
         "logical_properties": {
           "parameters": null
         },
-        "state_format_version": 2,
+        "state_format_version": 3,
         "window": {
           "tumbling": {
             "width_ms": 60000

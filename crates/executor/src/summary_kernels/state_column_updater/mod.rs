@@ -414,8 +414,12 @@ impl StateColumnUpdater {
                         states[index].update(*value, timestamp_ms);
                     }
                     (ScalarState::Count(_), _) => states[index].update(0.0, timestamp_ms),
-                    // An Int64 (a SQL integer column's sum, min or max) as
-                    // its exact Float64; beyond ±2^53 it has none.
+                    // An Int64 column's sum, exact in its integer sum.
+                    (ScalarState::Sum { .. }, Value::Int64(value)) => states[index]
+                        .update_integer(*value)
+                        .map_err(operator_error)?,
+                    // An Int64 (a SQL integer column's min or max) as its
+                    // exact Float64; beyond ±2^53 it has none.
                     (_, Value::Int64(value)) if value.unsigned_abs() <= 1 << 53 => {
                         let value = *value as f64;
                         super::factory::exact_accumulator_input(value).map_err(operator_error)?;

@@ -14,9 +14,14 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 /// allocation, so a column of them is one contiguous buffer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum ScalarState {
+    /// SQL `SUM` and PromQL `sum`: a compensated sum of the Float64 values
+    /// and an exact sum of the Int64 values (an Int64 column's sum), and
+    /// whether any value was added. One state takes values of one column,
+    /// so one of the two sums stays zero.
     Sum {
         sum: f64,
         compensation: f64,
+        integer_sum: i128,
         seen: bool,
     },
     Count(u64),
@@ -179,6 +184,7 @@ impl ExactAccumulator {
             SummaryFamilyType::ExactAggregate(K::Sum, P::Sum) => ScalarState::Sum {
                 sum: 0.0,
                 compensation: 0.0,
+                integer_sum: 0,
                 seen: false,
             },
             SummaryFamilyType::ExactAggregate(K::Count, P::Count) => ScalarState::Count(0),
@@ -275,6 +281,7 @@ impl ScalarState {
                 sum,
                 compensation,
                 seen,
+                ..
             } => {
                 compensated_add(sum, compensation, value);
                 *seen = true;
@@ -313,6 +320,92 @@ impl ScalarState {
         }
     }
 
+    /// Add one Int64 sample to a SUM's exact integer sum. An error when the
+    /// state is not a SUM, or when the sum leaves `i128` (after more than
+    /// 2^64 values).
+    pub(crate) fn update_integer(&mut self, value: i64) -> Result<(), Error> {
+        let ScalarState::Sum {
+            integer_sum, seen, ..
+        } = self
+        else {
+            return Err("an exact Int64 sum update requires a SUM state".into());
+        };
+        *integer_sum = integer_sum
+            .checked_add(i128::from(value))
+            .ok_or("integer aggregate overflow")?;
+        *seen = true;
+        Ok(())
+    }
+
+    /// A SUM as three words, as a state column and a view record keep it:
+    /// the compensated Float64 sum and its compensation, or the exact
+    /// integer sum (low word first) when only Int64 values were added; then
+    /// a flags word, [`SUM_SEEN`] and [`SUM_INTEGER`]. A state holding
+    /// both nonzero sums, which one column's values never build, keeps the
+    /// integer sum added to the compensated sum. `None` for any other state.
+    pub(crate) fn sum_to_words(&self) -> Option<[u64; 3]> {
+        let ScalarState::Sum {
+            sum,
+            compensation,
+            integer_sum,
+            seen,
+        } = *self
+        else {
+            return None;
+        };
+        let seen = u64::from(seen) * SUM_SEEN;
+        Some(if integer_sum != 0 && sum == 0.0 && compensation == 0.0 {
+            let bits = integer_sum as u128;
+            [bits as u64, (bits >> 64) as u64, seen | SUM_INTEGER]
+        } else {
+            let (mut sum, mut compensation) = (sum, compensation);
+            if integer_sum != 0 {
+                compensated_add(&mut sum, &mut compensation, integer_sum as f64);
+            }
+            [sum.to_bits(), compensation.to_bits(), seen]
+        })
+    }
+
+    /// The SUM [`Self::sum_to_words`] wrote.
+    pub(crate) fn sum_from_words([low, high, flags]: [u64; 3]) -> Self {
+        let seen = flags & SUM_SEEN != 0;
+        if flags & SUM_INTEGER != 0 {
+            ScalarState::Sum {
+                sum: 0.0,
+                compensation: 0.0,
+                integer_sum: (u128::from(high) << 64 | u128::from(low)) as i128,
+                seen,
+            }
+        } else {
+            ScalarState::Sum {
+                sum: f64::from_bits(low),
+                compensation: f64::from_bits(high),
+                integer_sum: 0,
+                seen,
+            }
+        }
+    }
+
+    /// A SUM's value as an Int64, as SQL types the sum of an Int64 column:
+    /// its exact integer sum, refused when it leaves Int64 or when the
+    /// state also holds Float64 values. `None` for any other state.
+    pub(crate) fn whole_sum(&self) -> Option<Result<i64, String>> {
+        let ScalarState::Sum {
+            sum,
+            compensation,
+            integer_sum,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some(if *sum != 0.0 || *compensation != 0.0 {
+            Err("an Int64 sum holds Float64 values".into())
+        } else {
+            i64::try_from(*integer_sum).map_err(|_| "integer sum overflow".into())
+        })
+    }
+
     /// The population's value; `range_ms` extrapolates a counter, read as
     /// `counter_readout` (a counter needs one). An empty MIN/MAX reads as
     /// `None`.
@@ -323,8 +416,15 @@ impl ScalarState {
     ) -> Result<Option<f64>, Error> {
         match self {
             ScalarState::Sum {
-                sum, compensation, ..
-            } => Ok(Some(sum + compensation)),
+                sum,
+                compensation,
+                integer_sum,
+                ..
+            } => Ok(Some(match *integer_sum {
+                // Not `+ 0.0`, which turns a sum of -0.0 into 0.0.
+                0 => sum + compensation,
+                integer_sum => sum + compensation + integer_sum as f64,
+            })),
             ScalarState::Count(count) => Ok(Some(*count as f64)),
             ScalarState::Min(value) | ScalarState::Max(value) => Ok(*value),
             ScalarState::Counter(Some(counter)) => {
@@ -397,6 +497,11 @@ impl ScalarState {
     }
 }
 
+/// A SUM's flags word ([`ScalarState::sum_to_words`]): a value was added.
+pub(crate) const SUM_SEEN: u64 = 1;
+/// A SUM's flags word: its first two words are its exact integer sum.
+pub(crate) const SUM_INTEGER: u64 = 2;
+
 // Kahan-Neumaier addition, clearing the correction when the running sum is infinite.
 fn compensated_add(sum: &mut f64, compensation: &mut f64, value: f64) {
     let next = *sum + value;
@@ -416,11 +521,13 @@ fn merge_scalar(left: &ScalarState, right: &ScalarState) -> Result<ScalarState, 
             ScalarState::Sum {
                 sum: a,
                 compensation: ac,
+                integer_sum: a_integer,
                 seen: a_seen,
             },
             ScalarState::Sum {
                 sum: b,
                 compensation: bc,
+                integer_sum: b_integer,
                 seen: b_seen,
             },
         ) => {
@@ -430,6 +537,9 @@ fn merge_scalar(left: &ScalarState, right: &ScalarState) -> Result<ScalarState, 
             ScalarState::Sum {
                 sum,
                 compensation,
+                integer_sum: a_integer
+                    .checked_add(*b_integer)
+                    .ok_or("integer aggregate overflow")?,
                 seen: *a_seen || *b_seen,
             }
         }
@@ -717,6 +827,27 @@ mod tests {
         assert!(serde_json::from_str::<ExactAccumulator>(&increase_state).is_err());
     }
 
+    // A stored Int64 sum keeps its exact integer sum beyond 2^64 through
+    // JSON and MessagePack, as a state object is persisted.
+    #[test]
+    fn stored_integer_sum_round_trips() {
+        let mut state = ExactAccumulator::new(sum(), false).unwrap();
+        for _ in 0..3 {
+            state.scalar.update_integer(i64::MAX).unwrap();
+        }
+        let json: ExactAccumulator =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        let msgpack: ExactAccumulator =
+            rmp_serde::from_slice(&rmp_serde::to_vec_named(&state).unwrap()).unwrap();
+        for restored in [json, msgpack] {
+            assert!(matches!(
+                restored.scalar,
+                ScalarState::Sum { integer_sum, seen: true, .. }
+                    if integer_sum == 3 * i128::from(i64::MAX)
+            ));
+        }
+    }
+
     // Decoding rejects population states that differ from the declared family.
     #[test]
     fn decode_rejects_state_of_another_family() {
@@ -732,6 +863,7 @@ mod tests {
             scalar: ScalarState::Sum {
                 sum: 0.0,
                 compensation: 0.0,
+                integer_sum: 0,
                 seen: false,
             },
             keyed: Some(HashMap::from([(key, ScalarState::Max(Some(1.0)))])),
@@ -747,6 +879,7 @@ mod tests {
             scalar: ScalarState::Sum {
                 sum: 0.0,
                 compensation: 0.0,
+                integer_sum: 0,
                 seen: false,
             },
             keyed: None,

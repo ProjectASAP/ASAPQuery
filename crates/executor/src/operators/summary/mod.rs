@@ -437,8 +437,9 @@ impl Operator {
 impl Operator {
     /// This exact SUM, MIN or MAX evaluation ([`Self::evaluation`] of an
     /// exact family) with an Int64 value, as SQL types the aggregate of an
-    /// Int64 column. Execution refuses a value that is not a whole number
-    /// within ±2^53 (beyond it the state's Float64 is not exact).
+    /// Int64 column. Execution refuses a sum outside Int64, and a min or max
+    /// that is not a whole number within ±2^53 (beyond it the state's
+    /// Float64 is not exact).
     pub fn with_whole_exact_value(mut self) -> Result<Self, Error> {
         use planner_types::summary_type::ExactKind;
         let Kind::Evaluation {
@@ -1511,12 +1512,18 @@ fn evaluate_states(
                 "evaluation differs from Planner exact family".into(),
             ));
         }
+        // An Int64 sum (`with_whole_exact_value`): its exact integer sum.
+        if let Some(sum) = record.whole_sum().filter(|_| integral) {
+            return sum
+                .map(|sum| Some(Value::Int64(sum)))
+                .map_err(Error::Operator);
+        }
         match record
             .evaluation(evaluation.counter_readout, range_ms)
             .map_err(|e| Error::Operator(e.to_string()))?
         {
-            // An Int64 sum, min or max (`with_whole_exact_value`): its
-            // Float64 is exact only as a whole number within ±2^53.
+            // An Int64 min or max (`with_whole_exact_value`): its Float64
+            // is exact only as a whole number within ±2^53.
             Some(value) if integral => {
                 if value.fract() != 0.0 || value.abs() > 9.007_199_254_740_992e15 {
                     return Err(Error::Operator(format!(
