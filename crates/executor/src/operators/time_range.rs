@@ -59,6 +59,22 @@ impl Operator {
         })
     }
 
+    /// This range window over a time series with its stale markers kept as
+    /// rows: the range a latest sample that a stale marker ends
+    /// (`ExactKind::LastOrStaleMarker`) is built from.
+    pub fn keeping_stale_markers(mut self) -> Result<Self, Error> {
+        let Kind::TimeRange {
+            sample_value,
+            latest_per_series: None,
+            ..
+        } = &mut self.kind
+        else {
+            return Err(invalid("only a range window keeps stale markers"));
+        };
+        *sample_value = None;
+        Ok(self)
+    }
+
     /// This range window, or this range function over one, read under `@
     /// at_ms`: in a query run its window ends its offset before `at_ms`,
     /// whatever the evaluation time (an ingestion run keeps the window

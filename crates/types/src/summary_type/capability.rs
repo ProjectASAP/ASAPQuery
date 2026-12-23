@@ -485,7 +485,10 @@ impl SummaryTypeCapability {
                 ExactKind::Min | ExactKind::Max | ExactKind::Avg => {
                     (vec![KeyValue, GroupKeySubset], false)
                 }
-                ExactKind::Counter | ExactKind::IRate | ExactKind::Last => (vec![], false),
+                ExactKind::Counter
+                | ExactKind::IRate
+                | ExactKind::Last
+                | ExactKind::LastOrStaleMarker => (vec![], false),
             };
             return vec![ReadoutCapability {
                 readout: Readout::FinalizedValue,
@@ -599,7 +602,7 @@ impl SummaryTypeCapability {
                     E::IRate => (None, &[]),
                     // The later of two windows' latest samples is their
                     // union's: windows of one series merge in any order.
-                    E::Last => (Some(DisjointInTime), &[]),
+                    E::Last | E::LastOrStaleMarker => (Some(DisjointInTime), &[]),
                 },
                 // A sketch algorithm's row is sketchlib's. HydraKLL merges as
                 // that row says: `Hydra::merge` requires the same k and m and

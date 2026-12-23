@@ -274,6 +274,11 @@ pub(super) fn aggregate_coverage<'m>(
             else {
                 return Err(CoverageError::NoCoverage);
             };
+            // A latest sample that a stale marker ends is no aggregate a
+            // front end writes (`last_over_time` skips stale markers).
+            if *kind == ExactKind::LastOrStaleMarker {
+                return Err(CoverageError::NoCoverage);
+            }
             // The aggregate as the front ends write it: its measure reads
             // the sample value as no column. A state of an input that is no
             // column computes no aggregate, unless it counts rows.

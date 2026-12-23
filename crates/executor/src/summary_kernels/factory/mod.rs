@@ -8,7 +8,7 @@ use crate::summary_kernels::{
 use crate::values::is_stale_marker;
 use crate::AggregateCore;
 use planner_types::ir::schema::FieldDataType as SummaryFamilyType;
-use planner_types::summary_type::{SketchAlgorithm, SketchParams};
+use planner_types::summary_type::{ExactKind, SketchAlgorithm, SketchParams};
 
 /// `update_single` for a keyed updater, which takes only `update_keyed`.
 macro_rules! keyed_updater_refuses_update_single {
@@ -100,16 +100,23 @@ pub(crate) fn finite_input(value: f64) -> Result<(), String> {
     }
 }
 
-/// The input rule of an exact accumulator: any value but a stale marker
-/// ([`not_a_stale_marker`]), with PromQL's semantics, since a sample may be
+/// The input rule of an exact accumulator of `family`: any value but a
+/// stale marker ([`not_a_stale_marker`]), which only a latest sample that
+/// a stale marker ends (`ExactKind::LastOrStaleMarker`) takes, with PromQL's semantics, since a sample may be
 /// NaN or infinite (a summary quantile with no observations exports NaN;
 /// `q / 0` upstream is +Inf): a sum that sees NaN, or +Inf and -Inf, is
 /// NaN; a count counts the value; min and max skip NaN unless every value
 /// is NaN; a counter's rate or increase is NaN when its first or last
 /// sample is, and a NaN between them is never a reset (`IncreaseAccumulator`);
 /// an `irate` over a NaN is NaN.
-pub(crate) fn exact_accumulator_input(value: f64) -> Result<(), String> {
-    not_a_stale_marker(value)
+pub(crate) fn exact_accumulator_input(
+    family: &SummaryFamilyType,
+    value: f64,
+) -> Result<(), String> {
+    match family {
+        SummaryFamilyType::ExactAggregate(ExactKind::LastOrStaleMarker, _) => Ok(()),
+        _ => not_a_stale_marker(value),
+    }
 }
 
 /// An error when `value` is a Prometheus stale marker. A stale marker ends
@@ -648,7 +655,7 @@ struct PlannerExactUpdater {
 }
 impl AccumulatorUpdater for PlannerExactUpdater {
     fn validate_single_input(&self, value: f64) -> Result<(), String> {
-        exact_accumulator_input(value)
+        exact_accumulator_input(self.acc.family(), value)
     }
     fn update_single(&mut self, value: f64, timestamp: i64) -> Result<(), String> {
         self.acc.update(None, value, timestamp);

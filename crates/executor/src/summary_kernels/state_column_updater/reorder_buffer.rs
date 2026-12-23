@@ -112,7 +112,8 @@ impl StateColumnUpdater {
         else {
             return Err(operator_error("summary update requires Float64"));
         };
-        super::super::factory::exact_accumulator_input(*value).map_err(operator_error)?;
+        super::super::factory::exact_accumulator_input(&self.family, *value)
+            .map_err(operator_error)?;
         let index = group as usize;
         let Some(CounterOrder {
             latest_applied_ms,

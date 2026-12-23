@@ -882,6 +882,87 @@ async fn instant_selector_shapes_answer_from_views_without_raw_samples() {
     }
 }
 
+/// Prometheus' stale marker, the NaN that ends a series.
+const STALE_MARKER: f64 = f64::from_bits(0x7ff0_0000_0000_0002);
+
+/// An instant selector served from a latest-sample state ends a series at
+/// its stale marker, as the raw-sample plan does (#1659), and of a stale
+/// marker and a value at one time keeps the first (#1689). Over
+/// [`instant_samples`] plus, in the 1 s lookback, series `h` (5 at T -
+/// 800 ms, then a stale marker at T - 200 ms: ended), `i` (a stale marker,
+/// then 7, both at T - 500 ms: ended) and `j` (7, then a stale marker,
+/// both at T - 500 ms: 7). `last_over_time` still skips the stale marker
+/// (`h` answers 5).
+#[tokio::test]
+async fn instant_selector_from_a_latest_sample_state_ends_a_series_at_its_stale_marker() {
+    let mut samples = instant_samples();
+    for (instance, timestamp_ms, value) in [
+        ("h", EVALUATION_MS - 800, 5.0),
+        ("h", EVALUATION_MS - 200, STALE_MARKER),
+        ("i", EVALUATION_MS - 500, STALE_MARKER),
+        ("i", EVALUATION_MS - 500, 7.0),
+        ("j", EVALUATION_MS - 500, 7.0),
+        ("j", EVALUATION_MS - 500, STALE_MARKER),
+    ] {
+        samples.push(sample(
+            "m",
+            &[("instance", instance), ("job", "x")],
+            timestamp_ms,
+            value,
+        ));
+    }
+    let without_raw_samples = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let raw_scan = DeploymentCapabilities {
+        excluded_candidates: [ExactKind::Last, ExactKind::LastOrStaleMarker]
+            .map(|kind| CandidateExclusion {
+                summary_family: Some(SummaryFamily::Exact(kind)),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..DeploymentCapabilities::default()
+    };
+    let instances = |answers: &[Answer]| -> Vec<String> {
+        answers
+            .iter()
+            .map(|(labels, _)| labels["instance"].clone())
+            .collect()
+    };
+    for query in [
+        "sum(m)",
+        "count by (job) (m)",
+        "topk(20, m)",
+        "last_over_time(m[5s])",
+    ] {
+        let expected = installed_answers(&plan_instant_query(query, &raw_scan).await, &samples);
+        let without_raw = plan_instant_query(query, &without_raw_samples).await;
+        assert!(
+            without_raw.raw_data_retention().unwrap().is_empty(),
+            "{query}: no raw samples kept"
+        );
+        if query == "topk(20, m)" {
+            assert_eq!(
+                instances(&expected[0]),
+                ["a", "b", "c", "d", "g", "j"],
+                "{expected:?}"
+            );
+        }
+        if query.starts_with("last_over_time") {
+            let h = expected[0]
+                .iter()
+                .find(|(labels, _)| labels["instance"] == "h");
+            assert_eq!(h.map(|(_, value)| *value), Some(5.0), "{expected:?}");
+        }
+        assert_eq!(
+            installed_answers(&without_raw, &samples),
+            expected,
+            "{query}"
+        );
+    }
+}
+
 /// A PromQL count's values are Int64: the aggregations and rankings over
 /// a `count by`, and its arithmetic with a scalar, plan without raw
 /// samples and answer as the plan that scans the raw samples does. Over

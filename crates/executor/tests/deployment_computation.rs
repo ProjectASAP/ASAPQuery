@@ -298,3 +298,160 @@ fn population_sums_and_averages_are_compensated() {
         );
     }
 }
+
+// A per-series latest-sample state that a stale marker ends
+// (`LastOrStaleMarker`), built at query time over the series a free
+// variable selects (`Semi(TimeRange(Scan m), FreeVariableRelation(q.J))`),
+// reads its range with stale markers and keeps the selection: with `$J`
+// bound to job `api`, series `a` (4, then a stale marker) has ended, `b`
+// answers 7, and `d` (job `db`) is not selected.
+#[test]
+fn a_latest_sample_state_over_a_free_variable_selection_ends_a_series_at_its_stale_marker() {
+    use asap_executor::sources::BoundFreeVariableRelations;
+    use planner_types::ir::operator::arguments::JoinKind;
+    use planner_types::ir::operator::Reduction;
+    use planner_types::ir::scalar::{
+        ColumnRef, CompareOpKind, ExprSemantics, Predicate, ScalarExpr,
+    };
+    use planner_types::ir::{
+        ASAPOp, FreeVariableId, NonASAPOp, Operator, OperatorNode, TimeRangeKind,
+    };
+    use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
+    let stale = f64::from_bits(0x7ff0_0000_0000_0002);
+    // `sum by (job) (m)`'s selector: a 60 s instant window over `m` with
+    // its `job` label; its scan.
+    let lowered = planner_types::ir::schema::series_identity::with_promql_series_identity(&lower(
+        "sum by (job) (m)",
+    ))
+    .unwrap();
+    let selector = lowered.children()[0].clone();
+    let NonASAPOp::TimeRange { range, .. } = selector.expect_non_asap() else {
+        panic!("{selector:?}")
+    };
+    let scan = selector.children()[0].clone();
+    let job = scan
+        .schema
+        .fields
+        .iter()
+        .position(|f| f.name == "job")
+        .unwrap();
+    let width = scan.schema.fields.len();
+    let node = |operator| OperatorNode::new_shared(operator).unwrap();
+    let window = node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: range.clone(),
+        kind: TimeRangeKind::Range,
+        child: scan.clone(),
+    }));
+    let jobs = Schema::new(vec![Field::plain("job", DataType::Utf8, false)]);
+    let selected = node(Operator::NonASAP(NonASAPOp::Join {
+        kind: JoinKind::Semi,
+        pred: Predicate(ScalarExpr::Compare {
+            left: Box::new(ScalarExpr::Column(job)),
+            op: CompareOpKind::Eq,
+            right: Box::new(ScalarExpr::Column(width)),
+            semantics: ExprSemantics::Promql,
+        }),
+        left: window,
+        right: node(Operator::NonASAP(NonASAPOp::FreeVariableRelation {
+            id: FreeVariableId::new("q.J"),
+            schema: jobs.clone(),
+        })),
+    }));
+    // The finalized state, its build filtered by `filter`.
+    let finalized = |filter: Option<Predicate>| {
+        let build = node(Operator::ASAP(ASAPOp::SummaryAgg {
+            child: selected.clone(),
+            summary_type: FieldDataType::ExactAggregate(
+                ExactKind::LastOrStaleMarker,
+                ExactParams::LastOrStaleMarker,
+            ),
+            input: SummaryUpdate::column(ColumnRef::SampleValue),
+            reduction: Reduction::PerEntity,
+            filter,
+        }));
+        let finalize = node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
+            child: build,
+            counter_readout: None,
+        }));
+        planner_types::test_support::forwarders::physical_asap_dag_at_query_time(&finalize).unwrap()
+    };
+    // A filtered build would read its range without stale markers: refused.
+    let filtered = finalized(Some(Predicate(ScalarExpr::Compare {
+        left: Box::new(ScalarExpr::Column(job)),
+        op: CompareOpKind::Eq,
+        right: Box::new(ScalarExpr::Literal(
+            planner_types::ir::scalar::ScalarValue::Utf8("api".into()),
+        )),
+        semantics: ExprSemantics::Promql,
+    })));
+    let refused = compile(&filtered, &[], &[filtered.roots[0] as u64]).err();
+    assert!(
+        refused
+            .as_ref()
+            .is_some_and(|error| error.to_string().contains("per series, unfiltered")),
+        "{refused:?}"
+    );
+    let dag = finalized(None);
+    let program = compile(&dag, &[], &[dag.roots[0] as u64]).unwrap();
+    let schema = Arc::new(scan.schema.clone());
+    let rows = [
+        ("api", "a", 10_000, 4.0),
+        ("api", "a", 50_000, stale),
+        ("api", "b", 40_000, 7.0),
+        ("db", "d", 20_000, 5.0),
+    ]
+    .map(|(job, instance, at, value)| {
+        let labels = BTreeMap::from([
+            ("__name__".to_string(), "m".to_string()),
+            ("job".into(), job.to_string()),
+            ("instance".into(), instance.to_string()),
+        ]);
+        promql_rows::series_row(&schema, &labels, at, value).unwrap()
+    })
+    .to_vec();
+    let store = InMemoryDataStore::default()
+        .with_raw_data(
+            Source::TimeSeries { metric: "m".into() },
+            schema.clone(),
+            vec![Batch::try_new(schema.clone(), rows).unwrap()],
+        )
+        .unwrap();
+    let bound = BoundFreeVariableRelations::new(Arc::new(store)).bind(
+        FreeVariableId::new("q.J"),
+        vec![Batch::try_new(Arc::new(jobs), vec![vec![Value::Utf8("api".into())]]).unwrap()],
+    );
+    // A run's store need not be shared across threads (its streams are
+    // local).
+    #[allow(clippy::arc_with_non_send_sync)]
+    let bound = Arc::new(bound);
+    let physical_dag = program.instantiate(bound).unwrap();
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: 60_000,
+        },
+        Limits::default(),
+    )
+    .unwrap();
+    let values: Vec<Value> = block_on(async {
+        let mut stream = physical_dag
+            .execute(program.roots(), context)
+            .unwrap()
+            .remove(0);
+        let mut values = Vec::new();
+        while let Some(batch) = stream.next().await {
+            values.extend(
+                batch
+                    .unwrap()
+                    .to_rows()
+                    .into_iter()
+                    // Each row's finalized sample, its one Float64 column.
+                    .flat_map(|row| row.into_iter().filter(|v| matches!(v, Value::Float64(_)))),
+            );
+        }
+        values
+    });
+    assert!(
+        matches!(values.as_slice(), [Value::Float64(v)] if *v == 7.0),
+        "{values:?}"
+    );
+}

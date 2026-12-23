@@ -218,6 +218,7 @@ fn exact_states_read_back_in_place() {
         (ExactKind::Counter, ExactParams::Counter),
         (ExactKind::IRate, ExactParams::IRate),
         (ExactKind::Last, ExactParams::Last),
+        (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
     ];
     for (kind, params) in families {
         let family = FieldDataType::ExactAggregate(kind, params);

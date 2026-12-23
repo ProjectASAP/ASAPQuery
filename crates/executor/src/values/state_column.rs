@@ -172,7 +172,7 @@ impl ExactRecords {
                     })
                     .collect(),
             ),
-            ExactKind::Last => Self::LastSample(Optional::of(
+            ExactKind::Last | ExactKind::LastOrStaleMarker => Self::LastSample(Optional::of(
                 states.into_iter().map(|state| match state {
                     ScalarState::LastSample(sample) => sample,
                     _ => wrong(),

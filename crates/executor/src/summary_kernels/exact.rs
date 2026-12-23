@@ -33,7 +33,9 @@ pub(crate) enum ScalarState {
     LastTwoSamples([Option<(i64, f64)>; 2]),
     /// PromQL `last_over_time`: the latest sample, `(time, value)`; of
     /// samples at one time, the first updated or merged, as Prometheus
-    /// keeps a series' first sample at a time and drops the others.
+    /// keeps a series' first sample at a time and drops the others. For
+    /// an instant selector (`ExactKind::LastOrStaleMarker`) it may be a
+    /// stale marker, which ends the series: the population is then absent.
     LastSample(Option<(i64, f64)>),
     /// PromQL `avg` and `avg_over_time`: Prometheus' running mean, a
     /// compensated sum and count that switches to an incremental mean
@@ -194,7 +196,10 @@ impl ExactAccumulator {
             SummaryFamilyType::ExactAggregate(K::IRate, P::IRate) => {
                 ScalarState::LastTwoSamples([None; 2])
             }
-            SummaryFamilyType::ExactAggregate(K::Last, P::Last) => ScalarState::LastSample(None),
+            SummaryFamilyType::ExactAggregate(K::Last, P::Last)
+            | SummaryFamilyType::ExactAggregate(K::LastOrStaleMarker, P::LastOrStaleMarker) => {
+                ScalarState::LastSample(None)
+            }
             SummaryFamilyType::ExactAggregate(K::Avg, P::Avg) => {
                 ScalarState::Avg(RunningAvg::default())
             }
@@ -439,7 +444,9 @@ impl ScalarState {
                 Ok(super::increase::instant_rate(*previous, *last))
             }
             ScalarState::LastTwoSamples(_) => Err("irate population lacks two samples".into()),
-            ScalarState::LastSample(last) => Ok(last.map(|(_, value)| value)),
+            ScalarState::LastSample(last) => Ok(last
+                .map(|(_, value)| value)
+                .filter(|&value| !crate::values::is_stale_marker(value))),
             ScalarState::Avg(average) => Ok((average.count > 0).then(|| average.value())),
         }
     }
@@ -455,6 +462,13 @@ impl ScalarState {
             }
             _ => false,
         }
+    }
+
+    /// Whether this is a latest sample that is a stale marker
+    /// (`ExactKind::LastOrStaleMarker`): its series has ended, so PromQL
+    /// omits it.
+    pub(crate) fn ended_by_stale_marker(&self) -> bool {
+        matches!(self, ScalarState::LastSample(Some((_, value))) if crate::values::is_stale_marker(*value))
     }
 
     /// The earliest sample time of a counter; `None` otherwise.
@@ -753,6 +767,38 @@ mod tests {
         let mut merged = last_window(&[(3_000, 7.0)]);
         merged.merge_from(&last_window(&[(3_000, 8.0)])).unwrap();
         assert_eq!(last(&merged), Some(7.0));
+    }
+
+    // A `LastOrStaleMarker` state whose latest sample is a stale marker
+    // answers no value: after the value (5 then a stale marker), merged
+    // with an older window, and first at one time (a stale marker then 7).
+    // A value first at one time (7 then a stale marker) answers.
+    #[test]
+    fn a_stale_marker_as_the_latest_sample_ends_the_series() {
+        let stale = f64::from_bits(crate::values::STALE_MARKER);
+        let family = SummaryFamilyType::ExactAggregate(
+            ExactKind::LastOrStaleMarker,
+            ExactParams::LastOrStaleMarker,
+        );
+        let window = |samples: &[(i64, f64)]| {
+            let mut state = ExactAccumulator::new(family.clone(), false).unwrap();
+            for &(time, value) in samples {
+                state.update(None, value, time);
+            }
+            state
+        };
+        let read = |state: &ExactAccumulator| {
+            state
+                .evaluation(ExactKind::LastOrStaleMarker, None, None, None)
+                .unwrap()
+        };
+        let ended = window(&[(1_000, 5.0), (2_000, stale)]);
+        assert_eq!(read(&ended), None);
+        let mut merged = window(&[(500, 4.0)]);
+        merged.merge_from(&ended).unwrap();
+        assert_eq!(read(&merged), None);
+        assert_eq!(read(&window(&[(1_000, stale), (1_000, 7.0)])), None);
+        assert_eq!(read(&window(&[(1_000, 7.0), (1_000, stale)])), Some(7.0));
     }
 
     /// A `Last` state updated with `samples` in order.

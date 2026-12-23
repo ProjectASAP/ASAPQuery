@@ -482,7 +482,7 @@ fn record_size(kind: ExactKind) -> usize {
         ExactKind::Min | ExactKind::Max => 16,
         ExactKind::Counter => 56,
         ExactKind::IRate => 48,
-        ExactKind::Last => 24,
+        ExactKind::Last | ExactKind::LastOrStaleMarker => 24,
         ExactKind::Avg => 24,
     }
 }
@@ -493,7 +493,11 @@ fn presence_offsets(kind: ExactKind) -> &'static [usize] {
         // A SUM's last word is a flags word ([`exact_record_bytes`]).
         ExactKind::Sum | ExactKind::Count => &[],
         ExactKind::Avg => &[],
-        ExactKind::Min | ExactKind::Max | ExactKind::Counter | ExactKind::Last => &[0],
+        ExactKind::Min
+        | ExactKind::Max
+        | ExactKind::Counter
+        | ExactKind::Last
+        | ExactKind::LastOrStaleMarker => &[0],
         ExactKind::IRate => &[0, 24],
     }
 }
@@ -585,7 +589,7 @@ impl MappedRecords {
                 };
                 ScalarState::LastTwoSamples([sample(0), sample(24)])
             }
-            ExactKind::Last => {
+            ExactKind::Last | ExactKind::LastOrStaleMarker => {
                 ScalarState::LastSample(present(0).then(|| (i64_at(record, 8), f64_at(record, 16))))
             }
             ExactKind::Avg => ScalarState::Avg(RunningAvg::from_words((
@@ -1160,6 +1164,16 @@ mod tests {
                 ExactKind::Last,
                 vec![
                     ScalarState::LastSample(Some((2_000, 4.0))),
+                    ScalarState::LastSample(None),
+                ],
+            ),
+            (
+                ExactKind::LastOrStaleMarker,
+                vec![
+                    ScalarState::LastSample(Some((
+                        2_000,
+                        f64::from_bits(crate::values::STALE_MARKER),
+                    ))),
                     ScalarState::LastSample(None),
                 ],
             ),

@@ -157,15 +157,16 @@ pub(crate) fn add_pass1_candidates(
 
 /// Adds to `group`, when it is an instant selector `TimeRange[Instant,
 /// L](X)` that no reader reads the sample times of, the candidate
-/// `FinalizeExactAccumulator(SummaryAgg[Last, per series](TimeRange[Range,
-/// L](X)))`: each series' latest sample in `(T - L, T]`, as the selector
-/// reads it, from a state Pass 2 may keep as a tumbling-window chain. Its
-/// rows carry the evaluation time, not the sample's, so `timestamp(m)`,
-/// which reads the sample's, keeps the selector. Example: `sum by (job)
-/// (m)` reads `m`'s 1 s instant selector, whose candidate finalizes a `Last`
-/// state over `m[1s]`. Unlike the selector, the state never sees a stale
-/// marker (the range drops it): a series whose latest sample is one reads
-/// its sample before.
+/// `FinalizeExactAccumulator(SummaryAgg[LastOrStaleMarker, per
+/// series](TimeRange[Range, L](X)))`: each series' latest sample in `(T -
+/// L, T]`, as the selector reads it, from a state Pass 2 may keep as a
+/// tumbling-window chain. Its rows carry the evaluation time, not the
+/// sample's, so `timestamp(m)`, which reads the sample's, keeps the
+/// selector. Example: `sum by (job) (m)` reads `m`'s 1 s instant selector,
+/// whose candidate finalizes a `LastOrStaleMarker` state over `m[1s]`. As
+/// the selector does, the state keeps a stale marker (the executor reads
+/// the range for it with stale markers), and a series whose latest sample
+/// is one has no row.
 fn add_latest_sample_candidate(
     memo: &mut Memo,
     group: MemoGroupId,
@@ -213,7 +214,7 @@ fn add_latest_sample_candidate(
         memo,
         Pending::new(memo),
         &measure,
-        &HowToComputeAggregateMeasure::ExactAccumulator(vec![ExactKind::Last]),
+        &HowToComputeAggregateMeasure::ExactAccumulator(vec![ExactKind::LastOrStaleMarker]),
         group,
         None,
     )

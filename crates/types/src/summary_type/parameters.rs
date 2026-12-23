@@ -33,9 +33,19 @@ pub enum ExactKind {
     /// Instant-rate accumulator retaining the final two timestamped samples.
     IRate,
     /// A series' latest sample in the window, its time and value; windows
-    /// merge by keeping the later one. It answers PromQL `last_over_time`,
-    /// and so an instant selector's sample of each series.
+    /// merge by keeping the later one. It answers PromQL `last_over_time`.
+    /// It is read through a time range that drops stale markers, so it
+    /// never holds one.
     Last,
+    /// [`Last`](Self::Last) with a Prometheus stale marker kept as a
+    /// sample: it answers an instant selector, which drops a series whose
+    /// latest sample in its lookback is a stale marker. Of a stale marker
+    /// and a value at one time, the first is kept, as Prometheus keeps a
+    /// series' first sample at a time. Example: 5 at 10 s, then a stale
+    /// marker at 11 s, holds the stale marker and finalizes to no row,
+    /// where `Last` holds 5. `last_over_time`, which skips stale
+    /// markers, reads `Last`.
+    LastOrStaleMarker,
     /// A mean's running state, as Prometheus keeps it: a compensated sum
     /// and count, switching to an incremental mean once the sum would
     /// overflow (or meets an infinite value); two merge by adding their
@@ -54,8 +64,8 @@ impl ExactKind {
     /// per group. Sum: the compensated sum and whether it saw a sample (24);
     /// count (8); min and max: the value and a validity bit (9); a counter:
     /// its two samples, increase and sample count, and a validity bit (49);
-    /// irate: the last two samples (48); last: the latest sample and a
-    /// validity bit (17); avg: the compensated sum (or, once incremental,
+    /// irate: the last two samples (48); last (or stale marker): the latest
+    /// sample and a validity bit (17); avg: the compensated sum (or, once incremental,
     /// the mean) and the count, whose top bit marks an incremental mean (24).
     pub fn sealed_state_bytes(self) -> u64 {
         match self {
@@ -64,7 +74,7 @@ impl ExactKind {
             ExactKind::Min | ExactKind::Max => 9,
             ExactKind::Counter => 49,
             ExactKind::IRate => 48,
-            ExactKind::Last => 17,
+            ExactKind::Last | ExactKind::LastOrStaleMarker => 17,
             ExactKind::Avg => 24,
         }
     }
@@ -126,7 +136,10 @@ impl ExactKind {
             (ExactKind::Max, None) => Some(AggIntent::Max { col: column }),
             (ExactKind::Count, None) => Some(AggIntent::Count),
             (ExactKind::IRate, None) => Some(AggIntent::IRate),
-            (ExactKind::Last, None) => Some(AggIntent::LastOverTime),
+            // The latest sample, as `last_over_time` reads it, but a stale
+            // marker ends the series: a measure for the schema only, which
+            // no coverage matches (`aggregate_coverage`).
+            (ExactKind::Last | ExactKind::LastOrStaleMarker, None) => Some(AggIntent::LastOverTime),
             (ExactKind::Avg, None) => Some(AggIntent::Avg { col: column }),
         }
     }
@@ -140,7 +153,13 @@ impl ExactKind {
     pub fn tracks_counter_increase(&self) -> bool {
         match self {
             Self::Counter | Self::IRate => true,
-            Self::Sum | Self::Min | Self::Max | Self::Count | Self::Last | Self::Avg => false,
+            Self::Sum
+            | Self::Min
+            | Self::Max
+            | Self::Count
+            | Self::Last
+            | Self::LastOrStaleMarker
+            | Self::Avg => false,
         }
     }
 }
@@ -158,6 +177,7 @@ pub enum ExactParams {
     Counter,
     IRate,
     Last,
+    LastOrStaleMarker,
     Avg,
 }
 

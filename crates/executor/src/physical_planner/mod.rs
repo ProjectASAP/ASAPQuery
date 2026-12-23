@@ -824,13 +824,16 @@ fn compile_internal(
                 // `Project` it keeps them, and an exact accumulator then
                 // rejects a stale marker passed on unchanged by a `Filter`
                 // or a value-copying `Project` (`factory::not_a_stale_marker`).
+                // A latest sample that a stale marker ends keeps them.
                 let below =
                     node_below_shifts(first_input(id, &dependencies), &nodes, &dependencies);
                 let sample_value = match below.map(|below| &nodes[&below].payload) {
                     Some(Payload::NonASAP(NonASAPOp::Scan {
                         source: planner_types::ir::operator::Source::TimeSeries { .. },
                         ..
-                    })) => Some(named_column(input, &ColumnRef::SampleValue)?),
+                    })) if !keeps_stale_markers(summary_type) => {
+                        Some(named_column(input, &ColumnRef::SampleValue)?)
+                    }
                     _ => None,
                 };
                 // Refreshed: its newest window, `(T - length_ms, T]`. Built
@@ -984,6 +987,18 @@ fn compile_internal(
                         "per-entity summary requires a resolved raw time range",
                     ));
                 };
+                // A latest sample that a stale marker ends reads its range
+                // with stale markers: a `TimeRange` of its own over the
+                // range's input, and a copy of each free variable semi- or
+                // anti-join above the range over it.
+                if keeps_stale_markers(family) {
+                    inputs = vec![stale_marker_keeping_range(
+                        id,
+                        *input_id,
+                        &graph,
+                        &mut physical_dag,
+                    )?];
+                }
                 // A tumbling window reads its window through `TimeShift`s; the
                 // deployment supplies the shifted raw rows.
                 let source = below_free_variable_selections(below_time_shifts(
@@ -1183,6 +1198,94 @@ fn input_rows_kind(node: &OperatorNode) -> OperatorResultKind {
         .map_or(node.result_kind, |input| evaluated_rows_kind(*input))
 }
 
+/// Adds to `physical_dag` the rows a per-series `LastOrStaleMarker` build
+/// `id` reads from `input` with stale markers kept, and returns the node
+/// that holds them: `input` is a `TimeRange` over a scan, or free variable
+/// semi- or anti-joins over one (`Semi(TimeRange(Scan), Y)`). The range is
+/// compiled again keeping stale markers (helper 1), then each join, bottom
+/// up, again over it (helpers 2, 3, ...). The plan's own nodes stay as they
+/// are, since another build (`last_over_time`) may read them.
+fn stale_marker_keeping_range(
+    id: NodeId,
+    input: NodeId,
+    graph: &CompileGraph<'_>,
+    physical_dag: &mut CompiledPhysicalDAG,
+) -> Result<NodeId, Error> {
+    let (nodes, dependencies) = (graph.nodes, graph.dependencies);
+    let schemas_of = |inputs: &[NodeId]| {
+        inputs
+            .iter()
+            .map(|input| Arc::new(nodes[input].output_schema.clone()))
+            .collect::<Vec<_>>()
+    };
+    // The joins above the range, top first, and the range.
+    let mut joins = Vec::new();
+    let mut range = input;
+    while let Payload::NonASAP(op) = &nodes[&range].payload {
+        let Some(join) = op.free_variable_join_where(|right| {
+            nodes
+                .get(&(*right as NodeId))
+                .is_some_and(|node| node.payload.is_free_variable_relation())
+        }) else {
+            break;
+        };
+        joins.push(range);
+        range = *join.left as NodeId;
+    }
+    let range_inputs = dependencies.get(&range).cloned().unwrap_or_default();
+    let window = match &nodes[&range].payload {
+        Payload::NonASAP(NonASAPOp::TimeRange { .. }) => {
+            time_window_operator(range, graph, &schemas_of(&range_inputs))
+                .map_err(|error| invalid(format!("node {id}: {error}")))?
+        }
+        _ => None,
+    }
+    .ok_or_else(|| {
+        invalid(format!(
+            "node {id}: a latest sample that a stale marker ends reads a time range over a scan"
+        ))
+    })?;
+    let mut helper = 1;
+    physical_dag.add(
+        helper_id(id, helper)?,
+        range_inputs,
+        window.keeping_stale_markers()?,
+    )?;
+    let mut below = range;
+    for join in joins.into_iter().rev() {
+        // The join's inputs, its left input replaced by the copy below,
+        // whose rows have the left input's schema.
+        let copy_below = helper_id(id, helper)?;
+        let (join_inputs, schemas): (Vec<NodeId>, Vec<SchemaRef>) = dependencies
+            .get(&join)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|input| {
+                let schema = Arc::new(nodes[&input].output_schema.clone());
+                (if input == below { copy_below } else { input }, schema)
+            })
+            .unzip();
+        let operator = compile_node(nodes[&join], &schemas, false)
+            .map_err(|error| invalid(format!("node {id}: {error}")))?;
+        helper += 1;
+        physical_dag.add(helper_id(id, helper)?, join_inputs, operator)?;
+        below = join;
+    }
+    helper_id(id, helper)
+}
+
+/// Whether a build of `family` reads a time series' stale markers: a
+/// latest sample that a stale marker ends (`ExactKind::LastOrStaleMarker`),
+/// as an instant selector reads it. Every other state reads its range
+/// without them.
+fn keeps_stale_markers(family: &FieldDataType) -> bool {
+    matches!(
+        family,
+        FieldDataType::ExactAggregate(ExactKind::LastOrStaleMarker, _)
+    )
+}
+
 // Temporal summary evaluations produce PromQL vectors, whose range functions drop
 // the metric name before matching/filtering. Stored state retains its full identity.
 // A series' latest sample (`last_over_time`, an instant selector) keeps it.
@@ -1191,7 +1294,7 @@ fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode, inputs: &[SchemaRe
         input.fields.iter().any(|field| {
             matches!(
                 field.dtype,
-                FieldDataType::ExactAggregate(ExactKind::Last, _)
+                FieldDataType::ExactAggregate(ExactKind::Last | ExactKind::LastOrStaleMarker, _)
             )
         })
     });
@@ -1650,6 +1753,14 @@ fn bind_operation(
             filter,
             ..
         }) => {
+            // Only an unfiltered per-series build reads its range with stale
+            // markers (`stale_marker_keeping_range`): refused elsewhere, not
+            // answered without them.
+            if keeps_stale_markers(family) {
+                return Err(invalid(
+                    "a latest sample that a stale marker ends is built per series, unfiltered",
+                ));
+            }
             let build = summary_agg_build(
                 input,
                 family,

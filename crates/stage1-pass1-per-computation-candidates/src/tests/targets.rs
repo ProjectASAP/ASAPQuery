@@ -115,7 +115,7 @@ fn pass1_under(measure: AggIntent, exclusions: &[DeploymentExclusion]) -> (Memo,
 }
 
 /// The summary types of the state builds Pass 1 added to `memo` for the
-/// aggregate: all but the instant selector's own `Last` state.
+/// aggregate: all but the instant selector's own `LastOrStaleMarker` state.
 fn built_summary_types(memo: &Memo) -> Vec<FieldDataType> {
     groups_where(memo, |e| {
         matches!(e, Operator::ASAP(ASAPOp::SummaryAgg { .. }))
@@ -123,7 +123,7 @@ fn built_summary_types(memo: &Memo) -> Vec<FieldDataType> {
     .into_iter()
     .filter_map(|g| match &memo.groups()[g.0 as usize].expression {
         Operator::ASAP(ASAPOp::SummaryAgg { summary_type, .. })
-            if *summary_type != FieldDataType::exact(ExactKind::Last) =>
+            if *summary_type != FieldDataType::exact(ExactKind::LastOrStaleMarker) =>
         {
             Some(summary_type.clone())
         }

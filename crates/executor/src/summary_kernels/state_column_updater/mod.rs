@@ -410,7 +410,8 @@ impl StateColumnUpdater {
                 // a non-NULL value of any other type (SQL `COUNT(col)`).
                 match (&states[index], value) {
                     (_, Value::Float64(value)) => {
-                        super::factory::exact_accumulator_input(*value).map_err(operator_error)?;
+                        super::factory::exact_accumulator_input(&self.family, *value)
+                            .map_err(operator_error)?;
                         states[index].update(*value, timestamp_ms);
                     }
                     (ScalarState::Count(_), _) => states[index].update(0.0, timestamp_ms),
@@ -422,7 +423,8 @@ impl StateColumnUpdater {
                     // exact Float64; beyond ±2^53 it has none.
                     (_, Value::Int64(value)) if value.unsigned_abs() <= 1 << 53 => {
                         let value = *value as f64;
-                        super::factory::exact_accumulator_input(value).map_err(operator_error)?;
+                        super::factory::exact_accumulator_input(&self.family, value)
+                            .map_err(operator_error)?;
                         states[index].update(value, timestamp_ms);
                     }
                     (_, Value::Int64(_)) => {

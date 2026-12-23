@@ -164,6 +164,7 @@ impl FieldDataType {
             ExactKind::Counter => ExactParams::Counter,
             ExactKind::IRate => ExactParams::IRate,
             ExactKind::Last => ExactParams::Last,
+            ExactKind::LastOrStaleMarker => ExactParams::LastOrStaleMarker,
             ExactKind::Avg => ExactParams::Avg,
         };
         FieldDataType::ExactAggregate(kind, params)

@@ -1473,7 +1473,8 @@ fn group_seed(table: &GroupTable, group: u32, key_columns: usize) -> Result<u64,
 
 /// `SummaryEstimate` / `FinalizeExactAccumulator`: each row's state read
 /// as one number, in place of the state column. A counter with fewer than
-/// two samples drops its row (PromQL omits the series).
+/// two samples, and a latest sample that is a stale marker, drop their row
+/// (PromQL omits the series).
 fn evaluate_states(
     batch: &Batch,
     state: usize,
@@ -1537,11 +1538,24 @@ fn evaluate_states(
             None => Err(Error::Operator("empty exact population".into())),
         }
     };
-    // A counter with too few samples drops its row.
+    // A counter with too few samples, or a latest sample that is a stale
+    // marker, drops its row.
     let insufficient = |index: usize| -> bool {
         let SummaryEvaluation::Exact(evaluation) = query else {
             return false;
         };
+        let ended = match states.storage() {
+            StateStorage::Exact(records) => records.get(index).ended_by_stale_marker(),
+            StateStorage::Objects(objects) => objects[index]
+                .as_any()
+                .downcast_ref::<ExactAccumulator>()
+                .and_then(ExactAccumulator::scalar)
+                .is_some_and(ScalarState::ended_by_stale_marker),
+            StateStorage::Mapped(_) => false,
+        };
+        if ended {
+            return true;
+        }
         if !evaluation.statistic.tracks_counter_increase() {
             return false;
         }

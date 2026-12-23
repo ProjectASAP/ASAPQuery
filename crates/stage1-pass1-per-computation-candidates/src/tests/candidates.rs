@@ -74,7 +74,7 @@ fn exact_accumulator_is_a_state_group_and_a_finalize() {
 }
 
 /// An instant selector's rows, each series' latest sample in its 5-minute
-/// lookback, are also the finalized per-series `Last` state of the 5-minute
+/// lookback, are also the finalized per-series `LastOrStaleMarker` state of the 5-minute
 /// range it looks back over; a selector whose sample times a reader reads
 /// (`timestamp(m)`) gets no such candidate.
 #[test]
@@ -84,7 +84,7 @@ fn an_instant_selector_is_the_finalized_last_state_of_its_lookback() {
             matches!(
                 e,
                 Operator::ASAP(ASAPOp::SummaryAgg {
-                    summary_type: FieldDataType::ExactAggregate(ExactKind::Last, _),
+                    summary_type: FieldDataType::ExactAggregate(ExactKind::LastOrStaleMarker, _),
                     reduction: Reduction::PerEntity,
                     ..
                 })
