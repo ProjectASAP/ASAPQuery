@@ -211,6 +211,54 @@ fn set_aside(path: &Path, why: &str) -> std::io::Result<()> {
     std::fs::rename(path, stale)
 }
 
+/// The empty file in a view directory that says a data plane has run on it,
+/// kept after its view files are set aside or deleted.
+const STARTED_FILE_NAME: &str = "started";
+
+/// Notes that a data plane runs on the view directory `dir` (created if
+/// missing), and returns whether the directory ever held view data (the
+/// started file, or any other entry): then this start is a restart. Raw
+/// samples are not persisted, so after a restart the samples of a window
+/// still open at the stop are gone, also when no window was written yet;
+/// only a directory that never held view data starts fresh, whatever
+/// plan or stream start it is started with.
+pub fn note_started(dir: &Path) -> std::io::Result<bool> {
+    let missing: Vec<PathBuf> = dir
+        .ancestors()
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    std::fs::create_dir_all(dir)?;
+    // Each directory created is durable once its parent is synced.
+    for created in &missing {
+        // A relative path's top directory has the empty parent: the
+        // current directory.
+        match created.parent() {
+            Some(parent) if parent.as_os_str().is_empty() => sync_dir(Path::new("."))?,
+            Some(parent) => sync_dir(parent)?,
+            None => {}
+        }
+    }
+    let path = dir.join(STARTED_FILE_NAME);
+    if path.exists() {
+        return Ok(true);
+    }
+    let held_data = std::fs::read_dir(dir)?.next().is_some();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?
+        .sync_all()?;
+    sync_dir(dir)?;
+    Ok(held_data)
+}
+
+/// Syncs directory `dir`, so the entries created or renamed in it are
+/// durable.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
+}
+
 impl ViewFiles {
     /// The group files in `dir` (created if missing) of the plan whose
     /// file hashes to `plan_hash`.
@@ -1249,6 +1297,27 @@ mod tests {
     /// Each row of `batch` as a fragment row's source.
     fn sources_of(batch: &Batch) -> Vec<crate::segment::RowSource<'_>> {
         (0..batch.num_rows()).map(|row| (batch, row)).collect()
+    }
+
+    /// Only a directory that never held view data starts fresh: once the
+    /// started file is there, or any other entry (a segment, a set-aside
+    /// file, a leftover temporary file), every start is a restart. The
+    /// directory is created with its missing parents.
+    #[test]
+    fn only_a_directory_that_never_held_view_data_starts_fresh() {
+        let root = segment_dir("started");
+        let dir = root.join("nested").join("views");
+        assert!(!note_started(&dir).unwrap());
+        assert!(dir.join("started").exists());
+        assert!(note_started(&dir).unwrap());
+        for leftover in ["group-0", "started.tmp"] {
+            let used = root.join(leftover.replace('.', "-"));
+            std::fs::create_dir_all(&used).unwrap();
+            std::fs::write(used.join(leftover), "").unwrap();
+            assert!(note_started(&used).unwrap(), "{leftover}");
+            assert!(note_started(&used).unwrap(), "{leftover}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A fresh directory for one test's segments.

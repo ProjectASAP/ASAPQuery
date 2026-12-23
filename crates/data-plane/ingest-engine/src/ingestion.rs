@@ -559,7 +559,8 @@ impl Ingestion {
         ))
     }
 
-    /// After a restart that loaded views from files: the raw samples before
+    /// After a restart (any start on a view directory that ever held view
+    /// data, [`storage::persist::note_started`]): the raw samples before
     /// the restart are gone, so a declared stream start no longer makes a
     /// group's first window complete; it is skipped, as without one.
     pub fn restarted(&mut self) {

@@ -157,15 +157,25 @@ pub struct EngineOptions {
 }
 
 /// What names the view files of `plan_json` installed with `collector`'s
-/// views built by a collector: the plan file's hash, with the collector
-/// views mixed in when there are any (they change the refresh groups the
-/// files are laid out by).
-fn views_plan_hash(plan_json: &str, collector: &CollectorViewOptions) -> u64 {
-    if collector.views.is_empty() {
-        return plan_hash(plan_json.as_bytes());
+/// views built by a collector, for the stream starting at
+/// `stream_start_ms`: the plan file's hash, with the collector views mixed
+/// in when there are any (they change the refresh groups the files are
+/// laid out by), and the declared stream start (a directory reused for
+/// another stream sets the earlier stream's files aside and starts fresh).
+fn views_plan_hash(
+    plan_json: &str,
+    collector: &CollectorViewOptions,
+    stream_start_ms: Option<i64>,
+) -> u64 {
+    let mut named = plan_json.to_string();
+    if !collector.views.is_empty() {
+        let views: Vec<String> = collector.views.iter().map(ToString::to_string).collect();
+        named.push_str(&format!("\ncollector views: {}", views.join(",")));
     }
-    let views: Vec<String> = collector.views.iter().map(ToString::to_string).collect();
-    plan_hash(format!("{plan_json}\ncollector views: {}", views.join(",")).as_bytes())
+    if let Some(stream_start_ms) = stream_start_ms {
+        named.push_str(&format!("\nstream start: {stream_start_ms}"));
+    }
+    plan_hash(named.as_bytes())
 }
 
 /// The default `view_cache_idle_ms` of a view no query has been seen to
@@ -260,7 +270,11 @@ impl EngineHandle {
             .zip(view_tier.clone())
             .map(|(dir, tier)| PersistedViews {
                 dir,
-                plan_hash: views_plan_hash(&plan_json, &options.collector),
+                plan_hash: views_plan_hash(
+                    &plan_json,
+                    &options.collector,
+                    options.ingestion.stream_start_ms,
+                ),
                 sync_interval: std::time::Duration::from_millis(options.view_sync_interval_ms),
                 segment_ms: options.view_segment_ms,
                 persist: PersistOptions {

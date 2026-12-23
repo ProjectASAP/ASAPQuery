@@ -74,7 +74,13 @@ struct Args {
     /// Where the producers' stream starts (ms since the epoch): every raw
     /// sample at or after it is written to the data plane, so a first window
     /// that starts at or after it is complete and is refreshed. By default
-    /// the first window each refresh group sees is skipped.
+    /// the first window each refresh group sees is skipped. With view
+    /// persistence, any start on a view directory that ever held view data
+    /// is a restart, whatever the plan or stream start: its first window is
+    /// skipped (the samples before the restart are gone), so start a new
+    /// stream on an empty directory. With `--no-view-persistence` a restart
+    /// cannot be detected: drop this flag when restarting a stream that has
+    /// already begun.
     #[arg(long)]
     stream_start_ms: Option<i64>,
     /// How much longer than the plan's retention views and raw samples are

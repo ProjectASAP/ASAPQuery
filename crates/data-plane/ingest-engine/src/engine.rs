@@ -43,7 +43,7 @@ use asap_executor::values::Batch;
 use common::{InstallError, InstalledPlan};
 use internal_metrics::{Metrics, PushMetrics, Timer};
 use storage::memory_budget::serve_view_cache;
-use storage::persist::ViewFiles;
+use storage::persist::{note_started, ViewFiles};
 use storage::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
 use storage::series_ids::Series;
 use storage::store::{
@@ -578,6 +578,15 @@ impl InstalledPrecompute {
                 views = ViewStore::tiered(persisted.tier.clone())
                     .with_stream_start(options.ingestion.stream_start_ms);
                 let dir = &persisted.dir;
+                let restarted = note_started(dir).map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!(
+                            "noting the start in view directory {}: {error}",
+                            dir.display()
+                        ),
+                    )
+                })?;
                 let mut files = ViewFiles::open(dir, persisted.plan_hash, persisted.sync_interval)?
                     .with_segment_ms(persisted.segment_ms);
                 // Indexed, not decoded: the first reads decode what they read.
@@ -599,7 +608,7 @@ impl InstalledPrecompute {
                     views.mark_incomplete(view, end_ms);
                 }
                 tracing::info!(dir = %dir.display(), windows = loaded, incomplete = incomplete.len(), "indexed persisted views");
-                if loaded > 0 {
+                if restarted {
                     ingestion.restarted();
                 }
                 Some((files, loaded, persisted.persist, persisted.tier))
