@@ -407,6 +407,29 @@ impl SummaryTypeCapability {
         ) && !Self::shares_one_state_across_groups(summary_type)
     }
 
+    /// Whether states of `summary_type` need a series' samples consecutive
+    /// in time: a counter joins time-ordered windows, merging each with the
+    /// next (a reset shows only between neighbours,
+    /// `IncreaseAccumulator::merge_pair`); an instant rate reads the
+    /// window's last two samples. Every other state merges its inputs in
+    /// any order: a latest sample keeps the later one, and sums, counts,
+    /// means, minima, maxima and sketches commute. Such a state does not
+    /// merge across a time partition
+    /// ([`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)),
+    /// while its per-series states concatenate across a by-series one. The
+    /// exact accumulators that do are those that track a counter's increase
+    /// ([`ExactKind::tracks_counter_increase`]).
+    pub fn needs_inputs_consecutive_in_time(summary_type: &FieldDataType) -> bool {
+        match summary_type {
+            FieldDataType::ExactAggregate(kind, _) => kind.tracks_counter_increase(),
+            FieldDataType::Plain(_)
+            | FieldDataType::Sketch(_)
+            | FieldDataType::SummarySample(..)
+            | FieldDataType::Wavelet(..)
+            | FieldDataType::StatModel(..) => false,
+        }
+    }
+
     /// Whether a point count or top-k read from a state of `summary_type`
     /// may have a sign the weights it was updated with do not: a median of
     /// signed counters (Count Sketch, UnivMon and their variants) can be
