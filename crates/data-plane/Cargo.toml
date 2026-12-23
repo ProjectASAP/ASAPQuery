@@ -36,11 +36,6 @@ axum.workspace = true
 # The forward-mode tee's delivery workers (raw_forward.rs).
 reqwest.workspace = true
 form_urlencoded = "1"
-# SQL requests matched against the planned SQL queries (`sql_window`): the
-# Planner's SQL parser's version, so cargo builds one copy, and the
-# datetime strings of a window's bounds.
-sqlparser = { version = "0.62", features = ["visitor"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 # OTLP bodies read frame by frame into a kept buffer.
 http-body-util = "0.1"
@@ -50,6 +45,8 @@ tonic = { version = "0.12", default-features = false, features = ["server", "cod
 
 [dev-dependencies]
 data_plane = { path = ".", features = ["test-support"] }
+# Datetime strings in the file-ingest and SQL parity tests.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Plans and IR the tests and the micro benchmarks build.
 asap-planner.workspace = true
 asap-executor.workspace = true

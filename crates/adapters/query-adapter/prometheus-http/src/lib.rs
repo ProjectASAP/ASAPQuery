@@ -6,10 +6,9 @@
 
 use std::collections::BTreeMap;
 
+use query_engine::{Answer, LabelSet, ResultSample, MAX_RANGE_STEPS, MAX_TIME_MS};
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
-
-use query_engine::{Answer, LabelSet, ResultSample, MAX_RANGE_STEPS, MAX_TIME_MS};
 
 pub mod fallback;
 

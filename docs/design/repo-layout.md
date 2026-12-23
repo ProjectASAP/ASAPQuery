@@ -44,7 +44,7 @@ ASAPQuery-backend/
 │   │   ├── ingestion-adapter/    # prometheus-remote-write, victoriametrics-remote-write, otlp, file-ingest
 │   │   └── query-adapter/        # prometheus-http, clickhouse-http, fallback clients
 │   ├── planner/                  # workload → asap-planner → InstallablePlan
-│   ├── data-plane/               # the binary crate (Cargo.toml, src/, tests/, examples/): CLI, PlanInstaller, QueryDispatcher, HTTP routes, /metrics, wiring
+│   ├── data-plane/               # the binary crate (Cargo.toml, src/, tests/, examples/): CLI, PlanInstaller, HTTP routes, /metrics, wiring
 │   │   ├── ingest-engine/        # package ingest_engine: ingest shards, push pipelines, asap-executor ingestion
 │   │   ├── storage-engine/       # package storage_engine: view and raw-data stores: hot tier, segments, persistence, codecs
 │   │   └── query-engine/         # package query_engine: planned queries over the stores, result cache
@@ -123,7 +123,7 @@ samples and query requests, and never changes it.
 | Raw samples | Which metrics a `Scan` reads and how long a query-time `Scan` looks back (`raw_data_retention()`) | `storage_engine` keeps them by pane while a window still to close or a query-time `Scan` needs them; optional forward to a raw store |
 | Ingestion, watermark, window close, late data | None | `ingest_engine` (Ingestion rules, below) |
 | Threads, scheduling, evaluation times | None | `ingest_engine`'s shards, pool and committer; `query_engine`'s workers |
-| Queries the plan does not answer | None | `QueryDispatcher`: forward or refuse (Query forwarding, below) |
+| Queries the plan does not answer | None | `QueryEngine::fallback` decides forward or refuse; the route forwards (Query forwarding, below) |
 | Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `planner` supplies them (`backend_capabilities()`) |
 
 Rules:
@@ -134,10 +134,11 @@ Rules:
   every query shape; each operator has one implementation, the executor's,
   which the Planner's tests use too.
 - A plan the backend cannot execute fails at install, before any part of
-  it runs: `PlanInstaller` validates it and installs it into the query
-  engine, then the ingest engine, and the first refusal stops it (a query
-  root the query engine cannot compile is refused only under
-  `--no-forward`; otherwise that query is forwarded).
+  it runs: `PlanInstaller` validates it, checks that the query engine
+  takes it (`QueryEngine::check`, which starts nothing), then installs it
+  into the ingest engine and then the query engine, and the first refusal
+  stops it (a query root the query engine cannot compile is refused only
+  under `--no-forward`; otherwise that query is forwarded).
 
 ### Dependency graph
 
@@ -184,7 +185,7 @@ needed, so the list only shrinks:
   no engine trait: each has one implementation, and a trait is added with
   its second implementation (decision 4).
 - Only `data-plane` knows every crate. It builds the stores, hands them to
-  both engines, and owns `PlanInstaller` and `QueryDispatcher`.
+  both engines, and owns `PlanInstaller`.
 
 ### Control plane → data plane
 
@@ -194,11 +195,13 @@ file, and the data plane installs it at startup with `--plan`. This stays:
 
 ```rust
 // crates/data-plane
-struct PlanInstaller { /* the two engines and the dispatcher */ }
+struct PlanInstaller { /* the two engines */ }
 impl PlanInstaller {
-    /// Validates the plan, then installs it into the query engine, the
-    /// ingest engine and the dispatcher, in that order. Queries see the plan
-    /// only after every engine accepts it; on failure the current plan stays.
+    /// Validates the plan and checks that the query engine takes it
+    /// (starting nothing), then installs it into the ingest engine and then
+    /// the query engine. Queries see the plan only once the query engine
+    /// holds it; if the query engine still refuses it, the ingest engine is
+    /// stopped. A refused plan never touches the view directory.
     fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError>;
 }
 ```
@@ -226,14 +229,14 @@ struct InstalledPlan { id: PlanId, plan: InstallablePlan }
 struct InstallError { message: String }
 fn holds_order_sensitive_state(schema: &Schema) -> bool;   // the planner and the ingest engine both apply it
 
-// crates/data-plane/query-engine: requests and results (adapters ↔ dispatcher)
+// crates/data-plane/query-engine: requests and results (adapters ↔ query engine)
 struct QueryRequest { language: QueryLanguage, query: String, eval: QueryEval }
 enum QueryEval { Instant { time_ms: i64 }, Range { start_ms: i64, end_ms: i64, step_ms: i64 } }
 enum QueryResult { Vector(InstantVector), Matrix(RangeVector), Scalar(Sample), Table(Table) }
 type Answer = Arc<Vec<ResultSample>>;   // an instant answer as the query engine returns it natively
 struct ResultSample { labels: Arc<LabelSet>, value: f64 }   // labels shared with the stored series: no copy
 
-// Query (dispatcher → query engine)
+// Query (QueryEngine → its executor engine)
 enum AnswerSource { Planned { plan: PlanId, root: PhysicalASAPNodeId } }
 enum EngineQueryResult { Ready { result: QueryResult }, NotReady }
 struct QueryEngineError { message: String }
@@ -246,7 +249,7 @@ trait FallbackClient {
 
 type LabelSet = BTreeMap<String, String>;
 const MAX_RANGE_STEPS: i64;
-pub use asap_types::workload::{QueryLanguage, SqlDialect};   // with QueryRequest
+pub use asap_executor::planner::workload::{QueryLanguage, SqlDialect};   // asap-types' names, with QueryRequest
 pub use storage_engine::MAX_TIME_MS;                          // the time bound a request stays within
 
 // crates/data-plane/ingest-engine: the ingest boundary (ingestion adapters → engine)
@@ -278,12 +281,13 @@ has no trait; each is added with its second implementation (decision 4).
 Ingest routes hand samples to the precompute engine directly, and the
 engines read and write `storage_engine`'s stores directly.
 
-`QueryDispatcher` (in `data-plane`) resolves each request against the
-installed plan's query texts, runs the query engine, and falls back on
-`Unmatched`, `NotReady` or an engine error, as #935 specifies. On the hot
-path it calls the query engine's native answer type (`Answer`) instead of
-`ExecutorQueryEngine::execute`, so a query does not copy every series'
-labels into a `QueryResult`.
+`QueryEngine` (in `query-engine`) resolves each request against the
+installed plan's query texts, runs it, and says why it did not answer
+(`NotAnswered`: unmatched, not ready, or an engine error), as #935
+specifies; `QueryEngine::fallback` turns that into forward or refuse. On
+the Prometheus routes' hot path (`QueryEngine::instant` and `range`) it
+returns the native answer type (`Answer`) instead of a `QueryResult`, so a
+query does not copy every series' labels.
 
 The same holds on the ingest side. An ingest adapter builds no boundary
 batch type: its decoder takes the caller's series and sample types
@@ -299,8 +303,7 @@ server's. `PrometheusHttpFallback` also implements `FallbackClient`.
 
 The ClickHouse routes have no request to forward verbatim, so they use the
 seam: they parse a request into a `QueryRequest`, call
-`QueryDispatcher::dispatch` (through `ExecutorQueryEngine::execute`, with
-`QueryResult`), and
+`QueryEngine::answer` (with `QueryResult`), and
 send what the plan does not answer to ClickHouse's `FallbackClient`
 (`ClickHouseHttpFallback`). A ClickHouse SQL request
 is the plan's when it is a planned SQL query but for its window's absolute
@@ -396,8 +399,9 @@ measurements `self-instrumentation` keeps, so `self-instrumentation` stays a lea
 
 ### Query forwarding
 
-`QueryDispatcher` resolves a request against the plan's query texts and
-runs the query engine. What the plan does not answer:
+`QueryEngine` resolves a request against the plan's query texts and runs
+it; `QueryEngine::fallback` decides what happens to what the plan does not
+answer, and the route carries it out:
 
 - **Forwarded** (default): to `--prometheus-url`, or to the raw store in
   forward mode (`--raw-store-url`). The response carries

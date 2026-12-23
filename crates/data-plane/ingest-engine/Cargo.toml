@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 # The ingest side of the data plane: ingest shards, the ingest coordinator,
-# push pipelines and the precompute pool over the Planner's executor.
+# push pipelines and the precompute pool over the Planner's executor. Owns
+# the ingest boundary the ingestion adapters build: `SampleBuilder` and the
+# collector view metrics.
 [features]
 # `test-support`: waits that tests use to force a race; never in production.
 test-support = []

@@ -15,7 +15,7 @@
 //! Each run is compiled once, with the materialized views it reaches
 //! (without passing another view) and the shared nodes below it as view
 //! slots, and each `Scan` it reaches outside them as a raw data slot. A
-//! query the engine cannot answer returns [`Unanswered`]; the caller then
+//! query the engine cannot answer returns [`QueryRunError`]; the caller then
 //! forwards it to Prometheus (or refuses it).
 //!
 //! [`ExecutorQueryEngine`] runs the compiled queries ([`CompiledQueries`])
@@ -45,16 +45,20 @@ use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
 
 mod answer;
+mod dispatcher;
 mod engine;
 mod fallback;
 mod reader_intervals;
 mod request;
 mod result;
 pub mod result_cache;
+mod sql_window;
 pub mod workers;
 
 pub use answer::{AnswerSource, EngineQueryResult, QueryEngineError};
-pub use engine::{ExecutorQueryEngine, QueryOptions};
+pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
+pub(crate) use engine::ExecutorQueryEngine;
+pub use engine::QueryOptions;
 pub use fallback::{FallbackClient, FallbackError, FallbackResponse};
 pub use request::{QueryEval, QueryRequest};
 pub use result::{
@@ -79,7 +83,7 @@ pub type LabelSet = std::collections::BTreeMap<String, String>;
 
 /// Why the engine does not answer a query.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-pub enum Unanswered {
+pub enum QueryRunError {
     /// The query was resolved against another plan than the one installed.
     #[error("the plan changed since the query was resolved")]
     PlanChanged,
@@ -94,7 +98,7 @@ pub enum Unanswered {
     Execution(String),
 }
 
-impl Unanswered {
+impl QueryRunError {
     /// Whether the query only lacks data, or was resolved against another
     /// plan (the boundary's `NotReady`), rather than failing to run.
     pub fn is_not_ready(&self) -> bool {
@@ -122,7 +126,7 @@ pub struct CompiledQueries {
     runs: BTreeMap<PhysicalASAPNodeId, Run>,
     /// The shared nodes: their outputs live in `results`.
     shared: BTreeSet<PhysicalASAPNodeId>,
-    results: QueryTimeResults<Unanswered>,
+    results: QueryTimeResults<QueryRunError>,
     limits: Limits,
     /// The query roots and shared nodes whose runs read raw data through a
     /// `Scan` (rather than only materialized views): their outputs at a
@@ -145,7 +149,7 @@ impl CompiledQueries {
         plan: &InstallablePlan,
         views: &[MaterializedView],
         limits: Limits,
-        results: QueryTimeResults<Unanswered>,
+        results: QueryTimeResults<QueryRunError>,
         share_one_evaluation: bool,
         result_cache: Option<ResultCache>,
     ) -> anyhow::Result<Self> {
@@ -261,7 +265,7 @@ impl CompiledQueries {
     }
 
     /// The query-time partition of the view store.
-    pub fn query_time_results(&self) -> &QueryTimeResults<Unanswered> {
+    pub fn query_time_results(&self) -> &QueryTimeResults<QueryRunError> {
         &self.results
     }
 
@@ -285,11 +289,11 @@ impl CompiledQueries {
 
     /// Planned root `root`, if its run compiled; `PlanChanged` if it is no
     /// root of this plan.
-    fn root(&self, root: PhysicalASAPNodeId) -> Result<PhysicalASAPNodeId, Unanswered> {
+    fn root(&self, root: PhysicalASAPNodeId) -> Result<PhysicalASAPNodeId, QueryRunError> {
         match self.runnable.get(&root) {
             Some(Ok(())) => Ok(root),
-            Some(Err(reason)) => Err(Unanswered::Unsupported(reason.clone())),
-            None => Err(Unanswered::PlanChanged),
+            Some(Err(reason)) => Err(QueryRunError::Unsupported(reason.clone())),
+            None => Err(QueryRunError::PlanChanged),
         }
     }
 
@@ -341,14 +345,14 @@ impl CompiledQueries {
         root: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
-    ) -> Result<Answer, Unanswered> {
+    ) -> Result<Answer, QueryRunError> {
         let root = self.root(root)?;
         let watermark_ms = snapshot.watermark_ms;
         let batches = self.output(root, time_ms, snapshot)?;
         let compiled = &self.runs[&root].compiled;
         let schema = compiled
             .output_schema(root as u64)
-            .map_err(|e| Unanswered::Execution(e.to_string()))?;
+            .map_err(|e| QueryRunError::Execution(e.to_string()))?;
         let answer = Arc::new(result_samples(&schema, &batches)?);
         if let Some(cache) = &self.result_cache {
             let final_answer = !self.reads_raw_data.contains(&root)
@@ -374,7 +378,7 @@ impl CompiledQueries {
         node: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
-    ) -> Result<Arc<Vec<Batch>>, Unanswered> {
+    ) -> Result<Arc<Vec<Batch>>, QueryRunError> {
         if self.shared.contains(&node) {
             self.results.get_or_compute(
                 node,
@@ -396,7 +400,7 @@ impl CompiledQueries {
         node: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
-    ) -> Result<Vec<Batch>, Unanswered> {
+    ) -> Result<Vec<Batch>, QueryRunError> {
         let run = &self.runs[&node];
         let mut shared = HashMap::new();
         for &read in &run.reads {
@@ -410,8 +414,8 @@ impl CompiledQueries {
         ));
         run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
             match run_store.missing_rows() {
-                Some(missing) => Unanswered::MissingRows(missing),
-                None => Unanswered::Execution(error.to_string()),
+                Some(missing) => QueryRunError::MissingRows(missing),
+                None => QueryRunError::Execution(error.to_string()),
             }
         })
     }
@@ -633,7 +637,7 @@ fn slots_read(
 /// The column holding a result row's value: the one `Float64` column, or,
 /// with none, the one `Int64` column (a `count` answers in integers, e.g.
 /// `count by (region) (... > 1000)`).
-fn value_column(schema: &Schema) -> Result<usize, Unanswered> {
+fn value_column(schema: &Schema) -> Result<usize, QueryRunError> {
     use asap_executor::planner::ir::schema::{DataType, FieldDataType};
     let columns = |dtype: DataType| -> Vec<usize> {
         schema
@@ -649,7 +653,7 @@ fn value_column(schema: &Schema) -> Result<usize, Unanswered> {
         columns(DataType::Int64).as_slice(),
     ) {
         ([value], _) | ([], [value]) => Ok(*value),
-        _ => Err(Unanswered::Unsupported(
+        _ => Err(QueryRunError::Unsupported(
             "result rows: expected one Float64 or, with none, one Int64 value column".into(),
         )),
     }
@@ -658,7 +662,7 @@ fn value_column(schema: &Schema) -> Result<usize, Unanswered> {
 /// PromQL vector samples from a root's result batches: labels from the
 /// series identity and every other non-empty text column, the value from
 /// the value column ([`value_column`]).
-fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample>, Unanswered> {
+fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample>, QueryRunError> {
     let value_index = value_column(schema)?;
     // Sized exactly: the result cache keeps it, and its gauge counts rows.
     let mut samples = Vec::with_capacity(batches.iter().map(Batch::num_rows).sum());
@@ -685,7 +689,7 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
                         None => {
                             let identity = storage_engine::series_ids::result_labels(text)
                                 .map_err(|e| {
-                                    Unanswered::Execution(format!("series identity: {e}"))
+                                    QueryRunError::Execution(format!("series identity: {e}"))
                                 })?;
                             match own.as_mut() {
                                 Some(own) => own.extend(
@@ -710,7 +714,7 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
             }
         }
         let value =
-            value.ok_or_else(|| Unanswered::Execution("a result row without a value".into()))?;
+            value.ok_or_else(|| QueryRunError::Execution("a result row without a value".into()))?;
         let labels = match (own, shared) {
             (Some(own), _) => Arc::new(own),
             (None, Some(shared)) => shared,

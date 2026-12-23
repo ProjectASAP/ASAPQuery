@@ -1,6 +1,6 @@
 //! The engine: the precompute and query engines, wired to one published
 //! store, with the plan file installed into them
-//! ([`crate::installer::PlanInstaller`]), and the dispatcher the HTTP
+//! ([`crate::installer::PlanInstaller`]), and the query engine the HTTP
 //! routes run queries through.
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use ingest_engine::engine::{
 };
 use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
 use query_engine::workers::InstalledQueries;
-use query_engine::{ExecutorQueryEngine, QueryOptions, Unanswered};
+use query_engine::{QueryEngine, QueryOptions, QueryRunError};
 use self_instrumentation::{Metrics, QueryMetrics};
 use storage_engine::persist::{plan_hash, ViewRead};
 use storage_engine::persist_pool::PersistOptions;
@@ -23,7 +23,6 @@ use storage_engine::store::{PublishedStore, QueryTimeResults, RawSample, ViewTie
 use storage_engine::window_cache::WindowCache;
 
 use crate::declared_signs::DeclaredSigns;
-use crate::dispatcher::QueryDispatcher;
 use crate::installer::PlanInstaller;
 use crate::metrics_endpoint::Gauges;
 
@@ -234,7 +233,7 @@ impl Default for EngineOptions {
 pub struct EngineHandle {
     precompute: InstalledPrecompute,
     query: InstalledQueries,
-    dispatcher: Arc<QueryDispatcher>,
+    query_engine: Arc<QueryEngine>,
     /// The views' cold tier, when they are persisted.
     view_tier: Option<Arc<ViewTier>>,
     /// The metric signs samples are checked against at ingest.
@@ -291,13 +290,12 @@ impl EngineHandle {
             persisted,
             published.clone(),
         ));
-        let query = Arc::new(ExecutorQueryEngine::new(options.query(), published));
-        let dispatcher = Arc::new(QueryDispatcher::new(query.clone()));
-        PlanInstaller::new(precompute.clone(), query.clone(), dispatcher.clone()).install(plan)?;
+        let query_engine = Arc::new(QueryEngine::new(options.query(), published));
+        PlanInstaller::new(precompute.clone(), query_engine.clone()).install(plan)?;
         let handle = Self {
             precompute: precompute.installed().expect("installed").clone(),
-            query: query.installed().expect("installed").clone(),
-            dispatcher,
+            query: query_engine.installed().expect("installed").clone(),
+            query_engine,
             view_tier,
             declared_signs,
         };
@@ -326,8 +324,8 @@ impl EngineHandle {
     }
 
     /// What the HTTP routes run queries through.
-    pub(crate) fn dispatcher(&self) -> &QueryDispatcher {
-        &self.dispatcher
+    pub(crate) fn query_engine(&self) -> &QueryEngine {
+        &self.query_engine
     }
 
     /// For tests: the newest published store, what a query starting now
@@ -355,7 +353,7 @@ impl EngineHandle {
     }
 
     /// The query-time partition of the view store.
-    pub fn query_time_results(&self) -> &QueryTimeResults<Unanswered> {
+    pub fn query_time_results(&self) -> &QueryTimeResults<QueryRunError> {
         self.query.compiled().query_time_results()
     }
 
@@ -480,7 +478,7 @@ impl EngineOptions {
             result_cache: self.result_cache,
             result_cache_max_bytes: self.result_cache_max_bytes,
             view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
-            refuse_unexecutable: self.no_forward,
+            no_forward: self.no_forward,
         }
     }
 }
@@ -515,4 +513,177 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
         options.view_read,
         std::time::Duration::from_millis(options.cold_decode_delay_ms),
     )
+}
+
+#[cfg(test)]
+mod query_engine_tests {
+    use asap_executor::planner::ir::{NonASAPOp, Operator, Predicate, ScalarExpr};
+
+    use query_engine::{Fallback, NotAnswered, QueryLanguage, QueryRequest, QueryResult};
+
+    use super::EngineHandle;
+    use crate::test_support;
+    use planner::test_support::one_query_plan;
+
+    const QUERY: &str = "sum_over_time(data[10s])";
+
+    /// An engine with `plan` installed and samples through 30 s committed.
+    async fn engine(
+        plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
+    ) -> EngineHandle {
+        let plan_json = serde_json::to_string(plan).unwrap();
+        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
+        engine
+            .try_ingest(test_support::samples(30_000, 1.0))
+            .unwrap();
+        engine.advance_watermark(30_000).await.unwrap();
+        engine
+    }
+
+    /// A planned query is answered from its views, and its text is matched
+    /// trimmed; another text is unmatched, and forwarded without a reason.
+    #[tokio::test]
+    async fn answers_a_planned_query_and_leaves_others_unmatched() {
+        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let query_engine = engine.query_engine();
+        let Ok(answer) = query_engine.instant(&format!(" {QUERY} "), 30_000).await else {
+            panic!("not answered");
+        };
+        let values: Vec<f64> = answer.iter().map(|sample| sample.value).collect();
+        assert_eq!(values, [10.0]);
+        let unmatched = query_engine.instant("up", 30_000).await;
+        assert_eq!(unmatched, Err(NotAnswered::Unmatched));
+        assert_eq!(
+            query_engine.fallback(NotAnswered::Unmatched, "up", true),
+            Fallback::Forward { reason: None }
+        );
+    }
+
+    /// A planned query at a time whose window is not stored yet is not
+    /// ready; a range with such a step is not ready either.
+    #[tokio::test]
+    async fn a_window_not_stored_yet_is_not_ready() {
+        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let query_engine = engine.query_engine();
+        let outcome = query_engine.instant(QUERY, 60_000).await;
+        let Err(reason @ NotAnswered::NotReady(_)) = outcome else {
+            panic!("expected not ready, got {outcome:?}");
+        };
+        let NotAnswered::NotReady(why) = reason.clone() else {
+            unreachable!();
+        };
+        assert_eq!(
+            query_engine.fallback(reason, QUERY, true),
+            Fallback::Forward { reason: Some(why) }
+        );
+        let range = query_engine
+            .range(QUERY, [30_000, 40_000].into_iter())
+            .await;
+        assert!(matches!(range, Err(NotAnswered::NotReady(_))));
+    }
+
+    /// `QUERY`'s plan, raw data kept so its runs read the `Scan`, with a
+    /// predicate on a column the `Scan` does not have: a query the engine
+    /// cannot run.
+    fn unexecutable_plan() -> asap_executor::planner::plan::installable_plan::InstallablePlan {
+        let mut plan = one_query_plan(QUERY, true);
+        let scan = plan
+            .dag
+            .nodes
+            .iter_mut()
+            .find(|n| matches!(n.payload, Operator::NonASAP(NonASAPOp::Scan { .. })))
+            .unwrap();
+        let Operator::NonASAP(NonASAPOp::Scan { predicates, .. }) = &mut scan.payload else {
+            unreachable!();
+        };
+        predicates.push(Predicate(ScalarExpr::Column(99)));
+        plan
+    }
+
+    /// A planned query whose run does not compile is an engine error:
+    /// forwarded with the error, or refused with it when it cannot be
+    /// forwarded.
+    #[tokio::test]
+    async fn a_query_the_engine_cannot_run_is_an_engine_error() {
+        let engine = engine(&unexecutable_plan()).await;
+        let query_engine = engine.query_engine();
+        let outcome = query_engine.instant(QUERY, 30_000).await;
+        let Err(reason @ NotAnswered::EngineError(_)) = outcome else {
+            panic!("expected an engine error, got {outcome:?}");
+        };
+        let Fallback::Refuse { reason: message } = query_engine.fallback(reason, QUERY, false)
+        else {
+            panic!("not refused");
+        };
+        assert!(
+            message.starts_with("the data plane cannot run this query"),
+            "{message}"
+        );
+    }
+
+    /// Under `--no-forward`, a plan with a query the engine cannot run is
+    /// refused before the ingest engine starts: its view directory gets no
+    /// start marker and no other plan's segment is set aside.
+    #[test]
+    fn a_refused_plan_leaves_the_view_directory_untouched() {
+        let dir =
+            std::env::temp_dir().join(format!("data-plane-refused-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A segment of another plan, which an ingest engine's start would
+        // set aside as `*.stale`.
+        let segment = dir.join("group-0/retention-60000/1000.seg");
+        std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+        std::fs::write(&segment, b"another plan").unwrap();
+        let options = super::EngineOptions {
+            no_forward: true,
+            view_dir: Some(dir.clone()),
+            ..test_support::options()
+        };
+        let plan_json = serde_json::to_string(&unexecutable_plan()).unwrap();
+        let refused = EngineHandle::spawn(plan_json, options);
+        assert!(refused.is_err());
+        assert!(!dir.join("started").exists());
+        assert_eq!(std::fs::read(&segment).unwrap(), b"another plan");
+        assert_eq!(
+            std::fs::read_dir(segment.parent().unwrap())
+                .unwrap()
+                .count(),
+            1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Through `QueryEngine::answer`, a planned PromQL query is answered as
+    /// an instant vector with the values the Prometheus path gives, and is
+    /// not ready where that path is not; the same text in ClickHouse SQL is
+    /// unmatched.
+    #[tokio::test]
+    async fn answers_a_query_request_by_language() {
+        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let query_engine = engine.query_engine();
+        let request = |language, time_ms| QueryRequest {
+            language,
+            query: QUERY.into(),
+            eval: query_engine::QueryEval::Instant { time_ms },
+        };
+        let Ok(QueryResult::Vector(vector)) = query_engine
+            .answer(&request(QueryLanguage::PromQL, 30_000))
+            .await
+        else {
+            panic!("not answered");
+        };
+        let values: Vec<f64> = vector.series.iter().map(|series| series.value).collect();
+        assert_eq!((vector.timestamp_ms, values), (30_000, vec![10.0]));
+        assert!(matches!(
+            query_engine
+                .answer(&request(QueryLanguage::PromQL, 60_000))
+                .await,
+            Err(NotAnswered::NotReady(_))
+        ));
+        let sql = QueryLanguage::SQL(query_engine::SqlDialect::ClickhouseSQL);
+        assert_eq!(
+            query_engine.answer(&request(sql, 30_000)).await,
+            Err(NotAnswered::Unmatched)
+        );
+    }
 }

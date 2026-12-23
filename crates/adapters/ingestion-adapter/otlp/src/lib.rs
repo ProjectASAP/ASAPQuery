@@ -92,9 +92,6 @@ use asap_collector_otlp::metadata::{
     NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX, VIEW_SELECTION, VIEW_STATE_KEY,
 };
 use asap_collector_otlp::prometheus_labels::{self, AttributeValue};
-// The caller's series and sample types: the labels passed to
-// `SampleBuilder::intern` are sorted by name, each name once, `__name__`
-// among them.
 use ingest_engine::{
     CollectorPointSeries, CollectorStatePoint, CollectorViewMetric, SampleBuilder,
 };
@@ -211,7 +208,10 @@ impl<Sample, Series> Decoded<Sample, Series> {
 }
 
 /// A decoder's state, kept between requests: its decompression buffer, its
-/// series cache and the buffer it builds cache keys in.
+/// series cache and the buffer it builds cache keys in. It builds the
+/// caller's series and samples through `B` ([`SampleBuilder`]): the labels
+/// it passes to [`SampleBuilder::intern`] are sorted by name, each name
+/// once, `__name__` among them.
 pub struct Decoder<B: SampleBuilder> {
     decompressed: Vec<u8>,
     series: SeriesCache<B::Series>,

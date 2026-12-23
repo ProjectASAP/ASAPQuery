@@ -11,7 +11,7 @@ use storage_engine::store::{QueryTimeResults, ViewTier};
 
 use ingest_engine::ingestion::IngestionStats;
 use query_engine::result_cache::ResultCache;
-use query_engine::Unanswered;
+use query_engine::QueryRunError;
 
 /// What `/metrics` reports beside [`Metrics`].
 pub(crate) struct Gauges<'a> {
@@ -25,7 +25,7 @@ pub(crate) struct Gauges<'a> {
     pub now_ms: i64,
     /// Each planned query's measurements, by query text, sorted.
     pub queries: &'a [(String, QueryMetrics)],
-    pub query_time_results: &'a QueryTimeResults<Unanswered>,
+    pub query_time_results: &'a QueryTimeResults<QueryRunError>,
     /// `None` when the result cache is off.
     pub result_cache: Option<&'a ResultCache>,
     /// The views' cold tier, when they are persisted.

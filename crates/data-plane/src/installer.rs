@@ -1,45 +1,35 @@
-//! [`PlanInstaller`]: installs a plan into the query engine, the ingest
-//! engine and the dispatcher; queries see it only after every engine
-//! accepted it.
+//! [`PlanInstaller`]: installs a plan in one step, the ingest engine first,
+//! then the query engine; queries see it only after both accepted it.
 
 use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use common::{InstallError, InstalledPlan, PlanId};
 use ingest_engine::engine::IngestEngine;
-use query_engine::ExecutorQueryEngine;
-
-use crate::dispatcher::QueryDispatcher;
+use query_engine::QueryEngine;
 
 /// Installs plans. v1 installs one: the plan file at startup.
 pub(crate) struct PlanInstaller {
-    precompute: Arc<IngestEngine>,
-    query: Arc<ExecutorQueryEngine>,
-    dispatcher: Arc<QueryDispatcher>,
+    ingest: Arc<IngestEngine>,
+    query: Arc<QueryEngine>,
 }
 
 impl PlanInstaller {
-    pub(crate) fn new(
-        precompute: Arc<IngestEngine>,
-        query: Arc<ExecutorQueryEngine>,
-        dispatcher: Arc<QueryDispatcher>,
-    ) -> Self {
-        Self {
-            precompute,
-            query,
-            dispatcher,
-        }
+    pub(crate) fn new(ingest: Arc<IngestEngine>, query: Arc<QueryEngine>) -> Self {
+        Self { ingest, query }
     }
 
-    /// Validates `plan`, then installs it into the query engine, the ingest
-    /// engine and the dispatcher, in that order, stopping at the first
-    /// failure. Queries reach a plan only through the dispatcher, which
-    /// gets it last: on any failure the current plan stays the one queries
-    /// are answered from (none, in v1). The query engine goes first because
-    /// its install only compiles and starts idle workers; the ingest
-    /// engine's starts ingestion. v1 installs once: the engines refuse a
-    /// second plan (after the ingest engine refused a plan, the query engine
-    /// keeps it, unused). A failed install at startup ends the data plane.
+    /// Validates `plan` and checks that the query engine takes it, then
+    /// installs it into the ingest engine and then the query engine,
+    /// stopping at the first failure. The check comes first because the
+    /// ingest engine's start writes to the view directory (the start
+    /// marker, other plans' segments set aside): a plan the query engine
+    /// refuses never gets that far. Queries reach a plan only through the
+    /// query engine, which gets it last. Should the query engine still
+    /// refuse it, the ingest engine, already ingesting for it, is stopped,
+    /// so neither runs a plan only one of them holds. v1 installs once: the
+    /// engines refuse a second plan. A failed install at startup ends the
+    /// data plane.
     pub(crate) fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
@@ -48,16 +38,21 @@ impl PlanInstaller {
             id: PlanId(1),
             plan,
         };
-        self.query.install(plan.clone())?;
-        self.precompute.install(plan.clone())?;
-        self.dispatcher.install(&plan);
+        self.query.check(&plan)?;
+        self.ingest.install(plan.clone())?;
+        if let Err(error) = self.query.install(&plan) {
+            if let Some(ingest) = self.ingest.installed() {
+                ingest.stop();
+            }
+            return Err(error);
+        }
         Ok(plan.id)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use query_engine::AnswerSource;
+    use query_engine::NotAnswered;
     use storage_engine::store::PublishedStore;
 
     use super::*;
@@ -66,57 +61,54 @@ mod tests {
 
     const QUERY: &str = "sum_over_time(data[10s])";
 
-    /// The two engines, over one published store, and the dispatcher.
-    fn parts() -> (
-        Arc<IngestEngine>,
-        Arc<ExecutorQueryEngine>,
-        Arc<QueryDispatcher>,
-    ) {
+    /// The two engines, over one published store.
+    fn parts() -> (Arc<IngestEngine>, Arc<QueryEngine>) {
         let options = test_support::options();
         let published = Arc::new(PublishedStore::new(Arc::default()));
-        let precompute = Arc::new(IngestEngine::new(
+        let ingest = Arc::new(IngestEngine::new(
             options.precompute(),
             None,
             published.clone(),
         ));
-        let query = Arc::new(ExecutorQueryEngine::new(options.query(), published));
-        let dispatcher = Arc::new(QueryDispatcher::new(query.clone()));
-        (precompute, query, dispatcher)
+        let query = Arc::new(QueryEngine::new(options.query(), published));
+        (ingest, query)
     }
 
-    /// The plan the engine holds, if any.
-    fn plan_of(query: &ExecutorQueryEngine) -> Option<PlanId> {
+    /// The plan the query engine holds, if any.
+    fn plan_of(query: &QueryEngine) -> Option<PlanId> {
         query.installed().map(|installed| installed.plan())
     }
 
-    /// A plan installs into both engines and the dispatcher as plan 1; a
-    /// second plan is refused and the first stays.
-    #[test]
-    fn installs_one_plan_into_both_engines_and_the_dispatcher() {
-        let (precompute, query, dispatcher) = parts();
-        let installer = PlanInstaller::new(precompute.clone(), query.clone(), dispatcher.clone());
-        let plan = one_query_plan(QUERY, false);
-        let root = plan.dag.roots[0];
-        assert_eq!(installer.install(plan), Ok(PlanId(1)));
-        let other = one_query_plan("count_over_time(data[10s])", false);
-        assert!(installer.install(other).is_err());
-        assert!(precompute.installed().is_some());
-        assert_eq!(plan_of(&query), Some(PlanId(1)));
-        assert_eq!(
-            dispatcher.resolve(QUERY),
-            Some(AnswerSource::Planned {
-                plan: PlanId(1),
-                root
-            })
-        );
-        assert_eq!(dispatcher.resolve("count_over_time(data[10s])"), None);
+    /// Whether the query engine matches `query` to a plan (an unmatched
+    /// query is the only one answered `Unmatched`).
+    async fn matched(query: &QueryEngine, text: &str) -> bool {
+        !matches!(query.instant(text, 0).await, Err(NotAnswered::Unmatched))
     }
 
-    /// An invalid plan, or one either engine refuses (each refuses once it
-    /// holds a plan), reaches no later step, and the dispatcher matches no
-    /// query.
-    #[test]
-    fn a_failed_install_leaves_the_plan_as_it_was() {
+    /// A plan installs into both engines as plan 1, and queries match it; a
+    /// second plan is refused and the first stays.
+    #[tokio::test]
+    async fn installs_one_plan_into_both_engines() {
+        let (ingest, query) = parts();
+        let installer = PlanInstaller::new(ingest.clone(), query.clone());
+        assert_eq!(
+            installer.install(one_query_plan(QUERY, false)),
+            Ok(PlanId(1))
+        );
+        let other = one_query_plan("count_over_time(data[10s])", false);
+        assert!(installer.install(other).is_err());
+        assert!(ingest.installed().is_some());
+        assert_eq!(plan_of(&query), Some(PlanId(1)));
+        assert!(matched(&query, QUERY).await);
+        assert!(!matched(&query, "count_over_time(data[10s])").await);
+    }
+
+    /// An invalid plan reaches neither engine. A plan the query engine
+    /// refuses (here: it already holds one) is refused before the ingest
+    /// engine gets it. A plan the ingest engine refuses never reaches the
+    /// query engine.
+    #[tokio::test]
+    async fn a_failed_install_leaves_no_plan_answering() {
         let held = || InstalledPlan {
             id: PlanId(7),
             plan: one_query_plan("count_over_time(data[10s])", false),
@@ -124,26 +116,25 @@ mod tests {
         let mut invalid = one_query_plan(QUERY, false);
         invalid.query_texts.push("up".into());
         // An invalid plan: neither engine gets it.
-        let (precompute, query, dispatcher) = parts();
-        let installer = PlanInstaller::new(precompute.clone(), query.clone(), dispatcher.clone());
+        let (ingest, query) = parts();
+        let installer = PlanInstaller::new(ingest.clone(), query.clone());
         assert!(installer.install(invalid).is_err());
-        assert!(precompute.installed().is_none());
+        assert!(ingest.installed().is_none());
         assert_eq!(plan_of(&query), None);
-        assert!(dispatcher.resolve(QUERY).is_none());
-        // The query engine refuses: the ingest engine does not get it.
-        let (precompute, query, dispatcher) = parts();
-        query.install(held()).unwrap();
-        let installer = PlanInstaller::new(precompute.clone(), query.clone(), dispatcher.clone());
+        // The query engine refuses: checked first, so the ingest engine
+        // does not get it.
+        let (ingest, query) = parts();
+        query.install(&held()).unwrap();
+        let installer = PlanInstaller::new(ingest.clone(), query.clone());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());
-        assert!(precompute.installed().is_none());
-        assert_eq!(plan_of(&query), Some(PlanId(7)));
-        assert!(dispatcher.resolve(QUERY).is_none());
-        // The ingest engine refuses: the query engine keeps the plan, unused.
-        let (precompute, query, dispatcher) = parts();
-        precompute.install(held()).unwrap();
-        let installer = PlanInstaller::new(precompute.clone(), query.clone(), dispatcher.clone());
+        assert!(ingest.installed().is_none());
+        assert!(!matched(&query, QUERY).await);
+        // The ingest engine refuses: the query engine does not get it.
+        let (ingest, query) = parts();
+        ingest.install(held()).unwrap();
+        let installer = PlanInstaller::new(ingest.clone(), query.clone());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());
-        assert_eq!(plan_of(&query), Some(PlanId(1)));
-        assert!(dispatcher.resolve(QUERY).is_none());
+        assert_eq!(plan_of(&query), None);
+        assert!(!matched(&query, QUERY).await);
     }
 }

@@ -15,9 +15,9 @@ use storage_engine::store::PublishedStore;
 use tokio::sync::oneshot;
 
 use crate::Answer;
-use crate::{CompiledQueries, Snapshot, Unanswered};
+use crate::{CompiledQueries, QueryRunError, Snapshot};
 
-type Reply<T> = oneshot::Sender<Result<T, Unanswered>>;
+type Reply<T> = oneshot::Sender<Result<T, QueryRunError>>;
 
 /// The installed plan's compiled queries and the `query-N` workers that
 /// run them.
@@ -55,10 +55,10 @@ impl InstalledQueries {
     }
 
     /// The root `source` names, if it was resolved against this plan.
-    fn root(&self, source: &AnswerSource) -> Result<PhysicalASAPNodeId, Unanswered> {
+    fn root(&self, source: &AnswerSource) -> Result<PhysicalASAPNodeId, QueryRunError> {
         match *source {
             AnswerSource::Planned { plan, root } if plan == self.plan => Ok(root),
-            AnswerSource::Planned { .. } => Err(Unanswered::PlanChanged),
+            AnswerSource::Planned { .. } => Err(QueryRunError::PlanChanged),
         }
     }
 
@@ -73,7 +73,7 @@ impl InstalledQueries {
         source: &AnswerSource,
         query: &str,
         time_ms: i64,
-    ) -> Result<Answer, Unanswered> {
+    ) -> Result<Answer, QueryRunError> {
         let root = self.root(source)?;
         let snapshot = self.snapshot();
         self.compiled
@@ -99,7 +99,7 @@ impl InstalledQueries {
         source: &AnswerSource,
         query: &str,
         times_ms: impl Iterator<Item = i64>,
-    ) -> Result<Vec<(i64, Answer)>, Unanswered> {
+    ) -> Result<Vec<(i64, Answer)>, QueryRunError> {
         use futures::StreamExt;
         let root = self.root(source)?;
         let started = std::time::Instant::now();
@@ -124,7 +124,7 @@ impl InstalledQueries {
         // yet (the first span after a start) still caches the steps it can
         // answer; a dashboard refreshing the range fills the cache within one
         // span.
-        let results: Vec<Result<_, Unanswered>> = futures::stream::iter(cached)
+        let results: Vec<Result<_, QueryRunError>> = futures::stream::iter(cached)
             .map(|(time_ms, hit)| {
                 let snapshot = snapshot.clone();
                 async move {
@@ -135,7 +135,7 @@ impl InstalledQueries {
                                 .await?
                         }
                     };
-                    Ok::<_, Unanswered>((time_ms, samples))
+                    Ok::<_, QueryRunError>((time_ms, samples))
                 }
             })
             .buffered(self.threads)
@@ -172,8 +172,8 @@ impl InstalledQueries {
         metrics: Option<usize>,
         time_ms: i64,
         range_step: Option<Arc<Snapshot>>,
-    ) -> Result<Answer, Unanswered> {
-        let stopped = || Unanswered::Execution("the query workers have stopped".into());
+    ) -> Result<Answer, QueryRunError> {
+        let stopped = || QueryRunError::Execution("the query workers have stopped".into());
         let (reply, answer) = oneshot::channel();
         self.queries
             .send(QueryJob {
@@ -251,7 +251,7 @@ fn spawn_query_workers(
                         .unwrap_or_default();
                     let query = metrics.map_or("", |(query, _)| query.as_str());
                     tracing::error!(query, root = job.root, time_ms = job.time_ms, %reason, "query run panicked");
-                    Err(Unanswered::Execution(format!("the query run panicked: {reason}")))
+                    Err(QueryRunError::Execution(format!("the query run panicked: {reason}")))
                 });
                 if let Some((_, metrics)) = metrics {
                     match job.range_step {

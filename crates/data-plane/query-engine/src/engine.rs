@@ -39,14 +39,16 @@ pub struct QueryOptions {
     /// How much longer than the plan's retention views are kept, which
     /// bounds how far back the result cache keeps answers.
     pub view_retention_margin_ms: u64,
-    /// Refuse a plan with a query the engine cannot run (`--no-forward`).
-    pub refuse_unexecutable: bool,
+    /// Every answer must come from the plan (`--no-forward`): a plan with a
+    /// query the engine cannot run is refused at install, and a query the
+    /// plan does not answer is refused, not forwarded.
+    pub no_forward: bool,
 }
 
 /// The query engine: answers the installed plan's queries on the `query-N`
 /// workers, over the snapshots the precompute engine publishes. v1
 /// installs one plan.
-pub struct ExecutorQueryEngine {
+pub(crate) struct ExecutorQueryEngine {
     options: QueryOptions,
     published: Arc<PublishedStore>,
     /// Held while a plan is installed, so two installs do not both start.
@@ -71,7 +73,9 @@ impl ExecutorQueryEngine {
     }
 
     /// Compiles `plan`'s queries and starts the workers.
-    fn start(&self, plan: &InstalledPlan) -> anyhow::Result<InstalledQueries> {
+    /// `plan`'s queries compiled, refused under `--no-forward` when the
+    /// engine cannot run one; nothing started.
+    fn compile(&self, plan: &InstalledPlan) -> anyhow::Result<CompiledQueries> {
         let options = &self.options;
         let views = plan.plan.materialized_views()?;
         let limits = Limits {
@@ -99,7 +103,7 @@ impl ExecutorQueryEngine {
             "query-time OneEvaluation nodes shared across queries"
         );
         let unexecutable = compiled.unexecutable();
-        if options.refuse_unexecutable && !unexecutable.is_empty() {
+        if options.no_forward && !unexecutable.is_empty() {
             let reasons: Vec<String> = unexecutable
                 .iter()
                 .map(|(query, reason)| format!("{query:?}: {reason}"))
@@ -109,15 +113,20 @@ impl ExecutorQueryEngine {
                 reasons.join("; ")
             );
         }
+        Ok(compiled)
+    }
+
+    fn start(&self, plan: &InstalledPlan) -> anyhow::Result<InstalledQueries> {
+        let compiled = self.compile(plan)?;
         Ok(InstalledQueries::start(
             plan.id,
             compiled,
             self.published.clone(),
-            options.threads,
+            self.options.threads,
         )?)
     }
 
-    /// One query's answer, resolved by the dispatcher to `source`: not
+    /// One query's answer, resolved by [`crate::QueryEngine`] to `source`: not
     /// ready before the install, for another plan, or while its data is
     /// not stored yet. A range whose step is not positive, or with more
     /// than [`MAX_RANGE_STEPS`] steps after its start, is an error.
@@ -173,16 +182,32 @@ impl ExecutorQueryEngine {
         }
     }
 
+    /// Whether [`Self::install`] would take `plan`, without starting
+    /// anything: no plan installed yet, and its queries compile (and, under
+    /// `--no-forward`, the engine can run every one).
+    pub fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
+        self.refuse_a_second_plan()?;
+        self.compile(plan)
+            .map(|_| ())
+            .map_err(|error| InstallError::new(format!("{error:#}")))
+    }
+
+    /// `Err` once a plan is installed: v1 installs one.
+    fn refuse_a_second_plan(&self) -> Result<(), InstallError> {
+        match self.installed() {
+            Some(installed) => Err(InstallError::new(format!(
+                "the query engine has plan {} installed and installs one plan",
+                installed.plan().0
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Compiles `plan`'s queries and starts the workers. v1 installs one
     /// plan: a second is refused and the first stays.
     pub fn install(&self, plan: InstalledPlan) -> Result<(), InstallError> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(installed) = self.installed() {
-            return Err(InstallError::new(format!(
-                "the query engine has plan {} installed and installs one plan",
-                installed.plan().0
-            )));
-        }
+        self.refuse_a_second_plan()?;
         let workers = self
             .start(&plan)
             .map_err(|error| InstallError::new(format!("{error:#}")))?;
@@ -252,7 +277,7 @@ mod tests {
             result_cache: true,
             result_cache_max_bytes: 1 << 20,
             view_retention_margin_ms: 60_000,
-            refuse_unexecutable: false,
+            no_forward: false,
         };
         let engine =
             ExecutorQueryEngine::new(options, Arc::new(PublishedStore::new(Arc::default())));

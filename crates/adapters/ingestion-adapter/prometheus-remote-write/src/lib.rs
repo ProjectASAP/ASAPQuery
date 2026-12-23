@@ -7,12 +7,12 @@
 //! the handle, timestamp and value, so samples are decoded straight into
 //! the engine's type with no copy.
 
+use ingest_engine::SampleBuilder;
 use prost::Message;
 
 pub mod series_cache;
 pub mod wire;
 
-use ingest_engine::SampleBuilder;
 use series_cache::SeriesCache;
 use wire::{Reader, Value};
 

@@ -15,7 +15,7 @@
 //! materialized views in ingestion runs ([`ingest_engine`]); the query
 //! engine's worker threads answer the plan's instant and range queries
 //! with query runs ([`query_engine`]), all through the Planner's executor. The
-//! HTTP routes run queries through the [`dispatcher`]: every other query,
+//! HTTP routes run queries through the [`query_engine::QueryEngine`]: every other query,
 //! and any planned query the plan cannot answer, is forwarded to
 //! Prometheus (or refused with `--no-forward`).
 //!
@@ -26,13 +26,11 @@
 
 pub mod collector_views_file;
 pub mod declared_signs;
-mod dispatcher;
 pub mod engine;
 mod installer;
 mod metrics_endpoint;
 pub mod raw_forward;
 pub mod remote_write;
-mod sql_window;
 #[cfg(test)]
 mod test_support;
 
@@ -48,12 +46,12 @@ use axum::routing::{get, post};
 use axum::Router;
 use clickhouse_http::fallback::ClickHouseHttpFallback;
 use declared_signs::{SignCheck, SignViolations};
-use dispatcher::{Fallback, NotAnswerableReason};
 use engine::{EngineHandle, EngineOptions};
 use ingest_engine::engine::IngestError;
 use prometheus_http::fallback::PrometheusHttpFallback;
 use prometheus_http::{InstantQuery, RangeQuery};
-use query_engine::Unanswered;
+use query_engine::QueryRunError;
+use query_engine::{Fallback, NotAnswered};
 use query_engine::{FallbackClient, QueryRequest, QueryResult};
 
 /// Response header naming what answered a query: `plan` or `forwarded`, or
@@ -73,9 +71,6 @@ pub struct DataPlane {
     pub limits: prometheus_remote_write::Limits,
     /// How OTLP resource attributes become labels (`/v1/metrics`).
     otlp_label_options: otlp::LabelOptions,
-    /// Never forward a query to Prometheus: a query the plan cannot answer
-    /// gets an error with the reason ([`EngineOptions::no_forward`]).
-    pub no_forward: bool,
     /// The Prometheus that answers forwarded queries (the raw store in
     /// forward mode).
     fallback: PrometheusHttpFallback,
@@ -107,10 +102,8 @@ impl DataPlane {
         prometheus_url: String,
         options: EngineOptions,
     ) -> anyhow::Result<Self> {
-        let no_forward = options.no_forward;
         let (engine, queries) = EngineHandle::spawn(plan_json, options)?;
         Ok(Self {
-            no_forward,
             queries,
             engine,
             limits: prometheus_remote_write::Limits::default(),
@@ -128,7 +121,7 @@ impl DataPlane {
         mut self,
         fallback: ClickHouseHttpFallback,
     ) -> anyhow::Result<Self> {
-        if self.no_forward {
+        if self.engine.query_engine().no_forward() {
             anyhow::bail!(
                 "--clickhouse-url forwards unplanned queries, which --no-forward refuses"
             );
@@ -148,7 +141,7 @@ impl DataPlane {
         mut self,
         options: raw_forward::RawForwardOptions,
     ) -> anyhow::Result<Self> {
-        if self.no_forward {
+        if self.engine.query_engine().no_forward() {
             anyhow::bail!("--raw-store-url proxies unplanned queries, which --no-forward refuses");
         }
         self.fallback = self.fallback.with_base_url(&options.url);
@@ -234,7 +227,7 @@ async fn clickhouse_get(
 
 /// `POST /clickhouse/query` (ASAPQuery's ClickHouse route): the query
 /// ([`clickhouse_http::parse_query`]), received now. Answered from the
-/// plan as TabSeparated ([`dispatcher`] matches a planned SQL query
+/// plan as TabSeparated ([`query_engine::QueryEngine`] matches a planned SQL query
 /// whatever absolute time its window is written with), forwarded to
 /// ClickHouse with the client's credentials
 /// ([`clickhouse_http::credential_headers`], [`answer_or_forward`]), or,
@@ -312,7 +305,7 @@ async fn clickhouse_query(
     .await
 }
 
-/// Answers `request` from the plan through the dispatcher, written by
+/// Answers `request` from the plan through the query engine, written by
 /// `encode` (`x-asap-execution: plan`; 501 with the reason when the
 /// protocol cannot express the result), unless `encode` is the format the
 /// client asked for that the plan's answers are not written in. Otherwise
@@ -331,15 +324,26 @@ async fn answer_or_forward(
     encode: Result<impl FnOnce(&QueryResult) -> Result<Response, String>, String>,
     refuse: impl FnOnce(&str) -> Response,
 ) -> Response {
-    let dispatched = match encode {
-        Ok(encode) => plane
-            .engine
-            .dispatcher()
-            .dispatch(request)
-            .await
-            .map(|result| (result, encode)),
-        Err(format) => Err(NotAnswerableReason::Format(format)),
+    let query_engine = plane.engine.query_engine();
+    let can_forward = fallback.is_some();
+    let encode = match encode {
+        Ok(encode) => encode,
+        Err(format) => {
+            let reason = format!("the plan's answers are written as TabSeparated, not {format}");
+            return forward_or_refuse(
+                query_engine.fallback_because(reason, can_forward),
+                fallback,
+                request,
+                forwarded_headers,
+                refuse,
+            )
+            .await;
+        }
     };
+    let dispatched = query_engine
+        .answer(request)
+        .await
+        .map(|result| (result, encode));
     let reason = match dispatched {
         Ok((result, encode)) => {
             return match encode(&result) {
@@ -354,8 +358,20 @@ async fn answer_or_forward(
         }
         Err(reason) => reason,
     };
-    let no_forward = plane.no_forward || fallback.is_none();
-    let decision = Fallback::new(reason, &request.query, no_forward);
+    let decision = query_engine.fallback(reason, &request.query, can_forward);
+    forward_or_refuse(decision, fallback, request, forwarded_headers, refuse).await
+}
+
+/// Carries out `decision` for `request`: sends it to `fallback` with
+/// `forwarded_headers` and answers with the server's reply, or refuses it
+/// with `refuse`.
+async fn forward_or_refuse(
+    decision: Fallback,
+    fallback: Option<Arc<dyn FallbackClient>>,
+    request: &QueryRequest,
+    forwarded_headers: &[(String, String)],
+    refuse: impl FnOnce(&str) -> Response,
+) -> Response {
     let (Fallback::Forward { reason }, Some(fallback)) = (&decision, fallback) else {
         let reason = match decision {
             Fallback::Refuse { reason } => reason,
@@ -959,7 +975,7 @@ async fn query(
 ) -> Response {
     let instant = match InstantQuery::parse(query.0.as_deref(), &body) {
         Ok(Some(instant)) => instant,
-        Ok(None) if state.no_forward => {
+        Ok(None) if state.engine.query_engine().no_forward() => {
             return not_answered(
                 "the request has no query parameter, or names Prometheus' min or max time",
             );
@@ -974,8 +990,12 @@ async fn query(
     let time_ms = instant
         .time_ms
         .unwrap_or_else(ingest_engine::ingestion::wall_clock_ms);
-    let dispatcher = state.engine.dispatcher();
-    let reason = match dispatcher.instant(&instant.query, time_ms).await {
+    let reason = match state
+        .engine
+        .query_engine()
+        .instant(&instant.query, time_ms)
+        .await
+    {
         Ok(samples) => {
             let response = prometheus_http::VectorResponse { time_ms, samples };
             let mut response = axum::Json(response).into_response();
@@ -986,7 +1006,11 @@ async fn query(
         }
         Err(reason) => reason,
     };
-    match Fallback::new(reason, &instant.query, state.no_forward) {
+    match state
+        .engine
+        .query_engine()
+        .fallback(reason, &instant.query, true)
+    {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -1009,7 +1033,7 @@ async fn query_range(
 ) -> Response {
     let range = match RangeQuery::parse(query.0.as_deref(), &body) {
         Ok(Some(range)) => range,
-        Ok(None) if state.no_forward => {
+        Ok(None) if state.engine.query_engine().no_forward() => {
             return not_answered(
                 "the request lacks query, start, end or step, or names Prometheus' min or max time",
             );
@@ -1037,7 +1061,11 @@ async fn query_range(
         }
         Err(reason) => reason,
     };
-    match Fallback::new(reason, &range.query, state.no_forward) {
+    match state
+        .engine
+        .query_engine()
+        .fallback(reason, &range.query, true)
+    {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -1060,15 +1088,12 @@ fn with_forward_reason(mut response: Response, reason: Option<String>) -> Respon
     response
 }
 
-/// Runs a planned query at every step of `range` through the dispatcher
+/// Runs a planned query at every step of `range` through the query engine
 /// and writes the response body; why not, if any step is unanswered.
-async fn answer_range(
-    state: &DataPlane,
-    range: &RangeQuery,
-) -> Result<Vec<u8>, NotAnswerableReason> {
+async fn answer_range(state: &DataPlane, range: &RangeQuery) -> Result<Vec<u8>, NotAnswered> {
     let steps = state
         .engine
-        .dispatcher()
+        .query_engine()
         .range(&range.query, range.times_ms())
         .await?;
     // Grouping every step's answer by series and writing the JSON takes
@@ -1078,7 +1103,7 @@ async fn answer_range(
     // on that worker, instant queries and Remote Write included, and with
     // every worker so busy no timer or socket is polled: built on the
     // blocking pool instead.
-    let failed = |error: String| NotAnswerableReason::new(Unanswered::Execution(error));
+    let failed = |error: String| NotAnswered::new(QueryRunError::Execution(error));
     tokio::task::spawn_blocking(move || {
         prometheus_http::range_response_body(&steps)
             .map_err(|error| failed(format!("the range response: {error}")))
