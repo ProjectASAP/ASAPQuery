@@ -4,11 +4,11 @@
 # default 13000, dashboard "asap-vs-vm"). Host networking, so every scrape
 # target is on the run host's loopback.
 #
-# ASAPQ_BENCH is this repository's eval/ directory (see eval/README.md).
-#   ASAPQ_BENCH=$ASAPQ_BENCH sudo -n -E docker compose -f deployment/monitoring/docker-compose.yml up -d
+# Paths are relative to this file, so it runs from any directory:
+#   sudo -n docker compose -f deployment/monitoring/docker-compose.yml up -d
 #
 # Without docker: deployment/monitoring/run_binaries.sh starts the same stack from the
-# pinned release binaries in $BIN_DIR.
+# pinned release binaries in $BIN_DIR (fetch_binaries.sh downloads them).
 name: asap-vs-vm-monitoring
 services:
   prometheus:
@@ -21,7 +21,8 @@ services:
       - --storage.tsdb.retention.time=30d
       - --web.listen-address=127.0.0.1:19090
     volumes:
-      - ${ASAPQ_BENCH:?set ASAPQ_BENCH}/../deployment/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # The directory, so jobs dropped into prometheus/scrape.d/ are read.
+      - ./prometheus:/etc/prometheus:ro
       - monitoring-prometheus:/prometheus
   node-exporter:
     image: prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0
@@ -34,7 +35,7 @@ services:
       - --collector.textfile.directory=/textfile
     volumes:
       - /:/host:ro,rslave
-      - ${ASAPQ_BENCH:?set ASAPQ_BENCH}/../deployment/monitoring/textfile:/textfile:ro
+      - ./textfile:/textfile:ro
   process-exporter:
     image: ncabatoff/process-exporter:0.8.7@sha256:bc2363ff7e05ada1b2a694f06c43dc824dc26cd6e487b5d36b66b1a40df4e842
     network_mode: host
@@ -43,12 +44,15 @@ services:
     restart: unless-stopped
     command:
       - --procfs=/host/proc
-      - --config.path=/config/config.yml
+      # PROCESS_EXPORTER_CONFIG (from the environment or .env, which the
+      # live demo writes): another file in process-exporter/ (its demo.yml);
+      # default config.yml.
+      - --config.path=/config/${PROCESS_EXPORTER_CONFIG:-config.yml}
       - --web.listen-address=127.0.0.1:19092
       - --threads=false
     volumes:
       - /proc:/host/proc:ro
-      - ${ASAPQ_BENCH:?set ASAPQ_BENCH}/../deployment/monitoring/process-exporter:/config:ro
+      - ./process-exporter:/config:ro
   grafana:
     image: grafana/grafana:12.4.14@sha256:ae509d9ae8c1021ca32ec370a9ca975d40165eda9fccd1e1102d317ff8787cd7
     network_mode: host
@@ -61,8 +65,8 @@ services:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/asap-vs-vm.json
       ASAP_DASHBOARDS_DIR: /var/lib/grafana/dashboards
     volumes:
-      - ${ASAPQ_BENCH:?set ASAPQ_BENCH}/../deployment/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ${ASAPQ_BENCH:?set ASAPQ_BENCH}/../deployment/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - monitoring-grafana:/var/lib/grafana
 volumes:
   monitoring-prometheus:

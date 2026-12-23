@@ -176,8 +176,9 @@ Grafana queries each engine through `demo/live/proxy.py`, a pass-through that lo
 every request (start/end/step, status, the data plane's refusal reason) to
 `demo/live/logs/requests-*.jsonl` and exports `live_proxy_*` metrics. Data sources
 `ASAP`, `VictoriaMetrics`, `Prometheus (exact)` are provisioned
-(`../deployment/monitoring/grafana/provisioning/datasources/live.yml`); the dashboard
-`asap-vs-vm-live` (`../deployment/monitoring/grafana/make_live_dashboard.py`) has one row
+(`../demo/monitoring/grafana-datasources-live.yml`, which `../demo/run_live_demo.sh` drops into
+the monitoring stack); the dashboard `asap-vs-vm-live`
+(`../demo/monitoring/make_live_dashboard.py`) has one row
 per query with the three panels side by side, all `query_range` over the last
 hour at a 15 s step (min interval 15 s, max data points 11000), shifted 6 s
 back (the query delay). Grafana aligns start and end down to a multiple of the step (UTC
@@ -212,7 +213,7 @@ after the run, so render with `to` at or after the report time.
 on `workloads/asap-demo.json` (gauge `lat` and counter `reqs` per series;
 `http_requests_total` with 20 status codes, one 5xx, uniform increments so
 5% of requests are 5xx; gauge `queue_depth`; all 1 sample/s) and generates
-`../deployment/monitoring/grafana/make_demo_dashboard.py` -> uid `asap-demo`: ASAP vs
+`../demo/monitoring/make_demo_dashboard.py` -> uid `asap-demo`: ASAP vs
 VictoriaMetrics only, resource usage only. A reference VictoriaMetrics with its
 own feeder and no query load is the reference for `demo/live/accuracy.py` (max relative error per query
 and the answers table, every minute, at a time on the plan's grid) and is

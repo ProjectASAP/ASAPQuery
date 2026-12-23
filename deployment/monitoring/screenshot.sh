@@ -8,10 +8,9 @@
 # NAME=VALUE sets a dashboard variable (e.g. run=vmdemo.demo.smoke.s1000).
 # Grafana stays on 127.0.0.1 (host network); GRAFANA_PORT [13000].
 set -euo pipefail
-BASE=${ASAPQ_BENCH:?set ASAPQ_BENCH}
 UID_=${1:?dashboard uid}; FROM=${2:?from}; TO=${3:?to}; OUT=${4:?out dir}; shift 4
 IMAGE=mcr.microsoft.com/playwright/python:v1.49.0-jammy@sha256:70c06141ac9041eedef4a68387ea978ceb090c37bd5b66583353b7fe17b9f3d7
-MON=$BASE/../deployment/monitoring   # this repository's deployment/monitoring
+MON=$(cd "$(dirname "$0")" && pwd)   # this repository's deployment/monitoring
 LIB=$MON/.pylib
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)

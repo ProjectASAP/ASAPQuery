@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write dashboards/asap-demo.json, the presentation dashboard: ASAP vs
+"""Write deployment/monitoring/grafana/dashboards/asap-demo.json, the presentation dashboard: ASAP vs
 VictoriaMetrics only (no Prometheus), resource usage only (no prices).
 
     make_demo_dashboard.py --prep eval/demo/live/prep-asap-demo-s10000
@@ -20,6 +20,9 @@ import datetime
 import json
 from collections import defaultdict
 from pathlib import Path
+
+# The monitoring stack's dashboards directory, which Grafana provisions from.
+DASHBOARDS = Path(__file__).resolve().parents[3] / "deployment" / "monitoring" / "grafana" / "dashboards"
 
 ASAP = {"type": "prometheus", "uid": "live-asap"}
 VM = {"type": "prometheus", "uid": "live-vm"}
@@ -90,7 +93,7 @@ def main():
     ap.add_argument("--vm-version", default="v1.156.0")
     ap.add_argument("--run-start-ms", type=int, help="the dashboard's time range starts here (cumulative totals)")
     ap.add_argument("--planner-dir", type=Path, help="eval/demo/live/planner: report.json, cost_inputs.json, planning.json")
-    ap.add_argument("--out", default=str(Path(__file__).parent / "dashboards" / "asap-demo.json"))
+    ap.add_argument("--out", default=str(DASHBOARDS / "asap-demo.json"))
     args = ap.parse_args()
     queries = json.loads((args.prep / "queries.json").read_text())["queries"]
     manifest = json.loads((args.prep / "manifest.json").read_text())

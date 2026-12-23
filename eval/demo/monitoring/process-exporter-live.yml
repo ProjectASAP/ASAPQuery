@@ -1,0 +1,18 @@
+# The live demo's process groups (ports 197xx), apart from harness runs.
+# run_live_demo.sh writes deployment/monitoring/process-exporter/demo.yml:
+# these groups first (the first matching group wins), then config.yml's.
+process_names:
+  - name: live-reference-victoria-metrics
+    cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:19714']
+  - name: live-reference-feeder
+    cmdline: ['paced_feeder.*127\.0\.0\.1:19714']
+  - name: live-data_plane
+    cmdline: ['data_plane.*--listen 127\.0\.0\.1:1971']
+  - name: live-victoria-metrics
+    cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:1971']
+  - name: live-prometheus
+    cmdline: ['prometheus-3\.5\.0.*--web\.listen-address=127\.0\.0\.1:1971']
+  - name: live-feeders
+    cmdline: ['paced_feeder.*127\.0\.0\.1:1971']
+  - name: live-proxies
+    cmdline: ['live/proxy\.py']

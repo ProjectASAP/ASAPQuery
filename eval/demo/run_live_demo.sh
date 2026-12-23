@@ -49,7 +49,8 @@ set -euo pipefail
 export ASAPQ_BENCH=${ASAPQ_BENCH:?set ASAPQ_BENCH}
 export BIN_DIR=${BIN_DIR:?set BIN_DIR}
 MON=$ASAPQ_BENCH/../deployment/monitoring   # this repository's deployment/monitoring
-mkdir -p "$MON/grafana/dashboards" "$MON/textfile"
+DEMO_MON=$ASAPQ_BENCH/demo/monitoring       # the demo's dashboards, data sources, scrape jobs, process groups
+mkdir -p "$MON/grafana/dashboards" "$MON/textfile" "$MON/prometheus/scrape.d"
 BASE=$ASAPQ_BENCH
 LIVE=$BASE/demo/live
 SERIES=${SERIES:-10000}
@@ -264,16 +265,24 @@ prepare() {
 }
 
 monitoring() {
-  # Live scrape jobs and data sources are in the shared monitoring config;
-  # reload the monitoring Prometheus, and restart Grafana only when its
-  # provisioned live data sources are not there yet.
+  # The demo's scrape jobs, data sources and process groups, dropped into the
+  # shared monitoring stack's config; reload the monitoring Prometheus, and
+  # restart Grafana and process-exporter only when they do not have them yet.
+  cp "$DEMO_MON/prometheus-scrape-live.yml" "$MON/prometheus/scrape.d/live.yml"
+  cp "$DEMO_MON/grafana-datasources-live.yml" "$MON/grafana/provisioning/datasources/live.yml"
+  { cat "$DEMO_MON/process-exporter-live.yml"; sed '/^process_names:/d' "$MON/process-exporter/config.yml"; } \
+    > "$MON/process-exporter/demo.yml"
+  # Compose reads .env on every `up` (and run_binaries.sh sources it), so a
+  # later `up -d` of the stack keeps the demo's process groups.
+  echo "PROCESS_EXPORTER_CONFIG=demo.yml" > "$MON/.env"
   if ! sudo -n docker compose -f "$COMPOSE" ps -q prometheus >/dev/null 2>&1; then
-    log "monitoring compose not running: start it with sudo -n -E docker compose -f $COMPOSE up -d"; return
+    log "monitoring compose not running: start it with sudo -n docker compose -f $COMPOSE up -d"; return
   fi
-  # The config is a single-file bind mount: a replaced file is only seen
-  # after a restart, so restart when the live jobs are not scraped yet.
+  # Recreated, not restarted, when the live jobs are not scraped yet: a
+  # container made from an older compose file mounts prometheus.yml alone
+  # and never sees scrape.d/.
   if ! curl -s http://127.0.0.1:19090/api/v1/targets | grep -q '"job":"live_limits"'; then
-    sudo -n docker compose -f "$COMPOSE" restart prometheus >/dev/null 2>&1
+    recreate prometheus
   fi
   if ! curl -sf -u "${GRAFANA_AUTH:-admin:admin}" http://127.0.0.1:${GRAFANA_PORT:-13000}/api/datasources/uid/live-asap >/dev/null; then
     log "restarting Grafana to provision the live data sources"
@@ -281,19 +290,28 @@ monitoring() {
   fi
   # process-exporter groups the live processes apart from harness runs.
   if ! curl -s http://127.0.0.1:19092/metrics | grep -q 'groupname="live-data_plane"'; then
-    sudo -n docker compose -f "$COMPOSE" restart process-exporter >/dev/null
+    recreate process-exporter
   fi
+}
+
+# Recreates monitoring service $1 from the compose file (and .env), back on
+# the auxiliary cores: a recreated container loses the cpuset
+# scripts/run_vm_demo.sh gave it.
+recreate() {
+  sudo -n docker compose -f "$COMPOSE" up -d "$1" >/dev/null 2>&1
+  sudo -n docker update --cpuset-cpus "$AUX_CPUS" \
+    "$(sudo -n docker compose -f "$COMPOSE" ps -q "$1")" >/dev/null
 }
 
 start() {
   prepare
-  python3 "$MON/grafana/make_live_dashboard.py" --queries "$PREP/queries.json" --shift-s "$QUERY_DELAY_S" \
+  python3 "$DEMO_MON/make_live_dashboard.py" --queries "$PREP/queries.json" --shift-s "$QUERY_DELAY_S" \
     --exact-step-s "${EXACT_STEP_S:-$( (( SERIES >= 10000 )) && echo 300 || echo 0)}" \
     $( [ "$EXACT" = 1 ] || echo --no-exact ) >/dev/null
   # The presentation dashboard (ASAP vs VictoriaMetrics only).
   local run_start_ms
   run_start_ms=$(( ($(date +%s) / 60 + 1) * 60 * 1000 ))
-  python3 "$MON/grafana/make_demo_dashboard.py" --prep "$PREP" --shift-s "$QUERY_DELAY_S" \
+  python3 "$DEMO_MON/make_demo_dashboard.py" --prep "$PREP" --shift-s "$QUERY_DELAY_S" \
     --planner-dir "$LIVE/planner" --run-start-ms "$run_start_ms" --cores "$LIMIT_CORES" \
     $( [ "$LIMITS" = 1 ] && echo --memory-bytes "$LIMIT_MEMORY_BYTES" --disk-bytes "$LIMIT_DISK_BYTES" ) >/dev/null
   local start_ms=$run_start_ms

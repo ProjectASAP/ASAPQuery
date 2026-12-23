@@ -1,16 +1,19 @@
 #!/bin/bash
 # The monitoring stack of docker-compose.yml without docker: the same
-# configs, run from the pinned release binaries in $BIN_DIR (fetched by
-# eval/scripts/fetch_binaries.sh when missing). State lives in $MON_DATA.
+# configs, run from the pinned release binaries in $BIN_DIR (downloaded by
+# fetch_binaries.sh, next to this script, when missing). State lives in
+# $MON_DATA.
 #
 #   deployment/monitoring/run_binaries.sh start|stop|status
 #
 # process-exporter reads every process' /proc; run as a user who can (root
 # via sudo -n when available, else the processes of this user only).
 set -euo pipefail
-BASE=${ASAPQ_BENCH:?set ASAPQ_BENCH}
 BIN_DIR=${BIN_DIR:?set BIN_DIR}
-MON=$BASE/../deployment/monitoring   # this repository's deployment/monitoring
+MON=$(cd "$(dirname "$0")" && pwd)   # this repository's deployment/monitoring
+# Settings a run drops in (the live demo's PROCESS_EXPORTER_CONFIG), as
+# compose reads them.
+if [ -f "$MON/.env" ]; then set -a; . "$MON/.env"; set +a; fi
 MON_DATA=${MON_DATA:-$MON/data}
 GRAFANA_PORT=${GRAFANA_PORT:-13000}
 PIDS=$MON_DATA/pids
@@ -28,14 +31,14 @@ start_one() {  # name, command...
 
 case "${1:-start}" in
 start)
-  BIN_DIR=$BIN_DIR "$BASE/scripts/fetch_binaries.sh" prometheus node_exporter process_exporter grafana
+  BIN_DIR=$BIN_DIR "$MON/fetch_binaries.sh"
   start_one prometheus "$BIN_DIR/prometheus-3.5.0" --config.file="$MON/prometheus/prometheus.yml" \
     --storage.tsdb.path="$MON_DATA/prometheus" --storage.tsdb.retention.time=30d \
     --web.listen-address=127.0.0.1:19090
   start_one node_exporter "$BIN_DIR/node_exporter-1.12.1" --web.listen-address=127.0.0.1:19091 \
     --collector.textfile.directory="$MON/textfile"
   SUDO=""; if sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
-  start_one process_exporter $SUDO "$BIN_DIR/process-exporter-0.8.7" --config.path="$MON/process-exporter/config.yml" \
+  start_one process_exporter $SUDO "$BIN_DIR/process-exporter-0.8.7" --config.path="$MON/process-exporter/${PROCESS_EXPORTER_CONFIG:-config.yml}" \
     --web.listen-address=127.0.0.1:19092 --threads=false
   G=$BIN_DIR/grafana-12.4.14
   mkdir -p "$MON_DATA/grafana"

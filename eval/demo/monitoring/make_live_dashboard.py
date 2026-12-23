@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write dashboards/asap-vs-vm-live.json, the live demo's dashboard: one row
+"""Write deployment/monitoring/grafana/dashboards/asap-vs-vm-live.json, the live demo's dashboard: one row
 per planned query with three time-series panels side by side (ASAP |
 VictoriaMetrics | Prometheus exact), each issuing the same PromQL as a real
 /api/v1/query_range; then request latency per data source over time, and
@@ -19,6 +19,9 @@ import argparse
 import json
 from pathlib import Path
 
+# The monitoring stack's dashboards directory, which Grafana provisions from.
+DASHBOARDS = Path(__file__).resolve().parents[3] / "deployment" / "monitoring" / "grafana" / "dashboards"
+
 DS = {
     "asap": {"type": "prometheus", "uid": "live-asap"},
     "vm": {"type": "prometheus", "uid": "live-vm"},
@@ -36,7 +39,7 @@ def main():
     ap.add_argument("--exact-step-s", type=int, default=0,
                     help="step of the Prometheus (exact) panels if not the plan's (a multiple of it), "
                          "when exact evaluation at every plan step is too slow to refresh")
-    ap.add_argument("--out", default=str(Path(__file__).parent / "dashboards" / "asap-vs-vm-live.json"))
+    ap.add_argument("--out", default=str(DASHBOARDS / "asap-vs-vm-live.json"))
     args = ap.parse_args()
     queries = json.load(open(args.queries))["queries"]
     # The range queries' grid (queries.json `range`; the first one's); a workload of instant queries

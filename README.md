@@ -432,7 +432,7 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
 | `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server; ASAPQuery's RQE trees (`rqe`), `POST /api/v1/rqe_query` |
 | `eval/` | comparisons with other systems and the live demo; see [eval/README.md](eval/README.md) |
-| `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, exporters and Grafana for the demo and the comparisons |
+| `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, node- and process-exporter, Grafana provisioning and screenshots for the comparisons, from Docker images or pinned release binaries (`fetch_binaries.sh`) |
 | `docs/` | design documents and `examples/` workloads |
 | `scripts/` | CI and the Planner dependency updater |
 
