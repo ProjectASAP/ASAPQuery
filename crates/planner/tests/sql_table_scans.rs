@@ -1016,3 +1016,40 @@ async fn an_absolute_bound_next_to_a_trailing_window_plans() {
     assert!(plan.raw_data_retention().unwrap().is_empty(), "no raw data");
     assert_eq!(by_key(run_data_plane(&plan).remove(0)), expected);
 }
+
+/// Issue #1692: a distinct count over a fixed range, within relative error
+/// 0.05 per value, with no raw data kept. Its plan builds a distinct-count
+/// state once over the range (no view without aggregate coverage is
+/// selected), and answers what the raw-scan plan answers at `T` and an hour
+/// later.
+#[tokio::test]
+async fn a_distinct_count_over_a_fixed_range_is_built_once_without_raw_data() {
+    let query = "SELECT service, COUNT(DISTINCT user_id) AS value FROM http \
+                 WHERE ts > TIMESTAMP '2027-01-15 07:50:00' \
+                 AND ts <= TIMESTAMP '2027-01-15 07:55:00' GROUP BY service";
+    for accuracy in [APPROXIMATE, EXACT] {
+        let plan = plan_without_raw_data(&[query], accuracy).await;
+        assert!(plan.raw_data_retention().unwrap().is_empty(), "no raw data");
+        let range = AbsoluteWindow {
+            start_ms: EVALUATION_MS - 10 * MINUTE_MS,
+            end_ms: EVALUATION_MS - 5 * MINUTE_MS,
+        };
+        let groups = plan.ingestion_refresh_groups().unwrap();
+        assert_eq!(
+            groups.iter().map(|group| group.refresh).collect::<Vec<_>>(),
+            [IngestionRefresh::Once(range)]
+        );
+        let raw_scan = plan_for(
+            &[query],
+            EXACT,
+            MINUTE_MS as u64,
+            &DeploymentCapabilities::default(),
+        )
+        .await;
+        let expected = by_key(run_data_plane(&raw_scan).remove(0));
+        for evaluation_ms in [EVALUATION_MS, EVALUATION_MS + 60 * MINUTE_MS] {
+            let answer = run_data_plane_at(&plan, rows(), evaluation_ms).remove(0);
+            assert_eq!(by_key(answer), expected, "at {evaluation_ms}");
+        }
+    }
+}

@@ -32,7 +32,8 @@ use crate::test_fixtures::{
 /// candidates (the last minute, the build over it, the merge, the windows,
 /// the readout) run only at query time; on the 60 s grid they may be
 /// materialized across evaluations, except the last minute of raw rows,
-/// kept as the scan's raw data instead. The scan and the chain are
+/// kept as the scan's raw data instead, and the readout, which has no
+/// aggregate coverage (installation refuses a view without one). The scan and the chain are
 /// time-independent, so ingestion time is offered too, and so is
 /// `AcrossEvaluations` without a grid: kept up to date at ingestion time,
 /// their result is final at any time (`PhysicalASAPMemoCandidates::delivers_on`). A
@@ -48,15 +49,15 @@ fn offers_each_candidate_its_timings_and_lifetimes() {
         offered(&physical, example.last_minute),
         physical_properties_list(&[QT_NONE, QT_ONE])
     );
-    for candidate in [
-        example.build,
-        example.merge,
-        example.windows,
-        example.readout,
-    ] {
+    for candidate in [example.build, example.merge, example.windows] {
         assert_eq!(offered(&physical, candidate), query_time, "{candidate:?}");
         assert_eq!(pruned(&physical, candidate), vec![], "{candidate:?}");
     }
+    assert_eq!(
+        offered(&physical, example.readout),
+        physical_properties_list(&[QT_NONE, QT_ONE])
+    );
+    assert_eq!(pruned(&physical, example.readout), vec![]);
     assert_eq!(
         offered(&physical, example.scan),
         physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS, IT_NONE, IT_ACROSS])
@@ -202,10 +203,7 @@ fn unsupported_summaries_and_readouts_are_pruned() {
     );
     assert_eq!(
         pruned(&physical, example.readout),
-        pruned_with(
-            &[QT_NONE, QT_ONE, QT_ACROSS],
-            PruneReason::InputHasNoBuildableProducer
-        )
+        pruned_with(&[QT_NONE, QT_ONE], PruneReason::InputHasNoBuildableProducer)
     );
 
     let kll_total_only = DeploymentCapabilities {
@@ -219,7 +217,7 @@ fn unsupported_summaries_and_readouts_are_pruned() {
     assert_eq!(
         pruned(&physical, example.readout),
         pruned_with(
-            &[QT_NONE, QT_ONE, QT_ACROSS],
+            &[QT_NONE, QT_ONE],
             PruneReason::ExcludedByDeployment(ExclusionSource::ReadoutNotSupported)
         )
     );
@@ -302,7 +300,8 @@ fn a_capability_is_named_before_a_caller_exclusion_matching_the_same_candidate()
 
 /// The default deployment retains no query-time result across
 /// evaluations: every (QueryTime, AcrossEvaluations) is pruned, and
-/// `OneEvaluation` stays.
+/// `OneEvaluation` stays. The readout, without aggregate coverage, is
+/// never offered `AcrossEvaluations`.
 #[test]
 fn query_time_results_across_evaluations_need_the_deployment_to_retain_them() {
     let example = example();
@@ -312,12 +311,17 @@ fn query_time_results_across_evaluations_need_the_deployment_to_retain_them() {
         &DeploymentCapabilities::default(),
     );
     for candidate in [example.build, example.merge, example.readout] {
-        assert_eq!(
-            pruned(&physical, candidate),
+        let expected_pruned = if candidate == example.readout {
+            vec![]
+        } else {
             pruned_with(
                 &[QT_ACROSS],
-                PruneReason::ExcludedByDeployment(ExclusionSource::QueryTimeResultsNotRetained)
-            ),
+                PruneReason::ExcludedByDeployment(ExclusionSource::QueryTimeResultsNotRetained),
+            )
+        };
+        assert_eq!(
+            pruned(&physical, candidate),
+            expected_pruned,
             "{candidate:?}"
         );
         assert_eq!(
@@ -327,13 +331,14 @@ fn query_time_results_across_evaluations_need_the_deployment_to_retain_them() {
     }
 }
 
-/// `m[1m] @ 1000`: the `@ T` result is time-independent, so it and its
-/// time-dependent input, the range under it, are offered ingestion time.
-/// The pinned result is also offered `AcrossEvaluations` without a grid,
-/// and built at ingestion time it reads the range's (IT, None); the
-/// range, read under the anchor, is not materialized across evaluations.
-/// A query reads its output at query time, so the pinned (IT, None) is
-/// pruned.
+/// `count_over_time(m[1m] @ 1000)`: the count under `@ T` is
+/// time-independent, so it and its time-dependent inputs, the pinned range
+/// and the range under it, are offered ingestion time. The count is also
+/// offered `AcrossEvaluations` without a grid, and built at ingestion time
+/// it reads the pinned range's (IT, None); the pinned rows, read under the
+/// anchor and with no aggregate coverage, are not materialized across
+/// evaluations (`group::across_evaluations_offered_per_group`). A query
+/// reads the count's output at query time, so its (IT, None) is pruned.
 #[test]
 fn an_at_t_subtree_is_offered_ingestion_time() {
     let mut memo = memo();
@@ -343,30 +348,38 @@ fn an_at_t_subtree_is_offered_ingestion_time() {
         &mut memo,
         shift(0, Some(AtModifier::Timestamp(1_000)), last_minute),
     );
-    query(&mut memo, pinned, None);
-    let [scan, last_minute, pinned] =
-        [scan, last_minute, pinned].map(|group| candidate_id(group, 0));
+    let count = group(
+        &mut memo,
+        aggregate(Reduction::PerEntity, AggIntent::Count, pinned),
+    );
+    query(&mut memo, count, None);
+    let [scan, last_minute, pinned, count] =
+        [scan, last_minute, pinned, count].map(|group| candidate_id(group, 0));
     let evaluation_grid_of_group = vec![None; memo.groups().len()];
     let logical = logical(
         memo,
         vec![
             edge(scan, last_minute, 0, true),
             edge(last_minute, pinned, 0, true),
+            edge(pinned, count, 0, true),
         ],
         evaluation_grid_of_group,
     );
     let physical = generate(&logical, &ingesting(None), &retaining_everything());
+    for candidate in [last_minute, pinned] {
+        assert_eq!(
+            offered(&physical, candidate),
+            physical_properties_list(&[QT_NONE, QT_ONE, IT_NONE]),
+            "{candidate:?}"
+        );
+        assert_eq!(pruned(&physical, candidate), vec![], "{candidate:?}");
+    }
     assert_eq!(
-        offered(&physical, last_minute),
-        physical_properties_list(&[QT_NONE, QT_ONE, IT_NONE])
-    );
-    assert_eq!(pruned(&physical, last_minute), vec![]);
-    assert_eq!(
-        offered(&physical, pinned),
+        offered(&physical, count),
         physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS, IT_ACROSS])
     );
     assert_eq!(
-        pruned(&physical, pinned),
+        pruned(&physical, count),
         pruned_with(&[IT_NONE], PruneReason::ReachesNoQueryOutput)
     );
 }

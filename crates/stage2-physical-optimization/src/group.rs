@@ -81,7 +81,12 @@ fn reads_a_free_variable(group: &MemoGroup) -> bool {
 /// group (its stored result is read wherever it is final,
 /// `PhysicalASAPMemoCandidates::delivers_on`), unless
 /// the group is read under an absolute `@ T`
-/// ([`read_at_absolute_time_per_group`]).
+/// ([`read_at_absolute_time_per_group`]). Never for a group with no
+/// aggregate coverage other than a `Scan` (whose rows are its source's raw
+/// data): installation identifies a view by its coverage and refuses one
+/// without (`InstallableDagError::ViewWithoutCoverage`). E.g. not the
+/// renaming `Project` over a distinct count over a fixed range: the count's
+/// state is kept instead.
 pub(super) fn across_evaluations_offered_per_group(
     logical: &LogicalASAPMemoCandidates,
     eliminated: &HashSet<CandidateForMemoGroupId>,
@@ -103,6 +108,8 @@ pub(super) fn across_evaluations_offered_per_group(
                 || !group.group_properties.depends_on_evaluation_time)
                 && !read_at_absolute_time
                 && !reads_a_free_variable(group)
+                && (group.group_properties.aggregate_coverage.is_some()
+                    || matches!(group.expression, Operator::NonASAP(NonASAPOp::Scan { .. })))
         })
         .collect()
 }

@@ -46,7 +46,8 @@ use candidate::{offered_physical_properties, OfferedPhysicalProperties};
 /// not retained), then those that cannot be built or that no query output
 /// can read ([`pruning`]). Not offered and not recorded: a value outside a
 /// dimension's declared value set (`AcrossEvaluations` on a candidate of a
-/// time-dependent group with no known grid, or on a candidate a runtime
+/// time-dependent group with no known grid, of a group with no aggregate
+/// coverage other than a `Scan`, or on a candidate a runtime
 /// cannot keep, as the `TimeShift` of `m offset 30s` or `COUNT(*)` over
 /// every row of a table), and, under
 /// `search_space_pruning`'s `one_evaluation_by_readers` (rule 5),

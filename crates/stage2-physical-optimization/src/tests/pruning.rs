@@ -25,10 +25,7 @@ fn an_input_without_an_admissible_producer_is_not_buildable() {
     assert!(physical.physical_candidates.is_empty());
     assert_eq!(
         pruned(&physical, example.readout),
-        pruned_with(
-            &[QT_NONE, QT_ONE, QT_ACROSS],
-            PruneReason::InputHasNoBuildableProducer
-        )
+        pruned_with(&[QT_NONE, QT_ONE], PruneReason::InputHasNoBuildableProducer)
     );
     assert_eq!(
         pruned(&physical, example.build),
@@ -66,7 +63,7 @@ fn candidates_pass_2_eliminated_are_not_expanded() {
     }
     assert_eq!(
         offered(&physical, example.readout),
-        physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS])
+        physical_properties_list(&[QT_NONE, QT_ONE])
     );
 }
 
@@ -85,6 +82,6 @@ fn a_scalar_roots_operand_is_a_query_output() {
     let physical = generate(&example.logical, &ingesting(None), &retaining_everything());
     assert_eq!(
         offered(&physical, example.readout),
-        physical_properties_list(&[QT_NONE, QT_ONE, QT_ACROSS])
+        physical_properties_list(&[QT_NONE, QT_ONE])
     );
 }
