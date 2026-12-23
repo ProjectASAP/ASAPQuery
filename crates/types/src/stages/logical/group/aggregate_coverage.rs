@@ -641,13 +641,13 @@ fn of_summary_agg(build: &ASAPOp<Built<'_>>) -> Result<AggregateCoverage, Covera
     else {
         unreachable!("called on a SummaryAgg or a chain");
     };
-    of_aggregate(child, filter.as_ref(), |residual_filter| {
+    of_aggregate(child, filter.as_ref(), |filter| {
         Operator::ASAP(ASAPOp::SummaryAgg {
             child: None,
             summary_type: family.clone(),
             input: input.clone(),
             reduction: reduction.clone(),
-            filter: residual_filter,
+            filter,
         })
     })
 }
@@ -655,8 +655,14 @@ fn of_summary_agg(build: &ASAPOp<Built<'_>>) -> Result<AggregateCoverage, Covera
 /// The coverage of an aggregate over `child`: its input's operators walked
 /// down through the liftable operators of its inputs' operators.
 /// `filter` is the aggregate's own row filter (a `SummaryAgg`'s), and
-/// `unlifted_top` makes the aggregate's unlifted operator from that filter's
-/// residual.
+/// `unlifted_top` makes the aggregate's unlifted operator from it.
+///
+/// That filter stays whole in the definition, never in the selection: it
+/// keeps every group of its input and empties the states of those no row
+/// passes, so it selects no output rows. Example: `COUNT(*) FILTER (WHERE
+/// service = 's1') GROUP BY service` counts 0 for `s0`; lifted, it would
+/// cover what `COUNT(*) GROUP BY service` covers for `service = 's1'`,
+/// and a rule would answer it by a `Filter` that drops `s0` (#1406).
 fn of_aggregate<'m>(
     child: &Built<'m>,
     filter: Option<&Predicate<Built<'m>>>,
@@ -694,7 +700,7 @@ fn of_aggregate<'m>(
     // Top-down: decide which conjuncts are lifted. `kept[d]` is the residual
     // of `chain[d]` when it is a `Filter`.
     let mut lifted = BTreeMap::new();
-    let agg_filter = filter.and_then(|pred| residual(pred, top, &[], &mut lifted));
+    let agg_filter = filter.map(|pred| Predicate(pred.0.map_operator_refs(&mut group_of)));
     let kept: Vec<Option<Predicate<Option<MemoGroupId>>>> = chain
         .iter()
         .enumerate()

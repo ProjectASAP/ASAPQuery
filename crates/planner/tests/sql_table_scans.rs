@@ -1053,3 +1053,49 @@ async fn a_distinct_count_over_a_fixed_range_is_built_once_without_raw_data() {
         }
     }
 }
+
+/// A `COUNT(*) FILTER (WHERE service = 's1')` per service, planned jointly
+/// with an unfiltered per-service count it may reuse (or with a count
+/// whose `HAVING` drops a service), keeps every service of the window and
+/// counts 0 where no row passes the filter, as SQL does (#1406). The joint
+/// plan's answer equals the answer of the filtered count planned alone and
+/// exactly, with and without raw data kept: of [`rows`], each service has
+/// 100 rows in the last 5 minutes, so `s0 0`, `s1 100`, `s2 0`.
+#[tokio::test]
+async fn a_count_filtered_on_its_group_key_keeps_the_groups_no_row_passes() {
+    let last_5_minutes = "FROM http WHERE ts >= now() - INTERVAL '5 minutes' GROUP BY service";
+    let filtered =
+        format!("SELECT service, COUNT(*) FILTER (WHERE service = 's1') AS n {last_5_minutes}");
+    let unfiltered = format!("SELECT service, COUNT(*) AS n {last_5_minutes}");
+    let having = format!("{unfiltered} HAVING service <> 's0'");
+    let alone = plan_for(
+        &[&filtered],
+        EXACT,
+        MINUTE_MS as u64,
+        &DeploymentCapabilities::default(),
+    )
+    .await;
+    let reference = by_key(run_data_plane(&alone).remove(0));
+    assert_eq!(
+        reference,
+        BTreeMap::from([
+            ("s0".to_string(), shown(&Value::Int64(0))),
+            ("s1".to_string(), shown(&Value::Int64(100))),
+            ("s2".to_string(), shown(&Value::Int64(0))),
+        ])
+    );
+    for raw_data_retained in [true, false] {
+        let deployment = DeploymentCapabilities {
+            raw_data_retained,
+            ..DeploymentCapabilities::default()
+        };
+        for other in [&unfiltered, &having] {
+            let plan = plan_for(&[&filtered, other], EXACT, MINUTE_MS as u64, &deployment).await;
+            assert_eq!(
+                by_key(run_data_plane(&plan).remove(0)),
+                reference,
+                "raw data retained {raw_data_retained}, with {other}"
+            );
+        }
+    }
+}
