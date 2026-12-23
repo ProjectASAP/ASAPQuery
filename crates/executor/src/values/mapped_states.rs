@@ -1090,6 +1090,16 @@ mod tests {
     #[test]
     fn exact_records_read_back_as_written() {
         let counter = IncreaseAccumulator::new(3.0, 1_000, 10.5, 9_000);
+        // Means that `add` and `merge` build once a sum would overflow.
+        let mut added_past_overflow = RunningAvg::default();
+        for _ in 0..3 {
+            added_past_overflow.add(1e308);
+        }
+        assert!(added_past_overflow.incremental);
+        let mut sum_near_max = RunningAvg::default();
+        sum_near_max.add(1e308);
+        let merged_past_overflow = sum_near_max.merge(&sum_near_max);
+        assert!(merged_past_overflow.incremental);
         let cases = [
             (
                 ExactKind::Sum,
@@ -1156,6 +1166,8 @@ mod tests {
                         incremental: true,
                         ..RunningAvg::default()
                     }),
+                    ScalarState::Avg(added_past_overflow),
+                    ScalarState::Avg(merged_past_overflow),
                     ScalarState::Avg(RunningAvg::default()),
                 ],
             ),
@@ -1177,6 +1189,8 @@ mod tests {
             .unwrap();
             assert_eq!(mapped.len(), states.len());
             for (index, state) in states.iter().enumerate() {
+                // Field by field (Debug, so a NaN compares equal to itself):
+                // the state read back is the state written, not only its value.
                 assert_eq!(format!("{:?}", mapped.get(index)), format!("{state:?}"));
                 // Bit-equal, so a NaN compares equal to itself.
                 assert_eq!(

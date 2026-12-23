@@ -38,8 +38,10 @@ impl RunningAvg {
                 (self.sum, self.compensation) = (next, next_c);
                 return;
             }
+            // An incremental state keeps no sum ([`Self::to_words`]).
             self.incremental = true;
             self.mean = self.sum / (count - 1.);
+            self.sum = 0.;
             self.compensation /= count - 1.;
         }
         let q = (count - 1.) / count;
