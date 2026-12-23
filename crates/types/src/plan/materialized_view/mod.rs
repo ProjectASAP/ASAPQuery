@@ -243,9 +243,9 @@ impl RefreshWindow {
 /// `None` when neither bounds it. One rule for the cost model, Stage 3 and
 /// the installed plan.
 ///
-/// The cost model charges a node refreshed once as one execution over
-/// this width every width, as a periodic node of that width: it keeps one
-/// output, but overcharges a build that runs once (#1691).
+/// A node refreshed once keeps one output of this width, and runs its one
+/// build once per plan lifetime
+/// (`asap_cost::plan::execution_demand::once_build_executions_per_second`).
 ///
 /// Example: `sum(TimeRange(5m))` 300,000; `sum(TimeRange(2m))` over
 /// `TimeShift(@ 3420)` 120,000.

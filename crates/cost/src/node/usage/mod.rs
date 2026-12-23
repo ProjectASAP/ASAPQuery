@@ -124,6 +124,12 @@ pub struct NodeCost {
     pub priced_outside_measured_scale: bool,
     /// Its memory, disk and disk traffic ([`NodeMemoryAndDisk`]).
     pub memory_and_disk: NodeMemoryAndDisk,
+    /// CPU ms of the one build of the views refreshed once
+    /// (`IngestionRefresh::Once`) an ingestion-time node runs in: its work
+    /// per second of arriving rows over each such view's window, set by
+    /// [`plan_cost`](crate::plan_cost); the cost per second counts it
+    /// divided by `CostInputs::plan_lifetime_seconds`. 0 for any other node.
+    pub one_time_build_cpu_ms: f64,
 }
 
 /// One node's memory, disk and disk traffic, per second of wall time
@@ -926,7 +932,10 @@ pub fn output_interval_ms<C>(payload: &Operator<C>, window_ms: Option<u64>) -> u
 /// [`plan_cost`]; Stage 3 calls it per candidate): `producers` are its
 /// producers in its payload's input order (`Operator::children`), `rate`
 /// its `(multiplier, per_second)` ([`computations`],
-/// [`executions_per_second`]), and `window_ms` the time
+/// [`executions_per_second`]), `refreshed_once` whether it is an
+/// ingestion-time view refreshed once (`IngestionRefresh::Once`,
+/// [`refreshed_once_window_ms`](crate::plan::execution_demand::refreshed_once_window_ms)),
+/// and `window_ms` the time
 /// window one execution covers: an ingestion-time node's refresh window
 /// width (`RefreshWindow::computed_from`, the rule the installed plan
 /// refreshes it on), or a query-time `Scan`'s read, the
@@ -961,6 +970,7 @@ pub fn node_resource_usage_and_cost<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
     rate: (u64, f64),
+    refreshed_once: bool,
     window_ms: Option<u64>,
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
@@ -972,6 +982,7 @@ pub fn node_resource_usage_and_cost<'a>(
         node,
         producers,
         rate,
+        refreshed_once,
         window_ms,
         evaluation_grid,
         data,
@@ -991,6 +1002,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     node: &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode,
     producers: &[ProducerOutput<'a>],
     rate: (u64, f64),
+    refreshed_once: bool,
     window_ms: Option<u64>,
     evaluation_grid: Option<EvaluationGrid>,
     data: &DataWorkload,
@@ -3576,6 +3588,13 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     // build holds while it runs, and the newest window an ingestion-time
     // view keeps besides its sealed ones.
     let open_state = open_output_bytes.map_or(state, |open| state.max(reached(open)));
+    // A view refreshed once (`IngestionRefresh::Once`): once built it
+    // keeps its one output, with none being built, so its average holds
+    // no open state but while its one build runs (below). That build
+    // holds the open state, so its peak does (`build_peak_extra_bytes`).
+    let refreshed_once = refreshed_once && ingestion;
+    let building_state = if refreshed_once { 0 } else { open_state };
+    let build_peak_extra_bytes = open_state - building_state;
     // One output's bytes in a stored view's files: the states its rows
     // reach at the measured file bytes per state's row, else its decoded
     // bytes (`state`). Only an output of states has them; raw rows kept at
@@ -3659,7 +3678,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         (true, Lifetime::AcrossEvaluations(medium), _) => (
             state
                 .checked_mul(retained_output_count)
-                .and_then(|sealed| sealed.checked_add(open_state))
+                .and_then(|sealed| sealed.checked_add(building_state))
                 .ok_or(AnalyticalCostError::Overflow)?,
             medium,
         ),
@@ -3717,11 +3736,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                     * (average_kept_ms / output_interval_ms as f64)
                         .max(retained_output_count as f64),
             );
-            average_memory_bytes = open_state as f64;
+            average_memory_bytes = building_state as f64;
             peak_memory_bytes = open_state;
             detail += &format!(
                 "; keeps {windows_on_disk} windows of {stored_output_bytes} bytes on disk \
-                 ({retained_output_count} retained), {open_state} bytes building in memory"
+                 ({retained_output_count} retained), {building_state} bytes building in memory"
             );
             cached_windows = Some(CachedViewWindows {
                 bytes_per_window: state,
@@ -3773,12 +3792,20 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 average_memory_bytes = exact_bytes.unwrap_or(materialized_bytes as f64);
                 peak_memory_bytes = match exact_bytes {
                     Some(bytes) if reading_kept_rows_is_measured => bytes.ceil() as u64,
-                    _ => materialized_bytes,
+                    _ => materialized_bytes.saturating_add(build_peak_extra_bytes),
                 };
             }
+            // A view refreshed once holds its open state on disk only
+            // while its one build runs: in its peak bytes, not in the
+            // bytes it is charged for.
             StorageMedium::Disk => {
-                disk_bytes = decoded_to_stored_bytes(materialized_bytes);
-                disk_bytes_charged = exact_bytes;
+                disk_bytes = decoded_to_stored_bytes(
+                    materialized_bytes.saturating_add(build_peak_extra_bytes),
+                );
+                disk_bytes_charged = match build_peak_extra_bytes {
+                    0 => exact_bytes,
+                    _ => Some(decoded_to_stored_bytes(materialized_bytes) as f64),
+                };
             }
         }
         detail += &format!(
@@ -3827,6 +3854,14 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     if let Some(bytes) = held_bytes {
         average_memory_bytes += bytes as f64 * node_ms / 1_000.0 * per_second;
         detail += &format!("; holds {bytes} bytes for {node_ms:.3} ms");
+    }
+    // A view refreshed once holds its open state while its one build
+    // runs: its work per second of rows at its executions per second (its
+    // window's rows once per plan lifetime), as a query-time node holds
+    // its memory while it computes.
+    if build_peak_extra_bytes > 0 {
+        average_memory_bytes += build_peak_extra_bytes as f64 * node_ms / 1_000.0 * per_second;
+        detail += &format!("; holds {build_peak_extra_bytes} bytes while its one build runs");
     }
     // A query-time `OneEvaluation` output the data plane keeps after its
     // evaluation time (`DataPlaneExecution::kept_query_time_results`): one
@@ -4121,9 +4156,14 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 // Each window is written to disk when it closes: a view on
                 // disk, or one under the window cache, which keeps every
                 // window in its file.
+                // A view refreshed once writes its one window once per
+                // plan lifetime.
                 disk_written_bytes_per_second: match cached_windows.is_some()
                     || node.lifetime == Lifetime::AcrossEvaluations(StorageMedium::Disk)
                 {
+                    true if refreshed_once => {
+                        view_stored_bytes_per_window as f64 / settings.plan_lifetime_seconds
+                    }
                     true => {
                         view_stored_bytes_per_window as f64 * 1_000.0 / output_interval_ms as f64
                     }
@@ -4131,6 +4171,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 },
                 disk_read_bytes_per_second: 0.0,
             },
+            one_time_build_cpu_ms: 0.0,
         },
     };
     Ok((usage, terms))

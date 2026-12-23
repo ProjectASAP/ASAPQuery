@@ -205,6 +205,17 @@ pub struct PredictedNodeUsage {
     /// Bytes it reads back from disk per second.
     #[serde(default)]
     pub disk_read_bytes_per_second: f64,
+    /// At ingestion time, for a view refreshed once and the nodes it
+    /// reads: CPU ms of its one build, which the cost per second counts
+    /// spread over the plan lifetime
+    /// (`asap_cost::NodeCost::one_time_build_cpu_ms`); omitted when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub one_time_build_cpu_ms: f64,
+}
+
+/// Whether an `f64` field is 0, for `skip_serializing_if`.
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// One query's predicted latency per request: the freshness wait, then the
@@ -639,6 +650,7 @@ pub fn selected_plan_report(
                         .memory_and_disk
                         .disk_written_bytes_per_second,
                     disk_read_bytes_per_second: node.memory_and_disk.disk_read_bytes_per_second,
+                    one_time_build_cpu_ms: node.one_time_build_cpu_ms,
                 })
                 .collect(),
             per_query: cost

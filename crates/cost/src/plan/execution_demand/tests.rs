@@ -260,7 +260,7 @@ fn a_not_materialized_node_is_computed_once_per_evaluation_grid() {
     )
     .unwrap();
     let recurrence = [fixed(10_000, 0), fixed(10_000, 0), fixed(30_000, 0)];
-    let rates = computations(&dag, &entries(&recurrence, None), None, 3600.0).unwrap();
+    let rates = computations(&dag, &entries(&recurrence, None), None, 3600.0, 86_400.0).unwrap();
     for id in [0, 1] {
         assert_eq!(rates[&id].0, 2);
         close(rates[&id].1, 1.0 / 10.0 + 1.0 / 30.0);
@@ -301,6 +301,7 @@ fn a_range_query_computes_its_at_end_subtree_once_per_request() {
         &entries(&[fixed(60_000, 0)], Some(hour)),
         None,
         3600.0,
+        86_400.0,
     )
     .unwrap();
     close(rates[&2].1, 361.0 / 60.0);
@@ -361,6 +362,7 @@ fn a_shared_one_evaluation_at_end_shift_runs_its_input_once_per_request() {
         &entries(&recurrence, Some(span)),
         None,
         3600.0,
+        86_400.0,
     )
     .unwrap();
     assert_eq!(rates[&2].0, 1);
@@ -394,7 +396,14 @@ fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
     assert_eq!(entry.request_time_grid_ms(shift(90_000)), 30_000);
     assert_eq!(entry.request_time_grid_ms(shift(0)), 60_000);
     let twice = [entry.clone(), entry];
-    let rates = computations(&anchored_dag(90_000, vec![2, 2]), &twice, None, 3600.0).unwrap();
+    let rates = computations(
+        &anchored_dag(90_000, vec![2, 2]),
+        &twice,
+        None,
+        3600.0,
+        86_400.0,
+    )
+    .unwrap();
     for id in [0, 1] {
         assert_eq!(rates[&id].0, 1);
         close(rates[&id].1, 1.0 / 60.0);
@@ -451,7 +460,7 @@ fn consumers_separate_two_shifts_of_one_query_by_offset() {
             },
         ]
     );
-    let rates = computations(&dag, &entries, None, 3600.0).unwrap();
+    let rates = computations(&dag, &entries, None, 3600.0, 86_400.0).unwrap();
     assert_eq!(rates[&1].0, 2);
     close(rates[&1].1, 2.0 / 300.0);
 }
@@ -485,6 +494,7 @@ fn an_instant_at_end_input_runs_in_the_evaluation_context() {
         &entries(&[fixed(60_000, 0), fixed(60_000, 0)], None),
         None,
         3600.0,
+        86_400.0,
     )
     .unwrap();
     for id in [0, 1] {
@@ -581,9 +591,11 @@ fn a_query_time_node_runs_at_the_steps_a_request_computes() {
         executions_per_second(
             ExecutionTiming::QueryTime,
             lifetime,
+            None,
             &entries,
             answer_cache,
             3600.0,
+            86_400.0,
         )
         .unwrap()
     };

@@ -13,7 +13,9 @@ use crate::node::operations_per_unit::merge_terms_per_state;
 use crate::node::operator_statistics::EdgeStatistics;
 use crate::node::state_bytes::{sketch_state_bytes, state_bytes_per_row, StateInputRows};
 use crate::node::usage::{cost_source, reads_one_batch_of};
-use crate::plan::execution_demand::{computations, evaluation_rate, query_starts};
+use crate::plan::execution_demand::{
+    computations, consumers, evaluation_rate, query_starts, refreshed_once_window_ms, Consumer,
+};
 use crate::plan::kept_results::{answers_kept, computed_range, held_by_bounded_cache};
 use crate::plan::resident_windows::{
     reader_window_reads_per_second, view_resident_windows, ChainReader, ReadTimes, WindowRead,
@@ -195,6 +197,7 @@ pub fn plan_cost(
         entries,
         answer_cache,
         settings.non_repeating_query_horizon_seconds,
+        settings.plan_lifetime_seconds,
     )
     .map_err(|error| (first, error))?;
     // Each node's producers in its payload's input order, whatever order
@@ -307,10 +310,16 @@ pub fn plan_cost(
             ExecutionTiming::IngestionTime => ingestion_window_ms(dag, node.id),
             ExecutionTiming::QueryTime => raw_read_ms(dag, node),
         };
+        // An ingestion-time view refreshed once: its one build is not a
+        // cost per second ([`computations`]).
+        let view_refreshed_once = node.output_state.timing == ExecutionTiming::IngestionTime
+            && matches!(node.lifetime, Lifetime::AcrossEvaluations(_))
+            && refreshed_once_window_ms(dag, node.id).is_some();
         let node_costed = node_resource_usage_and_cost(
             node,
             &views,
             multipliers[&node.id],
+            view_refreshed_once,
             window_ms,
             evaluation_grid_of(node.id),
             data,
@@ -324,6 +333,7 @@ pub fn plan_cost(
                 unstored,
                 &views,
                 multipliers[&node.id],
+                view_refreshed_once,
                 window_ms,
                 evaluation_grid_of(node.id),
                 data,
@@ -378,6 +388,58 @@ pub fn plan_cost(
             }
         }
         per_node.insert(node.id, node_costed.cost.clone());
+    }
+    // The one build of each view refreshed once, and of the ingestion-time
+    // nodes it reads, run in that build ([`computations`]): each node's work
+    // per second of arriving rows over each such view's window, reported
+    // apart; the cost per second counts it once per plan lifetime. Nodes
+    // run only in such builds take no ingestion core of their own
+    // (`peak_cpu_cores`).
+    let consumers_of_node = consumers(dag, entries);
+    let mut only_in_once_builds: HashSet<PhysicalASAPNodeId> = HashSet::new();
+    for node in &dag.nodes {
+        if node.output_state.timing != ExecutionTiming::IngestionTime {
+            continue;
+        }
+        let once_window_ms = |id: PhysicalASAPNodeId| {
+            matches!(nodes[&id].lifetime, Lifetime::AcrossEvaluations(_))
+                .then(|| refreshed_once_window_ms(dag, id))
+                .flatten()
+        };
+        let (windows_ms, periodic): (Vec<u64>, bool) =
+            match (node.lifetime, once_window_ms(node.id)) {
+                (_, Some(window_ms)) => (vec![window_ms], false),
+                (Lifetime::AcrossEvaluations(_), None) => (vec![], true),
+                _ => {
+                    let of_node = consumers_of_node.get(&node.id);
+                    let windows_ms: Vec<u64> = of_node
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|consumer| match consumer {
+                            Consumer::Materialized(view) => once_window_ms(*view),
+                            Consumer::Query(_) | Consumer::QueryRequest { .. } => None,
+                        })
+                        .collect();
+                    let periodic = of_node.is_none_or(|of_node| of_node.len() > windows_ms.len());
+                    (windows_ms, periodic)
+                }
+            };
+        if windows_ms.is_empty() {
+            continue;
+        }
+        if !periodic {
+            only_in_once_builds.insert(node.id);
+        }
+        let seconds: f64 = windows_ms
+            .iter()
+            .map(|&window_ms| window_ms as f64 / 1_000.0)
+            .sum();
+        let node_cost = per_node.get_mut(&node.id).expect("every node is measured");
+        node_cost.one_time_build_cpu_ms = work_ms[&node.id] * seconds;
+        node_cost.detail += &format!(
+            "; one-time build {:.3} CPU ms",
+            node_cost.one_time_build_cpu_ms
+        );
     }
     // The runtime's fixed cost per query request, charged to the node the
     // query reads first and added to its latency below.
@@ -647,6 +709,7 @@ pub fn plan_cost(
         nodes,
         &work_ms,
         &multipliers,
+        &only_in_once_builds,
         &latency,
         request_ms_per_second,
     );
@@ -1064,21 +1127,33 @@ fn free_variable_selection_in_plan<'a>(
 /// The CPU cores a candidate needs at its peak: enough for its
 /// ingestion-time work every second (none without any), plus one per
 /// query with query-time work, all evaluating at once; at least the cores
-/// its average query-time work fills.
+/// its average query-time work fills. The one build of the views refreshed
+/// once, run by the nodes `only_in_once_builds` (and in part by nodes that
+/// also run every second), takes one core of its own while it runs,
+/// whatever share of it its lifetime spreads per second.
 fn peak_cpu_cores(
     dag: &PhysicalASAPDAG,
     nodes: &HashMap<PhysicalASAPNodeId, &PhysicalASAPDAGNode>,
     work_ms: &HashMap<PhysicalASAPNodeId, f64>,
     multipliers: &HashMap<PhysicalASAPNodeId, (u64, f64)>,
+    only_in_once_builds: &HashSet<PhysicalASAPNodeId>,
     latency: &[QueryLatency],
     request_ms_per_second: f64,
 ) -> u32 {
+    let once_build_cores = u32::from(
+        only_in_once_builds
+            .iter()
+            .any(|id| work_ms[id] * multipliers[id].1 > 0.0),
+    );
     let mut ingestion_ms_per_second = 0.0;
     // Request overhead is attributed in per_node reports, not work_ms, and so
     // must enter the throughput floor separately (including literal queries).
     let mut query_ms_per_second = request_ms_per_second;
     for node in &dag.nodes {
         let per_second = multipliers[&node.id].1;
+        if only_in_once_builds.contains(&node.id) {
+            continue;
+        }
         if nodes[&node.id].output_state.timing == ExecutionTiming::IngestionTime {
             ingestion_ms_per_second += work_ms[&node.id] * per_second;
         } else {
@@ -1090,7 +1165,7 @@ fn peak_cpu_cores(
         .iter()
         .filter(|l| l.query_execution_ms > 0.0)
         .count() as u32;
-    cores(ingestion_ms_per_second) + evaluating.max(cores(query_ms_per_second))
+    cores(ingestion_ms_per_second) + once_build_cores + evaluating.max(cores(query_ms_per_second))
 }
 
 /// Milliseconds of one merge of `node`'s state (with its `usage`) when the

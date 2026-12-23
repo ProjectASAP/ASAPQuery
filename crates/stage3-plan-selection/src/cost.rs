@@ -55,6 +55,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use asap_cost::node::analytical::AnalyticalCostError;
 use asap_cost::plan::execution_demand::{
     context_executions_per_second, executions_per_second as rate_of_materialized,
+    refreshed_once_window_ms,
 };
 use asap_cost::{
     free_variable_selection_of_scan, keep_columns_restricted_in, node_resource_usage_and_cost,
@@ -710,6 +711,7 @@ pub(crate) fn execution_quantities(
                 execution,
                 cost_inputs.data_plane_execution.answer_cache,
                 cost_inputs.non_repeating_query_horizon_seconds,
+                cost_inputs.plan_lifetime_seconds,
             )?;
             // A context on one grid charges a cover its windows there.
             let evaluation_grid = context_grid(execution.context);
@@ -1207,8 +1209,10 @@ pub(crate) fn execution_quantities(
 /// through every candidate of a group, so a query reading a group through
 /// one candidate counts for its other candidates too;
 /// in `Materialized(m)`, as often as $m$ runs
-/// ([`asap_cost::plan::execution_demand::executions_per_second`]); in the
-/// ingestion pipeline, once per second of arriving rows.
+/// ([`asap_cost::plan::execution_demand::executions_per_second`]: never per
+/// second for a view refreshed once, whose inputs run in its one ingestion
+/// run, in that context); in the ingestion pipeline, once per second of
+/// arriving rows.
 ///
 /// In a context streaming for one query alone
 /// (`SelectableExecutions::streamed_for_query`), as often as that query
@@ -1223,6 +1227,7 @@ pub(crate) fn executions_per_second(
     execution: Execution,
     answer_cache: Option<AnswerCache>,
     non_repeating_query_horizon_seconds: f64,
+    plan_lifetime_seconds: f64,
 ) -> Result<f64, String> {
     let memo = &physical.logical_candidates.memo;
     let group_of =
@@ -1274,9 +1279,13 @@ pub(crate) fn executions_per_second(
             rate_of_materialized(
                 properties.timing(),
                 properties.lifetime(),
+                (properties.timing() == ExecutionTiming::IngestionTime)
+                    .then(|| refreshed_once_window_ms(physical, m))
+                    .flatten(),
                 entries_of(reaching(m).collect()),
                 answer_cache,
                 non_repeating_query_horizon_seconds,
+                plan_lifetime_seconds,
             )
         }
         // Each arriving row once.
@@ -1475,10 +1484,15 @@ fn cost_node<'a>(
         ExecutionTiming::QueryTime => scan_read_ms,
         ExecutionTiming::IngestionTime => ingestion_window_ms(physical, v),
     };
+    // An ingestion-time view refreshed once, as `plan_cost` decides it.
+    let view_refreshed_once = node.output_state.timing == ExecutionTiming::IngestionTime
+        && matches!(node.lifetime, Lifetime::AcrossEvaluations(_))
+        && refreshed_once_window_ms(physical, v).is_some();
     node_resource_usage_and_cost(
         node,
         inputs,
         (1, per_second),
+        view_refreshed_once,
         window_ms,
         evaluation_grid,
         data,

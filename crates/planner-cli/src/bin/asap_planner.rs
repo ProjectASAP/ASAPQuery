@@ -38,8 +38,8 @@
 //     `time_index` the table has no time column).
 //   - `--cost-inputs <file>`: Stage 3's `CostInputs` (`cost_model`,
 //     `resource_speed`, `non_repeating_query_horizon_seconds`,
-//     `measured_operation_costs`, `frozen_calibration_factor`; an omitted
-//     field takes its default).
+//     `plan_lifetime_seconds`, `measured_operation_costs`,
+//     `frozen_calibration_factor`; an omitted field takes its default).
 //   - `--deployment-capabilities <file>`: the `DeploymentCapabilities`
 //     (`supported_summaries`, `raw_data_retained`,
 //     `query_time_results_retained`, `counter_semantics`,

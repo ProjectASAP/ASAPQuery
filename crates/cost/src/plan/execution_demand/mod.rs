@@ -13,7 +13,9 @@ use crate::AnswerCache;
 use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::Operator;
+use asap_types::plan::materialized_view::IngestionRefresh;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_types::plan::time_window::TimeIndexedPlan;
 use asap_types::stages::{queries_of_context, query_reads, Lifetime};
 use asap_types::workload::{
     exclusive_choice_fraction, greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry,
@@ -303,7 +305,10 @@ pub fn query_starts(dag: &PhysicalASAPDAG) -> Vec<Vec<PhysicalASAPNodeId>> {
 
 /// How many times per second a node computed once for the queries
 /// `reaching` it runs, at `timing` with `lifetime`: at ingestion time once
-/// per second (each arriving row once); at query time at their combined
+/// per second (each arriving row once), or, for a view refreshed once over
+/// a window of `refreshed_once_window_ms` (`IngestionRefresh::Once`), its
+/// one build spread over the plan's lifetime
+/// ([`once_build_executions_per_second`]); at query time at their combined
 /// rate ([`evaluation_rate`]), a range query's steps each an evaluation
 /// (with an `answer_cache`, the steps a request computes,
 /// [`computed_range`]), except a node materialized across evaluations,
@@ -315,12 +320,16 @@ pub fn query_starts(dag: &PhysicalASAPDAG) -> Vec<Vec<PhysicalASAPNodeId>> {
 pub fn executions_per_second<'e>(
     timing: ExecutionTiming,
     lifetime: Lifetime,
+    refreshed_once_window_ms: Option<u64>,
     reaching: impl IntoIterator<Item = &'e QueryWorkloadEntry>,
     answer_cache: Option<AnswerCache>,
     non_repeating_query_horizon_seconds: f64,
+    plan_lifetime_seconds: f64,
 ) -> Result<f64, AnalyticalCostError> {
     if timing == ExecutionTiming::IngestionTime {
-        return Ok(1.0);
+        return Ok(refreshed_once_window_ms.map_or(1.0, |window_ms| {
+            once_build_executions_per_second(window_ms, plan_lifetime_seconds)
+        }));
     }
     let per_request = matches!(lifetime, Lifetime::AcrossEvaluations(_));
     evaluation_rate(
@@ -334,6 +343,35 @@ pub fn executions_per_second<'e>(
         }),
         non_repeating_query_horizon_seconds,
     )
+}
+
+/// The width in ms of the one window ingestion-time view `node` of `plan`
+/// is built over when it is refreshed once (`IngestionRefresh::Once`): its
+/// state is built in one ingestion run and never refreshed; `None` for a
+/// periodic view or one with no window. One rule for [`computations`],
+/// `plan_cost` and Stage 3.
+///
+/// Example: `sum(TimeRange(2m))` over `TimeShift(@ 3420)` kept at
+/// ingestion time: `Some(120_000)`; `sum(TimeRange(5m))`: `None`
+/// (periodic).
+pub fn refreshed_once_window_ms<P: TimeIndexedPlan>(plan: &P, node: P::Node) -> Option<u64> {
+    match IngestionRefresh::computed_from(plan, node) {
+        IngestionRefresh::Once(window) => Some(window.width_ms()),
+        IngestionRefresh::Periodic(_) | IngestionRefresh::NoWindow => None,
+    }
+}
+
+/// How many times per second the one build of a view refreshed once over
+/// a window of `window_ms` runs, its build spread over the plan's
+/// `plan_lifetime_seconds` (`CostInputs::plan_lifetime_seconds`): an
+/// ingestion-time execution is one second of arriving rows, and the build
+/// takes the window's seconds of rows once per lifetime, so its CPU and
+/// memory per second are the build's divided by the lifetime.
+///
+/// Example: a 2-minute window over a one-day lifetime: 120 / 86,400 =
+/// 0.00139 per second.
+pub fn once_build_executions_per_second(window_ms: u64, plan_lifetime_seconds: f64) -> f64 {
+    window_ms as f64 / 1_000.0 / plan_lifetime_seconds
 }
 
 /// What computes a node that is not materialized across evaluations once
@@ -478,13 +516,19 @@ pub fn context_executions_per_second<'e>(
 /// `multiplier` is that number of contexts. A node computed at ingestion
 /// time, materialized or not, computes each arriving row once: once per
 /// second, `(1, 1.0)`, however many ingestion-time views of however many
-/// refresh windows read it. With an `answer_cache`, a range request's steps
+/// refresh windows read it. A view refreshed once (`IngestionRefresh::Once`)
+/// runs its one build spread over the plan's lifetime
+/// ([`once_build_executions_per_second`]), and an ingestion-time node such
+/// a view reads runs in that build too, once per such view, as Stage 3
+/// runs it in each such view's context: `(k, Σ rates)` over the `k` such
+/// views, plus `(1, 1.0)` when any other consumer reads it. With an `answer_cache`, a range request's steps
 /// are those it computes ([`computed_range`]).
 pub fn computations(
     dag: &PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
     answer_cache: Option<AnswerCache>,
     non_repeating_query_horizon_seconds: f64,
+    plan_lifetime_seconds: f64,
 ) -> Result<HashMap<PhysicalASAPNodeId, (u64, f64)>, AnalyticalCostError> {
     // Each node materialized across evaluations: its timing and lifetime.
     let materialized_nodes: HashMap<PhysicalASAPNodeId, (ExecutionTiming, Lifetime)> = dag
@@ -493,6 +537,13 @@ pub fn computations(
         .filter(|node| matches!(node.lifetime, Lifetime::AcrossEvaluations(_)))
         .map(|node| (node.id, (node.output_state.timing, node.lifetime)))
         .collect();
+    // Each ingestion-time view refreshed once: its window's width.
+    let refreshed_once = |id: PhysicalASAPNodeId| {
+        materialized_nodes
+            .get(&id)
+            .filter(|&&(timing, _)| timing == ExecutionTiming::IngestionTime)
+            .and_then(|_| refreshed_once_window_ms(dag, id))
+    };
     let inputs = |id: PhysicalASAPNodeId| {
         dag.edges
             .iter()
@@ -523,14 +574,30 @@ pub fn computations(
         let rate = executions_per_second(
             timing,
             lifetime,
+            refreshed_once(id),
             reaching,
             answer_cache,
             non_repeating_query_horizon_seconds,
+            plan_lifetime_seconds,
         )?;
         rate_of_materialized.insert(id, rate);
     }
     let mut count: HashMap<_, (u64, f64)> = HashMap::new();
+    // Per node not materialized across evaluations that views refreshed
+    // once read: its runs in those views' builds, `(k, Σ rates)`, and
+    // whether any other consumer reads it.
+    let mut in_once_builds: HashMap<PhysicalASAPNodeId, ((u64, f64), bool)> = HashMap::new();
     for (id, of_node) in consumers(dag, entries) {
+        for consumer in &of_node {
+            let builds = in_once_builds.entry(id).or_default();
+            match consumer {
+                Consumer::Materialized(node) if refreshed_once(*node).is_some() => {
+                    builds.0 .0 += 1;
+                    builds.0 .1 += rate_of_materialized[node];
+                }
+                _ => builds.1 = true,
+            }
+        }
         let entry = count.entry(id).or_default();
         // The queries reaching it, per anchor.
         let mut queries_by_anchor: BTreeMap<Option<TimeShift>, BTreeSet<usize>> = BTreeMap::new();
@@ -575,8 +642,17 @@ pub fn computations(
             let times = match rate_of_materialized.get(&n.id) {
                 Some(&rate) => (1, rate),
                 // Each arriving row is computed once at ingestion, whatever
-                // its consumers.
-                None if n.output_state.timing == ExecutionTiming::IngestionTime => (1, 1.0),
+                // its consumers; and once more in the build of each view
+                // refreshed once that reads it.
+                None if n.output_state.timing == ExecutionTiming::IngestionTime => {
+                    match in_once_builds.get(&n.id) {
+                        Some(&((builds, rate), others)) if builds > 0 => (
+                            builds + u64::from(others),
+                            rate + f64::from(u8::from(others)),
+                        ),
+                        _ => (1, 1.0),
+                    }
+                }
                 None => count.get(&n.id).copied().unwrap_or((0, 0.0)),
             };
             (n.id, times)

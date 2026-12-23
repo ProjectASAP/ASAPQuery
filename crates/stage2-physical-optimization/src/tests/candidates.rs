@@ -723,6 +723,57 @@ fn a_result_computed_from_raw_rows_outside_a_window_is_not_kept_across_evaluatio
     assert!(offered(&physical, scan).contains(&properties(IT_ACROSS)));
 }
 
+/// `count` over the last minute of `x`, projected: the count has aggregate
+/// coverage and is offered `AcrossEvaluations`; the projection has none,
+/// and installation keys a view's state by its coverage
+/// (`ViewWithoutCoverage`), so it is not: the count is kept instead.
+#[test]
+fn a_result_without_aggregate_coverage_is_not_kept_across_evaluations() {
+    let mut memo = memo();
+    let scan = scan_group(&mut memo, "x", &[], vec![]);
+    let last_minute = group(&mut memo, range(60_000, scan));
+    let count = group(
+        &mut memo,
+        aggregate(
+            Reduction::Reduce(Default::default()),
+            AggIntent::Count,
+            last_minute,
+        ),
+    );
+    let projected = group(
+        &mut memo,
+        Operator::NonASAP(NonASAPOp::Project {
+            cols: vec![],
+            child: count,
+        }),
+    );
+    query(&mut memo, projected, None);
+    let [scan, last_minute, count, projected] =
+        [scan, last_minute, count, projected].map(|group| candidate_id(group, 0));
+    let evaluation_grid_of_group = vec![GRID_60S; memo.groups().len()];
+    let logical = logical(
+        memo,
+        vec![
+            edge(scan, last_minute, 0, true),
+            edge(last_minute, count, 0, true),
+            edge(count, projected, 0, true),
+        ],
+        evaluation_grid_of_group,
+    );
+    let physical = generate(&logical, &ingesting(None), &retaining_everything());
+    assert!(offered(&physical, count).contains(&properties(QT_ACROSS)));
+    let alternatives = offered(&physical, projected);
+    let pruned_alternatives = pruned(&physical, projected);
+    assert!(
+        !any_across_evaluations(
+            alternatives
+                .iter()
+                .chain(pruned_alternatives.iter().map(|(properties, _)| properties))
+        ),
+        "{alternatives:?}"
+    );
+}
+
 /// A `Max` state over every raw row of `x` (a `SummaryAgg` straight over
 /// the scan), over the shifted rows of `x offset 30s`, or the last minute
 /// of raw rows itself, is not offered `AcrossEvaluations`: a summary state

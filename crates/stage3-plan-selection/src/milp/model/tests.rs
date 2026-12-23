@@ -541,6 +541,7 @@ fn each_reader_of_a_query_time_scan_may_stream_its_own_copy_at_its_rate() {
                 execution,
                 None,
                 0.0,
+                86_400.0,
             )
             .unwrap();
             (selectable.streamed_for_query(execution.context), rate)

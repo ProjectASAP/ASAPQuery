@@ -40,6 +40,7 @@ fn usage_and_cost<'a>(
         node,
         producers,
         (1, 1.0),
+        false,
         window_ms,
         None,
         data,
@@ -64,6 +65,7 @@ fn at_query_time<'a>(
         node,
         producers,
         (1, 0.1),
+        false,
         None,
         None,
         data,
@@ -86,6 +88,7 @@ fn usage_and_cost_with_free_variable<'a>(
         node,
         producers,
         (1, 1.0),
+        false,
         None,
         None,
         data,
@@ -1935,6 +1938,7 @@ fn query_time_memory_is_held_only_while_the_node_computes() {
         &merge,
         &[states],
         (1, 0.1),
+        false,
         None,
         None,
         &data,
@@ -2091,6 +2095,7 @@ fn a_view_without_retention_is_not_costed() {
         &shift,
         std::slice::from_ref(&one_second_of_rows),
         (1, 1.0),
+        false,
         None,
         None,
         &data,
@@ -2688,6 +2693,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
         &windows,
         &[produced(&chain, &chain_usage)],
         (1, 0.1),
+        false,
         None,
         None,
         &data,
@@ -2710,6 +2716,7 @@ fn kll_merge_cpu_ops_over(k: u32, window_ms: u64, range_s: u64) -> f64 {
         &merge,
         &[produced(&windows, &windows_usage)],
         (1, 0.1),
+        false,
         None,
         None,
         &data,
@@ -3007,6 +3014,7 @@ fn a_merge_over_several_inputs_sizes_its_state_for_all_of_them() {
         &merge,
         &[input, wider],
         (1, 0.1),
+        false,
         None,
         None,
         &data,
@@ -6779,6 +6787,7 @@ fn free_variable_selected_scan(
         scan,
         &[],
         (1, 1.0),
+        false,
         Some(600_000),
         None,
         &auth_data_with_series(100_000),
@@ -7838,9 +7847,8 @@ fn an_aggregate_kept_at_ingestion_folds_its_window_s_rows() {
 /// A per-series `sum_over_time` state refreshed once over a 120 s window
 /// (Stage 3 sets its `retention_ms` to the window, one output) keeps one
 /// state per series: its peak memory is one window's bytes, where the
-/// same state kept for two windows holds two. Its CPU is charged as one
-/// build of the window every window, as a periodic state of that width,
-/// an overcharge of a build that runs once.
+/// same state kept for two windows holds two. (Its rate is 0 per second in
+/// a plan, `execution_demand::computations`; here it is costed at 1.)
 #[test]
 fn a_state_refreshed_once_keeps_one_window() {
     use asap_types::stages::StorageMedium;

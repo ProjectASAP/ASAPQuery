@@ -269,6 +269,33 @@ fn offset_windows_without_raw_data_select_installable_plans_costed_for_their_ret
     }
 }
 
+/// Ranges under an absolute `@ 3420`, alone, summed by job and beside a
+/// trailing range, every minute on a deployment that keeps no raw data:
+/// the anchored range is a view refreshed once, which runs no ingestion
+/// work per second in the MILP and in `plan_cost` alike, so the objective
+/// is the plan's `plan_cost`.
+#[test]
+fn the_objective_is_the_plan_cost_with_a_view_refreshed_once() {
+    for queries in [
+        vec!["sum_over_time(m[2m] @ 3420)"],
+        vec!["sum by (job) (sum_over_time(m[2m] @ 3420))"],
+        vec!["sum_over_time(m[2m] @ 3420)", "sum_over_time(m[2m])"],
+    ] {
+        let entries: Vec<(&str, u32, &str)> =
+            queries.iter().map(|query| (*query, 60_000, "")).collect();
+        let w = workload(&entries);
+        for (name, settings) in [
+            ("default", CostInputs::default()),
+            ("overhead and disk", overhead_and_disk_costs()),
+        ] {
+            assert_equal(
+                &format!("{queries:?} {name}"),
+                objective_and_plan_cost(&w, &settings, false),
+            );
+        }
+    }
+}
+
 /// Unit costs that charge disk alone, at a price like a cloud block
 /// volume's (3.1e-17 per byte-second): what keeping raw data on disk costs
 /// per second is below 1e-9, where the solver drops a constraint
@@ -452,7 +479,8 @@ fn anchored_shift_runs_per_second(
 ) -> Vec<(PhysicalASAPNodeId, f64)> {
     let entries: Vec<_> = workload.query_workload.entries().collect();
     let runs =
-        asap_cost::plan::execution_demand::computations(plan, &entries, None, 3600.0).unwrap();
+        asap_cost::plan::execution_demand::computations(plan, &entries, None, 3600.0, 86_400.0)
+            .unwrap();
     plan.nodes
         .iter()
         .filter(|node| node.payload.request_anchor().is_some())

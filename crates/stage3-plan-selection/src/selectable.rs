@@ -12,7 +12,8 @@
 //!   that selects it ($x_{\kappa,v}$), the context of its consumer; at
 //!   ingestion time, where each arriving row is computed once whatever
 //!   reads it (`asap_cost::computations`), in the one ingestion context
-//!   `ExecutionContext::EVERY_ARRIVING_ROW`.
+//!   `ExecutionContext::EVERY_ARRIVING_ROW`; read by a view refreshed once,
+//!   in that view's one ingestion run, its context `Materialized(m)`.
 //! - A candidate with $\ell$ = `AcrossEvaluations` runs once, in its own
 //!   context `Materialized(v)` ($x^{\mathrm{mat}}_v = x_{\mathrm{Materialized}(v),v}$).
 //!   Its inputs run in that context at query time; at ingestion time its
@@ -69,6 +70,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use good_lp::Variable;
+
+use asap_cost::plan::execution_demand::refreshed_once_window_ms;
 
 use asap_types::deployment_capabilities::FinalResultsCache;
 
@@ -841,6 +844,25 @@ impl SelectableExecutions {
         Some(self.context_id_streamed_for(self.contexts[context.0], None, Some(query)))
     }
 
+    /// Whether `context` is the one ingestion run of a view refreshed once
+    /// (`Materialized(m)`, `m` an ingestion-time view refreshed once,
+    /// `asap_cost::plan::execution_demand::refreshed_once_window_ms`), which
+    /// runs once per plan lifetime.
+    fn runs_once(
+        &self,
+        physical: &PhysicalASAPMemoCandidates,
+        context: ExecutionContextId,
+    ) -> bool {
+        let ExecutionContext::Materialized(m) = self.contexts[context.0] else {
+            return false;
+        };
+        physical.physical_candidates[m.0]
+            .physical_properties
+            .timing()
+            == ExecutionTiming::IngestionTime
+            && refreshed_once_window_ms(physical, m).is_some()
+    }
+
     /// The execution of producer `u` a consumer whose inputs run in
     /// `context` reads, when `u` delivers on it (an input read off the grid
     /// on purpose, `read_off_the_grid`, only when stored at ingestion
@@ -873,6 +895,11 @@ impl SelectableExecutions {
         let properties = producer.physical_properties;
         let context = if properties.is_across_evaluations() {
             self.context_id(ExecutionContext::Materialized(u), None)
+        } else if properties.timing() == ExecutionTiming::IngestionTime
+            && self.runs_once(physical, context)
+        {
+            // In the one ingestion run of a view refreshed once.
+            context
         } else if properties.timing() == ExecutionTiming::IngestionTime {
             self.context_id(ExecutionContext::EVERY_ARRIVING_ROW, None)
         } else if self.streamed_for_query_of_context[context.0].is_some()

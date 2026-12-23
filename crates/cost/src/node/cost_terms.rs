@@ -374,6 +374,7 @@ pub fn node_cost_terms<'a>(
         node,
         producers,
         (1, 1.0),
+        false,
         window_ms,
         None,
         data,

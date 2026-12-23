@@ -24,6 +24,10 @@ pub const MIXED_COST_SOURCE: &str =
 /// unknown) are spread by default: one hour.
 pub(crate) const DEFAULT_NON_REPEATING_QUERY_HORIZON_SECONDS: f64 = 3_600.0;
 
+/// Seconds a plan is expected to stay installed by default, over which a
+/// one-time build is spread: one day.
+pub(crate) const DEFAULT_PLAN_LIFETIME_SECONDS: f64 = 86_400.0;
+
 /// The price of one unit of each resource, per second of wall time. Cost
 /// model 1 reads the usage prices (CPU, scan, memory byte-seconds, disk);
 /// cost model 2 the provisioned prices (memory, CPU cores) and disk.
@@ -506,6 +510,11 @@ pub struct CostInputs {
     /// Seconds one-off, scheduled and unknown queries are spread over
     /// (`invocations / horizon` per second); default 3,600.
     pub non_repeating_query_horizon_seconds: f64,
+    /// Seconds a plan is expected to stay installed, over which the one
+    /// build of a view refreshed once (`IngestionRefresh::Once`) is spread:
+    /// that build's CPU and memory count once per this many seconds in the
+    /// cost per second. Default 86,400 (one day).
+    pub plan_lifetime_seconds: f64,
     /// The deployment's measured CPU time per unit of each operator; a node
     /// with an entry is priced from it, every other node from the formulas
     /// scaled by the calibration factor (module doc, "Measured operation
@@ -640,6 +649,7 @@ impl Default for CostInputs {
             cost_model: CostModel::UsageOverTime(ResourceUnitCost::illustrative()),
             resource_speed: ResourceSpeed::illustrative(),
             non_repeating_query_horizon_seconds: DEFAULT_NON_REPEATING_QUERY_HORIZON_SECONDS,
+            plan_lifetime_seconds: DEFAULT_PLAN_LIFETIME_SECONDS,
             measured_operation_costs: MeasuredOperationCosts::default(),
             frozen_calibration_factor: None,
             data_plane_execution: DataPlaneExecution::default(),
@@ -653,7 +663,7 @@ impl Default for CostInputs {
 
 impl CostInputs {
     /// Bad input: a negative or non-finite speed, a raw batch width of 0, a
-    /// horizon that is not positive, a bad measured table ([`MeasuredOperationCosts`]: a
+    /// horizon or plan lifetime that is not positive, a bad measured table ([`MeasuredOperationCosts`]: a
     /// negative or non-finite time or size, an entry naming two families,
     /// a duplicate entry, or `ms_per_cpu_op` 0), or a price the chosen cost model reads that is negative or
     /// not finite, or every such price 0 (cost model 3 reads none).
@@ -679,12 +689,16 @@ impl CostInputs {
                 0.0,
             ));
         }
-        let horizon = self.non_repeating_query_horizon_seconds;
-        if !horizon.is_finite() || horizon <= 0.0 {
-            return Err(AnalyticalCostError::InvalidCalibration(
+        for (name, seconds) in [
+            (
                 "non_repeating_query_horizon_seconds",
-                horizon,
-            ));
+                self.non_repeating_query_horizon_seconds,
+            ),
+            ("plan_lifetime_seconds", self.plan_lifetime_seconds),
+        ] {
+            if !seconds.is_finite() || seconds <= 0.0 {
+                return Err(AnalyticalCostError::InvalidCalibration(name, seconds));
+            }
         }
         crate::measured::validate(
             &self.measured_operation_costs,

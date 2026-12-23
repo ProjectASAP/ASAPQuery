@@ -16,6 +16,7 @@
       "operators": []
     },
     "non_repeating_query_horizon_seconds": 3600.0,
+    "plan_lifetime_seconds": 86400.0,
     "resource_speed": {
       "ms_per_cpu_op": 1e-6,
       "ms_per_scanned_byte": 1e-7,
