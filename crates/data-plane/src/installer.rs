@@ -39,7 +39,7 @@ impl PlanInstaller {
             plan,
         };
         self.query.check(&plan)?;
-        self.ingest.install(plan.clone())?;
+        self.ingest.install(&plan)?;
         if let Err(error) = self.query.install(&plan) {
             if let Some(ingest) = self.ingest.installed() {
                 ingest.stop();
@@ -65,11 +65,7 @@ mod tests {
     fn parts() -> (Arc<IngestEngine>, Arc<QueryEngine>) {
         let options = test_support::options();
         let published = Arc::new(PublishedStore::new(Arc::default()));
-        let ingest = Arc::new(IngestEngine::new(
-            options.precompute(),
-            None,
-            published.clone(),
-        ));
+        let ingest = Arc::new(IngestEngine::new(options.ingest(), None, published.clone()));
         let query = Arc::new(QueryEngine::new(options.query(), published));
         (ingest, query)
     }
@@ -131,7 +127,7 @@ mod tests {
         assert!(!matched(&query, QUERY).await);
         // The ingest engine refuses: the query engine does not get it.
         let (ingest, query) = parts();
-        ingest.install(held()).unwrap();
+        ingest.install(&held()).unwrap();
         let installer = PlanInstaller::new(ingest.clone(), query.clone());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());
         assert_eq!(plan_of(&query), None);

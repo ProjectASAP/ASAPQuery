@@ -62,7 +62,7 @@ enum OtherSign {
 /// are of the sign bit, as the Planner's `ValueSign`: a zero of the other
 /// sign is stored as the zero of the declared one.
 #[derive(Debug, Default)]
-pub struct DeclaredSigns {
+pub(crate) struct DeclaredSigns {
     non_negative: HashMap<String, OtherSign>,
     non_positive: HashMap<String, OtherSign>,
     /// Whether a counted (not refused) sample was logged.
@@ -70,7 +70,7 @@ pub struct DeclaredSigns {
 }
 
 impl DeclaredSigns {
-    pub fn new(plan: &InstallablePlan, data: &DataWorkload) -> Self {
+    pub(crate) fn new(plan: &InstallablePlan, data: &DataWorkload) -> Self {
         let mut signs = Self::default();
         for metric in storage_engine::store::scanned_metrics(&plan.dag.nodes) {
             let Some((facts, _)) = data.series_facts(&metric) else {
@@ -103,7 +103,7 @@ impl DeclaredSigns {
     /// is looked up only for a value of the rarer sign bit, so a sample of
     /// the declared sign costs a comparison or two, and none is checked
     /// when no metric has a sign. NaN (a staleness marker) has no sign.
-    pub fn check(&self, samples: &mut Vec<RawSample>) -> SignCheck {
+    pub(crate) fn check(&self, samples: &mut Vec<RawSample>) -> SignCheck {
         let mut check = SignCheck::default();
         if self.non_negative.is_empty() && self.non_positive.is_empty() {
             return check;
@@ -142,7 +142,7 @@ impl DeclaredSigns {
     }
 
     /// Whether `check`'s counted samples are the first to be logged.
-    pub fn first_counted(&self, check: &SignCheck) -> bool {
+    pub(crate) fn first_counted(&self, check: &SignCheck) -> bool {
         check.counted.is_some() && !self.counted_logged.swap(true, Ordering::Relaxed)
     }
 }
@@ -160,7 +160,7 @@ fn describe(sample: &RawSample, declared: ValueSign) -> String {
 
 /// What [`DeclaredSigns::check`] found in a batch of samples.
 #[derive(Debug, Default, PartialEq)]
-pub struct SignCheck {
+pub(crate) struct SignCheck {
     /// The samples removed for breaking their metric's own sign.
     pub refused: Option<SignViolations>,
     /// The samples kept though they break a default sign.

@@ -21,10 +21,11 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[export_name = "_rjem_malloc_conf"]
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
+use data_plane::collector_views_file;
 use data_plane::engine::EngineOptions;
-use data_plane::{collector_views_file, declared_signs};
 use data_plane::{ingest_file, router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use ingest_engine::collector::CollectorViewOptions;
+use ingest_engine::declared_signs;
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::{IngestionOptions, RawMetrics};
 use storage_engine::persist::ViewRead;
@@ -172,10 +173,10 @@ struct Args {
     clickhouse_database: String,
     /// Forward mode: bytes of Remote Write bodies queued or in flight to the
     /// raw store beyond which writes are refused with 503.
-    #[arg(long, default_value_t = data_plane::raw_forward::RawForwardOptions::new("").max_queued_bytes)]
+    #[arg(long, default_value_t = ingest_engine::raw_forward::RawForwardOptions::new("").max_queued_bytes)]
     raw_forward_queue_bytes: u64,
     /// Forward mode: Remote Write requests delivered to the raw store at once.
-    #[arg(long, default_value_t = data_plane::raw_forward::RawForwardOptions::new("").concurrency)]
+    #[arg(long, default_value_t = ingest_engine::raw_forward::RawForwardOptions::new("").concurrency)]
     raw_forward_concurrency: usize,
     /// The most bytes one ingestion or query run may hold.
     #[arg(long, default_value_t = EngineOptions::default().run_memory_limit_bytes)]
@@ -456,7 +457,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(state);
     let state = match &args.raw_store_url {
         Some(url) => {
-            let mut options = data_plane::raw_forward::RawForwardOptions::new(url.clone());
+            let mut options = ingest_engine::raw_forward::RawForwardOptions::new(url.clone());
             options.max_queued_bytes = args.raw_forward_queue_bytes;
             options.concurrency = args.raw_forward_concurrency;
             let state = Arc::try_unwrap(state)

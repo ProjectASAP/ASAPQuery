@@ -9,9 +9,10 @@ use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use ingest_engine::collector::{CollectorStateIngestReport, CollectorViewOptions};
+use ingest_engine::declared_signs::SignViolations;
 use ingest_engine::engine::{
-    IngestEngine, IngestError, InstalledPrecompute, PersistedViews, PrecomputeMode,
-    PrecomputeOptions, SlowRefresh,
+    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PersistedViews, PrecomputeMode,
+    SlowRefresh,
 };
 use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
 use query_engine::workers::InstalledQueries;
@@ -22,7 +23,6 @@ use storage_engine::persist_pool::PersistOptions;
 use storage_engine::store::{PublishedStore, QueryTimeResults, RawSample, ViewTier};
 use storage_engine::window_cache::WindowCache;
 
-use crate::declared_signs::DeclaredSigns;
 use crate::installer::PlanInstaller;
 use crate::metrics_endpoint::Gauges;
 
@@ -148,10 +148,10 @@ pub struct EngineOptions {
     /// `/v1/metrics`, and the precompute engine does not build them.
     pub collector: CollectorViewOptions,
     /// The data workload the plan was planned for
-    /// ([`crate::declared_signs::data_workload_of_plan`]): a sample of a
-    /// metric the plan reads whose value breaks the sign it declares is
-    /// refused at ingest ([`crate::declared_signs`]). `None`: no sign is
-    /// checked.
+    /// ([`ingest_engine::declared_signs::data_workload_of_plan`]): a sample
+    /// of a metric the plan reads whose value breaks the sign it declares
+    /// is refused at ingest ([`ingest_engine::declared_signs`]). `None`: no
+    /// sign is checked.
     pub data_workload: Option<DataWorkload>,
 }
 
@@ -236,8 +236,6 @@ pub struct EngineHandle {
     query_engine: Arc<QueryEngine>,
     /// The views' cold tier, when they are persisted.
     view_tier: Option<Arc<ViewTier>>,
-    /// The metric signs samples are checked against at ingest.
-    declared_signs: Arc<DeclaredSigns>,
 }
 
 impl EngineHandle {
@@ -255,10 +253,6 @@ impl EngineHandle {
     pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
-        let declared_signs = Arc::new(match &options.data_workload {
-            Some(data) => DeclaredSigns::new(&plan, data),
-            None => DeclaredSigns::default(),
-        });
         let view_tier = options
             .view_dir
             .is_some()
@@ -286,7 +280,7 @@ impl EngineHandle {
             });
         let published = Arc::new(PublishedStore::new(Arc::default()));
         let precompute = Arc::new(IngestEngine::new(
-            options.precompute(),
+            options.ingest(),
             persisted,
             published.clone(),
         ));
@@ -297,19 +291,18 @@ impl EngineHandle {
             query: query_engine.installed().expect("installed").clone(),
             query_engine,
             view_tier,
-            declared_signs,
         };
         Ok((handle, query_texts))
     }
 
-    /// Queues `samples` for ingestion; see [`InstalledPrecompute::try_ingest`].
-    pub fn try_ingest(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
+    /// Queues `samples` for ingestion but for those breaking their
+    /// metric's declared sign, which it returns; see
+    /// [`InstalledPrecompute::try_ingest`].
+    pub fn try_ingest(
+        &self,
+        samples: Vec<RawSample>,
+    ) -> Result<Option<SignViolations>, IngestError> {
         self.precompute.try_ingest(samples)
-    }
-
-    /// The metric signs samples are checked against at ingest.
-    pub fn declared_signs(&self) -> &DeclaredSigns {
-        &self.declared_signs
     }
 
     /// Stages collector states; see
@@ -446,9 +439,9 @@ impl EngineHandle {
 }
 
 impl EngineOptions {
-    /// The options of the precompute engine.
-    pub(crate) fn precompute(&self) -> PrecomputeOptions {
-        PrecomputeOptions {
+    /// The options of the ingest engine.
+    pub(crate) fn ingest(&self) -> IngestOptions {
+        IngestOptions {
             ingestion: self.ingestion.clone(),
             run_memory_limit_bytes: self.run_memory_limit_bytes,
             max_queued_samples: self.max_queued_samples,
@@ -464,6 +457,7 @@ impl EngineOptions {
             panic_in_combine_of_window_end_ms: self.panic_in_combine_of_window_end_ms,
             clock: self.clock.clone(),
             collector: self.collector.clone(),
+            data_workload: self.data_workload.clone(),
         }
     }
 

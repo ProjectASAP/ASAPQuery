@@ -60,8 +60,9 @@ fn data_plane(
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let mut options = common::no_forward_options();
-    options.data_workload =
-        Some(data_plane::declared_signs::data_workload_of_plan(&plan, workload.clone()).unwrap());
+    options.data_workload = Some(
+        ingest_engine::declared_signs::data_workload_of_plan(&plan, workload.clone()).unwrap(),
+    );
     let state = Arc::new(
         DataPlane::with_options(
             serde_json::to_string(&plan).unwrap(),
@@ -354,8 +355,8 @@ fn a_workload_of_another_plan_is_refused() {
     let planned = workload("sum_over_time(latency[1m])", Value::Null, sources.clone());
     let other = workload("max_over_time(latency[1m])", Value::Null, sources);
     let plan = plan_workload(&planned, &common::inputs(false)).unwrap().0;
-    assert!(data_plane::declared_signs::data_workload_of_plan(&plan, planned).is_ok());
-    let error = data_plane::declared_signs::data_workload_of_plan(&plan, other).unwrap_err();
+    assert!(ingest_engine::declared_signs::data_workload_of_plan(&plan, planned).is_ok());
+    let error = ingest_engine::declared_signs::data_workload_of_plan(&plan, other).unwrap_err();
     assert!(error.to_string().contains("max_over_time"), "{error}");
 }
 

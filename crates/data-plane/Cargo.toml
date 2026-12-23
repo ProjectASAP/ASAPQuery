@@ -9,7 +9,7 @@ edition.workspace = true
 test-support = ["ingest_engine/test-support"]
 
 [dependencies]
-# The data workload's declared signs, checked at ingest (`declared_signs`).
+# The plan file, and the workload `--workload` reads.
 asap-executor.workspace = true
 # The collector-views file `--collector-views` reads.
 asap-collector-contract.workspace = true
@@ -33,8 +33,6 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 tokio.workspace = true
 axum.workspace = true
-# The forward-mode tee's delivery workers (raw_forward.rs).
-reqwest.workspace = true
 form_urlencoded = "1"
 
 # OTLP bodies read frame by frame into a kept buffer.
@@ -54,6 +52,9 @@ futures = "0.3"
 planner = { workspace = true, features = ["test-support"] }
 asap_sketchlib.workspace = true
 tower = { version = "0.5", features = ["util"] }
+# HTTP clients of a running data plane (tests/graceful_shutdown.rs,
+# tests/planner_executor_parity.rs).
+reqwest.workspace = true
 # posix_fadvise in the tier and view-read benchmarks (cold reads).
 libc = "0.2"
 # Remote Write bodies built by hand, and the reference decoder's series

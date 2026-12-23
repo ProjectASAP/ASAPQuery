@@ -404,7 +404,7 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/planner/` | package `planner`: workload → `asap-planner` → plan file |
 | `crates/common/` | package `common`: the types no single crate owns (the installed plan, `holds_order_sensitive_state`); the query boundary's types live in `query_engine`, the ingest boundary's in `ingest_engine` |
 | `crates/data-plane/` | package `data_plane`: the binary, its CLI and HTTP routes, and the engine that wires the crates below |
-| `crates/data-plane/ingest-engine/` | package `ingest_engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool; owns the ingest boundary (`SampleBuilder`, the collector view metrics) |
+| `crates/data-plane/ingest-engine/` | package `ingest_engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool, the declared-sign check, back-pressure, and forward mode's delivery to the raw store; owns the ingest boundary (`SampleBuilder`, the collector view metrics) |
 | `crates/data-plane/query-engine/` | package `query_engine`: `QueryEngine` (matches a query to the plan's roots, answers it on the query workers, decides how an unanswered query falls back), SQL window matching, the result cache; owns the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
 | `crates/data-plane/storage-engine/` | package `storage_engine`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
 | `crates/self-instrumentation/` | package `self_instrumentation`: the backend's measurements of itself, exported on `/metrics` |

@@ -1,14 +1,14 @@
 //! Ingest decoding: the ingest adapters' decoders (Prometheus and
-//! VictoriaMetrics Remote Write, OTLP, CSV and JSON-lines files), with each
-//! series interned into the store's series table, so a request decodes
+//! VictoriaMetrics Remote Write, OTLP, CSV and JSON-lines files), each with
+//! the ingest engine's [`InterningSampleBuilder`], so a request decodes
 //! into the engine's [`RawSample`]s.
 
 use std::cell::RefCell;
 
 use ingest_engine::collector::{view_states_of, ViewStateBatch};
-use ingest_engine::SampleBuilder;
+use ingest_engine::InterningSampleBuilder;
 use prometheus_remote_write::{Decoder, Limits, RemoteWriteError};
-use storage_engine::series_ids::{intern_pairs, Series};
+use storage_engine::series_ids::Series;
 use storage_engine::store::RawSample;
 use victoriametrics_remote_write::VictoriaMetricsRemoteWriteError;
 
@@ -18,7 +18,7 @@ use victoriametrics_remote_write::VictoriaMetricsRemoteWriteError;
 /// series cache.
 pub fn decode_samples(body: &[u8], limits: &Limits) -> Result<Vec<RawSample>, RemoteWriteError> {
     thread_local! {
-        static DECODER: RefCell<Decoder<Interned>> = RefCell::new(Decoder::new(Interned));
+        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder));
     }
     DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
 }
@@ -31,8 +31,8 @@ pub fn decode_victoriametrics_samples(
     limits: &Limits,
 ) -> Result<Vec<RawSample>, VictoriaMetricsRemoteWriteError> {
     thread_local! {
-        static DECODER: RefCell<victoriametrics_remote_write::Decoder<Interned>> =
-            RefCell::new(victoriametrics_remote_write::Decoder::new(Interned));
+        static DECODER: RefCell<victoriametrics_remote_write::Decoder<InterningSampleBuilder>> =
+            RefCell::new(victoriametrics_remote_write::Decoder::new(InterningSampleBuilder));
     }
     DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
 }
@@ -58,7 +58,7 @@ pub fn decode_otlp_samples(
     limits: &Limits,
 ) -> Result<OtlpDecoded, String> {
     thread_local! {
-        static DECODER: RefCell<otlp::Decoder<Interned>> = RefCell::new(otlp::Decoder::new(Interned));
+        static DECODER: RefCell<otlp::Decoder<InterningSampleBuilder>> = RefCell::new(otlp::Decoder::new(InterningSampleBuilder));
     }
     let limits = otlp::Limits {
         max_decompressed_bytes: limits.max_decompressed_bytes,
@@ -85,26 +85,5 @@ pub fn read_file_samples(
     source: &file_ingest::FileSource,
     send: impl FnMut(Vec<RawSample>) -> Result<(), String>,
 ) -> Result<file_ingest::FileRead, file_ingest::FileIngestError> {
-    file_ingest::read_file(source, &mut Interned, send)
-}
-
-/// Interns each series into the store's series table and builds the
-/// engine's samples.
-struct Interned;
-
-impl SampleBuilder for Interned {
-    type Series = &'static Series;
-    type Sample = RawSample;
-
-    fn intern(&mut self, labels: &[(&str, &str)]) -> &'static Series {
-        intern_pairs(labels)
-    }
-
-    fn sample(labels: &'static Series, timestamp_ms: i64, value: f64) -> RawSample {
-        RawSample {
-            labels,
-            timestamp_ms,
-            value,
-        }
-    }
+    file_ingest::read_file(source, &mut InterningSampleBuilder, send)
 }

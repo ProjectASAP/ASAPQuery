@@ -19,17 +19,15 @@
 //! and any planned query the plan cannot answer, is forwarded to
 //! Prometheus (or refused with `--no-forward`).
 //!
-//! Forward mode (`--raw-store-url`, [`raw_forward`]): every accepted Remote
+//! Forward mode (`--raw-store-url`, [`ingest_engine::raw_forward`]): every accepted Remote
 //! Write request is also delivered to a raw store (VictoriaMetrics), which
 //! then answers every query the plan does not and every other API path
 //! (labels, series, metadata), proxied with `x-asap-execution: forwarded`.
 
 pub mod collector_views_file;
-pub mod declared_signs;
 pub mod engine;
 mod installer;
 mod metrics_endpoint;
-pub mod raw_forward;
 pub mod remote_write;
 #[cfg(test)]
 mod test_support;
@@ -45,9 +43,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use clickhouse_http::fallback::ClickHouseHttpFallback;
-use declared_signs::{SignCheck, SignViolations};
 use engine::{EngineHandle, EngineOptions};
+use ingest_engine::declared_signs::SignViolations;
 use ingest_engine::engine::IngestError;
+use ingest_engine::raw_forward;
 use prometheus_http::fallback::PrometheusHttpFallback;
 use prometheus_http::{InstantQuery, RangeQuery};
 use query_engine::QueryRunError;
@@ -753,56 +752,26 @@ impl Drop for BodyBuffer {
 }
 
 /// Hands decoded samples to the engine, but for those breaking their
-/// metric's declared sign ([`declared_signs`]): `Ok` once it has the others,
-/// with the refused ones, if any; `Err` with the status and reason refusing
-/// them all when it is busy (503, which senders retry) or has stopped
-/// (500).
+/// metric's declared sign ([`ingest_engine::declared_signs`]): `Ok` once it
+/// has the others, with the refused ones, if any; `Err` with the status and
+/// reason refusing them all when it is busy (503, which senders retry) or
+/// has stopped (500).
 fn ingest(
     state: &DataPlane,
-    mut samples: Vec<storage_engine::store::RawSample>,
+    samples: Vec<storage_engine::store::RawSample>,
     protocol: &str,
 ) -> Result<Option<SignViolations>, (StatusCode, String)> {
-    let check = state.engine.declared_signs().check(&mut samples);
-    if !samples.is_empty() {
-        match state.engine.try_ingest(samples) {
-            Ok(()) => {}
-            Err(error @ (IngestError::Busy | IngestError::ShuttingDown)) => {
-                return Err((StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
-            }
-            Err(IngestError::Stopped) => {
-                tracing::error!("{protocol} refused: the engine has stopped");
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    IngestError::Stopped.to_string(),
-                ));
-            }
+    match state.engine.try_ingest(samples) {
+        Ok(refused) => Ok(refused),
+        Err(error @ (IngestError::Busy | IngestError::ShuttingDown)) => {
+            Err((StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
         }
-    }
-    count_sign_check(&state.engine, &check);
-    Ok(check.refused)
-}
-
-/// Counts a batch's sign check once the engine has its kept samples (so a
-/// request retried after 503 counts once), and logs the first sample ever
-/// kept though it breaks its metric's default sign.
-fn count_sign_check(engine: &EngineHandle, check: &SignCheck) {
-    let metrics = engine.metrics();
-    if let Some(refused) = &check.refused {
-        metrics
-            .samples_rejected_sign
-            .fetch_add(refused.sample_count, Ordering::Relaxed);
-    }
-    if let Some(counted) = &check.counted {
-        metrics
-            .samples_sign_unverified
-            .fetch_add(counted.sample_count, Ordering::Relaxed);
-        if engine.declared_signs().first_counted(check) {
-            tracing::warn!(
-                "ingested a sample of the other sign than the Planner's default for its \
-                 metric, so accuracy guarantees over it may not hold: {}; such samples are \
-                 counted in asap_samples_total{{outcome=\"sign_unverified\"}}",
-                counted.first
-            );
+        Err(IngestError::Stopped) => {
+            tracing::error!("{protocol} refused: the engine has stopped");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                IngestError::Stopped.to_string(),
+            ))
         }
     }
 }
@@ -828,26 +797,24 @@ pub async fn ingest_file(
 ) -> anyhow::Result<file_ingest::FileRead> {
     let reader_state = state.clone();
     let read = tokio::task::spawn_blocking(move || {
-        // `try_ingest` takes the batch and drops it when busy, so each
-        // try hands it a copy (`RawSample`: an interned series pointer, a
-        // time and a value).
-        remote_write::read_file_samples(&source, |mut batch| {
-            let engine = &reader_state.engine;
-            let check = engine.declared_signs().check(&mut batch);
-            if let Some(refused) = &check.refused {
-                tracing::warn!(path = %source.path.display(), "{refused}");
-            }
-            while !batch.is_empty() {
-                match engine.try_ingest(batch.clone()) {
-                    Ok(()) => break,
+        remote_write::read_file_samples(&source, |batch| {
+            // `try_ingest` takes the batch and drops it when busy, so each
+            // try hands it a copy (`RawSample`: an interned series pointer,
+            // a time and a value). Nothing is queued or counted on `Busy`.
+            loop {
+                match reader_state.engine.try_ingest(batch.clone()) {
+                    Ok(refused) => {
+                        if let Some(refused) = &refused {
+                            tracing::warn!(path = %source.path.display(), "{refused}");
+                        }
+                        return Ok(());
+                    }
                     Err(IngestError::Busy) => std::thread::sleep(Duration::from_millis(10)),
                     Err(error @ (IngestError::Stopped | IngestError::ShuttingDown)) => {
                         return Err(error.to_string())
                     }
                 }
             }
-            count_sign_check(engine, &check);
-            Ok(())
         })
     })
     .await??;

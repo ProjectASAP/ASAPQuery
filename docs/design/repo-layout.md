@@ -266,7 +266,10 @@ The engines are concrete types with inherent methods, called by
 
 ```rust
 // crates/data-plane/ingest-engine
-impl IngestEngine { fn install(&self, plan: InstalledPlan) -> Result<(), InstallError>; }
+impl IngestEngine { fn install(&self, plan: &InstalledPlan) -> Result<(), InstallError>; }
+impl InstalledPrecompute {   // what `IngestEngine::installed` returns once a plan is installed
+    fn try_ingest(&self, samples: Vec<RawSample>) -> Result<Option<SignViolations>, IngestError>;   // Busy: back-pressure
+}
 // crates/data-plane/query-engine
 impl ExecutorQueryEngine {
     fn install(&self, plan: InstalledPlan) -> Result<(), InstallError>;
@@ -278,8 +281,14 @@ impl ExecutorQueryEngine {
 #935 also has `IngestEngine`, `QueryEngine`, `ViewStore` and
 `RawDataStore` traits. The backend has one implementation of each, so it
 has no trait; each is added with its second implementation (decision 4).
-Ingest routes hand samples to the precompute engine directly, and the
-engines read and write `storage_engine`'s stores directly.
+Ingest routes hand samples to the ingest engine directly, and the
+engines read and write `storage_engine`'s stores directly. The ingest
+engine checks each sample against the sign its metric's data workload
+declares before it queues it (`declared_signs`), refuses a request with
+`Busy` when a queue is full (back-pressure, which the routes answer with
+503), and in forward mode delivers each accepted Remote Write body to the
+raw store (`raw_forward`); the routes only map its errors to their
+protocol's replies.
 
 `QueryEngine` (in `query-engine`) resolves each request against the
 installed plan's query texts, runs it, and says why it did not answer
@@ -292,9 +301,10 @@ query does not copy every series' labels.
 The same holds on the ingest side. An ingest adapter builds no boundary
 batch type: its decoder takes the caller's series and sample types
 (the ingest engine's `SampleBuilder`, which every ingestion adapter's
-decoder builds through), so `data-plane` interns each new series into the store's series
-table and a Remote Write or OTLP request decodes straight into the ingest
-engine's samples, with no label copied per sample.
+decoder builds through). `data-plane` decodes with the ingest engine's
+`InterningSampleBuilder`, which interns each new series into the store's
+series table, so a Remote Write or OTLP request decodes straight into the
+ingest engine's samples, with no label copied per sample.
 
 The Prometheus HTTP routes forward what the plan does not answer verbatim:
 `PrometheusHttpFallback::forward` sends the request's method, path, query

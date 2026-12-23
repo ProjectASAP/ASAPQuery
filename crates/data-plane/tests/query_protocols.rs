@@ -424,7 +424,9 @@ async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
     let received = Received::default();
     let url = upstream(received.clone()).await;
     let state = data_plane()
-        .with_raw_forward(data_plane::raw_forward::RawForwardOptions::new(url.clone()))
+        .with_raw_forward(ingest_engine::raw_forward::RawForwardOptions::new(
+            url.clone(),
+        ))
         .unwrap()
         .with_clickhouse_fallback(ClickHouseHttpFallback::new(
             &url,

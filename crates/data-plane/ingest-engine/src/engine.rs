@@ -38,6 +38,7 @@ use std::time::Instant;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_executor::planner::workload::DataWorkload;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
 use common::{InstallError, InstalledPlan};
@@ -56,6 +57,7 @@ use crate::collector::{
     outcome, ArrivedState, CheckedStates, CollectorStateIngestReport, CollectorViewOptions,
     CollectorViews, StagedState, Staging, ViewStateBatch,
 };
+use crate::declared_signs::{DeclaredSigns, SignCheck, SignViolations};
 use crate::ingestion::{
     ClockReading, ClosedWindow, Computed, Ingestion, IngestionOptions, IngestionStats, Precompute,
     RefreshTaskGraph, Refreshed, Routing, WallClock,
@@ -346,9 +348,9 @@ impl Drop for RunningGuard {
     }
 }
 
-/// How the precompute engine ingests samples and builds the views.
+/// How the ingest engine ingests samples and builds the views.
 #[derive(Debug, Clone)]
-pub struct PrecomputeOptions {
+pub struct IngestOptions {
     /// Lateness, future bound and first-window checks of ingestion.
     pub ingestion: IngestionOptions,
     /// The most bytes one ingestion run may hold.
@@ -384,6 +386,12 @@ pub struct PrecomputeOptions {
     /// The views a collector builds, whose states arrive by
     /// [`InstalledPrecompute::ingest_collector_states`].
     pub collector: CollectorViewOptions,
+    /// The data workload the plan was planned for
+    /// ([`crate::declared_signs::data_workload_of_plan`]): a sample of a
+    /// metric the plan reads whose value breaks the sign it declares is
+    /// refused by [`InstalledPrecompute::try_ingest`]
+    /// ([`crate::declared_signs`]). `None`: no sign is checked.
+    pub data_workload: Option<DataWorkload>,
 }
 
 /// Where the views are persisted, when they are: the view files'
@@ -405,7 +413,7 @@ pub struct PersistedViews {
 /// the plan's ingestion and starts the threads ([`InstalledPrecompute`]).
 /// v1 installs one plan.
 pub struct IngestEngine {
-    options: PrecomputeOptions,
+    options: IngestOptions,
     persisted: Option<PersistedViews>,
     published: Arc<PublishedStore>,
     /// Held while a plan is installed, so two installs do not both start.
@@ -417,7 +425,7 @@ impl IngestEngine {
     /// An engine with no plan, which will publish what query runs read to
     /// `published`, and persist the views as `persisted` says.
     pub fn new(
-        options: PrecomputeOptions,
+        options: IngestOptions,
         persisted: Option<PersistedViews>,
         published: Arc<PublishedStore>,
     ) -> Self {
@@ -470,19 +478,25 @@ impl IngestEngine {
             self.options.ingestion.max_future_ms,
             &self.options.collector.previous_plan_match_keys,
         )?;
+        let declared_signs = match &self.options.data_workload {
+            Some(data) => DeclaredSigns::new(plan, data),
+            None => DeclaredSigns::default(),
+        };
         InstalledPrecompute::start(
             ingestion,
             precompute,
             collector,
+            declared_signs,
             &self.options,
             self.persisted.clone(),
             self.published.clone(),
         )
     }
 
-    /// Compiles `plan`'s ingestion and starts its threads. v1 installs one
-    /// plan: a second is refused and the first keeps running.
-    pub fn install(&self, plan: InstalledPlan) -> Result<(), InstallError> {
+    /// Compiles `plan`'s ingestion, reads the signs its data workload
+    /// declares, and starts its threads. v1 installs one plan: a second is
+    /// refused and the first keeps running.
+    pub fn install(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         if self.installed().is_some() {
             return Err(InstallError::new(
@@ -512,6 +526,8 @@ pub struct InstalledPrecompute {
     max_precompute_backlog: u64,
     /// The installed plan's collector views.
     collector: Arc<CollectorViews>,
+    /// The metric signs samples are checked against at ingest.
+    declared_signs: Arc<DeclaredSigns>,
     /// Gets `()` when the precompute thread exits having committed every
     /// window queued and the persist threads wrote and synced each; is
     /// disconnected without it when the thread failed or panicked.
@@ -545,7 +561,8 @@ impl InstalledPrecompute {
         mut ingestion: Ingestion,
         precompute: Precompute,
         collector: CollectorViews,
-        options: &PrecomputeOptions,
+        declared_signs: DeclaredSigns,
+        options: &IngestOptions,
         persisted: Option<PersistedViews>,
         published: Arc<PublishedStore>,
     ) -> anyhow::Result<Self> {
@@ -813,6 +830,7 @@ impl InstalledPrecompute {
             max_queued_samples: options.max_queued_samples,
             max_precompute_backlog: options.max_precompute_backlog as u64,
             collector,
+            declared_signs: Arc::new(declared_signs),
             precompute_exited: Arc::new(Mutex::new(precompute_exited)),
         })
     }
@@ -855,10 +873,53 @@ impl InstalledPrecompute {
         Ok(report)
     }
 
-    /// Queues `samples` for ingestion. `Busy` when the queue would hold
-    /// more than `max_queued_samples`; `Stopped` when the engine has
-    /// exited; `ShuttingDown` once [`Self::stop`] was called.
-    pub fn try_ingest(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
+    /// Queues `samples` for ingestion, but for those breaking their
+    /// metric's declared sign ([`crate::declared_signs`]): `Ok` once the
+    /// queues have the others, with the refused ones, if any. `Busy` when
+    /// a queue would hold more than `max_queued_samples` (back-pressure:
+    /// nothing is queued, so a retry duplicates nothing); `Stopped` when
+    /// the engine has exited; `ShuttingDown` once [`Self::stop`] was
+    /// called.
+    pub fn try_ingest(
+        &self,
+        mut samples: Vec<RawSample>,
+    ) -> Result<Option<SignViolations>, IngestError> {
+        let check = self.declared_signs.check(&mut samples);
+        if !samples.is_empty() {
+            self.queue(samples)?;
+        }
+        self.count_sign_check(&check);
+        Ok(check.refused)
+    }
+
+    /// Counts a batch's sign check once the queues have its kept samples
+    /// (so a request retried after `Busy` counts once), and logs the first
+    /// sample ever kept though it breaks its metric's default sign.
+    fn count_sign_check(&self, check: &SignCheck) {
+        let metrics = &self.shared.metrics;
+        if let Some(refused) = &check.refused {
+            metrics
+                .samples_rejected_sign
+                .fetch_add(refused.sample_count, Ordering::Relaxed);
+        }
+        if let Some(counted) = &check.counted {
+            metrics
+                .samples_sign_unverified
+                .fetch_add(counted.sample_count, Ordering::Relaxed);
+            if self.declared_signs.first_counted(check) {
+                tracing::warn!(
+                    "ingested a sample of the other sign than the Planner's default for its \
+                     metric, so accuracy guarantees over it may not hold: {}; such samples are \
+                     counted in asap_samples_total{{outcome=\"sign_unverified\"}}",
+                    counted.first
+                );
+            }
+        }
+    }
+
+    /// Queues `samples`, each series' samples to its shard; see
+    /// [`Self::try_ingest`] for the errors.
+    fn queue(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
         self.check_takes_writes()?;
         // Each series' samples go to one shard, in order.
         let mut by_shard: Vec<Vec<RawSample>> = Vec::new();
@@ -974,7 +1035,7 @@ impl InstalledPrecompute {
     /// persisted.
     pub fn stop(&self) {
         {
-            // Under the lock `try_ingest` sends under, so no request is
+            // Under the lock `queue` sends under, so no request is
             // admitted after this.
             let _admission = self
                 .shared
@@ -3178,7 +3239,7 @@ mod tests {
     }
 
     fn engine_with(precompute_mode: PrecomputeMode, max_precompute_backlog: usize) -> IngestEngine {
-        let options = PrecomputeOptions {
+        let options = IngestOptions {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: 0,
                 stream_start_ms: Some(0),
@@ -3198,6 +3259,7 @@ mod tests {
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::stopped(),
             collector: CollectorViewOptions::default(),
+            data_workload: None,
         };
         IngestEngine::new(options, None, Arc::new(PublishedStore::new(Arc::default())))
     }
@@ -3277,10 +3339,10 @@ mod tests {
             id: PlanId(id),
             plan: one_query_plan("sum_over_time(data[10s])", false),
         };
-        assert_eq!(engine.install(installed(1)), Ok(()));
-        assert!(engine.install(installed(2)).is_err());
+        assert_eq!(engine.install(&installed(1)), Ok(()));
+        assert!(engine.install(&installed(2)).is_err());
         let running = engine.installed().unwrap();
-        assert_eq!(running.try_ingest(samples(20)), Ok(()));
+        assert_eq!(running.try_ingest(samples(20)), Ok(None));
         running.advance_watermark(20_000).await.unwrap();
         assert_eq!(running.stats().samples_accepted, 20);
         assert!(running.stats().windows_refreshed > 0);
@@ -3301,7 +3363,7 @@ mod tests {
             id: PlanId(1),
             plan: one_query_plan("sum_over_time(data[10s])", false),
         };
-        engine.install(installed).unwrap();
+        engine.install(&installed).unwrap();
         let running = engine.installed().unwrap();
         running.shared.running.store(false, Ordering::SeqCst);
         assert_eq!(running.try_ingest(samples(1)), Err(IngestError::Stopped));
@@ -3334,10 +3396,10 @@ mod tests {
                 id: PlanId(1),
                 plan: one_query_plan("sum_over_time(data[10s])", false),
             };
-            assert_eq!(engine.install(plan), Ok(()));
+            assert_eq!(engine.install(&plan), Ok(()));
             let running = engine.installed().unwrap();
             assert!(running.metrics().push.is_some());
-            assert_eq!(running.try_ingest(samples(600)), Ok(()));
+            assert_eq!(running.try_ingest(samples(600)), Ok(None));
             running.advance_watermark(600_000).await.unwrap();
             let stats = running.stats();
             assert!(stats.windows_refreshed > 1, "{stats:?}");
@@ -3386,7 +3448,7 @@ mod tests {
     async fn sparse_backfill_through_a_1ms_chain(delta_ms: i64) {
         let plan = plan_of(&[("max_over_time(data[10m])", 61_001)], &["data"]);
         let engine = IngestEngine::new(
-            PrecomputeOptions {
+            IngestOptions {
                 ingestion: IngestionOptions {
                     allowed_lateness_ms: 0,
                     stream_start_ms: Some(0),
@@ -3406,12 +3468,13 @@ mod tests {
                 panic_in_combine_of_window_end_ms: None,
                 clock: WallClock::stopped(),
                 collector: CollectorViewOptions::default(),
+                data_workload: None,
             },
             None,
             Arc::new(PublishedStore::new(Arc::default())),
         );
         assert_eq!(
-            engine.install(InstalledPlan {
+            engine.install(&InstalledPlan {
                 id: common::PlanId(1),
                 plan
             }),
@@ -3433,7 +3496,7 @@ mod tests {
             })
             .collect();
         let started = Instant::now();
-        assert_eq!(running.try_ingest(samples), Ok(()));
+        assert_eq!(running.try_ingest(samples), Ok(None));
         running.advance_watermark(delta_ms).await.unwrap();
         let stats = running.stats();
         let peak_rss = std::fs::read_to_string("/proc/self/status")
@@ -3519,7 +3582,7 @@ mod tests {
                 id: PlanId(1),
                 plan: one_query_plan("sum_over_time(data[10s])", false),
             };
-            assert_eq!(engine.install(plan), Ok(()));
+            assert_eq!(engine.install(&plan), Ok(()));
             let running = engine.installed().unwrap();
             assert_eq!(
                 running.metrics().push.is_some(),
@@ -3529,7 +3592,7 @@ mod tests {
                 .into_iter()
                 .filter(|sample| sample.timestamp_ms % 35_000 == 0)
                 .collect();
-            assert_eq!(running.try_ingest(sparse), Ok(()));
+            assert_eq!(running.try_ingest(sparse), Ok(None));
             running.advance_watermark(600_000).await.unwrap();
             let stats = running.stats();
             assert_eq!(stats.windows_failed, 0, "{stats:?}");
@@ -3600,9 +3663,9 @@ mod tests {
                 id: common::PlanId(1),
                 plan,
             };
-            assert_eq!(engine.install(installed), Ok(()));
+            assert_eq!(engine.install(&installed), Ok(()));
             let running = engine.installed().unwrap();
-            assert_eq!(running.try_ingest(samples_of("b", 1, 600)), Ok(()));
+            assert_eq!(running.try_ingest(samples_of("b", 1, 600)), Ok(None));
             running.advance_watermark(600_000).await.unwrap();
             let stats = running.stats();
             assert_eq!(stats.windows_failed, 0, "{stats:?}");
@@ -3614,7 +3677,7 @@ mod tests {
             );
             let mut both = samples_of("a", 601, 1200);
             both.extend(samples_of("b", 601, 1200));
-            assert_eq!(running.try_ingest(both), Ok(()));
+            assert_eq!(running.try_ingest(both), Ok(None));
             running.advance_watermark(1_200_000).await.unwrap();
             let stats = running.stats();
             assert_eq!(stats.windows_failed, 0, "{stats:?}");
