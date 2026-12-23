@@ -1890,7 +1890,7 @@ fn spawn_precompute(
         Some(runs)
     };
     {
-        let (slots, shared) = (slots.clone(), shared.clone());
+        let slots = slots.clone();
         std::thread::Builder::new()
             .name("precompute-queue".into())
             .spawn(move || {
@@ -1900,7 +1900,7 @@ fn spawn_precompute(
                         PrecomputeJob::Refresh { .. }
                             | PrecomputeJob::Push { .. }
                             | PrecomputeJob::Collector { .. }
-                    ) && !slots.acquire(&shared.running)
+                    ) && !slots.acquire()
                     {
                         break;
                     }
@@ -1917,6 +1917,7 @@ fn spawn_precompute(
         .name("precompute".into())
         .spawn(move || {
             let _guard = guard;
+            let _closing = ClosesSlots(slots.clone());
             let committed = serve_precompute(
                 &precompute,
                 views,
@@ -1940,6 +1941,17 @@ fn spawn_precompute(
 struct Slots {
     free: Mutex<usize>,
     freed: Condvar,
+    /// Set when the committer exits: no slot is freed again.
+    closed: AtomicBool,
+}
+
+/// Closes the slots when the committer exits, panics included.
+struct ClosesSlots(Arc<Slots>);
+
+impl Drop for ClosesSlots {
+    fn drop(&mut self) {
+        self.0.closed.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Slots {
@@ -1947,14 +1959,17 @@ impl Slots {
         Self {
             free: Mutex::new(count),
             freed: Condvar::new(),
+            closed: AtomicBool::new(false),
         }
     }
 
-    /// Takes a slot, waiting for one; `false` once the engine has stopped.
-    fn acquire(&self, running: &AtomicBool) -> bool {
+    /// Takes a slot, waiting for one; `false` once the committer has
+    /// exited. A stopped engine's committer still frees slots: it commits
+    /// every window queued before the stop.
+    fn acquire(&self) -> bool {
         let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
         while *free == 0 {
-            if !running.load(Ordering::SeqCst) {
+            if self.closed.load(Ordering::SeqCst) {
                 return false;
             }
             free = self

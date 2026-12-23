@@ -427,3 +427,78 @@ async fn several_persist_threads_keep_each_files_window_order() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Stopping the engine while closed windows wait for the precompute (one
+/// slot, each refresh slowed) still refreshes and writes every one of
+/// them: a restart answers over all of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() {
+    let dir = view_dir("stop-precompute-backlog");
+    let plan = plan_json(SUM);
+    let options = |slow: bool| EngineOptions {
+        view_dir: Some(dir.clone()),
+        precompute_threads: 1,
+        slow_refreshes: if slow {
+            vec![precompute::engine::SlowRefresh {
+                group: None,
+                end_ms: None,
+                part: None,
+                delay_ms: 100,
+                per_series: false,
+            }]
+        } else {
+            Vec::new()
+        },
+        ..common::no_forward_options()
+    };
+    let state = Arc::new(
+        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options(true)).unwrap(),
+    );
+    let app = router(state.clone());
+    // Samples through 121 s close the windows through 120 s; no barrier,
+    // which would wait for their refreshes.
+    let timeseries = vec![TimeSeries {
+        labels: vec![
+            Label {
+                name: "__name__".into(),
+                value: "data".into(),
+            },
+            Label {
+                name: "job".into(),
+                value: "a".into(),
+            },
+        ],
+        samples: (1..=121)
+            .map(|s| Sample {
+                timestamp: s * 1000,
+                value: s as f64,
+            })
+            .collect(),
+    }];
+    common::remote_write(&app, timeseries).await;
+    let started = std::time::Instant::now();
+    while state.engine.precompute_backlog() < 4 {
+        assert!(
+            started.elapsed().as_secs() < 20,
+            "the windows did not close"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    state.engine.stop();
+    assert!(state
+        .engine
+        .wait_stopped(std::time::Duration::from_secs(30)));
+    drop((app, state));
+
+    let state = Arc::new(
+        DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options(false)).unwrap(),
+    );
+    let app = router(state.clone());
+    // The watermark jumped to 120 s, so the windows through 50 s were
+    // skipped as past retention; [30s] ranges from 80 s on read the rest.
+    for time_s in (80..=120).step_by(10) {
+        let (status, body) = query(&app, SUM, time_s).await;
+        assert_eq!(status, StatusCode::OK, "at {time_s} s: {body}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
