@@ -21,11 +21,11 @@ use asap_planner::InstallablePlan;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use control_plane::plan_workload;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
-use precompute::engine::SlowRefresh;
-use precompute::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::engine::SlowRefresh;
+use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use planner::plan_workload;
 use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use tower::ServiceExt;
 

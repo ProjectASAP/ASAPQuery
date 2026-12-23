@@ -92,7 +92,7 @@ is **not** treated as an error: MetricsQL's `rate`/`increase` do not
 extrapolate to the window's edges as PromQL's do, so an exact VM answer
 differs from Prometheus' by design.
 
-Planning is offline: `prepare.py` times the backend's `control_plane` on the
+Planning is offline: `prepare.py` times the backend's `planner` on the
 joint workload (wall seconds, CPU core-seconds and peak RSS from `wait4`,
 `backend/plan_joint_summary.json`) and `demo_table.py` prints it as a
 separate one-time line; it is never in an arm's CPU or RSS. Planning enforces
@@ -123,7 +123,7 @@ hits/misses/computes and backlog, VictoriaMetrics' counters), which
 SERIES="1000 10000" ARM_CORES=16 QUERY_PHASE_S=600 WORKLOADS="demo/dashboard-heavy" ../scripts/run_vm_demo.sh
 ```
 
-`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`data_plane`/`control_plane`
+`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`data_plane`/`planner`
 there when missing (from `$BACKEND_DIR`), starts the monitoring stack
 (`../../deployment/monitoring`: docker compose, or `run_binaries.sh` without docker), and
 for each workload runs prepare → run (`--metrics-port 19093`) → `report.py`

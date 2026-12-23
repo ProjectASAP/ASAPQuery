@@ -59,7 +59,7 @@ use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalA
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
 use futures::executor::block_on;
-use storage::store::{
+use storage_engine::store::{
     millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore, SeriesPartition,
     ViewStore,
 };
@@ -464,7 +464,7 @@ impl Ingestion {
             .flat_map(|g| [g.width_ms, g.phase_ms])
             .fold(MAX_PANE_WIDTH_MS, gcd);
         let scanned_metrics = match &options.raw_metrics {
-            RawMetrics::AllScanned => storage::store::scanned_metrics(&dag.nodes),
+            RawMetrics::AllScanned => storage_engine::store::scanned_metrics(&dag.nodes),
             RawMetrics::Listed(listed) => {
                 let needed = index.metrics_scanned_off(dag, &collector.views);
                 if let Some(missing) = needed.difference(listed).next() {
@@ -485,7 +485,7 @@ impl Ingestion {
                 let lookback_ms = retained
                     .lookback_ms()
                     .map(|lookback| millis(lookback).saturating_add(margin_ms));
-                let metric = storage::store::stored_metric(retained.source());
+                let metric = storage_engine::store::stored_metric(retained.source());
                 (metric.to_string(), lookback_ms)
             })
             .collect();
@@ -560,7 +560,7 @@ impl Ingestion {
     }
 
     /// After a restart (any start on a view directory that ever held view
-    /// data, [`storage::persist::note_started`]): the raw samples before
+    /// data, [`storage_engine::persist::note_started`]): the raw samples before
     /// the restart are gone, so a declared stream start no longer makes a
     /// group's first window complete; it is skipped, as without one.
     pub fn restarted(&mut self) {
@@ -2079,7 +2079,9 @@ impl<'a> DagIndex<'a> {
             .filter(|id| !on_collector.contains(id))
             .collect();
         let stop: HashSet<PhysicalASAPNodeId> = collector_views.iter().copied().collect();
-        storage::store::scanned_metrics(self.below(&here, &stop).iter().map(|id| self.nodes[id]))
+        storage_engine::store::scanned_metrics(
+            self.below(&here, &stop).iter().map(|id| self.nodes[id]),
+        )
     }
 
     /// The metrics scanned below `views`, not reading through `read_views`.
@@ -2089,7 +2091,9 @@ impl<'a> DagIndex<'a> {
         read_views: &BTreeSet<PhysicalASAPNodeId>,
     ) -> BTreeSet<String> {
         let stop: HashSet<PhysicalASAPNodeId> = read_views.iter().copied().collect();
-        storage::store::scanned_metrics(self.below(views, &stop).iter().map(|id| self.nodes[id]))
+        storage_engine::store::scanned_metrics(
+            self.below(views, &stop).iter().map(|id| self.nodes[id]),
+        )
     }
 }
 
@@ -2355,7 +2359,7 @@ pub fn wall_clock_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     use super::*;
 

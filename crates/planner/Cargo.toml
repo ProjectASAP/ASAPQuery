@@ -1,5 +1,5 @@
 [package]
-name = "control_plane"
+name = "planner"
 version.workspace = true
 edition.workspace = true
 

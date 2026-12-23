@@ -50,8 +50,8 @@ use futures::executor::LocalPool;
 use futures::task::LocalSpawnExt;
 use futures::StreamExt;
 
-use internal_metrics::{Metrics, Timer};
-use storage::store::{window_end, RawData, RawSample};
+use self_instrumentation::{Metrics, Timer};
+use storage_engine::store::{window_end, RawData, RawSample};
 
 use crate::ingestion::{ClosedWindow, Computed, Precompute};
 
@@ -167,7 +167,7 @@ impl DataStore for PushStore {
         request: &RawDataRequest,
         _context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let metric = storage::store::stored_metric(source);
+        let metric = storage_engine::store::stored_metric(source);
         let (sender, receiver) = unbounded();
         let reader = Reader {
             metric: metric.to_string(),
@@ -699,7 +699,7 @@ impl PushShard {
 
 #[cfg(test)]
 mod tests {
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     use super::*;
     use crate::ingestion::Ingestion;
@@ -767,7 +767,7 @@ mod tests {
         // No run opens with no memory limit.
         shard.limits = Limits { max_bytes: 0 };
         let sample = RawSample {
-            labels: storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
+            labels: storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
             timestamp_ms: 1,
             value: 1.0,
         };

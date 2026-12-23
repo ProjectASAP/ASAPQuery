@@ -104,11 +104,11 @@ Scope:
                       └─────────────────────────────────────────────────────────────────────────────┘ │
    collector --print-capabilities ─▶ capabilities.json            ▲ collector-views.json          │
                                                │                      │                               ▼
- workload ─▶ control-plane ─▶ InstallablePlan ─┼──────────────────────┼──────▶ data-plane  POST /v1/metrics
+ workload ─▶ planner ─▶ InstallablePlan ───────┼──────────────────────┼──────▶ data-plane  POST /v1/metrics
               │ (asap-planner)                 ▼                      │         otlp: one walk, Schema + Dictionary decoded once; branch at the Record:
-              └─ collector view rule (reads capabilities.json) ───────┘         ├─ point without asap.state ─▶ Point ─▶ PrecomputeEngine::try_ingest
+              └─ collector view rule (reads capabilities.json) ───────┘         ├─ point without asap.state ─▶ Point ─▶ IngestEngine::try_ingest
                  (same collector-views.json) ────────────────────────────▶      └─ point with asap.state ─▶ CollectorViewMetric ─▶ collector::view_states_of ─▶ ViewStateBatch
-                                                                                    ─▶ InstalledPrecompute::ingest_collector_states ─▶ committer ─▶ storage::ViewStore
+                                                                                    ─▶ InstalledPrecompute::ingest_collector_states ─▶ committer ─▶ storage_engine::ViewStore
 ```
 
 | Component | Crate or repository | Role |
@@ -140,9 +140,9 @@ Following the layout rules (adapters see no engine and no store):
 crate / repository   depends on
 -------------------  ------------------------------------------------------
 otlp                 + common (CollectorViewMetric), + asap-collector-otlp (the label rules, the metadata and state key names; no planner types); adapters see no engine
-precompute           + decoding ASAPv1 through storage's existing codec (persist.rs decode_sketch)
-control-plane        + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
-data-plane           reads CollectorViewsFile from asap-collector-contract, not from control-plane
+ingest_engine        + decoding ASAPv1 through storage_engine's existing codec (persist.rs decode_sketch)
+planner              + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
+data-plane           reads CollectorViewsFile from asap-collector-contract, not from planner
 asap-collector-contract  from the collector repository, pinned by git rev in the backend; depends on asap-types at the same ASAPPlanner rev as the backend
 ASAPCollector-public + asap-types (ASAPPlanner's types crate), pinned git rev
 ```
@@ -556,7 +556,7 @@ planner's selection algebra writes PromQL `m[5m]` the same way: lower
 `Excluded(EvaluationTimePlusMs(-300000))`, upper
 `Included(EvaluationTimePlusMs(0))`.
 
-- **Backend: already matches.** `storage::store::window_end` puts a sample at
+- **Backend: already matches.** `storage_engine::store::window_end` puts a sample at
   `t` in the window ending at `⌈t / w⌉ · w`, so windows are `(e − w, e]`, and
   `ViewInstanceKey::window_ms` is `(start, end]`.
 - **Collector: must change.** `WindowState::init_window` and
@@ -997,7 +997,7 @@ pub struct CollectorPointSeries<Series> { pub series: Series, pub points: Vec<Co
 pub struct CollectorStatePoint { pub window_start_ms: i64, pub window_end_ms: i64, pub framed_state: Vec<u8> }
 ```
 
-### `crates/data-plane/ingest-engine` (`precompute::collector`): view states
+### `crates/data-plane/ingest-engine` (`ingest_engine::collector`): view states
 
 ```rust
 use asap_types::plan::materialized_view::ViewStateKey;
@@ -1054,7 +1054,7 @@ pub struct WindowState {
 
 `CollectorViewsFile` is in the contract crate (`asap_collector_contract::views_file`): `installable_plan_wire_version`, `plan_id`, `backend_reads_raw` (per metric a `Scan` reads: whether a node off the collector, or a query-time `Scan`, still reads its raw samples), `window_close_delay_ms` (the capabilities' value, copied: the data plane closes a stopped collector's windows after it plus a skew allowance) `promote_resource_attributes` (the resource attributes promoted to labels, §4) and `dag`, the collector sub-DAG whose `roots` are the collector views.
 
-`storage::ViewStore` gains the incomplete marks (§8): `mark_incomplete(view,
+`storage_engine::ViewStore` gains the incomplete marks (§8): `mark_incomplete(view,
 end_ms)` adds a mark, `unmark_incomplete(view, end_ms)` takes one back (a
 repaired window), and a read of a range holding a window with a mark fails
 as a read of a missing window does. The view files keep them (decision 30): a record head
@@ -1080,7 +1080,7 @@ state_bytes), String>`.
 `CollectorViewOptions` gains `close_wait_ms`, the file's
 `window_close_delay_ms` plus the 2 s skew allowance (the idle close), and `backend_reads_raw`, the file's metrics marked `true`.
 
-### `crates/data-plane/ingest-engine` (`precompute::collector`)
+### `crates/data-plane/ingest-engine` (`ingest_engine::collector`)
 
 ```rust
 /// What happened to a batch's states.
@@ -1169,7 +1169,7 @@ pub fn collector_sub_dag(
 ```
 
 CLI:
-`control_plane --plan <plan.json> --collector-capabilities
+`planner --plan <plan.json> --collector-capabilities
 <capabilities.json> --emit-collector-views <collector-views.json>`; the data plane takes
 `--collector-views <collector-views.json>` and, once started, saves it in
 `--view-dir`, where a restart with other collector views finds the

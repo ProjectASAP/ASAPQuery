@@ -4,8 +4,8 @@ use anyhow::Context;
 use asap_collector_contract::capabilities::CollectorCapabilities;
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use clap::Parser;
-use control_plane::collector_views::collector_sub_dag;
-use control_plane::{load_plan, plan_workload, save_plan, save_report, DeploymentInputs};
+use planner::collector_views::collector_sub_dag;
+use planner::{load_plan, plan_workload, save_plan, save_report, DeploymentInputs};
 
 /// Plan a workload with ASAPPlanner and write the selected plan; or, with
 /// `--plan`, read a plan written before. With `--collector-capabilities`,
@@ -126,7 +126,7 @@ fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallableP
     if let Some(path) = &args.deployment_capabilities {
         // The file's fields over this backend's own capabilities: a field it
         // leaves out keeps the backend's value, not the Planner's default.
-        let mut capabilities = serde_json::to_value(control_plane::backend_capabilities())?;
+        let mut capabilities = serde_json::to_value(planner::backend_capabilities())?;
         let given: serde_json::Value = read_json(path)?;
         if let (Some(capabilities), Some(given)) = (capabilities.as_object_mut(), given.as_object())
         {

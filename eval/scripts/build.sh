@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the paced feeder (with campaign/paced-feeder-realistic.diff applied, for
-# FEEDER_VALUES=realistic), this repository's data_plane and control_plane, and
+# FEEDER_VALUES=realistic), this repository's data_plane and planner, and
 # optionally ASAPQuery's query engine, and install the binaries into $BIN_DIR.
 #   ASAPQ_BENCH, BIN_DIR   required (see eval/README.md)
 #   ASAP_PLANNER_DIR       optional: also build the Planner's random-workload example
@@ -15,8 +15,8 @@ FEEDER=$ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources
 patch -p0 -N -s -d "$FEEDER" < "$ASAPQ_BENCH/campaign/paced-feeder-realistic.diff" || true   # already applied: skipped
 (cd "$FEEDER/paced-feeder" && cargo build --release)
 install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/"
-(cd "$ASAPQ_BENCH/backend" && cargo build --release -p control_plane -p data_plane)
-install -m 0755 "$CARGO_TARGET_DIR/release/data_plane" "$CARGO_TARGET_DIR/release/control_plane" "$BIN_DIR/"
+(cd "$ASAPQ_BENCH/backend" && cargo build --release -p planner -p data_plane)
+install -m 0755 "$CARGO_TARGET_DIR/release/data_plane" "$CARGO_TARGET_DIR/release/planner" "$BIN_DIR/"
 if [ "${ASAPQUERY_ENGINE:-0}" = 1 ]; then
   (cd "$ASAPQ_BENCH/ASAPQuery" && cargo build --release -p query_engine_rust --bin query_engine_rust)
   install -m 0755 "$CARGO_TARGET_DIR/release/query_engine_rust" "$BIN_DIR/"

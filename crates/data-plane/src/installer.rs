@@ -6,21 +6,21 @@ use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use common::{InstallError, InstalledPlan, PlanId};
-use precompute::engine::PrecomputeEngine;
-use query::ExecutorQueryEngine;
+use ingest_engine::engine::IngestEngine;
+use query_engine::ExecutorQueryEngine;
 
 use crate::dispatcher::QueryDispatcher;
 
 /// Installs plans. v1 installs one: the plan file at startup.
 pub(crate) struct PlanInstaller {
-    precompute: Arc<PrecomputeEngine>,
+    precompute: Arc<IngestEngine>,
     query: Arc<ExecutorQueryEngine>,
     dispatcher: Arc<QueryDispatcher>,
 }
 
 impl PlanInstaller {
     pub(crate) fn new(
-        precompute: Arc<PrecomputeEngine>,
+        precompute: Arc<IngestEngine>,
         query: Arc<ExecutorQueryEngine>,
         dispatcher: Arc<QueryDispatcher>,
     ) -> Self {
@@ -58,23 +58,23 @@ impl PlanInstaller {
 #[cfg(test)]
 mod tests {
     use common::AnswerSource;
-    use storage::store::PublishedStore;
+    use storage_engine::store::PublishedStore;
 
     use super::*;
     use crate::test_support;
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     const QUERY: &str = "sum_over_time(data[10s])";
 
     /// The two engines, over one published store, and the dispatcher.
     fn parts() -> (
-        Arc<PrecomputeEngine>,
+        Arc<IngestEngine>,
         Arc<ExecutorQueryEngine>,
         Arc<QueryDispatcher>,
     ) {
         let options = test_support::options();
         let published = Arc::new(PublishedStore::new(Arc::default()));
-        let precompute = Arc::new(PrecomputeEngine::new(
+        let precompute = Arc::new(IngestEngine::new(
             options.precompute(),
             None,
             published.clone(),

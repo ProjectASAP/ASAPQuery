@@ -5,10 +5,10 @@
 
 use std::cell::RefCell;
 
-use precompute::collector::{view_states_of, ViewStateBatch};
+use ingest_engine::collector::{view_states_of, ViewStateBatch};
 use prometheus_remote_write::{Decoder, Limits, RemoteWriteError, SampleBuilder};
-use storage::series_ids::{intern_pairs, Series};
-use storage::store::RawSample;
+use storage_engine::series_ids::{intern_pairs, Series};
+use storage_engine::store::RawSample;
 use victoriametrics_remote_write::VictoriaMetricsRemoteWriteError;
 
 /// The samples of a snappy-compressed Remote Write v1 body, each with its

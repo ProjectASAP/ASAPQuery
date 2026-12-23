@@ -11,11 +11,11 @@
 //! their protocol's server.
 //!
 //! The installed plan is ASAPPlanner's `InstallablePlan`: one selected
-//! physical ASAP DAG. The precompute engine's ingest shards store the raw
+//! physical ASAP DAG. The ingest engine's ingest shards store the raw
 //! samples its `Scan`s read and its precompute pool refreshes the
-//! materialized views in ingestion runs ([`precompute`]); the query
+//! materialized views in ingestion runs ([`ingest_engine`]); the query
 //! engine's worker threads answer the plan's instant and range queries
-//! with query runs ([`query`]), all through the Planner's executor. The
+//! with query runs ([`query_engine`]), all through the Planner's executor. The
 //! HTTP routes run queries through the [`dispatcher`]: every other query,
 //! and any planned query the plan cannot answer, is forwarded to
 //! Prometheus (or refused with `--no-forward`).
@@ -52,10 +52,10 @@ use common::{FallbackClient, QueryRequest, QueryResult};
 use declared_signs::{SignCheck, SignViolations};
 use dispatcher::{Fallback, NotAnswerableReason};
 use engine::{EngineHandle, EngineOptions};
-use precompute::engine::IngestError;
+use ingest_engine::engine::IngestError;
 use prometheus_http::fallback::PrometheusHttpFallback;
 use prometheus_http::{InstantQuery, RangeQuery};
-use query::Unanswered;
+use query_engine::Unanswered;
 
 /// Response header naming what answered a query: `plan` or `forwarded`, or
 /// `refused` when `--no-forward` refused to forward it.
@@ -313,7 +313,7 @@ async fn clickhouse_query(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let now_ms = precompute::ingestion::wall_clock_ms();
+    let now_ms = ingest_engine::ingestion::wall_clock_ms();
     let header = |name: &str| {
         headers
             .get(name)
@@ -365,7 +365,7 @@ async fn elastic_sql(
 ) -> Response {
     elastic_query(
         &route,
-        elastic_http::parse_sql(&body, precompute::ingestion::wall_clock_ms()),
+        elastic_http::parse_sql(&body, ingest_engine::ingestion::wall_clock_ms()),
         &headers,
     )
     .await
@@ -380,7 +380,7 @@ async fn elastic_search(
 ) -> Response {
     elastic_query(
         &route,
-        elastic_http::parse_search(&body, precompute::ingestion::wall_clock_ms()),
+        elastic_http::parse_search(&body, ingest_engine::ingestion::wall_clock_ms()),
         &headers,
     )
     .await
@@ -524,7 +524,7 @@ async fn proxy(
 }
 
 async fn write(State(state): State<Arc<DataPlane>>, body: Bytes) -> Response {
-    let timer = internal_metrics::Timer::start();
+    let timer = self_instrumentation::Timer::start();
     match remote_write::decode_samples(&body, &state.limits) {
         Ok(samples) => {
             state.engine.metrics().remote_write_decode.record(timer);
@@ -597,7 +597,7 @@ fn write_reply(violations: Option<SignViolations>) -> Response {
 /// `POST /v1/metrics`: an OTLP/HTTP metrics body (protobuf, gzip when its
 /// `Content-Encoding` says so), each data point ingested as a sample, or,
 /// under a collector view's metric, staged as that view's state
-/// ([`otlp`], [`precompute::collector`]). Replies as OTLP/HTTP asks: 200 with
+/// ([`otlp`], [`ingest_engine::collector`]). Replies as OTLP/HTTP asks: 200 with
 /// an `ExportMetricsServiceResponse` once the engine has the samples and
 /// states, its `partial_success` counting the points rejected (sums with
 /// DELTA temporality, states failing a check, samples breaking their
@@ -700,7 +700,7 @@ fn decode_otlp(
     body: &[u8],
     content_encoding: Option<&str>,
 ) -> Result<remote_write::OtlpDecoded, (StatusCode, String)> {
-    let timer = internal_metrics::Timer::start();
+    let timer = self_instrumentation::Timer::start();
     let decoded = remote_write::decode_otlp_samples(
         body,
         content_encoding,
@@ -861,7 +861,7 @@ impl Drop for BodyBuffer {
 /// (500).
 fn ingest(
     state: &DataPlane,
-    mut samples: Vec<storage::store::RawSample>,
+    mut samples: Vec<storage_engine::store::RawSample>,
     protocol: &str,
 ) -> Result<Option<SignViolations>, (StatusCode, String)> {
     let check = state.engine.declared_signs().check(&mut samples);
@@ -1091,7 +1091,7 @@ async fn query(
     // At its time, or now.
     let time_ms = instant
         .time_ms
-        .unwrap_or_else(precompute::ingestion::wall_clock_ms);
+        .unwrap_or_else(ingest_engine::ingestion::wall_clock_ms);
     let dispatcher = state.engine.dispatcher();
     let reason = match dispatcher.instant(&instant.query, time_ms).await {
         Ok(samples) => {
@@ -1171,7 +1171,7 @@ async fn rqe_query(State(state): State<Arc<DataPlane>>, body: Bytes) -> Response
     if per_series {
         let grouping = request.expr.output_labels();
         let metric = &request.expr.leaves()[0].metric;
-        let outside = storage::series_ids::series_of_metric(metric)
+        let outside = storage_engine::series_ids::series_of_metric(metric)
             .into_iter()
             .find_map(|series| {
                 series

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use asap_planner::{InstallablePlan, MaterializedViewRefresh};
 use asap_planner::{InstallablePlanError, PlanningWorkload};
-use control_plane::{load_plan, plan_workload, save_plan, DeploymentInputs, PlanError};
+use planner::{load_plan, plan_workload, save_plan, DeploymentInputs, PlanError};
 
 fn example(name: &str) -> PlanningWorkload {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -15,7 +15,7 @@ fn plan(workload: &PlanningWorkload, inputs: &DeploymentInputs) -> InstallablePl
 }
 
 fn temp_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("control-plane-{}-{name}", std::process::id()))
+    std::env::temp_dir().join(format!("planner-{}-{name}", std::process::id()))
 }
 
 /// The Planner selects one physical DAG for #509 Example 1, with one root per

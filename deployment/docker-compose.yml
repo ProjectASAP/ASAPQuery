@@ -1,4 +1,4 @@
-# Plan a workload once with control_plane, then serve the plan with
+# Plan a workload once with planner, then serve the plan with
 # data_plane on port 8088 (Remote Write on /api/v1/write, the Prometheus
 # query API on /api/v1/query[_range]). Run from this directory:
 #
@@ -15,7 +15,7 @@ services:
       context: ..
       dockerfile: deployment/Dockerfile
     image: asap-backend
-    command: ["control_plane", "--workload", "/workload.json", "--out", "/data/plan.json"]
+    command: ["planner", "--workload", "/workload.json", "--out", "/data/plan.json"]
     volumes:
       - ${WORKLOAD:-../docs/examples/planner-layering-example1.json}:/workload.json:ro
       - data:/data

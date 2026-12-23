@@ -6,7 +6,7 @@ edition.workspace = true
 [features]
 # `test-support`: precompute's test waits, for this crate's tests (enabled by
 # the dev-dependency on itself below).
-test-support = ["precompute/test-support"]
+test-support = ["ingest_engine/test-support"]
 
 [dependencies]
 # The data workload's declared signs, checked at ingest (`declared_signs`).
@@ -17,14 +17,14 @@ clickhouse_http.workspace = true
 common.workspace = true
 elastic_http.workspace = true
 file_ingest.workspace = true
-internal_metrics.workspace = true
-precompute.workspace = true
+self_instrumentation.workspace = true
+ingest_engine.workspace = true
 prometheus_http.workspace = true
 prometheus_remote_write.workspace = true
 victoriametrics_remote_write.workspace = true
 otlp.workspace = true
-query.workspace = true
-storage.workspace = true
+query_engine.workspace = true
+storage_engine.workspace = true
 # The data plane's allocator (main.rs): many small per-request allocations.
 tikv-jemallocator = "0.6"
 serde_json.workspace = true
@@ -55,7 +55,7 @@ data_plane = { path = ".", features = ["test-support"] }
 asap-planner.workspace = true
 asap-executor.workspace = true
 futures = "0.3"
-control_plane = { workspace = true, features = ["test-support"] }
+planner = { workspace = true, features = ["test-support"] }
 asap_sketchlib.workspace = true
 tower = { version = "0.5", features = ["util"] }
 # posix_fadvise in the tier and view-read benchmarks (cold reads).

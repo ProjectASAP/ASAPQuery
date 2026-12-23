@@ -48,7 +48,7 @@ use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest}
 use asap_executor::values::{Batch, BatchColumn, SchemaRef, Value};
 use asap_executor::Error;
 use futures::{stream, StreamExt};
-use internal_metrics::{PhaseStats, Timer};
+use self_instrumentation::{PhaseStats, Timer};
 
 use crate::persist::{ViewRead, WindowLocation};
 use crate::series_ids::Series;

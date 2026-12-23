@@ -1,10 +1,10 @@
 [package]
-name = "storage"
+name = "storage_engine"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-internal_metrics.workspace = true
+self_instrumentation.workspace = true
 asap-executor.workspace = true
 asap_sketchlib.workspace = true
 serde_bytes = "0.11"

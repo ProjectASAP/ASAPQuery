@@ -1,4 +1,4 @@
-//! `GET /metrics`: the engine's measurements ([`internal_metrics::Metrics`]
+//! `GET /metrics`: the engine's measurements ([`self_instrumentation::Metrics`]
 //! and each planned query's [`QueryMetrics`]) and the gauges it reads from
 //! the stores, the ingestion counters and the result cache, in the
 //! Prometheus text format.
@@ -6,12 +6,12 @@
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use internal_metrics::{thread_cpu_seconds, Metrics, QueryMetrics, WindowLatency};
-use storage::store::{QueryTimeResults, ViewTier};
+use self_instrumentation::{thread_cpu_seconds, Metrics, QueryMetrics, WindowLatency};
+use storage_engine::store::{QueryTimeResults, ViewTier};
 
-use precompute::ingestion::IngestionStats;
-use query::result_cache::ResultCache;
-use query::Unanswered;
+use ingest_engine::ingestion::IngestionStats;
+use query_engine::result_cache::ResultCache;
+use query_engine::Unanswered;
 
 /// What `/metrics` reports beside [`Metrics`].
 pub(crate) struct Gauges<'a> {
@@ -490,7 +490,7 @@ pub(crate) fn render(metrics: &Metrics, gauges: &Gauges) -> String {
             let _ = writeln!(out, "{name} {value}");
         }
     }
-    if let Some(rss) = internal_metrics::resident_bytes() {
+    if let Some(rss) = self_instrumentation::resident_bytes() {
         gauge(
             &mut out,
             "process_resident_memory_bytes",
@@ -525,7 +525,7 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use internal_metrics::Timer;
+    use self_instrumentation::Timer;
 
     use super::*;
 

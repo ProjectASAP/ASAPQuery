@@ -21,7 +21,7 @@ use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane, EXECUTION_HEADER};
 use elastic_http::fallback::ElasticHttpFallback;
 use http_body_util::BodyExt;
-use precompute::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::ingestion::{IngestionOptions, WallClock};
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -311,11 +311,11 @@ async fn an_unplanned_sql_query_is_forwarded() {
     let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
     let workload: asap_planner::PlanningWorkload =
         serde_json::from_str(&read("absolute-bound.json")).unwrap();
-    let inputs = control_plane::DeploymentInputs {
+    let inputs = planner::DeploymentInputs {
         sql_tables: serde_json::from_str(&read("tables.json")).unwrap(),
-        ..control_plane::DeploymentInputs::default()
+        ..planner::DeploymentInputs::default()
     };
-    let (plan, _) = control_plane::plan_workload(&workload, &inputs).unwrap();
+    let (plan, _) = planner::plan_workload(&workload, &inputs).unwrap();
     let received = Received::default();
     let url = upstream(received.clone()).await;
     let timeout = Duration::from_secs(5);

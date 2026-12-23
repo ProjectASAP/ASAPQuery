@@ -17,7 +17,7 @@ with the Planner's executor (`asap-executor`).
 ```text
 PlanningWorkload (JSON)       DeploymentCapabilities + CostInputs
           \                             /
-           control_plane: asap_planner::plan_installable
+           planner: asap_planner::plan_installable
                          |
            plan.json: InstallablePlan (selected PhysicalASAPDAG with each
                       view's and query-time Scan's retention_ms, query texts)
@@ -213,7 +213,7 @@ Not supported yet: views refreshed on first read (so the backend declares
 
 ```sh
 # Plan the planner-layering Example 1 with this backend's capabilities.
-cargo run -p control_plane -- \
+cargo run -p planner -- \
   --workload docs/examples/planner-layering-example1.json --out plan.json --report report.json
 
 # Serve Remote Write on /api/v1/write and the query API on /api/v1/query[_range].
@@ -258,7 +258,7 @@ plus `job` from the resource's `service.namespace`/`service.name` and
 `instance` from its `service.instance.id`. Other resource attributes are
 labels only when named by `--otlp-promote-resource-attributes a,b` (as
 Prometheus' `promote_resource_attributes`); with `--collector-views`, the
-file's `promote_resource_attributes` (written by `control_plane
+file's `promote_resource_attributes` (written by `planner
 --otlp-promote-resource-attributes a,b`) is used, and a data-plane flag
 naming other attributes refuses to start. Scope attributes are not labels.
 Sums with DELTA temporality are rejected, counted on `/metrics`
@@ -416,17 +416,17 @@ not stored) with a Prometheus `execution` error (422,
 
 | Path | Holds |
 |---|---|
-| `crates/planner/` | package `control_plane`: workload → `asap-planner` → plan file |
+| `crates/planner/` | package `planner`: workload → `asap-planner` → plan file |
 | `crates/common/` | package `common`: the engine boundary's types and the `FallbackClient` trait |
 | `crates/data-plane/` | package `data_plane`: the binary, its CLI and HTTP routes, and the engine that wires the crates below |
-| `crates/data-plane/ingest-engine/` | package `precompute`: ingest shards, the ingest coordinator, push pipelines and the precompute pool |
-| `crates/data-plane/query-engine/` | package `query`: planned queries on the query workers, and the result cache |
-| `crates/data-plane/storage-engine/` | package `storage`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
-| `crates/internal-metrics/` | package `internal_metrics`: the backend's measurements of itself, exported on `/metrics` |
+| `crates/data-plane/ingest-engine/` | package `ingest_engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool |
+| `crates/data-plane/query-engine/` | package `query_engine`: planned queries on the query workers, and the result cache |
+| `crates/data-plane/storage-engine/` | package `storage_engine`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
+| `crates/self-instrumentation/` | package `self_instrumentation`: the backend's measurements of itself, exported on `/metrics` |
 | `crates/benchmarks/` | the backend alone: `micro/` benchmarks (examples of `data_plane`) and `scripts/` |
 | `crates/adapters/ingestion-adapter/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation; its protobuf reader and series cache also serve `otlp` |
 | `crates/adapters/ingestion-adapter/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
-| `crates/adapters/ingestion-adapter/file/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
+| `crates/adapters/ingestion-adapter/file-ingest/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
 | `crates/adapters/ingestion-adapter/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
 | `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
 | `crates/adapters/query-adapter/elastic-http/` | package `elastic_http`: `_sql` and `_search` bodies and the fallback client of an Elasticsearch server, `POST /_sql`, `POST /_search` |

@@ -19,7 +19,7 @@ use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 
 use common::{Answer, ResultSample};
-use storage::store::ViewStore;
+use storage_engine::store::ViewStore;
 
 /// An entry's key: the query root and the evaluation time.
 type Key = (PhysicalASAPNodeId, i64);

@@ -422,11 +422,11 @@ def main():
     print(out)
 
 
-def control_plane_flags():
+def planner_flags():
     """The flags this control plane build takes (older builds take
     `--cost-model`, newer ones `--cost-inputs` and `--report`)."""
     try:
-        return subprocess.run([BIN["control_plane"], "--help"], capture_output=True, text=True).stdout
+        return subprocess.run([BIN["planner"], "--help"], capture_output=True, text=True).stdout
     except OSError:
         return ""
 
@@ -437,8 +437,8 @@ def plan(workload, plan_path, backend):
     the planner's one-time cost, never charged to an arm."""
     import time
 
-    flags = control_plane_flags()
-    cmd = [BIN["control_plane"], "--workload", workload, "--out", plan_path,
+    flags = planner_flags()
+    cmd = [BIN["planner"], "--workload", workload, "--out", plan_path,
            "--deployment-capabilities", backend / "deployment_capabilities.json"]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
@@ -452,7 +452,7 @@ def plan(workload, plan_path, backend):
     # memory limit. Recorded in plan_joint_summary.json as cost_inputs.
     if os.environ.get("PLANNER_COST_INPUTS"):
         if "--cost-inputs" not in flags:
-            raise SystemExit("PLANNER_COST_INPUTS set but this control_plane has no --cost-inputs")
+            raise SystemExit("PLANNER_COST_INPUTS set but this planner has no --cost-inputs")
         cmd += ["--cost-inputs", os.environ["PLANNER_COST_INPUTS"]]
     if "--report" in flags:
         cmd += ["--report", str(plan_path).replace(".json", ".report.json")]
@@ -475,7 +475,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (control_plane --report)."""
+    """Stage 3's prediction for the selected plan (planner --report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)
@@ -520,7 +520,7 @@ def prepare_backend(out, promql):
     (backend / "plans").mkdir(exist_ok=True)
     capabilities = dict(CAPABILITIES)
     # FINAL_QUERY_RESULTS_CACHED=1: the data plane keeps each planned query's answer per
-    # evaluation time (its result cache; backend control_plane >= 243fece5 declares it), so a
+    # evaluation time (its result cache; backend planner >= 243fece5 declares it), so a
     # range request's earlier steps are read from the cache. Off by default (older Planners
     # reject the field).
     if os.environ.get("FINAL_QUERY_RESULTS_CACHED") == "1":

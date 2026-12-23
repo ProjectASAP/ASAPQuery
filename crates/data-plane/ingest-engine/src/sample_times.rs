@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use storage::store::{window_end, RawData, RawSample};
+use storage_engine::store::{window_end, RawData, RawSample};
 
 /// A pane: its metric's interned name and its end, in ms.
 type PaneKey = (Arc<str>, i64);
@@ -87,7 +87,7 @@ impl SampleTimes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage::series_ids::intern_pairs;
+    use storage_engine::series_ids::intern_pairs;
 
     fn sample(instance: &str, timestamp_ms: i64, value: f64) -> RawSample {
         RawSample {

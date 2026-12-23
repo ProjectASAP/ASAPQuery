@@ -13,7 +13,7 @@
 //!   groups it reads are committed, [`RefreshTaskGraph`]), and the
 //!   `precompute` committer appends each group's windows' rows in window
 //!   order to its copy of the views and publishes them, then queues them
-//!   for the `persist-N` threads ([`storage::persist_pool`]).
+//!   for the `persist-N` threads ([`storage_engine::persist_pool`]).
 //!
 //! A collector view's states ([`crate::collector`]) are checked and
 //! decoded on the HTTP side, staged by the ingest coordinator, and handed to
@@ -41,12 +41,12 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
 use common::{InstallError, InstalledPlan};
-use internal_metrics::{Metrics, PushMetrics, Timer};
-use storage::memory_budget::serve_view_cache;
-use storage::persist::{note_started, ViewFiles};
-use storage::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
-use storage::series_ids::Series;
-use storage::store::{
+use self_instrumentation::{Metrics, PushMetrics, Timer};
+use storage_engine::memory_budget::serve_view_cache;
+use storage_engine::persist::{note_started, ViewFiles};
+use storage_engine::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
+use storage_engine::series_ids::Series;
+use storage_engine::store::{
     CompressedPanes, PanesToCompress, PublishedStore, RawData, RawSample, RawShards,
     SeriesPartition, ViewStore, ViewTier, WindowSlot,
 };
@@ -392,7 +392,7 @@ pub struct PrecomputeOptions {
 #[derive(Clone)]
 pub struct PersistedViews {
     pub dir: std::path::PathBuf,
-    /// The installed plan file's hash ([`storage::persist::plan_hash`]):
+    /// The installed plan file's hash ([`storage_engine::persist::plan_hash`]):
     /// files of another plan are set aside, not loaded.
     pub plan_hash: u64,
     pub sync_interval: std::time::Duration,
@@ -404,7 +404,7 @@ pub struct PersistedViews {
 /// The precompute engine: created before any plan; its install compiles
 /// the plan's ingestion and starts the threads ([`InstalledPrecompute`]).
 /// v1 installs one plan.
-pub struct PrecomputeEngine {
+pub struct IngestEngine {
     options: PrecomputeOptions,
     persisted: Option<PersistedViews>,
     published: Arc<PublishedStore>,
@@ -413,7 +413,7 @@ pub struct PrecomputeEngine {
     installed: OnceLock<InstalledPrecompute>,
 }
 
-impl PrecomputeEngine {
+impl IngestEngine {
     /// An engine with no plan, which will publish what query runs read to
     /// `published`, and persist the views as `persisted` says.
     pub fn new(
@@ -2812,7 +2812,7 @@ impl WindowTasks {
 
 #[cfg(test)]
 mod tests {
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     use super::*;
 
@@ -3129,9 +3129,9 @@ mod tests {
                   "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = control_plane::DeploymentInputs::default();
+        let mut inputs = planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
-        let plan = control_plane::plan_workload(&workload, &inputs).unwrap().0;
+        let plan = planner::plan_workload(&workload, &inputs).unwrap().0;
         let options = IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -3153,7 +3153,8 @@ mod tests {
         let widths: Vec<i64> = ingestion.group_windows().iter().map(|w| w.0).collect();
         assert_eq!(widths, [60_000, 10_000]);
         ingestion.set_push_groups(vec![true, false]);
-        let series = storage::series_ids::intern_pairs(&[("__name__", "m_engine_push_late")]);
+        let series =
+            storage_engine::series_ids::intern_pairs(&[("__name__", "m_engine_push_late")]);
         ingestion.observe(&[(series.metric.clone(), 1_000)]);
         ingestion.advance_newest_sample(Some(25_000));
         ingestion.advance_clock(25_000);
@@ -3172,14 +3173,11 @@ mod tests {
         assert_eq!(routed.accepted.len(), 1, "{:?}", routed.stats);
     }
 
-    fn engine() -> PrecomputeEngine {
+    fn engine() -> IngestEngine {
         engine_with(PrecomputeMode::Window, 16)
     }
 
-    fn engine_with(
-        precompute_mode: PrecomputeMode,
-        max_precompute_backlog: usize,
-    ) -> PrecomputeEngine {
+    fn engine_with(precompute_mode: PrecomputeMode, max_precompute_backlog: usize) -> IngestEngine {
         let options = PrecomputeOptions {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: 0,
@@ -3201,11 +3199,12 @@ mod tests {
             clock: WallClock::stopped(),
             collector: CollectorViewOptions::default(),
         };
-        PrecomputeEngine::new(options, None, Arc::new(PublishedStore::new(Arc::default())))
+        IngestEngine::new(options, None, Arc::new(PublishedStore::new(Arc::default())))
     }
 
     fn samples(seconds: i64) -> Vec<RawSample> {
-        let series = storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]);
+        let series =
+            storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]);
         (1..=seconds)
             .map(|s| RawSample {
                 labels: series,
@@ -3221,7 +3220,7 @@ mod tests {
         let arrived = ArrivedState {
             group: 0,
             node_id: 0,
-            series: storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
+            series: storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
             end_ms,
             collector_instance_id: 1,
             sequence,
@@ -3386,7 +3385,7 @@ mod tests {
     /// watermark and the peak RSS; run with `--ignored --nocapture`.
     async fn sparse_backfill_through_a_1ms_chain(delta_ms: i64) {
         let plan = plan_of(&[("max_over_time(data[10m])", 61_001)], &["data"]);
-        let engine = PrecomputeEngine::new(
+        let engine = IngestEngine::new(
             PrecomputeOptions {
                 ingestion: IngestionOptions {
                     allowed_lateness_ms: 0,
@@ -3422,8 +3421,10 @@ mod tests {
         let samples = (0..10)
             .flat_map(|i| {
                 let job = format!("j{i}");
-                let series =
-                    storage::series_ids::intern_pairs(&[("__name__", "data"), ("job", &job)]);
+                let series = storage_engine::series_ids::intern_pairs(&[
+                    ("__name__", "data"),
+                    ("job", &job),
+                ]);
                 [1000, delta_ms].map(|timestamp_ms| RawSample {
                     labels: series,
                     timestamp_ms,
@@ -3500,9 +3501,9 @@ mod tests {
               "sources": sources},
         }))
         .unwrap();
-        let mut inputs = control_plane::DeploymentInputs::default();
+        let mut inputs = planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
-        control_plane::plan_workload(&workload, &inputs).unwrap().0
+        planner::plan_workload(&workload, &inputs).unwrap().0
     }
 
     /// A sparse history, most of whose windows have no sample on a shard:
@@ -3556,7 +3557,8 @@ mod tests {
 
     /// One sample of `metric` a second from `from_s` through `to_s`.
     fn samples_of(metric: &str, from_s: i64, to_s: i64) -> Vec<RawSample> {
-        let series = storage::series_ids::intern_pairs(&[("__name__", metric), ("job", "a")]);
+        let series =
+            storage_engine::series_ids::intern_pairs(&[("__name__", metric), ("job", "a")]);
         (from_s..=to_s)
             .map(|s| RawSample {
                 labels: series,

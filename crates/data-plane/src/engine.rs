@@ -8,19 +8,19 @@ use std::sync::Arc;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
-use internal_metrics::{Metrics, QueryMetrics};
-use precompute::collector::{CollectorStateIngestReport, CollectorViewOptions};
-use precompute::engine::{
-    IngestError, InstalledPrecompute, PersistedViews, PrecomputeEngine, PrecomputeMode,
+use ingest_engine::collector::{CollectorStateIngestReport, CollectorViewOptions};
+use ingest_engine::engine::{
+    IngestEngine, IngestError, InstalledPrecompute, PersistedViews, PrecomputeMode,
     PrecomputeOptions, SlowRefresh,
 };
-use precompute::ingestion::{IngestionOptions, IngestionStats, WallClock};
-use query::workers::InstalledQueries;
-use query::{ExecutorQueryEngine, QueryOptions, Unanswered};
-use storage::persist::{plan_hash, ViewRead};
-use storage::persist_pool::PersistOptions;
-use storage::store::{PublishedStore, QueryTimeResults, RawSample, ViewTier};
-use storage::window_cache::WindowCache;
+use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
+use query_engine::workers::InstalledQueries;
+use query_engine::{ExecutorQueryEngine, QueryOptions, Unanswered};
+use self_instrumentation::{Metrics, QueryMetrics};
+use storage_engine::persist::{plan_hash, ViewRead};
+use storage_engine::persist_pool::PersistOptions;
+use storage_engine::store::{PublishedStore, QueryTimeResults, RawSample, ViewTier};
+use storage_engine::window_cache::WindowCache;
 
 use crate::declared_signs::DeclaredSigns;
 use crate::dispatcher::QueryDispatcher;
@@ -91,14 +91,14 @@ pub struct EngineOptions {
     /// first.
     pub query_time_results_max_bytes: usize,
     /// Keep each planned query's final answer at each evaluation time
-    /// ([`query::result_cache`]), so a range request recomputes only the
+    /// ([`query_engine::result_cache`]), so a range request recomputes only the
     /// steps not answered before.
     pub result_cache: bool,
     /// The most bytes of answers the result cache keeps; the least
     /// recently used are dropped first.
     pub result_cache_max_bytes: usize,
     /// Where the materialized views are persisted and loaded from at
-    /// startup ([`storage::persist`]); `None`: kept in memory only.
+    /// startup ([`storage_engine::persist`]); `None`: kept in memory only.
     pub view_dir: Option<std::path::PathBuf>,
     /// How often the view files are synced to disk: a refreshed window is
     /// durable within this long. 0 syncs after every window.
@@ -132,7 +132,7 @@ pub struct EngineOptions {
     pub precompute_mode: PrecomputeMode,
     /// Push mode: how each shard coalesces samples into morsels before
     /// folding them.
-    pub push_batching: precompute::push::MorselBatching,
+    pub push_batching: ingest_engine::push::MorselBatching,
     /// Push mode: bytes of open-window state all shards may hold together.
     /// Over it, nothing waits: while some group has an older window open
     /// (whose seal will free memory) the state is kept; otherwise a shard
@@ -214,13 +214,13 @@ impl Default for EngineOptions {
             view_sync_interval_ms: 5_000,
             view_cache_max_bytes: None,
             view_cache_idle_ms: None,
-            view_segment_ms: storage::persist::DEFAULT_SEGMENT_MS,
+            view_segment_ms: storage_engine::persist::DEFAULT_SEGMENT_MS,
             view_read: ViewRead::Mmap,
             cold_decode_delay_ms: 0,
             unpersistable_views: Vec::new(),
             precompute_mode: PrecomputeMode::Window,
             precompute_memory_budget_bytes: None,
-            push_batching: precompute::push::MorselBatching::default(),
+            push_batching: ingest_engine::push::MorselBatching::default(),
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::default(),
             collector: CollectorViewOptions::default(),
@@ -244,7 +244,7 @@ pub struct EngineHandle {
 impl EngineHandle {
     /// For tests: makes the ingest coordinator wait `delay`, after every
     /// shard answered a flush, before it closes windows and publishes the
-    /// routing ([`precompute::engine::InstalledPrecompute::set_routing_delay_after_flush`]).
+    /// routing ([`ingest_engine::engine::InstalledPrecompute::set_routing_delay_after_flush`]).
     #[cfg(feature = "test-support")]
     pub fn set_routing_delay_after_flush(&self, delay: std::time::Duration) {
         self.precompute.set_routing_delay_after_flush(delay);
@@ -286,7 +286,7 @@ impl EngineHandle {
                 tier,
             });
         let published = Arc::new(PublishedStore::new(Arc::default()));
-        let precompute = Arc::new(PrecomputeEngine::new(
+        let precompute = Arc::new(IngestEngine::new(
             options.precompute(),
             persisted,
             published.clone(),
@@ -318,7 +318,9 @@ impl EngineHandle {
     /// [`InstalledPrecompute::ingest_collector_states`].
     pub async fn ingest_collector_states(
         &self,
-        batch: precompute::collector::ViewStateBatch<&'static storage::series_ids::Series>,
+        batch: ingest_engine::collector::ViewStateBatch<
+            &'static storage_engine::series_ids::Series,
+        >,
     ) -> Result<CollectorStateIngestReport, IngestError> {
         self.precompute.ingest_collector_states(batch).await
     }
@@ -331,7 +333,7 @@ impl EngineHandle {
     /// For tests: the newest published store, what a query starting now
     /// reads.
     #[doc(hidden)]
-    pub fn snapshot(&self) -> Arc<query::Snapshot> {
+    pub fn snapshot(&self) -> Arc<query_engine::Snapshot> {
         self.query.snapshot()
     }
 
@@ -376,7 +378,7 @@ impl EngineHandle {
                 persist_backlog: persist_backlog.windows(),
                 persist_backlog_bytes: persist_backlog.bytes(),
                 view_bytes: self.precompute.view_bytes(),
-                now_ms: precompute::ingestion::wall_clock_ms(),
+                now_ms: ingest_engine::ingestion::wall_clock_ms(),
                 queries: compiled.metrics(),
                 query_time_results: compiled.query_time_results(),
                 result_cache: compiled.result_cache(),
@@ -487,14 +489,14 @@ impl EngineOptions {
 /// with its budget (the option, else from the cgroup's `memory.max`, else
 /// none) and idle time.
 fn view_tier(options: &EngineOptions) -> ViewTier {
-    let cgroup = storage::memory_budget::own_cgroup()
-        .and_then(|dir| storage::memory_budget::read_cgroup(&dir).ok());
+    let cgroup = storage_engine::memory_budget::own_cgroup()
+        .and_then(|dir| storage_engine::memory_budget::read_cgroup(&dir).ok());
     let other_pools = (options.result_cache_max_bytes + options.query_time_results_max_bytes)
         as u64
         + options.max_persist_backlog_bytes;
     let budget = options.view_cache_max_bytes.or_else(|| {
         cgroup.as_ref().and_then(|cgroup| {
-            storage::memory_budget::default_view_cache_budget(cgroup, other_pools)
+            storage_engine::memory_budget::default_view_cache_budget(cgroup, other_pools)
         })
     });
     let idle_ms = options

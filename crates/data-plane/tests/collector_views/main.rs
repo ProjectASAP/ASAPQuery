@@ -33,17 +33,17 @@ use asap_planner::InstallablePlan;
 use asap_sketchlib::DdSketch;
 use axum::http::StatusCode;
 use axum::Router;
-use control_plane::collector_views::collector_sub_dag;
-use control_plane::plan_workload;
 use data_plane::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
+use ingest_engine::collector::CollectorViewOptions;
+use ingest_engine::engine::PrecomputeMode;
+use ingest_engine::ingestion::{IngestionOptions, RawMetrics, WallClock};
 use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
 use otlp::proto::common::v1::{any_value, AnyValue};
 use otlp::proto::metrics::v1::Metric;
-use precompute::collector::CollectorViewOptions;
-use precompute::engine::PrecomputeMode;
-use precompute::ingestion::{IngestionOptions, RawMetrics, WallClock};
+use planner::collector_views::collector_sub_dag;
+use planner::plan_workload;
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::Value;
 
@@ -61,7 +61,7 @@ fn plan() -> (InstallablePlan, usize, i64, f64) {
 
 /// The plan of [`QUERY`] for `inputs`, with its DDSketch chain's node id,
 /// width and α.
-fn plan_for(inputs: &control_plane::DeploymentInputs) -> (InstallablePlan, usize, i64, f64) {
+fn plan_for(inputs: &planner::DeploymentInputs) -> (InstallablePlan, usize, i64, f64) {
     plan_of(&[QUERY], inputs)
 }
 
@@ -69,7 +69,7 @@ fn plan_for(inputs: &control_plane::DeploymentInputs) -> (InstallablePlan, usize
 /// its DDSketch chain's node id, width and α.
 fn plan_of(
     queries: &[&str],
-    inputs: &control_plane::DeploymentInputs,
+    inputs: &planner::DeploymentInputs,
 ) -> (InstallablePlan, usize, i64, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workloads/sketch-plan-quantile-single.json");
@@ -117,7 +117,7 @@ fn value(job: &str, s: i64) -> f64 {
 /// The query time: a multiple of the 10 s evaluation interval, 20 s ago,
 /// so every window it reads has ended.
 fn query_time_ms() -> i64 {
-    let now = precompute::ingestion::wall_clock_ms();
+    let now = ingest_engine::ingestion::wall_clock_ms();
     now - now.rem_euclid(10_000) - 20_000
 }
 
@@ -572,7 +572,7 @@ async fn a_request_sent_twice_counts_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_answers_once_its_request_returns() {
     let (plan, node, width_ms, alpha) = plan();
-    let now = precompute::ingestion::wall_clock_ms();
+    let now = ingest_engine::ingestion::wall_clock_ms();
     // The newest evaluation time, its windows ended less than 10 s ago.
     let time_ms = now - now.rem_euclid(10_000);
     let expected = built_here(&plan, time_ms).await;

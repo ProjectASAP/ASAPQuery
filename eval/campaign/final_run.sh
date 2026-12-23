@@ -25,7 +25,7 @@ grep -v '^#' "$jobs" | grep . | while IFS='|' read -r cfg round series modes ran
     echo "SERIES=$SERIES MODES=$MODES RANGE=${RANGE:-} WORKLOADS=$WORKLOADS ARMS=$ARMS CONCURRENT=$CONCURRENT QUERY_DELAY_S=$QUERY_DELAY_S KEEP_VM_DATA=$KEEP_VM_DATA ARM_CORES=$ARM_CORES QUERY_PHASE_S=$QUERY_PHASE_S"
     echo "harness_sha256_16=$(cd $B && cat harness/*.py scripts/run_vm_demo.sh scripts/fetch_binaries.sh | sha256sum | cut -c1-16)"
     echo "victoriametrics: $("$vm" -version 2>&1 | head -1)"
-    sha256sum $BIN_DIR/data_plane $BIN_DIR/control_plane "$vm"; } > "$meta"
+    sha256sum $BIN_DIR/data_plane $BIN_DIR/planner "$vm"; } > "$meta"
   (cd $B && ./scripts/run_vm_demo.sh) > "$B/runs/$RUN_TAG.campaign.log" 2>&1
   for d in "$B"/runs/$RUN_TAG.*/; do
     [ -d "$d" ] && (cd $B && BIN_DIR=$BIN_DIR report_demo/collect_meta.sh "$d/host_meta.json" >/dev/null) && \

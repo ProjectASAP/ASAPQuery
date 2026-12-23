@@ -13,7 +13,7 @@ are relative to this directory, `$ASAPQ_BENCH`.
 | `scripts/fetch_binaries.sh`, `scripts/build.sh` | Pinned third-party binaries (sha256-checked); builds of the paced feeder and this repository into `$BIN_DIR`. |
 | `scripts/profile_query_phase.sh` | CPU profiles of each arm's query phase (`scripts/run_vm_demo.sh` with `PROFILE=1`). |
 | `baselines/` | ClickHouse and Elasticsearch, the compared systems that run as their own service (`baselines/<system>/docker-compose.yml`); see [Baselines](#baselines). |
-| `harness/` | `prepare.py` (scaled manifest, feeder table, the Planner's plan through `control_plane`), `run.py` (arms), `report.py`, `demo_table.py`, `tables.py`, `tables2.py`, `accuracy_vs_vm.py`, `compression.py`, `merge_plans.py`, `cgroup_limits.sh`. See `harness/README.md`. |
+| `harness/` | `prepare.py` (scaled manifest, feeder table, the Planner's plan through `planner`), `run.py` (arms), `report.py`, `demo_table.py`, `tables.py`, `tables2.py`, `accuracy_vs_vm.py`, `compression.py`, `merge_plans.py`, `cgroup_limits.sh`. See `harness/README.md`. |
 | `demo/live/` | The live demo's helpers: `proxy.py`, `query_load.py`, `accuracy.py`, `compare.py`, `verify.py`, `browse.py`, exporters, and `planner/cost_inputs.json`. |
 | `../deployment/monitoring/` | Prometheus and process-exporter configuration, Grafana provisioning, the dashboard generators (`grafana/make_*_dashboard.py`), screenshots, Docker Compose or plain binaries (`run_binaries.sh`). |
 | `workloads/` | Workload manifests. |
@@ -31,12 +31,12 @@ directory and put the checkouts the scripts build next to it:
 
 ```sh
 export ASAPQ_BENCH=$(git rev-parse --show-toplevel)/eval
-export BIN_DIR=/path/to/bin            # pinned binaries and the built feeder/data_plane/control_plane
+export BIN_DIR=/path/to/bin            # pinned binaries and the built feeder/data_plane/planner
 ln -s .. "$ASAPQ_BENCH/backend"        # this repository
 git clone https://github.com/ProjectASAP/ASAPQuery "$ASAPQ_BENCH/ASAPQuery"   # paced_feeder
 cd "$ASAPQ_BENCH"
 scripts/fetch_binaries.sh              # VictoriaMetrics, Prometheus, exporters, Grafana, FlameGraph
-scripts/build.sh                       # paced_feeder, data_plane, control_plane into $BIN_DIR
+scripts/build.sh                       # paced_feeder, data_plane, planner into $BIN_DIR
 ```
 
 | Variable | Used by | Meaning |

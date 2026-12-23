@@ -37,8 +37,10 @@ use asap_executor::values::{Batch, Value};
 use common::{Answer, ResultSample};
 use futures::executor::block_on;
 use futures::StreamExt;
-use internal_metrics::QueryMetrics;
-use storage::store::{PublishedStore, QueryTimeResults, RawReads, RawShards, RunStore, ViewStore};
+use self_instrumentation::QueryMetrics;
+use storage_engine::store::{
+    PublishedStore, QueryTimeResults, RawReads, RawShards, RunStore, ViewStore,
+};
 
 use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
@@ -214,7 +216,7 @@ impl CompiledQueries {
     /// range query's end), so that each view it reads keeps its decoded
     /// windows until after the next evaluation of the slowest query
     /// reading it ([`ReaderIntervals::note`],
-    /// [`storage::window_cache::WindowCache::set_view_idle`]).
+    /// [`storage_engine::window_cache::WindowCache::set_view_idle`]).
     pub(crate) fn note_evaluation(
         &self,
         root: PhysicalASAPNodeId,
@@ -412,7 +414,7 @@ impl Snapshot {
     /// Every stored view's rows: per view, each window's `(start, end]`
     /// and batches, oldest first (for comparing two engines' views).
     #[doc(hidden)]
-    pub fn view_rows(&self) -> storage::store::ViewRowsByView {
+    pub fn view_rows(&self) -> storage_engine::store::ViewRowsByView {
         self.views.rows()
     }
 }
@@ -546,7 +548,7 @@ fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<Ma
 /// The batches of `compiled`'s one root in a query run at `time_ms`.
 fn run_compiled(
     compiled: &CompiledPhysicalDAG,
-    store: std::sync::Arc<storage::store::RunStore>,
+    store: std::sync::Arc<storage_engine::store::RunStore>,
     time_ms: i64,
     limits: &Limits,
 ) -> Result<Vec<Batch>, asap_executor::Error> {
@@ -646,7 +648,7 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
                 Value::Utf8(text) if field.name == PROMQL_SERIES_IDENTITY => {
                     // An input series' identity is interned; parse only a
                     // series the query built.
-                    match storage::series_ids::by_identity(text) {
+                    match storage_engine::series_ids::by_identity(text) {
                         Some(series) => match own.as_mut() {
                             Some(own) => own.extend(
                                 series
@@ -656,8 +658,8 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
                             None => shared = Some(series.labels().clone()),
                         },
                         None => {
-                            let identity =
-                                storage::series_ids::result_labels(text).map_err(|e| {
+                            let identity = storage_engine::series_ids::result_labels(text)
+                                .map_err(|e| {
                                     Unanswered::Execution(format!("series identity: {e}"))
                                 })?;
                             match own.as_mut() {

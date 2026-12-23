@@ -2,7 +2,7 @@
 
 The base directory is $ASAPQ_BENCH (required). Every
 binary path can be overridden by an environment variable: FEEDER_BIN,
-ASAPQUERY_BIN, CONTROL_PLANE_BIN, DATA_PLANE_BIN, CONVERTER_BIN,
+ASAPQUERY_BIN, PLANNER_BIN, DATA_PLANE_BIN, CONVERTER_BIN,
 PROMETHEUS_BIN, VICTORIAMETRICS_BIN. Without one, a binary is looked up in
 $BIN_DIR (required), then in CARGO_TARGET_DIR/release (Rust builds), then in
 BASE/bin."""
@@ -33,10 +33,14 @@ def _bin(env, *candidates):
     return next((c for c in candidates if c.exists()), candidates[0])
 
 
+# CONTROL_PLANE_BIN is PLANNER_BIN's old name, still read for one release.
+if os.environ.get("CONTROL_PLANE_BIN") and not os.environ.get("PLANNER_BIN"):
+    os.environ["PLANNER_BIN"] = os.environ["CONTROL_PLANE_BIN"]
+
 BIN = {
     "feeder": _bin("FEEDER_BIN", BIN_DIR / "paced_feeder", TARGET / "paced_feeder"),
     "asapquery": _bin("ASAPQUERY_BIN", TARGET / "query_engine_rust", BIN_DIR / "query_engine_rust"),
-    "control_plane": _bin("CONTROL_PLANE_BIN", BIN_DIR / "control_plane", TARGET / "control_plane"),
+    "planner": _bin("PLANNER_BIN", BIN_DIR / "planner", TARGET / "planner"),
     "data_plane": _bin("DATA_PLANE_BIN", BIN_DIR / "data_plane", TARGET / "data_plane"),
     "converter": _bin("CONVERTER_BIN", TARGET / "examples/asapquery_random_workload"),
     "prometheus": _bin("PROMETHEUS_BIN", BIN_DIR / f"prometheus-{PROMETHEUS_VERSION}",

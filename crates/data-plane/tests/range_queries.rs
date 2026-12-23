@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::Router;
-use control_plane::plan_workload;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
-use precompute::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use planner::plan_workload;
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::json;
 

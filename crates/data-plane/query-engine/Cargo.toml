@@ -1,5 +1,5 @@
 [package]
-name = "query"
+name = "query_engine"
 version.workspace = true
 edition.workspace = true
 
@@ -8,8 +8,8 @@ edition.workspace = true
 [dependencies]
 asap-executor.workspace = true
 common.workspace = true
-internal_metrics.workspace = true
-storage.workspace = true
+self_instrumentation.workspace = true
+storage_engine.workspace = true
 anyhow.workspace = true
 futures = "0.3"
 serde_json.workspace = true
@@ -18,4 +18,4 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-control_plane = { workspace = true, features = ["test-support"] }
+planner = { workspace = true, features = ["test-support"] }

@@ -948,23 +948,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "control_plane"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asap-collector-contract",
- "asap-planner",
- "asap-types",
- "clap",
- "common",
- "futures",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,7 +1033,6 @@ dependencies = [
  "clap",
  "clickhouse_http",
  "common",
- "control_plane",
  "data_plane",
  "elastic_http",
  "file_ingest",
@@ -1058,20 +1040,21 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "http-body-util",
- "internal_metrics",
+ "ingest_engine",
  "libc",
  "opentelemetry-proto",
  "otlp",
- "precompute",
+ "planner",
  "prometheus_http",
  "prometheus_remote_write",
  "prost",
- "query",
+ "query_engine",
  "reqwest",
+ "self_instrumentation",
  "serde_json",
  "snap",
  "sqlparser",
- "storage",
+ "storage_engine",
  "tikv-jemallocator",
  "tokio",
  "tonic",
@@ -2360,10 +2343,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "internal_metrics"
+name = "ingest_engine"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "ahash",
+ "anyhow",
+ "asap-collector-contract",
+ "asap-executor",
+ "asap_sketchlib",
+ "clap",
+ "common",
+ "futures",
+ "planner",
+ "self_instrumentation",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "storage_engine",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3051,6 +3050,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "planner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asap-collector-contract",
+ "asap-planner",
+ "asap-types",
+ "clap",
+ "common",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3072,29 +3088,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
-]
-
-[[package]]
-name = "precompute"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "anyhow",
- "asap-collector-contract",
- "asap-executor",
- "asap_sketchlib",
- "clap",
- "common",
- "control_plane",
- "futures",
- "internal_metrics",
- "serde",
- "serde_json",
- "smallvec",
- "storage",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3193,17 +3186,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "query"
+name = "query_engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "asap-executor",
  "common",
- "control_plane",
  "futures",
- "internal_metrics",
+ "planner",
+ "self_instrumentation",
  "serde_json",
- "storage",
+ "storage_engine",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -3591,6 +3584,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "self_instrumentation"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3813,7 +3813,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "storage"
+name = "storage_engine"
 version = "0.1.0"
 dependencies = [
  "ahash",
@@ -3821,9 +3821,9 @@ dependencies = [
  "asap_sketchlib",
  "clap",
  "futures",
- "internal_metrics",
  "libc",
  "rmp-serde",
+ "self_instrumentation",
  "serde",
  "serde_bytes",
  "serde_json",

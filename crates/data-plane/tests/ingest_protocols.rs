@@ -221,7 +221,7 @@ fn decoders_give_the_same_series_and_samples() {
         decode_otlp_samples, decode_samples, decode_victoriametrics_samples,
     };
     type Decoded = Vec<(usize, i64, u64)>;
-    let identity = |samples: Vec<storage::store::RawSample>| -> Decoded {
+    let identity = |samples: Vec<storage_engine::store::RawSample>| -> Decoded {
         samples
             .into_iter()
             .map(|s| {

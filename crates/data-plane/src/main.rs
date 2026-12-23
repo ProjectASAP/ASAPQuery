@@ -24,10 +24,10 @@ static malloc_conf: &[u8] =
 use data_plane::engine::EngineOptions;
 use data_plane::{collector_views_file, declared_signs};
 use data_plane::{ingest_file, router, serve_otlp_grpc, DataPlane, DEFAULT_FORWARD_TIMEOUT};
-use precompute::collector::CollectorViewOptions;
-use precompute::engine::PrecomputeMode;
-use precompute::ingestion::{IngestionOptions, RawMetrics};
-use storage::persist::ViewRead;
+use ingest_engine::collector::CollectorViewOptions;
+use ingest_engine::engine::PrecomputeMode;
+use ingest_engine::ingestion::{IngestionOptions, RawMetrics};
+use storage_engine::persist::ViewRead;
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(Parser)]
@@ -112,10 +112,10 @@ struct Args {
     precompute_memory_budget_bytes: Option<u64>,
     /// Push mode: a shard folds its pending samples once this many are
     /// pending (0: fold every request's samples at once).
-    #[arg(long, default_value_t = precompute::push::MorselBatching::default().max_samples)]
+    #[arg(long, default_value_t = ingest_engine::push::MorselBatching::default().max_samples)]
     push_batch_samples: usize,
     /// Push mode: ... or once the oldest pending sample is this old.
-    #[arg(long, default_value_t = precompute::push::MorselBatching::default().max_age_ms)]
+    #[arg(long, default_value_t = ingest_engine::push::MorselBatching::default().max_age_ms)]
     push_batch_max_ms: u64,
     /// Threads computing closed refresh windows at once: windows of
     /// different refresh groups, and of one group, run in parallel and are
@@ -433,7 +433,7 @@ async fn main() -> anyhow::Result<()> {
                 view_read: args.view_read,
                 precompute_mode: args.precompute_mode,
                 precompute_memory_budget_bytes: args.precompute_memory_budget_bytes,
-                push_batching: precompute::push::MorselBatching {
+                push_batching: ingest_engine::push::MorselBatching {
                     max_samples: args.push_batch_samples,
                     max_age_ms: args.push_batch_max_ms,
                 },

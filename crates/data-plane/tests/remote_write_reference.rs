@@ -15,8 +15,8 @@ use prometheus_remote_write::{Limits, RemoteWriteError};
 /// interned `&'static Series`.
 mod reference {
     use prometheus_remote_write::{Limits, RemoteWriteError};
-    use storage::series_ids::Series;
-    use storage::store::RawSample;
+    use storage_engine::series_ids::Series;
+    use storage_engine::store::RawSample;
 
     fn decompress(body: &[u8], limits: &Limits) -> Result<Vec<u8>, RemoteWriteError> {
         if body.len() > limits.max_compressed_bytes {
@@ -188,7 +188,7 @@ mod reference {
         if !names.contains(&"__name__") {
             return Err(RemoteWriteError::MissingMetricName);
         }
-        Ok(storage::series_ids::intern_pairs(&pairs))
+        Ok(storage_engine::series_ids::intern_pairs(&pairs))
     }
 
     /// One protobuf field value.
@@ -282,7 +282,7 @@ mod reference {
 /// Each decoded sample as (series id, time, value bits), or the error.
 type Decoded = Result<Vec<(u32, i64, u64)>, RemoteWriteError>;
 
-fn decoded(samples: Result<Vec<storage::store::RawSample>, RemoteWriteError>) -> Decoded {
+fn decoded(samples: Result<Vec<storage_engine::store::RawSample>, RemoteWriteError>) -> Decoded {
     samples.map(|samples| {
         samples
             .iter()

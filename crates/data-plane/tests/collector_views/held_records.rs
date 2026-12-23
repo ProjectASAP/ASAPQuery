@@ -5,7 +5,7 @@
 
 use asap_planner::InstallablePlan;
 use axum::http::StatusCode;
-use precompute::ingestion::WallClock;
+use ingest_engine::ingestion::WallClock;
 use serde_json::Value;
 
 use super::common;

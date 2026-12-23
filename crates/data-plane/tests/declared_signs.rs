@@ -16,7 +16,6 @@ use asap_planner::{InstallablePlan, PlanningWorkload};
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use control_plane::{plan_workload, DeploymentInputs};
 use data_plane::{ingest_file, router, DataPlane};
 use http_body_util::BodyExt;
 use otlp::proto::collector::metrics::v1::{
@@ -25,6 +24,7 @@ use otlp::proto::collector::metrics::v1::{
 use otlp::proto::metrics::v1::{
     metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
 };
+use planner::{plan_workload, DeploymentInputs};
 use prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 use tower::ServiceExt;

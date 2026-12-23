@@ -56,10 +56,10 @@ use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
 use common::MAX_TIME_MS;
-use internal_metrics::Metrics;
-use storage::persist::Asapv1Decoder;
-use storage::series_ids::Series;
-use storage::store::ColumnKind;
+use self_instrumentation::Metrics;
+use storage_engine::persist::Asapv1Decoder;
+use storage_engine::series_ids::Series;
+use storage_engine::store::ColumnKind;
 
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
 
@@ -203,7 +203,7 @@ struct CollectorView {
     /// and the state are.
     schema: SchemaRef,
     state_column: usize,
-    /// Every other column, as [`storage::store::column_kind`] reads it: the
+    /// Every other column, as [`storage_engine::store::column_kind`] reads it: the
     /// window end (`Time`), the series identity, and the labels it keeps
     /// beside it (a grouped query's chain keeps its grouping labels).
     columns: Vec<(usize, ColumnKind)>,
@@ -370,7 +370,7 @@ impl CollectorViews {
             let mut columns = Vec::new();
             let mut state_column = None;
             for (column, field) in schema.fields.iter().enumerate() {
-                match storage::store::column_kind(&schema, column) {
+                match storage_engine::store::column_kind(&schema, column) {
                     Some(ColumnKind::Value) | None
                         if matches!(field.dtype, FieldDataType::Plain(_)) =>
                     {
@@ -432,7 +432,7 @@ impl CollectorViews {
                 .map(|(&id, view)| (view.group, id))
                 .collect(),
             views: installed,
-            max_future_ms: storage::store::millis(max_future_ms),
+            max_future_ms: storage_engine::store::millis(max_future_ms),
             logged: Mutex::new(HashMap::new()),
         })
     }
@@ -671,7 +671,7 @@ impl CollectorViews {
             })
             .collect();
         let batch = Batch::try_new(view.schema.clone(), rows)
-            .and_then(storage::segment::with_view_layout_states)
+            .and_then(storage_engine::segment::with_view_layout_states)
             .map_err(|e| e.to_string())?;
         Ok(Computed::Ran(vec![(0, vec![batch])]))
     }
@@ -685,12 +685,12 @@ pub(crate) mod tests {
     use asap_executor::values::BatchColumn;
     use asap_executor::StateColumnUpdater;
     use asap_sketchlib::DdSketch;
-    use control_plane::test_support::one_query_plan;
-    use storage::store::ViewStore;
+    use planner::test_support::one_query_plan;
+    use storage_engine::store::ViewStore;
 
     use super::staging::StateSequences;
     use super::*;
-    use storage::series_ids::intern_pairs;
+    use storage_engine::series_ids::intern_pairs;
 
     use crate::ingestion::{IngestionOptions, RawMetrics};
 
@@ -739,13 +739,13 @@ pub(crate) mod tests {
                 "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = control_plane::DeploymentInputs::default();
+        let mut inputs = planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
         inputs.deployment_capabilities.excluded_candidates = serde_json::from_value(
             serde_json::json!([{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]),
         )
         .unwrap();
-        control_plane::plan_workload(&workload, &inputs).unwrap().0
+        planner::plan_workload(&workload, &inputs).unwrap().0
     }
 
     /// A window built from a collector's states holds them as the window

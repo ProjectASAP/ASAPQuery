@@ -23,13 +23,13 @@ use std::time::Instant;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use control_plane::{plan_workload, DeploymentInputs};
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane, EXECUTION_HEADER};
 use http_body_util::BodyExt;
-use internal_metrics::thread_cpu_seconds;
-use precompute::ingestion::IngestionOptions;
+use ingest_engine::ingestion::IngestionOptions;
+use planner::{plan_workload, DeploymentInputs};
 use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
 const STEP_MS: i64 = 15_000;

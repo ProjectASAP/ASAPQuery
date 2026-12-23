@@ -1,5 +1,5 @@
 [package]
-name = "precompute"
+name = "ingest_engine"
 version.workspace = true
 edition.workspace = true
 
@@ -16,8 +16,8 @@ ahash = "0.8"
 asap-collector-contract.workspace = true
 asap-executor.workspace = true
 common.workspace = true
-internal_metrics.workspace = true
-storage.workspace = true
+self_instrumentation.workspace = true
+storage_engine.workspace = true
 anyhow.workspace = true
 # `PrecomputeMode` is a command-line value of the data plane
 # (`--precompute-mode`).
@@ -33,5 +33,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 asap_sketchlib.workspace = true
-control_plane = { workspace = true, features = ["test-support"] }
-internal_metrics = { workspace = true, features = ["test-support"] }
+planner = { workspace = true, features = ["test-support"] }
+self_instrumentation = { workspace = true, features = ["test-support"] }

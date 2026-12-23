@@ -22,7 +22,7 @@
 #   CONCURRENT     1: all arms at once on one feed start (shorter, but memory bandwidth is shared) [0]
 #   MONITORING     docker | binaries | none [docker when `sudo -n docker` works, else binaries]
 #   PROFILE        1: CPU-profile VM and the data plane in each query phase [0]; PROFILE_SECONDS [60]
-#   BACKEND_DIR    ASAPQuery-backend checkout: builds data_plane/control_plane into BIN_DIR when
+#   BACKEND_DIR    ASAPQuery-backend checkout: builds data_plane/planner into BIN_DIR when
 #                  missing, and its crates/benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
 #   RUN_TAG        prefix of run directories [vmdemo]
 #   SCREENSHOTS    1: render the asap-vs-vm dashboard (whole page and every panel) over each run's
@@ -87,8 +87,8 @@ build() {  # dir, cargo args..., then copies the named binaries
 }
 [ -x "$BIN_DIR/paced_feeder" ] || build "$BASE/ASAPQuery/asap-tools/data-sources/paced-feeder" paced_feeder
 if [[ ",$ARMS," == *",asap,"* ]]; then
-  if [ ! -x "$BIN_DIR/data_plane" ] || [ ! -x "$BIN_DIR/control_plane" ]; then
-    build "$BACKEND_DIR" "data_plane control_plane" -p data_plane -p control_plane
+  if [ ! -x "$BIN_DIR/data_plane" ] || [ ! -x "$BIN_DIR/planner" ]; then
+    build "$BACKEND_DIR" "data_plane planner" -p data_plane -p planner
   fi
 fi
 

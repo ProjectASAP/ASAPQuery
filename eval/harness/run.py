@@ -1409,7 +1409,7 @@ class LocalEngine:
 
 # Environment the engine agent gets from this harness (names or prefixes).
 AGENT_ENV_PREFIXES = ("ASAPQ_BENCH", "BIN_DIR", "CARGO_TARGET_DIR", "VICTORIAMETRICS", "VM_", "VMCLUSTER",
-                      "DATA_PLANE", "CONTROL_PLANE", "ASAP_PERSIST", "PRECOMPUTE", "ENGINE_", "KEEP_VM",
+                      "DATA_PLANE", "PLANNER_BIN", "CONTROL_PLANE", "ASAP_PERSIST", "PRECOMPUTE", "ENGINE_", "KEEP_VM",
                       "QUERY_", "BACKEND_", "NET_IFACE", "RUST", "PROMETHEUS_BIN", "ASAPQUERY")
 
 

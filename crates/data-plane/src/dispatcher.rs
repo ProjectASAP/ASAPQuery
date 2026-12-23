@@ -16,7 +16,7 @@ use common::{
     Answer, AnswerSource, EngineQueryResult, InstalledPlan, PlanId, QueryEngineError, QueryEval,
     QueryLanguage, QueryRequest, QueryResult, SqlDialect,
 };
-use query::{ExecutorQueryEngine, Unanswered};
+use query_engine::{ExecutorQueryEngine, Unanswered};
 
 use crate::sql_window::WindowedSql;
 
@@ -259,7 +259,7 @@ mod tests {
     use super::*;
     use crate::engine::EngineHandle;
     use crate::test_support;
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     const QUERY: &str = "sum_over_time(data[10s])";
 

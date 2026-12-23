@@ -16,9 +16,9 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{DataStore, MaterializedViewRequest};
 use asap_executor::values::{Batch, Value};
 use futures::StreamExt;
-use storage::persist::{ViewFiles, ViewRead, DEFAULT_SEGMENT_MS};
-use storage::store::{RunStore, ViewStore, ViewTier};
-use storage::window_cache::WindowCache;
+use storage_engine::persist::{ViewFiles, ViewRead, DEFAULT_SEGMENT_MS};
+use storage_engine::store::{RunStore, ViewStore, ViewTier};
+use storage_engine::window_cache::WindowCache;
 
 const WIDTH_MS: i64 = 60_000;
 const VIEW: usize = 1;

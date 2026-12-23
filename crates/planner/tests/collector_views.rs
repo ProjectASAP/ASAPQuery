@@ -6,8 +6,8 @@ use std::path::Path;
 
 use asap_collector_contract::capabilities::CollectorCapabilities;
 use asap_planner::{InstallablePlan, PhysicalASAPNodeId};
-use control_plane::collector_views::{collector_sub_dag, NotOnCollector};
-use control_plane::{plan_workload, DeploymentInputs};
+use planner::collector_views::{collector_sub_dag, NotOnCollector};
+use planner::{plan_workload, DeploymentInputs};
 use serde_json::{json, Value};
 
 /// Today's collector's capabilities, as the design document prints them.

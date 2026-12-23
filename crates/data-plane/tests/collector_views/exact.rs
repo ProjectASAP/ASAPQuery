@@ -14,12 +14,12 @@ use std::sync::Arc;
 use asap_planner::InstallablePlan;
 use axum::http::StatusCode;
 use axum::Router;
-use control_plane::plan_workload;
 use data_plane::engine::EngineOptions;
 use data_plane::DataPlane;
-use precompute::collector::CollectorViewOptions;
-use precompute::engine::PrecomputeMode;
-use precompute::ingestion::WallClock;
+use ingest_engine::collector::CollectorViewOptions;
+use ingest_engine::engine::PrecomputeMode;
+use ingest_engine::ingestion::WallClock;
+use planner::plan_workload;
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 

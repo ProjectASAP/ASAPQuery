@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::AggregateCore;
-use internal_metrics::Metrics;
+use self_instrumentation::Metrics;
 use smallvec::{smallvec, SmallVec};
-use storage::series_ids::Series;
+use storage_engine::series_ids::Series;
 
 use super::{outcome, reject, CollectorStateIngestReport};
 use crate::ingestion::{ClockReading, ClosedWindow, Ingestion, KeptWindows};
@@ -626,7 +626,7 @@ impl Staging {
 #[cfg(test)]
 mod tests {
     use asap_executor::summary_kernels::{DDSketchAccumulator, KmvAccumulator};
-    use storage::series_ids::intern_pairs;
+    use storage_engine::series_ids::intern_pairs;
 
     use super::*;
     use crate::collector::tests::ingestion;
@@ -966,7 +966,7 @@ mod tests {
     /// The bytes of the committed windows' state sequences at the demo's
     /// scale ([`demo_staging`]), and the time a restarted collector's fulls
     /// of every series of a window take in one request.
-    /// `cargo test -p precompute --lib committed_state_sequences_bytes -- --ignored --nocapture`
+    /// `cargo test -p ingest_engine --lib committed_state_sequences_bytes -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn committed_state_sequences_bytes_at_demo_scale() {

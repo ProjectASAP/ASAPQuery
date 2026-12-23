@@ -11,7 +11,7 @@ use common::{
     InstantVectorElement, LabelSet, QueryEngineError, QueryEval, QueryRequest, QueryResult,
     RangeVector, RangeVectorElement, Sample, MAX_RANGE_STEPS,
 };
-use storage::store::{PublishedStore, QueryTimeResults};
+use storage_engine::store::{PublishedStore, QueryTimeResults};
 
 use crate::result_cache::ResultCache;
 use crate::workers::InstalledQueries;
@@ -77,7 +77,7 @@ impl ExecutorQueryEngine {
             max_bytes: options.run_memory_limit_bytes,
         };
         let results = QueryTimeResults::new(
-            storage::store::millis(options.query_time_results_retention_ms),
+            storage_engine::store::millis(options.query_time_results_retention_ms),
             options.query_time_results_max_bytes,
         );
         let compiled = CompiledQueries::new(
@@ -229,7 +229,7 @@ fn range_vector(steps: &[(i64, Answer)]) -> RangeVector {
 #[cfg(test)]
 mod tests {
     use common::{PlanId, QueryLanguage};
-    use control_plane::test_support::one_query_plan;
+    use planner::test_support::one_query_plan;
 
     use super::*;
 

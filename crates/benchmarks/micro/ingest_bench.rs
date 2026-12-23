@@ -41,13 +41,13 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use control_plane::{plan_workload, DeploymentInputs};
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
-use internal_metrics::thread_cpu_seconds;
-use precompute::engine::PrecomputeMode;
-use precompute::ingestion::IngestionOptions;
+use ingest_engine::engine::PrecomputeMode;
+use ingest_engine::ingestion::IngestionOptions;
+use planner::{plan_workload, DeploymentInputs};
 use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
 #[tokio::main(flavor = "multi_thread")]
@@ -126,13 +126,13 @@ async fn main() {
             .map_or(EngineOptions::default().ingest_threads, |n| {
                 n.parse().unwrap()
             }),
-        push_batching: precompute::push::MorselBatching {
+        push_batching: ingest_engine::push::MorselBatching {
             max_samples: std::env::var("PUSH_BATCH_SAMPLES").map_or(
-                precompute::push::MorselBatching::default().max_samples,
+                ingest_engine::push::MorselBatching::default().max_samples,
                 |n| n.parse().unwrap(),
             ),
             max_age_ms: std::env::var("PUSH_BATCH_MAX_MS").map_or(
-                precompute::push::MorselBatching::default().max_age_ms,
+                ingest_engine::push::MorselBatching::default().max_age_ms,
                 |n| n.parse().unwrap(),
             ),
         },

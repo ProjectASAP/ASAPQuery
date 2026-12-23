@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The backend's binaries in one image: control_plane (workload -> plan file)
+# The backend's binaries in one image: planner (workload -> plan file)
 # and data_plane (serves a plan: ingestion and query routes). Build from the
 # repository root:
 #
@@ -19,13 +19,13 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p control_plane -p data_plane \
- && install -m 0755 target/release/control_plane target/release/data_plane /usr/local/bin/
+    cargo build --release --locked -p planner -p data_plane \
+ && install -m 0755 target/release/planner target/release/data_plane /usr/local/bin/
 
 FROM debian:bookworm-20261104-slim
 RUN useradd --system --uid 10001 --home-dir /data asap \
  && mkdir /data && chown asap /data
-COPY --from=build /usr/local/bin/control_plane /usr/local/bin/data_plane /usr/local/bin/
+COPY --from=build /usr/local/bin/planner /usr/local/bin/data_plane /usr/local/bin/
 USER asap
 # data_plane writes its views (--view-dir, default asap-views) under the working directory.
 WORKDIR /data

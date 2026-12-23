@@ -30,9 +30,9 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use data_plane::remote_write::decode_samples;
-use internal_metrics::thread_cpu_ns;
 use prometheus_remote_write::Limits;
-use storage::store::RawSample;
+use self_instrumentation::thread_cpu_ns;
+use storage_engine::store::RawSample;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

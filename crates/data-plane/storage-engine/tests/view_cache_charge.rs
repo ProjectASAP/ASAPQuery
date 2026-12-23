@@ -15,9 +15,9 @@ use std::time::Duration;
 use asap_executor::planner::ir::schema::{DataType, Field, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::values::{Batch, Value};
-use storage::persist::{ViewFiles, ViewRead};
-use storage::store::{ViewStore, ViewTier};
-use storage::window_cache::{WindowCache, WindowKey};
+use storage_engine::persist::{ViewFiles, ViewRead};
+use storage_engine::store::{ViewStore, ViewTier};
+use storage_engine::window_cache::{WindowCache, WindowKey};
 
 /// Counts the bytes allocated now.
 struct Counting;

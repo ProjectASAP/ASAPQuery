@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::values::Batch;
-use internal_metrics::Metrics;
+use self_instrumentation::Metrics;
 
 use crate::persist::ViewFiles;
 use crate::store::WindowSlot;

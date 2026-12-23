@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::Router;
-use control_plane::plan_workload;
 use data_plane::engine::EngineOptions;
 use data_plane::{router, DataPlane};
+use planner::plan_workload;
 use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
@@ -607,7 +607,7 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
         view_dir: Some(dir.clone()),
         precompute_threads: 1,
         slow_refreshes: if slow {
-            vec![precompute::engine::SlowRefresh {
+            vec![ingest_engine::engine::SlowRefresh {
                 group: None,
                 end_ms: None,
                 part: None,
