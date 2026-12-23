@@ -95,9 +95,6 @@ struct Planned {
     /// Each query text that parses as SQL, with its time bounds taken out,
     /// and its root, in plan order.
     sql_queries: Vec<(WindowedSql, PhysicalASAPNodeId)>,
-    /// Each query text that parses as PromQL, by its normal form
-    /// ([`prometheus_http::promql_normal_form`]), in plan order.
-    promql_normal_forms: Vec<(String, String)>,
 }
 
 /// Resolves and runs queries; set up by the plan installer.
@@ -127,17 +124,10 @@ impl QueryDispatcher {
             .iter()
             .filter_map(|(query, root)| Some((WindowedSql::parse(query)?, *root)))
             .collect();
-        let promql_normal_forms = queries
-            .iter()
-            .filter_map(|(query, _)| {
-                Some((prometheus_http::promql_normal_form(query)?, query.clone()))
-            })
-            .collect();
         let _ = self.plan.set(Planned {
             id: plan.id,
             queries,
             sql_queries,
-            promql_normal_forms,
         });
     }
 
@@ -151,17 +141,6 @@ impl QueryDispatcher {
             plan: plan.id,
             root: *root,
         })
-    }
-
-    /// The planned query text that asks what the PromQL `query` asks: the
-    /// first with the same normal form, however each is spelled.
-    pub(crate) fn planned_promql(&self, query: &str) -> Option<&str> {
-        let plan = self.plan.get()?;
-        let normal_form = prometheus_http::promql_normal_form(query)?;
-        plan.promql_normal_forms
-            .iter()
-            .find(|(planned, _)| *planned == normal_form)
-            .map(|(_, query)| query.as_str())
     }
 
     /// The plan root answering the ClickHouse SQL `query`, received at

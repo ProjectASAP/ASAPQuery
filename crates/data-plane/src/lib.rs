@@ -181,7 +181,6 @@ pub fn router(state: Arc<DataPlane>) -> Router {
         .route("/api/v1/write", post(write).layer(write_body_limit))
         .route("/api/v1/query", get(query).post(query))
         .route("/api/v1/query_range", get(query_range).post(query_range))
-        .route("/api/v1/rqe_query", post(rqe_query))
         .route("/api/v1/status/asap", get(status))
         .route("/metrics", get(metrics))
         .route("/api/v1/precompute/watermark", post(watermark))
@@ -997,114 +996,6 @@ async fn query(
             with_forward_reason(response, reason)
         }
     }
-}
-
-/// `POST /api/v1/rqe_query` (ASAPQuery's RQE route): an RQE expression
-/// tree at a time in unix seconds ([`prometheus_http::rqe::RqeQueryRequest`]),
-/// answered from the plan as the planned query of the same meaning as the
-/// PromQL query the tree asks
-/// ([`RqeExpr::to_promql`](prometheus_http::rqe::RqeExpr::to_promql),
-/// [`prometheus_http::promql_normal_form`]), with Prometheus instant-vector
-/// JSON at the request's time, as ASAPQuery answers it. Leaf ids are not
-/// read. Never forwarded: an invalid tree, a tree with no PromQL query, or
-/// one the plan does not hold is 400 `bad_data` (ASAPQuery: an unknown RQE
-/// id); a failed run is 500 `internal`; a window not stored yet is an
-/// empty result, as ASAPQuery answers (where `/api/v1/query` refuses it).
-async fn rqe_query(State(state): State<Arc<DataPlane>>, body: Bytes) -> Response {
-    let bad_data = |reason: &str| {
-        let body = axum::Json(prometheus_http::bad_data(reason));
-        (StatusCode::BAD_REQUEST, body).into_response()
-    };
-    let request: prometheus_http::rqe::RqeQueryRequest = match serde_json::from_slice(&body) {
-        Ok(request) => request,
-        Err(error) => return bad_data(&format!("invalid RQE query body: {error}")),
-    };
-    if let Err(error) = request.expr.validate() {
-        return bad_data(&error.to_string());
-    }
-    let time_ms = match prometheus_http::checked_seconds_to_ms(request.time) {
-        Some(time_ms) if time_ms >= 0 => time_ms,
-        _ => {
-            return bad_data(&format!(
-                "time must be a non-negative number of unix seconds, got {}",
-                request.time
-            ))
-        }
-    };
-    let query = match request.expr.to_promql() {
-        Ok(query) => query,
-        Err(reason) => return bad_data(&reason),
-    };
-    let dispatcher = state.engine.dispatcher();
-    // The planned query of the same meaning; for a top-k leaf, also
-    // ASAPQuery's per-series spelling, which ranks series: it answers the
-    // leaf only when the grouping names every series of the metric, each
-    // series' labels (but its name) within the grouping.
-    let per_series_topk = request.expr.per_series_topk_promql();
-    let (planned, per_series) = match dispatcher.planned_promql(&query) {
-        Some(planned) => (planned, false),
-        None => match per_series_topk
-            .as_deref()
-            .and_then(|query| dispatcher.planned_promql(query))
-        {
-            Some(planned) => (planned, true),
-            None => return bad_data(&NotAnswerableReason::Unmatched.into_message(&query)),
-        },
-    };
-    if per_series {
-        let grouping = request.expr.output_labels();
-        let metric = &request.expr.leaves()[0].metric;
-        let outside = storage_engine::series_ids::series_of_metric(metric)
-            .into_iter()
-            .find_map(|series| {
-                series
-                    .keys()
-                    .find(|name| *name != "__name__" && !grouping.contains(name))
-                    .cloned()
-            });
-        if let Some(label) = outside {
-            return bad_data(&format!(
-                "{}; the planned {planned:?} ranks each series, but the grouping {grouping:?} \
-                 does not name every series of {metric:?} (some also differ by {label:?})",
-                NotAnswerableReason::Unmatched.into_message(&query)
-            ));
-        }
-    }
-    let samples = match dispatcher.instant(planned, time_ms).await {
-        Ok(samples) => samples,
-        Err(NotAnswerableReason::NotReady(_)) => Default::default(),
-        Err(reason) => {
-            let error = reason.into_message(planned);
-            let body =
-                serde_json::json!({"status": "error", "errorType": "internal", "error": error});
-            return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(body)).into_response();
-        }
-    };
-    // The per-series answer's series are labelled by the grouping (checked
-    // above) and the metric name, which the tree's answer does not carry.
-    let samples = if per_series {
-        Arc::new(
-            samples
-                .iter()
-                .map(|sample| {
-                    let mut labels = (*sample.labels).clone();
-                    labels.remove("__name__");
-                    common::ResultSample {
-                        labels: Arc::new(labels),
-                        value: sample.value,
-                    }
-                })
-                .collect(),
-        )
-    } else {
-        samples
-    };
-    let mut response =
-        axum::Json(prometheus_http::VectorResponse { time_ms, samples }).into_response();
-    response
-        .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
-    response
 }
 
 /// Answers a planned range query from the plan, one evaluation per step;

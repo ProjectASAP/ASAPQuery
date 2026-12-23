@@ -14,9 +14,6 @@ ahash = "0.8"
 # A forwarded response's body, as reqwest returns it.
 bytes = "1"
 form_urlencoded = "1"
-# PromQL queries parsed into their normal form (`normal_form`): the
-# Planner's PromQL parser, at its revision, so cargo builds one copy.
-promql-parser = { git = "https://github.com/ProjectASAP/promql-parser", rev = "1d1562e91bbfd59eaceade219a9b98ebb07abdfe" }
 reqwest.workspace = true
 # Shortest round-trip float digits for range responses.
 ryu = "1"

@@ -387,22 +387,6 @@ ClickHouse also `X-ClickHouse-User` and `X-ClickHouse-Key`, or `user` and
 (`x-asap-execution: forwarded`). Neither flag can be used with
 `--no-forward`.
 
-`POST /api/v1/rqe_query` takes ASAPQuery's RQE body, `{"expr": <tree>,
-"time": <unix seconds>}`, and answers the tree as the one PromQL query it
-asks, written canonically (`RqeExpr::to_promql` in `prometheus_http::rqe`):
-a `sum` leaf is `sum by (job) (sum_over_time(data[1m]))`, a
-`topk_by_value` leaf `topk by (job) (3, …)` over it, `agg` and `binary`
-nodes the PromQL aggregation and arithmetic. The installed plan must hold
-a query of that meaning, however spelled (labels in any order, `[60m]` or
-`[1h]`, extra parentheses: `prometheus_http::promql_normal_form`); a
-top-k leaf is also answered by ASAPQuery's per-series form
-`topk by (job) (3, sum_over_time(data[1m]))`. The answer is Prometheus
-instant-vector JSON at the request's time, never forwarded; leaf ids are
-not read.
-A tree the plan does not hold, an invalid one, or one with a `quantile`,
-`cardinality` or SQL (`value`) leaf, which PromQL cannot ask, is 400
-`bad_data`; a window not stored yet is an empty result.
-
 `--forward-timeout-seconds` bounds each forwarded query (default 120, matching
 Prometheus's default query timeout); a query that runs longer gets 502.
 
@@ -430,7 +414,7 @@ not stored) with a Prometheus `execution` error (422,
 | `crates/adapters/ingestion-adapter/file-ingest/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
 | `crates/adapters/ingestion-adapter/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
 | `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` |
-| `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server; ASAPQuery's RQE trees (`rqe`), `POST /api/v1/rqe_query` |
+| `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server |
 | `eval/` | comparisons with other systems and the live demo; see [eval/README.md](eval/README.md) |
 | `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, node- and process-exporter, Grafana provisioning and screenshots for the comparisons, from Docker images or pinned release binaries (`fetch_binaries.sh`) |
 | `docs/` | design documents and `examples/` workloads |
