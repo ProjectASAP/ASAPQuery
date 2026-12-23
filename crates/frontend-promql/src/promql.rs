@@ -96,6 +96,9 @@ pub(crate) struct PromqlLowerer<'a> {
     /// What a bare instant selector over a metric looks back; `None` when
     /// the metric declares no sample interval.
     sample_interval_of: &'a dyn Fn(&str) -> Option<Duration>,
+    /// The query's range-evaluation span in ms, 0 for an instant query:
+    /// `@ start()` is the request's end minus it ([`Self::anchored`]).
+    span_ms: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -134,9 +137,12 @@ impl PromqlLowerer<'_> {
     /// [`WorkloadError::MissingSampleInterval`] when it is `None`.
     /// `metric_type_of(m)` is `m`'s declared type: a native histogram is
     /// rejected wherever it is read, and `histogram_quantile` input is
-    /// checked by [`check_histogram_quantile_input`].
+    /// checked by [`check_histogram_quantile_input`]. `span_ms` is the
+    /// query's range-evaluation span (0 for an instant query), which
+    /// `@ start()` is lowered with ([`Self::anchored`]).
     pub(crate) fn lower_query(
         query: &str,
+        span_ms: u64,
         sample_interval_of: &dyn Fn(&str) -> Option<Duration>,
         metric_type_of: &dyn Fn(&str) -> Option<PrometheusMetricType>,
     ) -> Result<asap_types::ir::QueryRoot> {
@@ -144,7 +150,13 @@ impl PromqlLowerer<'_> {
         check_depth(&ast, MAX_DEPTH)?;
         let mut metrics = Vec::new();
         collect_metric_names(&ast, &mut metrics);
-        let lowerer = PromqlLowerer { sample_interval_of };
+        let span_ms = i64::try_from(span_ms).map_err(|_| {
+            LoweringError::UnsupportedFeature("a range span over i64::MAX ms".into())
+        })?;
+        let lowerer = PromqlLowerer {
+            sample_interval_of,
+            span_ms,
+        };
         if metrics
             .iter()
             .any(|metric| metric_type_of(metric) == Some(PrometheusMetricType::NativeHistogram))
@@ -236,7 +248,7 @@ impl PromqlLowerer<'_> {
                 };
                 // `offset`/`@` move the whole subquery, including its step grid.
                 let shift = time_shift(sq.offset.as_ref(), sq.at.as_ref())?;
-                Ok(anchored(shift, |shift| {
+                Ok(self.anchored(shift, |shift| {
                     if shift.is_identity() {
                         subquery
                     } else {
@@ -253,13 +265,7 @@ impl PromqlLowerer<'_> {
             }
             Expr::MatrixSelector(ms) => {
                 let (metric, matchers, shift) = vs_parts(&ms.vs)?;
-                Ok(selector(
-                    metric,
-                    matchers,
-                    shift,
-                    ms.range,
-                    TimeRangeKind::Range,
-                ))
+                Ok(self.selector(metric, matchers, shift, ms.range, TimeRangeKind::Range))
             }
             // Scalar-typed, dispatched above; kept for exhaustiveness. String
             // literals only appear as function args (`label_replace`, …), so a
@@ -1151,7 +1157,7 @@ impl PromqlLowerer<'_> {
         intent: AggIntent<ColumnRef>,
     ) -> Result<Unresolved> {
         let child = match inner.window {
-            Some(w) => selector(
+            Some(w) => self.selector(
                 inner.metric,
                 inner.matchers,
                 inner.shift,
@@ -1183,52 +1189,65 @@ impl PromqlLowerer<'_> {
         shift: TimeShift,
     ) -> Result<Unresolved> {
         let interval = self.sample_interval(&metric)?;
-        Ok(selector(
-            metric,
-            matchers,
-            shift,
-            interval,
-            TimeRangeKind::Instant,
-        ))
+        Ok(self.selector(metric, matchers, shift, interval, TimeRangeKind::Instant))
     }
-}
 
-/// A selector over `metric`: the `TimeRange` of `range` and `kind` over its
-/// filtered `Scan`, shifted by `shift` ([`anchored`]).
-fn selector(
-    metric: String,
-    matchers: Vec<Scalar>,
-    shift: TimeShift,
-    range: Duration,
-    kind: TimeRangeKind,
-) -> Unresolved {
-    anchored(shift, |shift| Unresolved::TimeRange {
-        range,
-        kind,
-        child: Rc::new(filtered_source(metric, matchers, shift)),
-    })
-}
+    /// A selector over `metric`: the `TimeRange` of `range` and `kind` over
+    /// its filtered `Scan`, shifted by `shift` ([`Self::anchored`]).
+    fn selector(
+        &self,
+        metric: String,
+        matchers: Vec<Scalar>,
+        shift: TimeShift,
+        range: Duration,
+        kind: TimeRangeKind,
+    ) -> Unresolved {
+        self.anchored(shift, |shift| Unresolved::TimeRange {
+            range,
+            kind,
+            child: Rc::new(filtered_source(metric, matchers, shift)),
+        })
+    }
 
-/// The subtree `lower` builds with `shift`, its `@ start()` / `@ end()`
-/// lifted above it: `lower` gets `shift` without them (only the offset and
-/// an `@ <ts>` stay in the subtree), and `TimeShift { at: Start | End }`
-/// reads its result. The subtree is then the group of the same expression
-/// without `@`, shared with any query over it; in a range query it runs
-/// once per request, at the request's end (or start), and in an instant
-/// query both are the evaluation time.
-fn anchored(shift: TimeShift, lower: impl FnOnce(TimeShift) -> Unresolved) -> Unresolved {
-    match shift.at {
-        Some(at @ (AtModifier::Start | AtModifier::End)) => Unresolved::TimeShift {
+    /// The subtree `lower` builds with `shift`, its `@ start()` / `@ end()`
+    /// lifted above it: `lower` gets `shift` without them (only the offset
+    /// and an `@ <ts>` stay in the subtree), and a `TimeShift { at: End }`
+    /// reads its result. The subtree is then the group of the same
+    /// expression without `@`, shared with any query over it; in a range
+    /// query it runs once per request, and in an instant query at the
+    /// evaluation time.
+    ///
+    /// `@ start()` is the request's end minus the query's span
+    /// ([`Self::span_ms`]), so it is lowered as `@ end() offset <span>`,
+    /// the span on the lifted shift (the user's own `offset` stays in the
+    /// subtree). The shift then says what its anchor resolves to: two
+    /// queries share it, and the nodes above it, only when their anchors
+    /// resolve to the same time.
+    ///
+    /// Example: `sum_over_time(m[1m] @ start() offset 1m)` in a range
+    /// query of span 180 s is `TimeShift { offset_ms: 180_000, at: End }`
+    /// over `sum_over_time(m[1m] offset 1m)`; in an instant query the
+    /// offset is 0, as for `@ end()`.
+    fn anchored(
+        &self,
+        shift: TimeShift,
+        lower: impl FnOnce(TimeShift) -> Unresolved,
+    ) -> Unresolved {
+        let anchor_offset_ms = match shift.at {
+            Some(AtModifier::End) => 0,
+            Some(AtModifier::Start) => self.span_ms,
+            Some(AtModifier::Timestamp(_)) | None => return lower(shift),
+        };
+        Unresolved::TimeShift {
             shift: TimeShift {
-                offset_ms: 0,
-                at: Some(at),
+                offset_ms: anchor_offset_ms,
+                at: Some(AtModifier::End),
             },
             child: Rc::new(lower(TimeShift {
                 offset_ms: shift.offset_ms,
                 at: None,
             })),
-        },
-        _ => lower(shift),
+        }
     }
 }
 

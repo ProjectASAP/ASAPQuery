@@ -561,8 +561,11 @@ merges per key. A chain built at query time builds, in the query run at
 `T`, every window `(T - (k+1)c, T - kc]` its readers select, in one pass over
 its input: each row is grouped with its key by its window's end, and each
 state is stamped with that end, so the same `TimeRange` selects them. A
-`TimeShift { at }` evaluates its input once per request, at
-the request's end (`@ end()`), start (`@ start()`) or the given time.
+`TimeShift { offset_ms, at }` evaluates its input once per request, at the
+anchor minus its offset: the request's end (`@ end()`) or the given time.
+Front ends lower `@ start()` as `@ end() offset <span>`, with the query's
+range-evaluation span, so equal shifts resolve to equal times and the
+planner shares them only then.
 
 ### Identifying a materialized view
 

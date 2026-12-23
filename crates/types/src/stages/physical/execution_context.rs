@@ -4,7 +4,7 @@
 //! the physical candidates.
 
 use super::candidate::PhysicalCandidateId;
-use crate::ir::operator::AtModifier;
+use crate::ir::operator::{AtModifier, TimeShift};
 use crate::plan::materialized_view::RefreshWindow;
 use crate::stages::EvaluationGrid;
 use crate::workload::{QueryWorkloadEntry, ONE_SECOND_MS};
@@ -54,26 +54,29 @@ impl ExecutionContext {
     }
 }
 
-/// Whether a `TimeShift` anchored with `at`, read by `queries` (those on
-/// one evaluation grid that reach it), is anchored at their evaluation
-/// times, so its input runs in their evaluation context, shared with
-/// their other reads: `@ end()` with an instant query among them (an
-/// instant query's request ends at its evaluation; the input computed at
-/// every evaluation of the grid serves the range queries' request ends
-/// too). Otherwise it runs once per request, in a context of its own.
-///
-/// `@ start()` of an instant query is its evaluation time too, but it
-/// keeps a request context of its own: only `@ end()` is taken as the
-/// evaluation time.
+/// Whether a `TimeShift` anchored with `@ end()` (`shift`, with no
+/// offset), read by `queries` (those on one evaluation grid that reach
+/// it), is anchored at their evaluation times, so its input runs in their
+/// evaluation context, shared with their other reads: with an instant
+/// query among them (an instant query's request ends at its evaluation;
+/// the input computed at every evaluation of the grid serves the range
+/// queries' request ends too). Otherwise it runs once per request, in a
+/// context of its own. A shift with an offset (`@ start()` of a range
+/// query, lowered as `@ end() offset <span>`) is never at an evaluation
+/// time.
 ///
 /// Example: `sum_over_time(m[5m] @ end())` and `sum_over_time(m[5m])`,
 /// both instant every 60 s: true, so `m[5m]` is computed once per minute
 /// for both; the same `@ end()` in a range query alone: false.
 pub fn anchor_is_evaluation_time<'e>(
-    at: AtModifier,
+    shift: TimeShift,
     queries: impl IntoIterator<Item = &'e QueryWorkloadEntry>,
 ) -> bool {
-    at == AtModifier::End
+    shift
+        == (TimeShift {
+            offset_ms: 0,
+            at: Some(AtModifier::End),
+        })
         && queries.into_iter().any(|entry| {
             entry
                 .range_evaluation
@@ -107,7 +110,7 @@ pub fn queries_of_context(
 /// each (query, anchor) whose walk from the query's `starts` down
 /// `inputs_of` reaches it, once, skipping (and stopping at) a node
 /// `stops_at` keeps. Below a `TimeShift` anchored with `@ end()` or
-/// `@ start()` (`anchor_of`, `Operator::request_anchor`) a query reads per request, with that anchor,
+/// `@ start()` (`anchor_of`, `Operator::request_anchor`) a query reads per request, with that shift,
 /// unless the anchor is its evaluation time ([`anchor_is_evaluation_time`]
 /// over the queries on its grid that reach the shift through any node);
 /// elsewhere with none. Stage 3 walks memo groups with it and
@@ -123,10 +126,10 @@ pub fn queries_of_context(
 pub fn query_reads<N: Copy + Eq + std::hash::Hash>(
     starts: &[Vec<N>],
     inputs_of: impl Fn(N) -> Vec<N>,
-    anchor_of: impl Fn(N) -> Option<AtModifier>,
+    anchor_of: impl Fn(N) -> Option<TimeShift>,
     stops_at: impl Fn(N) -> bool,
     entries: &[QueryWorkloadEntry],
-) -> HashMap<N, Vec<(usize, Option<AtModifier>)>> {
+) -> HashMap<N, Vec<(usize, Option<TimeShift>)>> {
     // The queries reaching each anchored shift, through any node.
     let mut reaching_shift: HashMap<N, BTreeSet<usize>> = HashMap::new();
     for (query, start) in starts.iter().enumerate() {
@@ -141,7 +144,7 @@ pub fn query_reads<N: Copy + Eq + std::hash::Hash>(
             }
         }
     }
-    let in_evaluation_context = |shift: N, query: usize, at: AtModifier| {
+    let in_evaluation_context = |shift: N, query: usize, at: TimeShift| {
         let Some(entry) = entries.get(query) else {
             return false;
         };
@@ -152,10 +155,10 @@ pub fn query_reads<N: Copy + Eq + std::hash::Hash>(
         );
         anchor_is_evaluation_time(at, on_grid.iter().map(|&q| &entries[q]))
     };
-    let mut reads: HashMap<N, Vec<(usize, Option<AtModifier>)>> = HashMap::new();
+    let mut reads: HashMap<N, Vec<(usize, Option<TimeShift>)>> = HashMap::new();
     for (query, start) in starts.iter().enumerate() {
         let mut seen = HashSet::new();
-        let mut stack: Vec<(N, Option<AtModifier>)> = start.iter().map(|&id| (id, None)).collect();
+        let mut stack: Vec<(N, Option<TimeShift>)> = start.iter().map(|&id| (id, None)).collect();
         while let Some((id, anchor)) = stack.pop() {
             if stops_at(id) || !seen.insert((id, anchor)) {
                 continue;

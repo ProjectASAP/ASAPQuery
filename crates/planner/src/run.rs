@@ -13,8 +13,9 @@ use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
 use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
 use asap_stage3_plan_selection::{select_plan, ErrorSelectingPlan, LatencyTargets, Selection};
 use asap_types::deployment_capabilities::DeploymentCapabilitiesError;
+use asap_types::ir::operator::{AtModifier, TimeShift};
 use asap_types::ir::schema::series_identity::{with_promql_series_identity, SeriesIdentityError};
-use asap_types::ir::{OperatorNode, QueryRoot};
+use asap_types::ir::{NonASAPOp, OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::stages::SearchSpacePruning;
 use asap_types::stages::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
@@ -232,6 +233,29 @@ pub fn run_planning_over(
     )?)
 }
 
+/// Whether `root` holds a `TimeShift` anchored at `@ start()`. The stages
+/// read an anchored shift's offset as its time back from the request's end
+/// (`Operator::request_anchor`), so front ends lower `@ start()` as `@ end()
+/// offset <span>` with the query's range-evaluation span, and a leftover
+/// `@ start()` is refused.
+fn anchors_at_request_start(root: &QueryRoot) -> bool {
+    root.operator_refs()
+        .into_iter()
+        .flat_map(OperatorNode::reachable)
+        .any(|node| {
+            matches!(
+                node.non_asap(),
+                Some(NonASAPOp::TimeShift {
+                    shift: TimeShift {
+                        at: Some(AtModifier::Start),
+                        ..
+                    },
+                    ..
+                })
+            )
+        })
+}
+
 /// [`run_planning_until`] over queries that read the free variables `free_variables`
 /// declares (`QueryWorkload::free_variables`), Stage 3 under `latency_targets`.
 /// [`run_planning_over`] reads both from the workload.
@@ -249,6 +273,11 @@ fn run_stages(
     let started = Instant::now();
     for root in roots {
         root.validate_structure()?;
+        if anchors_at_request_start(root) {
+            return Err(PerComputationCandidateError::Unsupported(
+                "a TimeShift at @ start(): front ends lower `@ start()` as `@ end() offset <span>`",
+            ));
+        }
     }
     // Stage 0: the memo of logical groups, each query with its accuracy
     // target, or none when accuracy is not enforced.
@@ -445,6 +474,34 @@ mod tests {
         assert!(matches!(
             promql_root(&vector_one(), Err(error.clone())),
             Err(OptimizeError::SeriesIdentity(invalid)) if invalid == error
+        ));
+    }
+
+    /// A root holding a `TimeShift` at `@ start()` is refused before Stage
+    /// 0: the stages read an anchored shift's offset back from the request's
+    /// end, so front ends lower `@ start()` as `@ end() offset <span>`
+    /// (#1294).
+    #[test]
+    fn a_time_shift_at_start_is_refused() {
+        let at_start = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeShift {
+            shift: TimeShift {
+                offset_ms: 0,
+                at: Some(AtModifier::Start),
+            },
+            child: vector_one(),
+        }))
+        .unwrap();
+        let refused = run_planning_until(
+            &[QueryRoot::Operator(at_start)],
+            &[],
+            &DataWorkload::default(),
+            PlanningModels::builtin(),
+            PlanSearchSettings::default(),
+            RunUntil::Stage0,
+        );
+        assert!(matches!(
+            refused,
+            Err(PerComputationCandidateError::Unsupported(message)) if message.contains("@ end() offset <span>")
         ));
     }
 }

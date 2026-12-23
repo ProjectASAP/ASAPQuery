@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::accuracy::AccuracyTarget;
 use crate::deployment_capabilities::FinalResultsCache;
-use crate::ir::operator::AtModifier;
+use crate::ir::operator::TimeShift;
 use crate::stages::EvaluationGrid;
 use serde::{Deserialize, Serialize};
 
@@ -624,18 +624,16 @@ impl QueryWorkloadEntry {
         }
     }
 
-    /// The grid, in ms, of the times its requests anchor `@ end()` or
-    /// `@ start()` (`at`) at: its request end times, shifted back by its
-    /// range-evaluation span for `@ start()`; 1 ms when not known.
+    /// The grid, in ms, of the times its requests evaluate the input of
+    /// `shift` (anchored with `@ end()`, its offset back from the request's
+    /// end) at: gcd(its request end grid, |offset|); 1 ms when not known.
+    /// Front ends lower `@ start()` as `@ end() offset <span>`.
     ///
-    /// Example: a query every 60 s over the last hour: `@ end()` 60,000
-    /// ms, `@ start()` gcd(60,000, 3,600,000) = 60,000 ms.
-    pub fn request_time_grid_ms(&self, at: AtModifier) -> u64 {
+    /// Example: a query every 60 s: `@ end()` 60,000 ms; `@ end() offset
+    /// 90s` gcd(60,000, 90,000) = 30,000 ms.
+    pub fn request_time_grid_ms(&self, shift: TimeShift) -> u64 {
         let end_ms = self.recurrence.evaluation_grid_ms(None).unwrap_or(1);
-        match (at, self.range_evaluation) {
-            (AtModifier::Start, Some(range)) => greatest_common_divisor(end_ms, range.span_ms),
-            _ => end_ms,
-        }
+        greatest_common_divisor(end_ms, shift.offset_ms.unsigned_abs())
     }
 }
 

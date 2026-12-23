@@ -442,6 +442,163 @@ fn over_m(entries: Vec<serde_json::Value>) -> PlanningWorkload {
     .unwrap()
 }
 
+/// The selected plan's `TimeShift` nodes anchored at a request (`@ end()`,
+/// with `@ start()` lowered as `@ end() offset <span>`), each with how
+/// many times per second it runs (`asap_cost`'s `computations`, which
+/// `plan_cost` charges).
+fn anchored_shift_runs_per_second(
+    plan: &PhysicalASAPDAG,
+    workload: &PlanningWorkload,
+) -> Vec<(PhysicalASAPNodeId, f64)> {
+    let entries: Vec<_> = workload.query_workload.entries().collect();
+    let runs =
+        asap_cost::plan::execution_demand::computations(plan, &entries, None, 3600.0).unwrap();
+    plan.nodes
+        .iter()
+        .filter(|node| node.payload.request_anchor().is_some())
+        .map(|node| (node.id, runs[&node.id].1))
+        .collect()
+}
+
+/// `sum_over_time(m[1m] @ start())` twice, every 120 s at phase 0 with
+/// 60 s steps, over spans 180 s and 420 s (#1294). At each request time T
+/// the first needs `sum_over_time(m[1m])` at T − 180 s and the second at
+/// T − 420 s, two values, so each query has its own shift and the nodes
+/// above it: two roots. The shifts run at every step of their query, 4 +
+/// 8 = 12 runs per 120 s (sharing one shift ran 8, the union of the steps,
+/// and answered both queries from one anchor). The objective is the plan
+/// cost.
+#[test]
+fn at_start_subtrees_of_two_spans_are_not_shared() {
+    let w = over_m(vec![
+        requested(
+            "sum_over_time(m[1m] @ start())",
+            120_000,
+            Some((60_000, 180_000)),
+        ),
+        requested(
+            "sum_over_time(m[1m] @ start())",
+            120_000,
+            Some((60_000, 420_000)),
+        ),
+    ]);
+    let (plan, objective_and_plan_cost) =
+        selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+    assert_equal("@ start() of two spans", objective_and_plan_cost);
+    assert_ne!(plan.roots[0], plan.roots[1], "{plan:#?}");
+    let shifts = anchored_shift_runs_per_second(&plan, &w);
+    assert_eq!(shifts.len(), 2, "{shifts:?}");
+    let runs_per_120_s: f64 = shifts.iter().map(|(_, rate)| rate * 120.0).sum();
+    assert!((runs_per_120_s - 12.0).abs() < 1e-9, "{shifts:?}");
+}
+
+/// Stage 0 over `sum_over_time(m[1m] @ start())` twice, every 120 s with
+/// 60 s steps (#1294): over spans 180 s and 420 s, the shifts (`@ end()
+/// offset 180s` and `@ end() offset 420s`) and the groups above them are
+/// two, one root per query, and the `TimeRange` below them is one group
+/// both read; over equal spans the two queries are one root.
+#[test]
+fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
+    let memo_of = |spans: [u64; 2]| {
+        let w = over_m(
+            spans
+                .iter()
+                .map(|&span| {
+                    requested(
+                        "sum_over_time(m[1m] @ start())",
+                        120_000,
+                        Some((60_000, span)),
+                    )
+                })
+                .collect(),
+        );
+        let roots = lower_promql_roots(&w).unwrap();
+        asap_stage0_memo::memo_of_queries(
+            &roots,
+            &[None, None],
+            w.data_workload.as_ref().unwrap(),
+            &[],
+        )
+        .unwrap()
+    };
+    let root_groups = |memo: &asap_types::stages::Memo| {
+        memo.output_groups()
+            .into_iter()
+            .map(|(_, group)| group)
+            .collect::<Vec<_>>()
+    };
+    let count = |memo: &asap_types::stages::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
+        memo.groups()
+            .iter()
+            .filter(|group| matches!(&group.expression, asap_types::ir::Operator::NonASAP(op) if keep(op)))
+            .count()
+    };
+    let two_spans = memo_of([180_000, 420_000]);
+    let roots = root_groups(&two_spans);
+    assert_ne!(roots[0], roots[1]);
+    assert_eq!(
+        count(&two_spans, |op| matches!(op, NonASAPOp::TimeShift { .. })),
+        2
+    );
+    assert_eq!(
+        count(&two_spans, |op| matches!(op, NonASAPOp::TimeRange { .. })),
+        1
+    );
+    let roots = root_groups(&memo_of([180_000, 180_000]));
+    assert_eq!(roots[0], roots[1]);
+}
+
+/// An instant `sum_over_time(m[5m] @ start())` (anchored at its evaluation
+/// time T) and the same text as a range query over 600 s (anchored at T −
+/// 600 s), both every 60 s: two roots, and the objective is the plan cost
+/// (#1294).
+#[test]
+fn an_instant_and_a_range_at_start_query_are_not_shared() {
+    let w = over_m(vec![
+        requested("sum_over_time(m[5m] @ start())", 60_000, None),
+        requested(
+            "sum_over_time(m[5m] @ start())",
+            60_000,
+            Some((60_000, 600_000)),
+        ),
+    ]);
+    let (plan, objective_and_plan_cost) =
+        selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+    assert_equal("instant and range @ start()", objective_and_plan_cost);
+    assert_ne!(plan.roots[0], plan.roots[1], "{plan:#?}");
+}
+
+/// Queries whose anchors resolve to the same time at the same moment still
+/// share one root: two `@ start()` range queries of one span, and two
+/// `@ end()` range queries of different spans (both anchor at the request
+/// end), each pair every 120 s (#1294).
+#[test]
+fn equal_anchors_share_one_root() {
+    for (name, query, spans) in [
+        (
+            "@ start() of one span",
+            "sum_over_time(m[1m] @ start())",
+            [180_000, 180_000],
+        ),
+        (
+            "@ end() of two spans",
+            "sum_over_time(m[1m] @ end())",
+            [180_000, 420_000],
+        ),
+    ] {
+        let w = over_m(
+            spans
+                .iter()
+                .map(|&span| requested(query, 120_000, Some((60_000, span))))
+                .collect(),
+        );
+        let (plan, objective_and_plan_cost) =
+            selected_plan_objective_and_plan_cost(&w, &CostInputs::default(), true);
+        assert_equal(name, objective_and_plan_cost);
+        assert_eq!(plan.roots[0], plan.roots[1], "{name}: {plan:#?}");
+    }
+}
+
 /// Two range queries every 300 s at 30 s steps over 600 s that read one
 /// `@ end()` subtree: they share its shift, `OneEvaluation`, and its input
 /// runs once per request, in the MILP and in `plan_cost` alike
@@ -468,9 +625,9 @@ fn the_objective_is_the_plan_cost_on_a_shared_at_end_subtree() {
 }
 
 /// Two range queries every 60 s at 30 s steps, over 1 h and over 90 s,
-/// below `@ start()`: one context, whose requests start at two times each
-/// minute, `k · 60 s` and `k · 60 s + 30 s`; Stage 3 and `plan_cost` count
-/// both.
+/// below `@ start()`, lowered as `@ end() offset 1h` and `@ end() offset
+/// 90s`: two shifts, whose inputs run once per request of their query, at
+/// `k · 60 s` and `k · 60 s + 30 s`; Stage 3 and `plan_cost` count both.
 #[test]
 fn the_objective_is_the_plan_cost_on_at_start_subtrees_of_two_spans() {
     let w = over_m(vec![

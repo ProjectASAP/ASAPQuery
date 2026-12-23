@@ -4,6 +4,7 @@
 
 mod time_series;
 
+mod at_start_anchors;
 mod columnar_batches;
 mod deployment_exclusions;
 mod e2e_plan;

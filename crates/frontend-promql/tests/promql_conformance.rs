@@ -1130,6 +1130,7 @@ fn at_modifier_lowers_to_a_time_shift() {
     assert_eq!(shift.at, Some(AtModifier::Timestamp(1_609_746_000_000)));
     assert_eq!(shift.offset_ms, 0);
 
+    // `@ start()` is `@ end() offset <span>`; an instant query's span is 0.
     let qe = ok("http_requests_total @ start()");
     let NonASAPOp::TimeShift { shift, child } = qe.expect_non_asap() else {
         panic!("expected a TimeShift for `@ start()`, got {qe:?}");
@@ -1138,7 +1139,7 @@ fn at_modifier_lowers_to_a_time_shift() {
         *shift,
         TimeShift {
             offset_ms: 0,
-            at: Some(AtModifier::Start)
+            at: Some(AtModifier::End)
         }
     );
     assert_eq!(**child, *ok("http_requests_total"));

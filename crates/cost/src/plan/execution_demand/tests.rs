@@ -1,4 +1,5 @@
 use super::*;
+use asap_types::ir::operator::AtModifier;
 use asap_types::ir::NonASAPOp;
 use asap_types::ir::Slot;
 use asap_types::workload::{DemandEstimate, Rate, RepetitionInterval, TimestampMs};
@@ -309,26 +310,31 @@ fn a_range_query_computes_its_at_end_subtree_once_per_request() {
     }
 }
 
-/// `m[5m]` below a `TimeShift` anchored with `at`, the shift a
-/// `OneEvaluation` result read by every query (`roots`).
-fn anchored_dag(at: AtModifier, roots: Vec<PhysicalASAPNodeId>) -> PhysicalASAPDAG {
+/// `TimeShift { offset_ms, at: End }`, `@ end() offset <offset>` (front
+/// ends lower `@ start()` as `@ end() offset <span>`), over `child`.
+fn at_end_offset(offset_ms: i64, child: PhysicalASAPNodeId) -> Operator<PhysicalASAPNodeId> {
     use asap_types::ir::operator::TimeShift;
+    Operator::NonASAP(NonASAPOp::TimeShift {
+        shift: TimeShift {
+            offset_ms,
+            at: Some(AtModifier::End),
+        },
+        child,
+    })
+}
+
+/// `m[5m]` below `@ end() offset <offset_ms>`, the shift a `OneEvaluation`
+/// result read by every query (`roots`).
+fn anchored_dag(offset_ms: i64, roots: Vec<PhysicalASAPNodeId>) -> PhysicalASAPDAG {
     use asap_types::stages::StorageMedium;
     let query_time = ExecutionTiming::QueryTime;
-    let shift = Operator::NonASAP(NonASAPOp::TimeShift {
-        shift: TimeShift {
-            offset_ms: 0,
-            at: Some(at),
-        },
-        child: 1,
-    });
     PhysicalASAPDAG::new(
         vec![
             node(0, scan(), query_time, Lifetime::None),
             node(1, last(300, 0), query_time, Lifetime::None),
             node(
                 2,
-                shift,
+                at_end_offset(offset_ms, 1),
                 query_time,
                 Lifetime::OneEvaluation(StorageMedium::Memory),
             ),
@@ -351,7 +357,7 @@ fn a_shared_one_evaluation_at_end_shift_runs_its_input_once_per_request() {
     };
     let recurrence = [fixed(300_000, 0), fixed(300_000, 0)];
     let rates = computations(
-        &anchored_dag(AtModifier::End, vec![2, 2]),
+        &anchored_dag(0, vec![2, 2]),
         &entries(&recurrence, Some(span)),
         None,
         3600.0,
@@ -365,65 +371,89 @@ fn a_shared_one_evaluation_at_end_shift_runs_its_input_once_per_request() {
     }
 }
 
-/// Two range queries every 60 s at a 30 s step, over 1 h and over 90 s,
-/// below one `@ start()` shift: one context (one evaluation grid, one
-/// anchor), whose requests start at `k · 60 s` and `k · 60 s + 30 s`: the
-/// input runs 2/60 per second. Over 1 h and over 2 m, one request needs
-/// the input at two start times, its end less 1 h and its end less 2 m:
-/// still 2/60. The same query twice runs once, and so does one schedule
-/// written at phases 10 s and 70 s.
+/// A range query every 60 s at a 30 s step over 90 s, its `@ start()`
+/// lowered as `@ end() offset 90s`: its input runs once per request, at
+/// `k · 60 s − 90 s`, on the grid gcd(60 s, 90 s) = 30 s. The same query
+/// twice runs it once per request (#1294).
 #[test]
-fn at_start_inputs_run_once_per_request_of_each_span() {
-    let with_span = |span_ms| QueryWorkloadEntry {
+fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
+    let entry = QueryWorkloadEntry {
         query: asap_types::workload::Query("q".into()),
         requirements: Default::default(),
         predictability: Default::default(),
         recurrence: fixed(60_000, 0),
         range_evaluation: Some(RangeEvaluation {
             step_ms: 30_000,
-            span_ms,
+            span_ms: 90_000,
         }),
     };
-    let entries = [with_span(3_600_000), with_span(90_000)];
-    let rates = computations(
-        &anchored_dag(AtModifier::Start, vec![2, 2]),
-        &entries,
-        None,
-        3600.0,
-    )
-    .unwrap();
+    let shift = |offset_ms| asap_types::ir::operator::TimeShift {
+        offset_ms,
+        at: Some(AtModifier::End),
+    };
+    assert_eq!(entry.request_time_grid_ms(shift(90_000)), 30_000);
+    assert_eq!(entry.request_time_grid_ms(shift(0)), 60_000);
+    let twice = [entry.clone(), entry];
+    let rates = computations(&anchored_dag(90_000, vec![2, 2]), &twice, None, 3600.0).unwrap();
     for id in [0, 1] {
         assert_eq!(rates[&id].0, 1);
-        close(rates[&id].1, 2.0 / 60.0);
+        close(rates[&id].1, 1.0 / 60.0);
     }
-    close(
-        context_executions_per_second(Some(AtModifier::End), &entries, None, 3600.0).unwrap(),
-        1.0 / 60.0,
+}
+
+/// `sum_over_time(m[5m] @ end()) - sum_over_time(m[5m] @ start())` in one
+/// range query of span 600 s: two shifts over one `m[5m]`, `@ end()` and
+/// `@ end() offset 600s`. Their inputs are computed at two times of each
+/// request, so `consumers` keeps the query once per shift, and `m[5m]` is
+/// computed in two contexts, each once per request (#1294).
+#[test]
+fn consumers_separate_two_shifts_of_one_query_by_offset() {
+    use asap_types::ir::operator::TimeShift;
+    let query_time = ExecutionTiming::QueryTime;
+    let dag = PhysicalASAPDAG::new(
+        vec![
+            node(0, scan(), query_time, Lifetime::None),
+            node(1, last(300, 0), query_time, Lifetime::None),
+            node(2, at_end_offset(0, 1), query_time, Lifetime::None),
+            node(3, at_end_offset(600_000, 1), query_time, Lifetime::None),
+            node(
+                4,
+                Operator::NonASAP(NonASAPOp::Concat {
+                    children: vec![2, 3],
+                }),
+                query_time,
+                Lifetime::None,
+            ),
+        ],
+        vec![4],
+        vec![],
+    )
+    .unwrap();
+    let span = RangeEvaluation {
+        step_ms: 60_000,
+        span_ms: 600_000,
+    };
+    let entries = entries(&[fixed(300_000, 0)], Some(span));
+    let shift = |offset_ms| TimeShift {
+        offset_ms,
+        at: Some(AtModifier::End),
+    };
+    assert_eq!(
+        consumers(&dag, &entries)[&1],
+        [
+            Consumer::QueryRequest {
+                query: 0,
+                shift: shift(0)
+            },
+            Consumer::QueryRequest {
+                query: 0,
+                shift: shift(600_000)
+            },
+        ]
     );
-    let same_start = [with_span(3_600_000), with_span(120_000)];
-    close(
-        context_executions_per_second(Some(AtModifier::Start), &same_start, None, 3600.0).unwrap(),
-        2.0 / 60.0,
-    );
-    let twice = [with_span(120_000), with_span(120_000)];
-    close(
-        context_executions_per_second(Some(AtModifier::Start), &twice, None, 3600.0).unwrap(),
-        1.0 / 60.0,
-    );
-    let mut phase_70s = with_span(120_000);
-    phase_70s.recurrence = fixed(60_000, 70_000);
-    let mut phase_10s = with_span(120_000);
-    phase_10s.recurrence = fixed(60_000, 10_000);
-    close(
-        context_executions_per_second(
-            Some(AtModifier::Start),
-            &[phase_10s, phase_70s],
-            None,
-            3600.0,
-        )
-        .unwrap(),
-        1.0 / 60.0,
-    );
+    let rates = computations(&dag, &entries, None, 3600.0).unwrap();
+    assert_eq!(rates[&1].0, 2);
+    close(rates[&1].1, 2.0 / 300.0);
 }
 
 // Invalid fixed intervals and estimated rates still produce the evaluator's error.
@@ -451,7 +481,7 @@ fn invalid_recurrence_is_rejected() {
 #[test]
 fn an_instant_at_end_input_runs_in_the_evaluation_context() {
     let rates = computations(
-        &anchored_dag(AtModifier::End, vec![2, 1]),
+        &anchored_dag(0, vec![2, 1]),
         &entries(&[fixed(60_000, 0), fixed(60_000, 0)], None),
         None,
         3600.0,

@@ -82,6 +82,10 @@ pub fn metric_type_warnings(query: &str, data: &DataWorkload) -> Result<Vec<Stri
 /// a query with one fails with `WorkloadError::MissingSampleInterval` when
 /// that metric declares none. Explicit range selectors keep their
 /// query-specified range and need no interval.
+///
+/// `@ start()` is lowered as `@ end() offset <span>`, with each entry's
+/// range-evaluation span (0 for an instant query), so two queries share an
+/// anchored subtree only when their anchors resolve to the same time.
 pub fn lower_promql_query_workload(
     workload: &PlanningWorkload,
 ) -> Result<Vec<QueryRoot>, PromqlError> {
@@ -104,6 +108,7 @@ pub fn lower_promql_query_workload(
         .map(|entry| {
             let root = promql::PromqlLowerer::lower_query(
                 &entry.query.0,
+                entry.range_span_ms(),
                 &sample_interval_of,
                 &metric_type_of,
             )?;
@@ -377,39 +382,56 @@ mod tests {
     /// `TimeShift(@ start())` over the selector of
     /// `sum_over_time(data[5m] offset 1m)`, so the two share it. Instant and
     /// range-evaluated queries lower alike.
+    // `@ start()` is lowered as `@ end() offset <span>` (#1294): the span
+    // on the lifted shift, the user's own `offset` inside the subtree, which
+    // is the group of the same expression without `@`. In an instant query
+    // the span is 0, so `@ start()` lowers as `@ end()`.
     #[test]
-    fn at_start_and_at_end_are_lifted_above_the_selector_they_anchor() {
-        let lowered = |query: &str| {
-            let roots = lower_promql_query_workload(&workload(query)).unwrap();
+    fn at_start_is_lowered_as_at_end_offset_by_the_span() {
+        let lowered = |query: &str, span_ms: Option<u64>| {
+            let mut workload = workload(query);
+            if let Some(batch) = workload.query_workload.query_batch.as_mut() {
+                batch[0].range_evaluation = span_ms.map(|span_ms| RangeEvaluation {
+                    step_ms: 60_000,
+                    span_ms,
+                });
+            }
+            let roots = lower_promql_query_workload(&workload).unwrap();
             let [QueryRoot::Operator(root)] = &roots[..] else {
                 panic!("one operator root");
             };
             Rc::clone(root.children()[0])
         };
-        let pinned = lowered("sum_over_time(data[5m] @ start() offset 1m)");
-        let NonASAPOp::TimeShift { shift, child } = pinned.expect_non_asap() else {
-            panic!("expected the lifted TimeShift, got {pinned:?}");
+        let anchored = |query: &str, span_ms: Option<u64>| {
+            let pinned = lowered(query, span_ms);
+            let NonASAPOp::TimeShift { shift, child } = pinned.expect_non_asap() else {
+                panic!("expected the lifted TimeShift, got {pinned:?}");
+            };
+            (*shift, Rc::clone(child))
         };
+        let end_offset = |offset_ms| TimeShift {
+            offset_ms,
+            at: Some(AtModifier::End),
+        };
+        let unanchored = lowered("sum_over_time(data[5m] offset 1m)", None);
         assert_eq!(
-            *shift,
-            TimeShift {
-                offset_ms: 0,
-                at: Some(AtModifier::Start),
-            }
+            anchored("sum_over_time(data[5m] @ start() offset 1m)", Some(180_000)),
+            (end_offset(180_000), unanchored.clone())
         );
-        assert_eq!(*child, lowered("sum_over_time(data[5m] offset 1m)"));
-
-        let mut range_query = workload("sum_over_time(data[5m] @ start() offset 1m)");
-        if let Some(batch) = range_query.query_workload.query_batch.as_mut() {
-            batch[0].range_evaluation = Some(RangeEvaluation {
-                step_ms: 60_000,
-                span_ms: 3_600_000,
-            });
-        }
         assert_eq!(
-            lower_promql_query_workload(&range_query).unwrap(),
-            lower_promql_query_workload(&workload("sum_over_time(data[5m] @ start() offset 1m)"))
-                .unwrap()
+            anchored("sum_over_time(data[5m] @ start() offset 1m)", None),
+            (end_offset(0), unanchored.clone())
+        );
+        assert_eq!(
+            anchored("sum_over_time(data[5m] @ end() offset 1m)", Some(180_000)),
+            (end_offset(0), unanchored)
+        );
+        assert_eq!(
+            anchored("sum_over_time(data[5m] @ start())", Some(180_000)),
+            (
+                end_offset(180_000),
+                lowered("sum_over_time(data[5m])", None)
+            )
         );
     }
 }

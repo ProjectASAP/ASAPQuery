@@ -18,11 +18,12 @@
 //!   Its inputs run in that context at query time; at ingestion time its
 //!   producers must deliver on the ingestion pipeline of its refresh
 //!   window.
-//! - The input of a `TimeShift` anchored with `@ end()` or `@ start()` runs
-//!   on the grid of the request end (start) times, once per request of a
-//!   range query, in a context of its own per anchor: a request's start,
-//!   its end and an evaluation are different times, so their results are
-//!   not shared. An `@ end()` read by an instant query is anchored at its
+//! - The input of a `TimeShift` anchored with `@ end()` runs at the request
+//!   end minus the shift's offset (front ends lower `@ start()` as
+//!   `@ end() offset <span>`), once per request of a range query, in a
+//!   context of its own per shift: two offsets of a request and an
+//!   evaluation are different times, so their results are not shared. An
+//!   `@ end()` with no offset read by an instant query is anchored at its
 //!   evaluation time, so its input runs in the evaluation context
 //!   (`asap_types::stages::anchor_is_evaluation_time`).
 //! - An input of a consumer in $\kappa$ reads a producer, over an admissible
@@ -71,7 +72,7 @@ use good_lp::Variable;
 
 use asap_types::deployment_capabilities::FinalResultsCache;
 
-use asap_types::ir::operator::AtModifier;
+use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::plan::time_window::{InputRows, TimeIndexedPlan};
@@ -186,9 +187,11 @@ pub(crate) struct SelectableEdge {
 }
 
 /// A context's request anchor ([`SelectableExecutions::request_anchor`]):
-/// the anchor of the `TimeShift` whose inputs it runs, and the queries
-/// whose requests it runs for.
-type RequestAnchor = Option<(AtModifier, Vec<QueryId>)>;
+/// the `TimeShift` whose inputs it runs (its anchor and offset), and the
+/// queries whose requests it runs for. The offset is in the key: one query
+/// may read `@ end()` and `@ end() offset <span>` (its `@ start()`) over
+/// one group, whose inputs run at two times of each request.
+type RequestAnchor = Option<(TimeShift, Vec<QueryId>)>;
 
 /// The distinct contexts of a workload and every execution and edge the
 /// selection may choose, with the executions that may answer each query
@@ -198,7 +201,7 @@ pub(crate) struct SelectableExecutions {
     /// The distinct contexts, by [`ExecutionContextId`].
     contexts: Vec<ExecutionContext>,
     /// Per context, by [`ExecutionContextId`]: for the inputs of a
-    /// `TimeShift` anchored with `@ end()` or `@ start()`, the anchor and
+    /// `TimeShift` anchored with `@ end()` or `@ start()`, the shift and
     /// the queries whose requests they run for (those on the shift's
     /// evaluation grid that reach it), ascending; `None` for any other
     /// context.
@@ -213,7 +216,7 @@ pub(crate) struct SelectableExecutions {
     /// Per memo group, each (query, anchor) whose walk over the memo reaches
     /// it ([`query_reads`]): the anchor of the `TimeShift` above it it is
     /// read per request below, `None` in the query's evaluation context.
-    reads_of_group: HashMap<MemoGroupId, Vec<(usize, Option<AtModifier>)>>,
+    reads_of_group: HashMap<MemoGroupId, Vec<(usize, Option<TimeShift>)>>,
     /// Every execution reached from a query output, ascending.
     executions: Vec<Execution>,
     /// Every $y_{\kappa,u,c,i}$, ascending.
@@ -893,11 +896,12 @@ impl SelectableExecutions {
     /// window, the one the installed plan refreshes it on
     /// (`RefreshWindow::computed_from` over the candidates: `sum(TimeRange(5m))`
     /// every 5 min, a 60 s chain over `TimeShift(30s)` at phase 30 s); a `TimeShift` anchored at
-    /// `@ end()` or `@ start()` in an evaluation context, a context of its
-    /// own per anchor, on the grid of its queries' request end (start)
-    /// times: a request's start and end, and an evaluation, are different
-    /// times (unless the anchor is the queries' evaluation time,
-    /// `anchor_is_evaluation_time`); else the consumer's own context.
+    /// `@ end()` in an evaluation context, a context of its own per shift,
+    /// on the grid of its queries' request ends minus its offset
+    /// (`QueryWorkloadEntry::request_time_grid_ms`): two offsets of a
+    /// request, and an evaluation, are different times (unless the anchor
+    /// is the queries' evaluation time, `anchor_is_evaluation_time`); else
+    /// the consumer's own context.
     fn input_context(
         &mut self,
         physical: &PhysicalASAPMemoCandidates,
@@ -951,7 +955,7 @@ impl SelectableExecutions {
     pub(crate) fn readers_of(
         &self,
         group: MemoGroupId,
-        anchored: impl Fn(Option<AtModifier>) -> bool,
+        anchored: impl Fn(Option<TimeShift>) -> bool,
     ) -> BTreeSet<usize> {
         self.reads_of_group
             .get(&group)
@@ -1006,12 +1010,9 @@ impl SelectableExecutions {
     }
 
     /// For the context with id `id` that runs the inputs of a `TimeShift`
-    /// anchored with `@ end()` or `@ start()`: the anchor, and the queries
+    /// anchored with `@ end()` or `@ start()`: the shift, and the queries
     /// whose requests it runs for.
-    pub(crate) fn request_anchor(
-        &self,
-        id: ExecutionContextId,
-    ) -> Option<(AtModifier, &[QueryId])> {
+    pub(crate) fn request_anchor(&self, id: ExecutionContextId) -> Option<(TimeShift, &[QueryId])> {
         self.request_anchor_of_context[id.0]
             .as_ref()
             .map(|(at, queries)| (*at, queries.as_slice()))
@@ -1126,7 +1127,7 @@ fn reads_of_groups(
     physical: &PhysicalASAPMemoCandidates,
     entries: &[QueryWorkloadEntry],
     outputs: &[(QueryId, MemoGroupId)],
-) -> HashMap<MemoGroupId, Vec<(usize, Option<AtModifier>)>> {
+) -> HashMap<MemoGroupId, Vec<(usize, Option<TimeShift>)>> {
     let memo = &physical.logical_candidates.memo;
     let query_count = outputs
         .iter()

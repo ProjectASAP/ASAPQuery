@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use super::arguments::{AtModifier, JoinKind, Source};
+use super::arguments::{AtModifier, JoinKind, Source, TimeShift};
 use super::asap::ASAPOp;
 use super::input::OperatorInput;
 use super::non_asap::NonASAPOp;
@@ -216,13 +216,16 @@ impl<C> Operator<C> {
         }
     }
 
-    /// The anchor of a `TimeShift` with `@ end()` or `@ start()`, whose
-    /// input runs once per request; `None` for any other operator (`@ <ts>`
-    /// included).
-    pub fn request_anchor(&self) -> Option<AtModifier> {
+    /// The shift of a `TimeShift` with `@ end()` or `@ start()`, whose
+    /// input runs once per request at the anchor minus its offset; `None`
+    /// for any other operator (`@ <ts>` included). Front ends lower
+    /// `@ start()` as `@ end() offset <span>`, so the shift says what its
+    /// anchor resolves to: `TimeShift { offset_ms: 180_000, at: End }` is
+    /// 180 s before each request's end.
+    pub fn request_anchor(&self) -> Option<TimeShift> {
         match self {
             Operator::NonASAP(NonASAPOp::TimeShift { shift, .. }) => match shift.at {
-                Some(at @ (AtModifier::End | AtModifier::Start)) => Some(at),
+                Some(AtModifier::End | AtModifier::Start) => Some(*shift),
                 Some(AtModifier::Timestamp(_)) | None => None,
             },
             Operator::NonASAP(

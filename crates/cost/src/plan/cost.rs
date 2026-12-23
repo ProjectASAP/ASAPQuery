@@ -251,15 +251,15 @@ pub fn plan_cost(
             let known = grid_of.entry(id).or_insert(0);
             *known = greatest_common_divisor(*known, period_ms);
             let inputs_period_ms = match nodes[&id].payload.request_anchor() {
-                Some(at) => {
+                Some(shift) => {
                     let queries: Vec<&QueryWorkloadEntry> = queries_of[&id]
                         .iter()
                         .filter_map(|&query| entries.get(query))
                         .collect();
-                    match anchor_is_evaluation_time(at, queries.iter().copied()) {
+                    match anchor_is_evaluation_time(shift, queries.iter().copied()) {
                         true => period_ms,
                         false => queries.iter().fold(0, |grid_ms, entry| {
-                            greatest_common_divisor(grid_ms, entry.request_time_grid_ms(at))
+                            greatest_common_divisor(grid_ms, entry.request_time_grid_ms(shift))
                         }),
                     }
                 }

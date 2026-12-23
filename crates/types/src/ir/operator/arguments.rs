@@ -431,7 +431,9 @@ pub enum AtModifier {
 /// the shift is a pass-through wrapper ([`crate::ir::NonASAPOp::TimeShift`]) over the
 /// selector rather than a new leaf shape. The runtime resolves the anchor and
 /// applies the offset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 pub struct TimeShift {
     /// `offset <d>` as signed milliseconds — a positive value shifts the
     /// lookback *back* in time (`offset 5m`), a negative value shifts it

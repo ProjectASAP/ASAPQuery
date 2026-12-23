@@ -10,7 +10,7 @@
 use crate::node::analytical::AnalyticalCostError;
 use crate::plan::kept_results::computed_range;
 use crate::AnswerCache;
-use asap_types::ir::operator::AtModifier;
+use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::Operator;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
@@ -342,9 +342,10 @@ pub fn executions_per_second<'e>(
 pub enum Consumer {
     /// Query `.0` (an operator or scalar root), at its own rate.
     Query(usize),
-    /// Query `query` below a `TimeShift` anchored with `at` (`@ end()` or
-    /// `@ start()`): once per request ([`context_executions_per_second`]).
-    QueryRequest { query: usize, at: AtModifier },
+    /// Query `query` below `shift`, a `TimeShift` anchored with `@ end()`
+    /// (and its offset back from the request's end): once per request
+    /// ([`context_executions_per_second`]).
+    QueryRequest { query: usize, shift: TimeShift },
     /// A node materialized across evaluations, at that node's rate.
     Materialized(PhysicalASAPNodeId),
 }
@@ -396,7 +397,7 @@ pub fn consumers(
             .or_default()
             .extend(reads.into_iter().map(|read| match read {
                 (query, None) => Consumer::Query(query),
-                (query, Some(at)) => Consumer::QueryRequest { query, at },
+                (query, Some(shift)) => Consumer::QueryRequest { query, shift },
             }));
     }
     // Each node materialized across evaluations, over the nodes it reads
@@ -426,51 +427,25 @@ pub fn consumers(
 /// queries `queries` (a node not materialized across evaluations, run once
 /// per execution of the context; Stage 3 and [`computations`] both cost it
 /// so): with no `anchor`, at every evaluation of theirs, a range query's
-/// steps each one ([`evaluation_rate`]); below a `TimeShift` anchored with
-/// `anchor`, once per request: below `@ end()` once per distinct request
-/// end ([`evaluation_rate`] of their request schedules); below
-/// `@ start()` that per span, summed over the distinct spans, as two
-/// queries requested together with different spans need the input at two
-/// start times, and a result not kept across evaluations serves only the
-/// request it is computed for.
+/// steps each one ([`evaluation_rate`]); below `anchor`, a `TimeShift`
+/// anchored with `@ end()`, once per distinct request end
+/// ([`evaluation_rate`] of their request schedules). Front ends lower
+/// `@ start()` as `@ end() offset <span>`, so queries of different spans
+/// read different shifts, each a context of its own.
 ///
-/// Example: two range queries every 60 s at phase 0 with steps of 30 s,
-/// spans 1 h and 2 m: below `@ start()` 2/60 per second (one run per
-/// request of each); below `@ end()` both end at `k · 60 s`, 1/60 per
-/// second.
+/// Example: two range queries every 60 s at phase 0 with steps of 30 s:
+/// below `@ end()` both end at `k · 60 s`, 1/60 per second.
 ///
 /// With an `answer_cache`, a range request's steps are those it computes
 /// ([`computed_range`]).
 pub fn context_executions_per_second<'e>(
-    anchor: Option<AtModifier>,
+    anchor: Option<TimeShift>,
     queries: impl IntoIterator<Item = &'e QueryWorkloadEntry>,
     answer_cache: Option<AnswerCache>,
     non_repeating_query_horizon_seconds: f64,
 ) -> Result<f64, AnalyticalCostError> {
     let queries = queries.into_iter();
     match anchor {
-        // Requests of one span need the input at one start time each;
-        // different spans need it at different times of one request.
-        Some(AtModifier::Start) => {
-            // An instant query anchors `@ start()` where a span-0 range
-            // query does.
-            let mut by_span: BTreeMap<u64, Vec<&QueryRecurrence>> = BTreeMap::new();
-            for entry in queries {
-                by_span
-                    .entry(entry.range_span_ms())
-                    .or_default()
-                    .push(&entry.recurrence);
-            }
-            by_span
-                .values()
-                .map(|recurrences| {
-                    evaluation_rate(
-                        recurrences.iter().map(|&recurrence| (recurrence, None)),
-                        non_repeating_query_horizon_seconds,
-                    )
-                })
-                .sum()
-        }
         // Once per request end, however many steps the request evaluates.
         Some(_) => evaluation_rate(
             queries.map(|entry| (&entry.recurrence, None)),
@@ -497,8 +472,8 @@ pub fn context_executions_per_second<'e>(
 /// first such node it meets, and a node read several times within one
 /// consumer's walk counts once for it. The queries on one evaluation grid
 /// ([`QueryWorkloadEntry::evaluation_grid_ms`]) are one context, and the requests of the
-/// queries on one grid below a `TimeShift` anchored with `@ end()` (or
-/// `@ start()`) another, each at [`context_executions_per_second`]; a
+/// queries on one grid below one `TimeShift` anchored with `@ end()`
+/// (one offset) another, each at [`context_executions_per_second`]; a
 /// materialized node is a context of its own, at its rate. Its
 /// `multiplier` is that number of contexts. A node computed at ingestion
 /// time, materialized or not, computes each arriving row once: once per
@@ -558,11 +533,11 @@ pub fn computations(
     for (id, of_node) in consumers(dag, entries) {
         let entry = count.entry(id).or_default();
         // The queries reaching it, per anchor.
-        let mut queries_by_anchor: BTreeMap<Option<AtModifier>, BTreeSet<usize>> = BTreeMap::new();
+        let mut queries_by_anchor: BTreeMap<Option<TimeShift>, BTreeSet<usize>> = BTreeMap::new();
         for consumer in of_node {
             let (query, anchor) = match consumer {
                 Consumer::Query(query) => (query, None),
-                Consumer::QueryRequest { query, at } => (query, Some(at)),
+                Consumer::QueryRequest { query, shift } => (query, Some(shift)),
                 Consumer::Materialized(node) => {
                     entry.0 += 1;
                     entry.1 += rate_of_materialized[&node];
