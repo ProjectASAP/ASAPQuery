@@ -59,7 +59,7 @@
 //! a `covers_share` (`null`: every group), at its smallest and its largest
 //! covered group's (`min_covered_share` and `max_covered_share` of the
 //! stream's), the worse of the two: a per-group sketch's error need not fall
-//! as N grows (sketch-bench#189), so either may be the hardest group.
+//! as N grows (#948), so either may be the hardest group.
 //!
 //! Costs and accuracy come from `--saturation-dir`, the same inputs the
 //! planner reads (sketch-bench#174): the cost table `optimizer_cost/rqe_atomic_costs.json`
@@ -77,7 +77,7 @@
 //! that full schema; without them no Hydra deployment is eligible. Hydra is
 //! held to the worst case (max over covered groups, worst over N and seeds),
 //! per-group sketches to seed-mean curves. AutoSketch allows undeployable
-//! families too but skips Hydra itself (sketch-bench#159).
+//! families too but skips Hydra itself (#946).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -679,7 +679,7 @@ fn autosketch_plan(
         let costs = w.costs.get(stream).map_or(&[][..], Vec::as_slice);
         let oracle = |r: &Raqe, c: &AtomicCostEntry| w.autosketch_accuracy(r, c);
         // Undeployable families allowed, as for ASAP: AutoSketch skips
-        // Hydra itself (sketch-bench#159), so every method sees the same other families.
+        // Hydra itself (#946), so every method sees the same other families.
         match autosketch::plan(&group, costs, SEED, true, oracle) {
             Ok(plan) => {
                 deployments.extend(plan.deployments);
@@ -1704,7 +1704,7 @@ mod tests {
     fn a_covered_rqe_is_held_to_the_worse_of_its_smallest_and_largest_group() {
         // Relative error: a 3% target accepts at most 0.03.
         let at = |target: f64, error: Option<f64>| error.unwrap() <= target;
-        // Error grows with N (sketch-bench#189): the largest group rejects what the
+        // Error grows with N (#948): the largest group rejects what the
         // smallest accepts.
         let [asap, autosketch, smallest, largest] = covered_reads([0.01, 0.01, 0.05, 0.05, 0.05]);
         assert!(at(0.03, smallest) && !at(0.03, largest));

@@ -101,7 +101,7 @@ both the smallest covered group (`covered_min_N`; for `covers_share` =
 `null` the smallest group of all) and the largest (`covered_max_N`), and
 the worse of the two reads holds (unknown if either is): KLL, DD and HLL
 error does not fall as N grows, so the largest group can be the hardest
-(sketch-bench#189). The
+(#948). The
 generator fails if any RQE's `covered_min_N` is below the curves' first N
 (1e3). The skew of the counted value is the same in every group; label skew
 changes only the group sizes. (RQEs without a `grouping`, `classic`'s, are

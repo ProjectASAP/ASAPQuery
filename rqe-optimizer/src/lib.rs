@@ -496,7 +496,7 @@ pub struct Raqe {
     /// `tol_i`: hard constraint on each candidate's own
     /// [accuracy metric](FamilyProperties::accuracy), a ceiling or a floor by
     /// its direction. One number means different guarantees across metrics
-    /// (sketch-bench#172).
+    /// (#947).
     pub accuracy_sla: f64,
     /// Hard ceiling on modeled query latency; `None` for no limit. Only the
     /// MILP enforces it.

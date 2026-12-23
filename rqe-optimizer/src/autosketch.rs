@@ -12,7 +12,7 @@
 //! sketch algorithm and tunes its parameters, while this search covers every
 //! deployable variant serving the RAQE's capability and keeps the cheapest,
 //! so it chooses from the same sketches as the MILP, except those shared by
-//! all groups (sketch-bench#159).
+//! all groups (#946).
 
 use crate::candidates::gcd;
 use crate::{AtomicCostEntry, Deployment, Mapping, Millis, Raqe};
@@ -209,7 +209,7 @@ fn search_resolved(
         .capability
         .candidate_families(allow_undeployable_families)
         // ponytail: ranking compares per-instance memory, which a sketch
-        // shared by all groups isn't comparable on; sketch-bench#159.
+        // shared by all groups isn't comparable on; #946.
         .filter(|variant| !crate::family_properties(variant).one_fixed_size_sketch_for_all_groups)
         .filter_map(|variant| Grid::new(variant, costs, usable))
         .collect();

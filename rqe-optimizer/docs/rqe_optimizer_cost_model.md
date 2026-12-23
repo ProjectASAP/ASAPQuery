@@ -406,7 +406,7 @@ and key tracker are in [Hydra](rqe_optimizer_hydra.md) §3.
 
 The Hydra families are in their capabilities' family lists but not in
 `DEPLOYABLE_FAMILIES`, so they are candidates only when undeployable families
-are allowed (the §6.3 eval runner); AutoSketch skips them (sketch-bench#159).
+are allowed (the §6.3 eval runner); AutoSketch skips them (#946).
 
 ### Family properties and key tracker
 
@@ -430,7 +430,7 @@ The tracker is priced as an exact accumulator on the same `x`, `y` and `G`
 in every phase: ingest, merge (union of the `n_i` windows' key sets), query
 (enumerate keys) and storage. Its `m` is per key, so it adds `card(G_d) × m_ds`
 per window. The AutoSketch baseline skips shared fixed-size families for now
-(sketch-bench#159).
+(#946).
 
 A query job's serial CPU time, `ℓ_{i,D}` (§3), summed over the sketch and
 its key tracker, is a RAQE's latency in the snapshot-AUC objective and the

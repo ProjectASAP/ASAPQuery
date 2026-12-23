@@ -35,7 +35,7 @@ Cost is billed by use (`rqe-optimizer/docs/rqe_optimizer_cost_model.md`):
 vCPU; AWS Fargate's per-vCPU and per-GiB prices, in $/hour). Every RQE has a
 p95 accuracy target (0.05 in its family's own metric). An RQE with a coverage
 rule is held to the worse of its smallest and largest covered group
-(sketch-bench#189). Hydra is held to its measured worst error over the covered
+(#948). Hydra is held to its measured worst error over the covered
 groups, the worst over N and seeds.
 
 ## Methods
@@ -45,7 +45,7 @@ groups, the worst over N and seeds.
 | ASAP | the MILP over every RQE jointly: shared deployments, roll-ups, Hydra grids |
 | ASAP (no roll-ups) | the same MILP, each RQE only at its own grouping (or a Hydra grid): the roll-up ablation |
 | PerQuery-CostAware | the same MILP without sharing (one deployment per RQE, no roll-ups) |
-| AutoSketch-Adapted | fixed configs chosen by memory (NSDI '24); no Hydra (sketch-bench#159) |
+| AutoSketch-Adapted | fixed configs chosen by memory (NSDI '24); no Hydra (#946) |
 
 ## Results
 

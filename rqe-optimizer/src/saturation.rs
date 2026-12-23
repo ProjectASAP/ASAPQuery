@@ -589,7 +589,7 @@ impl SaturationCurves {
         let merges = if merges_lossily(&deployment.config.sketch) {
             // A roll-up also merges each coarse group's children, the average
             // `card(G_d) / card(G_r)` of them.
-            // ponytail: average fan-out; the largest group's is sketch-bench#189.
+            // ponytail: average fan-out; the largest group's is #948.
             let fan_out = metric_facts.cardinality[&deployment.grouping_labels]
                 .div_ceil(metric_facts.cardinality[grouping]);
             let merges = deployment.query_instance_count(raqe.lookback_ms)? * fan_out;

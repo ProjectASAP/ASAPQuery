@@ -122,7 +122,7 @@ roll-up the answered group is the RAQE's coarse one.
   accuracy. `SaturationCurves::load` refuses a study with no merge curves
   for a lossy non-heap candidate sketch (KLL, univmon-cardinality,
   univmon-topk). The fan-out is the average; the largest group's is
-  sketch-bench#189.
+  #948.
 - A top-k RAQE asks for its own `k` (`Raqe::topk_k`, default 32). Heap
   top-k (CMS-heap, CountSketch-heap) keeps a heap of `n · k` in a deployment
   answering from `n = S_i / D.x` merged windows (`n = 1` gives `k`).
@@ -242,7 +242,7 @@ univmon-cardinality, KLL and DDSketch. These don't, and serve only
 - **Accuracy**: read at `G_r`: its `data_shape`, and its items per group over
   the lookback. KLL's and univmon-cardinality's merge curves are read at
   `⌈card(G_d)/card(G_r)⌉ · n` merged instances, the average fan-out, an estimate rather than a
-  worst-group bound (uneven fan-out is sketch-bench#189).
+  worst-group bound (uneven fan-out is #948).
 - **Facts**: `validate_facts` requires `card(X) ≤ card(Y)` for every pair
   `X ⊂ Y` among the label sets a plan can use (every RAQE grouping on the
   metric, and its full label set), so a merge count is never negative.

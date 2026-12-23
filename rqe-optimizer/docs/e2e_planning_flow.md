@@ -45,7 +45,7 @@ Each one is a single statistic that is evaluated every `T` over the last `S`:
 | `metric` | The metric it reads; must have an entry in `WorkloadFacts` |
 | `spatial_filter` | Must be empty for now. `validate_facts` rejects filters until facts carry per-filter cardinality |
 | `grouping_labels` | `G`, the `by (...)` labels; empty for a whole-metric aggregate |
-| `accuracy_sla` | Bound on the family's own accuracy metric. It is a ceiling for errors and a floor for top-k precision (sketch-bench#172) |
+| `accuracy_sla` | Bound on the family's own accuracy metric. It is a ceiling for errors and a floor for top-k precision (#947) |
 | `latency_sla_ms` | Optional ceiling on the modeled query latency. Only the MILP enforces it |
 
 A PromQL query expands into one RAQE per statistic. For example, a query
@@ -189,8 +189,8 @@ machine to itself.
    It refuses a point that appears in two parts and mismatched headers.
 4. Run `--phase optimizer-cost` alone on one machine.
 
-On asap_sketchlib 0.3.0, five 56-core nodes run the default grid and the
-targeted 1e9 points in about 10 minutes.
+Five 56-core nodes run the default grid and the targeted 1e9 points in
+about 10 minutes.
 
 `SaturationCurves::load` expects exactly this layout:
 
