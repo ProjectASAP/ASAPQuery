@@ -117,6 +117,7 @@ fn main() {
         let otlp = per_sample(&otlp_request(series, per_series), samples, |b| {
             decode_otlp_samples(b, None, &options, &limits)
                 .unwrap()
+                .request
                 .samples
         });
         println!(

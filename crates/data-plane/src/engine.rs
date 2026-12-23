@@ -304,7 +304,7 @@ impl EngineHandle {
     /// [`InstalledPrecompute::ingest_collector_states`].
     pub async fn ingest_collector_states(
         &self,
-        batch: common::ViewStateBatch<&'static storage::series_ids::Series>,
+        batch: precompute::collector::ViewStateBatch<&'static storage::series_ids::Series>,
     ) -> Result<CollectorStateIngestReport, IngestError> {
         self.precompute.ingest_collector_states(batch).await
     }

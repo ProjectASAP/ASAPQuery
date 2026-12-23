@@ -17,9 +17,6 @@ asap-types.workspace = true
 # both read them.
 asap-collector-contract.workspace = true
 common.workspace = true
-# The OTLP label options, for the promoted resource attributes the
-# collector-views file carries, read from the flag as the data plane reads it.
-otlp.workspace = true
 futures = "0.3"
 serde.workspace = true
 serde_json.workspace = true

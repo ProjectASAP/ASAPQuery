@@ -916,7 +916,6 @@ dependencies = [
 name = "common"
 version = "0.1.0"
 dependencies = [
- "asap-collector-contract",
  "asap-types",
  "async-trait",
  "thiserror 1.0.69",
@@ -953,7 +952,6 @@ dependencies = [
  "clap",
  "common",
  "futures",
- "otlp",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

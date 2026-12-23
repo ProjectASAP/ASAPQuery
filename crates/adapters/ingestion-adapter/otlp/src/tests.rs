@@ -1,6 +1,6 @@
 use super::*;
 use asap_collector_contract::state_sequence::frame_sequence;
-use common::LabelSet;
+use common::{CollectorPointSeries, CollectorStatePoint, LabelSet};
 use proto::collector::metrics::v1::{ExportMetricsServiceRequest, ExportMetricsServiceResponse};
 use proto::common::v1::{any_value, AnyValue, InstrumentationScope, KeyValue};
 use proto::metrics::v1::{
@@ -73,27 +73,22 @@ fn decode_with(
             .collect(),
         delta_sum_points_rejected: decoded.delta_sum_points_rejected,
         state_points_without_view: decoded.state_points_without_view,
-        view_states: ViewStateBatch {
-            views: decoded
-                .view_states
-                .views
-                .into_iter()
-                .map(|view| CollectorViewStates {
-                    series: view
-                        .series
-                        .into_iter()
-                        .map(|states| CollectorSeriesStates {
-                            series: series[states.series].iter().cloned().collect(),
-                            states: states.states,
-                        })
-                        .collect(),
-                    plan_id: view.plan_id,
-                    node_id: view.node_id,
-                    match_key: view.match_key,
-                    collector_instance_id: view.collector_instance_id,
-                })
-                .collect(),
-        },
+        view_metrics: decoded
+            .view_metrics
+            .into_iter()
+            .map(|metric| CollectorViewMetric {
+                series: metric
+                    .series
+                    .into_iter()
+                    .map(|points| CollectorPointSeries {
+                        series: series[points.series].iter().cloned().collect(),
+                        points: points.points,
+                    })
+                    .collect(),
+                name: metric.name,
+                metadata: metric.metadata,
+            })
+            .collect(),
     })
 }
 
@@ -1036,11 +1031,11 @@ fn decoded(body: &[u8]) -> Result<Decoded<Point, LabelSet>, OtlpError> {
     decode_with(body, None, &LabelOptions::default(), &LIMITS)
 }
 
-/// A view metric's points become states of their view, by series, with
-/// the window from the point's times, the state bytes and the count;
-/// the series' labels are those a raw sample of the same attributes gets
-/// (`job` from the resource, `__name__` the source metric), and a raw
-/// gauge in the same request is still a sample.
+/// A view metric's points are its points by series, with the window from
+/// the point's times and the `asap.state` bytes as sent, and its metadata
+/// as label texts; the series' labels are those a raw sample of the same
+/// attributes gets (`job` from the resource, `__name__` the source
+/// metric), and a raw gauge in the same request is still a sample.
 #[test]
 fn a_view_metrics_points_are_states_labeled_as_raw_samples() {
     let series = vec![text("region", "r0"), text("label.0", "l0")];
@@ -1075,33 +1070,36 @@ fn a_view_metrics_points_are_states_labeled_as_raw_samples() {
             value: 2.5,
         }]
     );
-    let key = ViewMatchKey::from_metadata_texts(VIEW_KEY, VIEW_SELECTION).unwrap();
+    let metadata = [
+        ("asap.plan_id", "p1"),
+        ("asap.node_id", "1"),
+        ("asap.view_state_key", VIEW_KEY),
+        ("asap.view_selection", VIEW_SELECTION),
+        ("asap.collector_instance_id", "7"),
+    ]
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .to_vec();
     assert_eq!(
-        decoded.view_states,
-        ViewStateBatch {
-            views: vec![CollectorViewStates {
-                plan_id: "p1".into(),
-                node_id: 1,
-                match_key: key,
-                collector_instance_id: 7,
-                series: vec![CollectorSeriesStates {
-                    series: raw_labels.into_iter().collect(),
-                    states: vec![WindowState {
-                        window_start_ms: WINDOW_END_MS as i64 - 5_000,
-                        window_end_ms: WINDOW_END_MS as i64,
-                        state_bytes: vec![1, 2, 3],
-                        sequence: 0,
-                    }],
+        decoded.view_metrics,
+        vec![CollectorViewMetric {
+            name: "data.asap_view.1".into(),
+            metadata,
+            series: vec![CollectorPointSeries {
+                series: raw_labels.into_iter().collect(),
+                points: vec![CollectorStatePoint {
+                    window_start_ms: WINDOW_END_MS as i64 - 5_000,
+                    window_end_ms: WINDOW_END_MS as i64,
+                    framed_state: frame_sequence(0, &[1, 2, 3]),
                 }],
             }],
-        }
+        }]
     );
 }
 
-/// Two views over one metric are two entries; one series' states of one
-/// view are one series, its records in request order.
+/// Two view metrics are two entries; one series' points of one metric are
+/// one series, in request order.
 #[test]
-fn states_group_by_view_then_series() {
+fn points_group_by_view_metric_then_series() {
     let other_key = VIEW_KEY.replace("0.05", "0.01");
     let a = vec![text("region", "a")];
     let b = vec![text("region", "b")];
@@ -1123,45 +1121,43 @@ fn states_group_by_view_then_series() {
             vec![state_point(a, &[4], 1)],
         ),
     ]));
-    let views = decoded(&body).unwrap().view_states.views;
-    let shape: Vec<(usize, Vec<Vec<Vec<u8>>>)> = views
+    let metrics = decoded(&body).unwrap().view_metrics;
+    let shape: Vec<(&str, Vec<Vec<Vec<u8>>>)> = metrics
         .iter()
-        .map(|view| {
+        .map(|metric| {
             (
-                view.node_id,
-                view.series
+                metric.name.as_str(),
+                metric
+                    .series
                     .iter()
-                    .map(|s| s.states.iter().map(|r| r.state_bytes.clone()).collect())
+                    .map(|s| s.points.iter().map(|p| p.framed_state.clone()).collect())
                     .collect(),
             )
         })
         .collect();
+    let framed = |state: u8| frame_sequence(0, &[state]);
     assert_eq!(
         shape,
         vec![
-            (1, vec![vec![vec![1], vec![3]], vec![vec![2]]]),
-            (2, vec![vec![vec![4]]]),
+            (
+                "data.asap_view.1",
+                vec![vec![framed(1), framed(3)], vec![framed(2)]]
+            ),
+            ("data.asap_view.2", vec![vec![framed(4)]]),
         ]
     );
 }
 
-/// A view identity missing in part or not parsing, and a view point
-/// without `asap.state`, refuse the whole request.
+/// A view metric's point without `asap.state` bytes refuses the whole
+/// request; the view identity and the sequence frame are not read here
+/// (the ingest engine's collector module reads them).
 #[test]
-fn a_bad_view_identity_refuses_the_request() {
-    let point = || vec![state_point(vec![text("region", "a")], &[1], 1)];
+fn a_view_point_without_state_bytes_refuses_the_request() {
     let refused = |metric: Metric| match decoded(&encode(&request(vec![metric]))) {
         Err(OtlpError::ViewIdentity { reason, .. }) => reason,
         other => panic!("not refused: {other:?}"),
     };
-    let mut partial = view_metadata(1, VIEW_KEY);
-    partial.remove(0);
-    assert!(refused(view_metric("data", 1, partial, point())).contains("asap.plan_id"));
-    assert!(
-        refused(view_metric("data", 1, view_metadata(1, "{"), point()))
-            .contains("asap.view_state_key")
-    );
-    let mut no_state = point();
+    let mut no_state = vec![state_point(vec![text("region", "a")], &[1], 1)];
     no_state[0]
         .attributes
         .retain(|attribute| attribute.key != "asap.state");
@@ -1169,49 +1165,48 @@ fn a_bad_view_identity_refuses_the_request() {
         refused(view_metric("data", 1, view_metadata(1, VIEW_KEY), no_state))
             .contains("asap.state")
     );
-    let misnamed = view_metric("data", 2, view_metadata(1, VIEW_KEY), point());
-    assert!(refused(misnamed).contains("asap_view.1"));
-    let mut no_selection = view_metadata(1, VIEW_KEY);
-    no_selection.retain(|entry| entry.key != "asap.view_selection");
-    assert!(refused(view_metric("data", 1, no_selection, point())).contains("asap.view_selection"));
-    let mut no_instance_id = view_metadata(1, VIEW_KEY);
-    no_instance_id.pop();
-    assert!(refused(view_metric("data", 1, no_instance_id, point()))
-        .contains("asap.collector_instance_id"));
+    let not_bytes = SummaryDataPoint {
+        attributes: vec![text("region", "a"), text("asap.state", "text")],
+        ..state_point(vec![], &[1], 1)
+    };
+    assert!(refused(view_metric(
+        "data",
+        1,
+        view_metadata(1, VIEW_KEY),
+        vec![not_bytes]
+    ))
+    .contains("not bytes"));
 }
 
-/// A state point's sequence frame: a delta carries its sequence and base,
-/// the state's bytes are those behind the frame, and the frame is no label.
-/// A bare ASAPv1 state, which has no sequence frame, another frame version
-/// and a frame that disagrees with itself refuse the request.
+/// A state point's `asap.state` bytes pass through as sent, its sequence
+/// frame included and unchecked (a bare ASAPv1 state too), and are no
+/// label of the series; metadata naming no view key leaves the metric a
+/// raw one.
 #[test]
-fn sequence_frames_are_decoded_and_checked() {
-    let with_state = |state: Vec<u8>| {
-        let point = framed_point(vec![text("region", "a")], &state, 1);
-        view_metric("data", 1, view_metadata(1, VIEW_KEY), vec![point])
-    };
-    let state_bytes = b"ASAPv1\x01state".to_vec();
-    let views = decoded(&encode(&request(vec![with_state(frame_sequence(
-        3,
-        &state_bytes,
-    ))])))
-    .unwrap()
-    .view_states
-    .views;
-    let series = &views[0].series[0];
-    assert_eq!(views[0].collector_instance_id, 7);
-    let record = &series.states[0];
-    assert_eq!(record.sequence, 3);
-    assert_eq!(record.state_bytes, state_bytes);
+fn state_bytes_pass_through_and_are_no_label() {
+    let bare = b"ASAPv1\x01state".to_vec();
+    let point = framed_point(vec![text("region", "a")], &bare, 1);
+    let metric = view_metric("data", 1, view_metadata(1, VIEW_KEY), vec![point]);
+    let metrics = decoded(&encode(&request(vec![metric])))
+        .unwrap()
+        .view_metrics;
+    let series = &metrics[0].series[0];
+    assert_eq!(series.points[0].framed_state, bare);
     assert!(series.series.keys().all(|name| !name.starts_with("asap")));
-    let refused = |metric: Metric| match decoded(&encode(&request(vec![metric]))) {
-        Err(OtlpError::ViewIdentity { reason, .. }) => reason,
-        other => panic!("not refused: {other:?}"),
+    let not_a_view = Metric {
+        metadata: vec![text("asap.collector_instance_id", "7")],
+        ..gauge(
+            "data",
+            vec![number_point(
+                vec![text("region", "a")],
+                NANOS,
+                number_data_point::Value::AsDouble(1.0),
+            )],
+        )
     };
-    assert!(refused(with_state(state_bytes.clone())).contains("without a sequence frame"));
-    assert!(refused(with_state(vec![0xA2, 0, 0])).contains("version 2"));
-    assert!(refused(with_state(vec![0xA1, 0x01, 0x03, 0x01])).contains("base 1"));
-    assert!(refused(with_state(vec![0xA1, 0x00, 0x02])).contains("a full has sequence 2"));
+    let decoded = decoded(&encode(&request(vec![not_a_view]))).unwrap();
+    assert!(decoded.view_metrics.is_empty());
+    assert_eq!(decoded.samples.len(), 1);
 }
 
 /// The label sets of the collector's series-key vectors
@@ -1269,15 +1264,15 @@ fn states_whose_values_hold_separators_are_different_series() {
         view_metadata(1, VIEW_KEY),
         points,
     )]));
-    let views = decoded(&body).unwrap().view_states.views;
-    let series = &views[0].series;
+    let metrics = decoded(&body).unwrap().view_metrics;
+    let series = &metrics[0].series;
     assert_eq!(series.len(), sets.len());
     for (i, (series, set)) in series.iter().zip(&sets).enumerate() {
         let mut want: LabelSet = set.iter().cloned().collect();
         want.insert("__name__".into(), "data".into());
         want.insert("job".into(), "api-gateway".into());
         assert_eq!(series.series, want);
-        assert_eq!(series.states[0].state_bytes, [i as u8]);
+        assert_eq!(series.points[0].framed_state, frame_sequence(0, &[i as u8]));
     }
 }
 
@@ -1337,7 +1332,7 @@ fn a_state_point_without_a_view_is_rejected_alone() {
     assert_eq!(decoded.samples[0].value, 1.5);
     assert_eq!(decoded.rejected_points(), 2);
     assert_eq!(decoded.state_points_without_view, 2);
-    assert!(decoded.view_states.views.is_empty());
+    assert!(decoded.view_metrics.is_empty());
     assert!(decoded.rejection_message().unwrap().contains("asap.state"));
 }
 
@@ -1409,7 +1404,7 @@ fn the_source_metric_wins_over_an_attribute_named_name_on_a_state() {
         )],
     ));
     let decoded = decoded(&body).unwrap();
-    let series = &decoded.view_states.views[0].series[0].series;
+    let series = &decoded.view_metrics[0].series[0].series;
     assert_eq!(series["__name__"], "data");
     assert_eq!(series["region"], "a");
 }
@@ -1521,11 +1516,11 @@ fn labels_follow_the_shared_otlp_to_prometheus_table() {
     }
 }
 
-/// One view's metric under two resources (two pods) is one view of the
-/// request with a series from each: the second resource's metric is found
-/// by its metadata.
+/// One view's metric under two resources (two pods) is one view metric of
+/// the request with a series from each: the second resource's metric is
+/// found by its name and metadata.
 #[test]
-fn one_views_metric_under_two_resources_is_one_view() {
+fn one_views_metric_under_two_resources_is_one_view_metric() {
     let metric = || {
         view_metric(
             "data",
@@ -1538,9 +1533,9 @@ fn one_views_metric_under_two_resources_is_one_view() {
     body.resource_metrics
         .extend(request_with(vec![text("service.name", "pod-b")], vec![metric()]).resource_metrics);
     let decoded = decode_with(&encode(&body), None, &LabelOptions::default(), &LIMITS).unwrap();
-    let views = &decoded.view_states.views;
-    assert_eq!(views.len(), 1);
-    let jobs: Vec<&str> = views[0]
+    let metrics = &decoded.view_metrics;
+    assert_eq!(metrics.len(), 1);
+    let jobs: Vec<&str> = metrics[0]
         .series
         .iter()
         .map(|series| series.series["job"].as_str())
@@ -1548,7 +1543,7 @@ fn one_views_metric_under_two_resources_is_one_view() {
     assert_eq!(jobs, ["pod-a", "pod-b"]);
 }
 
-/// A series' states in several views are interned once: the views' series
+/// A series' states in several view metrics are interned once: the metrics' series
 /// share one handle, labeled as a raw sample of the same attributes is
 /// (the state's bytes are not part of its key), and the decoder keeps it
 /// for the collector's next request.
@@ -1575,10 +1570,9 @@ fn a_series_in_several_views_is_interned_once() {
         .decode(&body, None, &LabelOptions::default(), &LIMITS)
         .unwrap();
     let handles: Vec<usize> = decoded
-        .view_states
-        .views
+        .view_metrics
         .iter()
-        .flat_map(|view| view.series.iter().map(|series| series.series))
+        .flat_map(|metric| metric.series.iter().map(|series| series.series))
         .collect();
     assert_eq!(handles, [0, 0]);
     assert_eq!(decoder.builder.series.len(), 1);
@@ -1587,7 +1581,7 @@ fn a_series_in_several_views_is_interned_once() {
     let again = decoder
         .decode(&body, None, &LabelOptions::default(), &LIMITS)
         .unwrap();
-    assert_eq!(again.view_states.views[0].series[0].series, 0);
+    assert_eq!(again.view_metrics[0].series[0].series, 0);
     assert_eq!(decoder.builder.series.len(), 1);
     assert_eq!(
         decoder.builder.series[0],

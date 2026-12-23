@@ -107,7 +107,7 @@ Scope:
  workload ─▶ control-plane ─▶ InstallablePlan ─┼──────────────────────┼──────▶ data-plane  POST /v1/metrics
               │ (asap-planner)                 ▼                      │         otlp: one walk, Schema + Dictionary decoded once; branch at the Record:
               └─ collector view rule (reads capabilities.json) ───────┘         ├─ point without asap.state ─▶ Point ─▶ PrecomputeEngine::try_ingest
-                 (same collector-views.json) ────────────────────────────▶      └─ point with asap.state ─▶ ViewStateBatch
+                 (same collector-views.json) ────────────────────────────▶      └─ point with asap.state ─▶ CollectorViewMetric ─▶ collector::view_states_of ─▶ ViewStateBatch
                                                                                     ─▶ InstalledPrecompute::ingest_collector_states ─▶ committer ─▶ storage::ViewStore
 ```
 
@@ -119,8 +119,8 @@ Scope:
 | Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
-| OTLP adapter | `crates/adapters/ingestion-adapter/otlp` | Decodes Schema and Dictionary as for raw samples; a point with `asap.state` becomes a `common::ViewStateBatch` record; never reads the sketch bytes |
-| Collector-state ingest | `crates/data-plane/ingest-engine` | Finds the view by its match key (view state key and selection; `plan_id` and `node_id` are carried for logs only), checks the name and window, stages, deduplicates and merges a request's states, commits their windows when the request ends, and merges later states into committed windows within retention (beyond it, drops them). The precompute skip of collector views is an engine option (`PrecomputeOptions::collector`), set from the file by the data plane's `--collector-views` |
+| OTLP adapter | `crates/adapters/ingestion-adapter/otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes a `common::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
+| Collector-state ingest | `crates/data-plane/ingest-engine` | Reads each view metric's view identity and takes the sequence frame off each state (`collector::view_states_of`, into a `ViewStateBatch`; a bad identity or frame refuses the request), finds the view by its match key (view state key and selection; `plan_id` and `node_id` are carried for logs only), checks the name and window, stages, deduplicates and merges a request's states, commits their windows when the request ends, and merges later states into committed windows within retention (beyond it, drops them). The precompute skip of collector views is an engine option (`PrecomputeOptions::collector`), set from the file by the data plane's `--collector-views` |
 
 **Raw path.** The raw path stays (decision 3) for every metric the backend
 still reads raw: a metric is marked `backend_reads_raw: true` when a `Scan`
@@ -139,7 +139,7 @@ Following the layout rules (adapters see no engine and no store):
 ```text
 crate / repository   depends on
 -------------------  ------------------------------------------------------
-otlp                 + common (ViewStateBatch); adapters may depend on common only
+otlp                 + common (CollectorViewMetric), + asap-collector-contract (the label rules, the metadata and state key names); adapters see no engine
 precompute           + decoding ASAPv1 through storage's existing codec (persist.rs decode_sketch)
 control-plane        + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
 data-plane           reads CollectorViewsFile from asap-collector-contract, not from control-plane
@@ -536,7 +536,7 @@ are tables joined by native ids (`parent_id`), with dictionary-encoded
 strings. Neither needs an ASAP series id or a stream-scoped cache. v1
 accepts OTLP HTTP (every collector deployment exports with
 `urn:otel:exporter:otlp_http` today, and the backend already serves
-`/v1/metrics`); a later OTAP Arrow adapter fills the same `ViewStateBatch`
+`/v1/metrics`); a later OTAP Arrow adapter fills the same `CollectorViewMetric`
 (decision 16). A restarted collector sends the same Dictionary entries, so
 its states land on the same backend series.
 
@@ -588,15 +588,17 @@ Record: a data point with an `asap.state` bytes attribute is a
 collector state, every other point a raw sample, as today. A request may
 carry both.
 
-For a state, the adapter reads the view identity from its Metric's
-`metadata`. A metric with none of `asap.plan_id`, `asap.node_id`,
-`asap.view_state_key`, `asap.view_selection` names no view: its state points are rejected alone and
-counted. When the identity is partly present or one of them does not parse,
-the adapter refuses the request (400). Labels
-come from the raw path's label function (§4), without `asap.state`,
-with `__name__` = the source metric (the name before `.asap_view.`). States
-are grouped by view metric, then by labels, into one `ViewStateBatch` per
-request. The rest of the request is ingested.
+A metric whose `metadata` has one of `asap.plan_id`, `asap.node_id`,
+`asap.view_state_key`, `asap.view_selection` is a view metric; a state point
+under a metric with none of them names no view and is rejected alone and
+counted. The adapter groups a view metric's points by labels into a
+`CollectorViewMetric`; labels come from the raw path's label function (§4),
+without `asap.state`, with `__name__` = the source metric (the name before
+`.asap_view.`). The ingest engine's `collector::view_states_of` then reads
+each metric's view identity and each state's sequence frame into one
+`ViewStateBatch` per request, metrics of one identity being one view; when
+the identity is partly present, one of them does not parse, or a frame is
+bad, the request is refused (400). The rest of the request is ingested.
 
 The ingest engine then, per view and record:
 
@@ -981,13 +983,30 @@ state sequence rule.
 ### `crates/common`
 
 ```rust
+/// A view metric of one OTLP request as the adapter decoded it as OTLP:
+/// what the OTLP adapter hands the ingest engine. In `common` because the
+/// adapter sees no engine.
+pub struct CollectorViewMetric<Series> {
+    pub name: String,
+    /// The metric's metadata, key and value as label text.
+    pub metadata: Vec<(String, String)>,
+    pub series: Vec<CollectorPointSeries<Series>>,
+}
+pub struct CollectorPointSeries<Series> { pub series: Series, pub points: Vec<CollectorStatePoint> }
+/// One point's window and its `asap.state` bytes, sequence frame included.
+pub struct CollectorStatePoint { pub window_start_ms: i64, pub window_end_ms: i64, pub framed_state: Vec<u8> }
+```
+
+### `crates/data-plane/ingest-engine` (`precompute::collector`): view states
+
+```rust
 use asap_types::plan::materialized_view::ViewStateKey;
 use asap_types::plan::PhysicalASAPNodeId;
 
-/// The collector states of one OTLP request: what the OTLP adapter hands
-/// `InstalledPrecompute`. In `common` because the adapter depends only on
-/// `common` and must produce it. Nested as the OTAP tiers (Schema →
-/// Dictionary → Record). Never data between operators.
+/// The view metrics' identities and states read
+/// (`view_states_of(Vec<CollectorViewMetric<Series>>) -> Result<ViewStateBatch<Series>, ViewIdentityError>`).
+/// Nested as the OTAP tiers (Schema → Dictionary → Record). Never data
+/// between operators.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewStateBatch {
     pub views: Vec<CollectorViewStates>,
@@ -1086,13 +1105,13 @@ impl InstalledPrecompute {
 
 ```rust
 /// A decoded request: raw samples and collector states, from one walk.
-pub struct Decoded<S> {
+pub struct Decoded<S, Series> {
     pub samples: Vec<S>,
     /// Points refused: DELTA sums and `state_points_without_view`.
     pub rejected_points: u64,
     /// Of those, `asap.state` points under a metric with no view metadata.
     pub state_points_without_view: u64,
-    pub view_states: ViewStateBatch,
+    pub view_metrics: Vec<CollectorViewMetric<Series>>,
 }
 
 impl<B: SampleBuilder> Decoder<B> {
@@ -1262,9 +1281,10 @@ The Resource, Scope and the first three point attributes are exactly the
 raw samples'; the labels are `data{job="j0",region="r0",service="s0",label_0="l0"}`
 on both paths.
 
-The adapter makes one `ViewStateBatch` with one `CollectorViewStates`
-(plan id, node 1, n1's key), one series (those labels) and one record `(T,
-bytes, 50)`. The backend finds n1 by its match key, checks the
+The adapter makes one `CollectorViewMetric` (its metadata, one series with
+those labels, one point `(T, framed bytes)`); the ingest engine reads it
+into one `ViewStateBatch` with one `CollectorViewStates` (plan id, node 1,
+n1's key), one series and one record `(T, bytes, 50)`. The backend finds n1 by its match key, checks the
 name, checks that `T` is a multiple of 5 s, interns the labels, decodes the
 state and stages it; when the request ends it commits the window. It
 keeps exactly what its own precompute keeps for n1: per series, one
@@ -1339,8 +1359,9 @@ reach the backend: 50 samples per series per window become one state.
     metric metadata, with no Resource-level `sketch.*` attributes and no
     `sketch.series_id`: ASAPv1 bytes carry their own kind and version.
 12. **`ViewStateBatch` mirrors the tiers** (view → series → records); the
-    OTLP adapter builds it in the raw path's walk, and an OTAP adapter would
-    fill the same type.
+    OTLP adapter builds the protocol-level `CollectorViewMetric` in the raw
+    path's walk (an OTAP adapter would fill the same type), and the ingest
+    engine reads the view identity and the sequence frames from it.
 13. **One planner and one sketchlib revision** across the backend and the
     collector, bumped together. Both sides read the same JSON with
     `deny_unknown_fields`, versioned by `INSTALLABLE_PLAN_WIRE_VERSION`; the

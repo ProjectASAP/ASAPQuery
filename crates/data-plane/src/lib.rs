@@ -177,7 +177,7 @@ impl DataPlane {
 
     /// Labels OTLP series with the resource attributes `options` promotes
     /// ([`otlp::LabelOptions::from_flag`], with the collector-views file's
-    /// list when there is one).
+    /// list when there is one: [`collector_views_file::otlp_label_options`]).
     pub fn with_otlp_label_options(mut self, options: otlp::LabelOptions) -> Self {
         self.otlp_label_options = options;
         self
@@ -707,7 +707,7 @@ fn decode_otlp(
         &state.otlp_label_options,
         &state.limits,
     )
-    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     state.engine.metrics().otlp_decode.record(timer);
     Ok(decoded)
 }
@@ -723,9 +723,13 @@ async fn ingest_otlp(
     decoded: remote_write::OtlpDecoded,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let metrics = state.engine.metrics();
-    let decode_rejected_points = decoded.rejected_points();
+    let remote_write::OtlpDecoded {
+        request,
+        view_states,
+    } = decoded;
+    let decode_rejected_points = request.rejected_points();
     let mut rejected_points = decode_rejected_points;
-    let mut message = decoded.rejection_message();
+    let mut message = request.rejection_message();
     let mut add_rejected = |points: u64, reason: String| {
         rejected_points += points;
         message = Some(match message.take() {
@@ -737,12 +741,8 @@ async fn ingest_otlp(
     // whole, and its states are then duplicates, which are ignored; the
     // other way round, a request refused for its states would ingest its
     // samples twice.
-    if !decoded.view_states.views.is_empty() {
-        match state
-            .engine
-            .ingest_collector_states(decoded.view_states)
-            .await
-        {
+    if !view_states.views.is_empty() {
+        match state.engine.ingest_collector_states(view_states).await {
             Ok(report) if report.rejected_total() > 0 => add_rejected(
                 report.rejected_total(),
                 format!(
@@ -764,10 +764,10 @@ async fn ingest_otlp(
             }
         }
     }
-    if !decoded.samples.is_empty() {
+    if !request.samples.is_empty() {
         // Counted per sample, not per data point: a histogram point gives
         // several samples (`_sum`, `_count`, buckets).
-        if let Some(violations) = ingest(state, decoded.samples, "OTLP")? {
+        if let Some(violations) = ingest(state, request.samples, "OTLP")? {
             add_rejected(violations.sample_count, violations.to_string());
         }
     }

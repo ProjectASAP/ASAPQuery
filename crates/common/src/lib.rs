@@ -4,9 +4,8 @@
 //! types it holds one rule both planes apply: [`holds_order_sensitive_state`].
 //!
 //! It names ASAPPlanner's types from `asap-types` only (`InstallablePlan`,
-//! the DAG's node ids, `QueryLanguage`) and the collector contract's
-//! `ViewMatchKey` (what a view's states name it by); no planner, executor or
-//! frontend is compiled for it.
+//! the DAG's node ids, `QueryLanguage`); no planner, executor or frontend
+//! is compiled for it.
 
 mod fallback;
 mod plan;
@@ -14,7 +13,7 @@ mod query_engine;
 mod query_request;
 mod query_result;
 mod summary_state;
-mod view_states;
+mod view_metrics;
 
 pub use fallback::{FallbackClient, FallbackError, FallbackResponse};
 pub use plan::{InstallError, InstalledPlan, PlanId};
@@ -25,7 +24,19 @@ pub use query_result::{
     ResultSample, Sample, Table, TableValue,
 };
 pub use summary_state::holds_order_sensitive_state;
-pub use view_states::{CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState};
+pub use view_metrics::{CollectorPointSeries, CollectorStatePoint, CollectorViewMetric};
+
+/// The resource attributes `--otlp-promote-resource-attributes` names: each
+/// trimmed, empty ones left out. The planner writes them into the
+/// collector-views file and the data plane labels OTLP series by them, and
+/// the data plane refuses a file whose list differs from its flag's, so both
+/// read the flag through this one rule.
+pub fn promoted_resource_attributes(flag: &[String]) -> Vec<String> {
+    flag.iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
 
 /// The largest time, in milliseconds either side of the epoch, the data
 /// plane takes a sample at or answers a query at; beyond it a sample is

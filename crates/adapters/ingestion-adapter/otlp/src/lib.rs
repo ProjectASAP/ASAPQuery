@@ -56,29 +56,22 @@
 //! - Points with a sketch payload attribute (`kll.`, `cms.` or
 //!   `countsketch.sketch_payload`) are skipped, as ASAPQuery skips them.
 //!
-//! # Collector view states
+//! # Collector view metrics
 //!
-//! A metric whose metadata names a view of the installed plan
-//! (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`,
-//! `asap.view_selection`) carries collector
-//! view states, not samples (docs/design/collector-sketch-ingest.md, §4):
-//! each data point is one series' state in the window `(start_time_unix_nano,
-//! time_unix_nano]`, its state bytes (ASAPv1 for a sketch, a framed record
-//! for an exact accumulator) in the `asap.state` attribute behind its
-//! sequence frame (its sequence, and full or delta: §8,
-//! [`asap_collector_contract::state_sequence::unframe_sequence`]; the
-//! sending collector's `asap.collector_instance_id` is metric metadata). Resource,
-//! scope and the other point attributes give the series' labels as for a
-//! sample, `__name__` being the metric's name before `.asap_view.`. They are
-//! decoded into [`Decoded::view_states`]; the state bytes are not read. A
-//! request whose view identity or collector instance id is missing in part or does
-//! not parse, whose view metric is not named
-//! `<source metric>.asap_view.<node_id>`, with a state point whose sequence
-//! frame is missing (a bare ASAPv1 state), of another version, or
-//! disagrees with itself (a full is sequence 0, a delta's base is its
-//! sequence less one), is refused ([`OtlpError::ViewIdentity`]). A
-//! `asap.state` point outside such a metric is rejected alone and
-//! counted in [`Decoded::rejected_points`].
+//! A metric whose metadata has any view identity key (`asap.plan_id`,
+//! `asap.node_id`, `asap.view_state_key`, `asap.view_selection`) carries a
+//! collector view's states, not samples
+//! (docs/design/collector-sketch-ingest.md, §4). It is decoded as OTLP
+//! only, into [`Decoded::view_metrics`]: its name, its metadata as label
+//! texts, and each point's window `(start_time_unix_nano,
+//! time_unix_nano]` and `asap.state` bytes, by series. Resource, scope and
+//! the other point attributes give the series' labels as for a sample,
+//! `__name__` being the metric's name before `.asap_view.`. What the
+//! metadata and the state bytes mean (the view identity, the sequence
+//! frame) is the ingest engine's to read. A view metric's point whose
+//! `asap.state` is missing or not bytes refuses the request
+//! ([`OtlpError::ViewIdentity`]); an `asap.state` point outside a view
+//! metric is rejected alone and counted in [`Decoded::rejected_points`].
 //!
 //! # Decoding
 //!
@@ -96,14 +89,10 @@ use std::collections::HashMap;
 use std::io::Read;
 
 use asap_collector_contract::metadata::{
-    view_metric_name, COLLECTOR_INSTANCE_ID, NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX,
-    VIEW_SELECTION, VIEW_STATE_KEY,
+    NODE_ID, PLAN_ID, STATE_ATTRIBUTE, VIEW_NAME_INFIX, VIEW_SELECTION, VIEW_STATE_KEY,
 };
 use asap_collector_contract::prometheus_labels::{self, AttributeValue};
-use asap_collector_contract::state_sequence::unframe_sequence;
-use asap_collector_contract::view_match::ViewMatchKey;
-use asap_collector_contract::views_file::CollectorViewsFile;
-use common::{CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState};
+use common::{CollectorPointSeries, CollectorStatePoint, CollectorViewMetric};
 use prometheus_remote_write::series_cache::SeriesCache;
 use prometheus_remote_write::wire::{Reader, Value};
 use prometheus_remote_write::RemoteWriteError;
@@ -138,36 +127,8 @@ impl LabelOptions {
     /// trimmed, empty ones left out.
     pub fn from_flag(names: &[String]) -> Self {
         Self {
-            promote_resource_attributes: names
-                .iter()
-                .map(|name| name.trim().to_string())
-                .filter(|name| !name.is_empty())
-                .collect(),
+            promote_resource_attributes: common::promoted_resource_attributes(names),
         }
-    }
-
-    /// The options with a collector-views file: the file's list, which the
-    /// collector labels its states' series by, so raw samples are labelled
-    /// alike. `Err` when these options name other attributes (in any
-    /// order); none means the file's.
-    pub fn with_views_file(self, file: &CollectorViewsFile) -> Result<Self, String> {
-        let promoted = &file.promote_resource_attributes;
-        let flag = &self.promote_resource_attributes;
-        let set = |names: &[String]| {
-            names
-                .iter()
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        if !flag.is_empty() && set(flag) != set(promoted) {
-            return Err(format!(
-                "--otlp-promote-resource-attributes {flag:?} differs from the collector-views \
-                 file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
-            ));
-        }
-        Ok(Self {
-            promote_resource_attributes: promoted.clone(),
-        })
     }
 }
 
@@ -181,8 +142,10 @@ pub enum OtlpError {
     Protobuf(String),
     #[error("request has more than {0} points")]
     TooManyPoints(usize),
-    /// A collector view's metric whose metadata lacks or misstates the view
-    /// identity, or an `asap.state` point outside such a metric.
+    /// A collector view metric's point whose `asap.state` is missing or not
+    /// bytes. Named as before the view identity moved to the ingest engine,
+    /// whose `ViewIdentityError` gives the same message shape, so a client
+    /// sees one kind of refusal for a bad view metric.
     #[error("metric {metric}: view identity: {reason}")]
     ViewIdentity { metric: String, reason: String },
 }
@@ -204,8 +167,8 @@ impl From<RemoteWriteError> for OtlpError {
 /// held on every thread.
 const KEPT_DECOMPRESSED_BYTES: usize = 4 * 1024 * 1024;
 
-/// A decoded request: its samples, and its collector states by series (the
-/// builder's series handles).
+/// A decoded request: its samples, and its collector view metrics by
+/// series (the builder's series handles).
 #[derive(Debug, PartialEq)]
 pub struct Decoded<Sample, Series> {
     /// The samples, in request order.
@@ -215,8 +178,8 @@ pub struct Decoded<Sample, Series> {
     /// Points with an `asap.state` under a metric whose metadata names
     /// no view (a sketch exporter sent here), refused.
     pub state_points_without_view: u64,
-    /// The collector view states, by view and series, in request order.
-    pub view_states: ViewStateBatch<Series>,
+    /// The collector view metrics, by metric and series, in request order.
+    pub view_metrics: Vec<CollectorViewMetric<Series>>,
 }
 
 impl<Sample, Series> Decoded<Sample, Series> {
@@ -364,7 +327,7 @@ fn walk<B: SampleBuilder>(
             samples: Vec::with_capacity(request.len() / 50),
             delta_sum_points_rejected: 0,
             state_points_without_view: 0,
-            view_states: ViewStateBatch::default(),
+            view_metrics: Vec::new(),
         },
     };
     walk.request(request)?;
@@ -487,10 +450,10 @@ struct Walk<'a, B: SampleBuilder> {
     /// The decoder's collector-state series ([`Decoder`]).
     state_series: &'a mut SeriesCache<u32>,
     state_series_handles: &'a mut Vec<B::Series>,
-    /// Each series' place in `decoded.view_states`: by view index and
-    /// index in `state_series_handles`, its index in the view's series.
+    /// Each series' place in `decoded.view_metrics`: by metric index and
+    /// index in `state_series_handles`, its index in the metric's series.
     series_of_state: HashMap<(usize, u32), usize>,
-    /// Each view metric's place in `decoded.view_states`, by its name and
+    /// Each view metric's place in `decoded.view_metrics`, by its name and
     /// encoded metadata: a view's metric repeated under other resources
     /// (one a pod) is found without parsing its metadata again.
     view_of_metadata: HashMap<Box<[u8]>, usize>,
@@ -579,7 +542,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
             while let Some((field, _)) = reader.field()? {
                 points += usize::from(field == 1);
             }
-            self.decoded.view_states.views[view].series.reserve(points);
+            self.decoded.view_metrics[view].series.reserve(points);
             self.series_of_state.reserve(points);
             let mut reader = Reader::new(data);
             while let Some((field, value)) = reader.field()? {
@@ -813,10 +776,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
 }
 
 impl<B: SampleBuilder> Walk<'_, B> {
-    /// The index in `decoded.view_states` of the view metric `name`'s
-    /// `metadata` (encoded `KeyValue`s) names, added on first sight; `None`
-    /// for a metric whose metadata names no view (none of the identity
-    /// keys).
+    /// The index in `decoded.view_metrics` of metric `name` with
+    /// `metadata` (encoded `KeyValue`s), added on first sight; `None` for a
+    /// metric whose metadata has no view identity key.
     fn view_of(&mut self, name: &str, metadata: &[&[u8]]) -> Result<Option<usize>, OtlpError> {
         let mut seen = Vec::with_capacity(
             name.len() + metadata.iter().map(|entry| 4 + entry.len()).sum::<usize>(),
@@ -829,86 +791,34 @@ impl<B: SampleBuilder> Walk<'_, B> {
         if let Some(&index) = self.view_of_metadata.get(&seen[..]) {
             return Ok(Some(index));
         }
-        let index = self.parse_view_of(name, metadata)?;
-        if let Some(index) = index {
-            self.view_of_metadata.insert(seen.into(), index);
-        }
-        Ok(index)
-    }
-
-    /// [`Self::view_of`] for metadata not seen before in the request.
-    fn parse_view_of(
-        &mut self,
-        name: &str,
-        metadata: &[&[u8]],
-    ) -> Result<Option<usize>, OtlpError> {
-        let (mut plan_id, mut node_id, mut key, mut selection, mut instance_id) =
-            (None, None, None, None, None);
-        for entry in metadata {
-            let (entry_key, value) = key_value(entry)?;
-            match entry_key {
-                PLAN_ID => plan_id = Some(value.label_text().into_owned()),
-                NODE_ID => node_id = Some(value.label_text().into_owned()),
-                VIEW_STATE_KEY => key = Some(value.label_text().into_owned()),
-                VIEW_SELECTION => selection = Some(value.label_text().into_owned()),
-                COLLECTOR_INSTANCE_ID => instance_id = Some(value.label_text().into_owned()),
-                _ => {}
-            }
-        }
-        if plan_id.is_none() && node_id.is_none() && key.is_none() && selection.is_none() {
+        let entries = metadata
+            .iter()
+            .map(|entry| key_value(entry))
+            .collect::<Result<Vec<_>, _>>()?;
+        // A metric with other metadata is a raw one: nothing is copied.
+        if !entries
+            .iter()
+            .any(|(key, _)| matches!(*key, PLAN_ID | NODE_ID | VIEW_STATE_KEY | VIEW_SELECTION))
+        {
             return Ok(None);
         }
-        let refused = |reason: String| OtlpError::ViewIdentity {
-            metric: name.to_string(),
-            reason,
-        };
-        let missing = |key: &str| refused(format!("no {key} in the metric's metadata"));
-        let plan_id = plan_id
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| missing(PLAN_ID))?;
-        let node_id: usize = node_id
-            .ok_or_else(|| missing(NODE_ID))?
-            .parse()
-            .map_err(|e| refused(format!("{NODE_ID}: {e}")))?;
-        let match_key = ViewMatchKey::from_metadata_texts(
-            &key.ok_or_else(|| missing(VIEW_STATE_KEY))?,
-            &selection.ok_or_else(|| missing(VIEW_SELECTION))?,
-        )
-        .map_err(refused)?;
-        let collector_instance_id: u64 = instance_id
-            .ok_or_else(|| missing(COLLECTOR_INSTANCE_ID))?
-            .parse()
-            .map_err(|e| refused(format!("{COLLECTOR_INSTANCE_ID}: {e}")))?;
-        if !name
-            .strip_suffix(&view_metric_name("", node_id as u64))
-            .is_some_and(|source| !source.is_empty())
-        {
-            return Err(refused(format!(
-                "the name is not <source metric>{VIEW_NAME_INFIX}{node_id}"
-            )));
-        }
-        let views = &mut self.decoded.view_states.views;
-        if let Some(index) = views.iter().position(|view| {
-            view.node_id == node_id
-                && view.collector_instance_id == collector_instance_id
-                && view.plan_id == plan_id
-                && view.match_key == match_key
-        }) {
-            return Ok(Some(index));
-        }
-        views.push(CollectorViewStates {
-            plan_id,
-            node_id,
-            match_key,
-            collector_instance_id,
+        let texts = entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.label_text().into_owned()))
+            .collect();
+        self.decoded.view_metrics.push(CollectorViewMetric {
+            name: name.to_string(),
+            metadata: texts,
             series: Vec::new(),
         });
-        Ok(Some(views.len() - 1))
+        let index = self.decoded.view_metrics.len() - 1;
+        self.view_of_metadata.insert(seen.into(), index);
+        Ok(Some(index))
     }
 
     /// An encoded data point of `kind` of the view metric `name` (over
-    /// `source_metric`), view `view` of `decoded.view_states`: one series'
-    /// state in one window.
+    /// `source_metric`), metric `view` of `decoded.view_metrics`: one
+    /// series' state in one window.
     fn state_point(
         &mut self,
         resource: &ResourceLabels,
@@ -959,11 +869,6 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 reason: format!("a point has no {STATE_ATTRIBUTE} bytes"),
             });
         };
-        let (sequence, state_bytes) =
-            unframe_sequence(framed).map_err(|reason| OtlpError::ViewIdentity {
-                metric: name.to_string(),
-                reason: format!("{STATE_ATTRIBUTE}: {reason}"),
-            })?;
         if self.decoded.samples.len() >= self.max_points {
             return Err(OtlpError::TooManyPoints(self.point_limit));
         }
@@ -996,23 +901,22 @@ impl<B: SampleBuilder> Walk<'_, B> {
             }
         };
         let handles = &*self.state_series_handles;
-        let series = &mut self.decoded.view_states.views[view].series;
+        let series = &mut self.decoded.view_metrics[view].series;
         let index = *self
             .series_of_state
             .entry((view, handle))
             .or_insert_with(|| {
-                series.push(CollectorSeriesStates {
+                series.push(CollectorPointSeries {
                     series: handles[handle as usize],
                     // Almost always one state a series in a request.
-                    states: Vec::with_capacity(1),
+                    points: Vec::with_capacity(1),
                 });
                 series.len() - 1
             });
-        series[index].states.push(WindowState {
+        series[index].points.push(CollectorStatePoint {
             window_start_ms: (start_nanos / 1_000_000) as i64,
             window_end_ms: (time_nanos / 1_000_000) as i64,
-            state_bytes: state_bytes.to_vec(),
-            sequence,
+            framed_state: framed.to_vec(),
         });
         Ok(())
     }

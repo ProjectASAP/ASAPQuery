@@ -250,6 +250,7 @@ fn decoders_give_the_same_series_and_samples() {
             &limits,
         )
         .unwrap()
+        .request
         .samples,
     );
     // The OTLP request lists the same series and samples in the same order.

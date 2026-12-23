@@ -1,6 +1,7 @@
 //! Collector views (docs/design/collector-sketch-ingest.md, §6): views of the
 //! installed plan a collector builds, whose windowed states arrive over
-//! OTLP ([`common::ViewStateBatch`]) instead of being computed here.
+//! OTLP ([`ViewStateBatch`], read from the OTLP adapter's view metrics by
+//! [`view_states_of`]) instead of being computed here.
 //!
 //! A state goes through three steps:
 //!
@@ -54,7 +55,7 @@ use asap_executor::planner::summary_type::ExactKind;
 use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
-use common::{CollectorViewStates, ViewStateBatch, MAX_TIME_MS};
+use common::MAX_TIME_MS;
 use internal_metrics::Metrics;
 use storage::persist::Asapv1Decoder;
 use storage::series_ids::Series;
@@ -63,6 +64,12 @@ use storage::store::ColumnKind;
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
 
 mod staging;
+mod view_states;
+
+pub use view_states::{
+    view_states_of, CollectorSeriesStates, CollectorViewStates, ViewIdentityError, ViewStateBatch,
+    WindowState,
+};
 
 pub(crate) use staging::{ArrivedState, StagedState, Staging};
 
@@ -455,7 +462,7 @@ impl CollectorViews {
                 metrics.collector_states.rejected(installed, reason, count);
                 self.log_rejection(installed, reason, detail);
             };
-            let count = |series: &[common::CollectorSeriesStates<&'static Series>]| -> u64 {
+            let count = |series: &[CollectorSeriesStates<&'static Series>]| -> u64 {
                 series.iter().map(|s| s.states.len() as u64).sum()
             };
             let Some(node_id) = installed else {
@@ -474,7 +481,7 @@ impl CollectorViews {
             };
             let view = &self.views[&node_id];
             // Whether `record` is of one of the view's windows up to now.
-            let of_a_window = |record: &common::WindowState| {
+            let of_a_window = |record: &WindowState| {
                 let end_ms = record.window_end_ms;
                 end_ms.rem_euclid(view.width_ms) == 0
                     && record.window_start_ms == end_ms - view.width_ms
@@ -483,7 +490,7 @@ impl CollectorViews {
             };
             // A state rejected past the window check leaves its window
             // without its series: the window is incomplete.
-            let window_of = |record: &common::WindowState| ClosedWindow {
+            let window_of = |record: &WindowState| ClosedWindow {
                 group: view.group,
                 end_ms: record.window_end_ms,
             };

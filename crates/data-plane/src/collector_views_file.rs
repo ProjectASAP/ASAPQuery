@@ -109,3 +109,30 @@ fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
         .and_then(|dir| dir.sync_all())
         .with_context(|| format!("syncing {}", dir.display()))
 }
+
+/// `flag`'s OTLP label options with collector-views `file`: the file's
+/// promoted resource attributes, which the collector labels its states'
+/// series by, so raw samples are labelled alike. `Err` when `flag` names
+/// other attributes (in any order); none means the file's.
+pub fn otlp_label_options(
+    flag: otlp::LabelOptions,
+    file: &CollectorViewsFile,
+) -> Result<otlp::LabelOptions, String> {
+    let promoted = &file.promote_resource_attributes;
+    let named = &flag.promote_resource_attributes;
+    let set = |names: &[String]| {
+        names
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    if !named.is_empty() && set(named) != set(promoted) {
+        return Err(format!(
+            "--otlp-promote-resource-attributes {named:?} differs from the collector-views \
+             file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
+        ));
+    }
+    Ok(otlp::LabelOptions {
+        promote_resource_attributes: promoted.clone(),
+    })
+}

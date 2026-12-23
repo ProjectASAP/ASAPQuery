@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use precompute::collector::{view_states_of, ViewStateBatch};
 use prometheus_remote_write::{Decoder, Limits, RemoteWriteError, SampleBuilder};
 use storage::series_ids::{intern_pairs, Series};
 use storage::store::RawSample;
@@ -35,20 +36,26 @@ pub fn decode_victoriametrics_samples(
     DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
 }
 
-/// An OTLP request's samples and collector view states, decoded.
-pub type OtlpDecoded = otlp::Decoded<RawSample, &'static Series>;
+/// An OTLP request decoded: what the adapter decoded (its samples, the
+/// points it rejected; its view metrics taken out), and those view
+/// metrics read as collector view states.
+pub struct OtlpDecoded {
+    pub request: otlp::Decoded<RawSample, &'static Series>,
+    pub view_states: ViewStateBatch<&'static Series>,
+}
 
-/// The samples of an OTLP metrics body ([`otlp::Decoder::decode`]), each
-/// point's series interned, within Remote Write's decompressed size and
-/// sample limits, with the points it rejected and dropped.
-/// `content_encoding` is the request's `Content-Encoding`. Each thread
-/// keeps its own decoder, as [`decode_samples`] does.
+/// The samples and collector view states of an OTLP metrics body
+/// ([`otlp::Decoder::decode`], then [`view_states_of`]), each point's
+/// series interned, within Remote Write's decompressed size and sample
+/// limits, with the points it rejected and dropped. `content_encoding` is
+/// the request's `Content-Encoding`. `Err` with why the body is refused.
+/// Each thread keeps its own decoder, as [`decode_samples`] does.
 pub fn decode_otlp_samples(
     body: &[u8],
     content_encoding: Option<&str>,
     options: &otlp::LabelOptions,
     limits: &Limits,
-) -> Result<OtlpDecoded, otlp::OtlpError> {
+) -> Result<OtlpDecoded, String> {
     thread_local! {
         static DECODER: RefCell<otlp::Decoder<Interned>> = RefCell::new(otlp::Decoder::new(Interned));
     }
@@ -56,10 +63,18 @@ pub fn decode_otlp_samples(
         max_decompressed_bytes: limits.max_decompressed_bytes,
         max_points: limits.max_samples,
     };
-    DECODER.with(|decoder| {
-        decoder
-            .borrow_mut()
-            .decode(body, content_encoding, options, &limits)
+    let mut request = DECODER
+        .with(|decoder| {
+            decoder
+                .borrow_mut()
+                .decode(body, content_encoding, options, &limits)
+        })
+        .map_err(|error| error.to_string())?;
+    let view_states = view_states_of(std::mem::take(&mut request.view_metrics))
+        .map_err(|error| error.to_string())?;
+    Ok(OtlpDecoded {
+        request,
+        view_states,
     })
 }
 

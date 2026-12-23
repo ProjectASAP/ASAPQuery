@@ -1837,7 +1837,10 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     file.promote_resource_attributes = promoted.to_vec();
     let promotes = |flag: &[&str]| {
         let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
-        otlp::LabelOptions::from_flag(&flag).with_views_file(&file)
+        data_plane::collector_views_file::otlp_label_options(
+            otlp::LabelOptions::from_flag(&flag),
+            &file,
+        )
     };
     for flag in [&[][..], &["host.name", "deployment.environment"]] {
         assert_eq!(

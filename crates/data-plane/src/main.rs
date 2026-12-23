@@ -386,8 +386,7 @@ async fn main() -> anyhow::Result<()> {
     let mut otlp_label_options =
         otlp::LabelOptions::from_flag(&args.otlp_promote_resource_attributes);
     if let Some(file) = &views_file {
-        otlp_label_options = otlp_label_options
-            .with_views_file(file)
+        otlp_label_options = collector_views_file::otlp_label_options(otlp_label_options, file)
             .map_err(anyhow::Error::msg)?;
     }
     let forward_timeout = Duration::from_secs(args.forward_timeout_seconds);

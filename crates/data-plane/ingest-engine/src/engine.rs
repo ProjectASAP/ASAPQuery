@@ -40,7 +40,7 @@ use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
-use common::{InstallError, InstalledPlan, ViewStateBatch};
+use common::{InstallError, InstalledPlan};
 use internal_metrics::{Metrics, PushMetrics, Timer};
 use storage::memory_budget::serve_view_cache;
 use storage::persist::ViewFiles;
@@ -54,7 +54,7 @@ use tokio::sync::oneshot;
 
 use crate::collector::{
     outcome, ArrivedState, CheckedStates, CollectorStateIngestReport, CollectorViewOptions,
-    CollectorViews, StagedState, Staging,
+    CollectorViews, StagedState, Staging, ViewStateBatch,
 };
 use crate::ingestion::{
     ClockReading, ClosedWindow, Computed, Ingestion, IngestionOptions, IngestionStats, Precompute,

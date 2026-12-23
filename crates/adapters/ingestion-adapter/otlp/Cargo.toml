@@ -8,11 +8,12 @@ edition.workspace = true
 # adapter: it never sees an engine or a store. It depends on `prometheus-remote-write`, for the caller's
 # sample types (`SampleBuilder`), the in-place protobuf reader and the
 # series cache its decoder shares, on `common`, for the collector view
-# states it decodes (`ViewStateBatch`), and on `asap-collector-contract`,
-# the collector's wire format.
+# metrics it decodes (`CollectorViewMetric`), and on
+# `asap-collector-contract`, for the OTLP -> Prometheus label rules and the
+# view metadata and state key names.
 [dependencies]
-# The collector view metadata keys, sequence frame and OTLP -> Prometheus
-# label rules shared with the collector.
+# The OTLP -> Prometheus label rules shared with the collector, and the key
+# names that mark a view metric and its states.
 asap-collector-contract.workspace = true
 common.workspace = true
 prometheus_remote_write.workspace = true

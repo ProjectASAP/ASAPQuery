@@ -136,17 +136,12 @@ type Exception = (&'static str, &'static str);
 /// The forbidden edges the workspace has today, each with its reason and the
 /// step that removes it (the table in docs/design/repo-layout.md).
 const EXCEPTIONS: &[Exception] = &[
-    // The collector view-state types (`ViewStateBatch`), which the OTLP
-    // adapter builds, live in `common`. Removed by A3: they move to the
-    // ingest engine's collector module with the decoding.
-    ("common", "asap-collector-contract"),
-    // The OTLP adapter decodes collector-built view states inside OTLP
-    // requests. Removed by A3: view-key and state decoding move to the
-    // ingest engine's collector module; the adapter hands over raw payloads.
+    // The OTLP adapter labels every point by the OTLP -> Prometheus rules it
+    // shares with the collector, and names a view metric and its states by
+    // the contract's metadata and state keys; the view identity and the
+    // state sequence frames are the ingest engine's to read. Kept until the
+    // label rules and key names have a crate of their own.
     ("otlp", "asap-collector-contract"),
-    // The planner integration uses the collector view-key format from the
-    // OTLP adapter. Removed by A3.
-    ("control_plane", "otlp"),
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: ASAPPlanner encodes and decodes each
     // state type, and the store keeps bytes.

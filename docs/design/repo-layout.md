@@ -168,9 +168,7 @@ needed, so the list only shrinks:
 
 | Edge | Why it exists | Removed when |
 |---|---|---|
-| `common` → `asap-collector-contract` | the collector view-state types (`ViewStateBatch`), which the OTLP adapter builds, live in `common` | view-state decoding moves to the ingest engine's collector module, and these types with it |
-| `otlp` → `asap-collector-contract` | the adapter decodes collector-built view states inside OTLP requests | view-key and state decoding move to the ingest engine's collector module; the adapter hands over raw payloads |
-| `control_plane` → `otlp` | the planner integration uses the collector view-key format | as above |
+| `otlp` → `asap-collector-contract` | the adapter labels every point by the OTLP → Prometheus rules it shares with the collector, and finds a view metric and its states by the contract's metadata and state key names | those rules and names get a crate of their own |
 | `storage` → `asap_sketchlib` | the store encodes sketch states itself, naming executor kernels and sketch types | ASAPPlanner encodes and decodes each state type, and the store keeps bytes |
 | `elastic_http` (the crate) | Elasticsearch routes; Elasticsearch DSL is out of v1 | the crate is deleted |
 
