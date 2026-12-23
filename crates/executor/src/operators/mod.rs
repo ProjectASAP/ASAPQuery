@@ -47,6 +47,10 @@ pub use sort::SortKey;
 pub use sql_window::SqlWindowSpec;
 pub use summary::{RowWeight, SummaryEvaluation};
 pub(crate) use time_range::TUMBLING_WINDOW_END_COLUMN;
+fn is_zero_ms(ms: &i64) -> bool {
+    *ms == 0
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Kind {
     #[serde(skip)]
@@ -58,6 +62,10 @@ enum Kind {
     EvaluationTime,
     ScopeTimestamp {
         columns: Vec<Option<usize>>,
+        /// How much later than the run's time the rows are stamped
+        /// ([`Operator::stamped_later_by`]); 0 by default.
+        #[serde(default, skip_serializing_if = "is_zero_ms")]
+        stamped_later_by_ms: i64,
     },
     CurrentSeries {
         identity: usize,

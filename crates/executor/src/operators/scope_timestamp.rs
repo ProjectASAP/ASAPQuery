@@ -64,10 +64,39 @@ impl Operator {
             return Err(invalid("temporal output drops an input column"));
         }
         Ok(Self {
-            kind: Kind::ScopeTimestamp { columns },
+            kind: Kind::ScopeTimestamp {
+                columns,
+                stamped_later_by_ms: 0,
+            },
             inputs: vec![input],
             output,
         })
+    }
+
+    /// This run-time stamp, `shift_ms` later: the states of a tumbling-window
+    /// chain refreshed in an ingestion run over `TimeShift`s summing to
+    /// `shift_ms`, stamped at the time its readers read the window, as a
+    /// chain built for its readers stamps its windows
+    /// ([`Self::with_tumbling_window_ends`]). Example: the window ending at
+    /// 3h 1m of a chain over `TimeShift(2m)` is stamped 3h 3m. An error for
+    /// any other operator, or for a stamp copied from an input column.
+    pub(crate) fn stamped_later_by(mut self, shift_ms: i64) -> Result<Self, Error> {
+        let copies_a_column = self
+            .output
+            .time_index
+            .is_some_and(|time| matches!(&self.kind, Kind::ScopeTimestamp { columns, .. } if columns.get(time).copied().flatten().is_some()));
+        let Kind::ScopeTimestamp {
+            stamped_later_by_ms,
+            ..
+        } = &mut self.kind
+        else {
+            return Err(invalid("only a run-time stamp is stamped later"));
+        };
+        if copies_a_column && shift_ms != 0 {
+            return Err(invalid("a stamp copied from a window end is not moved"));
+        }
+        *stamped_later_by_ms = shift_ms;
+        Ok(self)
     }
 }
 
@@ -76,7 +105,11 @@ pub(super) fn execute<'a>(
     mut inputs: Vec<Input<'a, Batch>>,
     context: RunContext,
 ) -> Result<OutputStream<'a, Batch>, Error> {
-    let Kind::ScopeTimestamp { columns } = &operator.kind else {
+    let Kind::ScopeTimestamp {
+        columns,
+        stamped_later_by_ms,
+    } = &operator.kind
+    else {
         return Err(invalid("scope timestamp operator required"));
     };
     let input = inputs
@@ -88,7 +121,9 @@ pub(super) fn execute<'a>(
         Scope::Query {
             evaluation_time_ms, ..
         } => evaluation_time_ms,
-    };
+    }
+    .checked_add(*stamped_later_by_ms)
+    .ok_or_else(|| invalid("stamped time overflows Int64"))?;
     // Columns are shared, not copied; only the timestamp column is new.
     Ok(input
         .map(move |batch| {

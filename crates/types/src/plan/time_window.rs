@@ -422,16 +422,72 @@ pub fn windows_readers_need<P: TimeIndexedPlan>(
 /// directly or through a query-time chain of 1-minute windows; through an
 /// ingestion-time chain of 1-minute windows, `m` is read back 1 minute. A
 /// stored `TimeShift(1h)` read by `TimeRange(5m)` is read back 1h + 5m.
+///
+/// A tumbling-window chain stored at ingestion time over `TimeShift`s
+/// summing to `s` keeps each window for the span of data it summarizes,
+/// `s` before the time its readers read it ([`shift_ms_below_chain`]), so
+/// its rows are read back `s` further: `sum_over_time(m[5m] offset 2m)`
+/// through a stored 1-minute chain over `TimeShift(2m)` reads the chain
+/// back 7 minutes.
 pub fn read_back_ms<P: TimeIndexedPlan>(
     plan: &P,
     producer: P::Node,
     span_ms: impl Fn(P::Node) -> u64,
 ) -> Option<u64> {
+    let stored_chain_shift_ms = match (
+        plan.operator_of(producer),
+        plan.input_time_access(producer).reads,
+    ) {
+        (
+            Operator::ASAP(ASAPOp::SummaryTumblingWindowChain { .. }),
+            InputRows::LastWindow { .. },
+        ) => u64::try_from(shift_ms_below_chain(plan, producer)?).unwrap_or(0),
+        _ => 0,
+    };
     windows_readers_need(plan, producer)?
         .into_iter()
         .try_fold(0_u64, |most, (reader, window)| {
-            Some(most.max(window.reaches_back_ms().checked_add(span_ms(reader))?))
+            Some(
+                most.max(
+                    window
+                        .reaches_back_ms()
+                        .checked_add(span_ms(reader))?
+                        .checked_add(stored_chain_shift_ms)?,
+                ),
+            )
         })
+}
+
+/// How much earlier than its readers a tumbling-window chain `chain`
+/// reads its input: the sum of the offsets of the `TimeShift`s below it,
+/// walking down its first input through every node that passes its input
+/// rows on with their own times: any node that reads what its readers
+/// read ([`InputRows::WhatItsReadersRead`]: a query-time `TimeShift`, a
+/// query-time chain, a key-selecting semi-join), and a `Filter`. 0 when
+/// none is below it, or below an `@`-anchored shift (it evaluates its
+/// input at its own time). `None` when the sum overflows. One rule for the
+/// executor (the window a chain builds and the stamps of its windows) and
+/// the retention of a stored chain ([`read_back_ms`]).
+///
+/// Example: a chain over `Filter` over `TimeShift(30s)` over
+/// `TimeShift(1m)` over a `Scan`: 90,000.
+pub fn shift_ms_below_chain<P: TimeIndexedPlan>(plan: &P, chain: P::Node) -> Option<i64> {
+    let mut shift_ms = 0_i64;
+    let mut below = plan.inputs_of(chain).first().copied();
+    while let Some(node) = below {
+        let access = plan.input_time_access(node);
+        let passes_rows = access.reads == InputRows::WhatItsReadersRead
+            || matches!(
+                plan.operator_of(node),
+                Operator::NonASAP(NonASAPOp::Filter { .. })
+            );
+        if !passes_rows {
+            break;
+        }
+        shift_ms = shift_ms.checked_add(access.shifts_back_ms)?;
+        below = plan.inputs_of(node).first().copied();
+    }
+    Some(shift_ms)
 }
 
 /// The sum of the offsets of the `TimeShift`s directly below `node`, each

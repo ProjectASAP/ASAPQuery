@@ -31,11 +31,15 @@ impl TryFrom<UncheckedOperator> for Operator {
             Kind::Source(_) => return Err(invalid("physical plans cannot serialize live sources")),
             Kind::EvaluationTime => Operator::evaluation_time(),
             Kind::Constant { value, dtype } => Operator::scalar(value, dtype)?,
-            Kind::ScopeTimestamp { columns } => {
+            Kind::ScopeTimestamp {
+                columns,
+                stamped_later_by_ms,
+            } => {
                 // The time column copies an input column when stamped with
                 // its rows' window ends.
                 let window_end = output.time_index.and_then(|time| *columns.get(time)?);
                 Operator::window_end_timestamp(input(0)?, output.clone(), window_end)?
+                    .stamped_later_by(stamped_later_by_ms)?
             }
             Kind::Union => Operator::union(input(0)?, inputs.len())?,
             Kind::CurrentSeries {

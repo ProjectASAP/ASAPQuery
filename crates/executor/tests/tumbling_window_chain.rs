@@ -451,14 +451,28 @@ fn a_time_shift_at_end_evaluates_its_input_at_the_requests_end() {
 /// per-job sum over `TimeRange(5m)` over the same shift). With
 /// `chain_is_unbound_view`, the chain is an ingestion-time view the run
 /// does not bind, so it is built for its readers, as a query-time chain
-/// is. Returns (through the chain, raw scan).
+/// is. With `filter_above_shift`, the chain reads the shift through a
+/// `Filter` that keeps every row. Returns (through the chain, raw scan).
 fn chain_over_shift_and_raw_scan_answers(
     shift_ms: i64,
     chain_is_unbound_view: bool,
+    filter_above_shift: bool,
     evaluation_time_ms: i64,
 ) -> (BTreeMap<String, f64>, BTreeMap<String, f64>) {
+    let shifted_rows = || {
+        let shifted = shift(shift_ms, None, scan());
+        match filter_above_shift {
+            true => node(Operator::NonASAP(NonASAPOp::Filter {
+                pred: planner_types::ir::Predicate(planner_types::ir::ScalarExpr::Literal(
+                    planner_types::ir::scalar::ScalarValue::Boolean(true),
+                )),
+                child: shifted,
+            })),
+            false => shifted,
+        }
+    };
     let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
-        child: shift(shift_ms, None, scan()),
+        child: shifted_rows(),
         summary_type: sum(),
         input: SummaryUpdate::column(ColumnRef::SampleValue),
         reduction: Reduction::by(vec![0]),
@@ -514,6 +528,7 @@ fn a_chain_built_for_its_readers_over_a_time_shift_reads_the_shifted_window() {
                 let (through_chain, raw_scan) = chain_over_shift_and_raw_scan_answers(
                     shift_ms,
                     chain_is_unbound_view,
+                    false,
                     evaluation_time_ms,
                 );
                 let case = format!(
@@ -529,6 +544,314 @@ fn a_chain_built_for_its_readers_over_a_time_shift_reads_the_shifted_window() {
                 );
                 assert_eq!(through_chain, raw_scan, "{case}");
             }
+        }
+    }
+}
+
+/// A chain of 1-minute windows (exact sum per job) over `TimeShift(shift_ms)`.
+fn chain_over_shift(shift_ms: i64) -> Rc<OperatorNode> {
+    node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+        child: shift(shift_ms, None, scan()),
+        summary_type: sum(),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+        tumbling_window_width_ms: MINUTE_MS as u64,
+    }))
+}
+
+/// The finalized sum per job of the windows `windows` selects.
+fn merged_sum(windows: Rc<OperatorNode>) -> Rc<OperatorNode> {
+    finalized_sum(node(Operator::ASAP(ASAPOp::SummaryMerge {
+        children: vec![windows],
+        group_by: None,
+    })))
+}
+
+/// The answers of `roots` at `evaluation_time_ms`, with `stored` (chains
+/// and wider levels, narrowest first) materialized at ingestion time and
+/// bound, refreshed as a runtime refreshes them: one ingestion run per
+/// window of each one's refresh window (`PhysicalASAPDAG::refresh_window`)
+/// over the last half hour, its states appended to the store with the span
+/// of raw data they summarize. Each view keeps the retention the planner
+/// sizes for it, how far back its readers read it
+/// (`time_window::read_back_ms`). An error when the plan does not compile.
+fn answers_from_stored_views(
+    roots: &[Rc<OperatorNode>],
+    stored: &[Rc<OperatorNode>],
+    evaluation_time_ms: i64,
+) -> Result<Vec<BTreeMap<String, f64>>, String> {
+    let query_roots: Vec<QueryRoot> = roots.iter().cloned().map(QueryRoot::Operator).collect();
+    let (mut dag, nodes) =
+        planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(
+            &query_roots,
+        )
+        .unwrap();
+    let stored_ids: Vec<PhysicalASAPNodeId> =
+        stored.iter().map(|view| id_of(&nodes, view)).collect();
+    views_at(
+        &mut dag,
+        &stored_ids.iter().map(|&id| id as u64).collect::<Vec<_>>(),
+    )
+    .map_err(|error| error.to_string())?;
+    for &id in &stored_ids {
+        let read_back_ms =
+            planner_types::plan::time_window::read_back_ms(&dag, id, |_| 0).expect("bounded");
+        dag.nodes
+            .iter_mut()
+            .find(|node| node.id == id)
+            .unwrap()
+            .retention_ms = Some(read_back_ms);
+    }
+    let views = dag
+        .materialized_views()
+        .map_err(|error| error.to_string())?;
+    let root_ids: Vec<u64> = roots
+        .iter()
+        .map(|root| id_of(&nodes, root) as u64)
+        .collect();
+    let query = compile(&dag, &views, &root_ids).map_err(|error| error.to_string())?;
+    let mut store = Arc::new(store_with_samples());
+    for &id in &stored_ids {
+        let view = views.iter().find(|view| view.node_id == id).unwrap();
+        let refresh_window = dag.refresh_window(id).unwrap();
+        let bound: Vec<_> = views
+            .iter()
+            .filter(|other| view.inputs.materialized_views.contains(&other.node_id))
+            .cloned()
+            .collect();
+        let refresh = compile(&dag, &bound, &[id as u64]).map_err(|error| error.to_string())?;
+        let schema = Arc::new(
+            dag.nodes
+                .iter()
+                .find(|node| node.id == id)
+                .unwrap()
+                .output_schema
+                .clone(),
+        );
+        let width_ms = refresh_window.width_ms as i64;
+        let last_end_ms = evaluation_time_ms - refresh_window.phase_ms as i64;
+        for k in (0..30 * MINUTE_MS / width_ms).rev() {
+            let window_end_ms = last_end_ms - k * width_ms;
+            let context = RunContext::new(
+                Scope::Ingestion {
+                    window_start_ms: window_end_ms - width_ms,
+                    window_end_ms,
+                },
+                Limits::default(),
+            )
+            .unwrap();
+            let rows = {
+                let refresh = refresh.instantiate(store.clone()).unwrap();
+                run(&refresh, &[id as u64], context).remove(0)
+            };
+            Arc::get_mut(&mut store)
+                .unwrap()
+                .append_materialized_view(
+                    view,
+                    (window_end_ms - width_ms, window_end_ms),
+                    vec![Batch::try_new(schema.clone(), rows).unwrap()],
+                )
+                .unwrap();
+        }
+    }
+    let context = RunContext::new(Scope::Query { evaluation_time_ms }, Limits::default()).unwrap();
+    let query = query.instantiate(store).unwrap();
+    let outputs =
+        crate::common::run_roots(&query, &root_ids, context).map_err(|error| error.to_string())?;
+    Ok(outputs
+        .into_iter()
+        .map(|batches| sums_of(batches.iter().flat_map(Batch::to_rows).collect()))
+        .collect())
+}
+
+/// The raw-scan plan's answer to `sum_over_time(latency[5m] offset
+/// <shift_ms>)` at `evaluation_time_ms`, checked against the sums computed
+/// directly over the raw samples.
+fn raw_scan_answer(shift_ms: i64, evaluation_time_ms: i64) -> BTreeMap<String, f64> {
+    let (_, raw_scan) =
+        chain_over_shift_and_raw_scan_answers(shift_ms, false, false, evaluation_time_ms);
+    assert_eq!(
+        raw_scan,
+        direct_sums(
+            evaluation_time_ms - shift_ms - 5 * MINUTE_MS,
+            evaluation_time_ms - shift_ms
+        )
+    );
+    raw_scan
+}
+
+// A chain of 1-minute windows stored at ingestion time over `TimeShift(s)`
+// (#1704), with `s` below, equal to and above the window width and at
+// refresh phases 0 and 30 s, read by `TimeRange(5m)` at whole-minute and
+// other evaluation times, with the retention the planner sizes: the query
+// reads the raw window `(T - s - 5m, T - s]`. The chain's windows are
+// refreshed at phase `s mod 60 s` and each is read at its shifted end, so
+// the merged windows are those five, and the view keeps them (its
+// retention reaches `s` further back). Before the fix, the windows were
+// stamped at their raw ends, and the query merged the windows of the
+// unshifted `(T - 5m, T]` (`a` = 1140 at T = 3h50m with s = 120 s, where
+// the raw scan answers 1130). Each answer equals the raw-scan plan's.
+#[test]
+fn a_stored_chain_over_a_time_shift_answers_the_shifted_window() {
+    for shift_ms in [2 * MINUTE_MS, 90_000, MINUTE_MS, 30_000, 150_000, 330_000] {
+        for evaluation_time_ms in [3 * HOUR_MS + 50 * MINUTE_MS, 4 * HOUR_MS - 15_000] {
+            let chain = chain_over_shift(shift_ms);
+            let root = merged_sum(range(5 * MINUTE_MS, chain.clone()));
+            let case = format!("shift {shift_ms} ms, T {evaluation_time_ms}");
+            let answers = answers_from_stored_views(&[root], &[chain], evaluation_time_ms)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(
+                answers[0],
+                raw_scan_answer(shift_ms, evaluation_time_ms),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// A chain of `width_ms` windows (exact sum per job) over
+/// `TimeShift(shift_ms)`.
+fn chain_of_width_over_shift(width_ms: i64, shift_ms: i64) -> Rc<OperatorNode> {
+    node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+        child: shift(shift_ms, None, scan()),
+        summary_type: sum(),
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+        tumbling_window_width_ms: width_ms as u64,
+    }))
+}
+
+// Stored chains of 5-minute and 1-minute windows over `TimeShift(2m)`,
+// levels of a 5-minute `TimeRangeCover`, each also read by a
+// `TimeRange(5m)`: each view is read for the union of its readers'
+// windows, 2 minutes further back, and the cover selects the windows by
+// their shifted ends as the ranges do, so all three answer the raw-scan
+// plan's sum. Read by the cover alone, the store would be read by the
+// cover's window ends, which are not the spans the store keeps: that plan
+// is refused.
+#[test]
+fn covers_over_stored_chains_over_a_time_shift() {
+    let shift_ms = 2 * MINUTE_MS;
+    let evaluation_time_ms = 3 * HOUR_MS + 50 * MINUTE_MS;
+    let cover = |wide: &Rc<OperatorNode>, narrow: &Rc<OperatorNode>| {
+        merged_sum(node(Operator::NonASAP(NonASAPOp::TimeRangeCover {
+            offset_ms: 0,
+            range: Duration::from_millis(5 * MINUTE_MS as u64),
+            levels: vec![wide.clone(), narrow.clone()],
+        })))
+    };
+    let (wide, narrow) = (
+        chain_of_width_over_shift(5 * MINUTE_MS, shift_ms),
+        chain_over_shift(shift_ms),
+    );
+    let roots = [
+        cover(&wide, &narrow),
+        merged_sum(range(5 * MINUTE_MS, wide.clone())),
+        merged_sum(range(5 * MINUTE_MS, narrow.clone())),
+    ];
+    let answers = answers_from_stored_views(&roots, &[narrow, wide], evaluation_time_ms).unwrap();
+    let raw_scan = raw_scan_answer(shift_ms, evaluation_time_ms);
+    assert_eq!(answers, [raw_scan.clone(), raw_scan.clone(), raw_scan]);
+
+    let (wide, narrow) = (
+        chain_of_width_over_shift(5 * MINUTE_MS, shift_ms),
+        chain_over_shift(shift_ms),
+    );
+    let error = answers_from_stored_views(
+        &[cover(&wide, &narrow)],
+        &[narrow, wide],
+        evaluation_time_ms,
+    )
+    .expect_err("a cover alone over shifted stored chains is refused");
+    assert!(
+        error.contains("a time-range cover over a chain over a time shift"),
+        "{error}"
+    );
+}
+
+// A stored chain over `TimeShift(-2m)` read by `TimeRange(1m)` would be
+// read for data after the evaluation time: the plan is refused (by the
+// raw-data window check of the `Scan` below, before the chain's read).
+#[test]
+fn a_stored_chain_read_after_the_evaluation_time_is_refused() {
+    let chain = chain_over_shift(-2 * MINUTE_MS);
+    let root = merged_sum(range(MINUTE_MS, chain.clone()));
+    let error = answers_from_stored_views(&[root], &[chain], 3 * HOUR_MS)
+        .expect_err("a read after the evaluation time is refused");
+    assert!(
+        error.contains("read after the evaluation time") || error.contains("a negative offset"),
+        "{error}"
+    );
+}
+
+// 5-minute windows merged (`SummaryMergeWindows`) from a 1-minute chain
+// over `TimeShift(s)`, read by `TimeRange(10m)`: the wider windows are
+// refreshed at phase 0 and grouped from the epoch, which the narrower
+// windows' shifted ends do not line up with, so the plan is refused,
+// stored or built at query time, instead of answering `{}` or the wrong
+// windows (the raw scan answers `a` = 1705 at T = 3h50m with s = 5 min).
+#[test]
+fn wider_windows_merged_from_a_chain_over_a_time_shift_are_refused() {
+    for shift_ms in [5 * MINUTE_MS, 10 * MINUTE_MS, 30_000] {
+        let narrow = chain_over_shift(shift_ms);
+        let wide = node(Operator::ASAP(ASAPOp::SummaryMergeWindows {
+            child: narrow.clone(),
+            tumbling_window_width_ms: 5 * MINUTE_MS as u64,
+        }));
+        let root = merged_sum(range(10 * MINUTE_MS, wide.clone()));
+        let stored = answers_from_stored_views(
+            std::slice::from_ref(&root),
+            &[narrow, wide],
+            3 * HOUR_MS + 50 * MINUTE_MS,
+        )
+        .expect_err("stored wider windows over a shifted chain are refused");
+        assert!(
+            stored.contains("wider windows merged from a chain over a time shift"),
+            "{stored}"
+        );
+        let (dag, nodes) =
+            planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(
+                &[QueryRoot::Operator(root.clone())],
+            )
+            .unwrap();
+        let Err(error) = compile(&dag, &[], &[id_of(&nodes, &root) as u64]) else {
+            panic!("query-time wider windows over a shifted chain are refused");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("wider windows merged from a chain over a time shift"),
+            "{error}"
+        );
+    }
+}
+
+// A query-time chain reads `TimeShift(s)` through a `Filter` (#1704): a
+// `Filter` passes its rows on with their own times, so the shift still
+// moves the window the chain reads, and each answer equals the raw-scan
+// plan's over the same shift (the `Filter` keeps every row). Before, the
+// chain stopped looking for shifts at the `Filter` and kept the unshifted
+// window (`a` = 1190 at T = 4 h with s = 30 s, where the raw scan answers
+// 1185).
+#[test]
+fn a_chain_built_for_its_readers_reads_a_time_shift_through_a_filter() {
+    for shift_ms in [30_000, 2 * MINUTE_MS] {
+        {
+            let evaluation_time_ms = 4 * HOUR_MS;
+            let (through_chain, raw_scan) =
+                chain_over_shift_and_raw_scan_answers(shift_ms, false, true, evaluation_time_ms);
+            let case = format!("shift {shift_ms} ms");
+            assert_eq!(
+                raw_scan,
+                direct_sums(
+                    evaluation_time_ms - shift_ms - 5 * MINUTE_MS,
+                    evaluation_time_ms - shift_ms
+                ),
+                "{case}"
+            );
+            assert_eq!(through_chain, raw_scan, "{case}");
         }
     }
 }
