@@ -108,6 +108,7 @@ fn workload_of(
         requirements: QueryRequirements {
             accuracy: target.clone(),
             max_latency_ms: None,
+            exact_bounds: false,
         },
         predictability: Predictability::Predictable { known_at: None },
         range_evaluation: None,

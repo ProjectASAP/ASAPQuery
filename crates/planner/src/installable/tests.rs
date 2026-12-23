@@ -177,6 +177,7 @@ fn entry() -> QueryWorkloadEntry {
         requirements: asap_types::workload::QueryRequirements {
             accuracy: asap_types::accuracy::AccuracyTarget::exact(),
             max_latency_ms: None,
+            exact_bounds: false,
         },
         predictability: Default::default(),
         recurrence: Default::default(),

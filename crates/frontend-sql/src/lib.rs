@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use asap_frontend_common::resolve_root;
 use asap_types::ir::{OperatorNode, QueryRoot};
-use asap_types::workload::{PlanningWorkload, QueryLanguage, SqlDialect};
+use asap_types::workload::{AccuracyNote, PlanningWorkload, QueryLanguage, SqlDialect};
 
 pub use error::SqlError;
 pub use sql::SqlCatalog;
@@ -34,27 +34,49 @@ pub async fn lower_sql(query: &str, catalog: &SqlCatalog) -> Result<Rc<OperatorN
     lower_sql_dialect(query, catalog, SqlDialect::DataFusionSQL).await
 }
 
+/// One SQL workload entry lowered ([`lower_sql_workload`]).
+#[derive(Debug, Clone)]
+pub struct LoweredSqlQuery {
+    /// The entry's root.
+    pub root: QueryRoot,
+    /// What the lowering leaves outside the entry's accuracy target
+    /// ([`AccuracyNote::TrailingWindowBoundaryRows`] when a trailing
+    /// window's boundary rows are); `None` when it keeps every row SQL
+    /// selects.
+    pub accuracy_note: Option<AccuracyNote>,
+}
+
 /// Lower every entry of a SQL `workload` over the tables of `catalog`, batch
 /// and repeating, in `QueryWorkload::entries()` order, under the workload's
 /// dialect (`SqlDialect::DataFusionSQL` when the language is not SQL: the
-/// legacy `DataFusion` alias). The first entry that fails stops the
-/// lowering: its index and its error.
+/// legacy `DataFusion` alias), each with its own
+/// `QueryRequirements::exact_bounds`, and each with its accuracy note. The
+/// first entry that fails stops the lowering: its index and its error.
 pub async fn lower_sql_workload(
     workload: &PlanningWorkload,
     catalog: &SqlCatalog,
-) -> Result<Vec<QueryRoot>, (usize, SqlError)> {
+) -> Result<Vec<LoweredSqlQuery>, (usize, SqlError)> {
     let dialect = match &workload.query_workload.language {
         QueryLanguage::SQL(dialect) => dialect.clone(),
         _ => SqlDialect::DataFusionSQL,
     };
-    let mut roots = Vec::new();
+    let mut lowered = Vec::new();
     for (entry_index, entry) in workload.query_workload.entries().enumerate() {
-        let root = lower_sql_dialect(&entry.query.0, catalog, dialect.clone())
-            .await
-            .map_err(|error| (entry_index, error))?;
-        roots.push(QueryRoot::Operator(root));
+        let (root, boundary_rows_approximated) = lower_sql_with_bounds(
+            &entry.query.0,
+            catalog,
+            dialect.clone(),
+            entry.requirements.exact_bounds,
+        )
+        .await
+        .map_err(|error| (entry_index, error))?;
+        lowered.push(LoweredSqlQuery {
+            root: QueryRoot::Operator(root),
+            accuracy_note: boundary_rows_approximated
+                .then_some(AccuracyNote::TrailingWindowBoundaryRows),
+        });
     }
-    Ok(roots)
+    Ok(lowered)
 }
 
 /// Lower a single SQL query string under an explicit [`SqlDialect`].
@@ -70,13 +92,27 @@ pub async fn lower_sql_dialect(
     catalog: &SqlCatalog,
     dialect: SqlDialect,
 ) -> Result<Rc<OperatorNode>, SqlError> {
-    let unresolved = SqlLowerer::with_dialect(catalog, dialect)
-        .lower(query)
-        .await?;
+    Ok(lower_sql_with_bounds(query, catalog, dialect, false)
+        .await?
+        .0)
+}
+
+/// [`lower_sql_dialect`], keeping each trailing-window bound's openness
+/// exactly when `exact_bounds` holds; with whether a trailing window's
+/// boundary rows were approximated (read as `(T - w, T]`).
+pub(crate) async fn lower_sql_with_bounds(
+    query: &str,
+    catalog: &SqlCatalog,
+    dialect: SqlDialect,
+    exact_bounds: bool,
+) -> Result<(Rc<OperatorNode>, bool), SqlError> {
+    let lowerer = SqlLowerer::with_dialect(catalog, dialect).with_exact_bounds(exact_bounds);
+    let unresolved = lowerer.lower(query).await?;
     // Binding resolves names and derives every node's schema; result-type
     // checks (such as temporal subtraction, whose duration unit the IR cannot
     // represent) surface here as `ResolveDAGError::Schema`.
     let root = resolve_root(&unresolved)?;
     // #509 Example 2: the L2 and entropy idioms become frequency intents.
-    Ok(frequency::recognize_frequency_idioms(&root).unwrap_or(root))
+    let root = frequency::recognize_frequency_idioms(&root).unwrap_or(root);
+    Ok((root, lowerer.boundary_rows_approximated()))
 }

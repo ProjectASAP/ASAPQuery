@@ -39,6 +39,7 @@ fn requirements(query: &str, epsilon: f64) -> QueryRequirements {
     QueryRequirements {
         accuracy: requested(query, epsilon),
         max_latency_ms: None,
+        exact_bounds: false,
     }
 }
 

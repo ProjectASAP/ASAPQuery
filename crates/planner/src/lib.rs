@@ -56,7 +56,7 @@ pub use installable::{
     assumed_data_facts, check_plan_compiles, compile_ingestion_refresh, compile_query_run,
     installable_plan_of, plan_installable, selected_plan_report, InstallablePlan,
     InstallablePlanError, InstalledFreeVariable, PredictedNodeUsage, PredictedQueryUsage,
-    PredictedUsage, SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
+    PredictedUsage, QueryAccuracyNote, SelectedPlanReport, INSTALLABLE_PLAN_WIRE_VERSION,
 };
 
 // What a deployment runtime needs to build a `UserInput` and read an
@@ -88,7 +88,7 @@ pub use asap_types::plan::{AbsoluteWindow, TimeWindow};
 pub use asap_types::summary_type::{
     SketchAlgorithm, SketchParameterRange, SketchParams, StatisticKind, SummaryFamily,
 };
-pub use asap_types::workload::PlanningWorkload;
+pub use asap_types::workload::{AccuracyNote, PlanningWorkload};
 
 // ── Input ────────────────────────────────────────────────────────────────
 
@@ -225,33 +225,67 @@ pub async fn e2e_plan(input: UserInput<'_>) -> Result<PlanOutput, PlanError> {
 /// `QueryWorkload::entries()` order. The first step of [`e2e_plan`] and
 /// [`plan_installable`].
 pub(crate) async fn parsed(input: &UserInput<'_>) -> Result<ParsedWorkload, PlanError> {
-    input.validate()?;
-    let roots = lower(input).await?;
-    Ok(ParsedWorkload::from_roots(input.workload.clone(), roots)?)
+    Ok(parsed_with_notes(input).await?.0)
 }
 
-/// One expression per normalized entry, in `QueryWorkload::entries()` order.
+/// [`parsed`], with each entry's accuracy note ([`QueryAccuracyNote`]), in
+/// entry order; only SQL entries have one.
+pub(crate) async fn parsed_with_notes(
+    input: &UserInput<'_>,
+) -> Result<(ParsedWorkload, Vec<QueryAccuracyNote>), PlanError> {
+    input.validate()?;
+    let (roots, notes) = lower(input).await?;
+    Ok((
+        ParsedWorkload::from_roots(input.workload.clone(), roots)?,
+        notes,
+    ))
+}
+
+/// One expression per normalized entry, in `QueryWorkload::entries()` order,
+/// and the entries' accuracy notes.
 ///
 /// The SQL frontend lowers one entry at a time.
-async fn lower(input: &UserInput<'_>) -> Result<Vec<asap_types::ir::QueryRoot>, PlanError> {
-    match &input.frontend_specific {
-        FrontendInput::Sql { catalog } => lower_sql_workload(input.workload, catalog)
-            .await
-            .map_err(|(index, source)| PlanError::Lowering {
-                entry_index: Some(index),
-                source: LoweringError::Sql(source),
-            }),
+async fn lower(
+    input: &UserInput<'_>,
+) -> Result<(Vec<asap_types::ir::QueryRoot>, Vec<QueryAccuracyNote>), PlanError> {
+    let roots = match &input.frontend_specific {
+        FrontendInput::Sql { catalog } => {
+            let lowered =
+                lower_sql_workload(input.workload, catalog)
+                    .await
+                    .map_err(|(index, source)| PlanError::Lowering {
+                        entry_index: Some(index),
+                        source: LoweringError::Sql(source),
+                    })?;
+            let notes = lowered
+                .iter()
+                .enumerate()
+                .filter_map(|(query_index, lowered)| {
+                    Some(QueryAccuracyNote {
+                        query_index,
+                        note: lowered.accuracy_note?,
+                    })
+                })
+                .collect();
+            return Ok((
+                lowered.into_iter().map(|lowered| lowered.root).collect(),
+                notes,
+            ));
+        }
         FrontendInput::Promql => {
             lower_promql_query_workload(input.workload).map_err(|source| PlanError::Lowering {
                 entry_index: None,
                 source: LoweringError::Promql(source),
-            })
+            })?
         }
         FrontendInput::Metricsql => {
-            lower_metricsql_query_workload(input.workload).map_err(|source| PlanError::Lowering {
-                entry_index: None,
-                source: LoweringError::Metricsql(source),
-            })
+            lower_metricsql_query_workload(input.workload).map_err(|source| {
+                PlanError::Lowering {
+                    entry_index: None,
+                    source: LoweringError::Metricsql(source),
+                }
+            })?
         }
-    }
+    };
+    Ok((roots, Vec::new()))
 }

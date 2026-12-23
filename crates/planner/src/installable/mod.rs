@@ -37,7 +37,8 @@ use asap_types::plan::physical_asap_dag::{
 
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
-    AssumedDataFact, DataWorkload, FreeVariable, QueryDependency, QueryWorkload, QueryWorkloadEntry,
+    AccuracyNote, AssumedDataFact, DataWorkload, FreeVariable, QueryDependency, QueryWorkload,
+    QueryWorkloadEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +85,21 @@ pub struct SelectedPlanReport {
     /// planned apart. Omitted when empty: every target is met.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exceeded_latency_targets: Vec<asap_cost::ExceededLatencyTarget>,
+    /// What each query's lowering leaves outside its accuracy target (a
+    /// SQL trailing window's boundary rows without `exact_bounds`), by
+    /// query position. Omitted when empty: every query's answer is covered
+    /// by its accuracy target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accuracy_notes: Vec<QueryAccuracyNote>,
+}
+
+/// One query's accuracy note in a [`SelectedPlanReport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryAccuracyNote {
+    /// The query's position in `QueryWorkload::entries()`.
+    pub query_index: usize,
+    pub note: AccuracyNote,
 }
 
 /// What Stage 3 predicts the selected plan uses, per second of wall time
@@ -234,8 +250,10 @@ pub struct PredictedQueryUsage {
 pub async fn plan_installable(
     input: UserInput<'_>,
 ) -> Result<(InstallablePlan, SelectedPlanReport), PlanError> {
-    let parsed = crate::parsed(&input).await?;
-    plan_parsed(&parsed, input.models)
+    let (parsed, accuracy_notes) = crate::parsed_with_notes(&input).await?;
+    let (installable, mut report) = plan_parsed(&parsed, input.models)?;
+    report.accuracy_notes = accuracy_notes;
+    Ok((installable, report))
 }
 
 /// [`plan_installable`] of a workload already lowered to IR (`parsed`):
@@ -642,6 +660,7 @@ pub fn selected_plan_report(
         assumed_data_facts,
         optimality_gap: None,
         exceeded_latency_targets: Vec::new(),
+        accuracy_notes: Vec::new(),
     }
 }
 

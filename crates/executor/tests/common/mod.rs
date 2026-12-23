@@ -43,6 +43,7 @@ fn run_all_stages(
             requirements: planner_types::workload::QueryRequirements {
                 accuracy,
                 max_latency_ms: None,
+                exact_bounds: false,
             },
             predictability: Default::default(),
             recurrence: Default::default(),

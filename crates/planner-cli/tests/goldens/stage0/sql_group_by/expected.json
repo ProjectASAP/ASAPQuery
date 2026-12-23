@@ -583,6 +583,7 @@
     },
     "queries": [
       {
+        "accuracy_note": "trailing window read as (T - w, T]: boundary rows are not covered by the accuracy target (a row exactly at T - w is left out for >= and BETWEEN, a row exactly at T is counted for < now()); set exact_bounds to keep each bound",
         "id": "q1",
         "language": "sql",
         "predictability": {

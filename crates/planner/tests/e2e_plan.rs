@@ -21,6 +21,7 @@ fn approximate() -> QueryRequirements {
     QueryRequirements {
         accuracy: AccuracyTarget::max_error(0.01),
         max_latency_ms: None,
+        exact_bounds: false,
     }
 }
 

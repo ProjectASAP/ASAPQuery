@@ -85,7 +85,10 @@
 //
 // The document (`--format json`):
 //   - workload: the queries (`id`, `language`, `text`, `requirements`,
-//     `recurrence`, `predictability`) and the `data_workload` planned with;
+//     with `exact_bounds` when a SQL query sets it, `recurrence`,
+//     `predictability`, and `accuracy_note` when the lowering leaves rows
+//     outside the accuracy target, e.g. a SQL trailing window's boundary
+//     rows) and the `data_workload` planned with;
 //   - stage0_query_language_frontends: the frontends' DAG, one root per query;
 //   - stage1_logical_asap_optimization (from `stage1_pass1`): from
 //     `stage1_pass2`, `pruned_candidates`, the candidates Pass 2 eliminated
@@ -169,7 +172,7 @@ use asap_frontend_sql::SqlCatalog;
 use asap_planner::{assumed_data_facts, InstallablePlan, PlanningModels, SelectionError};
 use asap_planner_cli::candidate_labels::operator_label;
 use asap_planner_cli::planning_stages::{
-    lower_metricsql_roots, lower_promql_roots, lower_sql_roots, run_stages_until, sql_catalog,
+    lower_metricsql_roots, lower_promql_roots, lower_sql_queries, run_stages_until, sql_catalog,
     PlanningStagesError, PlanningStagesRun, RunUntil,
 };
 use asap_planner_cli::planning_stages_text::{
@@ -809,14 +812,25 @@ type Lowered = (
 /// `workload` lowered by its language's frontend (SQL over `catalog`); its
 /// data workload is empty when it declares none.
 fn lowered(workload: &PlanningWorkload, catalog: &SqlCatalog) -> Result<Lowered, String> {
+    let mut queries = workload_queries(workload);
     let roots = match workload.query_workload.language {
         QueryLanguage::PromQL => lower_promql_roots(workload)?,
         QueryLanguage::MetricsQL => lower_metricsql_roots(workload)?,
-        _ => lower_sql_roots(workload, catalog)?,
+        _ => {
+            let lowered = lower_sql_queries(workload, catalog)?;
+            // What the lowering treats as within each query's accuracy
+            // target (a trailing window's boundary rows).
+            for (query, lowered) in queries.iter_mut().zip(&lowered) {
+                if let Some(note) = lowered.accuracy_note {
+                    query["accuracy_note"] = json!(note.text());
+                }
+            }
+            lowered.into_iter().map(|lowered| lowered.root).collect()
+        }
     };
     let entries = workload.query_workload.entries().collect();
     let data = workload.data_workload.clone().unwrap_or_default();
-    Ok((workload_queries(workload), roots, entries, data))
+    Ok((queries, roots, entries, data))
 }
 
 /// `workloads` (each `--workload` file's path and workload, in order),
@@ -1225,6 +1239,9 @@ fn workload_queries(workload: &PlanningWorkload) -> Vec<Value> {
             if let Some(ms) = entry.requirements.max_latency_ms {
                 requirements["max_latency_ms"] = json!(ms);
             }
+            if entry.requirements.exact_bounds {
+                requirements["exact_bounds"] = json!(true);
+            }
             if let Some(interval_ms) = entry.recurrence.fixed_interval_ms() {
                 requirements["repeat_interval_ms"] = json!(interval_ms);
             }
@@ -1495,6 +1512,56 @@ fn origin_name(candidate: &CandidateForMemoGroup) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asap_types::workload::AccuracyNote;
+
+    /// A SQL query's described entry carries its accuracy note when its
+    /// trailing window is read as `(T - w, T]` (the default), and its
+    /// `exact_bounds` when it declares it: `>=` without `exact_bounds` notes
+    /// the boundary row; with it, or with `>`, there is no note.
+    #[test]
+    fn a_sql_query_describes_its_boundary_accuracy_note_and_exact_bounds() {
+        let entry = |query: &str, exact_bounds: bool| {
+            json!({
+                "query": query,
+                "demand": {"fixed_interval_at": {"interval": 60000, "evaluation_phase": 0}},
+                "requirements": {"accuracy": {"max_error": 0.0}, "exact_bounds": exact_bounds},
+                "predictability": {"predictable": {"known_at": null}},
+            })
+        };
+        let at_least = "SELECT COUNT(*) FROM t WHERE ts >= now() - INTERVAL '5 minutes'";
+        let after = "SELECT COUNT(*) FROM t WHERE ts > now() - INTERVAL '5 minutes'";
+        let workload: PlanningWorkload = serde_json::from_value(json!({
+            "query_workload": {"language": {"sql": "datafusion_sql"}, "repeating_queries": [
+                entry(at_least, false), entry(at_least, true), entry(after, false),
+            ]},
+        }))
+        .unwrap();
+        let (catalog, _) = sql_catalog(&[json!({
+            "name": "t",
+            "columns": [{"name": "ts", "type": "timestamp"}, {"name": "v", "type": "float64"}],
+            "time_index": 0,
+        })
+        .to_string()])
+        .unwrap();
+        let (queries, ..) = lowered(&workload, &catalog).unwrap();
+        let notes: Vec<_> = queries
+            .iter()
+            .map(|q| q.get("accuracy_note").cloned())
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                Some(json!(AccuracyNote::TrailingWindowBoundaryRows.text())),
+                None,
+                None
+            ]
+        );
+        let exact_bounds: Vec<_> = queries
+            .iter()
+            .map(|q| q["requirements"].get("exact_bounds").cloned())
+            .collect();
+        assert_eq!(exact_bounds, [None, Some(json!(true)), None]);
+    }
 
     /// When Pass 1 fails, the document still carries the Stage 0 DAG, with
     /// the error under Stage 1 and no Stage 2 or Stage 3 section, so the

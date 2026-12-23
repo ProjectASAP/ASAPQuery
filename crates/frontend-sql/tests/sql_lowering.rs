@@ -12,15 +12,20 @@ use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_common::{UnresolvedOp, UnresolvedScalar};
-use asap_frontend_sql::{lower_sql, lower_sql_dialect, SqlCatalog, SqlError as LoweringError};
+use asap_frontend_sql::test_support::lower_with_bounds;
+use asap_frontend_sql::{
+    lower_sql, lower_sql_dialect, lower_sql_workload, SqlCatalog, SqlError as LoweringError,
+};
 use asap_types::ir::operator::{
     AggIntent, GroupKeys, JoinKind, Reduction, Source, WindowFrameBound, WindowFrameOffset,
     WindowFrameUnits, WindowFuncKind,
 };
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
+use asap_types::ir::QueryRoot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, OperatorNode, ScalarExpr};
 use asap_types::workload::SqlDialect;
+use asap_types::workload::{AccuracyNote, PlanningWorkload};
 
 fn col(name: &str, dtype: DataType) -> Field {
     Field::plain(name, dtype, false)
@@ -3280,58 +3285,185 @@ fn trailing_window(node: &OperatorNode) -> Option<(std::time::Duration, &Operato
     node.children().into_iter().find_map(|c| trailing_window(c))
 }
 
+/// The trailing window of `sql` lowered with `exact_bounds` or not: its
+/// range and end offset in ms (the `TimeShift` under the range, 0 without
+/// one), whether its boundary rows were approximated, and the predicates
+/// left on the `Scan`.
+async fn trailing_window_lowered(sql: &str, exact_bounds: bool) -> (u128, i64, bool, usize) {
+    let (qe, approximated) = lower_with_bounds(sql, &catalog(), exact_bounds)
+        .await
+        .unwrap_or_else(|e| panic!("lower failed for {sql:?}: {e}"));
+    let (range, mut child) =
+        trailing_window(&qe).unwrap_or_else(|| panic!("no TimeRange for {sql}: {qe:#?}"));
+    let mut offset_ms = 0;
+    if let NonASAPOp::TimeShift {
+        shift,
+        child: shifted,
+    } = op(child)
+    {
+        assert_eq!(shift.at, None, "{sql}");
+        offset_ms = shift.offset_ms;
+        child = shifted;
+    }
+    let NonASAPOp::Scan { predicates, .. } = op(child) else {
+        panic!("TimeRange must sit on the Scan for {sql}: {child:#?}");
+    };
+    (range.as_millis(), offset_ms, approximated, predicates.len())
+}
+
 // A trailing window on the table's time column is the query's lookback, the
 // same `TimeRange` a PromQL range selector lowers to, so Pass 2 can build it
-// in tumbling windows and Stage 2 at ingestion time. Other conjuncts stay on the `Scan`.
+// in tumbling windows and Stage 2 at ingestion time. Other conjuncts stay on
+// the `Scan`.
+//
+// By default every form reads `(T - w, T]`, so each reuses the views of any
+// `w`-wide window; where SQL's bounds select other rows on a boundary (a
+// closed start leaves out the row at `T - w`, an open end takes in the row at
+// `T`), the lowering says so (the query's accuracy note).
+//
+// With `exact_bounds` each bound keeps its openness: times are whole
+// milliseconds, so a closed start reads 1 ms more (`BETWEEN`, `>=`), and an
+// open end (`< now()`) is a window ending 1 ms earlier, a `TimeShift` of 1 ms
+// under the range (as PromQL's `m[w] offset 1ms`).
 #[tokio::test]
 async fn trailing_window_on_the_time_column_lowers_to_a_time_range() {
-    for (sql, window_ms) in [
+    // (query, default range, boundary rows approximated by default, exact
+    // range, exact end offset)
+    for (sql, default_ms, approximated, exact_ms, exact_offset_ms) in [
         (
             "SELECT service, COUNT(DISTINCT bytes) FROM metrics \
              WHERE ts >= now() - INTERVAL '5 minutes' AND service = 'api' GROUP BY service",
             300_000,
+            true,
+            300_001,
+            0,
         ),
         (
             "SELECT COUNT(*) FROM metrics WHERE ts > now() - INTERVAL '15 minutes'",
             900_000,
+            false,
+            900_000,
+            0,
         ),
         (
             "SELECT COUNT(*) FROM metrics WHERE now() - INTERVAL '1 hour' <= ts",
             3_600_000,
+            true,
+            3_600_001,
+            0,
         ),
+        (
+            "SELECT COUNT(*) FROM metrics WHERE now() - INTERVAL '1 hour' < ts",
+            3_600_000,
+            false,
+            3_600_000,
+            0,
+        ),
+        // `[T - 90 s, T]`, exactly `(T - 90.001 s, T]`.
         (
             "SELECT COUNT(*) FROM metrics \
              WHERE ts BETWEEN now() - INTERVAL '90 seconds' AND now()",
             90_000,
+            true,
+            90_001,
+            0,
         ),
-        // The half-open `[now() - w, now())` lowers as `(now() - w, now()]`:
-        // a row stamped exactly at the evaluation time is outside the SQL
-        // window but inside the plan's, as `>=` already is at the start.
+        (
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts > now() - INTERVAL '10 seconds' AND ts <= now()",
+            10_000,
+            false,
+            10_000,
+            0,
+        ),
+        // The half-open `[T - 30 s, T)`, exactly `(T - 30.001 s, T - 1 ms]`.
         (
             "SELECT COUNT(*) FROM metrics \
              WHERE ts >= now() - INTERVAL '30 seconds' AND ts < now()",
             30_000,
+            true,
+            30_000,
+            1,
         ),
         (
             "SELECT COUNT(*) FROM metrics \
              WHERE now() > ts AND ts >= now() - INTERVAL '30 seconds'",
             30_000,
+            true,
+            30_000,
+            1,
+        ),
+        (
+            "SELECT COUNT(*) FROM metrics \
+             WHERE ts > now() - INTERVAL '30 seconds' AND ts < now()",
+            30_000,
+            true,
+            29_999,
+            1,
         ),
     ] {
-        let qe = lower(sql).await;
-        let (range, child) =
-            trailing_window(&qe).unwrap_or_else(|| panic!("no TimeRange for {sql}: {qe:#?}"));
-        assert_eq!(range.as_millis(), window_ms, "{sql}");
-        let NonASAPOp::Scan { predicates, .. } = op(child) else {
-            panic!("TimeRange must sit on the Scan for {sql}: {child:#?}");
-        };
         let rest = usize::from(sql.contains("service = 'api'"));
         assert_eq!(
-            predicates.len(),
-            rest,
-            "only the window leaves the Scan: {sql}"
+            trailing_window_lowered(sql, false).await,
+            (default_ms, 0, approximated, rest),
+            "by default: {sql}"
+        );
+        assert_eq!(
+            trailing_window_lowered(sql, true).await,
+            (exact_ms, exact_offset_ms, false, rest),
+            "with exact_bounds: {sql}"
         );
     }
+    // With exact bounds, `(T - 1 ms, T)` holds no whole millisecond: it is
+    // no window, and stays a `Scan` predicate.
+    let empty = "SELECT COUNT(*) FROM metrics \
+                 WHERE ts > now() - INTERVAL '0.001 seconds' AND ts < now()";
+    let (qe, _) = lower_with_bounds(empty, &catalog(), true).await.unwrap();
+    assert!(trailing_window(&qe).is_none(), "{qe:#?}");
+}
+
+// A workload entry's `exact_bounds` reaches the lowering, and each lowered
+// entry carries its accuracy note: `>=` read as `(T - w, T]` by default
+// notes its boundary row; with `exact_bounds` it reads `w + 1 ms` and has no
+// note; `>` selects exactly `(T - w, T]` either way and has none.
+#[tokio::test]
+async fn a_workload_entry_chooses_exact_bounds_and_carries_its_accuracy_note() {
+    let entry = |query: &str, exact_bounds: bool| {
+        format!(
+            r#"{{"query": {query:?}, "demand": {{"fixed_interval_at": {{"interval": 60000, "evaluation_phase": 0}}}},
+                "requirements": {{"exact_bounds": {exact_bounds}}},
+                "predictability": {{"predictable": {{"known_at": null}}}}}}"#
+        )
+    };
+    let at_least = "SELECT COUNT(*) FROM metrics WHERE ts >= now() - INTERVAL '5 minutes'";
+    let after = "SELECT COUNT(*) FROM metrics WHERE ts > now() - INTERVAL '5 minutes'";
+    let workload: PlanningWorkload = serde_json::from_str(&format!(
+        r#"{{"query_workload": {{"language": {{"sql": "datafusion_sql"}},
+              "repeating_queries": [{}, {}, {}]}}}}"#,
+        entry(at_least, false),
+        entry(at_least, true),
+        entry(after, false)
+    ))
+    .unwrap();
+    let lowered = lower_sql_workload(&workload, &catalog()).await.unwrap();
+    let windows: Vec<_> = lowered
+        .iter()
+        .map(|lowered| {
+            let QueryRoot::Operator(root) = &lowered.root else {
+                panic!("a SQL root is an operator")
+            };
+            let (range, _) = trailing_window(root).expect("a TimeRange");
+            (range.as_millis(), lowered.accuracy_note)
+        })
+        .collect();
+    assert_eq!(
+        windows,
+        [
+            (300_000, Some(AccuracyNote::TrailingWindowBoundaryRows)),
+            (300_001, None),
+            (300_000, None),
+        ]
+    );
 }
 
 // Conditions that are not a trailing window on the time column stay `Scan`

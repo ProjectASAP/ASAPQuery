@@ -440,13 +440,45 @@ SELECT COUNT(DISTINCT src_ip) FROM flows WHERE ts >= now() - INTERVAL '5 minutes
 ```
 
 The SQL front end recognizes one conjunct `ts >= now() - INTERVAL 'w'` (also `>`, the
-mirrored `now() - INTERVAL 'w' <= ts`, and `ts BETWEEN now() - INTERVAL 'w' AND now()`)
-on the table's `time_index`, with a fixed-length `w` (days and smaller; a month has no fixed
-length). It reads the window with PromQL's range timing, `(T - w, T]` at evaluation time
-`T`: the start is exclusive for `>=` too, so a row stamped exactly `T - w` is not read, and rows
-later than `T` have not arrived yet. Any other time condition stays a `Scan` predicate, and so
-does the window itself when another conjunct also reads `now()` (in a tumbling window or at ingestion time
-that conjunct would read other rows).
+mirrored `now() - INTERVAL 'w' <= ts`, and `ts BETWEEN now() - INTERVAL 'w' AND now()`),
+optionally with `ts < now()` or `ts <= now()`, on the table's `time_index`, with a
+fixed-length `w` (days and smaller; a month has no fixed length). Rows later than `T` have not
+arrived when the query is evaluated at `T`. Any other time condition stays a `Scan` predicate,
+and so does the window itself when another conjunct also reads `now()` (in a tumbling window or
+at ingestion time that conjunct would read other rows).
+
+How the bounds' openness is kept depends on the query's `requirements.exact_bounds`:
+
+- **Default (`exact_bounds` absent or `false`).** Every form reads `(T - w, T]`, PromQL's range
+  timing, so it is the same `w`-wide window as `m[w]` and is served from the views (tumbling
+  windows, ingestion-time builds) of any `w`-wide window. The rows exactly on a bound are not
+  covered by the query's accuracy target: `>=` and `BETWEEN` leave out the row stamped exactly
+  `T - w`, and `< now()` counts the row stamped exactly `T`. The planned query records this as
+  its accuracy note (`AccuracyNote::TrailingWindowBoundaryRows`: `queries[i].accuracy_note` in
+  the `asap_planner` document, `SelectedPlanReport::accuracy_notes` from `plan_installable`).
+  With one row per second, `COUNT(*) … WHERE ts >= now() - INTERVAL '10 seconds'` counts 10
+  rows, not SQL's 11.
+- **`exact_bounds: true`.** Each bound keeps its openness. Times are whole milliseconds, so a
+  closed start `T - w` is the open start `T - w - 1 ms` (`>=` and `BETWEEN` read `w + 1 ms`),
+  and an open end `T` is the closed end `T - 1 ms` (`< now()` adds a 1 ms `TimeShift` under the
+  range, as PromQL's `m[w] offset 1ms`). Neither lines up with the views: a `w + 1 ms` window is
+  not tiled by tumbling windows that divide `w`, and a window shifted by 1 ms ends between their
+  boundaries. So a closed start or an open end is answered from raw rows, and a deployment that
+  keeps no raw data gets no plan for it. Only `>`, with or without `<= now()`, is still exactly
+  `(T - w, T]` and is still served from views. A PromQL or MetricsQL workload that sets
+  `exact_bounds` is rejected.
+
+| Bounds (`exact_bounds: true`) | Rows | Window read | Served from |
+|---|---|---|---|
+| `ts >= now() - w` / `BETWEEN now() - w AND now()` | `[T - w, T]` | `w + 1 ms`, no shift | raw rows |
+| `ts >= now() - w AND ts < now()` | `[T - w, T)` | `w`, 1 ms shift | raw rows |
+| `ts > now() - w AND ts < now()` | `(T - w, T)` | `w - 1 ms`, 1 ms shift | raw rows |
+| `ts > now() - w` (optionally `AND ts <= now()`) | `(T - w, T]` | `w`, no shift | views |
+
+```json
+{"query": "SELECT COUNT(*) FROM flows WHERE ts >= now() - INTERVAL '10 seconds'",
+ "requirements": {"accuracy": {"max_error": 0.0}, "exact_bounds": true}}
+```
 
 **Fields:**
 - `range` — how far back to look (the PromQL `[5m]` duration, or the instant lookback).

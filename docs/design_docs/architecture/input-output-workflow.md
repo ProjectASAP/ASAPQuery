@@ -176,6 +176,7 @@ its query text. The nested requirement fields expand as follows:
 |---|---|---|
 | `QueryRequirements` | `accuracy` | An `AccuracyTarget`; omitted, it is `AccuracyTarget::exact()`. Set ε (and δ) when approximation is allowed. |
 | `QueryRequirements` | `max_latency_ms` | An optional finite, non-negative maximum in milliseconds for one evaluation; omitted, there is no bound. Either way, a repeating query's evaluation must not take longer than its repeat interval. |
+| `QueryRequirements` | `exact_bounds` | SQL only (rejected on a PromQL or MetricsQL workload); omitted, `false`. `false`: a trailing window (`ts >= now() - INTERVAL 'w'`, `BETWEEN … AND now()`, `ts < now()`) is read as `(T - w, T]` and served from views; rows exactly on a bound are not covered by the accuracy target, and the planned query carries that accuracy note. `true`: each bound keeps its openness; a closed start (`w + 1 ms`) or an open end (1 ms shift) is read from raw rows, with no plan without raw data. See [Pre-ASAP IR, TimeRange](../../develop_docs/pre-asap-ir.md#timerange). |
 
 Frontend lowering produces one Pre-ASAP `Rc<OperatorNode>` root for each normalized
 query entry. The caller must retain each root's association with its workload

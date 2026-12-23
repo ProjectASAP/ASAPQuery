@@ -38,6 +38,7 @@ fn entry(accuracy: &AccuracyTarget, interval_ms: u32) -> QueryWorkloadEntry {
         requirements: QueryRequirements {
             accuracy: accuracy.clone(),
             max_latency_ms: None,
+            exact_bounds: false,
         },
         predictability: Predictability::Predictable { known_at: None },
         recurrence: QueryRecurrence::Repeated(RepeatedDemand::FixedIntervalAt {

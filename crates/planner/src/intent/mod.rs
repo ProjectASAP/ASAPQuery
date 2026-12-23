@@ -298,6 +298,7 @@ async fn lower_query_text(
         QueryRequirements {
             accuracy: query.accuracy.clone(),
             max_latency_ms: None,
+            exact_bounds: false,
         },
     )]);
     match lower_promql_query_workload(promql)

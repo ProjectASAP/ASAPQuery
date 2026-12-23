@@ -44,6 +44,7 @@ fn workload_of(queries: &[(&str, u32)], accuracy: AccuracyTarget) -> PlanningWor
                         requirements: QueryRequirements {
                             accuracy: accuracy.clone(),
                             max_latency_ms: None,
+                            exact_bounds: false,
                         },
                         predictability: Predictability::Predictable { known_at: None },
                         range_evaluation: None,
@@ -279,6 +280,7 @@ fn example2() -> (PlanningWorkload, asap_frontend_sql::SqlCatalog) {
                         requirements: QueryRequirements {
                             accuracy: AccuracyTarget::max_error(epsilon).failure_probability(delta),
                             max_latency_ms: None,
+                            exact_bounds: false,
                         },
                         predictability: Predictability::Predictable { known_at: None },
                         range_evaluation: None,

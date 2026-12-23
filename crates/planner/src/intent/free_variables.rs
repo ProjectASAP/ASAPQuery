@@ -414,6 +414,7 @@ pub async fn lower_intents_with_free_variables(
                 QueryRequirements {
                     accuracy: query.accuracy.clone(),
                     max_latency_ms: query.max_latency_ms,
+                    exact_bounds: false,
                 },
             ));
             roots.push(QueryRoot::Operator(root));
