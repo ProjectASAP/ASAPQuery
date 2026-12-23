@@ -987,3 +987,32 @@ async fn a_default_trailing_window_reports_its_boundary_rows() {
         .collect();
     assert_eq!(by_key(run_data_plane(&plan)[0].clone()), half_open);
 }
+
+/// Issue #1648: an absolute bound next to a trailing window,
+/// `ts > T - 7 min AND ts BETWEEN now() - INTERVAL '10 minutes' AND now()`
+/// at evaluation time `T`. The query plans, with raw data and without it
+/// (from tumbling windows built at ingestion time over the rows the bound
+/// keeps), and at `T` it counts the rows of [`rows`] in `(T - 7 min, T]`:
+/// 140 per service.
+#[tokio::test]
+async fn an_absolute_bound_next_to_a_trailing_window_plans() {
+    // T - 7 min, with T = EVALUATION_MS = 2027-01-15 08:00:00 UTC.
+    let query = "SELECT service, COUNT(latency) AS value FROM http \
+                 WHERE ts > TIMESTAMP '2027-01-15 07:53:00' \
+                 AND ts BETWEEN now() - INTERVAL '10 minutes' AND now() GROUP BY service";
+    let plan = plan_for(
+        &[query],
+        EXACT,
+        MINUTE_MS as u64,
+        &DeploymentCapabilities::default(),
+    )
+    .await;
+    let expected: BTreeMap<String, String> = (0..3)
+        .map(|s| (format!("s{s}"), shown(&Value::Int64(140))))
+        .collect();
+    assert_eq!(by_key(run_data_plane(&plan).remove(0)), expected);
+    // Without raw data, the windows are kept at ingestion time.
+    let plan = plan_without_raw_data(&[query], EXACT).await;
+    assert!(plan.raw_data_retention().unwrap().is_empty(), "no raw data");
+    assert_eq!(by_key(run_data_plane(&plan).remove(0)), expected);
+}

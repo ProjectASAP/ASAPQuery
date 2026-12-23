@@ -384,6 +384,57 @@ fn a_merge_over_a_chains_windows_covers_the_direct_build() {
     assert_eq!(coverage(&memo, merged), coverage(&memo, g4));
 }
 
+/// A fixed bound on the timestamp column below a trailing window (SQL `ts >
+/// '2026-11-01' AND ts >= now() - INTERVAL '5' MINUTE`) and the window make
+/// no one interval: the window stays unlifted below the build, in the
+/// direct build's coverage and in its chain's windows' alike, so the merge
+/// over the windows is valid and covers the direct build (issue #1648):
+///
+/// ```text
+/// G1 Scan latency;  G2 Filter(ts > 2026-11-01)(G1)
+/// G3 TimeRange[5m](G2);  G4 SummaryAgg[KLL](G3)                  (the query)
+/// G5 Chain[KLL, 1m](G2);  G6 TimeRange[5m](G5)
+/// G4 candidate: SummaryMerge[k=269](G6)
+/// ```
+#[test]
+fn a_fixed_time_bound_below_a_trailing_window_keeps_the_window_unlifted() {
+    const NOV_1_2026_MS: i64 = 1_793_491_200_000;
+    let mut memo = Memo::new(&DataWorkload::default());
+    let g1 = memo.find_or_add_group(latency(vec![])).unwrap();
+    let after_nov_1 = ScalarExpr::Compare {
+        left: Box::new(ScalarExpr::Column(TS)),
+        op: CompareOpKind::Gt,
+        right: Box::new(ScalarExpr::Literal(ScalarValue::Timestamp(NOV_1_2026_MS))),
+        semantics: ExprSemantics::Sql,
+    };
+    let g2 = memo.find_or_add_group(filter(after_nov_1, g1)).unwrap();
+    let g4 = kll_over_last_5m(&mut memo, g2);
+    let g5 = memo.find_or_add_group(kll_chain(MINUTE_MS, g2)).unwrap();
+    let g6 = memo.find_or_add_group(range(5 * MINUTE_MS, g5)).unwrap();
+
+    let after = Constraint::Interval {
+        lower: Bound::Excluded(IntervalConstraintLimit::FixedValue(ScalarValue::Timestamp(
+            NOV_1_2026_MS,
+        ))),
+        upper: Bound::Unbounded,
+    };
+    assert_eq!(time_of(&memo, g4), after);
+    let window_unlifted = range(5 * MINUTE_MS, MemoGroupId(0)).map_children(|_| None);
+    assert_eq!(
+        coverage(&memo, g4).definition().unlifted_operators,
+        [kll_unlifted(), window_unlifted]
+    );
+    assert_eq!(coverage(&memo, g6), coverage(&memo, g4));
+
+    let merge_of_windows = CandidateForMemoGroup::new(
+        merge(vec![g6]),
+        Some(SketchParams::Kll { k: 269 }),
+        OriginOfCandidateForMemoGroup::Pass1,
+        vec![],
+    );
+    memo.add_candidate(g4, merge_of_windows).unwrap();
+}
+
 /// The range and every offset lift into one interval relative to the
 /// evaluation time t; `@ T` fixes the interval in absolute time:
 ///

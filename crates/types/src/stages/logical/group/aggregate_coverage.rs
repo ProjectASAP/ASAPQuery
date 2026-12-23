@@ -930,7 +930,11 @@ fn time_constraint<C>(links: &[Operator<C>]) -> Option<Constraint> {
 
 /// The coverage of `selection`, a `TimeRange` or `TimeShift` over a chain
 /// (through more of them): the chain's coverage with the interval they
-/// select on the timestamp column of the chain's input, in every box;
+/// select on the timestamp column of the chain's input, in every box
+/// (when it does not combine with the chain's constraint on that column,
+/// the chain's selection with the `TimeRange` and `TimeShift`s unlifted
+/// below the build: `TimeRange(10m, Chain[w](Filter(ts > T0, X)))` covers
+/// what `SummaryAgg(TimeRange(10m, Filter(ts > T0, X)))` does);
 /// moved `offset_ms` earlier (0: not moved), as by a `TimeShift` of that
 /// offset just below `selection`: a `TimeRangeCover`'s range over its
 /// narrowest level, under the cover's offset.
@@ -970,19 +974,34 @@ fn of_window_selection(
     let chain = stored_coverage(&below).ok_or(CoverageError::NoCoverage)?;
     let time_column = time_column_of_build_input(&below).ok_or(CoverageError::NoCoverage)?;
     let constraint = time_constraint(&links).ok_or(CoverageError::NoCoverage)?;
-    let selection = chain
+    let selection: Option<Vec<SelectionBox>> = chain
         .selection
         .iter()
         .map(|selection_box| {
             let mut columns = selection_box.columns.clone();
-            let combined = combined_with(columns.get(&time_column), constraint.clone())
-                .ok_or(CoverageError::NoCoverage)?;
+            let combined = combined_with(columns.get(&time_column), constraint.clone())?;
             columns.insert(time_column.clone(), combined);
-            Ok(SelectionBox { columns })
+            Some(SelectionBox { columns })
         })
-        .collect::<Result<_, _>>()?;
+        .collect();
+    if let Some(selection) = selection {
+        return Ok(AggregateCoverage {
+            definition: chain.definition.clone(),
+            selection,
+        });
+    }
+    // The interval does not combine with the chain's own constraint on the
+    // timestamp column (a fixed bound against one relative to the
+    // evaluation time): the windows stay unlifted, below the build, as
+    // `of_aggregate` keeps them for the same `SummaryAgg` over the rows.
+    let mut definition = chain.definition.clone();
+    let below_the_build = 1.min(definition.unlifted_operators.len());
+    definition.unlifted_operators.splice(
+        below_the_build..below_the_build,
+        links.iter().map(|link| link.map_children(|_| None)),
+    );
     Ok(AggregateCoverage {
-        definition: chain.definition.clone(),
-        selection,
+        definition,
+        selection: chain.selection.clone(),
     })
 }
