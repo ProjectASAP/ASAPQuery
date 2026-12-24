@@ -212,10 +212,15 @@ Prints how the engines run a plan: each task (node parallelism), its data
 parallelism, merge points and build timing, as text, JSON
 (`asapdb-parallelism/v1`) or one HTML page that opens offline. Without
 thread flags, it uses the server's defaults on `--cores` cores.
+The HTML page opens on a Timeline tab: the tasks on the threads that run
+them over a few windows of schematic time, with each copy's slice, the waits
+between threads and the views each query reads (`--format timeline-text`
+prints the same as text); its Tasks tab shows each task as a box of nodes.
 
 ```sh
 asapdb-cli parallelism --plan plan.json
 asapdb-cli parallelism --plan plan.json --format html --out parallelism.html
+asapdb-cli parallelism --plan plan.json --format timeline-text
 asapdb-cli parallelism --workload docs/examples/planner-layering-example1.json --cores 16 --format json
 ```
 
@@ -242,7 +247,7 @@ asapdb-cli parallelism --workload docs/examples/planner-layering-example1.json -
 
 | Flag | Default | Description |
 |---|---|---|
-| `--format <text\|json\|html>` | `text` | Output format. Values: `text`: Plain text; `json`: JSON (`asapdb-parallelism/v1`); `html`: One HTML page that opens offline. |
+| `--format <text\|timeline-text\|json\|html>` | `text` | Output format. Values: `text`: Plain text; `timeline-text`: The timeline as text: the tasks on the threads that run them, over a few windows of schematic time; `json`: JSON (`asapdb-parallelism/v1`); `html`: One HTML page that opens offline. |
 | `--out <OUT>` |  | Where to write the output (default: standard output) |
 
 <!-- generated:end -->

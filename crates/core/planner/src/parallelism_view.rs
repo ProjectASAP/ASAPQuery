@@ -23,6 +23,10 @@
 //!
 //! When a task's states are built is an attribute of the task (its label),
 //! not a kind of parallelism.
+//!
+//! The [`timeline`] places the same tasks on the threads that run them over
+//! a few windows of schematic time: which runs overlap, which wait for
+//! which, and what passes between threads.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -35,6 +39,10 @@ use asap_types::plan::materialized_view::IngestionRefresh;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPNodeId};
 use common::{BuildTiming, DagInputs, DataParallelism, ParallelismPlan};
 use serde::{Deserialize, Serialize};
+
+pub mod timeline;
+
+pub use timeline::TimelineView;
 
 /// The JSON schema name and version of [`ParallelismView`].
 pub const SCHEMA: &str = "asapdb-parallelism/v1";
@@ -60,6 +68,8 @@ pub struct ParallelismView {
     /// Every node placed in some task, by id.
     pub nodes: Vec<NodeView>,
     pub edges: Vec<EdgeView>,
+    /// The tasks on the threads that run them, over schematic time.
+    pub timeline: TimelineView,
 }
 
 /// One query of the plan.
@@ -121,6 +131,9 @@ pub struct TaskView {
     pub built: Option<BuiltView>,
     /// An ingest task's refresh window width, such as `5m`.
     pub refresh: Option<String>,
+    /// The same in milliseconds; `None` for a query task or a view with no
+    /// window.
+    pub refresh_ms: Option<u64>,
     /// The nodes it outputs: an ingest task's views, a query task's output.
     pub outputs: Vec<PhysicalASAPNodeId>,
     pub one_window_at_a_time: bool,
@@ -247,6 +260,26 @@ pub enum LegendKey {
     MergePoint,
     ReadsAll,
     Duplicated,
+    // The timeline's own marks.
+    /// A query's run at one evaluation time.
+    QueryRun,
+    /// A shared task's run (single flight).
+    SharedRun,
+    /// A run blocked until another thread's result is ready.
+    Waiting,
+    /// A range request's steps queued until a step finishes.
+    QueuedSteps,
+    /// One window at a time: the next window on the same thread.
+    NextWindow,
+    WindowClose,
+    Commit,
+    /// A task run's copies side by side.
+    Copies,
+    /// Threads or copies folded into one lane or bar.
+    Folded,
+    QueryArrival,
+    /// A task's next window, after this one on the same thread.
+    NextWindowRun,
 }
 
 impl LegendKey {
@@ -267,6 +300,17 @@ impl LegendKey {
             LegendKey::MergePoint => "merge_point",
             LegendKey::ReadsAll => "reads_all",
             LegendKey::Duplicated => "duplicated",
+            LegendKey::QueryRun => "tl_query_run",
+            LegendKey::SharedRun => "tl_shared_run",
+            LegendKey::Waiting => "tl_waiting",
+            LegendKey::QueuedSteps => "tl_queued_steps",
+            LegendKey::NextWindow => "tl_next_window",
+            LegendKey::WindowClose => "tl_window_close",
+            LegendKey::Commit => "tl_commit",
+            LegendKey::Copies => "tl_copies",
+            LegendKey::Folded => "tl_folded",
+            LegendKey::QueryArrival => "tl_query_arrival",
+            LegendKey::NextWindowRun => "tl_next_window_run",
         }
     }
 }
@@ -292,15 +336,19 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
             text: plan.query_texts.get(i).cloned().unwrap_or_default(),
         })
         .collect();
-    let width: HashMap<PhysicalASAPNodeId, String> = plan
+    let width: HashMap<PhysicalASAPNodeId, (String, Option<u64>)> = plan
         .ingestion_refresh_groups()
         .unwrap_or_default()
         .iter()
         .flat_map(|group| {
             let width = match group.refresh {
-                IngestionRefresh::Periodic(window) => duration(window.width_ms),
-                IngestionRefresh::Once(window) => duration(window.width_ms()),
-                IngestionRefresh::NoWindow => "no window".to_string(),
+                IngestionRefresh::Periodic(window) => {
+                    (duration(window.width_ms), Some(window.width_ms))
+                }
+                IngestionRefresh::Once(window) => {
+                    (duration(window.width_ms()), Some(window.width_ms()))
+                }
+                IngestionRefresh::NoWindow => ("no window".to_string(), None),
             };
             group
                 .views
@@ -366,13 +414,18 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
                 }
             })
             .collect();
-        let refresh = task.views.first().and_then(|view| width.get(view).cloned());
+        let (refresh, refresh_ms) = task
+            .views
+            .first()
+            .and_then(|view| width.get(view).cloned())
+            .map_or((None, None), |(text, ms)| (Some(text), ms));
         ingest_tasks.push(TaskView {
             id: format!("T{index}"),
             label: format!("T{index} · {} · {}", data_label(data), built_label(built)),
             data_parallelism: data,
             built: Some(built),
             refresh,
+            refresh_ms,
             outputs: task.views.clone(),
             one_window_at_a_time: task.one_window_at_a_time,
             shared: false,
@@ -434,6 +487,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
             data_parallelism: by_time,
             built: None,
             refresh: None,
+            refresh_ms: None,
             outputs: vec![task.output],
             one_window_at_a_time: false,
             shared: task.shared,
@@ -449,7 +503,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
         .chain(&query_tasks)
         .flat_map(|task| task.nodes.iter().map(|p| p.node))
         .collect();
-    let node_views = placed
+    let node_views: Vec<NodeView> = placed
         .into_iter()
         .filter_map(|id| nodes.get(&id))
         .map(|node| NodeView {
@@ -480,23 +534,27 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
         })
         .collect();
 
+    let ingest = IngestLane {
+        shards: ingest.shards,
+        close_time_workers: ingest.close_time_workers,
+        kind: lane_kind(&ingest_tasks),
+        tasks: ingest_tasks,
+    };
+    let query = QueryLane {
+        workers: query.workers,
+        range_steps_in_flight: query.range_steps_in_flight,
+        kind: lane_kind(&query_tasks),
+        tasks: query_tasks,
+    };
+    let timeline = timeline::timeline(&queries, &ingest, &query, &edges, &node_views);
     ParallelismView {
         schema: SCHEMA.to_string(),
         queries,
-        ingest: IngestLane {
-            shards: ingest.shards,
-            close_time_workers: ingest.close_time_workers,
-            kind: lane_kind(&ingest_tasks),
-            tasks: ingest_tasks,
-        },
-        query: QueryLane {
-            workers: query.workers,
-            range_steps_in_flight: query.range_steps_in_flight,
-            kind: lane_kind(&query_tasks),
-            tasks: query_tasks,
-        },
+        ingest,
+        query,
         nodes: node_views,
         edges,
+        timeline,
     }
 }
 
@@ -933,6 +991,17 @@ mod tests {
             LegendKey::MergePoint,
             LegendKey::ReadsAll,
             LegendKey::Duplicated,
+            LegendKey::QueryRun,
+            LegendKey::SharedRun,
+            LegendKey::Waiting,
+            LegendKey::QueuedSteps,
+            LegendKey::NextWindow,
+            LegendKey::WindowClose,
+            LegendKey::Commit,
+            LegendKey::Copies,
+            LegendKey::Folded,
+            LegendKey::QueryArrival,
+            LegendKey::NextWindowRun,
         ];
         let is_color = |value: Option<&serde_json::Value>| {
             value
@@ -955,6 +1024,48 @@ mod tests {
         // No stale entry the viewer would never draw.
         let listed: BTreeSet<String> = legend.keys().cloned().collect();
         assert_eq!(listed, names);
+    }
+
+    /// Every bar kind, arrow kind and mark the timeline draws has a legend
+    /// entry the timeline's legend shows (`"views"` holds `"timeline"`).
+    #[test]
+    fn every_timeline_bar_arrow_and_mark_has_a_legend_entry() {
+        let legend: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(LEGEND_JSON).unwrap();
+        let keys = timeline::BarKind::ALL
+            .iter()
+            .map(|kind| kind.legend())
+            .chain(timeline::ArrowKind::ALL.iter().map(|kind| kind.legend()))
+            .chain(timeline::NoteKind::ALL.iter().map(|kind| kind.legend()))
+            .chain(timeline::MARKS)
+            // A bar's fill: the data parallelism of its task.
+            .chain([
+                LegendKey::Data(DataParallelism::None),
+                LegendKey::Data(DataParallelism::BySeries { copies: 2 }),
+                LegendKey::DataByTime,
+                LegendKey::DataOnCollector,
+                LegendKey::ReadsAll,
+            ]);
+        for key in keys {
+            let entry = legend
+                .get(key.name())
+                .unwrap_or_else(|| panic!("{key:?} has no legend entry"));
+            let views = entry["views"].as_array().unwrap();
+            assert!(
+                views.iter().any(|v| v == "timeline"),
+                "{key:?} is not in the timeline's legend"
+            );
+        }
+        // Every entry names the views whose legend shows it.
+        for (name, entry) in &legend {
+            let views = entry["views"].as_array();
+            assert!(
+                views.is_some_and(
+                    |v| !v.is_empty() && v.iter().all(|v| v == "tasks" || v == "timeline")
+                ),
+                "{name}"
+            );
+        }
     }
 
     /// The page names no external script or style: it opens offline.

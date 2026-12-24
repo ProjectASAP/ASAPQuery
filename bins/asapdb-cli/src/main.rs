@@ -28,7 +28,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Print how the engines run a plan: each task (node parallelism), its
-    /// data parallelism, merge points and build timing, as text, JSON
+    /// data parallelism, merge points and build timing, as text, a text
+    /// timeline (the tasks on their threads over schematic time), JSON
     /// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
     /// Without thread flags, the server's defaults on `--cores` cores.
     Parallelism(ParallelismArgs),
@@ -85,6 +86,9 @@ struct ParallelismArgs {
 enum ViewFormat {
     /// Plain text.
     Text,
+    /// The timeline as text: the tasks on the threads that run them, over
+    /// a few windows of schematic time.
+    TimelineText,
     /// JSON (`asapdb-parallelism/v1`).
     Json,
     /// One HTML page that opens offline.
@@ -284,6 +288,7 @@ fn parallelism(args: &ParallelismArgs) -> anyhow::Result<()> {
     let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
     let text = match args.format {
         ViewFormat::Text => view.to_text(),
+        ViewFormat::TimelineText => view.timeline.to_text(),
         ViewFormat::Json => serde_json::to_string_pretty(&view)? + "\n",
         ViewFormat::Html => view.to_html(),
     };

@@ -1,0 +1,33 @@
+timeline: no ingest task, so no window; schematic time, 1 column = 6 ticks
+closes |, arrivals v                  v                  v
+shards 0–3 (×4): idle
+close-time workers 0–3 (×4): idle
+query worker 0                        [Q0===][Q1===]     [Q1 step 1=][Q1 step 17]
+query worker 1                        ~~~~~~~~~[Q2===]   [Q1 step 2=][Q1 step 18]
+query workers 2–15 (×14)                                 [×14=======][×14-------]
+
+data split (once per task):
+  Q1: split by time: step k computes t = start + k·1m, ≤16 in flight; ⇒ steps assembled into the range result of q1
+
+runs (start-end ticks):
+   18-60  query worker 0: Q0 shared · node 1 · single flight
+   18-72  query worker 1: Q2 waits for Q0
+   60-102 query worker 0: Q1 · q1
+   72-114 query worker 1: Q2 · q2
+  132-204 query worker 0 .. query workers 2–15 (×14): Q1 (q1) step 1 · t = start [×16 by time: step k computes t = start + k·step]
+  204-276 query worker 0 .. query workers 2–15 (×14): Q1 step 17 · queued · t = start+16m [×16 by time: step k computes t = start + k·step]
+
+commits:
+  none
+
+arrivals:
+   18 q1, q2 arrive
+  132 range request of q1
+
+notes:
+  query workers 2–15 (×14) Q1 0..276: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight
+  query workers 2–15 (×14) Q1 0..276: ×16 copies of Q1: SummaryAgg → FinalizeExactAccumulator → SummaryAgg → FinalizeExactAccumulator (+ Q0 at each step)
+  query workers 2–15 (×14) Q1 0..276: ⇒ steps assembled into the range result of q1
+
+arrows:
+  Q0@eval ==waits==> Q2@eval: shared result of node 1

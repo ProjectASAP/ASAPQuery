@@ -65,18 +65,38 @@ dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 footer { color: var(--muted); font-size: 12px; }
+.tabs { display: flex; gap: 4px; margin-top: 10px; }
+.tabs button { font: inherit; font-size: 13px; font-weight: 600; padding: 5px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--muted); cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--panel); color: var(--fg); border-color: var(--accent); }
+main.timeline { grid-template-columns: minmax(0, 1fr); }
+main.timeline aside { position: static; }
+[hidden] { display: none !important; }
+.timeline-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+svg.timeline { display: block; font-family: var(--font-body); }
+svg.timeline text { fill: var(--fg); font-size: 11px; }
+svg.timeline .muted { fill: var(--muted); }
+svg.timeline .pool { font-family: var(--font-display); font-weight: 600; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--muted); }
+svg.timeline .halo { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+svg.timeline .bar { cursor: pointer; }
+svg.timeline .bar.selected rect.body { stroke: var(--accent); stroke-width: 3px; }
+.subdag { font-family: var(--font-mono); font-size: 12px; margin: 0; padding: 0; list-style: none; white-space: pre; }
 </style>
 </head>
 <body>
 <header>
   <h1>Parallelism</h1>
-  <p class="lede">How the engines run this plan; data flows down. A box is one task (node parallelism); a node's fill is its data parallelism; mix = node parallelism between tasks, data parallelism inside them. Edges between tasks run box to box; click a node or a task for its details and its node-level edges.</p>
+  <p class="lede" id="lede"></p>
   <ul class="queries" id="queries"></ul>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-timeline" aria-selected="true">Timeline</button>
+    <button type="button" role="tab" id="tab-tasks" aria-selected="false">Tasks</button>
+  </div>
   <div class="legend" id="legend"></div>
 </header>
-<main>
-  <div class="scroll"><div class="lanes" id="lanes"></div></div>
-  <aside id="details"><h2>Details</h2><p class="lede">Click a node or a task.</p></aside>
+<main id="main" class="timeline">
+  <div id="timeline-view" class="timeline-box"></div>
+  <div id="tasks-view" class="scroll" hidden><div class="lanes" id="lanes"></div></div>
+  <aside id="details"><h2>Details</h2><p class="lede">Click a bar.</p></aside>
 </main>
 <footer id="footer"></footer>
 <script id="legend-data" type="application/json">/*LEGEND_JSON*/</script>

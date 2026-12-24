@@ -1,0 +1,58 @@
+timeline: windows of 1m (the shortest refresh interval), every window closing at the end of w2; schematic time, 1 column = 6 ticks, 1 window = 16 columns
+                           w0              w1              w2              w3
+closes |, arrivals v                      |               |               |            v         v
+shard 0                   [T0 %4=0=======][T0 %4=0=======][T0 %4=0=======][T0 %4=0========================================]
+shard 1                   [T0 %4=1=======][T0 %4=1=======][T0 %4=1=======][T0 %4=1========================================]
+shard 2                   [T0 %4=2=======][T0 %4=2=======][T0 %4=2=======][T0 %4=2========================================]
+shard 3                   [T0 %4=3=======][T0 %4=3=======][T0 %4=3=======][T0 %4=3========================================]
+close-time worker 0                       :[T1 %4=0]      :[T1 %4=0]      :[T1 %4=0]
+close-time worker 1                       :[T1 %4=1]      :[T1 %4=1]      :[T1 %4=1]
+close-time worker 2                       :[T1 %4=2]      :[T1 %4=2]      :[T1 %4=2]
+close-time worker 3                       :[T1 %4=3]      :[T1 %4=3]      :[T1 %4=3]
+query worker 0                            :               :               :            [Q0===]   [Q0 step 1=][Q0 step 17]
+query worker 1                            :               :               :            [Q1===]   [Q0 step 2=][Q0 step 18]
+query workers 2–15 (×14)                  :               :               :                      [×14=======][×14-------]
+
+data split (once per task):
+  T0: split by series_id % 4: each sample goes to one shard; ⇒ concatenate at window close into views 1,7
+  T1: split by series_id % 4: each copy reads all samples of the window, keeps its own series; ⇒ concatenate at window close into view 14
+  Q0: split by time: step k computes t = start + k·1m, ≤16 in flight; ⇒ steps assembled into the range result of q1
+
+runs (start-end ticks):
+    0-96  shard 0 .. shard 3: T0 copy 0 · series_id % 4 = 0 · w0 · append + update [×4: copy k owns series_id % 4 = k]
+   96-192 shard 0 .. shard 3: T0 copy 0 · series_id % 4 = 0 · w1 · append + update [×4: copy k owns series_id % 4 = k]
+  102-156 close-time worker 0 .. close-time worker 3: T1 copy 0 · keeps series_id % 4 = 0 · w0 · reads all samples [×4: copy k owns series_id % 4 = k]
+  192-288 shard 0 .. shard 3: T0 copy 0 · series_id % 4 = 0 · w2 · append + update [×4: copy k owns series_id % 4 = k]
+  198-252 close-time worker 0 .. close-time worker 3: T1 copy 0 · keeps series_id % 4 = 0 · w1 · reads all samples [×4: copy k owns series_id % 4 = k]
+  288-582 shard 0 .. shard 3: T0 copy 0 · series_id % 4 = 0 · w3 · append + update [×4: copy k owns series_id % 4 = k]
+  294-348 close-time worker 0 .. close-time worker 3: T1 copy 0 · keeps series_id % 4 = 0 · w2 · reads all samples [×4: copy k owns series_id % 4 = k]
+  366-408 query worker 0: Q0 · q1
+  366-408 query worker 1: Q1 · q2
+  426-498 query worker 0 .. query workers 2–15 (×14): Q0 (q1) step 1 · t = start [×16 by time: step k computes t = start + k·step]
+  498-570 query worker 0 .. query workers 2–15 (×14): Q0 step 17 · queued · t = start+16m [×16 by time: step k computes t = start + k·step]
+
+commits:
+   96 T0 w0 writes views 1,7
+  156 T1 w0 writes view 14
+  192 T0 w1 writes views 1,7
+  252 T1 w1 writes view 14
+  288 T0 w2 writes views 1,7
+  348 T1 w2 writes view 14
+
+arrivals:
+  366 q1, q2 arrive
+  426 range request of q1
+
+notes:
+  shard 0 T0 0..96: T0 split by series_id % 4: each sample goes to one shard
+  shard 0 T0 96..192: T0 ⇒ concatenate at window close into views 1,7
+  close-time worker 0 T1 102..192: T1 split by series_id % 4: each copy reads all samples of the window, keeps its own series
+  close-time worker 0 T1 198..288: T1 ⇒ concatenate at window close into view 14
+  query workers 2–15 (×14) Q0 0..570: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight
+  query workers 2–15 (×14) Q0 0..570: ×16 copies of Q0: TimeRange → SummaryMerge → SummaryEstimate → Project
+  query workers 2–15 (×14) Q0 0..570: ⇒ steps assembled into the range result of q1
+
+arrows:
+  T0@w2 : via store :> Q0@eval: view 1 window w2 via store (from T0)
+  T0@w2 : via store :> Q1@eval: view 7 window w2 via store (from T0)
+  T1@w2 : via store :> Q1@eval: view 14 window w2 via store (from T1)
