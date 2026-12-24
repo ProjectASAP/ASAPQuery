@@ -190,6 +190,7 @@ pub fn storage_engine::by_identity(&str) -> core::option::Option<&'static storag
 pub fn storage_engine::column_kind(&asap_types::ir::schema::Schema, usize) -> core::option::Option<storage_engine::ColumnKind>
 pub fn storage_engine::default_view_cache_budget(&storage_engine::CgroupMemory, u64) -> core::option::Option<u64>
 pub fn storage_engine::intern_pairs<N: core::convert::AsRef<str>, V: core::convert::AsRef<str>>(&[(N, V)]) -> &'static storage_engine::Series
+pub fn storage_engine::kept_ms(&asap_types::plan::materialized_view::MaterializedView) -> i64
 pub fn storage_engine::millis(u64) -> i64
 pub fn storage_engine::note_started(&std::path::Path) -> core::io::error::Result<bool>
 pub fn storage_engine::own_cgroup() -> core::option::Option<std::path::PathBuf>

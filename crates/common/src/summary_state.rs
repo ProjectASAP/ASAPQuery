@@ -25,6 +25,7 @@ pub fn holds_order_sensitive_state(schema: &Schema) -> bool {
             | ExactKind::Min
             | ExactKind::Max
             | ExactKind::Last
+            | ExactKind::LastOrStaleMarker
             // A running mean's windows merge in any order (to rounding).
             | ExactKind::Avg => false,
         },
@@ -53,6 +54,7 @@ mod tests {
             (ExactKind::Min, ExactParams::Min),
             (ExactKind::Max, ExactParams::Max),
             (ExactKind::Last, ExactParams::Last),
+            (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
             (ExactKind::Avg, ExactParams::Avg),
         ] {
             assert!(!holds(exact(kind, params)), "{kind:?}");

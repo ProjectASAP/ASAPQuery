@@ -3655,7 +3655,10 @@ mod tests {
                 .iter()
                 .map(|view| {
                     let margin_ms = IngestionOptions::default().view_retention_margin_ms;
-                    (view.node_id, (view.retention_ms() + margin_ms) as i64)
+                    (
+                        view.node_id,
+                        storage_engine::kept_ms(view).saturating_add(margin_ms as i64),
+                    )
                 })
                 .collect();
             let engine = engine_with(mode, 16);

@@ -3,6 +3,9 @@ pub mod collector_states;
 use std::path::Path;
 use std::time::Duration;
 
+use asap_executor::planner::plan::materialized_view::{
+    IngestionRefresh, IngestionRefreshGroup, RefreshWindow,
+};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asapdb_server::engine::EngineOptions;
 use asapdb_server::DataPlane;
@@ -16,6 +19,16 @@ use planner::{plan_workload, DeploymentInputs};
 use query_engine::EXECUTION_HEADER;
 use serde_json::Value;
 use tower::ServiceExt;
+
+/// The refresh window of a group refreshed periodically; `None` for one
+/// refreshed once or over no window.
+#[allow(dead_code)]
+pub fn periodic_window(group: &IngestionRefreshGroup) -> Option<RefreshWindow> {
+    match group.refresh {
+        IngestionRefresh::Periodic(window) => Some(window),
+        IngestionRefresh::Once(_) | IngestionRefresh::NoWindow => None,
+    }
+}
 
 /// The deployment inputs of a backend that keeps raw data or not.
 #[allow(dead_code)]

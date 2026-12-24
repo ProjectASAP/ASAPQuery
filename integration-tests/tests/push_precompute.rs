@@ -334,7 +334,7 @@ fn group_widths(plan: &InstallablePlan) -> Vec<u64> {
     plan.ingestion_refresh_groups()
         .unwrap()
         .iter()
-        .map(|g| g.refresh_window.map_or(0, |w| w.width_ms))
+        .map(|g| common::periodic_window(g).map_or(0, |w| w.width_ms))
         .collect()
 }
 

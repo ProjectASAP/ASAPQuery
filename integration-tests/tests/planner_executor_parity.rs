@@ -112,7 +112,7 @@ fn reach_back_ms(plan: &InstallablePlan) -> i64 {
         .ingestion_refresh_groups()
         .unwrap()
         .iter()
-        .filter_map(|g| g.refresh_window.map(|w| w.width_ms))
+        .filter_map(|g| common::periodic_window(g).map(|w| w.width_ms))
         .max()
         .unwrap_or(0);
     (retention + 2 * widest).max(600_000) as i64
@@ -487,7 +487,7 @@ fn reference_answers_at(
     let mut runs = Vec::new();
     let mut windows = Vec::new();
     for (index, group) in groups.iter().enumerate() {
-        let window = group.refresh_window.unwrap();
+        let window = common::periodic_window(group).unwrap();
         let (width, phase) = (window.width_ms as i64, window.phase_ms as i64);
         let ids: Vec<u64> = group.views.iter().map(|v| v.node_id as u64).collect();
         let in_group: BTreeSet<_> = group.views.iter().map(|v| v.node_id).collect();
@@ -1074,7 +1074,7 @@ fn within_retention(
         .iter()
         .flat_map(|group| &group.views)
         .map(|view| {
-            let retention = i64::try_from(view.retention_ms()).unwrap_or(i64::MAX);
+            let retention = storage_engine::kept_ms(view);
             (format!("{}", view.node_id), retention)
         })
         .collect();

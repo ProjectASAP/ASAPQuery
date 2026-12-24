@@ -3,7 +3,7 @@ use asap_collector_contract::state_sequence::frame_sequence;
 
 use super::*;
 
-const VIEW_KEY: &str = r#"{"definition_id":"5597d603bdf9f1a148d7c7e5344c1a97","state_format_version":2,"window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
+const VIEW_KEY: &str = r#"{"definition_id":"5597d603bdf9f1a148d7c7e5344c1a97","state_format_version":3,"window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
 /// A view selection's text: one box `{region in ["r0"]}` over `data`.
 const VIEW_SELECTION_TEXT: &str = r#"[{"columns":[{"column":{"source":{"TimeSeries":{"metric":"data"}},"scan_ordinal":0,"column":"region"},"constraint":{"in":[{"Utf8":"r0"}]}}]}]"#;
 const WINDOW_END_MS: i64 = 1_700_000_005_000;

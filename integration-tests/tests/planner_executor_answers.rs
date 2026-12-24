@@ -918,10 +918,12 @@ fn gauge_m_workload(query: &str) -> PlanningWorkload {
 /// 5 s before `EVALUATION_MS` (T), each series with what an instant
 /// selector at T reads: the latest sample in `(T - 15 s, T]`, the lookback
 /// the Planner gives a selector of a metric sampled every 15 s. `a/i1`
-/// ends at 5 after 50s (its latest sample, not its largest), `a/i2` is 7,
-/// `a/i3` ends 20 s before T (stale, absent), `b/i1` is 3, `b/i2` has one
-/// sample, 9, at T - 14.999 s (present), `b/i3` one, 20, at T - 15 s
-/// (outside the lookback, absent).
+/// ends at 5 after 50s (its latest sample, not its largest), `a/i2` is 7
+/// but a stale marker 1 s before T ends it (absent), `a/i3` ends 20 s
+/// before T (stale, absent), `b/i1` is 3 (a stale marker sent right after
+/// its latest sample, at the same time, loses: the first sample at a time
+/// wins), `b/i2` has one sample, 9, at T - 14.999 s (present), `b/i3` one,
+/// 20, at T - 15 s (outside the lookback, absent).
 fn instant_selector_samples() -> Vec<Point> {
     let mut points = Vec::new();
     let mut push = |job: &str, instance: &str, before_ms: i64, value: f64| {
@@ -940,12 +942,17 @@ fn instant_selector_samples() -> Vec<Point> {
         }
         push("b", "i1", before_ms, 3.0);
     }
+    // The Prometheus stale marker.
+    let stale = f64::from_bits(0x7ff0_0000_0000_0002);
+    push("a", "i2", 1_000, stale);
+    push("b", "i1", 5_000, stale);
     push("b", "i2", 14_999, 9.0);
     push("b", "i3", 15_000, 20.0);
     points
 }
 
-/// Whether `plan` keeps a series' latest sample as a stored state.
+/// Whether `plan` keeps a series' latest sample (or stale marker: what an
+/// instant selector reads) as a stored state.
 fn keeps_latest_samples(plan: &InstallablePlan) -> bool {
     use asap_executor::planner::ir::schema::FieldDataType;
     use asap_executor::planner::summary_type::ExactKind;
@@ -953,7 +960,7 @@ fn keeps_latest_samples(plan: &InstallablePlan) -> bool {
         node.output_schema.fields.iter().any(|field| {
             matches!(
                 field.dtype,
-                FieldDataType::ExactAggregate(ExactKind::Last, _)
+                FieldDataType::ExactAggregate(ExactKind::Last | ExactKind::LastOrStaleMarker, _)
             )
         })
     })
@@ -977,7 +984,11 @@ async fn answer_from_latest_samples_as_a_raw_scan(
     );
     let mut raw_scan_inputs = common::inputs(true);
     raw_scan_inputs.deployment_capabilities.excluded_candidates =
-        serde_json::from_value(serde_json::json!([{"summary_family": {"exact": "Last"}}])).unwrap();
+        serde_json::from_value(serde_json::json!([
+            {"summary_family": {"exact": "Last"}},
+            {"summary_family": {"exact": "LastOrStaleMarker"}},
+        ]))
+        .unwrap();
     let raw_scan = plan_workload(&workload, &raw_scan_inputs)
         .unwrap_or_else(|e| panic!("{query}: {e}"))
         .0;
@@ -1067,13 +1078,13 @@ async fn instant_selectors_answer_from_latest_sample_states_as_a_raw_scan() {
         (
             "max by (job) (m)",
             vec![
-                (labels(&[("job", "a")]), 7.0),
+                (labels(&[("job", "a")]), 5.0),
                 (labels(&[("job", "b")]), 9.0),
             ],
         ),
         (
             "topk without (instance) (1, m)",
-            vec![(m("a", "i2"), 7.0), (m("b", "i2"), 9.0)],
+            vec![(m("a", "i1"), 5.0), (m("b", "i2"), 9.0)],
         ),
     ] {
         let answered =

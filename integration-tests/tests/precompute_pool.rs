@@ -306,9 +306,7 @@ async fn views_are_byte_identical_with_one_four_eight_and_twelve_threads() {
 
 /// The end of refresh group `group`'s first window after `START_MS`.
 fn first_window_end(plan: &InstallablePlan, group: usize) -> i64 {
-    let window = plan.ingestion_refresh_groups().unwrap()[group]
-        .refresh_window
-        .unwrap();
+    let window = common::periodic_window(&plan.ingestion_refresh_groups().unwrap()[group]).unwrap();
     let (width, phase) = (window.width_ms as i64, window.phase_ms as i64);
     (START_MS - phase).div_euclid(width) * width + phase + width
 }
@@ -363,7 +361,7 @@ async fn groups_closing_together_are_ready_within_the_query_delay() {
             groups
                 .iter()
                 .filter(|g| {
-                    let w = g.refresh_window.unwrap();
+                    let w = common::periodic_window(g).unwrap();
                     (t - w.phase_ms as i64).rem_euclid(w.width_ms as i64) == 0
                 })
                 .count()
@@ -372,7 +370,7 @@ async fn groups_closing_together_are_ready_within_the_query_delay() {
         .unwrap();
     let closing: Vec<usize> = (0..groups.len())
         .filter(|&g| {
-            let w = groups[g].refresh_window.unwrap();
+            let w = common::periodic_window(&groups[g]).unwrap();
             (instant - w.phase_ms as i64).rem_euclid(w.width_ms as i64) == 0
         })
         .collect();

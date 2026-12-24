@@ -29,7 +29,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompactKind {
     DDSketch,
-    /// Exact sum: `sum`, `compensation` (f64), `seen` (0 or 1).
+    /// Exact sum: `sum`, `compensation` (f64), `flags` (bit 0: a sample was
+    /// seen; bit 1: an exact integer sum). Only flags 0 and 1 have a compact
+    /// form; an integer sum (flags 3) is kept whole.
     Sum,
     /// Exact count: one `u64`.
     Count,
@@ -41,7 +43,8 @@ pub(crate) enum CompactKind {
     Counter,
     /// Exact last two samples: two of (`present`, `timestamp`, `value`).
     LastTwoSamples,
-    /// Exact latest sample: `present`, `timestamp`, `value`.
+    /// Exact latest sample (`Last`, `LastOrStaleMarker`): `present`,
+    /// `timestamp`, `value`.
     LastSample,
 }
 
@@ -1044,6 +1047,8 @@ mod tests {
                 vec![
                     vec![1, 1_000, f(2.5)],
                     vec![1, 900, f(f64::NAN)],
+                    // the Prometheus stale marker, a NaN of its own bits
+                    vec![1, 1_100, 0x7ff0_0000_0000_0002],
                     vec![0, 0, 0],
                     vec![0, 3, 0],
                 ],

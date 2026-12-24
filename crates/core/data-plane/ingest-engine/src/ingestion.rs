@@ -53,15 +53,16 @@ use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::materialized_view::{
-    IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
+    IngestionRefresh, IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
+    ViewRetention,
 };
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
 use futures::executor::block_on;
 use storage_engine::{
-    millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore, SeriesPartition,
-    ViewStore, MAX_TIME_MS,
+    kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore,
+    SeriesPartition, ViewStore, MAX_TIME_MS,
 };
 
 use crate::collector::CollectorViewOptions;
@@ -348,10 +349,18 @@ impl Ingestion {
         let mut tasks = RefreshTaskGraph::default();
         for (group, from_collector) in groups {
             let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
-            let Some(window) = group.refresh_window else {
-                return Err(IngestionError::Unsupported(format!(
-                    "views {ids:?} are refreshed over an unbounded window"
-                )));
+            let window = match group.refresh {
+                IngestionRefresh::Periodic(window) => window,
+                IngestionRefresh::Once(_) => {
+                    return Err(IngestionError::Unsupported(format!(
+                        "views {ids:?} are refreshed once over an absolute window"
+                    )))
+                }
+                IngestionRefresh::NoWindow => {
+                    return Err(IngestionError::Unsupported(format!(
+                        "views {ids:?} are refreshed over an unbounded window"
+                    )))
+                }
             };
             // The views of other groups it reads are view slots. A
             // collector view reads none: its inputs are on the collector.
@@ -420,11 +429,7 @@ impl Ingestion {
                 .iter()
                 .map(|view| with_retention_margin(view, margin_ms))
                 .collect::<Result<Vec<_>, _>>()?;
-            let retention_ms = views
-                .iter()
-                .map(|v| millis(v.retention_ms()))
-                .max()
-                .unwrap_or(0);
+            let retention_ms = views.iter().map(kept_ms).max().unwrap_or(0);
             let recomputes = ids.iter().any(|&id| {
                 compiled
                     .output_schema(id as u64)
@@ -543,7 +548,7 @@ impl Ingestion {
                 .views
                 .iter()
                 .map(|view| {
-                    let extra = needed[group].saturating_sub(millis(view.retention_ms()));
+                    let extra = needed[group].saturating_sub(kept_ms(view));
                     with_retention_margin(view, extra.max(0) as u64)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -2095,16 +2100,20 @@ impl<'a> DagIndex<'a> {
 
 /// `view` with its `retention_ms` extended by `margin_ms`, for the store
 /// to keep its rows that much longer. The retention is not settable on a
-/// `MaterializedView`, so the copy goes through its plan-file form.
+/// `MaterializedView`, so the copy goes through its plan-file form. A view
+/// kept until the plan is removed stays so.
 fn with_retention_margin(
     view: &MaterializedView,
     margin_ms: u64,
 ) -> Result<MaterializedView, IngestionError> {
+    let ViewRetention::BackFromNewestEvaluationMs(retention_ms) = view.retention() else {
+        return Ok(view.clone());
+    };
     let error = |e: serde_json::Error| {
         IngestionError::Unsupported(format!("materialized view {}: {e}", view.node_id))
     };
     let mut value = serde_json::to_value(view).map_err(error)?;
-    value["retention_ms"] = (view.retention_ms().saturating_add(margin_ms)).into();
+    value["retention_ms"] = retention_ms.saturating_add(margin_ms).into();
     serde_json::from_value(value).map_err(error)
 }
 
@@ -2160,7 +2169,7 @@ fn split_order_sensitive_views(
             })
         };
         let part = |views: Vec<MaterializedView>| IngestionRefreshGroup {
-            refresh_window: group.refresh_window,
+            refresh: group.refresh,
             views,
         };
         let sensitive_reads_others = reads_from(&sensitive, &others);
@@ -2202,9 +2211,7 @@ fn split_collector_views(
             .into_iter()
             .partition(|view| collector.contains(&view.node_id));
         for view in on_collector {
-            if group
-                .refresh_window
-                .is_none_or(|window| window.phase_ms != 0)
+            if !matches!(group.refresh, IngestionRefresh::Periodic(window) if window.phase_ms == 0)
             {
                 return Err(IngestionError::Unsupported(format!(
                     "collector view {}: its windows do not end on multiples of their width",
@@ -2215,7 +2222,7 @@ fn split_collector_views(
             let views = vec![view];
             split.push((
                 IngestionRefreshGroup {
-                    refresh_window: group.refresh_window,
+                    refresh: group.refresh,
                     views,
                 },
                 true,
@@ -2224,7 +2231,7 @@ fn split_collector_views(
         if !here.is_empty() {
             split.push((
                 IngestionRefreshGroup {
-                    refresh_window: group.refresh_window,
+                    refresh: group.refresh,
                     views: here,
                 },
                 false,

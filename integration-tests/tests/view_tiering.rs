@@ -370,7 +370,7 @@ async fn view_files_stay_bounded_by_retention() {
         .materialized_views()
         .unwrap()
         .iter()
-        .map(|view| view.retention_ms() as i64)
+        .map(storage_engine::kept_ms)
         .max()
         .unwrap()
         + IngestionOptions::default().view_retention_margin_ms as i64;

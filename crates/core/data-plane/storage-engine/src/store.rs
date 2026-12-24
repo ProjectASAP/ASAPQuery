@@ -37,7 +37,7 @@ use asap_executor::arrow::array::{
 use asap_executor::arrow::datatypes::UInt32Type;
 use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
-use asap_executor::planner::plan::materialized_view::MaterializedView;
+use asap_executor::planner::plan::materialized_view::{MaterializedView, ViewRetention};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::{OutputStream, RunContext};
 use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest};
@@ -1159,7 +1159,17 @@ pub type ViewRowsByView = BTreeMap<PhysicalASAPNodeId, Vec<((i64, i64), Vec<Batc
 /// The end at or before which `view`'s windows are past its retention,
 /// counted back from the window ending at `newest_end`.
 pub(crate) fn oldest_kept_end(view: &MaterializedView, newest_end: i64) -> i64 {
-    newest_end.saturating_sub(millis(view.retention_ms()))
+    newest_end.saturating_sub(kept_ms(view))
+}
+
+/// How far back from its newest window `view`'s rows are kept: its
+/// `retention_ms`, or, for a view kept until the plan is removed, every
+/// row.
+pub fn kept_ms(view: &MaterializedView) -> i64 {
+    match view.retention() {
+        ViewRetention::BackFromNewestEvaluationMs(retention_ms) => millis(retention_ms),
+        ViewRetention::UntilPlanRemoved => i64::MAX,
+    }
 }
 
 /// A duration option in milliseconds as a time offset, saturating.
@@ -1778,7 +1788,7 @@ impl ViewStore {
     }
 
     /// Adds `slot` covering `time_range_ms` to `view`'s rows, then drops its
-    /// rows ending `view.retention_ms()` or more before it (the newest are
+    /// rows ending [`kept_ms`] or more before it (the newest are
     /// always kept).
     fn push(&mut self, view: &MaterializedView, time_range_ms: (i64, i64), slot: WindowSlot) {
         let end = time_range_ms.1;
@@ -1907,7 +1917,7 @@ impl ViewStore {
     }
 
     /// Appends `batches` as `view`'s rows covering `time_range_ms`
-    /// (`(start, end]`), then drops its rows ending `view.retention_ms()`
+    /// (`(start, end]`), then drops its rows ending [`kept_ms`]
     /// or more before `end` (the newest are always kept), except those a
     /// reader group has yet to read ([`Self::hold_for_readers`]). Bad input when
     /// the range is empty or starts before the end of the rows appended

@@ -27,9 +27,9 @@ pub use persist_pool::{PersistBacklog, PersistOptions, PersistPool};
 pub use segment::{with_view_layout_states, ViewRead, WindowLocation};
 pub use series_ids::{by_identity, intern_pairs, result_labels, Labels, Series};
 pub use store::{
-    column_kind, millis, scanned_metrics, stored_metric, window_end, ColumnKind, CompressedPanes,
-    PanesToCompress, PartitionReads, PublishedStore, RawData, RawReads, RawSample, RawShards,
-    RunStore, SeriesPartition, ViewRowsByView, ViewStore, ViewTier, WindowSlot,
+    column_kind, kept_ms, millis, scanned_metrics, stored_metric, window_end, ColumnKind,
+    CompressedPanes, PanesToCompress, PartitionReads, PublishedStore, RawData, RawReads, RawSample,
+    RawShards, RunStore, SeriesPartition, ViewRowsByView, ViewStore, ViewTier, WindowSlot,
 };
 pub use window_cache::{CacheStats, WindowCache, WindowKey};
 

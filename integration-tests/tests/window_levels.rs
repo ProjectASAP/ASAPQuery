@@ -119,12 +119,12 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     for g in &groups {
         eprintln!(
             "GROUP width {:?} views {:?}",
-            g.refresh_window.map(|w| w.width_ms),
+            common::periodic_window(g).map(|w| w.width_ms),
             g.views
                 .iter()
                 .map(|v| (
                     v.node_id,
-                    v.retention_ms(),
+                    v.retention(),
                     v.inputs.materialized_views.clone()
                 ))
                 .collect::<Vec<_>>()
@@ -132,9 +132,9 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     }
     let narrow = groups
         .iter()
-        .min_by_key(|g| g.refresh_window.unwrap().width_ms)
+        .min_by_key(|g| common::periodic_window(g).unwrap().width_ms)
         .unwrap();
-    let retentions: Vec<u64> = narrow.views.iter().map(|v| v.retention_ms()).collect();
+    let retentions: Vec<i64> = narrow.views.iter().map(storage_engine::kept_ms).collect();
     assert!(
         retentions.iter().min() < retentions.iter().max(),
         "{retentions:?}"
