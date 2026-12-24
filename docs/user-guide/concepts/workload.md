@@ -12,7 +12,7 @@ arrives, which summaries to keep so that exactly these queries are fast.
 
 ## Example workload
 
-The bundled [Example 1](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/docs/examples/planner-layering-example1.json) (a `PlanningWorkload` in JSON), trimmed:
+The bundled [Example 1](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json) (a `PlanningWorkload` in JSON), trimmed:
 
 ```json
 {

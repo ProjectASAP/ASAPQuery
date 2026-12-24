@@ -31,8 +31,8 @@ You need a Rust stable toolchain and a C/C++ toolchain with `cmake` and
 `libclang` (for the compression and protobuf dependencies):
 
 ```sh
-git clone https://github.com/ProjectASAP/ASAPQuery-backend
-cd ASAPQuery-backend
+git clone https://github.com/ProjectASAP/ASAPQuery
+cd ASAPQuery
 cargo build --release -p asapdb-server -p asapdb-cli
 ```
 

@@ -3,7 +3,7 @@
 Standalone AsapDB on your laptop in five minutes: start it, apply a workload, send data, run a query.
 
 This page runs the bundled Example 1 workload end to end:
-[planner-layering-example1.json](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/docs/examples/planner-layering-example1.json) has two PromQL queries over
+[planner-layering-example1.json](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json) has two PromQL queries over
 `http_requests_total`, each evaluated every 10 s:
 
 - `sum by (job) (rate(http_requests_total[1m]))`

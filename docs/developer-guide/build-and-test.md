@@ -58,7 +58,7 @@ cargo run --release -p data-plane-server --example ingest_bench -- 10000 300
 
 `crates/benchmarks/scripts/profile.sh` records a flamegraph of a running
 server. Comparisons with other systems are in
-[eval/](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/eval/README.md).
+[eval/](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md).
 
 ## What CI runs
 

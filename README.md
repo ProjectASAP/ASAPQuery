@@ -1,8 +1,8 @@
-[![MVP CI](https://github.com/ProjectASAP/ASAPQuery-backend/actions/workflows/mvp-ci.yml/badge.svg)](https://github.com/ProjectASAP/ASAPQuery-backend/actions/workflows/mvp-ci.yml)
+[![MVP CI](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/mvp-ci.yml/badge.svg)](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/mvp-ci.yml)
 
-# ASAPQuery-backend
+# ASAPQuery
 
-ASAPQuery-backend is the data plane that executes
+ASAPQuery is the data plane that executes
 [ASAPPlanner](https://github.com/ProjectASAP/ASAPPlanner)'s plans for PromQL
 and SQL workloads. The Planner decides which summaries to build, how to
 share them and what to materialize; the backend supplies its deployment

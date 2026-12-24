@@ -7,7 +7,7 @@ crate may depend on which. Why the backend is split this way is in
 ## Folder tree
 
 ```text
-ASAPQuery-backend/
+ASAPQuery/
 ├── Cargo.toml                    # workspace
 ├── bins/                         # binary crates; nothing depends on them
 │   ├── asapdb-server/            # the server: runs data-plane-server's startup, binds and serves
@@ -60,7 +60,7 @@ ASAPQuery-backend/
 | `crates/benchmarks/` | Micro benchmarks (`micro/`, built as examples of `data-plane-server`) and profiling scripts (`scripts/`) |
 | `integration-tests/` | End-to-end tests, their workloads, and the crate-graph check |
 | `examples/` | Runnable examples (`cargo run -p examples --example <name>`), such as `remote_write_load` |
-| `eval/` | Comparisons with other systems and the live demo; see [eval/README.md](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/eval/README.md) |
+| `eval/` | Comparisons with other systems and the live demo; see [eval/README.md](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md) |
 | `deployment/` | Docker image, Compose file, and `monitoring/` (Prometheus, exporters, Grafana) |
 | `scripts/` | CI, `public-api.sh`, and the Planner dependency updater |
 | `docs/` | Product docs: `user-guide/`, `cli-reference/`, `api-reference/`, `developer-guide/` (this page); `design/` records; `examples/` workloads |

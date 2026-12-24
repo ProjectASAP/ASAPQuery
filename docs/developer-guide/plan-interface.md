@@ -23,7 +23,7 @@ as is. How the server installs it is in [Architecture](architecture.md#install).
 ## Example plan for a two-query workload
 
 Planning the bundled
-[Example 1](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/docs/examples/planner-layering-example1.json) gives a DAG
+[Example 1](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json) gives a DAG
 of 8 nodes, trimmed here:
 
 ```json
