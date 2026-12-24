@@ -8,13 +8,13 @@
 //! byte flips of them, and, with `RW_CORPUS_DIR` set, on a directory of
 //! captured request bodies.
 
-use prometheus_remote_write::decode_samples;
-use prometheus_remote_write::{Limits, RemoteWriteError};
+use ingest_prometheus_remote_write::decode_samples;
+use ingest_prometheus_remote_write::{Limits, RemoteWriteError};
 
 /// The decoder before its speed-ups, verbatim but for returning the
 /// interned `&'static Series`.
 mod reference {
-    use prometheus_remote_write::{Limits, RemoteWriteError};
+    use ingest_prometheus_remote_write::{Limits, RemoteWriteError};
     use storage_engine::series_ids::Series;
     use storage_engine::store::RawSample;
 

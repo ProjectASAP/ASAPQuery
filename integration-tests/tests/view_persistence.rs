@@ -12,8 +12,8 @@ use asapdb_server::engine::EngineOptions;
 use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use planner::plan_workload;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
 const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";

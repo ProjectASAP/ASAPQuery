@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 
 const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";

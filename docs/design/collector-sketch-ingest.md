@@ -114,13 +114,13 @@ Scope:
 | Component | Crate or repository | Role |
 |---|---|---|
 | Capabilities | `asap_collector_contract::capabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
-| Collector view rule | `crates/planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
+| Collector view rule | `crates/core/planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
 | Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. The metadata keys and the label rules are in `asap-collector-otlp`, which has no dependencies and which the contract re-exports |
-| Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
+| Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/core/planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
-| OTLP adapter | `crates/adapters/ingestion-adapter/otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
-| Collector-state ingest | `crates/data-plane/ingest-engine` | Reads each view metric's view identity and takes the sequence frame off each state (`collector::view_states_of`, into a `ViewStateBatch`; a bad identity or frame refuses the request), finds the view by its match key (view state key and selection; `plan_id` and `node_id` are carried for logs only), checks the name and window, stages, deduplicates and merges a request's states, commits their windows when the request ends, and merges later states into committed windows within retention (beyond it, drops them). The precompute skip of collector views is an engine option (`IngestOptions::collector`), set from the file by the data plane's `--collector-views` |
+| OTLP adapter | `crates/adapters/ingest-otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
+| Collector-state ingest | `crates/core/data-plane/ingest-engine` | Reads each view metric's view identity and takes the sequence frame off each state (`collector::view_states_of`, into a `ViewStateBatch`; a bad identity or frame refuses the request), finds the view by its match key (view state key and selection; `plan_id` and `node_id` are carried for logs only), checks the name and window, stages, deduplicates and merges a request's states, commits their windows when the request ends, and merges later states into committed windows within retention (beyond it, drops them). The precompute skip of collector views is an engine option (`IngestOptions::collector`), set from the file by the data plane's `--collector-views` |
 
 **Raw path.** The raw path stays (decision 3) for every metric the backend
 still reads raw: a metric is marked `backend_reads_raw: true` when a `Scan`
@@ -139,10 +139,10 @@ Following the layout rules (an adapter depends on the engine whose boundary it s
 ```text
 crate / repository   depends on
 -------------------  ------------------------------------------------------
-otlp                 + ingest_engine (CollectorViewMetric, SampleBuilder), + asap-collector-otlp (the label rules, the metadata and state key names; no planner types)
-ingest_engine        + decoding ASAPv1 through storage_engine's existing codec (persist.rs decode_sketch)
+ingest-otlp          + ingest-engine (CollectorViewMetric, SampleBuilder), + asap-collector-otlp (the label rules, the metadata and state key names; no planner types)
+ingest-engine        + decoding ASAPv1 through storage-engine's existing codec (persist.rs decode_sketch)
 planner              + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
-data-plane           reads CollectorViewsFile from asap-collector-contract, not from planner
+asapdb-server        reads CollectorViewsFile from asap-collector-contract, not from planner
 asap-collector-contract  from the collector repository, pinned by git rev in the backend; depends on asap-types at the same ASAPPlanner rev as the backend
 ASAPCollector-public + asap-types (ASAPPlanner's types crate), pinned git rev
 ```
@@ -581,7 +581,7 @@ The collector change:
 
 ### 6. The sketch path in the data plane
 
-`POST /v1/metrics` decodes the request once, in the `otlp` adapter's one
+`POST /v1/metrics` decodes the request once, in the `ingest_otlp` adapter's one
 walk: Resource, Scope and Metric (Schema) and the point attributes
 (Dictionary) are read by the raw path's code. The walk branches only at the
 Record: a data point with an `asap.state` bytes attribute is a
@@ -980,7 +980,7 @@ state sequence rule.
 
 ## Code interface
 
-### `crates/data-plane/ingest-engine` (`ingest_engine::collector`): view metrics
+### `crates/core/data-plane/ingest-engine` (`ingest_engine::collector`): view metrics
 
 ```rust
 /// A view metric of one OTLP request as the adapter decoded it as OTLP:
@@ -996,7 +996,7 @@ pub struct CollectorPointSeries<Series> { pub series: Series, pub points: Vec<Co
 pub struct CollectorStatePoint { pub window_start_ms: i64, pub window_end_ms: i64, pub framed_state: Vec<u8> }
 ```
 
-### `crates/data-plane/ingest-engine` (`ingest_engine::collector`): view states
+### `crates/core/data-plane/ingest-engine` (`ingest_engine::collector`): view states
 
 ```rust
 use asap_types::plan::materialized_view::ViewStateKey;
@@ -1079,7 +1079,7 @@ state_bytes), String>`.
 `CollectorViewOptions` gains `close_wait_ms`, the file's
 `window_close_delay_ms` plus the 2 s skew allowance (the idle close), and `backend_reads_raw`, the file's metrics marked `true`.
 
-### `crates/data-plane/ingest-engine` (`ingest_engine::collector`)
+### `crates/core/data-plane/ingest-engine` (`ingest_engine::collector`)
 
 ```rust
 /// What happened to a batch's states.
@@ -1100,7 +1100,7 @@ impl InstalledPrecompute {
 }
 ```
 
-### `crates/adapters/ingestion-adapter/otlp`
+### `crates/adapters/ingest-otlp`
 
 ```rust
 /// A decoded request: raw samples and collector states, from one walk.
@@ -1138,7 +1138,7 @@ resource-attribute convention of §4. The raw decoder's skip list of sketch
 payload attributes learns `asap.state`, which now selects the Record
 branch.
 
-### `crates/planner`
+### `crates/core/planner`
 
 `CollectorCapabilities` (with `ExecutorCapabilities`, `CollectorSummary`, `OperatorCapability`, `Placement`) is from `asap_collector_contract::capabilities`. What stays backend code is the rule: `NotOnCollector` and `collector_sub_dag`.
 

@@ -6,7 +6,7 @@
 //! ways, with the page cache warm and after dropping it, and prints ns per
 //! window and per row, and the process's `RssAnon`/`RssFile`.
 //!
-//! `cargo run --release -p asapdb_server --example view_read_bench -- [SERIES] [WINDOWS] [SAMPLES] [DIR] [FAMILY]`
+//! `cargo run --release -p asapdb-server --example view_read_bench -- [SERIES] [WINDOWS] [SAMPLES] [DIR] [FAMILY]`
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;

@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::routing::get;
 use axum::Router;
 use http_body_util::BodyExt;
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use query_engine::EXECUTION_HEADER;
 use tower::ServiceExt;
 

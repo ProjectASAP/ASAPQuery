@@ -9,7 +9,7 @@ use asapdb_server::engine::EngineOptions;
 use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
 const QUANTILE: &str = "quantile_over_time(0.9, data[1m])";

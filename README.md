@@ -144,7 +144,7 @@ name; the view tier and push precompute add `asap_view_cache_*`,
 `phase="view_decode"`, `asap_precompute_state_bytes`,
 `asap_precompute_open_instances`, `asap_window_commit_lag_seconds` and
 `asap_samples_total{outcome="merged_late"}`. `crates/benchmarks/scripts/profile.sh` records a flamegraph of a running data plane;
-`cargo run --release -p asapdb_server --example ingest_bench -- 10000 300`
+`cargo run --release -p asapdb-server --example ingest_bench -- 10000 300`
 measures ingest throughput in process (the micro benchmarks are in
 `crates/benchmarks/micro/`).
 
@@ -213,11 +213,11 @@ Not supported yet: views refreshed on first read (so the backend declares
 
 ```sh
 # Plan the planner-layering Example 1 with this backend's capabilities.
-cargo run -p planner -- \
+cargo run -p asapdb-cli -- \
   --workload docs/examples/planner-layering-example1.json --out plan.json --report report.json
 
 # Serve Remote Write on /api/v1/write and the query API on /api/v1/query[_range].
-cargo run -p asapdb_server -- --plan plan.json \
+cargo run -p asapdb-server -- --plan plan.json \
   --workload docs/examples/planner-layering-example1.json --prometheus-url http://localhost:9090
 ```
 
@@ -264,7 +264,7 @@ naming other attributes refuses to start. Scope attributes are not labels.
 Sums with DELTA temporality are rejected, counted on `/metrics`
 (`asap_otlp_rejected_points_total`); a point flagged "no recorded value"
 gives Prometheus' stale marker, as Prometheus writes it and as Remote Write
-stale markers are kept. The `otlp` crate's docs list the rules and where
+stale markers are kept. The `ingest_otlp` crate's docs list the rules and where
 they differ from Prometheus. `/api/v1/import` answers as
 Remote Write does (400, 503, 500); `/v1/metrics` answers as OTLP/HTTP asks:
 200 with a protobuf `ExportMetricsServiceResponse` (its `partial_success`
@@ -401,21 +401,23 @@ not stored) with a Prometheus `execution` error (422,
 
 | Path | Holds |
 |---|---|
-| `crates/planner/` | package `planner`: workload → `asap-planner` → plan file |
+| `bins/asapdb-cli/` | package `asapdb-cli`: the `planner` executable: workload → plan file, and the collector's views file |
+| `crates/core/planner/` | package `planner` (library): workload → `asap-planner` → plan |
 | `crates/common/` | package `common`: the types no single crate owns (the installed plan, `holds_order_sensitive_state`); the query boundary's types live in `query_engine`, the ingest boundary's in `ingest_engine` |
-| `bins/asapdb-server/` | package `asapdb_server`: the `data_plane` executable: its CLI, the wiring of the storage, engines and adapters, the plan install, and the status, readiness, event-time barrier and `/metrics` routes |
-| `integration-tests/` | package `integration_tests`: the end-to-end tests, their workloads, and the crate-graph check |
-| `crates/data-plane/ingest-engine/` | package `ingest_engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool, the declared-sign check, back-pressure, and forward mode's delivery to the raw store; owns the ingest boundary (`SampleBuilder`, the collector view metrics) |
-| `crates/data-plane/query-engine/` | package `query_engine`: `QueryEngine` (matches a query to the plan's roots, answers it on the query workers, decides how an unanswered query falls back), SQL window matching, the result cache; owns the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
-| `crates/data-plane/storage-engine/` | package `storage_engine`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
-| `crates/self-instrumentation/` | package `self_instrumentation`: the backend's measurements of itself, and their `/metrics` text |
-| `crates/benchmarks/` | the backend alone: `micro/` benchmarks (examples of `asapdb_server`) and `scripts/` |
-| `crates/adapters/ingestion-adapter/prometheus-remote-write/` | package `prometheus_remote_write`: Remote Write v1 decoding and validation, `POST /api/v1/write` (and forward mode's tee to the raw store); its protobuf reader, series cache and replies also serve the other ingest adapters |
-| `crates/adapters/ingestion-adapter/victoriametrics-remote-write/` | package `victoriametrics_remote_write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
-| `crates/adapters/ingestion-adapter/file-ingest/` | package `file_ingest`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
-| `crates/adapters/ingestion-adapter/otlp/` | package `otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
-| `crates/adapters/query-adapter/clickhouse-http/` | package `clickhouse_http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` and `/clickhouse/ping` |
-| `crates/adapters/query-adapter/prometheus-http/` | package `prometheus_http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server, `/api/v1/query` and `/api/v1/query_range` (and forward mode's proxy of other paths) |
+| `bins/asapdb-server/` | package `asapdb-server`: the `data_plane` executable: its CLI, the wiring of the storage, engines and adapters, the plan install, and the status, readiness, event-time barrier and `/metrics` routes |
+| `integration-tests/` | package `integration-tests`: the end-to-end tests, their workloads, and the crate-graph check |
+| `examples/` | package `examples`: runnable examples (`remote_write_load`, a Remote Write load generator) |
+| `crates/core/data-plane/ingest-engine/` | package `ingest-engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool, the declared-sign check, back-pressure, and forward mode's delivery to the raw store; owns the ingest boundary (`SampleBuilder`, the collector view metrics) |
+| `crates/core/data-plane/query-engine/` | package `query-engine`: `QueryEngine` (matches a query to the plan's roots, answers it on the query workers, decides how an unanswered query falls back), SQL window matching, the result cache; owns the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
+| `crates/core/data-plane/storage-engine/` | package `storage-engine`: raw samples and views in memory, the view cache, segments, persistence and the persist threads |
+| `crates/self-instrumentation/` | package `self-instrumentation`: the backend's measurements of itself, and their `/metrics` text |
+| `crates/benchmarks/` | the backend alone: `micro/` benchmarks (examples of `asapdb-server`) and `scripts/` |
+| `crates/adapters/ingest-prometheus-remote-write/` | package `ingest-prometheus-remote-write`: Remote Write v1 decoding and validation, `POST /api/v1/write` (and forward mode's tee to the raw store); its protobuf reader, series cache and replies also serve the other ingest adapters |
+| `crates/adapters/ingest-victoriametrics-remote-write/` | package `ingest-victoriametrics-remote-write`: VictoriaMetrics Remote Write (the Remote Write protobuf, zstd-compressed), `POST /api/v1/import` |
+| `crates/adapters/ingest-file/` | package `ingest-file`: CSV and JSON-lines files read into samples, with ASAPQuery's file ingest options, `--ingest-file` |
+| `crates/adapters/ingest-otlp/` | package `ingest-otlp`: OTLP metrics decoding into samples, the OTLP replies, `POST /v1/metrics`, and the OTLP/gRPC `MetricsService` |
+| `crates/adapters/query-clickhouse-http/` | package `query-clickhouse-http`: the `query` parameter, TabSeparated bodies and the fallback client of a ClickHouse server, `/clickhouse/query` and `/clickhouse/ping` |
+| `crates/adapters/query-prometheus-http/` | package `query-prometheus-http`: query parameters, response bodies and the fallback client of a Prometheus-compatible server, `/api/v1/query` and `/api/v1/query_range` (and forward mode's proxy of other paths) |
 | `eval/` | comparisons with other systems and the live demo; see [eval/README.md](eval/README.md) |
 | `deployment/` | the backend's Docker image (`Dockerfile`) and Compose file; `monitoring/`: Prometheus, node- and process-exporter, Grafana provisioning and screenshots for the comparisons, from Docker images or pinned release binaries (`fetch_binaries.sh`) |
 | `docs/` | design documents and `examples/` workloads |

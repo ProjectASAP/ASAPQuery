@@ -115,9 +115,9 @@ fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// series by, so raw samples are labelled alike. `Err` when `flag` names
 /// other attributes (in any order); none means the file's.
 pub fn otlp_label_options(
-    flag: otlp::LabelOptions,
+    flag: ingest_otlp::LabelOptions,
     file: &CollectorViewsFile,
-) -> Result<otlp::LabelOptions, String> {
+) -> Result<ingest_otlp::LabelOptions, String> {
     let promoted = &file.promote_resource_attributes;
     let named = &flag.promote_resource_attributes;
     let set = |names: &[String]| {
@@ -132,7 +132,7 @@ pub fn otlp_label_options(
              file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
         ));
     }
-    Ok(otlp::LabelOptions {
+    Ok(ingest_otlp::LabelOptions {
         promote_resource_attributes: promoted.clone(),
     })
 }

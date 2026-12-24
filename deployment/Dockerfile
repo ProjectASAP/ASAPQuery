@@ -19,7 +19,7 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p planner -p asapdb_server \
+    cargo build --release --locked -p asapdb-cli -p asapdb-server \
  && install -m 0755 target/release/planner target/release/data_plane /usr/local/bin/
 
 FROM debian:bookworm-20261104-slim

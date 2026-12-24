@@ -39,12 +39,12 @@ use axum::Router;
 use ingest_engine::collector::CollectorViewOptions;
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::{IngestionOptions, RawMetrics, WallClock};
-use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
-use otlp::proto::common::v1::{any_value, AnyValue};
-use otlp::proto::metrics::v1::Metric;
+use ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
+use ingest_otlp::proto::common::v1::{any_value, AnyValue};
+use ingest_otlp::proto::metrics::v1::Metric;
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use planner::collector_views::collector_sub_dag;
 use planner::plan_workload;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::Value;
 
 const QUERY: &str = "quantile_over_time(0.99, data[5m])";
@@ -1058,7 +1058,7 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (file, _) = collector_sub_dag(plan, &capabilities).unwrap();
@@ -1487,7 +1487,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
 async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (plan, node, width_ms, alpha) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/planner/tests/data/collector-capabilities.json");
     let mut capabilities: Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     capabilities["window_close_delay_ms"] = 1_000.into();
@@ -1826,7 +1826,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 fn the_promote_flag_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let promoted = [
@@ -1838,7 +1838,7 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     let promotes = |flag: &[&str]| {
         let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
         asapdb_server::collector_views_file::otlp_label_options(
-            otlp::LabelOptions::from_flag(&flag),
+            ingest_otlp::LabelOptions::from_flag(&flag),
             &file,
         )
     };

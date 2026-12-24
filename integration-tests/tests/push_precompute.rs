@@ -27,9 +27,9 @@ use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::engine::{PrecomputeMode, SlowRefresh};
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use pipelines::{combine_rules, CombineRule};
 use planner::plan_workload;
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

@@ -19,8 +19,8 @@ use axum::Router;
 use ingest_engine::collector::CollectorViewOptions;
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::WallClock;
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use planner::plan_workload;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
 use super::{

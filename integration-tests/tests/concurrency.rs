@@ -10,7 +10,7 @@ use std::time::Duration;
 use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
 const QUERY: &str = "sum(sum_over_time(data[10s]))";

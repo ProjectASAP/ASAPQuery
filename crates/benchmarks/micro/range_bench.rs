@@ -11,7 +11,7 @@
 //! `PLAN` is `views` (no raw samples kept, the default) or `raw`;
 //! `RESULT_CACHE=0` turns the result cache off.
 //!
-//! `cargo run --release -p asapdb_server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
+//! `cargo run --release -p asapdb-server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -27,8 +27,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::IngestionOptions;
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use query_engine::EXECUTION_HEADER;
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;

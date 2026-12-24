@@ -13,7 +13,7 @@ use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

@@ -14,7 +14,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::Value;
 use tower::ServiceExt;
 

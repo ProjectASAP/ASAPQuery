@@ -1,5 +1,5 @@
 //! The workspace crate graph follows the dependency rules in
-//! docs/design/repo-layout.md.
+//! docs/design/repo-layout.md, and the folders follow the layout.
 //!
 //! The test reads `cargo metadata --format-version 1 --no-deps` and checks
 //! every `[dependencies]` and `[dev-dependencies]` edge of a workspace crate:
@@ -9,36 +9,44 @@
 //! workspace crate has a role ([`role_of`]):
 //!
 //! - **leaves**: `common` (the types with no single owner) and
-//!   `self_instrumentation` (the data plane's measurements of itself) depend
+//!   `self-instrumentation` (the data plane's measurements of itself) depend
 //!   on no workspace crate;
-//! - **ingestion adapters** (role `ingestion_adapter`) depend on `common`,
-//!   on `ingest_engine` (the ingest boundary, and the installed engine their
-//!   routes hand requests to), on `self_instrumentation` (their decode time)
-//!   and on `prometheus_remote_write` (the shared protobuf wire decoding and
+//! - **ingestion adapters** (role `ingestion_adapter`, `crates/adapters/ingest-*`)
+//!   depend on `common`, on `ingest-engine` (the ingest boundary, and the
+//!   installed engine their routes hand requests to), on
+//!   `self-instrumentation` (their decode time) and on
+//!   `ingest-prometheus-remote-write` (the shared protobuf wire decoding and
 //!   Remote Write replies);
-//! - **query adapters** (role `query_adapter`) depend on `common` and on
-//!   `query_engine` (the query boundary, and the engine their routes answer
-//!   through);
-//! - the **storage engine** (`storage_engine`) depends on `common` and `self_instrumentation`;
-//! - the **engines** (the ingest engine `ingest_engine` and the query
-//!   engine `query_engine`) depend on `common`, `self_instrumentation` and `storage_engine`,
-//!   never on each other or on an adapter. Each depends on
-//!   `self_instrumentation` directly, not through `storage_engine`; an edge to `storage_engine`
-//!   comes from real store reads or writes;
+//! - **query adapters** (role `query_adapter`, `crates/adapters/query-*`)
+//!   depend on `common` and on `query-engine` (the query boundary, and the
+//!   engine their routes answer through);
+//! - the **storage engine** (`storage-engine`) depends on `common` and
+//!   `self-instrumentation`;
+//! - the **engines** (the ingest engine `ingest-engine` and the query
+//!   engine `query-engine`) depend on `common`, `self-instrumentation` and
+//!   `storage-engine`, never on each other or on an adapter. Each depends on
+//!   `self-instrumentation` directly, not through `storage-engine`; an edge
+//!   to `storage-engine` comes from real store reads or writes;
 //! - the **planner integration** (`planner`) depends on `common`;
-//! - **asapdb_server** (`bins/asapdb-server`: the server's wiring and its
-//!   own routes) and **integration_tests** (the end-to-end tests) may depend
-//!   on every crate;
-//! - in tests, the engines and `asapdb_server` may also depend on
-//!   `planner` to plan their workloads, and on any pinned external crate;
-//!   no crate but `integration_tests` depends on `asapdb_server`, no crate
-//!   on `integration_tests`, and no other crate on an adapter (an ingestion
-//!   adapter on `prometheus_remote_write` aside).
+//! - the **binaries** (`bins/*`: `asapdb-server`, the server's wiring and
+//!   its own routes, and `asapdb-cli`, the planner's command line), the
+//!   **integration tests** (`integration-tests`) and the **examples**
+//!   (`examples`) may depend on every crate;
+//! - in tests, the engines may also depend on `planner` to plan their
+//!   workloads, and any crate on any pinned external crate; no crate but
+//!   `integration-tests` depends on a binary, no crate on
+//!   `integration-tests` or `examples`, and no other crate on an adapter (an
+//!   ingestion adapter on `ingest-prometheus-remote-write` aside).
 //!
 //! The edges the rules forbid but the workspace has today are listed, each
 //! with its reason and the step that removes it, in [`EXCEPTIONS`]. A new
 //! workspace crate fails the test until it gets a role, and an exception
 //! the workspace no longer needs fails it too, so the list only shrinks.
+//!
+//! The layout checks: a package is named exactly after its folder
+//! ([`package_name_violations`]), and the grouping folders
+//! ([`GROUPING_FOLDERS`]) hold only crates, no package of their own
+//! ([`grouping_folder_violations`]).
 
 use serde_json::Value;
 
@@ -47,38 +55,43 @@ use serde_json::Value;
 enum Role {
     /// `common`, a leaf: the types with no single owner.
     Common,
-    /// `self_instrumentation`, a leaf: the data plane's measurements of itself.
+    /// `self-instrumentation`, a leaf: the data plane's measurements of itself.
     SelfInstrumentation,
-    /// `ingestion_adapter`: a protocol under `adapters/ingestion-adapter`.
+    /// `ingestion_adapter`: a protocol in `crates/adapters/ingest-*`.
     IngestionAdapter,
-    /// `query_adapter`: a protocol under `adapters/query-adapter`.
+    /// `query_adapter`: a protocol in `crates/adapters/query-*`.
     QueryAdapter,
-    /// `storage_engine`, the storage engine: raw data and materialized-view windows.
+    /// `storage-engine`, the storage engine: raw data and materialized-view windows.
     StorageEngine,
     /// The ingest engine and the query engine, over the store.
     Engine,
     /// `planner`: asks ASAPPlanner for the plan.
     Planner,
-    /// `asapdb_server`: the server binary, its own routes and the wiring.
-    Server,
-    /// `integration_tests`: the end-to-end tests.
+    /// A binary crate in `bins/`: `asapdb-server` (the server, its own
+    /// routes and the wiring) and `asapdb-cli` (the planner's command line).
+    Bin,
+    /// `integration-tests`: the end-to-end tests.
     IntegrationTests,
+    /// `examples`: runnable examples.
+    Examples,
 }
 
 /// The role of workspace crate `name`; `None` for a crate not classified yet.
 fn role_of(name: &str) -> Option<Role> {
     Some(match name {
         "common" => Role::Common,
-        "self_instrumentation" => Role::SelfInstrumentation,
-        "prometheus_remote_write" | "victoriametrics_remote_write" | "otlp" | "file_ingest" => {
-            Role::IngestionAdapter
-        }
-        "prometheus_http" | "clickhouse_http" => Role::QueryAdapter,
-        "storage_engine" => Role::StorageEngine,
-        "ingest_engine" | "query_engine" => Role::Engine,
+        "self-instrumentation" => Role::SelfInstrumentation,
+        "ingest-prometheus-remote-write"
+        | "ingest-victoriametrics-remote-write"
+        | "ingest-otlp"
+        | "ingest-file" => Role::IngestionAdapter,
+        "query-prometheus-http" | "query-clickhouse-http" => Role::QueryAdapter,
+        "storage-engine" => Role::StorageEngine,
+        "ingest-engine" | "query-engine" => Role::Engine,
         "planner" => Role::Planner,
-        "asapdb_server" => Role::Server,
-        "integration_tests" => Role::IntegrationTests,
+        "asapdb-server" | "asapdb-cli" => Role::Bin,
+        "integration-tests" => Role::IntegrationTests,
+        "examples" => Role::Examples,
         _ => return None,
     })
 }
@@ -90,32 +103,33 @@ fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'st
     use Role::*;
     match (from.1, to.1) {
         (IntegrationTests, _) => None,
-        (_, IntegrationTests) => Some("no crate depends on integration_tests"),
-        (_, Server) => Some("no crate but integration_tests depends on asapdb_server"),
-        (Server, _) => None,
+        (_, IntegrationTests) => Some("no crate depends on integration-tests"),
+        (_, Examples) => Some("no crate depends on examples"),
+        (_, Bin) => Some("no crate but integration-tests depends on a binary crate (bins/)"),
+        (Bin | Examples, _) => None,
         (Engine, Planner) if dev => None,
-        (_, Planner) => Some("only the tests of the engines and asapdb_server use planner"),
+        (_, Planner) => Some("only the binaries and the tests of the engines use planner"),
         (Common | SelfInstrumentation, _) => {
-            Some("common and self_instrumentation are leaves: no workspace dependency")
+            Some("common and self-instrumentation are leaves: no workspace dependency")
         }
         (IngestionAdapter, Common | SelfInstrumentation) => None,
-        (IngestionAdapter, Engine) if to.0 == "ingest_engine" => None,
-        (IngestionAdapter, IngestionAdapter) if to.0 == "prometheus_remote_write" => None,
+        (IngestionAdapter, Engine) if to.0 == "ingest-engine" => None,
+        (IngestionAdapter, IngestionAdapter) if to.0 == "ingest-prometheus-remote-write" => None,
         (IngestionAdapter, _) => Some(
-            "an ingestion adapter depends only on common, ingest_engine, \
-             self_instrumentation and prometheus_remote_write (its wire decoding and replies)",
+            "an ingestion adapter depends only on common, ingest-engine, \
+             self-instrumentation and ingest-prometheus-remote-write (its wire decoding and replies)",
         ),
         (QueryAdapter, Common) => None,
-        (QueryAdapter, Engine) if to.0 == "query_engine" => None,
-        (QueryAdapter, _) => Some("a query adapter depends only on common and query_engine"),
+        (QueryAdapter, Engine) if to.0 == "query-engine" => None,
+        (QueryAdapter, _) => Some("a query adapter depends only on common and query-engine"),
         (StorageEngine, Common | SelfInstrumentation) => None,
         (StorageEngine, _) => {
-            Some("storage_engine depends only on common and self_instrumentation")
+            Some("storage-engine depends only on common and self-instrumentation")
         }
         (Engine, Engine) => Some("the two engines never depend on each other"),
         (Engine, Common | SelfInstrumentation | StorageEngine) => None,
         (Engine, _) => {
-            Some("an engine depends only on common, self_instrumentation and storage_engine")
+            Some("an engine depends only on common, self-instrumentation and storage-engine")
         }
         (Planner, Common) => None,
         (Planner, _) => Some("planner depends only on common"),
@@ -142,16 +156,16 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
         // The OTLP adapter labels points by the rules it shares with the
         // collector and finds view metrics by the shared key names; those
         // carry no planner types.
-        Role::IngestionAdapter if name == "otlp" => &["asap-collector-otlp"],
+        Role::IngestionAdapter if name == "ingest-otlp" => &["asap-collector-otlp"],
         Role::IngestionAdapter => &[],
         // The store implements the executor's `DataStore`.
         Role::StorageEngine => &["asap-executor"],
         // The ingest engine also ingests the collector's view states.
-        Role::Engine if name == "ingest_engine" => &["asap-executor", "asap-collector-contract"],
+        Role::Engine if name == "ingest-engine" => &["asap-executor", "asap-collector-contract"],
         Role::Engine => &["asap-executor"],
         // Plans the workload and writes the collector's views file.
         Role::Planner => &["asap-planner", "asap-types", "asap-collector-contract"],
-        Role::Server | Role::IntegrationTests => PINNED_CRATES,
+        Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
     }
 }
 
@@ -165,7 +179,7 @@ const EXCEPTIONS: &[Exception] = &[
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: ASAPPlanner encodes and decodes each
     // state type, and the store keeps bytes.
-    ("storage_engine", "asap_sketchlib"),
+    ("storage-engine", "asap_sketchlib"),
 ];
 
 /// One message per edge of `metadata` (the JSON of
@@ -271,49 +285,113 @@ fn workspace_crate_graph_follows_the_dependency_rules() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
-/// One message per package of `metadata` whose name is not its directory's
-/// name with `-` as `_` (`crates/data-plane/ingest-engine` is
-/// `ingest_engine`), so a package is found by its folder and the other way
+/// One message per package of `metadata` whose name is not exactly its
+/// folder's name (`crates/core/data-plane/ingest-engine` is
+/// `ingest-engine`), so a package is found by its folder and the other way
 /// round.
 fn package_name_violations(metadata: &Value) -> Vec<String> {
-    let packages = metadata["packages"]
+    packages(metadata)
+        .filter_map(|(name, directory)| {
+            let folder = directory
+                .file_name()
+                .and_then(|folder| folder.to_str())
+                .expect("a manifest is in a named folder");
+            (name != folder)
+                .then(|| format!("package `{name}` is in folder `{folder}`: name it `{folder}`"))
+        })
+        .collect()
+}
+
+/// The folders that only group crates: none holds a package of its own.
+const GROUPING_FOLDERS: &[&str] = &[
+    "bins",
+    "crates",
+    "crates/adapters",
+    "crates/core",
+    "crates/core/data-plane",
+];
+
+/// One message per package of `metadata` whose manifest is directly in a
+/// grouping folder ([`GROUPING_FOLDERS`], relative to the workspace root).
+fn grouping_folder_violations(metadata: &Value) -> Vec<String> {
+    let root = std::path::Path::new(
+        metadata["workspace_root"]
+            .as_str()
+            .expect("cargo metadata names `workspace_root`"),
+    );
+    packages(metadata)
+        .filter_map(|(name, directory)| {
+            let folder = directory.strip_prefix(root).ok()?.to_str()?;
+            GROUPING_FOLDERS.contains(&folder).then(|| {
+                format!(
+                    "package `{name}` is the grouping folder `{folder}`: \
+                     move it into a folder named after it"
+                )
+            })
+        })
+        .collect()
+}
+
+/// Each package of `metadata` with the folder of its manifest.
+fn packages(metadata: &Value) -> impl Iterator<Item = (&str, &std::path::Path)> {
+    metadata["packages"]
         .as_array()
-        .expect("cargo metadata lists `packages`");
-    packages
+        .expect("cargo metadata lists `packages`")
         .iter()
-        .filter_map(|package| {
+        .map(|package| {
             let name = package["name"].as_str().expect("package `name`");
             let manifest = package["manifest_path"]
                 .as_str()
                 .expect("package `manifest_path`");
             let directory = std::path::Path::new(manifest)
                 .parent()
-                .and_then(|directory| directory.file_name())
-                .and_then(|directory| directory.to_str())
-                .expect("a manifest is in a named directory");
-            let expected = directory.replace('-', "_");
-            (name != expected).then(|| {
-                format!("package `{name}` is in directory `{directory}`: name it `{expected}`")
-            })
+                .expect("a manifest is in a folder");
+            (name, directory)
         })
-        .collect()
 }
 
 #[test]
-fn package_names_are_their_directory_names() {
+fn package_names_are_their_folder_names() {
     let violations = package_name_violations(&workspace_metadata());
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
 #[test]
-fn checker_rejects_a_package_named_unlike_its_directory() {
+fn grouping_folders_hold_no_package() {
+    let violations = grouping_folder_violations(&workspace_metadata());
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn checker_rejects_a_package_named_unlike_its_folder() {
     let metadata = serde_json::json!({"packages": [
-        {"name": "some_engine", "manifest_path": "/w/crates/data-plane/some-engine/Cargo.toml"},
-        {"name": "old_name", "manifest_path": "/w/crates/data-plane/some-engine/Cargo.toml"},
+        {"name": "some-engine", "manifest_path": "/w/crates/core/data-plane/some-engine/Cargo.toml"},
+        // Forbidden: the old underscore spelling, and a dropped group prefix.
+        {"name": "some_engine", "manifest_path": "/w/crates/core/data-plane/some-engine/Cargo.toml"},
+        {"name": "otlp", "manifest_path": "/w/crates/adapters/ingest-otlp/Cargo.toml"},
     ]});
     assert_eq!(
         package_name_violations(&metadata),
-        vec!["package `old_name` is in directory `some-engine`: name it `some_engine`".to_string()]
+        vec![
+            "package `some_engine` is in folder `some-engine`: name it `some-engine`".to_string(),
+            "package `otlp` is in folder `ingest-otlp`: name it `ingest-otlp`".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn checker_rejects_a_package_in_a_grouping_folder() {
+    let metadata = serde_json::json!({"workspace_root": "/w", "packages": [
+        {"name": "ingest-engine", "manifest_path": "/w/crates/core/data-plane/ingest-engine/Cargo.toml"},
+        {"name": "data-plane", "manifest_path": "/w/crates/core/data-plane/Cargo.toml"},
+    ]});
+    assert_eq!(
+        grouping_folder_violations(&metadata),
+        vec![
+            "package `data-plane` is the grouping folder `crates/core/data-plane`: \
+             move it into a folder named after it"
+                .to_string()
+        ]
     );
 }
 
@@ -333,22 +411,22 @@ fn package(name: &str, deps: &[&str], dev_deps: &[&str]) -> Value {
 fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
     let metadata = serde_json::json!({"packages": [
         package("common", &[], &[]),
-        package("storage_engine", &["common"], &[]),
-        package("query_engine", &["storage_engine"], &[]),
+        package("storage-engine", &["common"], &[]),
+        package("query-engine", &["storage-engine"], &[]),
         // Forbidden: the ingest engine on the query engine.
-        package("ingest_engine", &["storage_engine", "query_engine"], &[]),
+        package("ingest-engine", &["storage-engine", "query-engine"], &[]),
         // Allowed: a query adapter on the query engine. Forbidden: on
-        // storage_engine.
-        package("prometheus_http", &["common", "query_engine", "storage_engine"], &[]),
+        // storage-engine.
+        package("query-prometheus-http", &["common", "query-engine", "storage-engine"], &[]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge ingest_engine -> query_engine: \
+            "forbidden [dependencies] edge ingest-engine -> query-engine: \
              the two engines never depend on each other"
                 .to_string(),
-            "forbidden [dependencies] edge prometheus_http -> storage_engine: \
-             a query adapter depends only on common and query_engine"
+            "forbidden [dependencies] edge query-prometheus-http -> storage-engine: \
+             a query adapter depends only on common and query-engine"
                 .to_string(),
         ]
     );
@@ -358,28 +436,28 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
 fn checker_allows_ingestion_adapters_their_engine_and_the_shared_decoding() {
     let metadata = serde_json::json!({"packages": [
         package("common", &[], &[]),
-        package("ingest_engine", &["common"], &[]),
-        package("query_engine", &["common"], &[]),
-        package("prometheus_remote_write", &["ingest_engine"], &[]),
+        package("ingest-engine", &["common"], &[]),
+        package("query-engine", &["common"], &[]),
+        package("ingest-prometheus-remote-write", &["ingest-engine"], &[]),
         package(
-            "victoriametrics_remote_write",
-            &["ingest_engine", "prometheus_remote_write"],
+            "ingest-victoriametrics-remote-write",
+            &["ingest-engine", "ingest-prometheus-remote-write"],
             &[],
         ),
         // Forbidden: an ingestion adapter on another adapter's own code, and
         // on the query engine.
-        package("file_ingest", &["victoriametrics_remote_write", "query_engine"], &[]),
+        package("ingest-file", &["ingest-victoriametrics-remote-write", "query-engine"], &[]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge file_ingest -> victoriametrics_remote_write: \
-             an ingestion adapter depends only on common, ingest_engine, \
-             self_instrumentation and prometheus_remote_write (its wire decoding and replies)"
+            "forbidden [dependencies] edge ingest-file -> ingest-victoriametrics-remote-write: \
+             an ingestion adapter depends only on common, ingest-engine, \
+             self-instrumentation and ingest-prometheus-remote-write (its wire decoding and replies)"
                 .to_string(),
-            "forbidden [dependencies] edge file_ingest -> query_engine: \
-             an ingestion adapter depends only on common, ingest_engine, \
-             self_instrumentation and prometheus_remote_write (its wire decoding and replies)"
+            "forbidden [dependencies] edge ingest-file -> query-engine: \
+             an ingestion adapter depends only on common, ingest-engine, \
+             self-instrumentation and ingest-prometheus-remote-write (its wire decoding and replies)"
                 .to_string(),
         ]
     );
@@ -391,22 +469,22 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
         // Allowed: common on asap-types; external crates are not checked.
         package("common", &["asap-types", "serde"], &[]),
         package("planner", &["common", "asap-planner"], &[]),
-        // Allowed: engine and asapdb_server tests plan through planner
-        // and use any pinned crate.
-        package("query_engine", &["common"], &["planner", "asap_sketchlib"]),
-        package("asapdb_server", &["common", "asap-planner"], &["planner"]),
+        // Allowed: engine tests plan through planner and use any pinned
+        // crate; a binary uses planner.
+        package("query-engine", &["common"], &["planner", "asap_sketchlib"]),
+        package("asapdb-server", &["common", "asap-planner"], &["planner"]),
         // Forbidden: a query adapter compiling ASAPPlanner, and its tests on
         // planner.
-        package("clickhouse_http", &["common", "asap-planner"], &["planner"]),
+        package("query-clickhouse-http", &["common", "asap-planner"], &["planner"]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge clickhouse_http -> asap-planner: \
+            "forbidden [dependencies] edge query-clickhouse-http -> asap-planner: \
              only the crates that need a pinned external crate use it"
                 .to_string(),
-            "forbidden [dev-dependencies] edge clickhouse_http -> planner: \
-             only the tests of the engines and asapdb_server use planner"
+            "forbidden [dev-dependencies] edge query-clickhouse-http -> planner: \
+             only the binaries and the tests of the engines use planner"
                 .to_string(),
         ]
     );
@@ -416,43 +494,55 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
 fn checker_rejects_an_unclassified_crate_and_a_stale_exception() {
     let metadata = serde_json::json!({"packages": [
         package("common", &["asap-planner"], &[]),
-        package("new_crate", &[], &[]),
+        package("new-crate", &[], &[]),
     ]});
     let exceptions = [
         ("common", "asap-planner"),
-        ("storage_engine", "asap_sketchlib"),
+        ("storage-engine", "asap_sketchlib"),
     ];
     assert_eq!(
         crate_graph_violations(&metadata, &exceptions),
         vec![
-            "workspace crate `new_crate` has no role: add it to `role_of` in \
+            "workspace crate `new-crate` has no role: add it to `role_of` in \
              integration-tests/tests/crate_graph.rs"
                 .to_string(),
-            "exception storage_engine -> asap_sketchlib is no longer needed: delete it from EXCEPTIONS"
+            "exception storage-engine -> asap_sketchlib is no longer needed: delete it from EXCEPTIONS"
                 .to_string(),
         ]
     );
 }
 
 #[test]
-fn checker_lets_only_the_integration_tests_depend_on_the_server() {
+fn checker_lets_only_the_integration_tests_depend_on_a_binary() {
     let metadata = serde_json::json!({"packages": [
         package("common", &[], &[]),
-        package("query_engine", &["common"], &[]),
-        package("prometheus_http", &["common", "query_engine"], &[]),
-        // Allowed: the server on everything, the integration tests on the
-        // server and every crate.
-        package("asapdb_server", &["common", "query_engine", "prometheus_http"], &[]),
-        package("integration_tests", &[], &["asapdb_server", "prometheus_http", "planner"]),
+        package("query-engine", &["common"], &[]),
+        package("query-prometheus-http", &["common", "query-engine"], &[]),
+        // Allowed: the binaries on everything, the integration tests on a
+        // binary and every crate.
+        package("asapdb-server", &["common", "query-engine", "query-prometheus-http"], &[]),
+        package("asapdb-cli", &["planner", "common"], &[]),
+        package("integration-tests", &[], &["asapdb-server", "query-prometheus-http", "planner"]),
         package("planner", &["common"], &[]),
-        // Forbidden: an adapter on the server.
-        package("clickhouse_http", &["query_engine", "asapdb_server"], &[]),
+        package("examples", &["common"], &[]),
+        // Forbidden: an adapter on a binary, and on the examples.
+        package(
+            "query-clickhouse-http",
+            &["query-engine", "asapdb-server", "asapdb-cli", "examples"],
+            &[],
+        ),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge clickhouse_http -> asapdb_server: \
-             no crate but integration_tests depends on asapdb_server"
+            "forbidden [dependencies] edge query-clickhouse-http -> asapdb-server: \
+             no crate but integration-tests depends on a binary crate (bins/)"
+                .to_string(),
+            "forbidden [dependencies] edge query-clickhouse-http -> asapdb-cli: \
+             no crate but integration-tests depends on a binary crate (bins/)"
+                .to_string(),
+            "forbidden [dependencies] edge query-clickhouse-http -> examples: \
+             no crate depends on examples"
                 .to_string(),
         ]
     );

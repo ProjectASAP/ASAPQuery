@@ -11,16 +11,16 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use otlp::proto::collector::metrics::v1::{
+use ingest_otlp::proto::collector::metrics::v1::{
     ExportMetricsServiceRequest, ExportMetricsServiceResponse,
 };
-use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
-use otlp::proto::metrics::v1::{
+use ingest_otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
+use ingest_otlp::proto::metrics::v1::{
     metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
     Sum,
 };
-use otlp::proto::resource::v1::Resource;
-use prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
+use ingest_otlp::proto::resource::v1::Resource;
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -167,7 +167,7 @@ async fn victoriametrics_and_otlp_ingest_what_remote_write_ingests() {
         &app,
         "/api/v1/write",
         None,
-        prometheus_remote_write::encode(&remote_write_request()),
+        ingest_prometheus_remote_write::encode(&remote_write_request()),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{error}");
@@ -191,7 +191,7 @@ async fn victoriametrics_and_otlp_ingest_what_remote_write_ingests() {
         &app,
         "/api/v1/import",
         None,
-        victoriametrics_remote_write::encode(&remote_write_request()),
+        ingest_victoriametrics_remote_write::encode(&remote_write_request()),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{error}");
@@ -230,29 +230,29 @@ fn decoders_give_the_same_series_and_samples() {
             })
             .collect()
     };
-    let limits = prometheus_remote_write::Limits::default();
+    let limits = ingest_prometheus_remote_write::Limits::default();
     let request = remote_write_request();
     let remote_write = identity(
-        prometheus_remote_write::decode_samples(
-            &prometheus_remote_write::encode(&request),
+        ingest_prometheus_remote_write::decode_samples(
+            &ingest_prometheus_remote_write::encode(&request),
             &limits,
         )
         .unwrap(),
     );
     let victoriametrics = identity(
-        victoriametrics_remote_write::decode_samples(
-            &victoriametrics_remote_write::encode(&request),
+        ingest_victoriametrics_remote_write::decode_samples(
+            &ingest_victoriametrics_remote_write::encode(&request),
             &limits,
         )
         .unwrap(),
     );
     assert_eq!(victoriametrics, remote_write);
     let otlp = identity(
-        otlp::decode_samples(
+        ingest_otlp::decode_samples(
             &prost::Message::encode_to_vec(&otlp_request()),
             None,
-            &otlp::LabelOptions::default(),
-            &otlp::Limits {
+            &ingest_otlp::LabelOptions::default(),
+            &ingest_otlp::Limits {
                 max_compressed_bytes: limits.max_compressed_bytes,
                 max_decompressed_bytes: limits.max_decompressed_bytes,
                 max_points: limits.max_samples,
@@ -398,7 +398,7 @@ async fn otlp_replies_are_otlp_messages() {
     let (status, reply_type, body) = post_otlp(&app, protobuf, vec![0xff; 8]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(reply_type.as_deref(), Some(protobuf));
-    let error: otlp::Status = prost::Message::decode(&body[..]).unwrap();
+    let error: ingest_otlp::Status = prost::Message::decode(&body[..]).unwrap();
     assert!(error.message.contains("Protobuf"), "{}", error.message);
 
     let (status, reply_type, body) = post_otlp(
@@ -436,7 +436,7 @@ async fn otlp_points_without_a_recorded_value_are_stale_markers() {
         &app,
         "/api/v1/write",
         None,
-        prometheus_remote_write::encode(&request),
+        ingest_prometheus_remote_write::encode(&request),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{error}");
@@ -468,7 +468,7 @@ async fn otlp_points_without_a_recorded_value_are_stale_markers() {
 }
 
 /// Resource attributes become `job` and `instance` as in Prometheus' OTLP
-/// receiver (the `otlp` crate's tests cover the other rules): the planned
+/// receiver (the `ingest_otlp` crate's tests cover the other rules): the planned
 /// query sums by the `job` the resource names, over the point attributes'.
 /// The resource's `instance` replaces each point's too, so the six metrics
 /// become one series with six samples at each second: as in Prometheus,
@@ -488,11 +488,12 @@ async fn otlp_resource_attributes_give_job_and_instance() {
         ],
         ..Default::default()
     });
-    resource_metrics.scope_metrics[0].scope = Some(otlp::proto::common::v1::InstrumentationScope {
-        name: "meter".into(),
-        attributes: vec![text_attribute("scope.attribute", "s")],
-        ..Default::default()
-    });
+    resource_metrics.scope_metrics[0].scope =
+        Some(ingest_otlp::proto::common::v1::InstrumentationScope {
+            name: "meter".into(),
+            attributes: vec![text_attribute("scope.attribute", "s")],
+            ..Default::default()
+        });
     let body = prost::Message::encode_to_vec(&request);
     // One job, the sum of every series.
     let (state, app) = data_plane();
@@ -524,7 +525,7 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
         ],
         ..Default::default()
     });
-    let options = otlp::LabelOptions::from_flag(&[" deployment.environment ".to_string()]);
+    let options = ingest_otlp::LabelOptions::from_flag(&[" deployment.environment ".to_string()]);
     let state = Arc::new(
         DataPlane::with_options(
             common::one_query_plan_json(query, SERIES, json!({})),
@@ -550,15 +551,15 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
 }
 
 /// A gRPC client of `state`'s OTLP `MetricsService`, served by
-/// [`otlp::serve_grpc`] on a free port.
+/// [`ingest_otlp::serve_grpc`] on a free port.
 async fn otlp_grpc_client(
     state: Arc<DataPlane>,
-) -> otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient<
+) -> ingest_otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient<
     tonic::transport::Channel,
 > {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(otlp::serve_grpc(
+    tokio::spawn(ingest_otlp::serve_grpc(
         state.engine.ingest().clone(),
         state.otlp_limits(),
         state.otlp_label_options.clone(),
@@ -570,7 +571,9 @@ async fn otlp_grpc_client(
         .connect()
         .await
         .unwrap();
-    otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient::new(channel)
+    ingest_otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient::new(
+        channel,
+    )
 }
 
 /// The same requests over gRPC and over HTTP (`/v1/metrics`) store the

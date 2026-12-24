@@ -5,15 +5,15 @@
 //! the time per request. The request is decoded twice first, so the series
 //! are interned and the thread's decoder warm, as in a running data plane.
 //!
-//! `cargo run --release -p asapdb_server --example collector_state_decode_bench`
+//! `cargo run --release -p asapdb-server --example collector_state_decode_bench`
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
-use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
-use otlp::proto::metrics::v1::{
+use ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
+use ingest_otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
+use ingest_otlp::proto::metrics::v1::{
     metric::Data, Metric, ResourceMetrics, ScopeMetrics, Summary, SummaryDataPoint,
 };
 
@@ -110,13 +110,14 @@ fn request() -> Vec<u8> {
 /// Decodes `body` until each state has its interned series; the number
 /// of states.
 fn decode(body: &[u8]) -> usize {
-    let limits = otlp::Limits {
+    let limits = ingest_otlp::Limits {
         max_compressed_bytes: usize::MAX,
         max_decompressed_bytes: 1 << 30,
         max_points: 1 << 24,
     };
     let decoded =
-        otlp::decode_samples(body, None, &otlp::LabelOptions::default(), &limits).unwrap();
+        ingest_otlp::decode_samples(body, None, &ingest_otlp::LabelOptions::default(), &limits)
+            .unwrap();
     ingest_engine::collector::view_states_of(decoded.view_metrics)
         .unwrap()
         .views

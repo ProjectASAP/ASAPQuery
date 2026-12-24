@@ -6,7 +6,7 @@
 //! the precompute backlog still holds Remote Write back. No public
 //! workload's plan has a group reading another group's views at
 //! ingestion, so that order is covered by the scheduler's unit tests
-//! (`crates/data-plane/ingest-engine/src/engine.rs`).
+//! (`crates/core/data-plane/ingest-engine/src/engine.rs`).
 
 mod common;
 
@@ -25,8 +25,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use ingest_engine::engine::SlowRefresh;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::plan_workload;
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use tower::ServiceExt;
 
 /// Series per metric.

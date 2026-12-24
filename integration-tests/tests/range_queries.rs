@@ -10,8 +10,8 @@ use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use planner::plan_workload;
-use prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::json;
 
 const QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";

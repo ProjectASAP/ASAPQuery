@@ -1,4 +1,4 @@
-//! CSV and JSON-lines files ingested at startup ([`file_ingest::ingest_file`],
+//! CSV and JSON-lines files ingested at startup ([`ingest_file::ingest_file`],
 //! with ASAPQuery's file ingest options) store what Remote Write requests of
 //! the same rows store: the same answers and accepted samples.
 
@@ -10,9 +10,9 @@ use std::sync::Arc;
 use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
-use file_ingest::ingest_file;
-use file_ingest::{CsvTimestamps, FileFormat, FileSource, TimestampUnit};
-use prometheus_remote_write::{Label, Sample, TimeSeries};
+use ingest_file::ingest_file;
+use ingest_file::{CsvTimestamps, FileFormat, FileSource, TimestampUnit};
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 
 const QUERY: &str = "sum by (job) (sum_over_time(data[1m]))";

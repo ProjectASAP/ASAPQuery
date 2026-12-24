@@ -88,7 +88,7 @@ build() {  # dir, cargo args..., then copies the named binaries
 [ -x "$BIN_DIR/paced_feeder" ] || build "$BASE/ASAPQuery/asap-tools/data-sources/paced-feeder" paced_feeder
 if [[ ",$ARMS," == *",asap,"* ]]; then
   if [ ! -x "$BIN_DIR/data_plane" ] || [ ! -x "$BIN_DIR/planner" ]; then
-    build "$BACKEND_DIR" "data_plane planner" -p asapdb_server -p planner
+    build "$BACKEND_DIR" "data_plane planner" -p asapdb-server -p asapdb-cli
   fi
 fi
 

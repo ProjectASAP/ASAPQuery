@@ -1,0 +1,23 @@
+[package]
+name = "planner"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# `test_support`: a plan for the other crates' unit tests; enabled by their
+# dev-dependency on this crate only.
+test-support = []
+
+[dependencies]
+asap-planner.workspace = true
+# The plan IR the collector view rule reads (operators, predicates,
+# summary inputs), which `asap-planner` does not re-export.
+asap-types.workspace = true
+# The collector's capabilities, as the collector and the control plane
+# both read them.
+asap-collector-contract.workspace = true
+common.workspace = true
+futures = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -17,16 +17,16 @@ use asapdb_server::{router, DataPlane};
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use file_ingest::ingest_file;
 use http_body_util::BodyExt;
-use otlp::proto::collector::metrics::v1::{
+use ingest_file::ingest_file;
+use ingest_otlp::proto::collector::metrics::v1::{
     ExportMetricsServiceRequest, ExportMetricsServiceResponse,
 };
-use otlp::proto::metrics::v1::{
+use ingest_otlp::proto::metrics::v1::{
     metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
 };
+use ingest_prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -113,7 +113,7 @@ async fn post(app: &Router, uri: &str, body: Vec<u8>) -> (StatusCode, String) {
 }
 
 async fn remote_write(app: &Router, timeseries: Vec<TimeSeries>) -> (StatusCode, String) {
-    let body = prometheus_remote_write::encode(&WriteRequest { timeseries });
+    let body = ingest_prometheus_remote_write::encode(&WriteRequest { timeseries });
     post(app, "/api/v1/write", body).await
 }
 
@@ -262,7 +262,7 @@ async fn every_ingest_path_refuses_a_sample_breaking_its_declared_sign() {
     let (state, app, _) = data_plane(&workload, &common::inputs(false));
     let latency = [("__name__", "latency")];
 
-    let body = victoriametrics_remote_write::encode(&WriteRequest {
+    let body = ingest_victoriametrics_remote_write::encode(&WriteRequest {
         timeseries: vec![series(&latency, vec![(1000, -1.0), (2000, 1.0)])],
     });
     let (status, reason) = post(&app, "/api/v1/import", body).await;
@@ -293,7 +293,7 @@ async fn every_ingest_path_refuses_a_sample_breaking_its_declared_sign() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(otlp::serve_grpc(
+    tokio::spawn(ingest_otlp::serve_grpc(
         state.engine.ingest().clone(),
         state.otlp_limits(),
         state.otlp_label_options.clone(),
@@ -306,7 +306,7 @@ async fn every_ingest_path_refuses_a_sample_breaking_its_declared_sign() {
         .await
         .unwrap();
     let mut client =
-        otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient::new(
+        ingest_otlp::proto::collector::metrics::v1::metrics_service_client::MetricsServiceClient::new(
             channel,
         );
     let reply = client
@@ -318,10 +318,10 @@ async fn every_ingest_path_refuses_a_sample_breaking_its_declared_sign() {
 
     let path = std::env::temp_dir().join(format!("{}-declared-signs.csv", std::process::id()));
     std::fs::write(&path, "t,v\n6000,-1\n7000,1\n").unwrap();
-    let source = file_ingest::FileSource {
+    let source = ingest_file::FileSource {
         path: path.clone(),
-        format: file_ingest::FileFormat::Csv {
-            timestamps: file_ingest::CsvTimestamps::Column("t".into()),
+        format: ingest_file::FileFormat::Csv {
+            timestamps: ingest_file::CsvTimestamps::Column("t".into()),
         },
         metric_name: "latency".into(),
         value_col: "v".into(),

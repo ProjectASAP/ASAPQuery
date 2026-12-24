@@ -1,5 +1,5 @@
 [package]
-name = "self_instrumentation"
+name = "self-instrumentation"
 version.workspace = true
 edition.workspace = true
 

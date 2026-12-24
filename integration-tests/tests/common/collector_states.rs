@@ -13,11 +13,11 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use otlp::proto::collector::metrics::v1::{
+use ingest_otlp::proto::collector::metrics::v1::{
     ExportMetricsServiceRequest, ExportMetricsServiceResponse,
 };
-use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
-use otlp::proto::metrics::v1::{
+use ingest_otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
+use ingest_otlp::proto::metrics::v1::{
     metric::Data, Metric, ResourceMetrics, ScopeMetrics, Summary, SummaryDataPoint,
 };
 use tower::ServiceExt;

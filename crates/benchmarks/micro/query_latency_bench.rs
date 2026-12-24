@@ -15,7 +15,7 @@
 //! levels, so the long window merges each 1-minute window one by one.
 //! `ONLY=text` requests only the queries containing `text`.
 //!
-//! `cargo run --release -p asapdb_server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
+//! `cargo run --release -p asapdb-server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -31,8 +31,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use query_engine::EXECUTION_HEADER;
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;

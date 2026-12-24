@@ -23,7 +23,7 @@
 //! - `COLD=1` drops the segments' pages from the page cache
 //!   (`POSIX_FADV_DONTNEED`) before each round (B2).
 //!
-//! `cargo run --release -p asapdb_server --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
+//! `cargo run --release -p asapdb-server --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
 //! Under a memory limit: `crates/benchmarks/scripts/tiered_views_cgroup.sh`.
 
 #[global_allocator]
@@ -40,8 +40,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::IngestionOptions;
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use storage_engine::persist::ViewRead;
 use tower::ServiceExt;
 

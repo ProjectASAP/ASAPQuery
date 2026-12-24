@@ -2,7 +2,7 @@
 //! windows in a bounded cache, the rest read cold from the view files.
 //! Tests V7–V12, V16 and V17 of the design's test plan, end to end through
 //! the HTTP API; the parity test V1 is in `planner_executor_parity.rs` and
-//! the unit tests are next to the code (`crates/data-plane/storage-engine`: `persist.rs`,
+//! the unit tests are next to the code (`crates/core/data-plane/storage-engine`: `persist.rs`,
 //! `window_cache.rs`, `memory_budget.rs`). Each compares a tiered data
 //! plane with one that keeps every window in memory (the control).
 
@@ -19,8 +19,8 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::plan_workload;
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

@@ -280,7 +280,7 @@ struct IngestFileArgs {
     ingest_timestamp_col: Option<String>,
     /// JSON only: `seconds` (the default) or `millis`.
     #[arg(long, requires = "ingest_file")]
-    ingest_timestamp_unit: Option<file_ingest::TimestampUnit>,
+    ingest_timestamp_unit: Option<ingest_file::TimestampUnit>,
     /// CSV without a timestamp column: the first row's timestamp (ms).
     #[arg(long, default_value_t = 0, requires = "ingest_file")]
     ingest_start_ts_ms: i64,
@@ -300,7 +300,7 @@ enum IngestFileFormat {
 
 impl IngestFileArgs {
     /// The file to ingest, if any; `Err` for options that do not fit.
-    fn source(self) -> anyhow::Result<Option<file_ingest::FileSource>> {
+    fn source(self) -> anyhow::Result<Option<ingest_file::FileSource>> {
         let Some(path) = self.ingest_file else {
             return Ok(None);
         };
@@ -308,11 +308,11 @@ impl IngestFileArgs {
             anyhow::bail!("--ingest-timestamp-unit is for --ingest-format json: a CSV timestamp column holds milliseconds");
         }
         let format = match (self.ingest_format, self.ingest_timestamp_col) {
-            (IngestFileFormat::Csv, Some(column)) => file_ingest::FileFormat::Csv {
-                timestamps: file_ingest::CsvTimestamps::Column(column),
+            (IngestFileFormat::Csv, Some(column)) => ingest_file::FileFormat::Csv {
+                timestamps: ingest_file::CsvTimestamps::Column(column),
             },
-            (IngestFileFormat::Csv, None) => file_ingest::FileFormat::Csv {
-                timestamps: file_ingest::CsvTimestamps::Synthesized {
+            (IngestFileFormat::Csv, None) => ingest_file::FileFormat::Csv {
+                timestamps: ingest_file::CsvTimestamps::Synthesized {
                     start_ms: self.ingest_start_ts_ms,
                     step_ms: self.ingest_ts_step_ms.ok_or_else(|| {
                         anyhow::anyhow!(
@@ -321,17 +321,17 @@ impl IngestFileArgs {
                     })?,
                 },
             },
-            (IngestFileFormat::Json, Some(timestamp_col)) => file_ingest::FileFormat::JsonLines {
+            (IngestFileFormat::Json, Some(timestamp_col)) => ingest_file::FileFormat::JsonLines {
                 timestamp_col,
                 timestamp_unit: self
                     .ingest_timestamp_unit
-                    .unwrap_or(file_ingest::TimestampUnit::Seconds),
+                    .unwrap_or(ingest_file::TimestampUnit::Seconds),
             },
             (IngestFileFormat::Json, None) => {
                 anyhow::bail!("--ingest-format json requires --ingest-timestamp-col")
             }
         };
-        Ok(Some(file_ingest::FileSource {
+        Ok(Some(ingest_file::FileSource {
             path,
             format,
             metric_name: self.ingest_metric_name.unwrap_or_default(),
@@ -382,7 +382,7 @@ async fn main() -> anyhow::Result<()> {
     // Without a collector-views file the flag's names are promoted (a
     // raw-only deployment follows Prometheus' `promote_resource_attributes`).
     let mut otlp_label_options =
-        otlp::LabelOptions::from_flag(&args.otlp_promote_resource_attributes);
+        ingest_otlp::LabelOptions::from_flag(&args.otlp_promote_resource_attributes);
     if let Some(file) = &views_file {
         otlp_label_options = collector_views_file::otlp_label_options(otlp_label_options, file)
             .map_err(anyhow::Error::msg)?;
@@ -447,7 +447,7 @@ async fn main() -> anyhow::Result<()> {
         .with_forward_timeout(forward_timeout)
         .with_otlp_label_options(otlp_label_options);
     if let Some(url) = &args.clickhouse_url {
-        let fallback = clickhouse_http::fallback::ClickHouseHttpFallback::new(
+        let fallback = query_clickhouse_http::fallback::ClickHouseHttpFallback::new(
             url,
             &args.clickhouse_database,
             forward_timeout,
@@ -490,7 +490,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let grpc = async {
         match grpc_listener {
-            Some(listener) => otlp::serve_grpc(
+            Some(listener) => ingest_otlp::serve_grpc(
                 state.engine.ingest().clone(),
                 state.otlp_limits(),
                 state.otlp_label_options.clone(),
@@ -515,7 +515,7 @@ async fn main() -> anyhow::Result<()> {
             () = stopped(file_stopped) => {
                 tracing::info!(path = %path.display(), "shutdown: file ingest stopped");
             }
-            read = file_ingest::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
+            read = ingest_file::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
                 tracing::info!(path = %path.display(), rows = read?.rows, "file ingested");
             }
         }

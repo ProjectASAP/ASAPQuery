@@ -1,22 +1,22 @@
 [package]
-name = "integration_tests"
+name = "integration-tests"
 version.workspace = true
 edition.workspace = true
 
 # End-to-end tests of the data plane (`tests/`), and the workspace's
 # crate-graph check. Nothing depends on this crate.
 [dev-dependencies]
-asapdb_server = { path = "../bins/asapdb-server", features = ["test-support"] }
-clickhouse_http.workspace = true
-file_ingest.workspace = true
-ingest_engine.workspace = true
-otlp.workspace = true
-prometheus_http.workspace = true
-prometheus_remote_write.workspace = true
-query_engine.workspace = true
-self_instrumentation.workspace = true
-storage_engine.workspace = true
-victoriametrics_remote_write.workspace = true
+asapdb-server = { path = "../bins/asapdb-server", features = ["test-support"] }
+query-clickhouse-http.workspace = true
+ingest-file.workspace = true
+ingest-engine.workspace = true
+ingest-otlp.workspace = true
+query-prometheus-http.workspace = true
+ingest-prometheus-remote-write.workspace = true
+query-engine.workspace = true
+self-instrumentation.workspace = true
+storage-engine.workspace = true
+ingest-victoriametrics-remote-write.workspace = true
 # Plans and IR the tests build, and the collector's state framing.
 asap-planner.workspace = true
 asap-executor.workspace = true

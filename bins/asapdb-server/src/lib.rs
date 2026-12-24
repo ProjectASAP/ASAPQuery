@@ -4,9 +4,9 @@
 //! serves them. The executable is `data_plane`.
 //!
 //! The protocols are adapters, each with its own router over the engine
-//! handle it needs: `prometheus_remote_write`, `victoriametrics_remote_write`
-//! and `otlp` decode ingest requests into the installed ingest engine
-//! ([`ingest_engine`]); `prometheus_http` and `clickhouse_http` answer
+//! handle it needs: `ingest_prometheus_remote_write`, `ingest_victoriametrics_remote_write`
+//! and `ingest_otlp` decode ingest requests into the installed ingest engine
+//! ([`ingest_engine`]); `query_prometheus_http` and `query_clickhouse_http` answer
 //! query requests through the [`query_engine::QueryEngine`] and send what
 //! the plan does not answer to their protocol's server (or refuse it with
 //! `--no-forward`). The plan is installed in one step, the ingest engine
@@ -31,11 +31,11 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use clickhouse_http::fallback::ClickHouseHttpFallback;
 use engine::{EngineHandle, EngineOptions};
 use ingest_engine::engine::IngestError;
 use ingest_engine::raw_forward;
-use prometheus_http::fallback::PrometheusHttpFallback;
+use query_clickhouse_http::fallback::ClickHouseHttpFallback;
+use query_prometheus_http::fallback::PrometheusHttpFallback;
 
 /// How long a forwarded query may take by default, matching Prometheus's
 /// default `--query.timeout` of two minutes.
@@ -47,10 +47,10 @@ pub struct DataPlane {
     pub engine: EngineHandle,
     /// The Remote Write request limits; the OTLP routes take the same
     /// sizes ([`Self::otlp_limits`]).
-    pub limits: prometheus_remote_write::Limits,
+    pub limits: ingest_prometheus_remote_write::Limits,
     /// How OTLP resource attributes become labels (`/v1/metrics`, OTLP
     /// over gRPC).
-    pub otlp_label_options: otlp::LabelOptions,
+    pub otlp_label_options: ingest_otlp::LabelOptions,
     /// The Prometheus that answers forwarded queries (the raw store in
     /// forward mode).
     prometheus_fallback: PrometheusHttpFallback,
@@ -86,8 +86,8 @@ impl DataPlane {
         Ok(Self {
             queries,
             engine,
-            limits: prometheus_remote_write::Limits::default(),
-            otlp_label_options: otlp::LabelOptions::default(),
+            limits: ingest_prometheus_remote_write::Limits::default(),
+            otlp_label_options: ingest_otlp::LabelOptions::default(),
             prometheus_fallback: PrometheusHttpFallback::new(
                 &prometheus_url,
                 DEFAULT_FORWARD_TIMEOUT,
@@ -130,17 +130,17 @@ impl DataPlane {
     }
 
     /// Labels OTLP series with the resource attributes `options` promotes
-    /// ([`otlp::LabelOptions::from_flag`], with the collector-views file's
+    /// ([`ingest_otlp::LabelOptions::from_flag`], with the collector-views file's
     /// list when there is one: [`collector_views_file::otlp_label_options`]).
-    pub fn with_otlp_label_options(mut self, options: otlp::LabelOptions) -> Self {
+    pub fn with_otlp_label_options(mut self, options: ingest_otlp::LabelOptions) -> Self {
         self.otlp_label_options = options;
         self
     }
 
     /// The OTLP request limits: Remote Write's sizes, a data point
     /// counted as a sample.
-    pub fn otlp_limits(&self) -> otlp::Limits {
-        otlp::Limits {
+    pub fn otlp_limits(&self) -> ingest_otlp::Limits {
+        ingest_otlp::Limits {
             max_compressed_bytes: self.limits.max_compressed_bytes,
             max_decompressed_bytes: self.limits.max_decompressed_bytes,
             max_points: self.limits.max_samples,
@@ -168,21 +168,21 @@ pub fn router(state: Arc<DataPlane>) -> Router {
         .route("/api/v1/precompute/watermark", post(watermark))
         .route("/-/ready", get(ready))
         .with_state(state.clone())
-        .merge(prometheus_remote_write::router(
+        .merge(ingest_prometheus_remote_write::router(
             ingest.clone(),
             state.limits.clone(),
             state.raw_forward.clone(),
         ))
         // Forward mode: any other path (labels, series, metadata, the raw
         // store's UI) is proxied to the raw store.
-        .merge(prometheus_http::router(
+        .merge(query_prometheus_http::router(
             query_engine.clone(),
             state.prometheus_fallback.clone(),
             forward_mode,
         ))
         // ClickHouse's routes, as ASAPQuery serves them: a planned SQL query
         // is answered from the plan, with or without a ClickHouse server.
-        .merge(clickhouse_http::router(
+        .merge(query_clickhouse_http::router(
             query_engine.clone(),
             state.clickhouse_fallback.clone(),
         ));
@@ -194,11 +194,11 @@ pub fn router(state: Arc<DataPlane>) -> Router {
         router
     } else {
         router
-            .merge(victoriametrics_remote_write::router(
+            .merge(ingest_victoriametrics_remote_write::router(
                 ingest.clone(),
                 state.limits.clone(),
             ))
-            .merge(otlp::router(
+            .merge(ingest_otlp::router(
                 ingest.clone(),
                 state.otlp_limits(),
                 state.otlp_label_options.clone(),
@@ -230,7 +230,7 @@ async fn watermark(State(state): State<Arc<DataPlane>>, RawQuery(query): RawQuer
             );
             return (
                 StatusCode::BAD_REQUEST,
-                axum::Json(prometheus_http::bad_data(&reason)),
+                axum::Json(query_prometheus_http::bad_data(&reason)),
             )
                 .into_response();
         }
@@ -238,7 +238,7 @@ async fn watermark(State(state): State<Arc<DataPlane>>, RawQuery(query): RawQuer
             let reason = "missing parameter \"time_ms\" (integer milliseconds)";
             return (
                 StatusCode::BAD_REQUEST,
-                axum::Json(prometheus_http::bad_data(reason)),
+                axum::Json(query_prometheus_http::bad_data(reason)),
             )
                 .into_response();
         }

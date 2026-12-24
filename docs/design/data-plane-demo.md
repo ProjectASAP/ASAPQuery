@@ -2,16 +2,16 @@
 
 > **Paths.** This document predates the folder moves of
 > `docs/design/repo-layout.md` and keeps its original paths: `data_plane/` is
-> now `bins/asapdb-server/` (its tests in `integration-tests/`), `control_plane/` is `crates/planner/`,
+> now `bins/asapdb-server/` (its tests in `integration-tests/`), `control_plane/` is `crates/core/planner/` (its executable in `bins/asapdb-cli/`),
 > `examples/*_bench.rs` are in `crates/benchmarks/micro/` (`remote_write_load.rs`
-> stays in `bins/asapdb-server/examples/`), the workloads in `examples/` are in
+> is in `examples/examples/`), the workloads in `examples/` are in
 > `docs/examples/`, `scripts/profile.sh` and `scripts/tiered_views_cgroup.sh`
 > are in `crates/benchmarks/scripts/`, and `bench/demo/` is split into `eval/`,
 > `eval/demo/` and `deployment/monitoring/`. The data plane's sources are
 > split into crates: `src/{ingestion,push}.rs` and the ingest and
-> precompute threads of `src/engine.rs` are in `crates/data-plane/ingest-engine/`,
-> `src/{query,result_cache}.rs` and the query workers in `crates/data-plane/query-engine/`,
-> and the stores, persistence and the persist threads in `crates/data-plane/storage-engine/`.
+> precompute threads of `src/engine.rs` are in `crates/core/data-plane/ingest-engine/`,
+> `src/{query,result_cache}.rs` and the query workers in `crates/core/data-plane/query-engine/`,
+> and the stores, persistence and the persist threads in `crates/core/data-plane/storage-engine/`.
 
 ## Audience and context
 
@@ -627,7 +627,7 @@ requests' shape, so the plan delivers every step time.
 A Grafana range panel refreshed every 15 s asks for the same range shifted
 by one step; without a cache every step is computed again. VictoriaMetrics
 keeps a rollup result cache for this; the data plane keeps one too
-(`crates/data-plane/query-engine/src/result_cache.rs`).
+(`crates/core/data-plane/query-engine/src/result_cache.rs`).
 
 - Key and value: (planned query root, evaluation time T) → the answer
   vector (`Arc`). An instant query at T and a range step at T share the

@@ -30,7 +30,7 @@
 //! `PACED=1` it also samples the newest window's commit lag every second
 //! and prints its median and max (B2).
 //!
-//! `cargo run --release -p asapdb_server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
+//! `cargo run --release -p asapdb-server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -45,8 +45,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::IngestionOptions;
+use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
