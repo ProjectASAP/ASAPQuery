@@ -1,0 +1,284 @@
+//! `asapdb-cli query`: a query sent to a running server's query API, its
+//! answer printed as a table or as the server's raw response.
+
+use std::collections::BTreeSet;
+
+use clap::ValueEnum;
+use serde_json::Value;
+
+use crate::connection::ServerConnection;
+
+/// Run a query on a running server: PromQL on `/api/v1/query` (instant,
+/// at `--time`) or `/api/v1/query_range` (`--start`, `--end`, `--step`),
+/// or SQL on `/clickhouse/query`.
+#[derive(clap::Args, Debug)]
+pub struct QueryArgs {
+    /// The query text.
+    pub query: String,
+    /// The query's language.
+    #[arg(long, value_enum, default_value_t = QueryLanguage::Promql, help_heading = "Query")]
+    pub language: QueryLanguage,
+    /// PromQL: the instant query's evaluation time (Unix seconds or RFC
+    /// 3339; default: the server's now).
+    #[arg(long, conflicts_with_all = ["start", "end", "step"], help_heading = "Query")]
+    pub time: Option<String>,
+    /// PromQL: a range query's first evaluation time (Unix seconds or RFC
+    /// 3339).
+    #[arg(long, requires_all = ["end", "step"], help_heading = "Query")]
+    pub start: Option<String>,
+    /// PromQL: a range query's last evaluation time.
+    #[arg(long, requires_all = ["start", "step"], help_heading = "Query")]
+    pub end: Option<String>,
+    /// PromQL: a range query's step (seconds or a duration such as `15s`).
+    #[arg(long, requires_all = ["start", "end"], help_heading = "Query")]
+    pub step: Option<String>,
+    /// `table` (the default), or `json`: the server's response body as it
+    /// came (for SQL, ClickHouse's TabSeparated text).
+    #[arg(long, value_enum, default_value_t = AnswerFormat::Table, help_heading = "Output")]
+    pub format: AnswerFormat,
+    #[command(flatten)]
+    pub connection: ServerConnection,
+}
+
+/// The query languages the server answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum QueryLanguage {
+    /// PromQL, on `/api/v1/query` or `/api/v1/query_range`.
+    Promql,
+    /// SQL, on `/clickhouse/query`.
+    Sql,
+}
+
+/// How a query's answer is printed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AnswerFormat {
+    /// A column per label, then `time` and `value`.
+    Table,
+    /// The server's response body as it came.
+    Json,
+}
+
+/// The server's answer to a query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// The response body.
+    pub body: String,
+    /// How the server answered it (`x-asap-execution`: `plan`,
+    /// `forwarded` or `refused`), if it said.
+    pub execution: Option<String>,
+}
+
+/// Sends `args`' query; `Err` with the server's status and body unless it
+/// answered 200.
+pub async fn query(args: &QueryArgs) -> anyhow::Result<Answer> {
+    let connection = &args.connection;
+    let client = connection.client()?;
+    let (path, params): (&str, Vec<(&str, &String)>) = match args.language {
+        QueryLanguage::Sql => {
+            if args.time.is_some() || args.start.is_some() {
+                anyhow::bail!("--time, --start, --end and --step are for PromQL: a SQL query names its own times");
+            }
+            ("/clickhouse/query", vec![("query", &args.query)])
+        }
+        QueryLanguage::Promql => match (&args.start, &args.end, &args.step) {
+            (Some(start), Some(end), Some(step)) => (
+                "/api/v1/query_range",
+                vec![
+                    ("query", &args.query),
+                    ("start", start),
+                    ("end", end),
+                    ("step", step),
+                ],
+            ),
+            _ => {
+                let mut params = vec![("query", &args.query)];
+                if let Some(time) = &args.time {
+                    params.push(("time", time));
+                }
+                ("/api/v1/query", params)
+            }
+        },
+    };
+    let response = client
+        .get(connection.url(path))
+        .query(&params)
+        .send()
+        .await
+        .map_err(|error| connection.request_error(path, error))?;
+    let status = response.status();
+    let execution = response
+        .headers()
+        .get("x-asap-execution")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let body = response
+        .text()
+        .await
+        .map_err(|error| connection.request_error(path, error))?;
+    if !status.is_success() {
+        anyhow::bail!("the server answered {status}: {}", body.trim_end());
+    }
+    Ok(Answer { body, execution })
+}
+
+/// `asapdb-cli query`: prints the answer as `args.format` says, and how the
+/// server answered it on standard error.
+pub async fn run(args: &QueryArgs) -> anyhow::Result<()> {
+    let answer = query(args).await?;
+    if let Some(execution) = &answer.execution {
+        eprintln!("execution: {execution}");
+    }
+    match (args.format, args.language) {
+        (AnswerFormat::Json, _) => print!("{}", answer.body),
+        (AnswerFormat::Table, QueryLanguage::Promql) => {
+            print!("{}", promql_table(&serde_json::from_str(&answer.body)?)?)
+        }
+        (AnswerFormat::Table, QueryLanguage::Sql) => {
+            let rows: Vec<Vec<String>> = answer
+                .body
+                .lines()
+                .map(|line| line.split('\t').map(str::to_string).collect())
+                .collect();
+            if rows.is_empty() {
+                println!("(no rows)");
+            } else {
+                print!("{}", table(&[], &rows));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A Prometheus query API response as a table: a column per label (the
+/// metric name first), then `time` and `value`; a row per sample, a range
+/// query's series one after another.
+pub fn promql_table(response: &Value) -> anyhow::Result<String> {
+    if response["status"] != "success" {
+        anyhow::bail!(
+            "the server answered {}: {}",
+            response["errorType"].as_str().unwrap_or("an error"),
+            response["error"].as_str().unwrap_or("")
+        );
+    }
+    let data = &response["data"];
+    let result = &data["result"];
+    // (labels, [time, value]) per sample.
+    let mut samples: Vec<(&serde_json::Map<String, Value>, &Value)> = Vec::new();
+    let no_labels = serde_json::Map::new();
+    match data["resultType"].as_str() {
+        Some("vector") => {
+            for series in result.as_array().into_iter().flatten() {
+                let labels = series["metric"].as_object().unwrap_or(&no_labels);
+                samples.push((labels, &series["value"]));
+            }
+        }
+        Some("matrix") => {
+            for series in result.as_array().into_iter().flatten() {
+                let labels = series["metric"].as_object().unwrap_or(&no_labels);
+                for point in series["values"].as_array().into_iter().flatten() {
+                    samples.push((labels, point));
+                }
+            }
+        }
+        Some("scalar" | "string") => samples.push((&no_labels, result)),
+        other => anyhow::bail!("unknown resultType {other:?}"),
+    }
+    let mut names: Vec<&str> = samples
+        .iter()
+        .flat_map(|(labels, _)| labels.keys().map(String::as_str))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if let Some(at) = names.iter().position(|name| *name == "__name__") {
+        names.remove(at);
+        names.insert(0, "__name__");
+    }
+    let text = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let rows: Vec<Vec<String>> = samples
+        .iter()
+        .map(|(labels, sample)| {
+            let mut row: Vec<String> = names
+                .iter()
+                .map(|name| labels.get(*name).map(text).unwrap_or_default())
+                .collect();
+            row.push(text(&sample[0]));
+            row.push(text(&sample[1]));
+            row
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok("(no series)\n".to_string());
+    }
+    let mut header: Vec<&str> = names;
+    header.extend(["time", "value"]);
+    Ok(table(&header, &rows))
+}
+
+/// `rows` under `header` (none when empty), each column as wide as its
+/// widest cell, two spaces apart.
+fn table(header: &[&str], rows: &[Vec<String>]) -> String {
+    let columns = rows
+        .iter()
+        .map(Vec::len)
+        .chain([header.len()])
+        .max()
+        .unwrap_or(0);
+    let mut widths = vec![0; columns];
+    let header: Vec<String> = header.iter().map(|name| name.to_string()).collect();
+    let all = (!header.is_empty())
+        .then_some(&header)
+        .into_iter()
+        .chain(rows);
+    for row in all.clone() {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for row in all {
+        let cells: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, width)| format!("{cell:<width$}"))
+            .collect();
+        out.push_str(cells.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_vector_and_a_matrix_print_a_row_per_sample() {
+        let vector = json!({"status": "success", "data": {"resultType": "vector", "result": [
+            {"metric": {"job": "a"}, "value": [10, "1.5"]},
+            {"metric": {"__name__": "up", "job": "bb"}, "value": [10, "2"]},
+        ]}});
+        assert_eq!(
+            promql_table(&vector).unwrap(),
+            "__name__  job  time  value\n          a    10    1.5\nup        bb   10    2\n"
+        );
+        let matrix = json!({"status": "success", "data": {"resultType": "matrix", "result": [
+            {"metric": {"job": "a"}, "values": [[10, "1"], [20, "2"]]},
+        ]}});
+        assert_eq!(
+            promql_table(&matrix).unwrap(),
+            "job  time  value\na    10    1\na    20    2\n"
+        );
+        let empty = json!({"status": "success", "data": {"resultType": "vector", "result": []}});
+        assert_eq!(promql_table(&empty).unwrap(), "(no series)\n");
+        let error = json!({"status": "error", "errorType": "bad_data", "error": "parse error"});
+        assert_eq!(
+            promql_table(&error).unwrap_err().to_string(),
+            "the server answered bad_data: parse error"
+        );
+    }
+}

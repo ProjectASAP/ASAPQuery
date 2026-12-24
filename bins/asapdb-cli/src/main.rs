@@ -1,10 +1,16 @@
-//! The backend's command line: plan a workload (`plan`), show how the
-//! engines run a plan (`parallelism`), and check offline whether the server
-//! installs a plan (`check`).
+//! The backend's command line. Offline: plan a workload (`plan`), show how
+//! the engines run a plan (`parallelism`), and check whether the server
+//! starts with a command line (`check`). Against a running server, over its
+//! HTTP API only: run a query (`query`), send a file's samples (`import`),
+//! and read its status (`status`).
 
 mod check;
+mod connection;
+mod import;
 mod parallelism;
 mod plan;
+mod query;
+mod status;
 
 use std::path::Path;
 
@@ -33,6 +39,15 @@ enum Command {
     /// these flags (the server's own); exits non-zero with the server's
     /// message when it would stop.
     Check(check::CheckArgs),
+    /// Run a PromQL (or SQL) query on a running server and print its
+    /// answer as a table, or the server's raw response.
+    Query(query::QueryArgs),
+    /// Send a CSV or JSON-lines file's samples to a running server over
+    /// Remote Write, and count what the server did with them.
+    Import(import::ImportArgs),
+    /// Print a running server's installed plan, watermark, precompute
+    /// backlog, samples by outcome and raw data held.
+    Status(status::StatusArgs),
 }
 
 /// The JSON file at `path`, parsed as a `T`.
@@ -50,7 +65,18 @@ fn main() -> anyhow::Result<()> {
         Command::Plan(args) => plan::run(&args),
         Command::Parallelism(args) => parallelism::run(&args),
         Command::Check(args) => check::run(&args),
+        Command::Query(args) => block_on(query::run(&args)),
+        Command::Import(args) => block_on(import::run(&args)),
+        Command::Status(args) => block_on(status::run(&args)),
     }
+}
+
+/// Runs a client subcommand's `future` to its end.
+fn block_on(future: impl std::future::Future<Output = anyhow::Result<()>>) -> anyhow::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(future)
 }
 
 // Shared with asapdb-server's test, which renders the CLI reference;
@@ -239,5 +265,89 @@ mod tests {
             .kind(),
             ErrorKind::ArgumentConflict
         );
+    }
+
+    /// The client subcommands share `--server` (default the server's
+    /// `--listen` port on this host).
+    #[test]
+    fn client_subcommands_parse_their_flags_and_the_shared_server_flag() {
+        let Command::Query(args) = parse(&[
+            "query",
+            "sum(up)",
+            "--start",
+            "0",
+            "--end",
+            "60",
+            "--step",
+            "15s",
+            "--format",
+            "json",
+            "--server",
+            "http://127.0.0.1:9000",
+        ])
+        .unwrap() else {
+            panic!("not query")
+        };
+        assert_eq!(args.query, "sum(up)");
+        assert_eq!(args.start.as_deref(), Some("0"));
+        assert_eq!(args.step.as_deref(), Some("15s"));
+        assert_eq!(args.format, query::AnswerFormat::Json);
+        assert_eq!(args.language, query::QueryLanguage::Promql);
+        assert_eq!(
+            args.connection.url("/api/v1/query"),
+            "http://127.0.0.1:9000/api/v1/query"
+        );
+        let kind = |args: &[&str]| parse(args).unwrap_err().kind();
+        assert_eq!(
+            kind(&["query", "up", "--time", "1", "--start", "0"]),
+            ErrorKind::ArgumentConflict
+        );
+        assert_eq!(
+            kind(&["query", "up", "--start", "0"]),
+            ErrorKind::MissingRequiredArgument
+        );
+
+        let Command::Import(args) = parse(&[
+            "import",
+            "--ingest-file",
+            "rows.csv",
+            "--ingest-metric-name",
+            "data",
+            "--ingest-value-col",
+            "v",
+            "--ingest-label-cols",
+            "job,instance",
+            "--ingest-timestamp-col",
+            "ts",
+            "--ingest-file-advance-watermark",
+        ])
+        .unwrap() else {
+            panic!("not import")
+        };
+        assert_eq!(args.file.ingest_file, path("rows.csv"));
+        assert_eq!(args.file.ingest_label_cols, ["job", "instance"]);
+        assert!(args.file.ingest_file_advance_watermark);
+        assert_eq!(args.connection.server, "http://localhost:8088");
+        assert_eq!(
+            kind(&["import", "--ingest-file", "rows.csv"]),
+            ErrorKind::MissingRequiredArgument
+        );
+        // `--ingest-file` is required here (the server's is optional).
+        assert_eq!(
+            kind(&[
+                "import",
+                "--ingest-metric-name",
+                "data",
+                "--ingest-value-col",
+                "v"
+            ]),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(args.connection.timeout, 30);
+
+        let Command::Status(args) = parse(&["status"]).unwrap() else {
+            panic!("not status")
+        };
+        assert_eq!(args.connection.server, "http://localhost:8088");
     }
 }

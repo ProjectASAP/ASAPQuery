@@ -9,7 +9,10 @@ The backend has two executables:
 - [`asapdb-cli`](#asapdb-cli) plans a workload into the plan file the
   server installs ([`plan`](#asapdb-cli-plan)), inspects plans
   ([`parallelism`](#asapdb-cli-parallelism)), and checks a server command
-  line offline ([`check`](#asapdb-cli-check)).
+  line offline ([`check`](#asapdb-cli-check)); against a running server it
+  runs queries ([`query`](#asapdb-cli-query)), sends files
+  ([`import`](#asapdb-cli-import)) and reads its state
+  ([`status`](#asapdb-cli-status)).
 
 Each section below lists a command's usage, a description, examples and
 every option. The option tables between the `generated` markers are
@@ -412,14 +415,132 @@ The options are `asapdb-server`'s ([above](#asapdb-server)).
 
 <!-- generated:end -->
 
-## `asapdb-cli query` (coming)
+## `asapdb-cli query`
 
-Asks a running server a query. Its usage, examples and option tables are added here when the subcommand lands.
+```text
+asapdb-cli query <QUERY> [--time <T> | --start <S> --end <E> --step <D>] [--language promql|sql] [--format table|json] [--server <URL>]
+```
 
-## `asapdb-cli import` (coming)
+Runs a query on a running server and prints its answer. PromQL goes to
+`/api/v1/query` (an instant query, at `--time`) or `/api/v1/query_range`
+(a range query); SQL goes to `/clickhouse/query`. The answer prints as a
+table, a column per label then `time` and `value` (`(no series)` when
+there is none), or with `--format json` as the server's response body.
+How the server answered it (`x-asap-execution: plan`, `forwarded` or
+`refused`) goes to standard error. It exits non-zero, with the server's
+reason, unless the server answers 200.
 
-Sends samples to a running server. Its usage, examples and option tables are added here when the subcommand lands.
+```sh
+asapdb-cli query 'sum by (job) (sum_over_time(data[1m]))' --time 120
+asapdb-cli query 'sum by (job) (sum_over_time(data[1m]))' --start 100 --end 120 --step 10 --format json
+asapdb-cli query "SELECT job, SUM(value) FROM data WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() GROUP BY job" --language sql
+```
 
-## `asapdb-cli status` (coming)
+<!-- generated:start asapdb-cli query -->
+### Query
 
-Prints a running server's status. Its usage, examples and option tables are added here when the subcommand lands.
+| Flag | Default | Description |
+|---|---|---|
+| `--language <promql\|sql>` | `promql` | The query's language. Values: `promql`: PromQL, on `/api/v1/query` or `/api/v1/query_range`; `sql`: SQL, on `/clickhouse/query`. |
+| `--time <TIME>` |  | PromQL: the instant query's evaluation time (Unix seconds or RFC 3339; default: the server's now) |
+| `--start <START>` |  | PromQL: a range query's first evaluation time (Unix seconds or RFC 3339) |
+| `--end <END>` |  | PromQL: a range query's last evaluation time |
+| `--step <STEP>` |  | PromQL: a range query's step (seconds or a duration such as `15s`) |
+
+### Output
+
+| Flag | Default | Description |
+|---|---|---|
+| `--format <table\|json>` | `table` | `table` (the default), or `json`: the server's response body as it came (for SQL, ClickHouse's TabSeparated text). Values: `table`: A column per label, then `time` and `value`; `json`: The server's response body as it came. |
+
+### Server
+
+| Flag | Default | Description |
+|---|---|---|
+| `--server <SERVER>` | `http://localhost:8088` | The server's base URL (its `--listen` address) |
+| `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
+
+<!-- generated:end -->
+
+## `asapdb-cli import`
+
+```text
+asapdb-cli import --ingest-file <FILE> --ingest-metric-name <NAME> --ingest-value-col <COL> [OPTIONS] [--server <URL>]
+```
+
+Sends a CSV or JSON-lines file's rows to a running server's
+`/api/v1/write`, one Remote Write request per `--ingest-batch-size` rows,
+reading the file with the server's own file ingest flags and parser (as
+`asapdb-server --ingest-file` does). A request the server is busy for
+(503) is retried after 50 ms, doubling to 2 s (or the server's
+`Retry-After` when longer), for up to a minute. It prints the samples sent and what
+the server did with them: the change of its `asap_samples_total{outcome}`
+over the import (`accepted`, `dropped_late`, `rejected_sign`, ...; other
+producers' samples written meanwhile count too), and the samples a
+partial-write 400 refused. A 204 does not mean the samples were kept: a
+re-sent sample is dropped. With `--ingest-file-advance-watermark`, it then
+raises the server's event-time barrier to the file's newest sample. It
+exits non-zero when the server refused every sample, or the file was not
+read to its end (the counts so far are printed first).
+
+```sh
+asapdb-cli import --ingest-file rows.csv --ingest-metric-name data --ingest-value-col v \
+  --ingest-label-cols job --ingest-timestamp-col ts --ingest-file-advance-watermark
+
+# JSON lines with second timestamps, to another server.
+asapdb-cli import --server http://10.0.0.5:8088 --ingest-file events.json --ingest-format json \
+  --ingest-metric-name latency --ingest-value-col ms --ingest-timestamp-col time
+```
+
+<!-- generated:start asapdb-cli import -->
+### File
+
+| Flag | Default | Description |
+|---|---|---|
+| `--ingest-file-advance-watermark` | off | Once the file is ingested, raise the event-time barrier to its newest sample, so every window ending by then is refreshed at once. Only when the file is the only producer: the barrier makes any Remote Write or OTLP sample at or before it late |
+| `--ingest-format <csv\|json>` | `csv` | `csv` (a header row naming the columns) or `json` (one JSON object per line) |
+| `--ingest-metric-name <INGEST_METRIC_NAME>` |  | Every sample's metric name |
+| `--ingest-value-col <INGEST_VALUE_COL>` |  | The column holding each row's value |
+| `--ingest-label-cols <INGEST_LABEL_COLS>` |  | The columns that are labels (comma-separated) |
+| `--ingest-timestamp-col <INGEST_TIMESTAMP_COL>` |  | The column holding each row's timestamp: integer milliseconds (CSV), or an integer or `YYYY-MM-DD HH:MM:SS` UTC time in `--ingest-timestamp-unit` (JSON; required). A CSV without one gets `--ingest-start-ts-ms + row * --ingest-ts-step-ms` |
+| `--ingest-timestamp-unit <INGEST_TIMESTAMP_UNIT>` |  | JSON only: `seconds` (the default) or `millis` |
+| `--ingest-start-ts-ms <INGEST_START_TS_MS>` | `0` | CSV without a timestamp column: the first row's timestamp (ms) |
+| `--ingest-ts-step-ms <INGEST_TS_STEP_MS>` |  | CSV without a timestamp column: milliseconds between rows |
+| `--ingest-file <INGEST_FILE>` | required | The CSV or JSON-lines file to send. |
+| `--ingest-batch-size <INGEST_BATCH_SIZE>` | `1000` | Rows sent in one Remote Write request (0 is 1). |
+
+### Server
+
+| Flag | Default | Description |
+|---|---|---|
+| `--server <SERVER>` | `http://localhost:8088` | The server's base URL (its `--listen` address) |
+| `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
+
+<!-- generated:end -->
+
+## `asapdb-cli status`
+
+```text
+asapdb-cli status [--server <URL>]
+```
+
+Prints a running server's state, read from `/api/v1/status/asap` and
+`/metrics`: the installed plan's id and queries, the watermark, the
+precompute backlog, whether the engine runs, samples by outcome
+(`asap_samples_total`) and raw data held. A field the server does not
+report prints as `(not reported)`.
+
+```sh
+asapdb-cli status
+asapdb-cli status --server http://10.0.0.5:8088 --timeout 5
+```
+
+<!-- generated:start asapdb-cli status -->
+### Server
+
+| Flag | Default | Description |
+|---|---|---|
+| `--server <SERVER>` | `http://localhost:8088` | The server's base URL (its `--listen` address) |
+| `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
+
+<!-- generated:end -->

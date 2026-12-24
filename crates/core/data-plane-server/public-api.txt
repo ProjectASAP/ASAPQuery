@@ -24,6 +24,7 @@ pub fn data_plane_server::engine::EngineHandle::spawn(alloc::string::String, dat
 pub fn data_plane_server::engine::EngineHandle::stats(&self) -> ingest_engine::ingestion::IngestionStats
 pub fn data_plane_server::engine::EngineHandle::stop(&self)
 pub fn data_plane_server::engine::EngineHandle::wait_stopped(&self, core::time::Duration) -> bool
+pub fn data_plane_server::engine::EngineHandle::watermark_ms(&self) -> core::option::Option<i64>
 pub struct data_plane_server::engine::EngineOptions
 pub data_plane_server::engine::EngineOptions::collector: ingest_engine::collector::CollectorViewOptions
 pub data_plane_server::engine::EngineOptions::data_workload: core::option::Option<asap_types::workload::data::DataWorkload>

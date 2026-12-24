@@ -555,11 +555,17 @@ dependencies = [
  "anyhow",
  "asap-collector-contract",
  "asap-planner",
+ "axum",
  "clap",
  "data-plane-server",
+ "ingest-engine",
+ "ingest-file",
+ "ingest-prometheus-remote-write",
  "planner",
+ "reqwest",
  "serde",
  "serde_json",
+ "tokio",
  "tracing-subscriber",
 ]
 

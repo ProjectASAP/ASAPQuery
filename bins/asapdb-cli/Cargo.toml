@@ -6,7 +6,8 @@ edition.workspace = true
 # The backend's command line, one subcommand each: `plan` (a workload into
 # the plan file the server installs, and the collector's views file),
 # `parallelism` (how the engines run a plan) and `check` (whether the server
-# starts with a command line, offline).
+# starts with a command line, offline); and, against a running server over
+# its HTTP API only, `query`, `import` and `status`.
 [[bin]]
 name = "asapdb-cli"
 path = "src/main.rs"
@@ -20,8 +21,21 @@ asap-collector-contract.workspace = true
 # (`ServerArgs`, `startup::check`), so it refuses exactly what the server
 # refuses.
 data-plane-server.workspace = true
+# The client subcommands: HTTP to a running server.
+reqwest.workspace = true
+tokio.workspace = true
+# `import`: the file read with the server's own parsing, sent as Remote
+# Write requests.
+ingest-file.workspace = true
+ingest-prometheus-remote-write.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# tests/client.rs: a data plane served in the test, for the client
+# subcommands to talk to.
+ingest-engine.workspace = true
+axum.workspace = true

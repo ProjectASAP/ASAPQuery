@@ -276,11 +276,15 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
     }
 }
 
-/// The data plane's counters, as JSON: ingestion's sample and window
-/// counters, the samples queued for it, the windows closed and not yet
-/// refreshed, and whether it runs.
+/// The data plane's counters, as JSON: the installed plan (its id and
+/// queries), the watermark (`null` before the first sample), ingestion's
+/// sample and window counters, the samples queued for it, the windows
+/// closed and not yet refreshed, and whether it runs.
 async fn status(State(state): State<Arc<DataPlane>>) -> Response {
     let body = serde_json::json!({
+        "plan_id": state.engine.plan_id(),
+        "queries": state.queries,
+        "watermark_ms": state.engine.watermark_ms(),
         "engine_running": state.engine.is_running(),
         "samples_queued": state.engine.queued_samples(),
         "precompute_backlog": state.engine.precompute_backlog(),

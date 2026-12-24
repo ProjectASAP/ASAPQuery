@@ -18,7 +18,7 @@ The flags named here are described in the [CLI reference](../cli-reference/index
 | `/clickhouse/query` | GET, POST | ClickHouse SQL (TabSeparated answers) |
 | `/clickhouse/ping` | GET | ClickHouse liveness |
 | `/api/v1/precompute/watermark` | POST | Event-time barrier: close windows up to a time |
-| `/api/v1/status/asap` | GET | Engine state and ingestion counters (JSON) |
+| `/api/v1/status/asap` | GET | The installed plan, the watermark, engine state and ingestion counters (JSON) |
 | `/metrics` | GET | The server's own measurements (Prometheus text format) |
 | `/-/ready` | GET | Readiness: fails once the engine's threads have exited |
 
@@ -165,11 +165,18 @@ served.
 
 ### Status and measurements
 
-`GET /api/v1/status/asap` returns JSON with `engine_running`,
-`samples_queued`, `precompute_backlog`, `ingestion` (the engine's
-counters: samples accepted, late, future, unrouted; windows refreshed,
-failed, skipped) and `raw_forward` (the raw-store forwarding state in
-forward mode, else `null`).
+`GET /api/v1/status/asap` returns JSON with `plan_id` (the installed
+plan's id, its DAG's hash), `queries` (the plan's queries, in root order),
+`watermark_ms` (ingestion's watermark in milliseconds, the one
+`asap_watermark_lag_seconds` measures; `null` before ingestion has one),
+`engine_running`, `samples_queued`, `precompute_backlog`, `ingestion` (the
+engine's counters: `samples_accepted`, `samples_duplicate`,
+`samples_dropped_late`, `samples_dropped_future`, `samples_unrouted`,
+`samples_merged_late`, `windows_refreshed`, `windows_failed`,
+`windows_skipped_first`, `windows_skipped_expired`,
+`windows_closed_by_wall_clock`, `windows_already_stored`) and `raw_forward` (the raw-store forwarding
+state in forward mode, else `null`). `asapdb-cli status` prints it with the
+sample counts and raw data from `/metrics`.
 
 `GET /metrics` returns, in the Prometheus text format:
 

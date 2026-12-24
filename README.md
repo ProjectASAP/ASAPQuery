@@ -45,13 +45,17 @@ target/release/asapdb-server --plan plan.json \
 Then send samples: Prometheus `remote_write` to
 `http://localhost:8088/api/v1/write`, OTLP/HTTP to `/v1/metrics` (gRPC with
 `--otlp-grpc-listen 0.0.0.0:4317`), VictoriaMetrics to `/api/v1/import`, or
-a CSV/JSON file at startup with `--ingest-file data.csv`.
+a CSV/JSON file at startup with `--ingest-file data.csv` (or to a running
+server with `asapdb-cli import --ingest-file data.csv ...`).
 
 **3. Run your first query.**
 
 ```sh
 curl -sG -i http://localhost:8088/api/v1/query \
   --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))'
+# or, as a table:
+target/release/asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
+target/release/asapdb-cli status   # the installed plan, watermark and sample counts
 ```
 
 `x-asap-execution: plan` means the plan answered; `forwarded` means
@@ -63,7 +67,7 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 
 | Crate | Role |
 |---|---|
-| `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check` |
+| `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
 | `bins/asapdb-server` | `asapdb-server` executable: runs `data-plane-server`'s startup, binds and serves |
 | `crates/core/data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
 | `crates/core/planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |

@@ -1,4 +1,5 @@
 pub mod ingest_file
+pub use ingest_file::SampleBuilder
 pub enum ingest_file::CsvTimestamps
 pub ingest_file::CsvTimestamps::Column(alloc::string::String)
 pub ingest_file::CsvTimestamps::Synthesized
@@ -32,3 +33,4 @@ pub ingest_file::FileSource::path: std::path::PathBuf
 pub ingest_file::FileSource::value_col: alloc::string::String
 pub fn ingest_file::check_first_row(&ingest_file::FileSource) -> core::result::Result<(), ingest_file::FileIngestError>
 pub async fn ingest_file::ingest_file(ingest_engine::engine::InstalledPrecompute, ingest_file::FileSource, bool) -> core::result::Result<ingest_file::FileRead, ingest_file::FileIngestError>
+pub fn ingest_file::read_file<B: ingest_engine::sample_builder::SampleBuilder>(&ingest_file::FileSource, &mut B, impl core::ops::function::FnMut(alloc::vec::Vec<<B as ingest_engine::sample_builder::SampleBuilder>::Sample>) -> core::result::Result<(), alloc::string::String>) -> core::result::Result<ingest_file::FileRead, ingest_file::FileIngestError>

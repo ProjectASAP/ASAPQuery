@@ -136,7 +136,13 @@ pub struct ServerArgs {
     /// which also answers every query the plan does not answer and every
     /// other API path, in place of `--prometheus-url`. Cannot be used with
     /// `--no-forward`.
-    #[arg(long, conflicts_with = "no_forward", help_heading = "Query forwarding")]
+    // `--ingest-file` conflicts with it: the conflict sits here so that
+    // `asapdb-cli import` can flatten the file flags without this one.
+    #[arg(
+        long,
+        conflicts_with_all = ["no_forward", "ingest_file"],
+        help_heading = "Query forwarding"
+    )]
     pub raw_store_url: Option<String>,
     /// The collector-views file `asapdb-cli plan --emit-collector-views` wrote for
     /// the plan: its views are built by the collector,
@@ -248,7 +254,8 @@ pub struct IngestFileArgs {
     #[arg(
         long,
         requires_all = ["ingest_metric_name", "ingest_value_col"],
-        conflicts_with = "raw_store_url", help_heading = "File ingest at startup")]
+        help_heading = "File ingest at startup"
+    )]
     pub ingest_file: Option<PathBuf>,
     /// Once the file is ingested, raise the event-time barrier to its
     /// newest sample, so every window ending by then is refreshed at once.

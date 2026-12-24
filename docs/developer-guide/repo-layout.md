@@ -11,7 +11,7 @@ ASAPQuery-backend/
 ├── Cargo.toml                    # workspace
 ├── bins/                         # binary crates; nothing depends on them
 │   ├── asapdb-server/            # the server: runs data-plane-server's startup, binds and serves
-│   └── asapdb-cli/               # the command line: plan, parallelism, check
+│   └── asapdb-cli/               # the command line: plan, parallelism, check; query, import, status
 ├── crates/
 │   ├── adapters/
 │   │   ├── ingest-file/
@@ -43,7 +43,7 @@ ASAPQuery-backend/
 | Path | Holds |
 |---|---|
 | `bins/asapdb-server/` | The server's `main`: parses `ServerArgs`, runs the startup, binds `--listen` (and `--otlp-grpc-listen`), serves, shuts down |
-| `bins/asapdb-cli/` | The command line: `plan` (workload → plan file, collector views file), `parallelism` (a plan's parallelism as text, JSON or HTML), `check` (the server's startup, offline) |
+| `bins/asapdb-cli/` | The command line: `plan` (workload → plan file, collector views file), `parallelism` (a plan's parallelism as text, JSON or HTML), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
 | `crates/core/data-plane-server/` | The data plane as a server, short of binding its ports: the server's flags (`ServerArgs`), the startup they drive (`startup`), wiring of storage, engines and adapters, plan install (`PlanInstaller`), status, readiness, event-time barrier and `/metrics` routes (`DataPlane`, `router`) |
 | `crates/core/planner/` | Calls `asap-planner` on a workload with this backend's deployment inputs; decides a plan's parallelism (`plan_parallelism`) |
 | `crates/core/data-plane/ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, raw-store forwarding; the ingest boundary (`SampleBuilder`) |

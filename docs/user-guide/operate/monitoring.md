@@ -6,10 +6,16 @@ The metrics AsapDB exposes about itself.
 
 - `GET /-/ready` answers 200 while the server runs, and fails once its
   engine's threads have exited.
-- `GET /api/v1/status/asap` returns JSON: `engine_running`,
-  `samples_queued`, `precompute_backlog`, `ingestion` (samples accepted,
-  late, future, unrouted; windows refreshed, failed, skipped) and
-  `raw_forward` (forward mode's state, else `null`).
+- `GET /api/v1/status/asap` returns JSON: `plan_id` and `queries` (the
+  installed plan's id and queries), `watermark_ms` (ingestion's watermark,
+  `null` before it has one), `engine_running`, `samples_queued`,
+  `precompute_backlog`, `ingestion` (samples accepted, duplicate, dropped
+  late, dropped future, unrouted, merged late; windows refreshed, failed,
+  skipped) and `raw_forward` (forward
+  mode's state, else `null`).
+- `asapdb-cli status` prints the installed plan, the watermark, the
+  precompute backlog, samples by outcome and raw data held, from that JSON
+  and `/metrics`.
 
 ## Ingest, memory and query metrics
 

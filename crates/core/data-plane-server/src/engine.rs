@@ -328,6 +328,17 @@ impl EngineHandle {
         &self.plan_id
     }
 
+    /// Ingestion's watermark (ms), the one `asap_watermark_lag_seconds`
+    /// measures; `None` before ingestion has one.
+    pub fn watermark_ms(&self) -> Option<i64> {
+        let watermark_ms = self
+            .precompute
+            .metrics()
+            .watermark_ms
+            .load(Ordering::Relaxed);
+        (watermark_ms != i64::MIN).then_some(watermark_ms)
+    }
+
     /// The installed ingest engine, which the ingestion adapters' routes
     /// hand requests to.
     pub fn ingest(&self) -> &InstalledPrecompute {
