@@ -33,7 +33,7 @@ directory and put the checkouts the scripts build next to it:
 export ASAPQ_BENCH=$(git rev-parse --show-toplevel)/eval
 export BIN_DIR=/path/to/bin            # pinned binaries and the built feeder/asapdb-server/asapdb-cli
 ln -s .. "$ASAPQ_BENCH/backend"        # this repository
-git clone https://github.com/ProjectASAP/ASAPQuery "$ASAPQ_BENCH/ASAPQuery"   # paced_feeder
+git clone --branch legacy-asapquery-dec-24-2026 https://github.com/ProjectASAP/ASAPQuery "$ASAPQ_BENCH/ASAPQuery"   # paced_feeder (the earlier engine)
 cd "$ASAPQ_BENCH"
 scripts/fetch_binaries.sh              # VictoriaMetrics, Prometheus, exporters, Grafana, FlameGraph
 scripts/build.sh                       # paced_feeder, asapdb-server, asapdb-cli into $BIN_DIR

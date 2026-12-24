@@ -7,7 +7,7 @@ directory (`eval/harness/`); the others are relative to `$ASAPQ_BENCH`.
 Arms, on the same data and query schedule:
 
 - `prometheus`: Prometheus 3.5.0 alone.
-- `asapquery`: ASAPQuery's `query_engine_rust` (ASAPQuery main) with the
+- `asapquery`: ASAPQuery's `query_engine_rust` (ASAPQuery at tag `legacy-asapquery-dec-24-2026`) with the
   workload's archived pilot plan (`workload-NN-pilot/{streaming,inference}_config.yaml`),
   forwarding what it cannot answer to its own Prometheus.
 - `backend`: ASAPQuery-backend's `asapdb-server` installing ASAPPlanner's plan

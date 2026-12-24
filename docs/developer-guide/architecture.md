@@ -395,7 +395,7 @@ does.
 ## Relation to ASAPQuery's engine boundaries
 
 The boundary types follow ASAPQuery's
-[engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/main/.design_docs/asapplanner-engine-boundaries.md),
+[engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/legacy-asapquery-dec-24-2026/.design_docs/asapplanner-engine-boundaries.md),
 with the same names (`QueryRequest`, `QueryResult`, `FallbackClient`,
 `IngestEngine`, `QueryEngine`), so ASAPQuery's protocol adapters can move
 here against the same types. Where they differ: the query engine runs
