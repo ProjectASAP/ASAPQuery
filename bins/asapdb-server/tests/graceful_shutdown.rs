@@ -1,4 +1,4 @@
-//! The `data_plane` binary on SIGTERM: it refuses writes with 503, writes
+//! The `asapdb-server` binary on SIGTERM: it refuses writes with 503, writes
 //! every refreshed window still queued for the persist threads, and exits
 //! 0; a data plane restarted over the same view files answers from them.
 //! When the windows cannot all be written in time, it exits 1.
@@ -25,7 +25,7 @@ fn start(
     shutdown_timeout_s: u64,
     log: &Path,
 ) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_data_plane"))
+    Command::new(env!("CARGO_BIN_EXE_asapdb-server"))
         .arg("--plan")
         .arg(plan)
         .arg("--view-dir")
@@ -251,11 +251,11 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
     let log = dir.join("log");
     let client = reqwest::Client::new();
     let port = free_port();
-    let mut data_plane = start(&plan, &view_dir, port, start_s, 400, 30, &log);
+    let mut server = start(&plan, &view_dir, port, start_s, 400, 30, &log);
     wait_ready(&client, port).await;
     let before = write_and_answer(&client, port, start_s).await;
 
-    sigterm(&data_plane);
+    sigterm(&server);
     // Writes are refused while the queue is written.
     let started = Instant::now();
     loop {
@@ -269,7 +269,7 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
             None => panic!("the data plane exited without writing the queued windows"),
         }
     }
-    let status = wait_exit(&mut data_plane, Duration::from_secs(30));
+    let status = wait_exit(&mut server, Duration::from_secs(30));
     assert!(status.success(), "{status}");
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -278,11 +278,11 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
     );
 
     let port = free_port();
-    let mut data_plane = start(&plan, &view_dir, port, start_s, 0, 30, &dir.join("log2"));
+    let mut server = start(&plan, &view_dir, port, start_s, 0, 30, &dir.join("log2"));
     wait_ready(&client, port).await;
     let (status, after) = query(&client, port, start_s + 60).await;
-    data_plane.kill().unwrap();
-    let _ = data_plane.wait();
+    server.kill().unwrap();
+    let _ = server.wait();
     assert_eq!(status, 200, "{after}");
     assert_eq!(after, before);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -303,12 +303,12 @@ async fn sigterm_past_the_shutdown_timeout_exits_1() {
     let client = reqwest::Client::new();
     let port = free_port();
     // Each window's write takes 3 s; the shutdown may take 1 s.
-    let mut data_plane = start(&plan, &view_dir, port, start_s, 3_000, 1, &log);
+    let mut server = start(&plan, &view_dir, port, start_s, 3_000, 1, &log);
     wait_ready(&client, port).await;
     write_and_answer(&client, port, start_s).await;
 
-    sigterm(&data_plane);
-    let status = wait_exit(&mut data_plane, Duration::from_secs(30));
+    sigterm(&server);
+    let status = wait_exit(&mut server, Duration::from_secs(30));
     assert_eq!(status.code(), Some(1), "{status}");
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(

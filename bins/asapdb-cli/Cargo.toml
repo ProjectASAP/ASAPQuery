@@ -4,10 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 # Plans a workload into the plan file the server installs, and writes the
-# collector's views file. The executable keeps its name until the rename
-# step.
+# collector's views file.
 [[bin]]
-name = "planner"
+name = "asapdb-cli"
 path = "src/main.rs"
 
 [dependencies]

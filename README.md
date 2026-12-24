@@ -17,13 +17,13 @@ with the Planner's executor (`asap-executor`).
 ```text
 PlanningWorkload (JSON)       DeploymentCapabilities + CostInputs
           \                             /
-           planner: asap_planner::plan_installable
+           asapdb-cli: asap_planner::plan_installable
                          |
            plan.json: InstallablePlan (selected PhysicalASAPDAG with each
                       view's and query-time Scan's retention_ms, query texts)
            report.json: SelectedPlanReport (cost, predicted usage)
                          |
-           data_plane: Remote Write in, Prometheus query API out
+           asapdb-server: Remote Write in, Prometheus query API out
 ```
 
 ## How the data plane executes a plan
@@ -258,7 +258,7 @@ plus `job` from the resource's `service.namespace`/`service.name` and
 `instance` from its `service.instance.id`. Other resource attributes are
 labels only when named by `--otlp-promote-resource-attributes a,b` (as
 Prometheus' `promote_resource_attributes`); with `--collector-views`, the
-file's `promote_resource_attributes` (written by `planner
+file's `promote_resource_attributes` (written by `asapdb-cli
 --otlp-promote-resource-attributes a,b`) is used, and a data-plane flag
 naming other attributes refuses to start. Scope attributes are not labels.
 Sums with DELTA temporality are rejected, counted on `/metrics`
@@ -401,10 +401,10 @@ not stored) with a Prometheus `execution` error (422,
 
 | Path | Holds |
 |---|---|
-| `bins/asapdb-cli/` | package `asapdb-cli`: the `planner` executable: workload → plan file, and the collector's views file |
+| `bins/asapdb-cli/` | package `asapdb-cli`: the `asapdb-cli` executable: workload → plan file, and the collector's views file |
 | `crates/core/planner/` | package `planner` (library): workload → `asap-planner` → plan |
 | `crates/common/` | package `common`: the types no single crate owns (the installed plan, `holds_order_sensitive_state`); the query boundary's types live in `query_engine`, the ingest boundary's in `ingest_engine` |
-| `bins/asapdb-server/` | package `asapdb-server`: the `data_plane` executable: its CLI, the wiring of the storage, engines and adapters, the plan install, and the status, readiness, event-time barrier and `/metrics` routes |
+| `bins/asapdb-server/` | package `asapdb-server`: the `asapdb-server` executable: its CLI, the wiring of the storage, engines and adapters, the plan install, and the status, readiness, event-time barrier and `/metrics` routes |
 | `integration-tests/` | package `integration-tests`: the end-to-end tests, their workloads, and the crate-graph check |
 | `examples/` | package `examples`: runnable examples (`remote_write_load`, a Remote Write load generator) |
 | `crates/core/data-plane/ingest-engine/` | package `ingest-engine`: ingest shards, the ingest coordinator, push pipelines and the precompute pool, the declared-sign check, back-pressure, and forward mode's delivery to the raw store; owns the ingest boundary (`SampleBuilder`, the collector view metrics) |

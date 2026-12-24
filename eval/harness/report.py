@@ -95,6 +95,8 @@ def percentile(values, p):
 COMPONENT_NAMES = {
     "prometheus": "Prometheus",
     "asapquery": "ASAPQuery query_engine_rust (in-process precompute + query engine)",
+    "asapdb-server": "backend asapdb-server (Remote Write decode, precompute, query engine)",
+    # The same server in runs before its executable was renamed to asapdb-server.
     "data_plane": "backend data_plane (Remote Write decode, precompute, query engine)",
     "feeder0": "feeder 0 (to the arm's engine)",
     "feeder1": "feeder 1 (to the arm's Prometheus)",

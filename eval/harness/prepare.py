@@ -426,7 +426,7 @@ def planner_flags():
     """The flags this planner build takes (older builds take
     `--cost-model`, newer ones `--cost-inputs` and `--report`)."""
     try:
-        return subprocess.run([BIN["planner"], "--help"], capture_output=True, text=True).stdout
+        return subprocess.run([BIN["asapdb-cli"], "--help"], capture_output=True, text=True).stdout
     except OSError:
         return ""
 
@@ -438,7 +438,7 @@ def plan(workload, plan_path, backend):
     import time
 
     flags = planner_flags()
-    cmd = [BIN["planner"], "--workload", workload, "--out", plan_path,
+    cmd = [BIN["asapdb-cli"], "--workload", workload, "--out", plan_path,
            "--deployment-capabilities", backend / "deployment_capabilities.json"]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
@@ -475,7 +475,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (planner --report)."""
+    """Stage 3's prediction for the selected plan (asapdb-cli --report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)

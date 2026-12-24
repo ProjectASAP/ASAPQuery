@@ -249,7 +249,7 @@ def precompute_threads_args():
     if not n:
         return []
     try:
-        text = subprocess.run([str(BIN["data_plane"]), "--help"], capture_output=True, text=True).stdout
+        text = subprocess.run([str(BIN["asapdb-server"]), "--help"], capture_output=True, text=True).stdout
     except OSError:
         text = ""
     return ["--precompute-threads", n] if "--precompute-threads" in text else []
@@ -264,7 +264,7 @@ def data_plane_workload_args(prep, plan_name):
     if plan_name != BACKEND_PLANS_ASAP or not workload.exists():
         return []
     try:
-        text = subprocess.run([str(BIN["data_plane"]), "--help"], capture_output=True, text=True).stdout
+        text = subprocess.run([str(BIN["asapdb-server"]), "--help"], capture_output=True, text=True).stdout
     except OSError:
         text = ""
     return ["--workload", workload] if "--workload" in text else []
@@ -277,7 +277,7 @@ def data_plane_persist_args(directory):
         return ["--no-view-persistence"]
     if not flag:
         try:
-            text = subprocess.run([str(BIN["data_plane"]), "--help"], capture_output=True, text=True).stdout
+            text = subprocess.run([str(BIN["asapdb-server"]), "--help"], capture_output=True, text=True).stdout
         except OSError:
             text = ""
         flag = next((f for f in PERSIST_FLAG_CANDIDATES if f in text), None)
@@ -950,7 +950,7 @@ class Arm:
         (`--stream-start-ms`), as a producer declares its stream's start."""
         p = self.port
         data_name = {"prometheus": "prometheus-data", "victoriametrics": "victoria-metrics-data",
-                     "asap": "data_plane-data", "asap_forward": "store"}.get(self.name)
+                     "asap": "asapdb-server-data", "asap_forward": "store"}.get(self.name)
         self.disk_limit = disk_limited_dir(self.dir / data_name) if data_name else None
         if self.name == "prometheus":
             prom = self.prometheus("prometheus", p)
@@ -970,17 +970,17 @@ class Arm:
         if self.name == "vmcluster":
             return self.start_vmcluster(p)
         if self.name == "asap":
-            persist = data_plane_persist_args(self.dir / "data_plane-data")
+            persist = data_plane_persist_args(self.dir / "asapdb-server-data")
             # The data plane alone: no Prometheus beside it, so nothing is
             # forwarded (--no-forward refuses a plan with a query it cannot run).
-            self.spawn("data_plane", [
-                BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
+            self.spawn("asapdb-server", [
+                BIN["asapdb-server"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
                 *data_plane_workload_args(self.prep, BACKEND_PLANS_ASAP),
                 "--prometheus-url", "http://127.0.0.1:9", "--listen", f"{ENGINE_ADDR}:{p + 1}",
                 "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,
                 *(["--stream-start-ms", start_ms] if BACKEND_STREAM_START else []),
                 "--no-forward", *persist, *precompute_threads_args(),
-                # DATA_PLANE_EXTRA_ARGS (2026-11-21, diagnostics): extra data_plane flags,
+                # DATA_PLANE_EXTRA_ARGS (2026-11-21, diagnostics): extra asapdb-server flags,
                 # e.g. "--view-cache-max-bytes 0"; recorded in the arm's command line.
                 *os.environ.get("DATA_PLANE_EXTRA_ARGS", "").split(),
             ], env={"RUST_LOG": "warn"})
@@ -1000,9 +1000,9 @@ class Arm:
                 f"-httpListenAddr={ENGINE_ADDR}:{p}", *VM_FLAGS,
             ])
             wait_ready(f"{vm}/health")
-            persist = data_plane_persist_args(store / "data_plane-data")
-            self.spawn("data_plane", [
-                BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
+            persist = data_plane_persist_args(store / "asapdb-server-data")
+            self.spawn("asapdb-server", [
+                BIN["asapdb-server"], "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
                 *data_plane_workload_args(self.prep, BACKEND_PLANS_ASAP),
                 "--raw-store-url", vm, "--listen", f"{ENGINE_ADDR}:{p + 1}",
                 "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,
@@ -1057,8 +1057,8 @@ class Arm:
             return f"http://127.0.0.1:{p + 1}", [f"http://127.0.0.1:{p + 2}/api/v1/write",
                                                 f"{prom}/api/v1/write"], prom
         prom = self.prometheus("prometheus", p)
-        self.spawn("data_plane", [
-            BIN["data_plane"], "--plan", self.prep / "backend" / BACKEND_PLANS[self.name],
+        self.spawn("asapdb-server", [
+            BIN["asapdb-server"], "--plan", self.prep / "backend" / BACKEND_PLANS[self.name],
             *data_plane_workload_args(self.prep, BACKEND_PLANS[self.name]),
             "--prometheus-url", prom, "--listen", f"127.0.0.1:{p + 1}",
             "--allowed-lateness-ms", BACKEND_ALLOWED_LATENESS_MS,

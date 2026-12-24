@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ["ASAPQ_BENCH"] + "/campaign-2026-11-20")
 MiB = 1024 * 1024
-ENGINES = {"asap": ["data_plane"], "victoriametrics": ["victoria-metrics"], "prometheus": ["prometheus"]}
+# "data_plane": the server's executable name in runs before the rename to asapdb-server.
+ENGINES = {"asap": ["asapdb-server", "data_plane"], "victoriametrics": ["victoria-metrics"], "prometheus": ["prometheus"]}
 
 
 def metrics(path):

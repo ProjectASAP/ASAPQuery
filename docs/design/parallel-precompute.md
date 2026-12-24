@@ -111,7 +111,7 @@ repartitioning.
   - `/metrics` breaks precompute down by group, shard and step.
 - `--precompute-mode=window` keeps the window-task pool path, for
   comparison and for plans that cannot be pushed (D4, D7).
-  `--precompute-mode=push` is the new path and the `data_plane` default
+  `--precompute-mode=push` is the new path and the `asapdb-server` default
   (D9; "Demo workload A/B").
 
 ## Goals and non-goals
@@ -876,7 +876,7 @@ default).
 
 - **Hosts.** The engine host has 2 sockets × 14 cores × 2 hardware threads: 28
   physical cores, 56 logical CPUs. CPUs 0–27 are the physical cores, and 28–55
-  their SMT siblings. The engine (the `data_plane` server) is pinned to CPUs
+  their SMT siblings. The engine (`asapdb-server`) is pinned to CPUs
   `0..K`, so K ≤ 28 uses physical cores only and K = 32, 48 and 56 add SMT
   siblings.
 - **Engine settings.** K ingest shards, and K precompute threads for the window
@@ -1027,7 +1027,7 @@ Steady is the median over the last 10 minutes. Window ready includes the
 **Conclusion.** On the demo workload push uses 2% less CPU and 10–20% less
 working set and anon memory, holds no raw samples, and has the same window
 latency, query latency and answers. Under catch-up load it accepts 1.6× the
-samples at 41% of the CPU and 12% of the memory. Push is the `data_plane`
+samples at 41% of the CPU and 12% of the memory. Push is the `asapdb-server`
 default (D9); `--precompute-mode window` keeps the window path.
 
 ## Minimal complexity
@@ -1124,7 +1124,7 @@ plan is requested in the PR, not claimed.
 
 ## Risks, rollout, and exit criteria
 
-- **Rollout.** Push is the data_plane default; `--precompute-mode window`
+- **Rollout.** Push is the asapdb-server default; `--precompute-mode window`
   stays for one release.
 - **Shard threads now do view work.** Heavy views slow ingestion on every
   shard. `precompute_push` shows it.

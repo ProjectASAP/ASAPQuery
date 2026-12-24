@@ -29,6 +29,7 @@ use ingest_engine::{IngestionOptions, RawMetrics};
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(Parser)]
+#[command(name = "asapdb-server")]
 struct Args {
     /// Plan written by the control plane.
     #[arg(long)]

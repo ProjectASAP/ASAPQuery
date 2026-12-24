@@ -40,8 +40,8 @@ speeds up incremental builds.
 ASAPQuery-backend/
 ├── Cargo.toml                    # workspace
 ├── bins/                         # binary crates; nothing depends on them but integration-tests
-│   ├── asapdb-server/            # package asapdb-server: main (executable data_plane), PlanInstaller, status/ready/watermark/metrics routes, wiring
-│   └── asapdb-cli/               # package asapdb-cli: the planner's command line (executable planner): workload → plan file, collector views file
+│   ├── asapdb-server/            # package asapdb-server: main (executable asapdb-server), PlanInstaller, status/ready/watermark/metrics routes, wiring
+│   └── asapdb-cli/               # package asapdb-cli: the planner's command line (executable asapdb-cli): workload → plan file, collector views file
 ├── crates/
 │   ├── adapters/                 # grouping folder: the protocol edges
 │   │   ├── ingest-file/          # package ingest-file: CSV and JSON-lines files
@@ -97,8 +97,7 @@ not `otlp`). The crate-graph test checks both rules.
   calls `plan_installable` and hands the plan on. It also decides how the
   engines parallelize an installed plan (`plan_parallelism`, from the
   server's thread flags), which the server calls at install. Its command line is
-  **`bins/asapdb-cli`**, whose executable keeps the name `planner` until
-  the rename step.
+  **`bins/asapdb-cli`**, whose executable is `asapdb-cli`.
 - **`bins/asapdb-server`** is the server: `main` (flags, the storage,
   engines and adapters built, their routers merged and served), the
   ordered install of both engines with rollback (`PlanInstaller`), and its
@@ -116,8 +115,8 @@ not `otlp`). The crate-graph test checks both rules.
   database, "metrics" are the data users write. "Telemetry" is also user
   data here (OTLP is OpenTelemetry). The crate holds the backend's
   measurements of itself.
-- **`asapdb-server`**'s executable keeps the name `data_plane` until the
-  rename step (`[[bin]] name`).
+- **Executables named after their packages**: `asapdb-server` and
+  `asapdb-cli` (`[[bin]] name`; they were `data_plane` and `planner`).
 - **No `utils` crate.** A type or helper lives in the crate that owns its
   contract, and its users depend on that crate: the query boundary in
   `query_engine`, the ingest boundary in `ingest_engine`, series ids and
@@ -527,8 +526,9 @@ answer, and the route carries it out:
    names and shapes, so ASAPQuery's adapters can move here without changes.
 2. **The workload tracker lives in `planner`.** It produces a planning
    input. The query adapters only report each query they receive to it.
-3. **No rename for now.** The executables keep the `data_plane` and
-   `planner` names; product names can be set later with `[[bin]] name`.
+3. **No repository rename for now.** The executables are named after their
+   packages, `asapdb-server` and `asapdb-cli` (first `data_plane` and
+   `planner`); the repository keeps its name.
 4. **A trait is added with its second implementation.** `FallbackClient` has
    two (Prometheus, ClickHouse), called through `dyn` per
    forwarded request. The engines and stores have one each, so they are

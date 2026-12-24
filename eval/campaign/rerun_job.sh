@@ -11,7 +11,7 @@ commit=$1 cfg=$2 round=$3 series=$4 modes=$5 range=$6; shift 6; workloads="$*"
 { [ -n "${BENCH_ENV:-}" ] && source "$BENCH_ENV"; }
 B=$ASAPQ_BENCH
 export BIN_DIR=$BENCH_ROOT/campaign-bin-$commit
-[ -x "$BIN_DIR/data_plane" ] || { echo "missing $BIN_DIR (build it on the build host: build_backend.sh $commit)"; exit 2; }
+[ -x "$BIN_DIR/asapdb-server" ] || { echo "missing $BIN_DIR (build it on the build host: build_backend.sh $commit)"; exit 2; }
 [ "$(cut -c1-8 "$BIN_DIR/BACKEND_COMMIT")" = "${commit:0:8}" ] || { echo "BIN_DIR is not $commit"; exit 2; }
 export VICTORIAMETRICS_VERSION=v1.156.0
 vm=$BIN_DIR/victoria-metrics-$VICTORIAMETRICS_VERSION
@@ -35,7 +35,7 @@ meta=$B/runs/$RUN_TAG.meta
   echo "SERIES=$SERIES MODES=$MODES RANGE=${RANGE:-} WORKLOADS=$WORKLOADS ARMS=$ARMS CONCURRENT=$CONCURRENT QUERY_DELAY_S=$QUERY_DELAY_S KEEP_VM_DATA=$KEEP_VM_DATA ARM_CORES=$ARM_CORES QUERY_PHASE_S=$QUERY_PHASE_S QUERY_USERS=${QUERY_USERS:-} PLANNER_COST_INPUTS=${PLANNER_COST_INPUTS:-} PRECOMPUTE_THREADS=$PRECOMPUTE_THREADS FEEDER_VALUES=${FEEDER_VALUES:-original} ZIPF_S=$ZIPF_S ZIPF_N=$ZIPF_N FEEDER_BIN=${FEEDER_BIN:-}"
   echo "harness_sha256_16=$(cd $B && cat harness/*.py scripts/run_vm_demo.sh scripts/fetch_binaries.sh | sha256sum | cut -c1-16)"
   echo "victoriametrics: $("$vm" -version 2>&1 | head -1)"
-  sha256sum $BIN_DIR/data_plane $BIN_DIR/planner "$vm"; } > "$meta"
+  sha256sum $BIN_DIR/asapdb-server $BIN_DIR/asapdb-cli "$vm"; } > "$meta"
 (cd $B && ./scripts/run_vm_demo.sh) > "$B/runs/$RUN_TAG.campaign.log" 2>&1
 rc=$?
 for d in "$B"/runs/$RUN_TAG.*/; do

@@ -87,7 +87,7 @@ profile_vm() {
 profile_asap() {
   local out=$RUN_DIR/asap/profile pid script
   mkdir -p "$out"
-  pid=$(state asap pids data_plane)
+  pid=$(state asap pids asapdb-server)
   script=${BACKEND_DIR:+$BACKEND_DIR/src/benchmarks/scripts/profile.sh}
   if [ -n "$script" ] && [ -x "$script" ]; then
     local cmd=${ASAP_PROFILE_CMD//\{script\}/$script}

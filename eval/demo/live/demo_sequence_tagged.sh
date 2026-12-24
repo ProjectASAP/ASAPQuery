@@ -52,5 +52,5 @@ for st in ("A", "B", "C"):
     for k in sorted(errs):
         print(f"| {st} | {k[0]} | {k[1]} | {errs[k]:.4f} | {within.get(k, float('nan')):.3f} |")
 PY
-ps -o rss,pcpu,cmd -p "$(cat demo/live/pids/data_plane)","$(cat demo/live/pids/victoria-metrics)" | cut -c1-70
+ps -o rss,pcpu,cmd -p "$(cat demo/live/pids/asapdb-server)","$(cat demo/live/pids/victoria-metrics)" | cut -c1-70
 echo SEQUENCE_DONE

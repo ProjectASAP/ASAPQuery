@@ -11,9 +11,13 @@ use planner::{
 };
 
 /// Plan a workload (the flags below), or print a plan's parallelism
-/// (`planner parallelism`).
+/// (`asapdb-cli parallelism`).
 #[derive(Parser)]
-#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+#[command(
+    name = "asapdb-cli",
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -32,7 +36,7 @@ enum Command {
 
 #[derive(clap::Args)]
 struct ParallelismArgs {
-    /// A plan file (`planner --out`).
+    /// A plan file (`asapdb-cli --out`).
     #[arg(
         long,
         required_unless_present = "workload",
@@ -243,7 +247,7 @@ fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallableP
     Ok(plan)
 }
 
-/// `planner parallelism`: the plan's parallelism plan for the given
+/// `asapdb-cli parallelism`: the plan's parallelism plan for the given
 /// threads, written as the viewer's text, JSON or HTML.
 fn parallelism(args: &ParallelismArgs) -> anyhow::Result<()> {
     let plan = match (&args.plan, &args.workload) {

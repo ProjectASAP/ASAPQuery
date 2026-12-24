@@ -14,7 +14,7 @@ if [ "$dry" != "--dry-run" ]; then
   $T/build_backend.sh $commit | tee $BENCH_ROOT/tmp/arm-rerun-build-$commit.log
   grep -q "parity rc=0" $BENCH_ROOT/tmp/arm-rerun-build-$commit.log || { echo "PARITY GATE FAILED for $commit; nothing armed"; exit 3; }
   for h in $HOSTS; do
-    ssh $h "test -x $BENCH_ROOT/campaign-bin-$commit/data_plane" || { echo "$h lacks bin $commit"; exit 4; }
+    ssh $h "test -x $BENCH_ROOT/campaign-bin-$commit/asapdb-server" || { echo "$h lacks bin $commit"; exit 4; }
   done
 fi
 QU=${QUERY_USERS:-1}

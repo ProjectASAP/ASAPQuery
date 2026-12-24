@@ -13,7 +13,7 @@ tag=$1 commit=$2 series=$3 users=$4 run_s=$5 arms=${6:-victoriametrics} workload
 { [ -n "${BENCH_ENV:-}" ] && source "$BENCH_ENV"; }
 B=$ASAPQ_BENCH
 export BIN_DIR=$BENCH_ROOT/campaign-bin-$commit
-[ -x "$BIN_DIR/data_plane" ] || { echo "missing $BIN_DIR"; exit 2; }
+[ -x "$BIN_DIR/asapdb-server" ] || { echo "missing $BIN_DIR"; exit 2; }
 export ENGINE_SSH=${ENGINE_SSH:?set ENGINE_SSH} ENGINE_ADDR=${ENGINE_ADDR:?set ENGINE_ADDR} NET_IFACE=${NET_IFACE:?set NET_IFACE}
 export ENGINE_SSH_OPTS=${ENGINE_SSH_OPTS:-"-o BatchMode=yes"}
 export VICTORIAMETRICS_VERSION=v1.156.0 VM_MAX_QUERY_DURATION=600s QUERY_TIMEOUT_S=600
@@ -35,7 +35,7 @@ meta=$B/runs/$tag.meta
   env | grep -E '^(SERIES|QUERY_[A-Z_]*|QUERIES_FROM_START|ENGINE_LIMITS|ENGINE_ADDR|ARM_CPUS|ARMS|VM_MAX_QUERY_DURATION|PRECOMPUTE_THREADS|FEEDER_[A-Z_]*|ZIPF_[A-Z]*|ANSWER_RESULTS_EVERY|KEEP_VM_DATA|CONCURRENT|MODES|WORKLOADS|DATA_PLANE_EXTRA_ARGS|NET_IFACE|VICTORIAMETRICS_VERSION)=' | sort
   echo "harness_sha256_16=$(cd $B && cat harness/*.py scripts/run_vm_demo.sh scripts/fetch_binaries.sh | sha256sum | cut -c1-16)"
   echo "victoria-metrics: $($BIN_DIR/victoria-metrics-$VICTORIAMETRICS_VERSION -version 2>&1 | head -1)"
-  sha256sum $BIN_DIR/data_plane $BIN_DIR/planner $BIN_DIR/victoria-metrics-$VICTORIAMETRICS_VERSION $FEEDER_BIN
+  sha256sum $BIN_DIR/asapdb-server $BIN_DIR/asapdb-cli $BIN_DIR/victoria-metrics-$VICTORIAMETRICS_VERSION $FEEDER_BIN
   echo "engine host: $(ssh $ENGINE_SSH_OPTS $ENGINE_SSH 'hostname; lscpu | grep "Model name"; lsblk -d -o NAME,ROTA,MODEL | tr "\n" " "; df -h / | tail -1')"
 } > "$meta"
 (cd $B && ./scripts/run_vm_demo.sh) > "$B/runs/$tag.campaign.log" 2>&1

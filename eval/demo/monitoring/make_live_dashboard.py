@@ -64,7 +64,7 @@ def main():
     text = f"""### ASAP vs VictoriaMetrics, live
 
 One paced feeder (real time) sends the same samples by Remote Write to three engines, each on its own cpuset:
-**ASAP** (`data_plane --no-forward`, executing ASAPPlanner's plan, planned with `range_evaluation` step {step_s} s, span {span_s // 60} min),
+**ASAP** (`asapdb-server --no-forward`, executing ASAPPlanner's plan, planned with `range_evaluation` step {step_s} s, span {span_s // 60} min),
 **VictoriaMetrics** single-node (no stream aggregation) and **Prometheus 3.5** (exact reference).
 
 Each row is one planned query; the three panels send the same PromQL as `query_range` over the last {span_s // 60} min
@@ -173,7 +173,7 @@ A query planned for instant evaluation (no `range` in queries.json) shows each e
                      "reduceOptions": {"calcs": ["lastNotNull"]}}})
     y += 7
 
-    row("CPU and memory: data_plane vs victoria-metrics (bars)")
+    row("CPU and memory: asapdb-server vs victoria-metrics (bars)")
     bars = {"orientation": "horizontal", "displayMode": "basic", "showUnfilled": True,
             "reduceOptions": {"calcs": ["lastNotNull"]}}
     for i, (title, expr, unit) in enumerate([

@@ -26,7 +26,7 @@ use crate::installer::PlanInstaller;
 /// Whether the views of a closed refresh window may be built as samples
 /// arrive (docs/design/parallel-precompute.md): the server's
 /// `--precompute-mode`, an input of the parallelism plan
-/// ([`ParallelismInputs::build_as_samples_arrive`]). The `data_plane`
+/// ([`ParallelismInputs::build_as_samples_arrive`]). The `asapdb-server`
 /// binary defaults to `Push`, the faster for a running server. The library
 /// default stays `Window`: it is the reference every test of building as
 /// samples arrive compares against, so tests and other callers get it
@@ -204,7 +204,7 @@ pub const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        // The pool sizes `planner parallelism` assumes without thread flags.
+        // The pool sizes `asapdb-cli parallelism` assumes without thread flags.
         let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
         let pools = ParallelismInputs::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
         Self {

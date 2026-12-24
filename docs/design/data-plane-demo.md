@@ -834,7 +834,7 @@ senders.
 
 | Arm | What runs | Notes |
 | --- | --- | --- |
-| ASAP | `data_plane --no-forward` executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
+| ASAP | `asapdb-server --no-forward` executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
 | VictoriaMetrics | single-node, pinned release, no `-streamAggr.config`, default caches on | Flags recorded in the report |
 | Prometheus 3.5 | exact reference | Accuracy only. MetricsQL `rate`/`increase` do not extrapolate, so VictoriaMetrics' difference from Prometheus is recorded but not counted as error |
 

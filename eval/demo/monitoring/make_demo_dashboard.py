@@ -215,7 +215,7 @@ def main():
                   + "; feeders, the reference VictoriaMetrics and monitoring run on other CPUs.")
     else:
         limits = f"Each engine runs on its own **{args.cores}-core** cpuset."
-    text = f"""**Same input, same queries, same cores.** {total_series:,} series in {len(per_metric)} metrics ({', '.join(metrics)}), {'/'.join(str(r) for r in rates)} sample/s per series ({total_rate:,} samples/s per engine), sent in real time by the same paced feeders per engine with identical samples. {limits} **ASAP**: `data_plane` executing ASAPPlanner's plan (nothing forwarded). **VictoriaMetrics** {args.vm_version} single-node, default settings, no stream aggregation. Every query is sent at its own interval by the simulated users, **{delay} s** after its evaluation time; before a window fills, both engines answer from the samples there are (as PromQL does).
+    text = f"""**Same input, same queries, same cores.** {total_series:,} series in {len(per_metric)} metrics ({', '.join(metrics)}), {'/'.join(str(r) for r in rates)} sample/s per series ({total_rate:,} samples/s per engine), sent in real time by the same paced feeders per engine with identical samples. {limits} **ASAP**: `asapdb-server` executing ASAPPlanner's plan (nothing forwarded). **VictoriaMetrics** {args.vm_version} single-node, default settings, no stream aggregation. Every query is sent at its own interval by the simulated users, **{delay} s** after its evaluation time; before a window fills, both engines answer from the samples there are (as PromQL does).
 
 | | window | asked | engines | query |
 |---|---|---|---|---|

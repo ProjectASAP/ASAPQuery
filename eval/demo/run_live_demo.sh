@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live Grafana demo: a paced feeder (real time, continuous) sends the same
-# samples by Remote Write to the ASAP data plane (`data_plane --no-forward`,
+# samples by Remote Write to the ASAP data plane (`asapdb-server --no-forward`,
 # installing ASAPPlanner's plan of the live dashboard workload, planned with
 # range_evaluation), VictoriaMetrics single-node (no stream aggregation), a
 # reference VictoriaMetrics with its own feeder and no query load (the accuracy
@@ -48,6 +48,10 @@ set -euo pipefail
 [ -n "${BENCH_ENV:-}" ] && [ -f "$BENCH_ENV" ] && source "$BENCH_ENV"
 export ASAPQ_BENCH=${ASAPQ_BENCH:?set ASAPQ_BENCH}
 export BIN_DIR=${BIN_DIR:?set BIN_DIR}
+# The server: asapdb-server, or data_plane in a BIN_DIR from a backend before the executable's rename
+# (the pinned builds demo/live/chain_*.sh run).
+SERVER_BIN=$BIN_DIR/asapdb-server
+[ -x "$SERVER_BIN" ] || [ ! -x "$BIN_DIR/data_plane" ] || SERVER_BIN=$BIN_DIR/data_plane
 MON=$ASAPQ_BENCH/../deployment/monitoring   # this repository's deployment/monitoring
 DEMO_MON=$ASAPQ_BENCH/demo/monitoring       # the demo's dashboards, data sources, scrape jobs, process groups
 mkdir -p "$MON/grafana/dashboards" "$MON/textfile" "$MON/prometheus/scrape.d"
@@ -74,7 +78,7 @@ CGL="$BASE/harness/cgroup_limits.sh"
 INGEST_GAUGE=${INGEST_GAUGE:-lat}
 INGEST_SERIES_QUERY=${INGEST_SERIES_QUERY-max_over_time(lat[30m])}
 INGEST_COUNT_QUERY=${INGEST_COUNT_QUERY-sum(count_over_time(lat[5m]))}
-DATA_PLANE_ARGS=${DATA_PLANE_ARGS:-}   # extra data_plane flags, e.g. "--precompute-threads 12"
+DATA_PLANE_ARGS=${DATA_PLANE_ARGS:-}   # extra asapdb-server flags, e.g. "--precompute-threads 12"
 REPORT_DATA=${REPORT_DATA:-$BASE/report_demo/final/report_data.json}
 ASAP_CPUS=${ASAP_CPUS:-24-35}
 VM_CPUS=${VM_CPUS:-36-47}
@@ -120,7 +124,7 @@ start_feeders() {  # sink port, start ms: every feeder of that sink (same seed a
 
 cpus_of() {  # role -> cpuset
   case $1 in
-    data_plane) echo "$ASAP_CPUS" ;; victoria-metrics) echo "$VM_CPUS" ;; prometheus) echo "$PROM_CPUS" ;;
+    asapdb-server) echo "$ASAP_CPUS" ;; victoria-metrics) echo "$VM_CPUS" ;; prometheus) echo "$PROM_CPUS" ;;
     reference-vm) echo "$REF_CPUS" ;;
     *) echo "$AUX_CPUS" ;;
   esac
@@ -141,7 +145,7 @@ spawn() {  # role, command...
 place_limits() {  # role pid: put an engine into its limits cgroup when LIMITS=1
   [ "$LIMITS" = 1 ] || return 0
   case $1 in
-    data_plane) "$CGL" add asap "$2" ;;
+    asapdb-server) "$CGL" add asap "$2" ;;
     victoria-metrics) "$CGL" add victoriametrics "$2" ;;
   esac
 }
@@ -289,7 +293,7 @@ monitoring() {
     sudo -n docker compose -f "$COMPOSE" restart grafana >/dev/null
   fi
   # process-exporter groups the live processes apart from harness runs.
-  if ! curl -s http://127.0.0.1:19092/metrics | grep -q 'groupname="live-data_plane"'; then
+  if ! curl -s http://127.0.0.1:19092/metrics | grep -q 'groupname="live-asapdb-server"'; then
     recreate process-exporter
   fi
 }
@@ -334,15 +338,15 @@ start() {
   # A new stream: an empty view directory, so the data plane starts fresh
   # (on a used one it would restart, leaving its first window missing).
   # Never while a data plane runs on it.
-  if [ -f "$PIDS/data_plane" ] && kill -0 "$(cat "$PIDS/data_plane")" 2>/dev/null; then
-    log "data_plane already running: its view directory is kept"
+  if [ -f "$PIDS/asapdb-server" ] && kill -0 "$(cat "$PIDS/asapdb-server")" 2>/dev/null; then
+    log "asapdb-server already running: its view directory is kept"
   else
     case "${ASAP_VIEW_DIR:?}" in
       "$LIVE"/*) rm -rf "${ASAP_VIEW_DIR:?}"; mkdir -p "$ASAP_VIEW_DIR" ;;
       *) log "view directory $ASAP_VIEW_DIR is not under $LIVE: not cleared"; exit 1 ;;
     esac
   fi
-  RUST_LOG=warn spawn data_plane "$BIN_DIR/data_plane" --plan "$PREP/backend/plan.json" \
+  RUST_LOG=warn spawn asapdb-server "$SERVER_BIN" --plan "$PREP/backend/plan.json" \
     --workload "$PREP/backend/workloads/joint.json" \
     --prometheus-url http://127.0.0.1:9 --listen 127.0.0.1:$P_ASAP --no-forward \
     --allowed-lateness-ms 2000 --stream-start-ms "$start_ms" --view-dir "$ASAP_VIEW_DIR" $DATA_PLANE_ARGS
@@ -370,13 +374,13 @@ start() {
   monitoring
   if [ "$LIMITS" = 1 ]; then
     spawn limits-exporter python3 "$LIVE/limits_exporter.py" --listen 127.0.0.1:19726 \
-      --engine "asap=/sys/fs/cgroup/asap-limits/asap,$LIVE/mnt/asap,$LOGS/data_plane.log" \
+      --engine "asap=/sys/fs/cgroup/asap-limits/asap,$LIVE/mnt/asap,$LOGS/asapdb-server.log" \
       --engine "victoriametrics=/sys/fs/cgroup/asap-limits/victoriametrics,$LIVE/mnt/victoriametrics,$LOGS/victoria-metrics.log"
   fi
   "$0" watchdog
   # START_LOAD_USERS=N: the query load runs from the start (queries from second 0, as in the plan).
   if [ -n "${START_LOAD_USERS:-}" ]; then "$0" load on "$START_LOAD_USERS"; fi
-  annotate "live run started: $WORKLOAD, $SERIES series, VictoriaMetrics v$VM_VERSION, data_plane $(sha256sum "$BIN_DIR/data_plane" | cut -c1-12)"
+  annotate "live run started: $WORKLOAD, $SERIES series, VictoriaMetrics v$VM_VERSION, $(basename "$SERVER_BIN") $(sha256sum "$SERVER_BIN" | cut -c1-12)"
   log "feed starts at $(date -u -d @$((start_ms / 1000)) +%T) UTC; ASAP panels answer once 1 h span + longest window of data exist"
   log "Grafana: ssh -N -L 13000:127.0.0.1:13000 <run host>, then http://127.0.0.1:13000/d/asap-demo (presentation) or /d/asap-vs-vm-live"
 }

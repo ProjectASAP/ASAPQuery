@@ -1,5 +1,5 @@
 # ClickHouse single server, the system the backend's ClickHouse route
-# (`data_plane --clickhouse-url http://localhost:8123`) forwards to and is
+# (`asapdb-server --clickhouse-url http://localhost:8123`) forwards to and is
 # compared with. Ported from ASAPQuery's experiment service template, with the
 # image pinned. It listens on localhost only and keeps its data in a named
 # volume (`down -v` removes it).

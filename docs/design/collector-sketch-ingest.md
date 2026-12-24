@@ -1168,7 +1168,7 @@ pub fn collector_sub_dag(
 ```
 
 CLI:
-`planner --plan <plan.json> --collector-capabilities
+`asapdb-cli --plan <plan.json> --collector-capabilities
 <capabilities.json> --emit-collector-views <collector-views.json>`; the data plane takes
 `--collector-views <collector-views.json>` and, once started, saves it in
 `--view-dir`, where a restart with other collector views finds the

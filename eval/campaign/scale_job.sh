@@ -13,7 +13,7 @@ tag=$1 commit=$2 step=$3 workload=$4 qphase=$5 arms=${6:-asap,victoriametrics,vm
 { [ -n "${BENCH_ENV:-}" ] && source "$BENCH_ENV"; }
 B=$ASAPQ_BENCH
 export BIN_DIR=$BENCH_ROOT/campaign-bin-$commit
-[ -x "$BIN_DIR/data_plane" ] || { echo "missing $BIN_DIR"; exit 2; }
+[ -x "$BIN_DIR/asapdb-server" ] || { echo "missing $BIN_DIR"; exit 2; }
 export ENGINE_SSH=${ENGINE_SSH:?set ENGINE_SSH} ENGINE_ADDR=${ENGINE_ADDR:?set ENGINE_ADDR} NET_IFACE=${NET_IFACE:?set NET_IFACE}
 export ENGINE_SSH_OPTS=${ENGINE_SSH_OPTS:-"-o BatchMode=yes"}
 export VICTORIAMETRICS_VERSION=v1.156.0 VM_MAX_QUERY_DURATION=600s QUERY_TIMEOUT_S=600
@@ -42,7 +42,7 @@ meta=$B/runs/$tag.meta
   echo "vm_flags: single-node and vmselect -search.maxQueryDuration=$VM_MAX_QUERY_DURATION -search.latencyOffset=${QUERY_DELAY_S}s; concurrency limits default; client timeout ${QUERY_TIMEOUT_S}s"
   echo "harness_sha256_16=$(cd $B && cat harness/*.py scripts/run_vm_demo.sh scripts/fetch_binaries.sh | sha256sum | cut -c1-16)"
   for c in victoria-metrics vmstorage vmselect vminsert; do echo "$c: $($BIN_DIR/$c-$VICTORIAMETRICS_VERSION -version 2>&1 | head -1)"; done
-  sha256sum $BIN_DIR/data_plane $BIN_DIR/planner $BIN_DIR/*-v1.156.0 $FEEDER_BIN
+  sha256sum $BIN_DIR/asapdb-server $BIN_DIR/asapdb-cli $BIN_DIR/*-v1.156.0 $FEEDER_BIN
   echo "engine host: $(ssh $ENGINE_SSH_OPTS $ENGINE_SSH 'hostname; lscpu | grep "Model name"; lsblk -d -o NAME,ROTA,MODEL | tr "\n" " "; df -h / | tail -1')"
 } > "$meta"
 (cd $B && ./scripts/run_vm_demo.sh) > "$B/runs/$tag.campaign.log" 2>&1

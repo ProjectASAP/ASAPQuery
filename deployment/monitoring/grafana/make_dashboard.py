@@ -71,7 +71,7 @@ TEXT = """### ASAP data plane vs VictoriaMetrics
 
 | arm | what runs | answers |
 |---|---|---|
-| **asap** | ASAPQuery-backend `data_plane --no-forward`, installing the ASAPPlanner plan (planned offline, once) | every answer from the plan's ingest-time views; nothing forwarded |
+| **asap** | ASAPQuery-backend `asapdb-server --no-forward`, installing the ASAPPlanner plan (planned offline, once) | every answer from the plan's ingest-time views; nothing forwarded |
 | **victoriametrics** | VictoriaMetrics single-node, **no stream aggregation**, default caches on | MetricsQL over raw samples; difference from Prometheus shown, not an error (rate/increase do not extrapolate) |
 | **prometheus** | Prometheus 3.5.0 alone | the exact reference for accuracy |
 
@@ -189,7 +189,7 @@ panel("bargauge", "ASAP query-time results over the dashboard range: hits, misse
           target('sum by (metric) (increase(label_replace({job="asap_data_plane", '
                  '__name__=~"asap_.*(hit|miss|compute).*_total"}, "metric", "$1", "__name__", "asap_(.*)_total")'
                  '[$__range:5s]))', legend="{{metric}}", instant=True),
-      ], "From data_plane GET /metrics: every asap_*hit*/miss*/compute*_total counter (query-time results "
+      ], "From asapdb-server GET /metrics: every asap_*hit*/miss*/compute*_total counter (query-time results "
          "shared across queries of one evaluation are computed once; hits are reuses).",
       fieldConfig={"defaults": {"unit": "short", "min": 0, "color": {"mode": "palette-classic"}}},
       options={"orientation": "horizontal", "displayMode": "basic", "showUnfilled": True,
@@ -202,7 +202,7 @@ panel("bargauge", "ASAP data plane: CPU seconds by phase (its own metrics)", {"h
     target('sum by (metric, phase) (increase(label_replace({job="asap_data_plane", '
            '__name__=~"asap_.*cpu_seconds_total"}, "metric", "$1", "__name__", "asap_(.*)_cpu_seconds_total")'
            '[$__range:5s]))', legend="{{metric}} {{phase}}", instant=True),
-], "From data_plane GET /metrics: every asap_*cpu_seconds_total counter, by its phase label if any.",
+], "From asapdb-server GET /metrics: every asap_*cpu_seconds_total counter, by its phase label if any.",
       fieldConfig={"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}}},
       options={"orientation": "horizontal", "displayMode": "basic", "showUnfilled": True,
                "reduceOptions": {"calcs": ["lastNotNull"]}})
@@ -210,7 +210,7 @@ matrix_bars(
     "ASAP data plane: CPU by thread, ingest vs query (harness /proc)", {"h": 9, "w": 8, "x": 8, "y": y},
     f'max by (bar, phase) (label_replace(asap_bench_report_thread_cpu_seconds{{{RUN}, arm="asap"}}, '
     f'"bar", "$1", "thread", "(.*)"))',
-    "phase", "s", True, "Per thread name of the data_plane process (tokio workers, engine).")
+    "phase", "s", True, "Per thread name of the asapdb-server process (tokio workers, engine).")
 panel("bargauge", "VictoriaMetrics: CPU and time by activity (its own metrics)",
       {"h": 9, "w": 8, "x": 16, "y": y}, [
           target('sum(increase(process_cpu_seconds_total{job="victoriametrics"}[$__range]))', "A",

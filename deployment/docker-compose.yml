@@ -1,5 +1,5 @@
-# Plan a workload once with planner, then serve the plan with
-# data_plane on port 8088 (Remote Write on /api/v1/write, the Prometheus
+# Plan a workload once with asapdb-cli, then serve the plan with
+# asapdb-server on port 8088 (Remote Write on /api/v1/write, the Prometheus
 # query API on /api/v1/query[_range]). Run from this directory:
 #
 #   docker compose up --build
@@ -15,7 +15,7 @@ services:
       context: ..
       dockerfile: deployment/Dockerfile
     image: asap-backend
-    command: ["planner", "--workload", "/workload.json", "--out", "/data/plan.json"]
+    command: ["asapdb-cli", "--workload", "/workload.json", "--out", "/data/plan.json"]
     volumes:
       - ${WORKLOAD:-../docs/examples/planner-layering-example1.json}:/workload.json:ro
       - data:/data
@@ -25,7 +25,7 @@ services:
     depends_on:
       plan:
         condition: service_completed_successfully
-    command: ["data_plane", "--plan", "/data/plan.json", "--workload", "/workload.json", "--listen", "0.0.0.0:8088", "--prometheus-url", "${PROMETHEUS_URL:-http://host.docker.internal:9090}"]
+    command: ["asapdb-server", "--plan", "/data/plan.json", "--workload", "/workload.json", "--listen", "0.0.0.0:8088", "--prometheus-url", "${PROMETHEUS_URL:-http://host.docker.internal:9090}"]
     ports:
       - "${DATA_PLANE_PORT:-8088}:8088"
     extra_hosts:

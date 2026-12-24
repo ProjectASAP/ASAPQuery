@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records a CPU profile of a running data_plane and writes a flamegraph.
+# Records a CPU profile of a running asapdb-server and writes a flamegraph.
 #
 #   crates/benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]
 #
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 seconds="${1:-30}"
-output="${2:-data_plane-flamegraph.svg}"
+output="${2:-asapdb-server-flamegraph.svg}"
 
 command -v perf >/dev/null || {
   echo "perf not found" >&2
@@ -36,8 +36,8 @@ else
   echo "missing ${missing[*]} (cargo install inferno), and no stackcollapse-perf.pl and flamegraph.pl in \$FLAMEGRAPH_DIR or on the PATH" >&2
   exit 1
 fi
-pid="$(pgrep -n -x data_plane)" || {
-  echo "no running data_plane process" >&2
+pid="$(pgrep -n -x asapdb-server)" || {
+  echo "no running asapdb-server process" >&2
   exit 1
 }
 

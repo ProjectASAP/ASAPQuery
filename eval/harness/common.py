@@ -40,8 +40,8 @@ if os.environ.get("CONTROL_PLANE_BIN") and not os.environ.get("PLANNER_BIN"):
 BIN = {
     "feeder": _bin("FEEDER_BIN", BIN_DIR / "paced_feeder", TARGET / "paced_feeder"),
     "asapquery": _bin("ASAPQUERY_BIN", TARGET / "query_engine_rust", BIN_DIR / "query_engine_rust"),
-    "planner": _bin("PLANNER_BIN", BIN_DIR / "planner", TARGET / "planner"),
-    "data_plane": _bin("DATA_PLANE_BIN", BIN_DIR / "data_plane", TARGET / "data_plane"),
+    "asapdb-cli": _bin("PLANNER_BIN", BIN_DIR / "asapdb-cli", TARGET / "asapdb-cli"),
+    "asapdb-server": _bin("DATA_PLANE_BIN", BIN_DIR / "asapdb-server", TARGET / "asapdb-server"),
     "converter": _bin("CONVERTER_BIN", TARGET / "examples/asapquery_random_workload"),
     "prometheus": _bin("PROMETHEUS_BIN", BIN_DIR / f"prometheus-{PROMETHEUS_VERSION}",
                        BENCH / f"bin/prometheus-{PROMETHEUS_VERSION}"),

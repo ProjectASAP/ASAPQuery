@@ -22,7 +22,7 @@
 #   CONCURRENT     1: all arms at once on one feed start (shorter, but memory bandwidth is shared) [0]
 #   MONITORING     docker | binaries | none [docker when `sudo -n docker` works, else binaries]
 #   PROFILE        1: CPU-profile VM and the data plane in each query phase [0]; PROFILE_SECONDS [60]
-#   BACKEND_DIR    ASAPQuery-backend checkout: builds data_plane/planner into BIN_DIR when
+#   BACKEND_DIR    ASAPQuery-backend checkout: builds asapdb-server/asapdb-cli into BIN_DIR when
 #                  missing, and its crates/benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
 #   RUN_TAG        prefix of run directories [vmdemo]
 #   SCREENSHOTS    1: render the asap-vs-vm dashboard (whole page and every panel) over each run's
@@ -32,7 +32,7 @@
 #   RANGE          range group's STEP_S:SPAN_S[:REFRESH_S], as a Grafana panel [15:3600 = 1h span,
 #                  15 s step, refreshed every 15 s]; ASAP plans it with range_evaluation {step, span}.
 #                  The ingest phase grows by the span (the first request reads span + window).
-#   ASAP_PERSIST_FLAG  data_plane flag naming its materialized-view directory [detected from --help];
+#   ASAP_PERSIST_FLAG  asapdb-server flag naming its materialized-view directory [detected from --help];
 #                  the directory is in the arm's run directory, the same disk as VictoriaMetrics' data
 #   QUERY_DELAY_S  seconds after an evaluation time its query is sent, every arm alike [6]
 #   IGNORE_ACCURACY_GUARANTEES  1: plan on cost alone (earlier MVP runs) [unset: guarantees enforced]
@@ -87,8 +87,8 @@ build() {  # dir, cargo args..., then copies the named binaries
 }
 [ -x "$BIN_DIR/paced_feeder" ] || build "$BASE/ASAPQuery/asap-tools/data-sources/paced-feeder" paced_feeder
 if [[ ",$ARMS," == *",asap,"* ]]; then
-  if [ ! -x "$BIN_DIR/data_plane" ] || [ ! -x "$BIN_DIR/planner" ]; then
-    build "$BACKEND_DIR" "data_plane planner" -p asapdb-server -p asapdb-cli
+  if [ ! -x "$BIN_DIR/asapdb-server" ] || [ ! -x "$BIN_DIR/asapdb-cli" ]; then
+    build "$BACKEND_DIR" "asapdb-server asapdb-cli" -p asapdb-server -p asapdb-cli
   fi
 fi
 

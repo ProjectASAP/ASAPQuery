@@ -1,7 +1,7 @@
 //! The data plane server: builds the storage, the two engines and the
 //! protocol adapters for an installed plan, mounts the adapters' routers
 //! and its own (status, readiness, the event-time barrier, `/metrics`), and
-//! serves them. The executable is `data_plane`.
+//! serves them. The executable is `asapdb-server`.
 //!
 //! The protocols are adapters, each with its own router over the engine
 //! handle it needs: `ingest_prometheus_remote_write`, `ingest_victoriametrics_remote_write`

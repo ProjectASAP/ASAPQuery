@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 # The data plane server: flags, the storage, engines and adapters built and
-# their routers mounted. The executable keeps its name until the rename step.
+# their routers mounted.
 [[bin]]
-name = "data_plane"
+name = "asapdb-server"
 path = "src/main.rs"
 
 [features]

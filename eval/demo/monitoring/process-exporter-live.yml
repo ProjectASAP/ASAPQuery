@@ -6,8 +6,9 @@ process_names:
     cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:19714']
   - name: live-reference-feeder
     cmdline: ['paced_feeder.*127\.0\.0\.1:19714']
-  - name: live-data_plane
-    cmdline: ['data_plane.*--listen 127\.0\.0\.1:1971']
+  # data_plane: the server's executable name in pinned pre-rename builds (demo/live/chain_*.sh).
+  - name: live-asapdb-server
+    cmdline: ['(asapdb-server|data_plane).*--listen 127\.0\.0\.1:1971']
   - name: live-victoria-metrics
     cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:1971']
   - name: live-prometheus

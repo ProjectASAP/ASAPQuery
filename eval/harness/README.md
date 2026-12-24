@@ -10,7 +10,7 @@ Arms, on the same data and query schedule:
 - `asapquery`: ASAPQuery's `query_engine_rust` (ASAPQuery main) with the
   workload's archived pilot plan (`workload-NN-pilot/{streaming,inference}_config.yaml`),
   forwarding what it cannot answer to its own Prometheus.
-- `backend`: ASAPQuery-backend's `data_plane` installing ASAPPlanner's plan
+- `backend`: ASAPQuery-backend's `asapdb-server` installing ASAPPlanner's plan
   (per-query `InstallablePlan`s from the backend's own control plane, merged
   by `merge_plans.py`), with its own Prometheus for forwards.
 
@@ -59,7 +59,7 @@ python3 report.py --prep ../prep/seed-862.workload-01.s1000 --run ../runs/w01 \
 
 Two arms under test, one reference, on the same feed and query schedule:
 
-- `asap`: ASAPQuery-backend's `data_plane --no-forward` alone (no Prometheus
+- `asap`: ASAPQuery-backend's `asapdb-server --no-forward` alone (no Prometheus
   beside it), installing ASAPPlanner's joint plan (`prep/.../backend/plan.json`).
   A query the plan cannot answer is refused, never forwarded.
 - `victoriametrics`: VictoriaMetrics single-node `v1.156.0` (the latest release, pinned with its
@@ -92,7 +92,7 @@ is **not** treated as an error: MetricsQL's `rate`/`increase` do not
 extrapolate to the window's edges as PromQL's do, so an exact VM answer
 differs from Prometheus' by design.
 
-Planning is offline: `prepare.py` times the backend's `planner` on the
+Planning is offline: `prepare.py` times the backend's `asapdb-cli` on the
 joint workload (wall seconds, CPU core-seconds and peak RSS from `wait4`,
 `backend/plan_joint_summary.json`) and `demo_table.py` prints it as a
 separate one-time line; it is never in an arm's CPU or RSS. Planning enforces
@@ -123,7 +123,7 @@ hits/misses/computes and backlog, VictoriaMetrics' counters), which
 SERIES="1000 10000" ARM_CORES=16 QUERY_PHASE_S=600 WORKLOADS="demo/dashboard-heavy" ../scripts/run_vm_demo.sh
 ```
 
-`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`data_plane`/`planner`
+`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`asapdb-server`/`asapdb-cli`
 there when missing (from `$BACKEND_DIR`), starts the monitoring stack
 (`../../deployment/monitoring`: docker compose, or `run_binaries.sh` without docker), and
 for each workload runs prepare → run (`--metrics-port 19093`) → `report.py`
@@ -150,8 +150,8 @@ and step). `run_vm_demo.sh` runs both groups (`MODES="instant range"`,
 
 ## Disk
 
-The data plane persists materialized views in `<run>/asap/data_plane-data`
-(the flag is `ASAP_PERSIST_FLAG`, else detected from `data_plane --help`
+The data plane persists materialized views in `<run>/asap/asapdb-server-data`
+(the flag is `ASAP_PERSIST_FLAG`, else detected from `asapdb-server --help`
 among `--data-dir`, `--view-dir`, `--views-dir`, `--storage-dir`,
 `--persist-dir`, `--state-dir`), the same disk as VictoriaMetrics'
 `<run>/victoriametrics/victoria-metrics-data`. Every process' disk bytes

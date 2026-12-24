@@ -13,7 +13,7 @@ are relative to this directory, `$ASAPQ_BENCH`.
 | `scripts/fetch_binaries.sh`, `scripts/build.sh` | Pinned third-party binaries (sha256-checked); builds of the paced feeder and this repository into `$BIN_DIR`. |
 | `scripts/profile_query_phase.sh` | CPU profiles of each arm's query phase (`scripts/run_vm_demo.sh` with `PROFILE=1`). |
 | `baselines/` | ClickHouse, the compared system that runs as its own service (`baselines/clickhouse/docker-compose.yml`); see [Baselines](#baselines). |
-| `harness/` | `prepare.py` (scaled manifest, feeder table, the Planner's plan through `planner`), `run.py` (arms), `report.py`, `demo_table.py`, `tables.py`, `tables2.py`, `accuracy_vs_vm.py`, `compression.py`, `merge_plans.py`, `cgroup_limits.sh`. See `harness/README.md`. |
+| `harness/` | `prepare.py` (scaled manifest, feeder table, the Planner's plan through `asapdb-cli`), `run.py` (arms), `report.py`, `demo_table.py`, `tables.py`, `tables2.py`, `accuracy_vs_vm.py`, `compression.py`, `merge_plans.py`, `cgroup_limits.sh`. See `harness/README.md`. |
 | `demo/live/` | The live demo's helpers: `proxy.py`, `query_load.py`, `accuracy.py`, `compare.py`, `verify.py`, `browse.py`, exporters, and `planner/cost_inputs.json`. |
 | `../deployment/monitoring/` | Prometheus and process-exporter configuration, Grafana provisioning, the comparison dashboard's generator (`grafana/make_dashboard.py`), screenshots, Docker Compose or plain binaries (`run_binaries.sh`). |
 | `workloads/` | Workload manifests. |
@@ -31,12 +31,12 @@ directory and put the checkouts the scripts build next to it:
 
 ```sh
 export ASAPQ_BENCH=$(git rev-parse --show-toplevel)/eval
-export BIN_DIR=/path/to/bin            # pinned binaries and the built feeder/data_plane/planner
+export BIN_DIR=/path/to/bin            # pinned binaries and the built feeder/asapdb-server/asapdb-cli
 ln -s .. "$ASAPQ_BENCH/backend"        # this repository
 git clone https://github.com/ProjectASAP/ASAPQuery "$ASAPQ_BENCH/ASAPQuery"   # paced_feeder
 cd "$ASAPQ_BENCH"
 scripts/fetch_binaries.sh              # VictoriaMetrics, Prometheus, exporters, Grafana, FlameGraph
-scripts/build.sh                       # paced_feeder, data_plane, planner into $BIN_DIR
+scripts/build.sh                       # paced_feeder, asapdb-server, asapdb-cli into $BIN_DIR
 ```
 
 | Variable | Used by | Meaning |
@@ -104,7 +104,7 @@ to. No results are kept here.
 | VictoriaMetrics single-node | `scripts/fetch_binaries.sh`, `harness/common.py` | binary from `scripts/fetch_binaries.sh`, flags in `harness/run.py` (`VM_SEARCH_FLAGS`) | `victoriametrics`; the raw store of `asap_forward`; the reference of `demo/run_live_demo.sh` |
 | VictoriaMetrics cluster | `harness/common.py` (the single-node release) | `vmstorage`, `vmselect`, `vminsert` installed by hand as `$BIN_DIR/<component>-<version>` (not fetched) | `vmcluster` |
 | ASAPQuery query engine | the ASAPQuery checkout | `ASAPQUERY_ENGINE=1 scripts/build.sh` | `asapquery` |
-| ClickHouse | `baselines/clickhouse/docker-compose.yml` | `docker compose -f baselines/clickhouse/docker-compose.yml up -d`, then `data_plane --clickhouse-url http://localhost:8123` | none yet |
+| ClickHouse | `baselines/clickhouse/docker-compose.yml` | `docker compose -f baselines/clickhouse/docker-compose.yml up -d`, then `asapdb-server --clickhouse-url http://localhost:8123` | none yet |
 
 Not ported yet:
 
