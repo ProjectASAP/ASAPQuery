@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Parallelism Viewer</title>
+<style>
+:root {
+  --bg: #f3f4f7;
+  --panel: #ffffff;
+  --panel-2: #eceef3;
+  --line: #d5d9e2;
+  --fg: #161b26;
+  --muted: #5b6375;
+  --accent: #2b4fb8;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11141b; --panel: #181c25; --panel-2: #1f2430; --line: #2e3443; --fg: #e6e9f0; --muted: #9aa2b4;
+    --accent: #8ea8ff; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11141b; --panel: #181c25; --panel-2: #1f2430; --line: #2e3443; --fg: #e6e9f0; --muted: #9aa2b4;
+  --accent: #8ea8ff; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; line-height: 1.45; }
+header, main, footer { padding: 12px 16px; }
+h1 { font-family: var(--font-display); font-size: 20px; margin: 0 0 4px; }
+.lede { margin: 0; color: var(--muted); }
+.queries { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 2px; }
+.queries code { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.qname { font-family: var(--font-display); font-weight: 600; color: var(--accent); margin-right: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 22px; height: 14px; border-radius: 3px; border: 1px solid var(--line); }
+.swatch.line { height: 0; border: 0; border-top-width: 2px; border-top-style: solid; border-radius: 0; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
+@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+.scroll { overflow-x: auto; min-width: 0; }
+.lanes { position: relative; display: grid; gap: 0; width: max-content; min-width: 100%; }
+.lane { display: grid; grid-template-columns: 170px max-content; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 4px; }
+.lane-meta { padding: 10px 12px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); overflow-wrap: anywhere; }
+.lane-meta b { display: block; color: var(--fg); font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.lane-meta code { font-family: var(--font-mono); color: var(--fg); }
+.lane-main { padding: 0 12px 14px; }
+.channel { height: 6px; }
+.tasks { display: flex; flex-wrap: nowrap; gap: 28px; align-items: flex-start; padding-top: 4px; }
+.task { border: 1px solid var(--line); border-left-width: 5px; border-radius: 8px; background: var(--panel-2); min-width: 160px; max-width: 100%; }
+.task-head { display: block; width: 100%; text-align: left; font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 8px; background: none; border: 0; color: var(--fg); cursor: pointer; }
+.task-head small { display: block; font-weight: 400; color: var(--muted); }
+.task-body { display: grid; gap: 14px; padding: 6px 8px 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.node { font: inherit; font-size: 12px; text-align: left; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--fg); cursor: pointer; max-width: 260px; overflow-wrap: anywhere; position: relative; z-index: 1; }
+.node .marks { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.node.selected, .task.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 0; }
+aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; position: sticky; top: 12px; min-width: 0; }
+aside h2 { font-family: var(--font-display); font-size: 13px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: 0 0 6px; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 12.5px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+footer { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Parallelism</h1>
+  <p class="lede">How the engines run this plan; data flows down. A box is one task (node parallelism); a node's fill is its data parallelism; mix = node parallelism between tasks, data parallelism inside them. Edges between tasks run box to box; click a node or a task for its details and its node-level edges.</p>
+  <ul class="queries" id="queries"></ul>
+  <div class="legend" id="legend"></div>
+</header>
+<main>
+  <div class="scroll"><div class="lanes" id="lanes"></div></div>
+  <aside id="details"><h2>Details</h2><p class="lede">Click a node or a task.</p></aside>
+</main>
+<footer id="footer"></footer>
+<script id="legend-data" type="application/json">/*LEGEND_JSON*/</script>
+<script id="view-data" type="application/json">/*VIEW_JSON*/</script>
+<script>
+/*VIEWER_JS*/
+</script>
+</body>
+</html>

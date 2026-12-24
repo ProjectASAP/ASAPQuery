@@ -3,15 +3,90 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use asap_collector_contract::capabilities::CollectorCapabilities;
 use asap_planner::{InstallablePlan, PlanningWorkload};
-use clap::Parser;
+use clap::{Parser, Subcommand, ValueEnum};
 use planner::collector_views::collector_sub_dag;
-use planner::{load_plan, plan_workload, save_plan, save_report, DeploymentInputs};
+use planner::{
+    load_plan, parallelism_view, plan_parallelism, plan_workload, save_plan, save_report,
+    DeploymentInputs, ParallelismInputs,
+};
+
+/// Plan a workload (the flags below), or print a plan's parallelism
+/// (`planner parallelism`).
+#[derive(Parser)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[command(flatten)]
+    args: Args,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print how the engines run a plan: each task (node parallelism), its
+    /// data parallelism, merge points and build timing, as text, JSON
+    /// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
+    /// Without thread flags, the server's defaults on `--cores` cores.
+    Parallelism(ParallelismArgs),
+}
+
+#[derive(clap::Args)]
+struct ParallelismArgs {
+    /// A plan file (`planner --out`).
+    #[arg(
+        long,
+        required_unless_present = "workload",
+        conflicts_with = "workload"
+    )]
+    plan: Option<PathBuf>,
+    /// A Planner `PlanningWorkload` (JSON), planned with this backend's
+    /// default deployment inputs, in place of `--plan`.
+    #[arg(long)]
+    workload: Option<PathBuf>,
+    /// The cores the server's default thread counts are taken from
+    /// (default: this host's).
+    #[arg(long)]
+    cores: Option<u32>,
+    /// Ingest shards (the server's `--ingest-threads`; default a quarter of
+    /// the cores, at least 1).
+    #[arg(long)]
+    shards: Option<u32>,
+    /// Close-time workers (the server's `--precompute-threads`; default a
+    /// quarter of the cores, 1 to 4).
+    #[arg(long)]
+    close_time_workers: Option<u32>,
+    /// Query workers (the server's `--query-threads`; default one per core).
+    #[arg(long)]
+    query_workers: Option<u32>,
+    /// Whether a task may be built as samples arrive (the server's
+    /// `--precompute-mode push`, its default); `false` builds every task
+    /// when its window closes.
+    #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true",
+        action = clap::ArgAction::Set)]
+    build_as_samples_arrive: bool,
+    /// Compute a query-time OneEvaluation node in every query's run (the
+    /// server's `--no-shared-results`).
+    #[arg(long)]
+    no_shared_results: bool,
+    #[arg(long, value_enum, default_value_t = ViewFormat::Text)]
+    format: ViewFormat,
+    /// Where to write the output (default: standard output).
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ViewFormat {
+    Text,
+    Json,
+    Html,
+}
 
 /// Plan a workload with ASAPPlanner and write the selected plan; or, with
 /// `--plan`, read a plan written before. With `--collector-capabilities`,
 /// also write the part of the plan the collector runs
 /// (`--emit-collector-views`).
-#[derive(Parser)]
+#[derive(clap::Args)]
 struct Args {
     /// Planner `PlanningWorkload` (JSON).
     #[arg(long, required_unless_present = "plan", requires = "out")]
@@ -85,7 +160,11 @@ fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let args = Args::parse();
+    let cli = Cli::parse();
+    if let Some(Command::Parallelism(args)) = &cli.command {
+        return parallelism(args);
+    }
+    let args = cli.args;
     let plan = match (&args.plan, &args.workload, &args.out) {
         (Some(path), _, _) => load_plan(path)?,
         (None, Some(workload), Some(out)) => plan(&args, workload, out)?,
@@ -162,4 +241,40 @@ fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallableP
         plan.dag.nodes.len()
     );
     Ok(plan)
+}
+
+/// `planner parallelism`: the plan's parallelism plan for the given
+/// threads, written as the viewer's text, JSON or HTML.
+fn parallelism(args: &ParallelismArgs) -> anyhow::Result<()> {
+    let plan = match (&args.plan, &args.workload) {
+        (Some(path), _) => load_plan(path)?,
+        (None, Some(path)) => plan_workload(&read_json(path)?, &DeploymentInputs::default())?.0,
+        (None, None) => anyhow::bail!("give --plan or --workload"),
+    };
+    let cores = args.cores.unwrap_or_else(|| {
+        std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
+    });
+    let mut inputs = ParallelismInputs::defaults_for_cores(cores);
+    inputs.ingest_shards = args.shards.unwrap_or(inputs.ingest_shards).max(1);
+    inputs.close_time_workers = args
+        .close_time_workers
+        .unwrap_or(inputs.close_time_workers)
+        .max(1);
+    inputs.query_workers = args.query_workers.unwrap_or(inputs.query_workers).max(1);
+    inputs.build_as_samples_arrive = args.build_as_samples_arrive;
+    inputs.share_one_evaluation_results = !args.no_shared_results;
+    let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
+    let text = match args.format {
+        ViewFormat::Text => view.to_text(),
+        ViewFormat::Json => serde_json::to_string_pretty(&view)? + "\n",
+        ViewFormat::Html => view.to_html(),
+    };
+    match &args.out {
+        Some(out) => {
+            std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
+            eprintln!("wrote {}", out.display());
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
 }

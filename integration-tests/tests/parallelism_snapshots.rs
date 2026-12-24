@@ -17,8 +17,8 @@
 //!   groups it waits for (node parallelism: the groups whose views it
 //!   reads);
 //! - for the queries: the worker count and range steps in flight (data
-//!   parallelism by time), both the input query thread count (`(input)`),
-//!   and the query-time `OneEvaluation` nodes cut into runs of their own
+//!   parallelism by time), as the parallelism viewer prints them, and the
+//!   query-time `OneEvaluation` nodes cut into runs of their own
 //!   because several queries read them.
 //!
 //! Everything is read from what the engines expose: their measurements
@@ -348,7 +348,7 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
 
     writeln!(
         out,
-        "query: workers {} (input), data parallelism by time: {} range steps in flight (input)",
+        "query: workers {}, data parallelism by time: {} range steps in flight",
         handle.query_workers(),
         handle.range_steps_in_flight()
     )
@@ -604,7 +604,7 @@ fn planned(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: Co
     let query = &parallelism.query;
     writeln!(
         out,
-        "query: workers {} (input), data parallelism by time: {} range steps in flight (input)",
+        "query: workers {}, data parallelism by time: {} range steps in flight",
         query.workers, query.range_steps_in_flight
     )
     .unwrap();

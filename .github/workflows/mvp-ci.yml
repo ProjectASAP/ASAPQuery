@@ -51,6 +51,10 @@ jobs:
           python3 -m unittest discover -s scripts/ci -p 'test_*.py'
           node scripts/ci/test_planner_merge.js
 
+      - name: Test parallelism viewer script
+        working-directory: ASAPQuery-backend
+        run: node crates/core/planner/src/parallelism_view/viewer.test.js
+
       - name: Test eval harness scripts
         working-directory: ASAPQuery-backend
         run: python3 -m unittest discover -s eval/harness -p 'test_*.py'

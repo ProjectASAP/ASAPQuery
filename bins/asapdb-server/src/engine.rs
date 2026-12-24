@@ -204,16 +204,17 @@ pub const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
+        // The pool sizes `planner parallelism` assumes without thread flags.
+        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        let pools = ParallelismInputs::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
         Self {
             ingestion: IngestionOptions::default(),
             // Two Remote Write requests of the default sample limit.
             max_queued_samples: 2_000_000,
             max_precompute_backlog: 256,
-            ingest_threads: std::thread::available_parallelism()
-                .map_or(1, |cores| (usize::from(cores) / 4).max(1)),
+            ingest_threads: pools.ingest_shards as usize,
             shard_delay_ms: 0,
-            precompute_threads: std::thread::available_parallelism()
-                .map_or(1, |cores| (usize::from(cores) / 4).clamp(1, 4)),
+            precompute_threads: pools.close_time_workers as usize,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             persist_threads: std::thread::available_parallelism()
@@ -222,7 +223,7 @@ impl Default for EngineOptions {
             persist_delay_ms: 0,
             no_forward: false,
             run_memory_limit_bytes: 4 << 30,
-            query_threads: std::thread::available_parallelism().map_or(1, usize::from),
+            query_threads: pools.query_workers as usize,
             share_one_evaluation_results: true,
             query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 30,

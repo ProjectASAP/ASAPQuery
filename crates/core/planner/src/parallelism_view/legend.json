@@ -1,0 +1,16 @@
+{
+  "data_none": {"label": "serial: one copy", "light": "#eef0f4", "dark": "#262b36"},
+  "data_by_series": {"label": "data parallelism by series (×N by series_id % N)", "light": "#cfe0fb", "dark": "#1d3357"},
+  "data_by_time": {"label": "data parallelism by time (range queries only: up to N steps in flight)", "light": "#d3efe9", "dark": "#173a35"},
+  "data_on_collector": {"label": "on the collector (built there, staged here)", "light": "#ece4f8", "dark": "#2c2340"},
+  "built_as_samples_arrive": {"label": "built as samples arrive", "light": "#1f7a4d", "dark": "#6fd3a0"},
+  "built_when_window_closes": {"label": "built when the window closes", "light": "#8a5a00", "dark": "#e8bd6a"},
+  "built_by_collector": {"label": "built by the collector", "light": "#7a5ab5", "dark": "#a88be0"},
+  "edge_within": {"label": "inside a task (one thread)", "light": "#9aa1b2", "dark": "#5f6780"},
+  "edge_waits": {"label": "waits: crosses threads with synchronization", "light": "#b3261e", "dark": "#ff8f86"},
+  "edge_via_store": {"label": "via store: a query reads a stored view", "light": "#5b6375", "dark": "#9aa2b4"},
+  "edge_duplicates": {"label": "the same node in another task", "light": "#c2620a", "dark": "#f0a55c"},
+  "merge_point": {"label": "merge point (merge rule)", "light": "#1f7a4d", "dark": "#6fd3a0"},
+  "reads_all": {"label": "reads all ×N: each copy scans every sample of the window, keeps 1/N", "light": "#2b4fb8", "dark": "#8ea8ff"},
+  "duplicated": {"label": "dup ×N: in N tasks, computed or read once per task", "light": "#c2620a", "dark": "#f0a55c"}
+}

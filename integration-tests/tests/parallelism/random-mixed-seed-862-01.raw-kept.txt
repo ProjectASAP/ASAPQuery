@@ -12,7 +12,7 @@ refresh group g5 [1m views: 43,51]: no data parallelism; built: when the window 
 refresh group g6 [5m views: 3,29]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g4
 refresh group g7 [5m views: 44,52]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g5
 refresh group g8 [1s views: 10,22,35]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
-query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+query: workers 1, data parallelism by time: 1 range steps in flight
 shared query-time node 8 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 shared query-time node 12 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 
@@ -27,7 +27,7 @@ refresh group g5 [1m views: 43,51]: no data parallelism; built: when the window 
 refresh group g6 [5m views: 3,29]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g4
 refresh group g7 [5m views: 44,52]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g5
 refresh group g8 [1s views: 10,22,35]: no data parallelism; built: as samples arrive; one window at a time: no; waits for: -
-query: workers 1 (input), data parallelism by time: 1 range steps in flight (input)
+query: workers 1, data parallelism by time: 1 range steps in flight
 shared query-time node 8 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 shared query-time node 12 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 
@@ -42,7 +42,7 @@ refresh group g5 [1m views: 43,51]: no data parallelism; built: when the window 
 refresh group g6 [5m views: 3,29]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g4
 refresh group g7 [5m views: 44,52]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g5
 refresh group g8 [1s views: 10,22,35]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
-query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+query: workers 4, data parallelism by time: 4 range steps in flight
 shared query-time node 8 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 shared query-time node 12 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 
@@ -57,7 +57,7 @@ refresh group g5 [1m views: 43,51]: no data parallelism; built: when the window 
 refresh group g6 [5m views: 3,29]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g4
 refresh group g7 [5m views: 44,52]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g5
 refresh group g8 [1s views: 10,22,35]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
-query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+query: workers 4, data parallelism by time: 4 range steps in flight
 shared query-time node 8 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 shared query-time node 12 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 
@@ -72,6 +72,6 @@ refresh group g5 [1m views: 43,51]: no data parallelism; built: when the window 
 refresh group g6 [5m views: 3,29]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g4
 refresh group g7 [5m views: 44,52]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g5
 refresh group g8 [1s views: 10,22,35]: data parallelism ×2 by series_id % 2, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
-query: workers 4 (input), data parallelism by time: 4 range steps in flight (input)
+query: workers 4, data parallelism by time: 4 range steps in flight
 shared query-time node 8 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 shared query-time node 12 (SummaryMerge): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
