@@ -220,6 +220,41 @@ into a regular crate, the rule becomes "nothing depends on `bins/*`" and
 - Only `asapdb-server` knows every crate. It builds the stores, hands them to
   both engines, owns `PlanInstaller`, and merges the adapters' routers.
 
+### Public API
+
+A library crate's `lib.rs` is its facade: its modules are private, and it
+`pub use`s the items other crates use (or defines them itself). Each crate
+sets `#![warn(unreachable_pub)]`, which CI's Clippy run denies, so an item
+other crates cannot reach is `pub(crate)` or private.
+`scripts/public-api.sh` prints each crate's public API with
+`cargo public-api` and compares it with the `public-api.txt` next to the
+crate's `Cargo.toml`; the `Public API` workflow runs it on every PR, and
+`scripts/public-api.sh --update` rewrites the snapshots after a deliberate
+change. `common`, `self-instrumentation`, `storage-engine` and the six
+adapters follow this; the two engines, `planner` and `asapdb-server`'s
+library do not yet.
+
+A snapshot names a type of another crate by the module that defines it,
+not by the path that crate exports it at: an adapter's snapshot shows
+`storage_engine::store::RawSample` or `query_engine::dispatcher::…`. So
+when an engine closes its modules, the adapters' snapshots are regenerated
+although no adapter's API changes.
+
+The `Public API` workflow is not a required check yet, and it skips draft
+PRs. The Planner update PR may change only `Cargo.toml` and `Cargo.lock`,
+and a snapshot names Planner types by their module paths, so a Planner
+update that moves a type turns this check red on main until a PR runs
+`--update`. Still to decide: make the check required, or let the Planner
+update run `--update` with `**/public-api.txt` allowed among the files it
+may change.
+
+The storage engine's API is today's store types (`RunStore`, `ViewStore`,
+`PublishedStore`, `RawData`, persistence and window cache), which the
+engines read and write directly. The target API is narrower: `open` returns
+a `RawWriter`, a `ViewWriter` and `Snapshots`, and a `Snapshot` implements
+`DataStore`; persistence, the window cache, the memory budget and the view
+layout become internal to the storage engine.
+
 ### Control plane → data plane
 
 The contract is the `InstallablePlan`, which is a `PhysicalASAPDAG` plus one

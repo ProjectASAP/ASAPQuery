@@ -32,12 +32,12 @@ const ACCEPT_ENCODING: &str = "gzip,identity";
 /// or a gRPC status out (`InvalidArgument` for a malformed request,
 /// `Unavailable` for one the sender should retry).
 #[tonic::async_trait]
-pub trait ExportMetrics: Send + Sync + 'static {
+pub(crate) trait ExportMetrics: Send + Sync + 'static {
     async fn export(&self, message: Bytes, gzip: bool) -> Result<Vec<u8>, Status>;
 }
 
 /// The gRPC `MetricsService`, for `tonic::transport::Server::add_service`.
-pub struct MetricsServiceServer<E> {
+pub(crate) struct MetricsServiceServer<E> {
     exporter: Arc<E>,
     max_message_bytes: usize,
 }
@@ -45,7 +45,7 @@ pub struct MetricsServiceServer<E> {
 impl<E> MetricsServiceServer<E> {
     /// Serves `exporter`, refusing (`ResourceExhausted`) a message over
     /// `max_message_bytes` as sent (compressed, when it is).
-    pub fn new(exporter: Arc<E>, max_message_bytes: usize) -> Self {
+    pub(crate) fn new(exporter: Arc<E>, max_message_bytes: usize) -> Self {
         Self {
             exporter,
             max_message_bytes,

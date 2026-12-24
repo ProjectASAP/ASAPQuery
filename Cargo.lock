@@ -3882,7 +3882,6 @@ dependencies = [
  "ahash",
  "asap-executor",
  "asap_sketchlib",
- "clap",
  "futures",
  "libc",
  "rmp-serde",

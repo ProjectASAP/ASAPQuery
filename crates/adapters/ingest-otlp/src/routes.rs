@@ -141,7 +141,7 @@ pub async fn serve_grpc(
 }
 
 /// The samples and collector view metrics of an OTLP metrics body
-/// ([`Decoder::decode`]), each point's series interned, within `limits`'
+/// (`Decoder::decode`), each point's series interned, within `limits`'
 /// decompressed size and point limits, with the points it rejected and
 /// dropped. `content_encoding` is the request's `Content-Encoding`.
 /// `Err` with why the body is refused. Each thread keeps its own decoder.

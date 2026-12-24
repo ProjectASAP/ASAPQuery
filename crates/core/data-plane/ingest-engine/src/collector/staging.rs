@@ -10,7 +10,7 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::AggregateCore;
 use self_instrumentation::Metrics;
 use smallvec::{smallvec, SmallVec};
-use storage_engine::series_ids::Series;
+use storage_engine::Series;
 
 use super::{outcome, reject, CollectorStateIngestReport};
 use crate::ingestion::{ClockReading, ClosedWindow, Ingestion, KeptWindows};
@@ -626,7 +626,7 @@ impl Staging {
 #[cfg(test)]
 mod tests {
     use asap_executor::summary_kernels::{DDSketchAccumulator, KmvAccumulator};
-    use storage_engine::series_ids::intern_pairs;
+    use storage_engine::intern_pairs;
 
     use super::*;
     use crate::collector::tests::ingestion;

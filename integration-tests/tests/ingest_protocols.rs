@@ -218,7 +218,7 @@ async fn victoriametrics_and_otlp_ingest_what_remote_write_ingests() {
 #[test]
 fn decoders_give_the_same_series_and_samples() {
     type Decoded = Vec<(usize, i64, u64)>;
-    let identity = |samples: Vec<storage_engine::store::RawSample>| -> Decoded {
+    let identity = |samples: Vec<storage_engine::RawSample>| -> Decoded {
         samples
             .into_iter()
             .map(|s| {

@@ -1,11 +1,13 @@
 //! VictoriaMetrics Remote Write decoding: a Prometheus Remote Write v1
 //! `WriteRequest`, zstd-compressed instead of snappy-compressed.
 //!
-//! [`Decoder`] decompresses a body and hands the protobuf to
+//! `Decoder` decompresses a body and hands the protobuf to
 //! `ingest_prometheus_remote_write`'s decoder, so the samples are walked, validated
 //! and built into the caller's types exactly as a Prometheus Remote Write
 //! body's are. [`router`] serves `POST /api/v1/import` over the installed
 //! ingest engine.
+
+#![warn(unreachable_pub)]
 
 use std::io::Read;
 
@@ -29,7 +31,7 @@ pub enum VictoriaMetricsRemoteWriteError {
 /// A decoder's state, kept between requests: its zstd context and
 /// decompression buffer, and the Remote Write decoder (with its series
 /// cache) it hands the protobuf to.
-pub struct Decoder<B: SampleBuilder> {
+pub(crate) struct Decoder<B: SampleBuilder> {
     zstd: zstd::bulk::Decompressor<'static>,
     /// A request's decompressed bytes are written over the last one's.
     decompressed: Vec<u8>,
@@ -37,7 +39,7 @@ pub struct Decoder<B: SampleBuilder> {
 }
 
 impl<B: SampleBuilder> Decoder<B> {
-    pub fn new(builder: B) -> Self {
+    pub(crate) fn new(builder: B) -> Self {
         Self {
             zstd: zstd::bulk::Decompressor::new().expect("a zstd context"),
             decompressed: Vec::new(),
@@ -50,7 +52,7 @@ impl<B: SampleBuilder> Decoder<B> {
     /// Errors: the body is over `max_compressed_bytes`, decompresses to
     /// more than `max_decompressed_bytes` or is not zstd, or the protobuf is
     /// rejected as a Prometheus Remote Write body's would be.
-    pub fn decode(
+    pub(crate) fn decode(
         &mut self,
         body: &[u8],
         limits: &Limits,

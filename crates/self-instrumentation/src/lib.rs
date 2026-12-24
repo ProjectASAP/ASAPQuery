@@ -5,6 +5,8 @@
 //! with the stores' and the engines' gauges in the Prometheus text format
 //! for `GET /metrics` ([`render_metrics`]).
 
+#![warn(unreachable_pub)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};

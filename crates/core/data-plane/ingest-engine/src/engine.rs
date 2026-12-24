@@ -13,7 +13,7 @@
 //!   groups it reads are committed, [`RefreshTaskGraph`]), and the
 //!   `precompute` committer appends each group's windows' rows in window
 //!   order to its copy of the views and publishes them, then queues them
-//!   for the `persist-N` threads ([`storage_engine::persist_pool`]).
+//!   for the `persist-N` threads ([`storage_engine::PersistPool`]).
 //!
 //! A collector view's states ([`crate::collector`]) are checked and
 //! decoded on the HTTP side, staged by the ingest coordinator, and handed to
@@ -43,13 +43,10 @@ use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
 use common::{InstallError, InstalledPlan};
 use self_instrumentation::{Metrics, PushMetrics, Timer};
-use storage_engine::memory_budget::serve_view_cache;
-use storage_engine::persist::{note_started, ViewFiles};
-use storage_engine::persist_pool::{PersistBacklog, PersistOptions, PersistPool};
-use storage_engine::series_ids::Series;
-use storage_engine::store::{
-    CompressedPanes, PanesToCompress, PublishedStore, RawData, RawSample, RawShards,
-    SeriesPartition, ViewStore, ViewTier, WindowSlot,
+use storage_engine::{
+    note_started, serve_view_cache, CompressedPanes, PanesToCompress, PersistBacklog,
+    PersistOptions, PersistPool, PublishedStore, RawData, RawSample, RawShards, Series,
+    SeriesPartition, ViewFiles, ViewStore, ViewTier, WindowSlot,
 };
 use tokio::sync::oneshot;
 
@@ -406,7 +403,7 @@ pub struct IngestOptions {
 #[derive(Clone)]
 pub struct PersistedViews {
     pub dir: std::path::PathBuf,
-    /// The installed plan file's hash ([`storage_engine::persist::plan_hash`]):
+    /// The installed plan file's hash ([`storage_engine::plan_hash`]):
     /// files of another plan are set aside, not loaded.
     pub plan_hash: u64,
     pub sync_interval: std::time::Duration,
@@ -3223,8 +3220,7 @@ mod tests {
         let widths: Vec<i64> = ingestion.group_windows().iter().map(|w| w.0).collect();
         assert_eq!(widths, [60_000, 10_000]);
         ingestion.set_push_groups(vec![true, false]);
-        let series =
-            storage_engine::series_ids::intern_pairs(&[("__name__", "m_engine_push_late")]);
+        let series = storage_engine::intern_pairs(&[("__name__", "m_engine_push_late")]);
         ingestion.observe(&[(series.metric.clone(), 1_000)]);
         ingestion.advance_newest_sample(Some(25_000));
         ingestion.advance_clock(25_000);
@@ -3274,8 +3270,7 @@ mod tests {
     }
 
     fn samples(seconds: i64) -> Vec<RawSample> {
-        let series =
-            storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]);
+        let series = storage_engine::intern_pairs(&[("__name__", "data"), ("job", "a")]);
         (1..=seconds)
             .map(|s| RawSample {
                 labels: series,
@@ -3291,7 +3286,7 @@ mod tests {
         let arrived = ArrivedState {
             group: 0,
             node_id: 0,
-            series: storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]),
+            series: storage_engine::intern_pairs(&[("__name__", "data"), ("job", "a")]),
             end_ms,
             collector_instance_id: 1,
             sequence,
@@ -3493,10 +3488,7 @@ mod tests {
         let samples = (0..10)
             .flat_map(|i| {
                 let job = format!("j{i}");
-                let series = storage_engine::series_ids::intern_pairs(&[
-                    ("__name__", "data"),
-                    ("job", &job),
-                ]);
+                let series = storage_engine::intern_pairs(&[("__name__", "data"), ("job", &job)]);
                 [1000, delta_ms].map(|timestamp_ms| RawSample {
                     labels: series,
                     timestamp_ms,
@@ -3629,8 +3621,7 @@ mod tests {
 
     /// One sample of `metric` a second from `from_s` through `to_s`.
     fn samples_of(metric: &str, from_s: i64, to_s: i64) -> Vec<RawSample> {
-        let series =
-            storage_engine::series_ids::intern_pairs(&[("__name__", metric), ("job", "a")]);
+        let series = storage_engine::intern_pairs(&[("__name__", metric), ("job", "a")]);
         (from_s..=to_s)
             .map(|s| RawSample {
                 labels: series,

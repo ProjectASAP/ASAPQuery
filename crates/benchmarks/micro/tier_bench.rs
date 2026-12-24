@@ -42,7 +42,7 @@ use http_body_util::BodyExt;
 use ingest_engine::ingestion::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
-use storage_engine::persist::ViewRead;
+use storage_engine::ViewRead;
 use tower::ServiceExt;
 
 const WINDOW_MS: i64 = 15_000;

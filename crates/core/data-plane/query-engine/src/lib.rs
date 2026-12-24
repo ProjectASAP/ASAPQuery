@@ -6,8 +6,8 @@
 //! it; a `OneEvaluation` node runs once per evaluation time and its
 //! consumers share it; an `AcrossEvaluations` node is a materialized view.
 //! A `OneEvaluation` node reached from more than one query's run is
-//! compiled on its own, and its output at `T` is stored in the view
-//! store's query-time partition ([`QueryTimeResults`]): every run at `T`
+//! compiled on its own, and its output at `T` is stored in the query-time
+//! results ([`QueryTimeResults`]): every run at `T`
 //! that reads it binds it as a materialized view slot. Any other node
 //! reached from more than one query's run means the plan and the data
 //! plane disagree, and the plan is refused.
@@ -37,9 +37,7 @@ use asap_executor::values::{Batch, Value};
 use futures::executor::block_on;
 use futures::StreamExt;
 use self_instrumentation::QueryMetrics;
-use storage_engine::store::{
-    PublishedStore, QueryTimeResults, RawReads, RawShards, RunStore, ViewStore,
-};
+use storage_engine::{PublishedStore, RawReads, RawShards, RunStore, ViewStore};
 
 use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
@@ -48,6 +46,7 @@ mod answer;
 mod dispatcher;
 mod engine;
 mod fallback;
+mod query_time_results;
 mod reader_intervals;
 mod request;
 mod result;
@@ -63,6 +62,7 @@ pub use fallback::{
     forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
     FORWARD_REASON_HEADER,
 };
+pub use query_time_results::QueryTimeResults;
 pub use request::{QueryEval, QueryRequest};
 pub use result::{
     Answer, InstantVector, InstantVectorElement, QueryResult, RangeVector, RangeVectorElement,
@@ -249,7 +249,7 @@ impl CompiledQueries {
     /// range query's end), so that each view it reads keeps its decoded
     /// windows until after the next evaluation of the slowest query
     /// reading it ([`ReaderIntervals::note`],
-    /// [`storage_engine::window_cache::WindowCache::set_view_idle`]).
+    /// [`storage_engine::WindowCache::set_view_idle`]).
     pub(crate) fn note_evaluation(
         &self,
         root: PhysicalASAPNodeId,
@@ -447,7 +447,7 @@ impl Snapshot {
     /// Every stored view's rows: per view, each window's `(start, end]`
     /// and batches, oldest first (for comparing two engines' views).
     #[doc(hidden)]
-    pub fn view_rows(&self) -> storage_engine::store::ViewRowsByView {
+    pub fn view_rows(&self) -> storage_engine::ViewRowsByView {
         self.views.rows()
     }
 }
@@ -581,7 +581,7 @@ fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<Ma
 /// The batches of `compiled`'s one root in a query run at `time_ms`.
 fn run_compiled(
     compiled: &CompiledPhysicalDAG,
-    store: std::sync::Arc<storage_engine::store::RunStore>,
+    store: std::sync::Arc<storage_engine::RunStore>,
     time_ms: i64,
     limits: &Limits,
 ) -> Result<Vec<Batch>, asap_executor::Error> {
@@ -681,7 +681,7 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
                 Value::Utf8(text) if field.name == PROMQL_SERIES_IDENTITY => {
                     // An input series' identity is interned; parse only a
                     // series the query built.
-                    match storage_engine::series_ids::by_identity(text) {
+                    match storage_engine::by_identity(text) {
                         Some(series) => match own.as_mut() {
                             Some(own) => own.extend(
                                 series
@@ -691,10 +691,9 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
                             None => shared = Some(series.labels().clone()),
                         },
                         None => {
-                            let identity = storage_engine::series_ids::result_labels(text)
-                                .map_err(|e| {
-                                    QueryRunError::Execution(format!("series identity: {e}"))
-                                })?;
+                            let identity = storage_engine::result_labels(text).map_err(|e| {
+                                QueryRunError::Execution(format!("series identity: {e}"))
+                            })?;
                             match own.as_mut() {
                                 Some(own) => own.extend(
                                     identity

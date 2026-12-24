@@ -12,7 +12,9 @@ use crate::{
 };
 use asap_executor::runtime::Limits;
 use common::{InstallError, InstalledPlan};
-use storage_engine::store::{PublishedStore, QueryTimeResults};
+use storage_engine::PublishedStore;
+
+use crate::QueryTimeResults;
 
 use crate::result_cache::ResultCache;
 use crate::workers::InstalledQueries;
@@ -82,7 +84,7 @@ impl ExecutorQueryEngine {
             max_bytes: options.run_memory_limit_bytes,
         };
         let results = QueryTimeResults::new(
-            storage_engine::store::millis(options.query_time_results_retention_ms),
+            storage_engine::millis(options.query_time_results_retention_ms),
             options.query_time_results_max_bytes,
         );
         let compiled = CompiledQueries::new(

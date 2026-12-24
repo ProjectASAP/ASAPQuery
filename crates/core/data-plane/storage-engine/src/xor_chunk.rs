@@ -73,7 +73,7 @@ impl BitReader<'_> {
 }
 
 /// `samples` (time ms, value), in time order, as one chunk.
-pub fn encode(samples: &[(i64, f64)]) -> Vec<u8> {
+pub(crate) fn encode(samples: &[(i64, f64)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_BYTES + samples.len() * 2);
     out.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     let Some(&(first_time, first_value)) = samples.first() else {
@@ -135,7 +135,7 @@ pub fn encode(samples: &[(i64, f64)]) -> Vec<u8> {
 }
 
 /// The samples of a chunk [`encode`] wrote; `None` when it is damaged.
-pub fn decode(chunk: &[u8]) -> Option<Vec<(i64, f64)>> {
+pub(crate) fn decode(chunk: &[u8]) -> Option<Vec<(i64, f64)>> {
     let count = u32::from_le_bytes(chunk.get(0..4)?.try_into().ok()?) as usize;
     let mut samples = Vec::with_capacity(count);
     if count == 0 {

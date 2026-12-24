@@ -35,7 +35,7 @@ pub fn router(ingest: InstalledPrecompute, limits: Limits) -> Router {
 
 /// The samples of a zstd-compressed VictoriaMetrics Remote Write body, as
 /// [`ingest_prometheus_remote_write::decode_samples`] decodes a Prometheus one
-/// ([`Decoder::decode`]).
+/// (`Decoder::decode`).
 pub fn decode_samples(
     body: &[u8],
     limits: &Limits,

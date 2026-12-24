@@ -556,7 +556,7 @@ planner's selection algebra writes PromQL `m[5m]` the same way: lower
 `Excluded(EvaluationTimePlusMs(-300000))`, upper
 `Included(EvaluationTimePlusMs(0))`.
 
-- **Backend: already matches.** `storage_engine::store::window_end` puts a sample at
+- **Backend: already matches.** `storage_engine::window_end` puts a sample at
   `t` in the window ending at `⌈t / w⌉ · w`, so windows are `(e − w, e]`, and
   `ViewInstanceKey::window_ms` is `(start, end]`.
 - **Collector: must change.** `WindowState::init_window` and

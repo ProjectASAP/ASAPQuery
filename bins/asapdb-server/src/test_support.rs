@@ -1,7 +1,7 @@
 //! Options and samples for the unit tests.
 
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
-use storage_engine::store::RawSample;
+use storage_engine::RawSample;
 
 use crate::engine::EngineOptions;
 
@@ -21,7 +21,7 @@ pub(crate) fn options() -> EngineOptions {
 
 /// One sample of `data{job="a"}` with `value` every second of `(0, end_ms]`.
 pub(crate) fn samples(end_ms: i64, value: f64) -> Vec<RawSample> {
-    let series = storage_engine::series_ids::intern_pairs(&[("__name__", "data"), ("job", "a")]);
+    let series = storage_engine::intern_pairs(&[("__name__", "data"), ("job", "a")]);
     (1..=end_ms / 1000)
         .map(|second| RawSample {
             labels: series,

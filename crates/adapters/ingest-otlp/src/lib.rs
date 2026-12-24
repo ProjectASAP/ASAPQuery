@@ -1,8 +1,8 @@
 //! OTLP (OpenTelemetry protocol) metrics over HTTP and gRPC: an
 //! `ExportMetricsServiceRequest` body, as `POST /v1/metrics` receives it,
-//! or as the gRPC `MetricsService/Export` method does ([`grpc`]), decoded
-//! into the caller's samples ([`Decoder`]), and the replies the OTLP
-//! specification asks for ([`export_response_body`], [`status_body`]).
+//! or as the gRPC `MetricsService/Export` method does (`grpc`), decoded
+//! into the caller's samples (`Decoder`), and the replies the OTLP
+//! specification asks for (`export_response_body`, `status_body`).
 //!
 //! # From OTLP to series
 //!
@@ -75,14 +75,16 @@
 //!
 //! # Decoding
 //!
-//! As the Remote Write decoder, [`Decoder`] walks the protobuf in place,
+//! As the Remote Write decoder, `Decoder` walks the protobuf in place,
 //! without building the request's messages, into the caller's
 //! [`SampleBuilder`] series, and keeps a series cache between requests: a
 //! point's series is looked up by the bytes of its resource's labels, its
 //! metric name and its encoded attributes, so a known series costs a
 //! compare (or a hash); only a new one is translated and interned.
 
-pub mod grpc;
+#![warn(unreachable_pub)]
+
+mod grpc;
 mod routes;
 
 pub use routes::{decode_samples, router, serve_grpc};
@@ -98,9 +100,7 @@ use asap_collector_otlp::prometheus_labels::{self, AttributeValue};
 use ingest_engine::{
     CollectorPointSeries, CollectorStatePoint, CollectorViewMetric, SampleBuilder,
 };
-use ingest_prometheus_remote_write::series_cache::SeriesCache;
-use ingest_prometheus_remote_write::wire::{Reader, Value};
-use ingest_prometheus_remote_write::RemoteWriteError;
+use ingest_prometheus_remote_write::{RemoteWriteError, SeriesCache, WireReader, WireValue};
 use prost::Message;
 
 /// The OTLP protobuf messages, for senders and tests.
@@ -218,7 +218,7 @@ impl<Sample, Series> Decoded<Sample, Series> {
 /// caller's series and samples through `B` ([`SampleBuilder`]): the labels
 /// it passes to [`SampleBuilder::intern`] are sorted by name, each name
 /// once, `__name__` among them.
-pub struct Decoder<B: SampleBuilder> {
+pub(crate) struct Decoder<B: SampleBuilder> {
     decompressed: Vec<u8>,
     series: SeriesCache<B::Series>,
     /// Each resource's labels and metric name (with its suffix) seen, as
@@ -237,7 +237,7 @@ pub struct Decoder<B: SampleBuilder> {
 }
 
 impl<B: SampleBuilder> Decoder<B> {
-    pub fn new(builder: B) -> Self {
+    pub(crate) fn new(builder: B) -> Self {
         Self {
             decompressed: Vec::new(),
             series: SeriesCache::new(),
@@ -254,7 +254,7 @@ impl<B: SampleBuilder> Decoder<B> {
     /// are decompressed; any other encoding is read as is, as ASAPQuery
     /// does. Errors: the body is not gzip (when it says so) or not an
     /// `ExportMetricsServiceRequest`, or is over a limit.
-    pub fn decode(
+    pub(crate) fn decode(
         &mut self,
         body: &[u8],
         content_encoding: Option<&str>,
@@ -366,9 +366,9 @@ impl ResourceLabels {
     /// The labels of the encoded `Resource` `resource`.
     fn new(resource: &[u8], options: &LabelOptions) -> Result<Self, OtlpError> {
         let mut attributes = Vec::new();
-        let mut reader = Reader::new(resource);
+        let mut reader = WireReader::new(resource);
         while let Some((field, value)) = reader.field()? {
-            let (1, Value::Bytes(attribute)) = (field, value) else {
+            let (1, WireValue::Bytes(attribute)) = (field, value) else {
                 continue;
             };
             attributes.push(key_value(attribute)?);
@@ -469,9 +469,9 @@ struct Walk<'a, B: SampleBuilder> {
 impl<B: SampleBuilder> Walk<'_, B> {
     /// An encoded `ExportMetricsServiceRequest`.
     fn request(&mut self, request: &[u8]) -> Result<(), OtlpError> {
-        let mut reader = Reader::new(request);
+        let mut reader = WireReader::new(request);
         while let Some((field, value)) = reader.field()? {
-            if let (1, Value::Bytes(resource_metrics)) = (field, value) {
+            if let (1, WireValue::Bytes(resource_metrics)) = (field, value) {
                 self.resource_metrics(resource_metrics)?;
             }
         }
@@ -482,21 +482,21 @@ impl<B: SampleBuilder> Walk<'_, B> {
     /// metrics of each of its scopes (field 2), in any order.
     fn resource_metrics(&mut self, bytes: &[u8]) -> Result<(), OtlpError> {
         let mut resource: &[u8] = &[];
-        let mut reader = Reader::new(bytes);
+        let mut reader = WireReader::new(bytes);
         while let Some((field, value)) = reader.field()? {
-            if let (1, Value::Bytes(found)) = (field, value) {
+            if let (1, WireValue::Bytes(found)) = (field, value) {
                 resource = found;
             }
         }
         let resource = ResourceLabels::new(resource, self.options)?;
-        let mut reader = Reader::new(bytes);
+        let mut reader = WireReader::new(bytes);
         while let Some((field, value)) = reader.field()? {
-            let (2, Value::Bytes(scope_metrics)) = (field, value) else {
+            let (2, WireValue::Bytes(scope_metrics)) = (field, value) else {
                 continue;
             };
-            let mut metrics = Reader::new(scope_metrics);
+            let mut metrics = WireReader::new(scope_metrics);
             while let Some((field, value)) = metrics.field()? {
-                if let (2, Value::Bytes(metric)) = (field, value) {
+                if let (2, WireValue::Bytes(metric)) = (field, value) {
                     self.metric(&resource, metric)?;
                 }
             }
@@ -512,12 +512,12 @@ impl<B: SampleBuilder> Walk<'_, B> {
         let mut name = "";
         let mut data = None;
         let mut metadata = Vec::new();
-        let mut reader = Reader::new(bytes);
+        let mut reader = WireReader::new(bytes);
         while let Some((field, value)) = reader.field()? {
             match (field, value) {
-                (1, Value::Bytes(text)) => name = utf8(text)?,
-                (5 | 7 | 9 | 10 | 11, Value::Bytes(found)) => data = Some((field, found)),
-                (12, Value::Bytes(key_value)) => metadata.push(key_value),
+                (1, WireValue::Bytes(text)) => name = utf8(text)?,
+                (5 | 7 | 9 | 10 | 11, WireValue::Bytes(found)) => data = Some((field, found)),
+                (12, WireValue::Bytes(key_value)) => metadata.push(key_value),
                 _ => {}
             }
         }
@@ -544,15 +544,15 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 .map_or(name, |(source, _)| source);
             // Room for one series a point, as a collector sends them.
             let mut points = 0;
-            let mut reader = Reader::new(data);
+            let mut reader = WireReader::new(data);
             while let Some((field, _)) = reader.field()? {
                 points += usize::from(field == 1);
             }
             self.decoded.view_metrics[view].series.reserve(points);
             self.series_of_state.reserve(points);
-            let mut reader = Reader::new(data);
+            let mut reader = WireReader::new(data);
             while let Some((field, value)) = reader.field()? {
-                if let (1, Value::Bytes(point)) = (field, value) {
+                if let (1, WireValue::Bytes(point)) = (field, value) {
                     self.state_point(resource, name, source_metric, view, kind, point)?;
                 }
             }
@@ -560,9 +560,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
         }
         let delta_sum = field == 7 && {
             let mut temporality = 0;
-            let mut reader = Reader::new(data);
+            let mut reader = WireReader::new(data);
             while let Some((field, value)) = reader.field()? {
-                if let (2, Value::Varint(found)) = (field, value) {
+                if let (2, WireValue::Varint(found)) = (field, value) {
                     temporality = found;
                 }
             }
@@ -578,9 +578,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
             ],
         };
         let mut previous = None;
-        let mut reader = Reader::new(data);
+        let mut reader = WireReader::new(data);
         while let Some((field, value)) = reader.field()? {
-            let (1, Value::Bytes(point)) = (field, value) else {
+            let (1, WireValue::Bytes(point)) = (field, value) else {
                 continue;
             };
             if delta_sum {
@@ -631,10 +631,10 @@ impl<B: SampleBuilder> Walk<'_, B> {
         let mut attributes_start = None;
         let mut attributes_end = 0;
         let mut contiguous = true;
-        let mut reader = Reader::new(point);
+        let mut reader = WireReader::new(point);
         while let Some((field, value)) = reader.field()? {
             match (field, value) {
-                (field, Value::Bytes(_)) if field == attributes_field => {
+                (field, WireValue::Bytes(_)) if field == attributes_field => {
                     match attributes_start {
                         None => attributes_start = Some(reader.field_start),
                         Some(_) if reader.field_start != attributes_end => contiguous = false,
@@ -642,16 +642,16 @@ impl<B: SampleBuilder> Walk<'_, B> {
                     }
                     attributes_end = reader.position;
                 }
-                (3, Value::Fixed64(found)) => time_nanos = found,
-                (field, Value::Varint(found)) if field == flags_field => flags = found,
-                (4, Value::Fixed64(bits)) if kind == PointKind::Number => {
+                (3, WireValue::Fixed64(found)) => time_nanos = found,
+                (field, WireValue::Varint(found)) if field == flags_field => flags = found,
+                (4, WireValue::Fixed64(bits)) if kind == PointKind::Number => {
                     number = f64::from_bits(bits)
                 }
-                (6, Value::Fixed64(bits)) if kind == PointKind::Number => {
+                (6, WireValue::Fixed64(bits)) if kind == PointKind::Number => {
                     number = bits as i64 as f64
                 }
-                (4, Value::Fixed64(found)) => count = found,
-                (5, Value::Fixed64(bits)) => sum = Some(f64::from_bits(bits)),
+                (4, WireValue::Fixed64(found)) => count = found,
+                (5, WireValue::Fixed64(bits)) => sum = Some(f64::from_bits(bits)),
                 _ => {}
             }
         }
@@ -678,9 +678,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
                 // their concatenation.
                 *previous = None;
                 let mut joined = Vec::new();
-                let mut reader = Reader::new(point);
+                let mut reader = WireReader::new(point);
                 while let Some((field, value)) = reader.field()? {
-                    if let (field, Value::Bytes(_)) = (field, value) {
+                    if let (field, WireValue::Bytes(_)) = (field, value) {
                         if field == attributes_field {
                             joined.extend_from_slice(&point[reader.field_start..reader.position]);
                         }
@@ -754,9 +754,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
             return Ok(Some(series));
         }
         let mut pairs = Vec::new();
-        let mut reader = Reader::new(attributes);
+        let mut reader = WireReader::new(attributes);
         while let Some((_, value)) = reader.field()? {
-            if let Value::Bytes(attribute) = value {
+            if let WireValue::Bytes(attribute) = value {
                 pairs.push(key_value(attribute)?);
             }
         }
@@ -844,10 +844,10 @@ impl<B: SampleBuilder> Walk<'_, B> {
         key.extend_from_slice(&resource.key_prefix);
         key.extend_from_slice(&(source_metric.len() as u32).to_le_bytes());
         key.extend_from_slice(source_metric.as_bytes());
-        let mut reader = Reader::new(point);
+        let mut reader = WireReader::new(point);
         while let Some((field, value)) = reader.field()? {
             match (field, value) {
-                (field, Value::Bytes(attribute)) if field == attributes_field => {
+                (field, WireValue::Bytes(attribute)) if field == attributes_field => {
                     match key_value(attribute)? {
                         (STATE_ATTRIBUTE, AttributeValue::Bytes(bytes)) => framed = Some(bytes),
                         (STATE_ATTRIBUTE, _) => {
@@ -859,9 +859,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
                         _ => key.extend_from_slice(&point[reader.field_start..reader.position]),
                     }
                 }
-                (2, Value::Fixed64(found)) => start_nanos = found,
-                (3, Value::Fixed64(found)) => time_nanos = found,
-                (field, Value::Varint(found)) if field == flags_field => flags = found,
+                (2, WireValue::Fixed64(found)) => start_nanos = found,
+                (3, WireValue::Fixed64(found)) => time_nanos = found,
+                (field, WireValue::Varint(found)) if field == flags_field => flags = found,
                 _ => {}
             }
         }
@@ -883,9 +883,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
             Some(handle) => handle,
             None => {
                 let mut pairs = Vec::new();
-                let mut reader = Reader::new(point);
+                let mut reader = WireReader::new(point);
                 while let Some((field, value)) = reader.field()? {
-                    if let (field, Value::Bytes(attribute)) = (field, value) {
+                    if let (field, WireValue::Bytes(attribute)) = (field, value) {
                         if field == attributes_field {
                             let pair = key_value(attribute)?;
                             if pair.0 != STATE_ATTRIBUTE {
@@ -952,11 +952,11 @@ fn is_sketch_payload(key: &str, value: &AttributeValue) -> bool {
 fn key_value(bytes: &[u8]) -> Result<(&str, AttributeValue<'_>), OtlpError> {
     let mut key = "";
     let mut value = AttributeValue::Other;
-    let mut reader = Reader::new(bytes);
+    let mut reader = WireReader::new(bytes);
     while let Some((field, found)) = reader.field()? {
         match (field, found) {
-            (1, Value::Bytes(text)) => key = utf8(text)?,
-            (2, Value::Bytes(any_value)) => value = attribute_value(any_value)?,
+            (1, WireValue::Bytes(text)) => key = utf8(text)?,
+            (2, WireValue::Bytes(any_value)) => value = attribute_value(any_value)?,
             _ => {}
         }
     }
@@ -968,14 +968,14 @@ fn key_value(bytes: &[u8]) -> Result<(&str, AttributeValue<'_>), OtlpError> {
 /// `Other`.
 fn attribute_value(bytes: &[u8]) -> Result<AttributeValue<'_>, OtlpError> {
     let mut value = AttributeValue::Other;
-    let mut reader = Reader::new(bytes);
+    let mut reader = WireReader::new(bytes);
     while let Some((field, found)) = reader.field()? {
         value = match (field, found) {
-            (1, Value::Bytes(text)) => AttributeValue::String(utf8(text)?),
-            (2, Value::Varint(boolean)) => AttributeValue::Bool(boolean != 0),
-            (3, Value::Varint(integer)) => AttributeValue::Int(integer as i64),
-            (4, Value::Fixed64(bits)) => AttributeValue::Double(f64::from_bits(bits)),
-            (7, Value::Bytes(bytes)) => AttributeValue::Bytes(bytes),
+            (1, WireValue::Bytes(text)) => AttributeValue::String(utf8(text)?),
+            (2, WireValue::Varint(boolean)) => AttributeValue::Bool(boolean != 0),
+            (3, WireValue::Varint(integer)) => AttributeValue::Int(integer as i64),
+            (4, WireValue::Fixed64(bits)) => AttributeValue::Double(f64::from_bits(bits)),
+            (7, WireValue::Bytes(bytes)) => AttributeValue::Bytes(bytes),
             _ => AttributeValue::Other,
         };
     }
@@ -1012,7 +1012,7 @@ fn series_labels(
 /// How an OTLP/HTTP request's body is encoded, by its `Content-Type`; the
 /// reply is encoded the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Encoding {
+pub(crate) enum Encoding {
     /// `application/x-protobuf`, and any other or no content type.
     Protobuf,
     /// `application/json`.
@@ -1020,7 +1020,7 @@ pub enum Encoding {
 }
 
 impl Encoding {
-    pub fn of_content_type(content_type: Option<&str>) -> Self {
+    pub(crate) fn of_content_type(content_type: Option<&str>) -> Self {
         let media_type = content_type
             .and_then(|value| value.split(';').next())
             .map(str::trim);
@@ -1031,7 +1031,7 @@ impl Encoding {
         }
     }
 
-    pub fn content_type(self) -> &'static str {
+    pub(crate) fn content_type(self) -> &'static str {
         match self {
             Encoding::Protobuf => "application/x-protobuf",
             Encoding::Json => "application/json",
@@ -1043,7 +1043,7 @@ impl Encoding {
 /// `ExportMetricsServiceResponse`, with `partial_success` set to
 /// `rejected_points` and `message` when points were rejected, as OTLP/HTTP
 /// asks. The empty message (no `partial_success`) is no bytes.
-pub fn export_response_body(rejected_points: u64, message: Option<&str>) -> Vec<u8> {
+pub(crate) fn export_response_body(rejected_points: u64, message: Option<&str>) -> Vec<u8> {
     use proto::collector::metrics::v1::{
         ExportMetricsPartialSuccess, ExportMetricsServiceResponse,
     };
@@ -1065,7 +1065,7 @@ pub struct Status {
 
 /// The body of a 4xx or 5xx reply: a `Status` with `message`, encoded as
 /// the request was.
-pub fn status_body(encoding: Encoding, message: &str) -> Vec<u8> {
+pub(crate) fn status_body(encoding: Encoding, message: &str) -> Vec<u8> {
     match encoding {
         Encoding::Protobuf => Status {
             message: message.to_string(),

@@ -1,26 +1,30 @@
 //! ClickHouse's HTTP interface as the data plane speaks it, on ASAPQuery's
 //! route (`/clickhouse/query`): the query, TabSeparated result
-//! bodies, and the [`fallback`] client that sends a query the data plane
-//! does not answer to a ClickHouse server, and the routes ([`router`]) over
-//! the query engine. An adapter: it depends on the query engine only.
+//! bodies, and the [`ClickHouseHttpFallback`] client that sends a query the
+//! data plane does not answer to a ClickHouse server, and the routes
+//! ([`router`]) over the query engine. An adapter: it depends on the query
+//! engine only.
+
+#![warn(unreachable_pub)]
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
 
 use query_engine::{QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect, TableValue};
 
-pub mod fallback;
+mod fallback;
 mod routes;
 
+pub use fallback::ClickHouseHttpFallback;
 pub use routes::router;
 
 /// The request has no query (400).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("missing parameter \"query\"")]
-pub struct MissingQuery;
+pub(crate) struct MissingQuery;
 
 /// The `Content-Type` of a TabSeparated body, as ClickHouse sends it.
-pub const TAB_SEPARATED_CONTENT_TYPE: &str = "text/tab-separated-values; charset=UTF-8";
+pub(crate) const TAB_SEPARATED_CONTENT_TYPE: &str = "text/tab-separated-values; charset=UTF-8";
 
 /// The ClickHouse SQL query of a request, evaluated at `now_ms` (ClickHouse
 /// queries name no evaluation time). As ClickHouse reads it: the `query`
@@ -28,7 +32,7 @@ pub const TAB_SEPARATED_CONTENT_TYPE: &str = "text/tab-separated-values; charset
 /// when there is one (an `INSERT`'s data); else the `query` parameter of
 /// a form body (`content_type` `application/x-www-form-urlencoded`); else
 /// the whole body (the ClickHouse HTTP interface's plain SQL `POST`).
-pub fn parse_query(
+pub(crate) fn parse_query(
     url_query: Option<&str>,
     content_type: Option<&str>,
     body: &[u8],
@@ -61,7 +65,7 @@ pub fn parse_query(
 /// and the URL query's `user` and `password` parameters as
 /// `X-ClickHouse-User` and `X-ClickHouse-Key` (the fallback sends its own
 /// URL, so URL parameters would not reach ClickHouse).
-pub fn credential_headers(
+pub(crate) fn credential_headers(
     url_query: Option<&str>,
     header: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
@@ -90,7 +94,7 @@ pub fn credential_headers(
 /// `default_format` or its `X-ClickHouse-Format` header (`header` reads a
 /// header by its lowercase name); `None` for ClickHouse's default,
 /// TabSeparated. A `FORMAT` clause is part of the query text.
-pub fn requested_format(
+pub(crate) fn requested_format(
     url_query: Option<&str>,
     header: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
@@ -103,7 +107,7 @@ pub fn requested_format(
 
 /// Whether `format` names TabSeparated, the format [`tab_separated`]
 /// writes.
-pub fn is_tab_separated(format: &str) -> bool {
+pub(crate) fn is_tab_separated(format: &str) -> bool {
     ["TabSeparated", "TSV"]
         .iter()
         .any(|name| format.eq_ignore_ascii_case(name))
@@ -112,7 +116,7 @@ pub fn is_tab_separated(format: &str) -> bool {
 /// A result a TabSeparated body cannot hold (a range or a scalar).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("a ClickHouse response cannot hold a {0} result")]
-pub struct UnsupportedResult(&'static str);
+pub(crate) struct UnsupportedResult(&'static str);
 
 /// `result` in ClickHouse's default format, TabSeparated: one line per row,
 /// values separated by tabs, with `\`, tab, newline, carriage return and
@@ -120,7 +124,7 @@ pub struct UnsupportedResult(&'static str);
 /// writes its rows; an instant vector one row per series: its label values
 /// (every label any series has, by name; empty where it has none), then its
 /// value.
-pub fn tab_separated(result: &QueryResult) -> Result<Vec<u8>, UnsupportedResult> {
+pub(crate) fn tab_separated(result: &QueryResult) -> Result<Vec<u8>, UnsupportedResult> {
     let mut body = Vec::new();
     match result {
         QueryResult::Table(table) => {

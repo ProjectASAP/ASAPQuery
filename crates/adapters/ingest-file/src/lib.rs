@@ -23,6 +23,8 @@
 //! order. An error stops the read: the batches already sent stay sent.
 //! [`ingest_file`] ingests a file into the installed ingest engine.
 
+#![warn(unreachable_pub)]
+
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -122,7 +124,7 @@ impl std::error::Error for FileIngestError {}
 
 /// Reads `source` into `builder`'s samples, handing each batch to `send`;
 /// an `Err` from `send` stops the read with that reason.
-pub fn read_file<B: SampleBuilder>(
+pub(crate) fn read_file<B: SampleBuilder>(
     source: &FileSource,
     builder: &mut B,
     mut send: impl FnMut(Vec<B::Sample>) -> Result<(), String>,

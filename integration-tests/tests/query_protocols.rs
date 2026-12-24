@@ -20,7 +20,7 @@ use axum::Router;
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use query_clickhouse_http::fallback::ClickHouseHttpFallback;
+use query_clickhouse_http::ClickHouseHttpFallback;
 use query_engine::EXECUTION_HEADER;
 use serde_json::{json, Value};
 use tower::ServiceExt;

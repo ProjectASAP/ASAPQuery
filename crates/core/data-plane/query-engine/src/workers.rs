@@ -11,7 +11,7 @@ use crate::AnswerSource;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use common::PlanId;
 use self_instrumentation::Timer;
-use storage_engine::store::PublishedStore;
+use storage_engine::PublishedStore;
 use tokio::sync::oneshot;
 
 use crate::Answer;
@@ -105,7 +105,7 @@ impl InstalledQueries {
         let started = std::time::Instant::now();
         let metrics = self.compiled.metrics_index(query);
         // Every step reads the same snapshot, so the raw data they share is
-        // converted once ([`storage_engine::store::RawReads`]).
+        // converted once ([`storage_engine::RawReads`]).
         let snapshot = self.snapshot();
         // The steps the result cache answers; only the others run.
         let cached: Vec<(i64, Option<Answer>)> = times_ms

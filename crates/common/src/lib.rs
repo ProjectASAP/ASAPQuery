@@ -4,6 +4,8 @@
 //! an owner lives in that crate: the query types in `query_engine`, the
 //! sample builder and collector view metrics in `ingest_engine`.
 
+#![warn(unreachable_pub)]
+
 mod plan;
 mod summary_state;
 

@@ -28,7 +28,6 @@ use ingest_engine::collector::CollectorViewOptions;
 use ingest_engine::declared_signs;
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::{IngestionOptions, RawMetrics};
-use storage_engine::persist::ViewRead;
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(Parser)]
@@ -232,8 +231,8 @@ struct Args {
     view_segment_ms: i64,
     /// How cold view windows are read: `mmap` (sealed segments mapped) or
     /// `pread`.
-    #[arg(long, value_enum, default_value_t = ViewRead::Mmap)]
-    view_read: ViewRead,
+    #[arg(long, value_enum, default_value_t = ViewReadFlag::Mmap)]
+    view_read: ViewReadFlag,
     /// On SIGTERM or SIGINT, how long the shutdown may take in all: the
     /// refreshed windows still queued are written and synced, then the
     /// servers finish the requests in flight. Past it the data plane exits
@@ -290,6 +289,25 @@ struct IngestFileArgs {
     /// Rows handed to the engine at once (0 is 1).
     #[arg(long, default_value_t = 1000, requires = "ingest_file")]
     ingest_batch_size: usize,
+}
+
+/// `--view-read`'s values: the storage engine's `ViewRead`.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ViewReadFlag {
+    /// Sealed segments mapped, each fragment decompressed from the
+    /// mapping; the active segment read with `pread`.
+    Mmap,
+    /// Every fragment read with `pread` into a buffer.
+    Pread,
+}
+
+impl From<ViewReadFlag> for storage_engine::ViewRead {
+    fn from(flag: ViewReadFlag) -> Self {
+        match flag {
+            ViewReadFlag::Mmap => Self::Mmap,
+            ViewReadFlag::Pread => Self::Pread,
+        }
+    }
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -422,7 +440,7 @@ async fn main() -> anyhow::Result<()> {
                 view_cache_max_bytes: args.view_cache_max_bytes,
                 view_cache_idle_ms: args.view_cache_idle_ms,
                 view_segment_ms: args.view_segment_ms,
-                view_read: args.view_read,
+                view_read: args.view_read.into(),
                 precompute_mode: args.precompute_mode,
                 precompute_memory_budget_bytes: args.precompute_memory_budget_bytes,
                 push_batching: ingest_engine::push::MorselBatching {
@@ -447,7 +465,7 @@ async fn main() -> anyhow::Result<()> {
         .with_forward_timeout(forward_timeout)
         .with_otlp_label_options(otlp_label_options);
     if let Some(url) = &args.clickhouse_url {
-        let fallback = query_clickhouse_http::fallback::ClickHouseHttpFallback::new(
+        let fallback = query_clickhouse_http::ClickHouseHttpFallback::new(
             url,
             &args.clickhouse_database,
             forward_timeout,

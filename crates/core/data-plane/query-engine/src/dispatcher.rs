@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use common::{InstallError, InstalledPlan, PlanId};
-use storage_engine::store::PublishedStore;
+use storage_engine::PublishedStore;
 
 use crate::sql_window::WindowedSql;
 use crate::workers::InstalledQueries;

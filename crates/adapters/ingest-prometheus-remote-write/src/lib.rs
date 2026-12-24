@@ -10,17 +10,19 @@
 //! [`router`] serves `POST /api/v1/write` over the installed ingest
 //! engine, decoding with its interning builder ([`decode_samples`]).
 
+#![warn(unreachable_pub)]
+
 use ingest_engine::SampleBuilder;
 use prost::Message;
 
 mod routes;
-pub mod series_cache;
-pub mod wire;
+mod series_cache;
+mod wire;
 
 pub use routes::{decode_samples, refusal, router, write_reply};
-
-use series_cache::SeriesCache;
-use wire::{Reader, Value};
+// The protobuf wire reader and series cache, shared with the OTLP adapter.
+pub use series_cache::SeriesCache;
+pub use wire::{WireReader, WireValue};
 
 #[derive(Clone, PartialEq, Message)]
 pub struct WriteRequest {
@@ -171,9 +173,9 @@ fn decode_request<B: SampleBuilder>(
     // Room for one sample per 40 encoded bytes: a sender's one-sample
     // series take 60 to 150, so this grows only for tiny label sets.
     let mut samples = Vec::with_capacity(request.len() / 40);
-    let mut reader = Reader::new(request);
+    let mut reader = WireReader::new(request);
     while let Some((field, value)) = reader.field()? {
-        if let (1, Value::Bytes(series)) = (field, value) {
+        if let (1, WireValue::Bytes(series)) = (field, value) {
             decode_series(series, cache, &mut samples, limits)?;
         }
     }
@@ -229,7 +231,7 @@ fn decode_series<B: SampleBuilder>(
     let mut labels_start = None;
     let mut labels_end = 0;
     let mut contiguous = true;
-    let mut reader = Reader::new(series);
+    let mut reader = WireReader::new(series);
     // Senders write the labels first: skip over them by their one-byte
     // tag and short length, leaving anything else to the general walk.
     while let Some(end) = short_label_end(series, reader.position) {
@@ -238,7 +240,7 @@ fn decode_series<B: SampleBuilder>(
         labels_end = end;
     }
     while let Some((field, value)) = reader.field()? {
-        if let (1, Value::Bytes(_)) = (field, value) {
+        if let (1, WireValue::Bytes(_)) = (field, value) {
             match labels_start {
                 None => labels_start = Some(reader.field_start),
                 Some(_) if reader.field_start != labels_end => contiguous = false,
@@ -260,9 +262,9 @@ fn decode_series<B: SampleBuilder>(
             // Rare: labels interleaved with other fields; key by their
             // concatenation.
             let mut key = Vec::new();
-            let mut reader = Reader::new(series);
+            let mut reader = WireReader::new(series);
             while let Some((field, value)) = reader.field()? {
-                if let (1, Value::Bytes(_)) = (field, value) {
+                if let (1, WireValue::Bytes(_)) = (field, value) {
                     key.extend_from_slice(&series[reader.field_start..reader.position]);
                 }
             }
@@ -299,9 +301,9 @@ fn push_samples<B: SampleBuilder>(
     samples: &mut Vec<B::Sample>,
     limits: &Limits,
 ) -> Result<(), RemoteWriteError> {
-    let mut reader = Reader::new(fields);
+    let mut reader = WireReader::new(fields);
     while let Some((field, value)) = reader.field()? {
-        let (2, Value::Bytes(sample)) = (field, value) else {
+        let (2, WireValue::Bytes(sample)) = (field, value) else {
             continue;
         };
         if samples.len() >= limits.max_samples {
@@ -347,11 +349,11 @@ fn sample_fast(sample: &[u8]) -> Option<(i64, f64)> {
 #[inline]
 fn sample_generic(sample: &[u8]) -> Result<(i64, f64), RemoteWriteError> {
     let (mut timestamp_ms, mut value) = (0i64, 0f64);
-    let mut fields = Reader::new(sample);
+    let mut fields = WireReader::new(sample);
     while let Some((field, field_value)) = fields.field()? {
         match (field, field_value) {
-            (1, Value::Fixed64(bits)) => value = f64::from_bits(bits),
-            (2, Value::Varint(raw)) => timestamp_ms = raw as i64,
+            (1, WireValue::Fixed64(bits)) => value = f64::from_bits(bits),
+            (2, WireValue::Varint(raw)) => timestamp_ms = raw as i64,
             _ => {}
         }
     }
@@ -395,19 +397,21 @@ fn parse_labels<S>(
     intern: impl FnOnce(&[(&str, &str)]) -> S,
 ) -> Result<S, RemoteWriteError> {
     let mut pairs: Vec<(&str, &str)> = Vec::new();
-    let mut reader = Reader::new(key);
+    let mut reader = WireReader::new(key);
     while let Some((_, value)) = reader.field()? {
-        let Value::Bytes(label) = value else { continue };
+        let WireValue::Bytes(label) = value else {
+            continue;
+        };
         let (mut name, mut text) = ("", "");
-        let mut fields = Reader::new(label);
+        let mut fields = WireReader::new(label);
         let utf8 = |bytes| {
             std::str::from_utf8(bytes)
                 .map_err(|e| RemoteWriteError::Protobuf(format!("label is not UTF-8: {e}")))
         };
         while let Some((field, field_value)) = fields.field()? {
             match (field, field_value) {
-                (1, Value::Bytes(bytes)) => name = utf8(bytes)?,
-                (2, Value::Bytes(bytes)) => text = utf8(bytes)?,
+                (1, WireValue::Bytes(bytes)) => name = utf8(bytes)?,
+                (2, WireValue::Bytes(bytes)) => text = utf8(bytes)?,
                 _ => {}
             }
         }

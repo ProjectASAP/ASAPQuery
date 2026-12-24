@@ -12,7 +12,7 @@ use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::stages::ValueSign;
 use asap_executor::planner::workload::bounds::declared_sign;
 use asap_executor::planner::workload::{DataWorkload, PlanningWorkload, PrometheusMetricType};
-use storage_engine::store::RawSample;
+use storage_engine::RawSample;
 
 /// The data workload of `workload`, the workload `plan` was planned from:
 /// `Err` when the plan's queries are not the workload's (the plan keeps
@@ -72,7 +72,7 @@ pub(crate) struct DeclaredSigns {
 impl DeclaredSigns {
     pub(crate) fn new(plan: &InstallablePlan, data: &DataWorkload) -> Self {
         let mut signs = Self::default();
-        for metric in storage_engine::store::scanned_metrics(&plan.dag.nodes) {
+        for metric in storage_engine::scanned_metrics(&plan.dag.nodes) {
             let Some((facts, _)) = data.series_facts(&metric) else {
                 tracing::warn!(%metric, "the plan reads a metric the data workload has no facts for: its sign is not checked");
                 continue;
@@ -193,7 +193,7 @@ mod tests {
 
     fn sample(metric: &str, value: f64) -> RawSample {
         RawSample {
-            labels: storage_engine::series_ids::intern_pairs(&[("__name__", metric)]),
+            labels: storage_engine::intern_pairs(&[("__name__", metric)]),
             timestamp_ms: 1_000,
             value,
         }

@@ -6,7 +6,7 @@
 use crate::RemoteWriteError;
 
 /// One protobuf field value.
-pub enum Value<'a> {
+pub enum WireValue<'a> {
     Varint(u64),
     Fixed64(u64),
     Bytes(&'a [u8]),
@@ -14,7 +14,7 @@ pub enum Value<'a> {
 }
 
 /// A protobuf reader over borrowed bytes.
-pub struct Reader<'a> {
+pub struct WireReader<'a> {
     bytes: &'a [u8],
     /// Where the next field starts.
     pub position: usize,
@@ -22,7 +22,7 @@ pub struct Reader<'a> {
     pub field_start: usize,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> WireReader<'a> {
     #[inline(always)]
     pub fn new(bytes: &'a [u8]) -> Self {
         Self {
@@ -65,7 +65,7 @@ impl<'a> Reader<'a> {
 
     /// The next field number and value; `None` at the end.
     #[inline(always)]
-    pub fn field(&mut self) -> Result<Option<(u64, Value<'a>)>, RemoteWriteError> {
+    pub fn field(&mut self) -> Result<Option<(u64, WireValue<'a>)>, RemoteWriteError> {
         if self.position == self.bytes.len() {
             return Ok(None);
         }
@@ -76,18 +76,18 @@ impl<'a> Reader<'a> {
             return Err(Self::error("field number 0"));
         }
         let value = match tag & 7 {
-            0 => Value::Varint(self.varint()?),
-            1 => Value::Fixed64(u64::from_le_bytes(
+            0 => WireValue::Varint(self.varint()?),
+            1 => WireValue::Fixed64(u64::from_le_bytes(
                 self.take(8)?.try_into().expect("8 bytes"),
             )),
             2 => {
                 let len =
                     usize::try_from(self.varint()?).map_err(|_| Self::error("length too large"))?;
-                Value::Bytes(self.take(len)?)
+                WireValue::Bytes(self.take(len)?)
             }
             5 => {
                 self.take(4)?;
-                Value::Fixed32
+                WireValue::Fixed32
             }
             wire => return Err(Self::error(&format!("unsupported wire type {wire}"))),
         };
@@ -106,12 +106,12 @@ fn varint_slow(bytes: &[u8], mut position: usize) -> Result<(u64, usize), Remote
     for shift in (0..64).step_by(7) {
         let byte = *bytes
             .get(position)
-            .ok_or_else(|| Reader::error("truncated varint"))?;
+            .ok_or_else(|| WireReader::error("truncated varint"))?;
         position += 1;
         value |= u64::from(byte & 0x7f) << shift;
         if byte < 0x80 {
             return Ok((value, position));
         }
     }
-    Err(Reader::error("varint too long"))
+    Err(WireReader::error("varint too long"))
 }

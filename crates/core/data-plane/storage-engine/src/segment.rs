@@ -95,7 +95,7 @@ const DESCRIPTOR_BYTES: usize = 40;
 const ZSTD_LEVEL: i32 = 1;
 
 /// How a cold window's fragment is read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewRead {
     /// Sealed segments mapped, each fragment decompressed from the
     /// mapping; the active segment read with `pread`.
@@ -212,7 +212,7 @@ impl Drop for Mapping {
 /// mapping. Shared by the persist thread writing it and every window
 /// location in it; the file stays open (and readable after an unlink) until
 /// the last holder drops it.
-pub struct Segment {
+pub(crate) struct Segment {
     path: PathBuf,
     file: File,
     /// Bytes of whole frames written.
@@ -420,17 +420,13 @@ impl Segment {
         )))
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
     /// Bytes of whole frames written.
-    pub fn len(&self) -> u64 {
+    pub(crate) fn len(&self) -> u64 {
         self.len.load(Ordering::SeqCst)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     pub(crate) fn is_sealed(&self) -> bool {
@@ -450,7 +446,8 @@ impl Segment {
     }
 
     /// Whether its pages were advised cold.
-    pub fn is_cold(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_cold(&self) -> bool {
         self.cold.load(Ordering::SeqCst)
     }
 
@@ -776,7 +773,7 @@ impl WindowLocation {
         }
     }
 
-    /// Its record's revision ([`RecordHead::revision`]).
+    /// Its record's revision (`RecordHead::revision`).
     pub fn revision(&self) -> u64 {
         self.revision
     }

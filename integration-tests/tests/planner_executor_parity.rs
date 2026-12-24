@@ -53,7 +53,7 @@ use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use planner::{plan_workload, DeploymentInputs, SqlTable};
 use query_engine::EXECUTION_HEADER;
 use serde_json::Value as Json;
-use storage_engine::store::stored_metric;
+use storage_engine::stored_metric;
 use tower::ServiceExt;
 
 /// The evaluation time: a whole hour in the past, on every window grid.
@@ -1056,7 +1056,7 @@ fn shapes(views: &BTreeMap<String, Vec<StoredWindow>>) -> BTreeMap<String, Vec<W
 
 /// Each view's windows within its retention of its newest window: those
 /// ending less than `retention_ms` before it, and the newest itself (the
-/// windows the store keeps by retention, `storage_engine::store`'s
+/// windows the store keeps by retention, the storage engine's
 /// `oldest_kept_end`). Both data planes must hold exactly these: no window
 /// that recent is skipped as expired or evicted. Older windows leave the
 /// store lazily (at the view's next append), and a narrower level is held

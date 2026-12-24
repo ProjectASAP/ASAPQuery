@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use storage_engine::series_ids::intern_pairs;
+use storage_engine::intern_pairs;
 
 fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs

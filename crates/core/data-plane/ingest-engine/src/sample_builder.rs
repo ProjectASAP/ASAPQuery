@@ -2,8 +2,7 @@
 //! protocol into the caller's series and samples through it. The engine's
 //! own builder, [`InterningSampleBuilder`], decodes into its samples.
 
-use storage_engine::series_ids::{intern_pairs, Series};
-use storage_engine::store::RawSample;
+use storage_engine::{intern_pairs, RawSample, Series};
 
 /// The caller's series and sample types, which an ingestion adapter's
 /// decoder decodes into: for example, a caller interns each series into its

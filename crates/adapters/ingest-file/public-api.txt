@@ -1,0 +1,33 @@
+pub mod ingest_file
+pub enum ingest_file::CsvTimestamps
+pub ingest_file::CsvTimestamps::Column(alloc::string::String)
+pub ingest_file::CsvTimestamps::Synthesized
+pub ingest_file::CsvTimestamps::Synthesized::start_ms: i64
+pub ingest_file::CsvTimestamps::Synthesized::step_ms: i64
+pub enum ingest_file::FileFormat
+pub ingest_file::FileFormat::Csv
+pub ingest_file::FileFormat::Csv::timestamps: ingest_file::CsvTimestamps
+pub ingest_file::FileFormat::JsonLines
+pub ingest_file::FileFormat::JsonLines::timestamp_col: alloc::string::String
+pub ingest_file::FileFormat::JsonLines::timestamp_unit: ingest_file::TimestampUnit
+pub enum ingest_file::TimestampUnit
+pub ingest_file::TimestampUnit::Millis
+pub ingest_file::TimestampUnit::Seconds
+impl core::str::traits::FromStr for ingest_file::TimestampUnit
+pub type ingest_file::TimestampUnit::Err = alloc::string::String
+pub fn ingest_file::TimestampUnit::from_str(&str) -> core::result::Result<Self, alloc::string::String>
+pub struct ingest_file::FileIngestError(pub alloc::string::String)
+impl core::error::Error for ingest_file::FileIngestError
+impl core::fmt::Display for ingest_file::FileIngestError
+pub fn ingest_file::FileIngestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ingest_file::FileRead
+pub ingest_file::FileRead::newest_timestamp_ms: core::option::Option<i64>
+pub ingest_file::FileRead::rows: u64
+pub struct ingest_file::FileSource
+pub ingest_file::FileSource::batch_size: usize
+pub ingest_file::FileSource::format: ingest_file::FileFormat
+pub ingest_file::FileSource::label_cols: alloc::vec::Vec<alloc::string::String>
+pub ingest_file::FileSource::metric_name: alloc::string::String
+pub ingest_file::FileSource::path: std::path::PathBuf
+pub ingest_file::FileSource::value_col: alloc::string::String
+pub async fn ingest_file::ingest_file(ingest_engine::engine::InstalledPrecompute, ingest_file::FileSource, bool) -> core::result::Result<ingest_file::FileRead, ingest_file::FileIngestError>

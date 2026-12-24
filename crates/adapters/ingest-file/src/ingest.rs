@@ -8,7 +8,7 @@ use ingest_engine::InterningSampleBuilder;
 
 use crate::{read_file, FileIngestError, FileRead, FileSource};
 
-/// Ingests a CSV or JSON-lines file ([`read_file`], each row's series
+/// Ingests a CSV or JSON-lines file (`read_file`, each row's series
 /// interned) into `ingest` through the path Remote Write requests take, one
 /// batch of rows at a time, a batch retried while the engine is busy where
 /// a request would get 503. A row breaking its

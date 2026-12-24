@@ -22,11 +22,11 @@ use reqwest::{Body, Method, StatusCode};
 /// The server's response to a forwarded request, as received: what the
 /// data plane sends back to its client.
 #[derive(Debug)]
-pub struct ForwardedResponse {
-    pub status: StatusCode,
+pub(crate) struct ForwardedResponse {
+    pub(crate) status: StatusCode,
     /// `None` when the server sent no `Content-Type`.
-    pub content_type: Option<HeaderValue>,
-    pub body: bytes::Bytes,
+    pub(crate) content_type: Option<HeaderValue>,
+    pub(crate) body: bytes::Bytes,
 }
 
 /// Sends requests to one Prometheus-compatible server.
@@ -67,7 +67,7 @@ impl PrometheusHttpFallback {
     /// `X-Scope-OrgID`), and returns the server's status, body and
     /// `Content-Type`. Errors: the server cannot be reached or its response
     /// cannot be read.
-    pub async fn forward(
+    pub(crate) async fn forward(
         &self,
         method: Method,
         path: &str,

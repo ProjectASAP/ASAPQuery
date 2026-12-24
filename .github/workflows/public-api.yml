@@ -1,0 +1,49 @@
+name: Public API
+
+# Each library crate's public API against its committed snapshot
+# (scripts/public-api.sh). A workflow of its own, not a job of MVP CI: it
+# needs a nightly toolchain, and the Planner update merges on MVP CI alone
+# (a Planner path in a snapshot may change with an update that may touch
+# only the two Cargo files).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-api:
+    name: Public API snapshots
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure private Cargo dependencies
+        env:
+          ASAP_CI_REPO_TOKEN: ${{ secrets.ASAP_CI_REPO_TOKEN }}
+        run: git config --global url."https://x-access-token:${ASAP_CI_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+
+      - name: Install the pinned nightly and cargo-public-api
+        run: scripts/public-api.sh --install
+
+      - name: Check public API snapshots
+        run: scripts/public-api.sh

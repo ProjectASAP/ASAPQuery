@@ -16,14 +16,11 @@ use ingest_engine::engine::{
 };
 use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
 use query_engine::workers::InstalledQueries;
-use query_engine::{QueryEngine, QueryOptions, QueryRunError};
+use query_engine::{QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
 use self_instrumentation::{
     Gauges, IngestionCounts, QueryMetrics, QueryTimeResultCounts, ResultCacheCounts, ViewTierGauges,
 };
-use storage_engine::persist::{plan_hash, ViewRead};
-use storage_engine::persist_pool::PersistOptions;
-use storage_engine::store::{PublishedStore, QueryTimeResults, ViewTier};
-use storage_engine::window_cache::WindowCache;
+use storage_engine::{plan_hash, PersistOptions, PublishedStore, ViewRead, ViewTier, WindowCache};
 
 use crate::installer::PlanInstaller;
 
@@ -98,7 +95,7 @@ pub struct EngineOptions {
     /// recently used are dropped first.
     pub result_cache_max_bytes: usize,
     /// Where the materialized views are persisted and loaded from at
-    /// startup ([`storage_engine::persist`]); `None`: kept in memory only.
+    /// startup ([`storage_engine::ViewFiles`]); `None`: kept in memory only.
     pub view_dir: Option<std::path::PathBuf>,
     /// How often the view files are synced to disk: a refreshed window is
     /// durable within this long. 0 syncs after every window.
@@ -214,7 +211,7 @@ impl Default for EngineOptions {
             view_sync_interval_ms: 5_000,
             view_cache_max_bytes: None,
             view_cache_idle_ms: None,
-            view_segment_ms: storage_engine::persist::DEFAULT_SEGMENT_MS,
+            view_segment_ms: storage_engine::DEFAULT_SEGMENT_MS,
             view_read: ViewRead::Mmap,
             cold_decode_delay_ms: 0,
             unpersistable_views: Vec::new(),
@@ -503,15 +500,15 @@ impl EngineOptions {
 /// with its budget (the option, else from the cgroup's `memory.max`, else
 /// none) and idle time.
 fn view_tier(options: &EngineOptions) -> ViewTier {
-    let cgroup = storage_engine::memory_budget::own_cgroup()
-        .and_then(|dir| storage_engine::memory_budget::read_cgroup(&dir).ok());
+    let cgroup =
+        storage_engine::own_cgroup().and_then(|dir| storage_engine::read_cgroup(&dir).ok());
     let other_pools = (options.result_cache_max_bytes + options.query_time_results_max_bytes)
         as u64
         + options.max_persist_backlog_bytes;
     let budget = options.view_cache_max_bytes.or_else(|| {
-        cgroup.as_ref().and_then(|cgroup| {
-            storage_engine::memory_budget::default_view_cache_budget(cgroup, other_pools)
-        })
+        cgroup
+            .as_ref()
+            .and_then(|cgroup| storage_engine::default_view_cache_budget(cgroup, other_pools))
     });
     let idle_ms = options
         .view_cache_idle_ms

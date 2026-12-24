@@ -32,7 +32,7 @@ use std::time::Instant;
 use ingest_prometheus_remote_write::decode_samples;
 use ingest_prometheus_remote_write::Limits;
 use self_instrumentation::thread_cpu_ns;
-use storage_engine::store::RawSample;
+use storage_engine::RawSample;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

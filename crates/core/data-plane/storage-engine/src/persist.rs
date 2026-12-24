@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::segment::FORMAT_VERSION;
 use crate::segment::{encode_fragment, RecordHead, Segment, SegmentHeader, SegmentTexts};
-pub use crate::segment::{ViewRead, WindowLocation};
+pub(crate) use crate::segment::{ViewRead, WindowLocation};
 
 /// The kernels whose sketch state is stored as ASAPv1 bytes, with what
 /// rebuilding one needs beyond the bytes.
@@ -118,7 +118,7 @@ pub struct Written {
     /// Where each persisted view's fragment of the window is, for reading
     /// it back cold.
     pub locations: Vec<(PhysicalASAPNodeId, WindowLocation)>,
-    /// Segments marked cold by this append ([`RetentionFiles::cool`]).
+    /// Segments marked cold by this append (`RetentionFiles::cool`).
     pub segments_marked_cold: u64,
 }
 

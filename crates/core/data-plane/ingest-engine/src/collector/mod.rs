@@ -56,10 +56,8 @@ use asap_executor::summary_kernels::factory::create_planner_accumulator;
 use asap_executor::values::{Batch, SchemaRef, StateColumn, Value};
 use asap_executor::AggregateCore;
 use self_instrumentation::Metrics;
-use storage_engine::persist::Asapv1Decoder;
-use storage_engine::series_ids::Series;
-use storage_engine::store::ColumnKind;
-use storage_engine::MAX_TIME_MS;
+use storage_engine::Asapv1Decoder;
+use storage_engine::{ColumnKind, Series, MAX_TIME_MS};
 
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
 
@@ -206,7 +204,7 @@ struct CollectorView {
     /// and the state are.
     schema: SchemaRef,
     state_column: usize,
-    /// Every other column, as [`storage_engine::store::column_kind`] reads it: the
+    /// Every other column, as [`storage_engine::column_kind`] reads it: the
     /// window end (`Time`), the series identity, and the labels it keeps
     /// beside it (a grouped query's chain keeps its grouping labels).
     columns: Vec<(usize, ColumnKind)>,
@@ -373,7 +371,7 @@ impl CollectorViews {
             let mut columns = Vec::new();
             let mut state_column = None;
             for (column, field) in schema.fields.iter().enumerate() {
-                match storage_engine::store::column_kind(&schema, column) {
+                match storage_engine::column_kind(&schema, column) {
                     Some(ColumnKind::Value) | None
                         if matches!(field.dtype, FieldDataType::Plain(_)) =>
                     {
@@ -435,7 +433,7 @@ impl CollectorViews {
                 .map(|(&id, view)| (view.group, id))
                 .collect(),
             views: installed,
-            max_future_ms: storage_engine::store::millis(max_future_ms),
+            max_future_ms: storage_engine::millis(max_future_ms),
             logged: Mutex::new(HashMap::new()),
         })
     }
@@ -674,7 +672,7 @@ impl CollectorViews {
             })
             .collect();
         let batch = Batch::try_new(view.schema.clone(), rows)
-            .and_then(storage_engine::segment::with_view_layout_states)
+            .and_then(storage_engine::with_view_layout_states)
             .map_err(|e| e.to_string())?;
         Ok(Computed::Ran(vec![(0, vec![batch])]))
     }
@@ -689,11 +687,11 @@ pub(crate) mod tests {
     use asap_executor::StateColumnUpdater;
     use asap_sketchlib::DdSketch;
     use planner::test_support::one_query_plan;
-    use storage_engine::store::ViewStore;
+    use storage_engine::ViewStore;
 
     use super::staging::StateSequences;
     use super::*;
-    use storage_engine::series_ids::intern_pairs;
+    use storage_engine::intern_pairs;
 
     use crate::ingestion::{IngestionOptions, RawMetrics};
 

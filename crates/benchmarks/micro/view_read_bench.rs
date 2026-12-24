@@ -23,7 +23,7 @@ use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::{DDSketchAccumulator, DatasketchesKLLAccumulator};
 use asap_executor::values::{Batch, Value};
 use asap_executor::AggregateCore;
-use storage_engine::persist::{ViewFiles, ViewRead};
+use storage_engine::{ViewFiles, ViewRead};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

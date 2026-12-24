@@ -34,8 +34,8 @@ use axum::Router;
 use engine::{EngineHandle, EngineOptions};
 use ingest_engine::engine::IngestError;
 use ingest_engine::raw_forward;
-use query_clickhouse_http::fallback::ClickHouseHttpFallback;
-use query_prometheus_http::fallback::PrometheusHttpFallback;
+use query_clickhouse_http::ClickHouseHttpFallback;
+use query_prometheus_http::PrometheusHttpFallback;
 
 /// How long a forwarded query may take by default, matching Prometheus's
 /// default `--query.timeout` of two minutes.

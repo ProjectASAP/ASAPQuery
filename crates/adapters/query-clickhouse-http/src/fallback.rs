@@ -40,7 +40,7 @@ impl ClickHouseHttpFallback {
     /// The same server's client that sends every query by `GET`, the
     /// query in the URL, so ClickHouse applies its rule for a `GET`: the
     /// query runs read-only.
-    pub fn by_get(&self) -> Self {
+    pub(crate) fn by_get(&self) -> Self {
         Self {
             query_url: self.query_url.clone(),
             by_get: true,

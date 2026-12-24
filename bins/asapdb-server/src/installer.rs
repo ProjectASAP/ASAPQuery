@@ -53,7 +53,7 @@ impl PlanInstaller {
 #[cfg(test)]
 mod tests {
     use query_engine::NotAnswered;
-    use storage_engine::store::PublishedStore;
+    use storage_engine::PublishedStore;
 
     use super::*;
     use crate::test_support;
