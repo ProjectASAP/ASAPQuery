@@ -17,9 +17,9 @@ Counter Example: two views hold the p50 of `t.value` over the last 5 minutes. We
 
 Goals:
 
-- Equal keys and equal time ranges always mean the same stored state.
+- Equal view ids and equal time ranges always mean the same stored state.
 - A store has one way to look up a view, which also works after a replan.
-- New summary types and operators need no change to the key, because the key hashes the whole sub-DAG.
+- Adding a new summary type or operator does not require adding a field to the view id.
 
 ## Concepts
 
@@ -29,23 +29,26 @@ Goals:
 - **State:** what is stored for a view for one time interval. It may be a
   summary, an exact accumulator state or a final value.
 - **Time range:** the actual interval of data, `(start, end]`, that a state
-  covers or a read asks for, such as (10:00, 10:01]. It is not part of the key:
-  one view has one key and many states, one per interval. Relative windows, such
-  as "last 5 minutes", are part of the view's definition and so of the key.
+  covers or a read asks for, such as (10:00, 10:01]. It is not part of the
+  view id: one view has one id and many states, one per interval. Relative
+  windows, such as "last 5 minutes", are part of the view's definition and so of
+  its id.
 - **Identity:** is this the same view, possibly in another plan? Decided by
-  equality of keys. One state is identified by its view's key and its time range.
+  equality of view ids. One state is identified by its view's id and its time
+  range.
 - **Matching:** can this view answer this query? Decided by comparing the
   view's properties with the query's requirements.
 
-The key handles identity only.
+The view id handles identity only.
 
 | | Identified by | Example |
 |---|---|---|
-| View | `ViewKey` | 1-minute KLL windows of `t.value`, `k = 200` |
-| One state | `(ViewKey, time range)` | that view's KLL for (10:00, 10:01] |
+| View | `ViewId` | 1-minute KLL windows of `t.value`, `k = 200` |
+| One state | `(ViewId, time range)` | that view's KLL for (10:00, 10:01] |
 
-`ViewKey` is the proposed name of today's `ViewStateKey`, since it identifies the
-view and not one state.
+`ViewId` replaces today's `ViewStateKey`; it identifies the view and not one
+state. It is not the `node_id`, which is a view's position in one plan: a view
+that a replan leaves unchanged keeps its `ViewId`.
 
 ## Design
 
@@ -53,7 +56,7 @@ view and not one state.
 
 ```rust
 /// Proposed; replaces `ViewStateKey`.
-pub struct ViewKey {
+pub struct ViewId {
     /// Content id of the sub-DAG from the `Scan`s up to the view node.
     pub sub_dag_id: String,
     /// The byte format the state is written in.
@@ -98,10 +101,13 @@ Nested summaries need no special handling. For `p50(p90(x))`, using a summary
 only for the inner p90 and using one only for the outer p50 are different
 sub-DAGs, so they have different ids.
 
+New summary types and operators need no new field in `ViewId`: their type,
+arguments and parameters are on their plan nodes, so they are already hashed.
+
 **Rule:** anything that affects a state must be on its plan node: in the
 operator's arguments (`payload`) or in the summary's size parameters
 (`parameters`). A setting kept elsewhere, such as a
-hash seed in a runtime's configuration, would be missed by the key.
+hash seed in a runtime's configuration, would be missed by the view id.
 `Scan` is identified by its source name. Two deployments with different data
 under one name must not share a store.
 
@@ -109,9 +115,9 @@ under one name must not share a store.
 
 ## Interface
 
-A stored view is found in one way: by `(ViewKey, time range)`.
+A stored view is found in one way: by `(ViewId, time range)`.
 
-The signatures do not change. `MaterializedView` already carries its key, and the retention that `append` needs.
+The signatures do not change. `MaterializedView` already carries its id, and the retention that `append` needs.
 
 ```rust
 impl DataStore for Snapshot {
@@ -172,7 +178,7 @@ impl MaterializedView {
 }
 ```
 
-The key inside it, on main today and as proposed:
+The id inside it, on main today and as proposed:
 
 ```rust
 // Today
@@ -184,7 +190,7 @@ pub struct ViewStateKey {
 }
 
 // Proposed
-pub struct ViewKey {
+pub struct ViewId {
     pub sub_dag_id: String,
     pub state_format_version: u32,
 }
@@ -194,9 +200,9 @@ In `MaterializedView`, only this field changes:
 
 | Today | Proposed |
 |---|---|
-| `view_state_key: ViewStateKey` | `view_key: ViewKey` |
-| `MaterializedView::view_state_key()` | `MaterializedView::view_key()` |
-| `asap.view_state_key`, in collector messages | `asap.view_key` |
+| `view_state_key: ViewStateKey` | `view_id: ViewId` |
+| `MaterializedView::view_state_key()` | `MaterializedView::view_id()` |
+| `asap.view_state_key`, in collector messages | `asap.view_id` |
 
 The rename belongs in the same change as the new fields, which already breaks the
 format shared with the collector.
@@ -210,10 +216,10 @@ The problem is behind the interface: views are identified in different ways.
 
 | Path | Today | After |
 |---|---|---|
-| `ViewStore` in memory, and its window cache | `node_id` | `ViewKey` |
-| `Snapshot::query_time_results` | `node_id` | `ViewKey` |
-| View files on disk | plan-file hash + position in the plan | `ViewKey` |
-| Collector states | `ViewStateKey` + selection | `ViewKey` (selection is still sent, for plan switches) |
+| `ViewStore` in memory, and its window cache | `node_id` | `ViewId` |
+| `Snapshot::query_time_results` | `node_id` | `ViewId` |
+| View files on disk | plan-file hash + position in the plan | `ViewId` |
+| Collector states | `ViewStateKey` + selection | `ViewId` (selection is still sent, for plan switches) |
 
 ## Related docs
 
