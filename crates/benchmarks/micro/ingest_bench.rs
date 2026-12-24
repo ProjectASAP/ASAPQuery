@@ -30,7 +30,7 @@
 //! `PACED=1` it also samples the newest window's commit lag every second
 //! and prints its median and max (B2).
 //!
-//! `cargo run --release -p asapdb-server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
+//! `cargo run --release -p data-plane-server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -39,11 +39,11 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use asapdb_server::engine::EngineOptions;
-use asapdb_server::engine::PrecomputeMode;
-use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use data_plane_server::engine::EngineOptions;
+use data_plane_server::engine::PrecomputeMode;
+use data_plane_server::{router, DataPlane};
 use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};

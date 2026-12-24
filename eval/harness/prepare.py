@@ -422,13 +422,19 @@ def main():
     print(out)
 
 
-def planner_flags():
-    """The flags this planner build takes (older builds take
-    `--cost-model`, newer ones `--cost-inputs` and `--report`)."""
+def planner_command():
+    """How this planner build plans a workload, and the flags it takes:
+    newer builds plan with the `plan` subcommand, older ones with top-level
+    flags (and the oldest take `--cost-model`, newer ones `--cost-inputs`
+    and `--report`)."""
     try:
-        return subprocess.run([BIN["asapdb-cli"], "--help"], capture_output=True, text=True).stdout
+        top = subprocess.run([BIN["asapdb-cli"], "--help"], capture_output=True, text=True).stdout
+        if "\n  plan " in top:
+            plan = subprocess.run([BIN["asapdb-cli"], "plan", "--help"], capture_output=True, text=True)
+            return [BIN["asapdb-cli"], "plan"], plan.stdout
+        return [BIN["asapdb-cli"]], top
     except OSError:
-        return ""
+        return [BIN["asapdb-cli"]], ""
 
 
 def plan(workload, plan_path, backend):
@@ -437,8 +443,8 @@ def plan(workload, plan_path, backend):
     the planner's one-time cost, never charged to an arm."""
     import time
 
-    flags = planner_flags()
-    cmd = [BIN["asapdb-cli"], "--workload", workload, "--out", plan_path,
+    command, flags = planner_command()
+    cmd = command + ["--workload", workload, "--out", plan_path,
            "--deployment-capabilities", backend / "deployment_capabilities.json"]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
@@ -475,7 +481,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (asapdb-cli --report)."""
+    """Stage 3's prediction for the selected plan (asapdb-cli plan --report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)

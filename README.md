@@ -34,7 +34,9 @@ cargo build --release -p asapdb-server -p asapdb-cli
 **2. Connect it to your data.**
 
 ```sh
-target/release/asapdb-cli --workload docs/examples/planner-layering-example1.json --out plan.json
+target/release/asapdb-cli plan --workload docs/examples/planner-layering-example1.json --out plan.json
+target/release/asapdb-cli check --plan plan.json \
+  --workload docs/examples/planner-layering-example1.json   # the server's flags, checked offline
 target/release/asapdb-server --plan plan.json \
   --workload docs/examples/planner-layering-example1.json \
   --prometheus-url http://localhost:9090   # listens on 0.0.0.0:8088; unplanned queries go here
@@ -61,8 +63,9 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 
 | Crate | Role |
 |---|---|
-| `bins/asapdb-cli` | `asapdb-cli` executable: workload → plan file and collector views file |
-| `bins/asapdb-server` | `asapdb-server` executable: flags, wiring, plan install, status, barrier and `/metrics` routes |
+| `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check` |
+| `bins/asapdb-server` | `asapdb-server` executable: runs `data-plane-server`'s startup, binds and serves |
+| `crates/core/data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
 | `crates/core/planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
 | `crates/core/data-plane/ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
 | `crates/core/data-plane/query-engine` | matches queries to the plan, answers them, result cache, fallback |

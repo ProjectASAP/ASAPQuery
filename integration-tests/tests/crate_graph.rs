@@ -29,15 +29,20 @@
 //!   `self-instrumentation` directly, not through `storage-engine`; an edge
 //!   to `storage-engine` comes from real store reads or writes;
 //! - the **planner integration** (`planner`) depends on `common`;
-//! - the **binaries** (`bins/*`: `asapdb-server`, the server's wiring and
-//!   its own routes, and `asapdb-cli`, the planner's command line), the
-//!   **integration tests** (`integration-tests`) and the **examples**
-//!   (`examples`) may depend on every crate;
+//! - the **data plane server** (`data-plane-server`: the server's flags,
+//!   startup, install and routes, short of binding its ports) depends on
+//!   every library crate: `common`, `self-instrumentation`, the engines, the
+//!   adapters and `planner`;
+//! - the **binaries** (`bins/*`: `asapdb-server`, which binds and serves,
+//!   and `asapdb-cli`, the backend's command line), the **integration
+//!   tests** (`integration-tests`) and the **examples** (`examples`) may
+//!   depend on every library crate, `data-plane-server` included;
 //! - in tests, the engines may also depend on `planner` to plan their
-//!   workloads, and any crate on any pinned external crate; no crate but
-//!   `integration-tests` depends on a binary, no crate on
-//!   `integration-tests` or `examples`, and no other crate on an adapter (an
-//!   ingestion adapter on `ingest-prometheus-remote-write` aside).
+//!   workloads, and any crate on any pinned external crate; nothing depends
+//!   on a binary, no crate on `integration-tests` or `examples`, only the
+//!   binaries, the integration tests and the examples on
+//!   `data-plane-server`, and no other crate on an adapter (an ingestion
+//!   adapter on `ingest-prometheus-remote-write` aside).
 //!
 //! The edges the rules forbid but the workspace has today are listed, each
 //! with its reason and the step that removes it, in [`EXCEPTIONS`]. A new
@@ -68,8 +73,11 @@ enum Role {
     Engine,
     /// `planner`: asks ASAPPlanner for the plan.
     Planner,
-    /// A binary crate in `bins/`: `asapdb-server` (the server, its own
-    /// routes and the wiring) and `asapdb-cli` (the planner's command line).
+    /// `data-plane-server`: the server's flags, startup, install and
+    /// routes, which both binaries build on.
+    DataPlaneServer,
+    /// A binary crate in `bins/`: `asapdb-server` (binds and serves) and
+    /// `asapdb-cli` (the backend's command line).
     Bin,
     /// `integration-tests`: the end-to-end tests.
     IntegrationTests,
@@ -90,6 +98,7 @@ fn role_of(name: &str) -> Option<Role> {
         "storage-engine" => Role::StorageEngine,
         "ingest-engine" | "query-engine" => Role::Engine,
         "planner" => Role::Planner,
+        "data-plane-server" => Role::DataPlaneServer,
         "asapdb-server" | "asapdb-cli" => Role::Bin,
         "integration-tests" => Role::IntegrationTests,
         "examples" => Role::Examples,
@@ -103,13 +112,17 @@ fn role_of(name: &str) -> Option<Role> {
 fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'static str> {
     use Role::*;
     match (from.1, to.1) {
+        (_, Bin) => Some("nothing depends on a binary crate (bins/)"),
         (IntegrationTests, _) => None,
         (_, IntegrationTests) => Some("no crate depends on integration-tests"),
         (_, Examples) => Some("no crate depends on examples"),
-        (_, Bin) => Some("no crate but integration-tests depends on a binary crate (bins/)"),
         (Bin | Examples, _) => None,
+        (_, DataPlaneServer) => Some(
+            "only the binaries, the integration tests and the examples use data-plane-server",
+        ),
+        (DataPlaneServer, _) => None,
         (Engine, Planner) if dev => None,
-        (_, Planner) => Some("only the binaries and the tests of the engines use planner"),
+        (_, Planner) => Some("only the binaries, data-plane-server and the tests of the engines use planner"),
         (Common | SelfInstrumentation, _) => {
             Some("common and self-instrumentation are leaves: no workspace dependency")
         }
@@ -166,6 +179,9 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
         Role::Engine => &["asap-executor"],
         // Plans the workload and writes the collector's views file.
         Role::Planner => &["asap-planner", "asap-types", "asap-collector-contract"],
+        // The plan file and the workload it reads, and the collector-views
+        // file.
+        Role::DataPlaneServer => &["asap-executor", "asap-collector-contract"],
         Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
     }
 }
@@ -471,9 +487,9 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
         package("common", &["asap-types", "serde"], &[]),
         package("planner", &["common", "asap-planner"], &[]),
         // Allowed: engine tests plan through planner and use any pinned
-        // crate; a binary uses planner.
+        // crate; the server library uses planner.
         package("query-engine", &["common"], &["planner", "asap_sketchlib"]),
-        package("asapdb-server", &["common", "asap-planner"], &["planner"]),
+        package("data-plane-server", &["common", "asap-executor"], &["planner"]),
         // Forbidden: a query adapter compiling ASAPPlanner, and its tests on
         // planner.
         package("query-clickhouse-http", &["common", "asap-planner"], &["planner"]),
@@ -485,7 +501,7 @@ fn checker_lets_tests_plan_through_planner_and_use_any_planner_crate() {
              only the crates that need a pinned external crate use it"
                 .to_string(),
             "forbidden [dev-dependencies] edge query-clickhouse-http -> planner: \
-             only the binaries and the tests of the engines use planner"
+             only the binaries, data-plane-server and the tests of the engines use planner"
                 .to_string(),
         ]
     );
@@ -514,33 +530,51 @@ fn checker_rejects_an_unclassified_crate_and_a_stale_exception() {
 }
 
 #[test]
-fn checker_lets_only_the_integration_tests_depend_on_a_binary() {
+fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_library() {
     let metadata = serde_json::json!({"packages": [
         package("common", &[], &[]),
         package("query-engine", &["common"], &[]),
         package("query-prometheus-http", &["common", "query-engine"], &[]),
-        // Allowed: the binaries on everything, the integration tests on a
-        // binary and every crate.
-        package("asapdb-server", &["common", "query-engine", "query-prometheus-http"], &[]),
-        package("asapdb-cli", &["planner", "common"], &[]),
-        package("integration-tests", &[], &["asapdb-server", "query-prometheus-http", "planner"]),
         package("planner", &["common"], &[]),
-        package("examples", &["common"], &[]),
-        // Forbidden: an adapter on a binary, and on the examples.
+        // Allowed: the server library on every library crate; the binaries,
+        // the integration tests and the examples on it.
+        package(
+            "data-plane-server",
+            &["common", "query-engine", "query-prometheus-http", "planner"],
+            &[],
+        ),
+        package("asapdb-server", &["data-plane-server"], &[]),
+        // Forbidden: one binary on the other.
+        package("asapdb-cli", &["planner", "data-plane-server", "asapdb-server"], &[]),
+        // Forbidden: the integration tests on a binary.
+        package(
+            "integration-tests",
+            &[],
+            &["data-plane-server", "asapdb-server", "query-prometheus-http", "planner"],
+        ),
+        package("examples", &["common", "data-plane-server"], &[]),
+        // Forbidden: an adapter on a binary, on the server library and on
+        // the examples.
         package(
             "query-clickhouse-http",
-            &["query-engine", "asapdb-server", "asapdb-cli", "examples"],
+            &["query-engine", "asapdb-cli", "data-plane-server", "examples"],
             &[],
         ),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge query-clickhouse-http -> asapdb-server: \
-             no crate but integration-tests depends on a binary crate (bins/)"
+            "forbidden [dependencies] edge asapdb-cli -> asapdb-server: \
+             nothing depends on a binary crate (bins/)"
+                .to_string(),
+            "forbidden [dev-dependencies] edge integration-tests -> asapdb-server: \
+             nothing depends on a binary crate (bins/)"
                 .to_string(),
             "forbidden [dependencies] edge query-clickhouse-http -> asapdb-cli: \
-             no crate but integration-tests depends on a binary crate (bins/)"
+             nothing depends on a binary crate (bins/)"
+                .to_string(),
+            "forbidden [dependencies] edge query-clickhouse-http -> data-plane-server: \
+             only the binaries, the integration tests and the examples use data-plane-server"
                 .to_string(),
             "forbidden [dependencies] edge query-clickhouse-http -> examples: \
              no crate depends on examples"

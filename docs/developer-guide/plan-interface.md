@@ -5,7 +5,7 @@ The contract between planner and data plane: what a plan contains.
 ## Plan format
 
 A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
-`asapdb-cli --out` and read by `asapdb-server --plan`:
+`asapdb-cli plan --out` and read by `asapdb-server --plan`:
 
 | Field | Holds |
 |---|---|
@@ -50,7 +50,7 @@ of 8 nodes, trimmed here:
 ```
 
 `asapdb-cli parallelism --plan plan.json` prints the same plan as the
-engines run it, and `asapdb-cli --report report.json` writes its predicted
+engines run it, and `asapdb-cli plan --report report.json` writes its predicted
 cost per node and per query.
 
 ## How the interface is versioned

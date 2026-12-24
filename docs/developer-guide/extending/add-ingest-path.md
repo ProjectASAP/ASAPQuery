@@ -22,7 +22,7 @@ snappy) with `ingest-prometheus-remote-write`'s decoder.
   `try_ingest`, and map `IngestError::Busy` to the protocol's retry reply
   (503), sign violations to a partial-write reply, and a stopped engine to
   500.
-- `bins/asapdb-server`: merging the router (and any flag).
+- `crates/core/data-plane-server`: merging the router (and any flag, in `ServerArgs`).
 - `integration-tests/tests/crate_graph.rs`: the crate's role;
   `scripts/public-api.sh`: the crate and its `public-api.txt`.
 

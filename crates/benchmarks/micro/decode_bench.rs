@@ -8,7 +8,7 @@
 //! attribute (uncompressed protobuf, as an OpenTelemetry SDK sends it by
 //! default).
 //!
-//! `cargo run --release -p asapdb-server --example decode_bench`
+//! `cargo run --release -p data-plane-server --example decode_bench`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]

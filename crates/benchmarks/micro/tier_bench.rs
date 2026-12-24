@@ -23,7 +23,7 @@
 //! - `COLD=1` drops the segments' pages from the page cache
 //!   (`POSIX_FADV_DONTNEED`) before each round (B2).
 //!
-//! `cargo run --release -p asapdb-server --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
+//! `cargo run --release -p data-plane-server --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
 //! Under a memory limit: `crates/benchmarks/scripts/tiered_views_cgroup.sh`.
 
 #[global_allocator]
@@ -33,11 +33,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use asapdb_server::engine::EngineOptions;
-use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
+use data_plane_server::engine::EngineOptions;
+use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
 use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};

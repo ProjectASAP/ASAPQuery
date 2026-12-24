@@ -7,9 +7,9 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
+use data_plane_server::{router, DataPlane};
 use ingest_file::ingest_file;
 use ingest_file::{CsvTimestamps, FileFormat, FileSource, TimestampUnit};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
@@ -69,7 +69,7 @@ fn data_plane() -> (Arc<DataPlane>, Router) {
     data_plane_with(common::no_forward_options())
 }
 
-fn data_plane_with(options: asapdb_server::engine::EngineOptions) -> (Arc<DataPlane>, Router) {
+fn data_plane_with(options: data_plane_server::engine::EngineOptions) -> (Arc<DataPlane>, Router) {
     let state = Arc::new(
         DataPlane::with_options(
             common::one_query_plan_json(QUERY, SERIES, json!({})),

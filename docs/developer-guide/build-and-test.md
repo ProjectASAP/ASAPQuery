@@ -50,10 +50,10 @@ semantics come from ASAPPlanner's executor, which ASAPPlanner tests.
 ## Benchmarks before and after a change
 
 `crates/benchmarks/micro/` holds micro benchmarks, built as examples of
-`asapdb-server`:
+`data-plane-server`:
 
 ```sh
-cargo run --release -p asapdb-server --example ingest_bench -- 10000 300
+cargo run --release -p data-plane-server --example ingest_bench -- 10000 300
 ```
 
 `crates/benchmarks/scripts/profile.sh` records a flamegraph of a running

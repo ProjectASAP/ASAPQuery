@@ -1,177 +1,41 @@
-use std::path::{Path, PathBuf};
+//! The backend's command line: plan a workload (`plan`), show how the
+//! engines run a plan (`parallelism`), and check offline whether the server
+//! installs a plan (`check`).
+
+mod check;
+mod parallelism;
+mod plan;
+
+use std::path::Path;
 
 use anyhow::Context;
-use asap_collector_contract::capabilities::CollectorCapabilities;
-use asap_planner::{InstallablePlan, PlanningWorkload};
-use clap::{Parser, Subcommand, ValueEnum};
-use planner::collector_views::collector_sub_dag;
-use planner::{
-    load_plan, parallelism_view, plan_parallelism, plan_workload, save_plan, save_report,
-    DeploymentInputs, ParallelismInputs,
-};
+use clap::{Parser, Subcommand};
 
-/// Plan a workload (the flags below), or print a plan's parallelism
-/// (`asapdb-cli parallelism`).
-#[derive(Parser)]
-#[command(
-    name = "asapdb-cli",
-    args_conflicts_with_subcommands = true,
-    subcommand_negates_reqs = true
-)]
+/// The backend's command line.
+#[derive(Parser, Debug)]
+#[command(name = "asapdb-cli")]
 struct Cli {
     #[command(subcommand)]
-    command: Option<Command>,
-    #[command(flatten)]
-    args: Args,
+    command: Command,
 }
 
-#[derive(Subcommand)]
+// `Check` holds the server's whole flag set; the command is parsed once.
+#[allow(clippy::large_enum_variant)]
+#[derive(Subcommand, Debug)]
 enum Command {
-    /// Print how the engines run a plan: each task (node parallelism), its
-    /// data parallelism, merge points and build timing, as text, a text
-    /// timeline (the tasks on their threads over schematic time), JSON
-    /// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
-    /// Without thread flags, the server's defaults on `--cores` cores.
-    Parallelism(ParallelismArgs),
+    /// Plan a workload into the plan file the server installs (with Stage
+    /// 3's report), or write a plan's collector views.
+    Plan(plan::PlanArgs),
+    /// Print how the engines run a plan: each task, its data parallelism,
+    /// merge points and build timing.
+    Parallelism(parallelism::ParallelismArgs),
+    /// Check, without starting a server, whether the server starts with
+    /// these flags (the server's own); exits non-zero with the server's
+    /// message when it would stop.
+    Check(check::CheckArgs),
 }
 
-#[derive(clap::Args)]
-struct ParallelismArgs {
-    /// A plan file (`asapdb-cli --out`).
-    #[arg(
-        long,
-        required_unless_present = "workload",
-        conflicts_with = "workload",
-        help_heading = "Input"
-    )]
-    plan: Option<PathBuf>,
-    /// A Planner `PlanningWorkload` (JSON), planned with this backend's
-    /// default deployment inputs, in place of `--plan`.
-    #[arg(long, help_heading = "Input")]
-    workload: Option<PathBuf>,
-    /// The cores the server's default thread counts are taken from
-    /// (default: this host's).
-    #[arg(long, help_heading = "Threads")]
-    cores: Option<u32>,
-    /// Ingest shards (the server's `--ingest-threads`; default a quarter of
-    /// the cores, at least 1).
-    #[arg(long, help_heading = "Threads")]
-    shards: Option<u32>,
-    /// Close-time workers (the server's `--precompute-threads`; default a
-    /// quarter of the cores, 1 to 4).
-    #[arg(long, help_heading = "Threads")]
-    close_time_workers: Option<u32>,
-    /// Query workers (the server's `--query-threads`; default one per core).
-    #[arg(long, help_heading = "Threads")]
-    query_workers: Option<u32>,
-    /// Whether a task may be built as samples arrive (the server's
-    /// `--precompute-mode push`, its default); `false` builds every task
-    /// when its window closes.
-    #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true",
-        action = clap::ArgAction::Set, help_heading = "Threads")]
-    build_as_samples_arrive: bool,
-    /// Compute a query-time OneEvaluation node in every query's run (the
-    /// server's `--no-shared-results`).
-    #[arg(long, help_heading = "Threads")]
-    no_shared_results: bool,
-    /// Output format.
-    #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
-    format: ViewFormat,
-    /// Where to write the output (default: standard output).
-    #[arg(long, help_heading = "Output")]
-    out: Option<PathBuf>,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum ViewFormat {
-    /// Plain text.
-    Text,
-    /// The timeline as text: the tasks on the threads that run them, over
-    /// a few windows of schematic time.
-    TimelineText,
-    /// JSON (`asapdb-parallelism/v1`).
-    Json,
-    /// One HTML page that opens offline.
-    Html,
-}
-
-/// Plan a workload with ASAPPlanner and write the selected plan; or, with
-/// `--plan`, read a plan written before. With `--collector-capabilities`,
-/// also write the part of the plan the collector runs
-/// (`--emit-collector-views`).
-#[derive(clap::Args)]
-struct Args {
-    /// Planner `PlanningWorkload` (JSON).
-    #[arg(
-        long,
-        required_unless_present = "plan",
-        requires = "out",
-        help_heading = "Inputs"
-    )]
-    workload: Option<PathBuf>,
-    /// A plan this command wrote before, in place of planning `--workload`:
-    /// only its collector views are written.
-    #[arg(
-        long,
-        requires = "collector_capabilities",
-        conflicts_with_all = [
-            "workload", "out", "report", "deployment_capabilities", "cost_inputs",
-            "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
-        ], help_heading = "Inputs")]
-    plan: Option<PathBuf>,
-    /// What the collector runs (`asap-collector --print-capabilities`):
-    /// the views it can build in place of the data plane.
-    #[arg(long, requires = "emit_collector_views", help_heading = "Collector")]
-    collector_capabilities: Option<PathBuf>,
-    /// Where to write the collector-views file the collector and the data
-    /// plane (`--collector-views`) load.
-    #[arg(long, requires = "collector_capabilities", help_heading = "Collector")]
-    emit_collector_views: Option<PathBuf>,
-    /// OTLP resource attributes, by their OTLP names, that are labels of
-    /// every series of their resource (comma-separated), as Prometheus'
-    /// `otlp.promote_resource_attributes`: written to the collector-views
-    /// file, which the collector and the data plane's OTLP path both read.
-    /// Without it, a resource gives only `job` (from `service.namespace`
-    /// and `service.name`) and `instance` (from `service.instance.id`).
-    #[arg(
-        long,
-        value_delimiter = ',',
-        requires = "emit_collector_views",
-        help_heading = "Collector"
-    )]
-    otlp_promote_resource_attributes: Vec<String>,
-    /// Planner `DeploymentCapabilities` (JSON); defaults to what this
-    /// backend's data plane executes and keeps.
-    #[arg(long, help_heading = "Planning")]
-    deployment_capabilities: Option<PathBuf>,
-    /// Planner `CostInputs` (JSON): Stage 3's cost model, resource speed
-    /// and measured operation costs; an omitted field takes the Planner's
-    /// default.
-    #[arg(long, help_heading = "Planning")]
-    cost_inputs: Option<PathBuf>,
-    /// Planner `MeasuredOperationCosts` (JSON) that Stage 3 costs operators
-    /// from, in place of the cost inputs' table; by default every node is
-    /// costed from the Planner's formulas.
-    #[arg(long, help_heading = "Planning")]
-    measured_operation_costs: Option<PathBuf>,
-    /// Accept every query output regardless of its accuracy guarantee:
-    /// candidates are compared on cost alone; executability checks still
-    /// apply.
-    #[arg(long, help_heading = "Planning")]
-    ignore_accuracy_guarantees: bool,
-    /// The tables a SQL workload reads (JSON): a list of `{"name",
-    /// "time_column", "label_columns"}`, each a stored metric's samples.
-    #[arg(long, help_heading = "Inputs")]
-    sql_tables: Option<PathBuf>,
-    /// Where to write the plan the data plane installs.
-    #[arg(long, help_heading = "Outputs")]
-    out: Option<PathBuf>,
-    /// Where to write Stage 3's report of the selected plan: its cost and
-    /// predicted resource usage, per node and per query.
-    #[arg(long, help_heading = "Outputs")]
-    report: Option<PathBuf>,
-}
-
+/// The JSON file at `path`, parsed as a `T`.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -182,124 +46,11 @@ fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let cli = Cli::parse();
-    if let Some(Command::Parallelism(args)) = &cli.command {
-        return parallelism(args);
+    match Cli::parse().command {
+        Command::Plan(args) => plan::run(&args),
+        Command::Parallelism(args) => parallelism::run(&args),
+        Command::Check(args) => check::run(&args),
     }
-    let args = cli.args;
-    let plan = match (&args.plan, &args.workload, &args.out) {
-        (Some(path), _, _) => load_plan(path)?,
-        (None, Some(workload), Some(out)) => plan(&args, workload, out)?,
-        _ => anyhow::bail!("give --plan, or --workload and --out"),
-    };
-    if let (Some(capabilities), Some(out)) =
-        (&args.collector_capabilities, &args.emit_collector_views)
-    {
-        let text = std::fs::read_to_string(capabilities)
-            .with_context(|| format!("reading {}", capabilities.display()))?;
-        let capabilities = CollectorCapabilities::from_json(&text)
-            .with_context(|| format!("parsing {}", capabilities.display()))?;
-        let (mut file, not_on_collector) = collector_sub_dag(&plan, &capabilities)?;
-        file.promote_resource_attributes =
-            asap_collector_contract::prometheus_labels::promoted_resource_attributes(
-                &args.otlp_promote_resource_attributes,
-            );
-        // The data plane refuses views it cannot tell apart: check before
-        // the collector gets the file.
-        file.views_by_match_key().map_err(anyhow::Error::msg)?;
-        let text = serde_json::to_string_pretty(&file)?;
-        std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
-        for (node, reason) in &not_on_collector {
-            println!("not on the collector: node {node}: {reason:?}");
-        }
-        println!(
-            "wrote {} (collector views {:?}, backend reads raw {:?})",
-            out.display(),
-            file.dag.roots,
-            file.backend_reads_raw,
-        );
-    }
-    Ok(())
-}
-
-/// Plans `workload` as the arguments say and writes the plan to `out`.
-fn plan(args: &Args, workload: &Path, out: &Path) -> anyhow::Result<InstallablePlan> {
-    let workload: PlanningWorkload = read_json(workload)?;
-    let mut inputs = DeploymentInputs::default();
-    if let Some(path) = &args.deployment_capabilities {
-        // The file's fields over this backend's own capabilities: a field it
-        // leaves out keeps the backend's value, not the Planner's default.
-        let mut capabilities = serde_json::to_value(planner::backend_capabilities())?;
-        let given: serde_json::Value = read_json(path)?;
-        if let (Some(capabilities), Some(given)) = (capabilities.as_object_mut(), given.as_object())
-        {
-            capabilities.extend(given.clone());
-        }
-        inputs.deployment_capabilities = serde_json::from_value(capabilities)
-            .with_context(|| format!("parsing {}", path.display()))?;
-    }
-    if let Some(path) = &args.cost_inputs {
-        inputs.cost_inputs = read_json(path)?;
-    }
-    if let Some(path) = &args.measured_operation_costs {
-        inputs.cost_inputs.measured_operation_costs = read_json(path)?;
-    }
-    inputs.ignore_accuracy_guarantees = args.ignore_accuracy_guarantees;
-    if let Some(path) = &args.sql_tables {
-        inputs.sql_tables = read_json(path)?;
-    }
-    let (plan, report) = plan_workload(&workload, &inputs)?;
-    save_plan(&plan, out)?;
-    if let Some(path) = &args.report {
-        save_report(&report, path)?;
-    }
-    for fact in &report.assumed_data_facts {
-        println!("assumed data fact: {fact:?}");
-    }
-    println!(
-        "wrote {} ({} queries, {} nodes)",
-        out.display(),
-        plan.query_texts.len(),
-        plan.dag.nodes.len()
-    );
-    Ok(plan)
-}
-
-/// `asapdb-cli parallelism`: the plan's parallelism plan for the given
-/// threads, written as the viewer's text, JSON or HTML.
-fn parallelism(args: &ParallelismArgs) -> anyhow::Result<()> {
-    let plan = match (&args.plan, &args.workload) {
-        (Some(path), _) => load_plan(path)?,
-        (None, Some(path)) => plan_workload(&read_json(path)?, &DeploymentInputs::default())?.0,
-        (None, None) => anyhow::bail!("give --plan or --workload"),
-    };
-    let cores = args.cores.unwrap_or_else(|| {
-        std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
-    });
-    let mut inputs = ParallelismInputs::defaults_for_cores(cores);
-    inputs.ingest_shards = args.shards.unwrap_or(inputs.ingest_shards).max(1);
-    inputs.close_time_workers = args
-        .close_time_workers
-        .unwrap_or(inputs.close_time_workers)
-        .max(1);
-    inputs.query_workers = args.query_workers.unwrap_or(inputs.query_workers).max(1);
-    inputs.build_as_samples_arrive = args.build_as_samples_arrive;
-    inputs.share_one_evaluation_results = !args.no_shared_results;
-    let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
-    let text = match args.format {
-        ViewFormat::Text => view.to_text(),
-        ViewFormat::TimelineText => view.timeline.to_text(),
-        ViewFormat::Json => serde_json::to_string_pretty(&view)? + "\n",
-        ViewFormat::Html => view.to_html(),
-    };
-    match &args.out {
-        Some(out) => {
-            std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
-            eprintln!("wrote {}", out.display());
-        }
-        None => print!("{text}"),
-    }
-    Ok(())
 }
 
 // Shared with asapdb-server's test, which renders the CLI reference;
@@ -310,17 +61,183 @@ mod cli_docs;
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use std::path::PathBuf;
 
-    use super::Cli;
+    use clap::error::ErrorKind;
+    use data_plane_server::engine::PrecomputeMode;
+
+    use super::*;
 
     /// docs/cli-reference/index.md's option tables for `asapdb-cli` and its
     /// subcommands are the ones clap's definition renders
     /// (`UPDATE_CLI_REFERENCE=1` rewrites them).
     #[test]
     fn cli_reference_matches_clap() {
+        use clap::CommandFactory;
         if let Err(problem) = crate::cli_docs::check_or_update(&Cli::command()) {
             panic!("{problem}");
         }
+    }
+
+    fn parse(args: &[&str]) -> Result<Command, clap::Error> {
+        Cli::try_parse_from(std::iter::once("asapdb-cli").chain(args.iter().copied()))
+            .map(|cli| cli.command)
+    }
+
+    fn path(text: &str) -> Option<PathBuf> {
+        Some(PathBuf::from(text))
+    }
+
+    /// `plan` takes today's planning flags; `--workload` needs `--out`,
+    /// and `--plan` only writes collector views.
+    #[test]
+    fn plan_parses_the_planning_flags() {
+        let Command::Plan(args) = parse(&[
+            "plan",
+            "--workload",
+            "w.json",
+            "--out",
+            "plan.json",
+            "--report",
+            "report.json",
+            "--ignore-accuracy-guarantees",
+        ])
+        .unwrap() else {
+            panic!("not plan")
+        };
+        assert_eq!(args.workload, path("w.json"));
+        assert_eq!(args.out, path("plan.json"));
+        assert_eq!(args.report, path("report.json"));
+        assert!(args.ignore_accuracy_guarantees);
+
+        let Command::Plan(args) = parse(&[
+            "plan",
+            "--plan",
+            "plan.json",
+            "--collector-capabilities",
+            "caps.json",
+            "--emit-collector-views",
+            "cv.json",
+            "--otlp-promote-resource-attributes",
+            "a,b",
+        ])
+        .unwrap() else {
+            panic!("not plan")
+        };
+        assert_eq!(args.plan, path("plan.json"));
+        assert_eq!(args.otlp_promote_resource_attributes, ["a", "b"]);
+
+        let kind = |args: &[&str]| parse(args).unwrap_err().kind();
+        assert_eq!(
+            kind(&["plan", "--workload", "w.json"]),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            kind(&["plan", "--plan", "p.json", "--out", "o.json"]),
+            ErrorKind::ArgumentConflict
+        );
+        assert_eq!(kind(&["plan"]), ErrorKind::MissingRequiredArgument);
+    }
+
+    /// The old top-level form is gone: flags need a subcommand.
+    #[test]
+    fn flags_without_a_subcommand_are_refused() {
+        assert!(parse(&["--workload", "w.json", "--out", "plan.json"]).is_err());
+        assert!(parse(&[]).is_err());
+    }
+
+    /// `parallelism` keeps its flags.
+    #[test]
+    fn parallelism_parses_its_flags() {
+        let Command::Parallelism(args) = parse(&[
+            "parallelism",
+            "--plan",
+            "plan.json",
+            "--cores",
+            "8",
+            "--build-as-samples-arrive",
+            "false",
+            "--format",
+            "json",
+        ])
+        .unwrap() else {
+            panic!("not parallelism")
+        };
+        assert_eq!(args.plan, path("plan.json"));
+        assert_eq!(args.cores, Some(8));
+        assert!(!args.build_as_samples_arrive);
+        assert_eq!(args.format, parallelism::ViewFormat::Json);
+        assert!(parse(&["parallelism"]).is_err());
+    }
+
+    /// `check` takes the server's flags, with the server's defaults and
+    /// conflicts.
+    #[test]
+    fn check_parses_the_servers_flags() {
+        let Command::Check(args) = parse(&[
+            "check",
+            "--plan",
+            "plan.json",
+            "--workload",
+            "w.json",
+            "--collector-views",
+            "cv.json",
+            "--no-forward",
+            "--ingest-threads",
+            "3",
+            "--precompute-mode",
+            "window",
+        ])
+        .unwrap() else {
+            panic!("not check")
+        };
+        let install = args.server;
+        assert_eq!(install.plan, PathBuf::from("plan.json"));
+        assert_eq!(install.workload, path("w.json"));
+        assert_eq!(install.collector_views, path("cv.json"));
+        assert!(install.no_forward);
+        assert_eq!(install.ingest_threads, 3);
+        assert_eq!(install.precompute_mode, PrecomputeMode::Window);
+
+        let Command::Check(args) = parse(&["check", "--plan", "plan.json"]).unwrap() else {
+            panic!("not check")
+        };
+        // The server's default.
+        assert_eq!(args.server.precompute_mode, PrecomputeMode::Push);
+        assert_eq!(
+            parse(&["check"]).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        // The server's own flags that do not change the install, and its
+        // conflicts.
+        let Command::Check(args) = parse(&[
+            "check",
+            "--plan",
+            "plan.json",
+            "--listen",
+            "0.0.0.0:9000",
+            "--view-dir",
+            "views",
+            "--run-memory-limit-bytes",
+            "0",
+        ])
+        .unwrap() else {
+            panic!("not check")
+        };
+        assert_eq!(args.server.listen, "0.0.0.0:9000");
+        assert_eq!(args.server.run_memory_limit_bytes, 0);
+        assert_eq!(
+            parse(&[
+                "check",
+                "--plan",
+                "p",
+                "--no-forward",
+                "--raw-store-url",
+                "http://vm"
+            ])
+            .unwrap_err()
+            .kind(),
+            ErrorKind::ArgumentConflict
+        );
     }
 }

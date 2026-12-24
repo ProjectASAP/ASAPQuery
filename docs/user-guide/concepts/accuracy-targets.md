@@ -46,5 +46,5 @@ allows smaller, cheaper summaries.
 
 `max_error: 0.0` with `failure_probability: 0.0` asks for an exact answer.
 The plan then keeps exact aggregates or raw samples for that query.
-`asapdb-cli --ignore-accuracy-guarantees` drops every target and compares
+`asapdb-cli plan --ignore-accuracy-guarantees` drops every target and compares
 plans on cost alone.

@@ -16,7 +16,7 @@ MINUTES=${3:-70}
 WORK=${4:-$(mktemp -d)}
 ROOT=/sys/fs/cgroup/asap-tiering
 BENCH=${BENCH:-target/release/examples/tier_bench}
-[ -x "$BENCH" ] || { echo "build first: cargo build --release -p asapdb-server --example tier_bench" >&2; exit 2; }
+[ -x "$BENCH" ] || { echo "build first: cargo build --release -p data-plane-server --example tier_bench" >&2; exit 2; }
 sudo -n mkdir -p "$ROOT"
 echo "+memory" | sudo -n tee "$ROOT/cgroup.subtree_control" >/dev/null
 status=0

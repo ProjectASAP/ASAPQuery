@@ -16,7 +16,7 @@ Plan Example 1 and serve it, forwarding everything else to your
 Prometheus:
 
 ```sh
-asapdb-cli --workload docs/examples/planner-layering-example1.json --out plan.json
+asapdb-cli plan --workload docs/examples/planner-layering-example1.json --out plan.json
 asapdb-server --plan plan.json \
   --workload docs/examples/planner-layering-example1.json \
   --prometheus-url http://prometheus:9090

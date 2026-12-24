@@ -58,8 +58,9 @@ Rules:
 
 | Crate | Owns |
 |---|---|
-| `asapdb-server` (`bins/`) | Flags, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
-| `asapdb-cli` (`bins/`) | The command line over `planner`: plan file, collector views file, parallelism view |
+| `data-plane-server` (`crates/core/`) | The server short of binding its ports: flags (`ServerArgs`), the startup they drive, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
+| `asapdb-server` (`bins/`) | Runs `data-plane-server`'s startup, binds and serves |
+| `asapdb-cli` (`bins/`) | The command line: `plan` (over `planner`: plan file, collector views file), `parallelism` view, `check` (the server's startup, offline) |
 | `planner` | Workload and deployment inputs, `plan_workload` (over ASAPPlanner's `plan_installable`), `plan_parallelism` |
 | `ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
 | `storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
@@ -264,7 +265,7 @@ pub fn holds_order_sensitive_state(schema: &Schema) -> bool;   // applied by the
 pub fn plan_parallelism(plan: &InstallablePlan, inputs: &ParallelismInputs) -> Result<ParallelismPlan, ParallelismError>;
 pub fn backend_capabilities() -> DeploymentCapabilities;
 
-// asapdb-server (crate-private)
+// data-plane-server (crate-private)
 impl PlanInstaller { fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError>; }
 ```
 
@@ -286,7 +287,7 @@ implementations.
 
 ## Routes
 
-`asapdb-server` serves its own routes and merges each adapter's router:
+`data-plane-server`'s `router` serves the server's own routes and merges each adapter's router:
 
 - always: `POST /api/v1/write` (Remote Write), `/api/v1/query` and
   `/api/v1/query_range`, `/api/v1/status/asap`, `/metrics`,

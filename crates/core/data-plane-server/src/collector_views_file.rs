@@ -20,29 +20,24 @@ const INSTALLED_FILE_NAME: &str = "collector-views.json";
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
 
 /// The collector-views file at `path`.
-pub fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
+pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
-/// Starts the data plane through `start`, given the match keys of the
-/// collector views installed before `installed`, and once `start` succeeds
-/// saves `installed` in `view_dir` (created if missing). A start that fails
-/// leaves `view_dir` as it was, so the next start gets the same keys.
+/// The match keys of the collector views installed before `installed` in
+/// `view_dir`, and whether the saved file's views differ from
+/// `installed`'s; reads `view_dir`, writes nothing. `Err` when two of
+/// `installed`'s views have one match key, or a saved file cannot be read.
 ///
 /// The keys: when the saved file's views differ from `installed`'s (another
 /// set of match keys), the saved file's; otherwise the previous file's; no
-/// such file gives no keys. Saving moves a saved file whose views differ to
-/// the previous file first; a restart with the same views keeps the
-/// previous file. Only one previous file is kept: after views A, then B,
-/// then C, the keys are B's, and states a collector still on A sends are
-/// only rejected.
-pub fn start_then_save<T>(
+/// such file gives no keys.
+pub(crate) fn previous_plan_match_keys(
     view_dir: &Path,
     installed: &CollectorViewsFile,
-    start: impl FnOnce(Vec<ViewMatchKey>) -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
+) -> anyhow::Result<PreviousMatchKeys> {
     let installed_keys = match_keys(installed, "the installed collector-views file")?;
     let installed_path = view_dir.join(INSTALLED_FILE_NAME);
     let previous_path = view_dir.join(PREVIOUS_FILE_NAME);
@@ -55,7 +50,7 @@ pub fn start_then_save<T>(
     let saved_differs = saved_keys
         .as_ref()
         .is_some_and(|saved| !same_keys(saved, &installed_keys));
-    let previous_plan_match_keys = match saved_keys {
+    let keys = match saved_keys {
         Some(saved) if saved_differs => saved,
         _ if previous_path.try_exists()? => {
             let path = previous_path.display().to_string();
@@ -63,11 +58,44 @@ pub fn start_then_save<T>(
         }
         _ => Vec::new(),
     };
-    let started = start(previous_plan_match_keys)?;
+    Ok(PreviousMatchKeys {
+        keys,
+        saved_differs,
+    })
+}
+
+/// What [`previous_plan_match_keys`] read from a view directory.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PreviousMatchKeys {
+    /// The match keys of the collector views installed before.
+    pub(crate) keys: Vec<ViewMatchKey>,
+    /// Whether the saved file's views differ from the ones being installed:
+    /// saving then moves it to the previous file first.
+    pub(crate) saved_differs: bool,
+}
+
+/// Starts the data plane through `start`, given the match keys of the
+/// collector views installed before `installed`
+/// ([`previous_plan_match_keys`]), and once `start` succeeds saves
+/// `installed` in `view_dir` (created if missing). A start that fails
+/// leaves `view_dir` as it was, so the next start gets the same keys.
+///
+/// Saving moves a saved file whose views differ to the previous file first;
+/// a restart with the same views keeps the previous file. Only one previous
+/// file is kept: after views A, then B, then C, the keys are B's, and
+/// states a collector still on A sends are only rejected.
+pub fn start_then_save<T>(
+    view_dir: &Path,
+    installed: &CollectorViewsFile,
+    start: impl FnOnce(Vec<ViewMatchKey>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let previous = previous_plan_match_keys(view_dir, installed)?;
+    let started = start(previous.keys)?;
     std::fs::create_dir_all(view_dir)
         .with_context(|| format!("creating {}", view_dir.display()))?;
-    if saved_differs {
-        std::fs::rename(&installed_path, &previous_path)
+    let installed_path = view_dir.join(INSTALLED_FILE_NAME);
+    if previous.saved_differs {
+        std::fs::rename(&installed_path, view_dir.join(PREVIOUS_FILE_NAME))
             .with_context(|| format!("renaming {}", installed_path.display()))?;
     }
     write_durably(

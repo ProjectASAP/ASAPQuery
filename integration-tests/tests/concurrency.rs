@@ -7,9 +7,9 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
+use data_plane_server::{router, DataPlane};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use serde_json::{json, Value};
 

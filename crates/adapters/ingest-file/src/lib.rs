@@ -21,7 +21,8 @@
 //!
 //! Rows go to the caller in batches of [`FileSource::batch_size`], in file
 //! order. An error stops the read: the batches already sent stay sent.
-//! [`ingest_file`] ingests a file into the installed ingest engine.
+//! [`ingest_file`] ingests a file into the installed ingest engine;
+//! [`check_first_row`] reads only its header and first row.
 
 #![warn(unreachable_pub)]
 
@@ -121,6 +122,35 @@ impl std::fmt::Display for FileIngestError {
 }
 
 impl std::error::Error for FileIngestError {}
+
+/// Opens `source` and reads its header and first row as [`ingest_file`]
+/// would, without ingesting anything: `Err` with the error the read would
+/// stop with (a missing file, a column not in the header, a first row that
+/// does not parse). A file without rows is `Ok`.
+pub fn check_first_row(source: &FileSource) -> Result<(), FileIngestError> {
+    /// Ends the read once the first row is built.
+    const FIRST_ROW_READ: &str = "the first row was read";
+    /// Builds nothing: only the parsing matters.
+    struct Discard;
+    impl SampleBuilder for Discard {
+        type Series = ();
+        type Sample = ();
+        fn intern(&mut self, _labels: &[(&str, &str)]) {}
+        fn sample(_series: (), _timestamp_ms: i64, _value: f64) {}
+    }
+    let first_row = FileSource {
+        batch_size: 1,
+        ..source.clone()
+    };
+    match read_file(
+        &first_row,
+        &mut Discard,
+        |_| Err(FIRST_ROW_READ.to_string()),
+    ) {
+        Err(FileIngestError(reason)) if reason.ends_with(FIRST_ROW_READ) => Ok(()),
+        other => other.map(drop),
+    }
+}
 
 /// Reads `source` into `builder`'s samples, handing each batch to `send`;
 /// an `Err` from `send` stops the read with that reason.

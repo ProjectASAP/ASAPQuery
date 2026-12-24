@@ -33,6 +33,6 @@ built from narrower ones, so a 5 min and a 1 h query can share the same
                                                   └─────────> query B: topk by (job) (10, ...)
 ```
 
-`asapdb-cli --report report.json` writes the plan's predicted cost per
+`asapdb-cli plan --report report.json` writes the plan's predicted cost per
 node and per query, and `asapdb-cli parallelism` shows how the server runs
 it.

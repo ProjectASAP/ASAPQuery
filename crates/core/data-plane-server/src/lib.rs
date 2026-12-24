@@ -1,7 +1,11 @@
-//! The data plane server: builds the storage, the two engines and the
-//! protocol adapters for an installed plan, mounts the adapters' routers
-//! and its own (status, readiness, the event-time barrier, `/metrics`), and
-//! serves them. The executable is `asapdb-server`.
+//! The data plane as a server, short of binding its ports: the server's
+//! flags ([`server_args::ServerArgs`]) and the startup they drive
+//! ([`startup::serve`]), which builds the storage, the two engines and the
+//! protocol adapters for an installed plan; and the routes ([`router`]):
+//! the adapters' routers and the server's own (status, readiness, the
+//! event-time barrier, `/metrics`). The `asapdb-server` executable binds
+//! and serves them; `asapdb-cli check` runs the same startup without
+//! serving ([`startup::check`]).
 //!
 //! The protocols are adapters, each with its own router over the engine
 //! handle it needs: `ingest_prometheus_remote_write`, `ingest_victoriametrics_remote_write`
@@ -17,9 +21,13 @@
 //! then answers every query the plan does not and every other API path
 //! (labels, series, metadata), proxied with `x-asap-execution: forwarded`.
 
+#![warn(unreachable_pub)]
+
 pub mod collector_views_file;
 pub mod engine;
 mod installer;
+pub mod server_args;
+pub mod startup;
 #[cfg(test)]
 mod test_support;
 

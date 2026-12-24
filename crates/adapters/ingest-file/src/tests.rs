@@ -250,3 +250,33 @@ fn timestamps_past_i64_milliseconds_are_errors() {
     let error = read_rows(&source(&path, synthesized, &[])).unwrap_err();
     assert!(error.0.contains("row 2: timestamp out of range"), "{error}");
 }
+
+/// `check_first_row` stops after the header and first row: a bad later row
+/// passes, a missing column, a bad first row or a missing file is the
+/// error the whole read stops with.
+#[test]
+fn check_first_row_reads_only_the_header_and_first_row() {
+    let csv = FileFormat::Csv {
+        timestamps: CsvTimestamps::Column("t".into()),
+    };
+    let later_bad = file("v,t\n1,1000\nnot-a-number,2000\n");
+    assert_eq!(
+        check_first_row(&source(&later_bad, csv.clone(), &[])),
+        Ok(())
+    );
+    let empty = file("v,t\n");
+    assert_eq!(check_first_row(&source(&empty, csv.clone(), &[])), Ok(()));
+    for contents in ["x,t\n1,1000\n", "v,t\nnot-a-number,1000\n"] {
+        let bad = file(contents);
+        let source = source(&bad, csv.clone(), &[]);
+        assert_eq!(
+            check_first_row(&source),
+            read_rows(&source).map(drop),
+            "{contents:?}"
+        );
+        assert!(check_first_row(&source).is_err(), "{contents:?}");
+    }
+    let mut missing = source(&later_bad, csv, &[]);
+    missing.path = missing.path.with_extension("missing");
+    assert!(check_first_row(&missing).is_err());
+}

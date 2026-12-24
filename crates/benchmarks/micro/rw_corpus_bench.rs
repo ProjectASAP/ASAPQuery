@@ -20,7 +20,7 @@
 //! Bodies are decoded in file-name order, so series appear as they did
 //! when captured.
 //!
-//! `cargo run --release -p asapdb-server --example rw_corpus_bench -- DIR [ROUNDS] [THREADS] [SHARDS]`
+//! `cargo run --release -p data-plane-server --example rw_corpus_bench -- DIR [ROUNDS] [THREADS] [SHARDS]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]

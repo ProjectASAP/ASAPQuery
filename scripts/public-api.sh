@@ -17,6 +17,7 @@ CARGO_PUBLIC_API_VERSION=0.53.0
 # Package name = folder name, so each folder names its package.
 CRATES=(
     crates/common
+    crates/core/data-plane-server
     crates/self-instrumentation
     crates/core/data-plane/ingest-engine
     crates/core/data-plane/query-engine

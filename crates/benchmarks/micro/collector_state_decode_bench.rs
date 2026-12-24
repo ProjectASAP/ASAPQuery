@@ -5,7 +5,7 @@
 //! the time per request. The request is decoded twice first, so the series
 //! are interned and the thread's decoder warm, as in a running data plane.
 //!
-//! `cargo run --release -p asapdb-server --example collector_state_decode_bench`
+//! `cargo run --release -p data-plane-server --example collector_state_decode_bench`
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};

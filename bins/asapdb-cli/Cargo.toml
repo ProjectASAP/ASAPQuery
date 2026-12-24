@@ -3,8 +3,10 @@ name = "asapdb-cli"
 version.workspace = true
 edition.workspace = true
 
-# Plans a workload into the plan file the server installs, and writes the
-# collector's views file.
+# The backend's command line, one subcommand each: `plan` (a workload into
+# the plan file the server installs, and the collector's views file),
+# `parallelism` (how the engines run a plan) and `check` (whether the server
+# starts with a command line, offline).
 [[bin]]
 name = "asapdb-cli"
 path = "src/main.rs"
@@ -14,6 +16,10 @@ planner.workspace = true
 asap-planner.workspace = true
 # The collector's capabilities (`--collector-capabilities`).
 asap-collector-contract.workspace = true
+# `check` runs the server's own startup with the server's own flags
+# (`ServerArgs`, `startup::check`), so it refuses exactly what the server
+# refuses.
+data-plane-server.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

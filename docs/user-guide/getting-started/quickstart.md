@@ -33,7 +33,7 @@ Plan the workload once. `asapdb-cli` asks ASAPPlanner for the cheapest plan
 this backend can run within each query's accuracy target, and writes it:
 
 ```sh
-target/release/asapdb-cli \
+target/release/asapdb-cli plan \
   --workload docs/examples/planner-layering-example1.json --out plan.json
 ```
 

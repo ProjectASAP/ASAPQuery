@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
-use asapdb_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
+use data_plane_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
 // The `common` crate, not this test's `mod common`.
 use ::common::{BuildTiming, DataParallelism, IngestParallelism};
 use ingest_engine::CollectorViewOptions;

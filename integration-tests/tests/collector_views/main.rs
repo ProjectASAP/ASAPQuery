@@ -31,12 +31,12 @@ use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_planner::InstallablePlan;
 use asap_sketchlib::DdSketch;
-use asapdb_server::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
-use asapdb_server::engine::EngineOptions;
-use asapdb_server::engine::PrecomputeMode;
-use asapdb_server::{router, DataPlane};
 use axum::http::StatusCode;
 use axum::Router;
+use data_plane_server::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
+use data_plane_server::engine::EngineOptions;
+use data_plane_server::engine::PrecomputeMode;
+use data_plane_server::{router, DataPlane};
 use ingest_engine::CollectorViewOptions;
 use ingest_engine::{IngestionOptions, RawMetrics, WallClock};
 use ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
@@ -1837,7 +1837,7 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     file.promote_resource_attributes = promoted.to_vec();
     let promotes = |flag: &[&str]| {
         let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
-        asapdb_server::collector_views_file::otlp_label_options(
+        data_plane_server::collector_views_file::otlp_label_options(
             ingest_otlp::LabelOptions::from_flag(&flag),
             &file,
         )

@@ -6,7 +6,7 @@ edition.workspace = true
 # End-to-end tests of the data plane (`tests/`), and the workspace's
 # crate-graph check. Nothing depends on this crate.
 [dev-dependencies]
-asapdb-server = { path = "../bins/asapdb-server", features = ["test-support"] }
+data-plane-server = { workspace = true, features = ["test-support"] }
 query-clickhouse-http.workspace = true
 # The parallelism plan's types (tests/parallelism_snapshots.rs).
 common.workspace = true

@@ -11,7 +11,7 @@ ClickHouse server.
 ## What works
 
 - Plan a SQL workload (language `{"sql": "clickhouse_sql"}`) over the tables
-  named by `asapdb-cli --sql-tables tables.json`, each a stored metric's
+  named by `asapdb-cli plan --sql-tables tables.json`, each a stored metric's
   samples: `[{"name": "cpu_usage", "time_column": "time", "label_columns": ["L1", "L2"]}]`.
 - Send the samples as metrics by any [ingest path](../load-data.md).
 - Query `/clickhouse/query` (GET or POST; `query` in the URL, a form or the

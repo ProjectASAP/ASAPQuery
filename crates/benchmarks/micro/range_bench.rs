@@ -11,7 +11,7 @@
 //! `PLAN` is `views` (no raw samples kept, the default) or `raw`;
 //! `RESULT_CACHE=0` turns the result cache off.
 //!
-//! `cargo run --release -p asapdb-server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
+//! `cargo run --release -p data-plane-server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -20,11 +20,11 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use asapdb_server::engine::EngineOptions;
-use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
+use data_plane_server::engine::EngineOptions;
+use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
 use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};

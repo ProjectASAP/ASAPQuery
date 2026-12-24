@@ -147,7 +147,7 @@ requests at that time (`--result-cache-bytes`, `--no-result-cache`).
 
 #### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
 
-For a SQL workload planned with `asapdb-cli --sql-tables`. `query` is read
+For a SQL workload planned with `asapdb-cli plan --sql-tables`. `query` is read
 from the URL, a form or the body. A request is the plan's when it is a
 planned SQL query except for its window's absolute time: the planned
 `... WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()` answers

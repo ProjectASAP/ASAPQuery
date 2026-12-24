@@ -127,7 +127,7 @@ pub struct EngineOptions {
     /// `memory.max`, or no budget without a limit.
     pub view_cache_max_bytes: Option<u64>,
     /// A cached window not read for this long leaves the cache. `None`:
-    /// [`DEFAULT_VIEW_CACHE_IDLE_MS`], or for a view twice the newest
+    /// a minute (`DEFAULT_VIEW_CACHE_IDLE_MS`), or for a view twice the newest
     /// interval between evaluations of the slowest query reading it, when
     /// that is longer and at most 30 min, so a window stays until that
     /// query's next read; `Some(0)`: never (every window stays decoded, as before
@@ -200,7 +200,7 @@ fn views_plan_hash(
 /// The default `view_cache_idle_ms` of a view no query has been seen to
 /// repeat for more slowly: a minute, four 15 s dashboard refreshes (the
 /// plan does not carry its queries' intervals).
-pub const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
+pub(crate) const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
@@ -252,6 +252,8 @@ impl Default for EngineOptions {
 /// The installed engines' handles.
 #[derive(Clone)]
 pub struct EngineHandle {
+    /// The installed plan's id (its DAG's hash).
+    plan_id: String,
     precompute: InstalledPrecompute,
     query: InstalledQueries,
     query_engine: Arc<QueryEngine>,
@@ -274,6 +276,7 @@ impl EngineHandle {
     pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
+        let plan_id = plan.dag.plan_id().to_string();
         let view_tier = options
             .view_dir
             .is_some()
@@ -311,12 +314,18 @@ impl EngineHandle {
         )
         .install(plan)?;
         let handle = Self {
+            plan_id,
             precompute: precompute.installed().expect("installed").clone(),
             query: query_engine.installed().expect("installed").clone(),
             query_engine,
             view_tier,
         };
         Ok((handle, query_texts))
+    }
+
+    /// The installed plan's id (its DAG's hash).
+    pub fn plan_id(&self) -> &str {
+        &self.plan_id
     }
 
     /// The installed ingest engine, which the ingestion adapters' routes
