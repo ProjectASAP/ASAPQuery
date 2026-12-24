@@ -1,6 +1,6 @@
-This is a design doc to explain the design of the data plane, which includes the ingest-time precompute engine, the query engine, and the DAG executor (contained within `ASAPPlanner/asap-executor`).
+This doc describes the design of the ingest-time precompute engine, the query engine, and the DAG executor contained in `ASAPPlanner/asap-executor`. The ingest-time precompute engine takes a stream of raw data as input, and produces a stream of summaries/materialized views which are stored in a ViewStore (described in `TODO: add link to design doc`). The query engine receives a batch of queries and uses the stored views in the ViewStore to efficiently compute query results.
 
-# Ingest-time precompute engine
+## Ingest-time precompute engine
 
 Config input:
 Data input: Stream of time-series data
@@ -12,26 +12,7 @@ Metrics of success:
 - Memory usage (RSS)
 - CPU usage
 
-Design:
-- Most of the compute is performed in a data parallel manner
-- One thread (`T_0`) shards incoming data across multiple threads
-- A pool of threads (`T_1, T_2, ... T_n`) execute the same DAG-based plan on independent shards of data
-- Optionally, another thread (`T_n+1`) takes the output of above threads as input, and performs any remaining computation. The output of this thread is sent ot the store.
-
-Design questions:
-- How is data sharded across multiple threads?
-
-By hashing on XXX
-
-- How is the DAG in one thread execute?
-
-See `asap-executor` below.
-
-- How does data move from `T_0` to `T_i` to `T_n+1`?
-
-Any compute that is across threads is push-based. This includes partitioning of input data across different threads, and any merges to be performed on the summaries produced by each thread, before it is sent to the storage engine
-
-# Query time engine
+## Query time engine
 
 Config input: PhysicalASAPQueryDAG
 Data input: Batch of queries
@@ -43,19 +24,60 @@ Metrics of success:
 - Memory usage (RSS)
 - CPU usage
 
-Design:
-- Each incoming query is matched to a root in the PhysicalASAPQueryDAG
-- From the thread pool, for each query, each thread is assigned to the sub-DAG rooted at that query's matched root
-- Each thread executes the DAG independently
 
-Design questions:
-- How are query DAGs executed across multiple threads?
-- How is the DAG in one thread execute?
+## Common design discussion
 
-# How is DAG executed in a single thread
+For both these engines, we essentially need to answer these two question:
+> Q1: Given a forest of DAGs to execute (either an ingest-time DAG or a query-time DAG) and a pool of N available threads, what is the best way to distribute the computation across the N threads?
+> Q2: How does data move one from thread to another?
 
-Concern of `asap-executor` crate in ASAPPlanner.
+For Q1, distributing the computation may involve running the same forest of DAGs on each thread on disjoint partitions of the data (data parallelism), running disjoint sub-DAGs on each thread (operator parallelism), or some hybrid design. Naturally, this logic may be different for ingest-time vs query-time as they operate in different settings. The ingest-time engine takes raw data as input, while the query-time engine usually operates on materialized summary views (stored in the ViewStore).
 
-Single producer multiple consumer.
+As we will see below, answering this questions requires us to take the properties of each operator in the DAG into account. These properties includes whether it is stateless or stateful, whether it is maintaining per-group state or not, whether it is a distributive, holistic or algebraic aggregate, etc.
 
-Pull-based query engine. 
+For Q2, we answer it separately for engine below.
+
+### Ingest-time engine
+
+For the ingest-time engine, our current goal is to maximize sustained ingestion throughput. Minimizing end to end latency is a secondary goal. Thus, we hand craft a policy that simply attempts to maximize data parallelism:
+
+```
+Policy: Maximizing data parallelism
+
+Logic:
+Find a sub-DAG (S) that can be duplicated across threads. To maximize data parallelism, we want S to be maximal
+Constraint: S must not contain any non-mergeable operators
+
+Thread 0 executes all computes between S and the DAG leaves. In this case, thread 0 only partitions data across threads
+Thread 1 to N-2 execute parallel copies of S
+Thread N-1 merges the outputs of parallel copies of S and executes the portion of the DAG between S and the DAG roots.
+```
+
+Answer to Q2: We use a push-based model for moving data between threads. This includes partitioning of input data across different threads, and any merges to be performed on the summaries produced by each thread, before it is sent to the storage engine This is based on the design of Arroyo (`TODO: add citations`).
+
+### Query engine
+
+For the query-time engine, our goal is to minimize latency and compute resources. Maximizing query throughput is a secondary goal. Thus, we hand craft these two policies.
+
+```
+Policy: Only query parallelism
+
+Logic:
+Each query is routed to a separate thread. Each thread executes the sub-DAG rooted at the query's root. This policy may duplicate computation across queries.
+```
+
+```
+Policy: Eliminate duplicate computation
+
+Logic:
+Partition the forest of DAGs into disjoint chains. Chains are DAGs where each operator has maximum one parent and maximum one child.
+```
+
+Answet to Q2: `TODO: add answer`.
+
+### Executing DAGs in a single thread
+
+Both the engines need to decide how DAGs are computed in a single thread. This is the concern of the `asap-executor` crate in ASAPPlanner.
+This design is based on a pull-based model for supporting DAGs where each node's output may flow to multiple consumers.
+
+`TODO: What about nodes taking multiple inputs?`
