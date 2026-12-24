@@ -123,7 +123,7 @@ mod tests {
 
     /// A selection's text: one box `{region in ["r0"]}` over `data`.
     const REGION_R0: &str = r#"[{"columns":[{"column":{"source":{"TimeSeries":{"metric":"data"}},"scan_ordinal":0,"column":"region"},"constraint":{"in":[{"Utf8":"r0"}]}}]}]"#;
-    const KEY: &str = r#"{"definition_id":"4a89","state_format_version":2,"window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
+    const KEY: &str = r#"{"definition_id":"4a89","state_format_version":3,"window":{"tumbling":{"width_ms":5000}},"logical_properties":{"parameters":{"DDSketch":{"alpha":0.05}}}}"#;
 
     /// The texts read back into the match key they were written from, and
     /// are written back as the same texts.
@@ -185,12 +185,12 @@ mod tests {
     fn keys_of_another_state_format_are_refused() {
         for (key, refusal) in [
             (
-                KEY.replace(r#""state_format_version":2,"#, ""),
+                KEY.replace(r#""state_format_version":3,"#, ""),
                 "missing field `state_format_version`",
             ),
             (
-                KEY.replace(r#""state_format_version":2"#, r#""state_format_version":1"#),
-                "view states written in state format 1, this build reads state format 2",
+                KEY.replace(r#""state_format_version":3"#, r#""state_format_version":1"#),
+                "view states written in state format 1, this build reads state format 3",
             ),
         ] {
             let err = ViewMatchKey::from_metadata_texts(&key, REGION_R0).unwrap_err();
