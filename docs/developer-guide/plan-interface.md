@@ -1,0 +1,64 @@
+# The plan interface
+
+The contract between planner and data plane: what a plan contains.
+
+## Plan format
+
+A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
+`asapdb-cli plan --out` and read by `asapdb-server --plan`:
+
+| Field | Holds |
+|---|---|
+| `wire_version` | The plan format version of the planner that wrote it |
+| `dag` | The selected `PhysicalASAPDAG`: `nodes` (each with its operator, output state, timing, lifetime and schema), `edges`, `roots` (one per query) and `scalar_roots`. Each materialized view and query-time `Scan` carries its `retention_ms`. |
+| `query_texts` | One per workload query, in workload order: query `i` is answered by `dag.roots[i]` |
+| `free_variables` | The free variables the queries read; left out when there are none |
+
+From the plan the server reads its materialized views
+(`materialized_views()`), the views refreshed at ingestion grouped by
+window (`ingestion_refresh_groups()`), and how far back each metric's raw
+samples are read (`raw_data_retention()`). The executor compiles the DAG
+as is. How the server installs it is in [Architecture](architecture.md#install).
+
+## Example plan for a two-query workload
+
+Planning the bundled
+[Example 1](https://github.com/ProjectASAP/ASAPQuery-backend/blob/main/docs/examples/planner-layering-example1.json) gives a DAG
+of 8 nodes, trimmed here:
+
+```json
+{
+  "wire_version": 19,
+  "dag": {
+    "nodes": [
+      {"id": 0,
+       "payload": {"NonASAP": {"Scan": {"source": {"TimeSeries": {"metric": "http_requests_total"}}, "...": "..."}}},
+       "output_state": {"timing": "query_time", "primitive": "Raw"},
+       "lifetime": "None",
+       "...": "..."},
+      "... 7 more nodes ..."
+    ],
+    "edges": ["..."],
+    "roots": [5, 7],
+    "scalar_roots": []
+  },
+  "query_texts": [
+    "sum by (job) (rate(http_requests_total[1m]))",
+    "topk by (job) (10, sum_over_time(http_requests_total[1m]))"
+  ]
+}
+```
+
+`asapdb-cli parallelism --plan plan.json` prints the same plan as the
+engines run it, and `asapdb-cli plan --report report.json` writes its predicted
+cost per node and per query.
+
+## How the interface is versioned
+
+The plan types live in ASAPPlanner (`asap-types`), pinned by revision in
+the workspace `Cargo.toml`; `asapdb-cli` and `asapdb-server` are always
+built against the same revision. `wire_version` is ASAPPlanner's
+`INSTALLABLE_PLAN_WIRE_VERSION`: a plan file of another version is refused
+when it is read, so a plan must be written again after a Planner update
+that changes the format. View files on disk carry the executor's state
+format version the same way, and files of another version are set aside.

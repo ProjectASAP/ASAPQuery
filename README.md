@@ -1,119 +1,108 @@
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Build](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/rust.yml/badge.svg)](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/rust.yml)
+[![MVP CI](https://github.com/ProjectASAP/ASAPQuery-backend/actions/workflows/mvp-ci.yml/badge.svg)](https://github.com/ProjectASAP/ASAPQuery-backend/actions/workflows/mvp-ci.yml)
 
-# ASAPQuery
+# ASAPQuery-backend
 
-**ASAPQuery** is a drop-in query accelerator for queries in various languages like PromQL and SQL. ASAPQuery delivers:
-- 100x latency reduction for various complex aggregate queries such as quantiles
-- Lower CPU and memory usage during querying
-- Ease-of-use with your existing tech stack
+ASAPQuery-backend is the data plane that executes
+[ASAPPlanner](https://github.com/ProjectASAP/ASAPPlanner)'s plans for PromQL
+and SQL workloads. The Planner decides which summaries to build, how to
+share them and what to materialize; the backend supplies its deployment
+inputs, then runs the selected `PhysicalASAPDAG` as given, with an ingest
+engine (Remote Write, OTLP, files in), a query engine (Prometheus and
+ClickHouse query APIs out) and a storage engine for raw data and
+materialized views.
 
-The current version of ASAPQuery works with a Prometheus-Grafana stack. We are extending it to work seamlessly with a Clickhouse-Grafana stack.
-
-![ASAPQuery intercepts queries between Grafana and Prometheus, and accelerates them. It ingests data using Prometheus' remote_write interface](assets/img/asapquery_intro_figure.jpg)
-
-ASAPQuery sits between Prometheus and Grafana. It intercepts queries from Grafana and answers them using streaming sketches, instead of scanning large volumes of raw data in Prometheus.
-It ingests data using Prometheus' remote_write interface.
-ASAPQuery also targets other observability systems (e.g. VictoriaMetrics) and time-series databases (e.g. Clickhouse, Elastic).
-
-## Try ASAPQuery with our self-contained demo
-
-Try ASAPQuery in 5 minutes with our self-contained demo:
-
-```bash
-cd asap-quickstart
-docker compose up -d
+```text
+PlanningWorkload (JSON) ──asapdb-cli──> plan.json (InstallablePlan) + report.json
+                                            │
+             samples in ──> asapdb-server ──> query answers out
 ```
 
-Open http://localhost:3000 and see ASAPQuery vs Prometheus side-by-side!
+## Quick start
 
-Full quickstart instructions at [**Quickstart Guide**](asap-quickstart/README.md)
+The full walk-through is the [quickstart](docs/user-guide/getting-started/quickstart.md).
+These steps run the bundled Example 1 workload
+([docs/examples/planner-layering-example1.json](docs/examples/planner-layering-example1.json)).
+Writing your own workload will be covered in a forthcoming guide.
 
-If you already have Prometheus and Grafana running, follow the instruction below for asap-dropin
+**1. Install.**
 
-## Try ASAPQuery with your Prometheus-Grafana stack
-
-```bash
-cd asap-dropin
-# Edit .env to point at your Prometheus, then:
-docker compose up -d
+```sh
+cargo build --release -p asapdb-server -p asapdb-cli
+# or: docker compose -f deployment/docker-compose.yml up --build   (plans Example 1, serves :8088)
 ```
 
-Full drop-in instructions at [**Drop-in Guide**](asap-dropin/README.md)
+**2. Connect it to your data.**
 
-## Supported Queries
+```sh
+target/release/asapdb-cli plan --workload docs/examples/planner-layering-example1.json --out plan.json
+target/release/asapdb-cli check --plan plan.json \
+  --workload docs/examples/planner-layering-example1.json   # the server's flags, checked offline
+target/release/asapdb-server --plan plan.json \
+  --workload docs/examples/planner-layering-example1.json \
+  --prometheus-url http://localhost:9090   # listens on 0.0.0.0:8088; unplanned queries go here
+```
 
-ASAPQuery accelerates PromQL queries that match the following patterns. Queries that don't match are transparently forwarded to Prometheus.
+Then send samples: Prometheus `remote_write` to
+`http://localhost:8088/api/v1/write`, OTLP/HTTP to `/v1/metrics` (gRPC with
+`--otlp-grpc-listen 0.0.0.0:4317`), VictoriaMetrics to `/api/v1/import`, or
+a CSV/JSON file at startup with `--ingest-file data.csv` (or to a running
+server with `asapdb-cli import --ingest-file data.csv ...`).
 
-**Temporal range functions** (no label selectors):
-- `rate(metric[range])`
-- `increase(metric[range])`
-- `sum_over_time(metric[range])`, `count_over_time(metric[range])`, `avg_over_time(metric[range])`, `min_over_time(metric[range])`, `max_over_time(metric[range])`
-- `quantile_over_time(φ, metric[range])`
+**3. Run your first query.**
 
-**Aggregation operators** (with optional `by (label, ...)` clause, no label selectors):
-- `sum(...)`, `count(...)`, `avg(...)`, `min(...)`, `max(...)`, `quantile(φ, ...)`, `topk(k, ...)`
+```sh
+curl -sG -i http://localhost:8088/api/v1/query \
+  --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))'
+# or, as a table:
+target/release/asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
+target/release/asapdb-cli status   # the installed plan, watermark and sample counts
+```
 
-**Binary arithmetic** — arithmetic combinations of the above patterns:
-- e.g. `rate(errors_total[5m]) / rate(requests_total[5m])`
-
-## Why ASAPQuery?
-
-### The Problem
-
-Prometheus (and most time-series analytics) struggle with:
-- High-cardinality metrics that slow down queries
-- Complex aggregations such as percentiles
-- Long time windows - `quantile_over_time(...[1h])` can take seconds or fail
-- Memory pressure - Loading all raw timeseries required for query computation
-
-### The Solution
-
-ASAPQuery uses streaming sketches to:
-1. Pre-compute approximate summaries as data arrives
-2. Answer queries in milliseconds using compact sketches instead of raw data
-3. Bound memory usage - sketches are fixed-size regardless of data volume
+`x-asap-execution: plan` means the plan answered; `forwarded` means
+Prometheus did. Add `http://localhost:8088` as a Prometheus data source in
+Grafana; `/metrics` serves the server's own measurements. Every flag:
+[CLI reference](docs/cli-reference/index.md).
 
 ## Architecture
 
-ASAPQuery has two main components: **asap-planner-rs** analyzes your PromQL query workload and generates sketch configurations, and **asap-query-engine** intercepts PromQL queries and serves them from pre-computed sketches. The query engine includes a built-in streaming engine that continuously builds sketches directly from live metrics via Prometheus `remote_write`.
+| Crate | Role |
+|---|---|
+| `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
+| `bins/asapdb-server` | `asapdb-server` executable: runs `data-plane-server`'s startup, binds and serves |
+| `crates/core/data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
+| `crates/core/planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
+| `crates/core/data-plane/ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
+| `crates/core/data-plane/query-engine` | matches queries to the plan, answers them, result cache, fallback |
+| `crates/core/data-plane/storage-engine` | raw samples and views: memory tier, segments, persistence |
+| `crates/common` | types no single crate owns, such as the installed plan |
+| `crates/adapters/ingest-*` | Prometheus and VictoriaMetrics Remote Write, OTLP (HTTP and gRPC), CSV/JSON files |
+| `crates/adapters/query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
+| `crates/self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
+| `integration-tests` | end-to-end tests and the crate-graph check |
+| `examples` | runnable examples, such as the `remote_write_load` generator |
+| `crates/benchmarks` | micro benchmarks and profiling scripts (not a crate) |
+| `eval` | comparisons with other systems and the live demo ([eval/README.md](eval/README.md)) |
 
-### Components
+## Documentation
 
-- **[asap-planner-rs](asap-planner-rs/)** - Analyzes a PromQL query workload and auto-generates sketch configurations for asap-query-engine
-- **[asap-query-engine](asap-query-engine/)** - Intercepts incoming PromQL queries and serves them from pre-computed sketches, falling back to Prometheus for unsupported queries; includes a built-in precompute engine that continuously builds sketches from live metrics via Prometheus `remote_write`
+- [User guide](docs/user-guide/index.md): quickstart, workloads, loading data, querying, operating.
+- [CLI reference](docs/cli-reference/index.md): every command and flag, generated from the code.
+- [API reference](docs/api-reference/index.md): the HTTP routes and their replies.
+- [Developer guide](docs/developer-guide/index.md): architecture, repository layout, plan interface, build and test.
+- [docs/design/](docs/design/): per-feature design records.
 
-## Coming soon
+## Development
 
-1. Drop-in ASAPQuery artifact that accelerates Clickhouse queries
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+ulimit -n 65536   # the end-to-end tests open more files than the common default of 1024
+cargo test --workspace --locked
+scripts/public-api.sh            # check each library crate's public API snapshot
+scripts/public-api.sh --update   # rewrite the snapshots after an API change
+```
 
-## Current state
-
-ASAPQuery is currently alpha. There are missing features, known bugs, and possible performance issues. We will continue to work on these and create a more mature artifact.
-
-## Known limitations
-
-- Only supports a single Grafana dashboard at a time, configured to auto-refresh at a fixed interval
-- ASAPQuery ingests data via Prometheus `remote_write`, so the rightmost timestamps in Grafana may show no data even when data exists in Prometheus (data hasn't been ingested into ASAPQuery yet).
-
-## Research
-
-ASAPQuery is part of [ProjectASAP](https://projectasap.github.io/), a joint effort by researchers at Carnegie Mellon University and University of Maryland.
-ASAPQuery is based on academic research on query processing and sketching algorithms.
-If you are a researcher interested in using or contributing to ASAPQuery, please [contact us](README.md#contact-us). We are happy to help you.
-
-## License
-
-ASAPQuery is licensed under the MIT License.
-
-## Acknowledgments
-
-We are extremely grateful to the following sources of funding support for ASAPQuery and the academic research that underpins it:
-- Laude Institute's Slingshot grant
-- Juniper Networks
-- U.S. NSF grants CNS-2431093, CNS-2415758, CNS-2132639, CNS-2111751, and CNS-2106214
-- U.S. Army Research Office and U.S. Army Research Laboratory Grant W911NF-25-2-0028
-
-## Contact us
-
-Open a Github issue or email us at [contact@projectasap.dev](mailto:contact@projectasap.dev)
+`scripts/public-api.sh --install` installs the pinned nightly toolchain
+and `cargo-public-api` it needs. The Planner revision is pinned in
+`Cargo.toml`, with `asap_sketchlib` and the collector contract at the same
+Planner revision; see [scripts/ci/README.md](scripts/ci/README.md).

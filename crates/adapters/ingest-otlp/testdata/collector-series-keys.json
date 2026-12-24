@@ -1,0 +1,20 @@
+[
+  {"labels": [], "key": "{}"},
+  {"labels": [["a", "b"], ["c", "d"]], "key": "{a=\"b\", c=\"d\"}"},
+  {"labels": [["a", "b;c=d"]], "key": "{a=\"b;c=d\"}"},
+  {"labels": [["a", "b"], ["c", "d;"]], "key": "{a=\"b\", c=\"d;\"}"},
+  {"labels": [["a", "b;c=d;"]], "key": "{a=\"b;c=d;\"}"},
+  {"labels": [["quote", "say \"hi\""]], "key": "{quote=\"say \\\"hi\\\"\"}"},
+  {"labels": [["backslash", "C:\\dir\\"]], "key": "{backslash=\"C:\\\\dir\\\\\"}"},
+  {"labels": [["newline", "line1\nline2"]], "key": "{newline=\"line1\\nline2\"}"},
+  {"labels": [["controls", "\u0007\b\f\r\t\u000b\u0000\u0001\u001f\u007f"]], "key": "{controls=\"\\a\\b\\f\\r\\t\\v\\x00\\x01\\x1f\\x7f\"}"},
+  {"labels": [["empty", ""]], "key": "{empty=\"\"}"},
+  {"labels": [["unicode", "héllo 世界 🎉"]], "key": "{unicode=\"héllo 世界 🎉\"}"},
+  {"labels": [["c1", "a\u0085b"]], "key": "{c1=\"a\\u0085b\"}"},
+  {"labels": [["http.method", "GET"], ["service.name", "web"]], "key": "{\"http.method\"=\"GET\", \"service.name\"=\"web\"}"},
+  {"labels": [["", "v"]], "key": "{\"\"=\"v\"}"},
+  {"labels": [["9lives", "x"], ["_ok", "y"], ["Ok_9", "z"]], "key": "{\"9lives\"=\"x\", Ok_9=\"z\", _ok=\"y\"}"},
+  {"labels": [["k=v", "x"], ["k", "v=x"]], "key": "{k=\"v=x\", \"k=v\"=\"x\"}"},
+  {"labels": [["z", "1"], ["a", "2"], ["m", "3"]], "key": "{a=\"2\", m=\"3\", z=\"1\"}"},
+  {"labels": [["a", "\"}, b=\""]], "key": "{a=\"\\\"}, b=\\\"\"}"}
+]

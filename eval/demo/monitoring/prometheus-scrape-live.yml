@@ -1,0 +1,27 @@
+# The live demo's scrape jobs (run_live_demo.sh copies this file to
+# deployment/monitoring/prometheus/scrape.d/live.yml): the three engines, the
+# logging proxies Grafana queries them through, and Grafana's own metrics.
+scrape_configs:
+  - job_name: asap_live
+    scrape_interval: 5s
+    static_configs: [{targets: ["127.0.0.1:19711"], labels: {arm: asap}}]
+  - job_name: vm_live
+    scrape_interval: 5s
+    static_configs: [{targets: ["127.0.0.1:19712"], labels: {arm: victoriametrics}}]
+  - job_name: prometheus_live
+    static_configs: [{targets: ["127.0.0.1:19713"], labels: {arm: prometheus}}]
+  - job_name: live_proxy
+    scrape_interval: 5s
+    metrics_path: /proxy/metrics
+    static_configs: [{targets: ["127.0.0.1:19721", "127.0.0.1:19722", "127.0.0.1:19723"]}]
+  - job_name: grafana
+    static_configs: [{targets: ["127.0.0.1:13000"]}]
+  - job_name: live_ingest
+    scrape_interval: 2s
+    static_configs: [{targets: ["127.0.0.1:19724"]}]
+  - job_name: live_load
+    scrape_interval: 5s
+    static_configs: [{targets: ["127.0.0.1:19725"]}]
+  - job_name: live_limits
+    scrape_interval: 5s
+    static_configs: [{targets: ["127.0.0.1:19726"]}]

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "cpu_usage",
+    "time_column": "time",
+    "label_columns": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+    ]
+  }
+]

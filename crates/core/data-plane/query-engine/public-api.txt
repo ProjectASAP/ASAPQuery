@@ -1,0 +1,120 @@
+pub mod query_engine
+pub use query_engine::MAX_TIME_MS
+pub use query_engine::QueryLanguage
+pub use query_engine::SqlDialect
+pub use query_engine::wall_clock_ms
+pub enum query_engine::Fallback
+pub query_engine::Fallback::Forward
+pub query_engine::Fallback::Forward::reason: core::option::Option<alloc::string::String>
+pub query_engine::Fallback::Refuse
+pub query_engine::Fallback::Refuse::reason: alloc::string::String
+pub enum query_engine::NotAnswered
+pub query_engine::NotAnswered::EngineError(query_engine::QueryEngineError)
+pub query_engine::NotAnswered::NotReady(alloc::string::String)
+pub query_engine::NotAnswered::Unmatched
+impl query_engine::NotAnswered
+pub fn query_engine::NotAnswered::new(query_engine::QueryRunError) -> Self
+pub enum query_engine::QueryEval
+pub query_engine::QueryEval::Instant
+pub query_engine::QueryEval::Instant::time_ms: i64
+pub query_engine::QueryEval::Range
+pub query_engine::QueryEval::Range::end_ms: i64
+pub query_engine::QueryEval::Range::start_ms: i64
+pub query_engine::QueryEval::Range::step_ms: i64
+pub enum query_engine::QueryResult
+pub query_engine::QueryResult::Matrix(query_engine::RangeVector)
+pub query_engine::QueryResult::Scalar(query_engine::Sample)
+pub query_engine::QueryResult::Table(query_engine::Table)
+pub query_engine::QueryResult::Vector(query_engine::InstantVector)
+pub enum query_engine::QueryRunError
+pub query_engine::QueryRunError::Execution(alloc::string::String)
+pub query_engine::QueryRunError::MissingRows(alloc::string::String)
+pub query_engine::QueryRunError::PlanChanged
+pub query_engine::QueryRunError::Unsupported(alloc::string::String)
+pub enum query_engine::TableValue
+pub query_engine::TableValue::Float(f64)
+pub query_engine::TableValue::String(alloc::string::String)
+pub struct query_engine::CompiledQueries
+impl query_engine::CompiledQueries
+pub fn query_engine::CompiledQueries::metrics(&self) -> &[(alloc::string::String, self_instrumentation::QueryMetrics)]
+pub fn query_engine::CompiledQueries::query_time_results(&self) -> &query_engine::QueryTimeResults<query_engine::QueryRunError>
+pub fn query_engine::CompiledQueries::result_cache(&self) -> core::option::Option<&query_engine::ResultCache>
+pub struct query_engine::FallbackError
+pub query_engine::FallbackError::message: alloc::string::String
+impl query_engine::FallbackError
+pub fn query_engine::FallbackError::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct query_engine::FallbackResponse
+pub query_engine::FallbackResponse::body: alloc::vec::Vec<u8>
+pub query_engine::FallbackResponse::content_type: alloc::string::String
+pub query_engine::FallbackResponse::status_code: u16
+pub struct query_engine::InstalledQueries
+impl query_engine::InstalledQueries
+pub fn query_engine::InstalledQueries::compiled(&self) -> &query_engine::CompiledQueries
+pub struct query_engine::InstantVector
+pub query_engine::InstantVector::series: alloc::vec::Vec<query_engine::InstantVectorElement>
+pub query_engine::InstantVector::timestamp_ms: i64
+pub struct query_engine::InstantVectorElement
+pub query_engine::InstantVectorElement::labels: query_engine::LabelSet
+pub query_engine::InstantVectorElement::value: f64
+pub struct query_engine::QueryEngine
+impl query_engine::QueryEngine
+pub async fn query_engine::QueryEngine::answer(&self, &query_engine::QueryRequest) -> core::result::Result<query_engine::QueryResult, query_engine::NotAnswered>
+pub fn query_engine::QueryEngine::check(&self, &common::plan::InstalledPlan) -> core::result::Result<(), common::plan::InstallError>
+pub fn query_engine::QueryEngine::fallback(&self, query_engine::NotAnswered, &str, bool) -> query_engine::Fallback
+pub fn query_engine::QueryEngine::fallback_because(&self, alloc::string::String, bool) -> query_engine::Fallback
+pub fn query_engine::QueryEngine::install(&self, &common::plan::InstalledPlan) -> core::result::Result<(), common::plan::InstallError>
+pub fn query_engine::QueryEngine::installed(&self) -> core::option::Option<&query_engine::InstalledQueries>
+pub async fn query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<query_engine::Answer, query_engine::NotAnswered>
+pub fn query_engine::QueryEngine::new(query_engine::QueryOptions, storage_engine::open::Snapshots) -> Self
+pub fn query_engine::QueryEngine::no_forward(&self) -> bool
+pub async fn query_engine::QueryEngine::range(&self, &str, impl core::iter::traits::iterator::Iterator<Item = i64>) -> core::result::Result<alloc::vec::Vec<(i64, query_engine::Answer)>, query_engine::NotAnswered>
+pub struct query_engine::QueryEngineError
+pub struct query_engine::QueryOptions
+pub query_engine::QueryOptions::no_forward: bool
+pub query_engine::QueryOptions::query_time_results_max_bytes: usize
+pub query_engine::QueryOptions::query_time_results_retention_ms: u64
+pub query_engine::QueryOptions::result_cache: bool
+pub query_engine::QueryOptions::result_cache_max_bytes: usize
+pub query_engine::QueryOptions::run_memory_limit_bytes: usize
+pub query_engine::QueryOptions::view_retention_margin_ms: u64
+pub struct query_engine::QueryRequest
+pub query_engine::QueryRequest::eval: query_engine::QueryEval
+pub query_engine::QueryRequest::language: asap_types::workload::query::QueryLanguage
+pub query_engine::QueryRequest::query: alloc::string::String
+pub struct query_engine::QueryTimeResults<E>
+impl<E: core::clone::Clone> query_engine::QueryTimeResults<E>
+pub fn query_engine::QueryTimeResults<E>::bytes(&self) -> u64
+pub fn query_engine::QueryTimeResults<E>::computes(&self) -> u64
+pub fn query_engine::QueryTimeResults<E>::hits(&self) -> u64
+pub fn query_engine::QueryTimeResults<E>::is_empty(&self) -> bool
+pub fn query_engine::QueryTimeResults<E>::len(&self) -> usize
+pub struct query_engine::RangeVector
+pub query_engine::RangeVector::series: alloc::vec::Vec<query_engine::RangeVectorElement>
+pub struct query_engine::RangeVectorElement
+pub query_engine::RangeVectorElement::labels: query_engine::LabelSet
+pub query_engine::RangeVectorElement::samples: alloc::vec::Vec<query_engine::Sample>
+pub struct query_engine::ResultCache
+impl query_engine::ResultCache
+pub fn query_engine::ResultCache::bytes(&self) -> usize
+pub fn query_engine::ResultCache::evictions(&self) -> u64
+pub fn query_engine::ResultCache::hits(&self) -> u64
+pub fn query_engine::ResultCache::is_empty(&self) -> bool
+pub fn query_engine::ResultCache::len(&self) -> usize
+pub fn query_engine::ResultCache::misses(&self) -> u64
+pub struct query_engine::ResultSample
+pub query_engine::ResultSample::labels: alloc::rcs::arc::Arc<query_engine::LabelSet>
+pub query_engine::ResultSample::value: f64
+pub struct query_engine::Sample
+pub query_engine::Sample::timestamp_ms: i64
+pub query_engine::Sample::value: f64
+pub struct query_engine::Table
+pub query_engine::Table::columns: alloc::vec::Vec<alloc::string::String>
+pub query_engine::Table::rows: alloc::vec::Vec<alloc::vec::Vec<query_engine::TableValue>>
+pub const query_engine::EXECUTION_HEADER: &str
+pub const query_engine::FORWARD_REASON_HEADER: &str
+pub const query_engine::MAX_RANGE_STEPS: i64
+pub trait query_engine::FallbackClient: core::marker::Send + core::marker::Sync
+pub fn query_engine::FallbackClient::execute<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 query_engine::QueryRequest, &'life2 [(alloc::string::String, alloc::string::String)]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<query_engine::FallbackResponse, query_engine::FallbackError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn query_engine::forward_reason_header_text(&str) -> alloc::string::String
+pub type query_engine::Answer = alloc::rcs::arc::Arc<alloc::vec::Vec<query_engine::ResultSample>>
+pub type query_engine::LabelSet = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
