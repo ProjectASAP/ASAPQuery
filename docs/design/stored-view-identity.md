@@ -4,8 +4,9 @@ Status: proposal, not implemented.
 
 ## Problem
 
-A runtime stores a view's state and reads/looks-up it later. `ViewStateKey` is
-meant to say which state is stored: equal keys should mean the same state.
+A runtime stores a view's states and looks them up later. `ViewStateKey` is
+meant to say which view a state belongs to: with equal keys, states for the same
+time range should be the same.
 
 Counter Example: two views hold the p50 of `t.value` over the last 5 minutes. We should have a way to distinguish the two cases because they provide different accuracy properties.
 
@@ -16,32 +17,43 @@ Counter Example: two views hold the p50 of `t.value` over the last 5 minutes. We
 
 Goals:
 
-- Equal keys always mean the same stored state.
+- Equal keys and equal time ranges always mean the same stored state.
 - A store has one way to look up a view, which also works after a replan.
 - New summary types and operators need no change to the key, because the key hashes the whole sub-DAG.
 
 ## Concepts
 
-- **View:** a plan node whose output is kept across evaluations.
+- **View:** the output of a plan node that is kept across evaluations. Nodes in
+  different plans are the same view if they have the same sub-DAG and state
+  format.
 - **State:** what is stored for a view for one time interval. It may be a
   summary, an exact accumulator state or a final value.
 - **Time range:** the actual interval of data, `(start, end]`, that a state
   covers or a read asks for, such as (10:00, 10:01]. It is not part of the key:
   one view has one key and many states, one per interval. Relative windows, such
   as "last 5 minutes", are part of the view's definition and so of the key.
-- **Identity:** is this the same view? Decided by equality of keys.
+- **Identity:** is this the same view, possibly in another plan? Decided by
+  equality of keys. One state is identified by its view's key and its time range.
 - **Matching:** can this view answer this query? Decided by comparing the
   view's properties with the query's requirements.
 
 The key handles identity only.
+
+| | Identified by | Example |
+|---|---|---|
+| View | `ViewKey` | 1-minute KLL windows of `t.value`, `k = 200` |
+| One state | `(ViewKey, time range)` | that view's KLL for (10:00, 10:01] |
+
+`ViewKey` is the proposed name of today's `ViewStateKey`, since it identifies the
+view and not one state.
 
 ## Design
 
 ### Interface
 
 ```rust
-/// Proposed.
-pub struct ViewStateKey {
+/// Proposed; replaces `ViewStateKey`.
+pub struct ViewKey {
     /// Content id of the sub-DAG from the `Scan`s up to the view node.
     pub sub_dag_id: String,
     /// The byte format the state is written in.
@@ -97,10 +109,9 @@ under one name must not share a store.
 
 ## Interface
 
-A stored view is found in one way: by `(ViewStateKey, time range)`.
+A stored view is found in one way: by `(ViewKey, time range)`.
 
-The signatures do not change. `MaterializedView` already carries its
-`ViewStateKey`, and the retention that `append` needs.
+The signatures do not change. `MaterializedView` already carries its key, and the retention that `append` needs.
 
 ```rust
 impl DataStore for Snapshot {
@@ -124,8 +135,8 @@ impl ViewStore {
 }
 ```
 
-From ASAPPlanner's `crates/types/src/plan/materialized_view/mod.rs` (comments
-shortened):
+From ASAPPlanner's `crates/types/src/plan/materialized_view/mod.rs` today
+(comments shortened):
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,14 +184,22 @@ pub struct ViewStateKey {
 }
 
 // Proposed
-pub struct ViewStateKey {
+pub struct ViewKey {
     pub sub_dag_id: String,
     pub state_format_version: u32,
 }
 ```
 
-`MaterializedView` itself doesn't change in the proposal; only the type of its
-`view_state_key` field does.
+In `MaterializedView`, only this field changes:
+
+| Today | Proposed |
+|---|---|
+| `view_state_key: ViewStateKey` | `view_key: ViewKey` |
+| `MaterializedView::view_state_key()` | `MaterializedView::view_key()` |
+| `asap.view_state_key`, in collector messages | `asap.view_key` |
+
+The rename belongs in the same change as the new fields, which already breaks the
+format shared with the collector.
 
 The `definition_id`, `window`, and `logical_properties` are contained in
 `sub_dag_id`.
@@ -191,10 +210,10 @@ The problem is behind the interface: views are identified in different ways.
 
 | Path | Today | After |
 |---|---|---|
-| `ViewStore` in memory, and its window cache | `node_id` | `ViewStateKey` |
-| `Snapshot::query_time_results` | `node_id` | `ViewStateKey` |
-| View files on disk | plan-file hash + position in the plan | `ViewStateKey` |
-| Collector states | `ViewStateKey` + selection | `ViewStateKey` (selection is still sent, for plan switches) |
+| `ViewStore` in memory, and its window cache | `node_id` | `ViewKey` |
+| `Snapshot::query_time_results` | `node_id` | `ViewKey` |
+| View files on disk | plan-file hash + position in the plan | `ViewKey` |
+| Collector states | `ViewStateKey` + selection | `ViewKey` (selection is still sent, for plan switches) |
 
 ## Related docs
 
