@@ -25,6 +25,10 @@ Goals:
 - **View:** a plan node whose output is kept across evaluations.
 - **State:** what is stored for a view for one time interval. It may be a
   summary, an exact accumulator state or a final value.
+- **Time range:** the actual interval of data, `(start, end]`, that a state
+  covers or a read asks for, such as (10:00, 10:01]. It is not part of the key:
+  one view has one key and many states, one per interval. Relative windows, such
+  as "last 5 minutes", are part of the view's definition and so of the key.
 - **Identity:** is this the same view? Decided by equality of keys.
 - **Matching:** can this view answer this query? Decided by comparing the
   view's properties with the query's requirements.
