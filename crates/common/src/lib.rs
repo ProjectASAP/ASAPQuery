@@ -1,4 +1,4 @@
-//! The types with no single owner (docs/design/repo-layout.md): the
+//! The types with no single owner (docs/developer-guide/architecture.md): the
 //! installed plan both engines install, with the parallelism plan the
 //! planner decides for it, and the rules the planner and an
 //! engine both apply ([`holds_order_sensitive_state`],

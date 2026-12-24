@@ -40,49 +40,54 @@ struct ParallelismArgs {
     #[arg(
         long,
         required_unless_present = "workload",
-        conflicts_with = "workload"
+        conflicts_with = "workload",
+        help_heading = "Input"
     )]
     plan: Option<PathBuf>,
     /// A Planner `PlanningWorkload` (JSON), planned with this backend's
     /// default deployment inputs, in place of `--plan`.
-    #[arg(long)]
+    #[arg(long, help_heading = "Input")]
     workload: Option<PathBuf>,
     /// The cores the server's default thread counts are taken from
     /// (default: this host's).
-    #[arg(long)]
+    #[arg(long, help_heading = "Threads")]
     cores: Option<u32>,
     /// Ingest shards (the server's `--ingest-threads`; default a quarter of
     /// the cores, at least 1).
-    #[arg(long)]
+    #[arg(long, help_heading = "Threads")]
     shards: Option<u32>,
     /// Close-time workers (the server's `--precompute-threads`; default a
     /// quarter of the cores, 1 to 4).
-    #[arg(long)]
+    #[arg(long, help_heading = "Threads")]
     close_time_workers: Option<u32>,
     /// Query workers (the server's `--query-threads`; default one per core).
-    #[arg(long)]
+    #[arg(long, help_heading = "Threads")]
     query_workers: Option<u32>,
     /// Whether a task may be built as samples arrive (the server's
     /// `--precompute-mode push`, its default); `false` builds every task
     /// when its window closes.
     #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true",
-        action = clap::ArgAction::Set)]
+        action = clap::ArgAction::Set, help_heading = "Threads")]
     build_as_samples_arrive: bool,
     /// Compute a query-time OneEvaluation node in every query's run (the
     /// server's `--no-shared-results`).
-    #[arg(long)]
+    #[arg(long, help_heading = "Threads")]
     no_shared_results: bool,
-    #[arg(long, value_enum, default_value_t = ViewFormat::Text)]
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
     format: ViewFormat,
     /// Where to write the output (default: standard output).
-    #[arg(long)]
+    #[arg(long, help_heading = "Output")]
     out: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ViewFormat {
+    /// Plain text.
     Text,
+    /// JSON (`asapdb-parallelism/v1`).
     Json,
+    /// One HTML page that opens offline.
     Html,
 }
 
@@ -93,7 +98,12 @@ enum ViewFormat {
 #[derive(clap::Args)]
 struct Args {
     /// Planner `PlanningWorkload` (JSON).
-    #[arg(long, required_unless_present = "plan", requires = "out")]
+    #[arg(
+        long,
+        required_unless_present = "plan",
+        requires = "out",
+        help_heading = "Inputs"
+    )]
     workload: Option<PathBuf>,
     /// A plan this command wrote before, in place of planning `--workload`:
     /// only its collector views are written.
@@ -103,16 +113,15 @@ struct Args {
         conflicts_with_all = [
             "workload", "out", "report", "deployment_capabilities", "cost_inputs",
             "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
-        ]
-    )]
+        ], help_heading = "Inputs")]
     plan: Option<PathBuf>,
     /// What the collector runs (`asap-collector --print-capabilities`):
     /// the views it can build in place of the data plane.
-    #[arg(long, requires = "emit_collector_views")]
+    #[arg(long, requires = "emit_collector_views", help_heading = "Collector")]
     collector_capabilities: Option<PathBuf>,
     /// Where to write the collector-views file the collector and the data
     /// plane (`--collector-views`) load.
-    #[arg(long, requires = "collector_capabilities")]
+    #[arg(long, requires = "collector_capabilities", help_heading = "Collector")]
     emit_collector_views: Option<PathBuf>,
     /// OTLP resource attributes, by their OTLP names, that are labels of
     /// every series of their resource (comma-separated), as Prometheus'
@@ -120,37 +129,42 @@ struct Args {
     /// file, which the collector and the data plane's OTLP path both read.
     /// Without it, a resource gives only `job` (from `service.namespace`
     /// and `service.name`) and `instance` (from `service.instance.id`).
-    #[arg(long, value_delimiter = ',', requires = "emit_collector_views")]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        requires = "emit_collector_views",
+        help_heading = "Collector"
+    )]
     otlp_promote_resource_attributes: Vec<String>,
     /// Planner `DeploymentCapabilities` (JSON); defaults to what this
     /// backend's data plane executes and keeps.
-    #[arg(long)]
+    #[arg(long, help_heading = "Planning")]
     deployment_capabilities: Option<PathBuf>,
     /// Planner `CostInputs` (JSON): Stage 3's cost model, resource speed
     /// and measured operation costs; an omitted field takes the Planner's
     /// default.
-    #[arg(long)]
+    #[arg(long, help_heading = "Planning")]
     cost_inputs: Option<PathBuf>,
     /// Planner `MeasuredOperationCosts` (JSON) that Stage 3 costs operators
     /// from, in place of the cost inputs' table; by default every node is
     /// costed from the Planner's formulas.
-    #[arg(long)]
+    #[arg(long, help_heading = "Planning")]
     measured_operation_costs: Option<PathBuf>,
     /// Accept every query output regardless of its accuracy guarantee:
     /// candidates are compared on cost alone; executability checks still
     /// apply.
-    #[arg(long)]
+    #[arg(long, help_heading = "Planning")]
     ignore_accuracy_guarantees: bool,
     /// The tables a SQL workload reads (JSON): a list of `{"name",
     /// "time_column", "label_columns"}`, each a stored metric's samples.
-    #[arg(long)]
+    #[arg(long, help_heading = "Inputs")]
     sql_tables: Option<PathBuf>,
     /// Where to write the plan the data plane installs.
-    #[arg(long)]
+    #[arg(long, help_heading = "Outputs")]
     out: Option<PathBuf>,
     /// Where to write Stage 3's report of the selected plan: its cost and
     /// predicted resource usage, per node and per query.
-    #[arg(long)]
+    #[arg(long, help_heading = "Outputs")]
     report: Option<PathBuf>,
 }
 
@@ -281,4 +295,27 @@ fn parallelism(args: &ParallelismArgs) -> anyhow::Result<()> {
         None => print!("{text}"),
     }
     Ok(())
+}
+
+// Shared with asapdb-server's test, which renders the CLI reference;
+// no crate may depend on a binary crate.
+#[cfg(test)]
+#[path = "../../asapdb-server/src/cli_docs.rs"]
+mod cli_docs;
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    /// docs/cli-reference/index.md's option tables for `asapdb-cli` and its
+    /// subcommands are the ones clap's definition renders
+    /// (`UPDATE_CLI_REFERENCE=1` rewrites them).
+    #[test]
+    fn cli_reference_matches_clap() {
+        if let Err(problem) = crate::cli_docs::check_or_update(&Cli::command()) {
+            panic!("{problem}");
+        }
+    }
 }

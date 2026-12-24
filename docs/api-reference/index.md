@@ -1,0 +1,201 @@
+# API Reference
+
+The HTTP APIs and the Rust crates.
+
+## HTTP
+
+`asapdb-server` serves every route on `--listen` (default `0.0.0.0:8088`).
+The flags named here are described in the [CLI reference](../cli-reference/index.md).
+
+| Route | Method | What it does |
+|---|---|---|
+| `/api/v1/write` | POST | Prometheus Remote Write 1.0 (snappy protobuf) |
+| `/api/v1/import` | POST | VictoriaMetrics Remote Write (the same protobuf, zstd-compressed) |
+| `/v1/metrics` | POST | OTLP/HTTP metrics (protobuf, optionally gzip) |
+| `MetricsService/Export` (gRPC) | | OTLP/gRPC, with `--otlp-grpc-listen` |
+| `/api/v1/query` | GET, POST | Prometheus instant query |
+| `/api/v1/query_range` | GET, POST | Prometheus range query |
+| `/clickhouse/query` | GET, POST | ClickHouse SQL (TabSeparated answers) |
+| `/clickhouse/ping` | GET | ClickHouse liveness |
+| `/api/v1/precompute/watermark` | POST | Event-time barrier: close windows up to a time |
+| `/api/v1/status/asap` | GET | Engine state and ingestion counters (JSON) |
+| `/metrics` | GET | The server's own measurements (Prometheus text format) |
+| `/-/ready` | GET | Readiness: fails once the engine's threads have exited |
+
+With `--raw-store-url` (forward mode), `/api/v1/import`, `/v1/metrics` and
+gRPC are not served, and every other path is proxied to the raw store.
+
+### Ingest
+
+#### Replies
+
+Remote Write and `/api/v1/import` answer:
+
+- **204** when the request is ingested.
+- **400** for a body that does not decode, or naming the first sample that
+  breaks its metric's declared sign (below). The request's other samples
+  are ingested: a partial write, as Remote Write 2.0 allows. Senders do not
+  retry a 400.
+- **413** for a body over the compressed size limit.
+- **503** when admitting the request would leave more than
+  `--max-queued-samples` samples waiting for one ingest shard. Senders
+  retry. A request into an empty queue is always admitted. When
+  `--max-precompute-backlog` windows wait to be refreshed, the ingest
+  coordinator waits, so the shard queues fill and the 503s follow. In
+  forward mode, Remote Write also gets 503 when the raw-store queue
+  (`--raw-forward-queue-bytes`) is full.
+- **500** when the engine's threads have exited (`/-/ready` then fails too).
+
+From SIGTERM or SIGINT until exit, ingest routes and barriers answer 503,
+so senders retry against the restarted server.
+
+`/v1/metrics` answers as OTLP/HTTP asks: 200 with a protobuf
+`ExportMetricsServiceResponse` whose `partial_success` counts rejected
+points, or a `google.rpc.Status` body with 400, 413 (over the compressed size limit),
+415 (OTLP/JSON is not decoded), 503 or 500. Over gRPC a refusal is `InvalidArgument`,
+`Unavailable` (retried by senders) or `Internal`, and a message over the
+size limit is `ResourceExhausted`.
+
+#### Which samples are kept
+
+- Only metrics some query of the plan reads are stored; other samples are
+  counted as unrouted.
+- A sample more than `--max-future-ms` (default 5 min) ahead of the wall
+  clock is dropped.
+- A sample at a time its series already has is dropped; the first value is
+  kept, as Prometheus does.
+- A sample later than `--allowed-lateness-ms` behind the newest sample is
+  late. Within its views' retention it is merged into the stored window;
+  beyond it, it is dropped.
+- The first window of each refresh group may have started before the
+  server did, so it is skipped, unless `--stream-start-ms` says where the
+  stream starts.
+- A stale marker (Remote Write) is kept, and an OTLP point flagged "no
+  recorded value" becomes one.
+
+#### Sign checks
+
+When the server is started with `--workload`, a sample whose value breaks
+the sign its metric declares is refused, since the plan's accuracy
+guarantees rely on it (a DDSketch's relative error holds only over values
+of one sign). A metric declares its sign in the workload's
+`data_workload.sources`: `column_signs` (for example
+`{"value": "non_negative"}` for a latency), or `metric_type: "counter"`,
+whose values are non-negative. Remote Write and `/api/v1/import` answer
+400 naming the first such sample; OTLP counts them in `partial_success`;
+file ingest skips and logs them. A counter reset, zero and NaN break no
+sign. A histogram or summary `_sum` or `_count` with no declared sign is
+ingested and counted as `outcome="sign_unverified"`. All refusals are
+counted in `asap_samples_total{outcome="rejected_sign"}`.
+
+#### OTLP labels
+
+An OTLP data point becomes a sample of the series named by its metric
+(`<name>_sum` and `<name>_count` for histograms and summaries), labeled as
+Prometheus' OTLP receiver labels it by default:
+
+- the point's attributes, their names escaped (`http.method` becomes
+  `http_method`);
+- `job` from the resource's `service.namespace` and `service.name`, and
+  `instance` from `service.instance.id`;
+- other resource attributes only when named by
+  `--otlp-promote-resource-attributes`.
+
+Scope attributes are not labels. Sums with DELTA temporality are rejected
+and counted in `asap_otlp_rejected_points_total`. With `--collector-views`,
+the collector's view states also arrive on `/v1/metrics`, as metrics named
+`<metric>.asap_view.<node id>`.
+
+#### Event-time barrier
+
+`POST /api/v1/precompute/watermark?time_ms=T` states that every sample at
+or before `T` has been written. It answers once the writes acknowledged
+before it have been ingested and every window ending at or before `T`
+(capped at the wall clock) is refreshed, with `{"barrier_ms": B}`, the
+barrier in force. A repeated or lower `T` does nothing. With several
+producers, send it only after all of them have written through `T`.
+
+Without a barrier, windows close as later samples arrive, or, when no
+sample arrives, by wall-clock time after `--allowed-lateness-ms` plus 1 s.
+
+### Query
+
+Every response says who answered it in the `x-asap-execution` header:
+
+| `x-asap-execution` | Meaning |
+|---|---|
+| `plan` | Answered from the installed plan: its views, raw data and shared query-time results |
+| `forwarded` | Sent to `--prometheus-url`, `--clickhouse-url` or the raw store, and its answer returned as is. A planned query that could not be answered also carries `x-asap-forward-reason`. |
+| `refused` | With `--no-forward`: a Prometheus `execution` error (422) whose `error` gives the reason. A ClickHouse query the plan does not answer is refused with 501 and the reason as plain text whenever `--clickhouse-url` is not set. |
+
+#### Prometheus: `/api/v1/query`, `/api/v1/query_range`
+
+An instant query whose text is one of the plan's queries is answered from
+the plan at its evaluation time; a window not stored yet makes it
+forwarded (or refused with `--no-forward`). A range query whose text is
+one of the plan's queries is answered with one evaluation per step, as a
+Prometheus matrix; if any step cannot be answered, the whole request is
+forwarded. Plan a dashboard's range requests with the workload's
+`range_evaluation` (`{"step_ms": 60000, "span_ms": 3600000}`) so the plan
+keeps every step's window. Any other query is forwarded with its
+end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. A
+forwarded query that takes longer than `--forward-timeout-seconds` gets
+502.
+
+Answers at a time the watermark has passed are cached and reused by later
+requests at that time (`--result-cache-bytes`, `--no-result-cache`).
+
+#### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
+
+For a SQL workload planned with `asapdb-cli --sql-tables`. `query` is read
+from the URL, a form or the body. A request is the plan's when it is a
+planned SQL query except for its window's absolute time: the planned
+`... WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()` answers
+`... BETWEEN DATEADD(s, -10, '2025-10-01 00:00:10') AND '2025-10-01 00:00:10'`
+evaluated at 00:00:10. Datetime strings are read as UTC. The plan answers
+in TabSeparated, label columns by name, then the value; a request for
+another format is forwarded. A planned window is `(T - w, T]` whether the
+query writes `BETWEEN` or `time >= … AND time < …`, so a sample stamped
+exactly at a window's edge may be counted differently from ClickHouse.
+
+Queries the plan does not answer go to `--clickhouse-url` (a `GET` is sent
+by `GET`, which ClickHouse runs read-only), with the client's credentials;
+without it they are refused with 501. Elasticsearch's query routes are not
+served.
+
+### Status and measurements
+
+`GET /api/v1/status/asap` returns JSON with `engine_running`,
+`samples_queued`, `precompute_backlog`, `ingestion` (the engine's
+counters: samples accepted, late, future, unrouted; windows refreshed,
+failed, skipped) and `raw_forward` (the raw-store forwarding state in
+forward mode, else `null`).
+
+`GET /metrics` returns, in the Prometheus text format:
+
+- thread CPU and wall time per phase,
+  `asap_phase_cpu_seconds_total{phase=...}` (`remote_write_decode`,
+  `otlp_decode`, `append`, `precompute` per refresh group, `query` per
+  query text);
+- query latency, sample counters `asap_samples_total{outcome=...}`, window
+  counters, backlogs and watermark lag;
+- bytes held by raw panes and views, RSS, and each thread's CPU time;
+- the view tier: `asap_view_cache_*`, `asap_view_{pending,pinned,file}_bytes`,
+  `asap_view_cold_reads_total`, `asap_view_files_set_aside_total`,
+  `asap_view_windows_not_persisted_total`;
+- `asap_windows_closed_by_wall_clock_total`, `asap_collector_states_*`.
+
+Point a Prometheus at it to watch the server.
+
+## Rust
+
+The crates are not published to crates.io or docs.rs yet. Build their API
+documentation from a checkout:
+
+```sh
+cargo doc --workspace --no-deps --open
+```
+
+Each library crate's public API is also kept as a text snapshot,
+`public-api.txt`, next to its `Cargo.toml`
+([repository layout](../developer-guide/repo-layout.md)).

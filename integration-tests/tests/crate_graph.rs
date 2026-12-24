@@ -1,5 +1,6 @@
-//! The workspace crate graph follows the dependency rules in
-//! docs/design/repo-layout.md, and the folders follow the layout.
+//! The workspace crate graph follows the dependency rules listed in
+//! docs/developer-guide/repo-layout.md (why the backend is split this way:
+//! docs/developer-guide/architecture.md), and the folders follow the layout.
 //!
 //! The test reads `cargo metadata --format-version 1 --no-deps` and checks
 //! every `[dependencies]` and `[dev-dependencies]` edge of a workspace crate:
@@ -174,7 +175,7 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
 type Exception = (&'static str, &'static str);
 
 /// The forbidden edges the workspace has today, each with its reason and the
-/// step that removes it (the table in docs/design/repo-layout.md).
+/// step that removes it (also listed in docs/developer-guide/repo-layout.md).
 const EXCEPTIONS: &[Exception] = &[
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: ASAPPlanner encodes and decodes each
