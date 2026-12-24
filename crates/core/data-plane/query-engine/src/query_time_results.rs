@@ -54,7 +54,7 @@ pub struct QueryTimeResults<E> {
 }
 
 impl<E: Clone> QueryTimeResults<E> {
-    pub fn new(retention_ms: i64, max_bytes: usize) -> Self {
+    pub(crate) fn new(retention_ms: i64, max_bytes: usize) -> Self {
         Self {
             entries: Mutex::default(),
             retention_ms,
@@ -69,7 +69,7 @@ impl<E: Clone> QueryTimeResults<E> {
     /// by `compute` (once, however many runs ask at once, when `node` reads
     /// only views, `reads_raw_data` false, or `time_ms` is at or before
     /// `watermark_ms`; by each run otherwise).
-    pub fn get_or_compute(
+    pub(crate) fn get_or_compute(
         &self,
         node: PhysicalASAPNodeId,
         time_ms: i64,

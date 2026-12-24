@@ -74,7 +74,7 @@ impl InstalledQueries {
     /// evaluation time may read different snapshots. A query does not wait
     /// for writes acknowledged before it; an event-time barrier does
     /// (`advance_watermark` of the precompute engine).
-    pub async fn instant(
+    pub(crate) async fn instant(
         &self,
         source: &AnswerSource,
         query: &str,
@@ -100,7 +100,7 @@ impl InstalledQueries {
     /// Answers `query`, resolved to `source`, at every time of `times_ms`,
     /// the steps in parallel on the query workers; unanswered if any step
     /// is.
-    pub async fn range(
+    pub(crate) async fn range(
         &self,
         source: &AnswerSource,
         query: &str,
@@ -164,7 +164,9 @@ impl InstalledQueries {
         Ok(steps)
     }
 
-    /// The newest published snapshot, for the steps of one range request.
+    /// The newest published snapshot, for the steps of one range request
+    /// (and for tests, through asapdb-server's `EngineHandle::snapshot`).
+    #[doc(hidden)]
     pub fn snapshot(&self) -> Arc<Snapshot> {
         Arc::new(self.compiled.snapshot(&self.snapshots))
     }
@@ -194,7 +196,9 @@ impl InstalledQueries {
         answer.await.map_err(|_| stopped())?
     }
 
-    /// The plan the queries were compiled from.
+    /// The plan the queries were compiled from (outside this crate, read
+    /// only by asapdb-server's installer tests).
+    #[doc(hidden)]
     pub fn plan(&self) -> PlanId {
         self.plan
     }

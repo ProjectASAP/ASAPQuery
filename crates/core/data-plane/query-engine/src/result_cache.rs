@@ -66,7 +66,7 @@ pub struct ResultCache {
 }
 
 impl ResultCache {
-    pub fn new(horizon_ms: Option<i64>, max_bytes: usize) -> Self {
+    pub(crate) fn new(horizon_ms: Option<i64>, max_bytes: usize) -> Self {
         Self {
             entries: Mutex::default(),
             horizon_ms,
@@ -95,7 +95,12 @@ impl ResultCache {
 
     /// `root`'s answer at `time_ms`, if kept and no window it read was
     /// revised since, as of `views` (a stale answer is dropped).
-    pub fn get(&self, root: PhysicalASAPNodeId, time_ms: i64, views: &ViewStore) -> Option<Answer> {
+    pub(crate) fn get(
+        &self,
+        root: PhysicalASAPNodeId,
+        time_ms: i64,
+        views: &ViewStore,
+    ) -> Option<Answer> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entries = &mut *entries;
         entries.clock += 1;
@@ -122,7 +127,7 @@ impl ResultCache {
     /// views at `revision`, then drops what is older than the horizon
     /// behind `watermark_ms` and the least recently used beyond
     /// `max_bytes`.
-    pub fn insert(
+    pub(crate) fn insert(
         &self,
         root: PhysicalASAPNodeId,
         time_ms: i64,

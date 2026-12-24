@@ -19,6 +19,7 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 /// The collector states of one request, each series as `Series`, the
 /// adapter's series handle (interned as a raw sample's series is).
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub struct ViewStateBatch<Series> {
     pub views: Vec<CollectorViewStates<Series>>,
 }
@@ -32,6 +33,7 @@ impl<Series> Default for ViewStateBatch<Series> {
 /// One collector view's states (Schema tier): the view identity its
 /// metric's metadata carries.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub struct CollectorViewStates<Series> {
     /// `PhysicalASAPDAG::plan_id()` of the plan the collector loaded; for logs only.
     pub plan_id: String,
@@ -50,6 +52,7 @@ pub struct CollectorViewStates<Series> {
 
 /// One series' states (Dictionary tier).
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub struct CollectorSeriesStates<Series> {
     /// The series as the adapter's builder interned it (in the data plane
     /// a `&'static Series`): its labels built as for a raw sample,
@@ -62,6 +65,7 @@ pub struct CollectorSeriesStates<Series> {
 /// One state of one window `(window_start_ms, window_end_ms]` (Record tier):
 /// a record of its `(view, series, window)` state sequence (§8).
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub struct WindowState {
     pub window_start_ms: i64,
     pub window_end_ms: i64,
@@ -93,6 +97,7 @@ pub struct ViewIdentityError {
 /// (§8: its sequence, full or delta) taken off its state bytes. Metrics of
 /// one identity are one view, and a series' states in it one series, in
 /// request order. `Err` on the first metric or point that does not parse.
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub fn view_states_of<Series: Copy + Eq + Hash>(
     metrics: Vec<CollectorViewMetric<Series>>,
 ) -> Result<ViewStateBatch<Series>, ViewIdentityError> {

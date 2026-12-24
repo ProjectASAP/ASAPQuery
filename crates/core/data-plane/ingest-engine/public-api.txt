@@ -15,9 +15,6 @@ pub fn ingest_engine::RawMetrics::of_views_file(&asap_collector_contract::views_
 pub struct ingest_engine::CollectorPointSeries<Series>
 pub ingest_engine::CollectorPointSeries::points: alloc::vec::Vec<ingest_engine::CollectorStatePoint>
 pub ingest_engine::CollectorPointSeries::series: Series
-pub struct ingest_engine::CollectorSeriesStates<Series>
-pub ingest_engine::CollectorSeriesStates::series: Series
-pub ingest_engine::CollectorSeriesStates::states: alloc::vec::Vec<ingest_engine::WindowState>
 pub struct ingest_engine::CollectorStateIngestReport
 pub ingest_engine::CollectorStateIngestReport::rejected: alloc::collections::btree::map::BTreeMap<&'static str, u64>
 impl ingest_engine::CollectorStateIngestReport
@@ -41,12 +38,6 @@ impl core::convert::From<&asap_collector_contract::views_file::CollectorViewsFil
 pub fn ingest_engine::CollectorViewOptions::from(&asap_collector_contract::views_file::CollectorViewsFile) -> Self
 impl core::default::Default for ingest_engine::CollectorViewOptions
 pub fn ingest_engine::CollectorViewOptions::default() -> Self
-pub struct ingest_engine::CollectorViewStates<Series>
-pub ingest_engine::CollectorViewStates::collector_instance_id: u64
-pub ingest_engine::CollectorViewStates::match_key: asap_collector_contract::view_match::ViewMatchKey
-pub ingest_engine::CollectorViewStates::node_id: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
-pub ingest_engine::CollectorViewStates::plan_id: alloc::string::String
-pub ingest_engine::CollectorViewStates::series: alloc::vec::Vec<ingest_engine::CollectorSeriesStates<Series>>
 pub struct ingest_engine::IngestEngine
 impl ingest_engine::IngestEngine
 pub fn ingest_engine::IngestEngine::install(&self, &common::plan::InstalledPlan) -> core::result::Result<(), common::plan::InstallError>
@@ -141,10 +132,6 @@ pub fn ingest_engine::SignViolations::fmt(&self, &mut core::fmt::Formatter<'_>) 
 pub struct ingest_engine::ViewIdentityError
 pub ingest_engine::ViewIdentityError::metric: alloc::string::String
 pub ingest_engine::ViewIdentityError::reason: alloc::string::String
-pub struct ingest_engine::ViewStateBatch<Series>
-pub ingest_engine::ViewStateBatch::views: alloc::vec::Vec<ingest_engine::CollectorViewStates<Series>>
-impl<Series> core::default::Default for ingest_engine::ViewStateBatch<Series>
-pub fn ingest_engine::ViewStateBatch<Series>::default() -> Self
 pub struct ingest_engine::WallClock(_)
 impl ingest_engine::WallClock
 pub fn ingest_engine::WallClock::manual(i64) -> Self
@@ -155,11 +142,6 @@ pub fn ingest_engine::WallClock::stopped() -> Self
 impl core::cmp::Eq for ingest_engine::WallClock
 impl core::cmp::PartialEq for ingest_engine::WallClock
 pub fn ingest_engine::WallClock::eq(&self, &Self) -> bool
-pub struct ingest_engine::WindowState
-pub ingest_engine::WindowState::sequence: u64
-pub ingest_engine::WindowState::state_bytes: alloc::vec::Vec<u8>
-pub ingest_engine::WindowState::window_end_ms: i64
-pub ingest_engine::WindowState::window_start_ms: i64
 pub trait ingest_engine::SampleBuilder
 pub type ingest_engine::SampleBuilder::Sample
 pub type ingest_engine::SampleBuilder::Series: core::marker::Copy
@@ -171,4 +153,3 @@ pub type ingest_engine::InterningSampleBuilder::Series = &'static storage_engine
 pub fn ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> &'static storage_engine::series_ids::Series
 pub fn ingest_engine::InterningSampleBuilder::sample(&'static storage_engine::series_ids::Series, i64, f64) -> storage_engine::store::RawSample
 pub fn ingest_engine::data_workload_of_plan(&asap_types::plan::installable_plan::InstallablePlan, asap_types::workload::planning::PlanningWorkload) -> anyhow::Result<asap_types::workload::data::DataWorkload>
-pub fn ingest_engine::view_states_of<Series: core::marker::Copy + core::cmp::Eq + core::hash::Hash>(alloc::vec::Vec<ingest_engine::CollectorViewMetric<Series>>) -> core::result::Result<ingest_engine::ViewStateBatch<Series>, ingest_engine::ViewIdentityError>

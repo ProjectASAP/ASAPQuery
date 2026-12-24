@@ -57,7 +57,7 @@ pub(crate) struct ExecutorQueryEngine {
 
 impl ExecutorQueryEngine {
     /// An engine with no plan, which will read `snapshots`.
-    pub fn new(options: QueryOptions, snapshots: Snapshots) -> Self {
+    pub(crate) fn new(options: QueryOptions, snapshots: Snapshots) -> Self {
         Self {
             options,
             snapshots,
@@ -67,7 +67,7 @@ impl ExecutorQueryEngine {
     }
 
     /// The installed plan's queries and workers; `None` before the install.
-    pub fn installed(&self) -> Option<&InstalledQueries> {
+    pub(crate) fn installed(&self) -> Option<&InstalledQueries> {
         self.installed.get()
     }
 
@@ -129,7 +129,7 @@ impl ExecutorQueryEngine {
     /// ready before the install, for another plan, or while its data is
     /// not stored yet. A range whose step is not positive, or with more
     /// than [`MAX_RANGE_STEPS`] steps after its start, is an error.
-    pub async fn execute(
+    pub(crate) async fn execute(
         &self,
         source: &AnswerSource,
         request: &QueryRequest,
@@ -184,7 +184,7 @@ impl ExecutorQueryEngine {
     /// Whether [`Self::install`] would take `plan`, without starting
     /// anything: no plan installed yet, and its queries compile (and, under
     /// `--no-forward`, the engine can run every one).
-    pub fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
+    pub(crate) fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
         self.refuse_a_second_plan()?;
         self.compile(plan)
             .map(|_| ())
@@ -204,7 +204,7 @@ impl ExecutorQueryEngine {
 
     /// Compiles `plan`'s queries and starts the workers. v1 installs one
     /// plan: a second is refused and the first stays.
-    pub fn install(&self, plan: InstalledPlan) -> Result<(), InstallError> {
+    pub(crate) fn install(&self, plan: InstalledPlan) -> Result<(), InstallError> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         self.refuse_a_second_plan()?;
         let workers = self

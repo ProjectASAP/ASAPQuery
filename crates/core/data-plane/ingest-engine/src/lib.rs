@@ -29,11 +29,6 @@ pub use collector::{
     CollectorPointSeries, CollectorStateIngestReport, CollectorStatePoint, CollectorViewMetric,
     CollectorViewOptions, ViewIdentityError,
 };
-// A request's view metrics read into view states, before they are checked
-// (the collector state decode micro benchmark times it).
-pub use collector::{
-    view_states_of, CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState,
-};
 pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The signs the data workload declares, checked at ingest.
 pub use declared_signs::{data_workload_of_plan, SignViolations};
@@ -45,3 +40,13 @@ pub use storage_engine::MAX_TIME_MS;
 // The sample and series types `InterningSampleBuilder` builds, re-exported
 // so an ingestion adapter needs only this crate.
 pub use storage_engine::{RawSample, Series};
+
+/// For the micro benchmarks only (feature `test-support`): a request's view
+/// metrics read into view states, before they are checked (the collector
+/// state decode micro benchmark times it).
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::collector::{
+        view_states_of, CollectorSeriesStates, CollectorViewStates, ViewStateBatch, WindowState,
+    };
+}

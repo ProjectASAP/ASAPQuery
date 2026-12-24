@@ -233,7 +233,7 @@ other crates cannot reach is `pub(crate)` or private.
 crate's `Cargo.toml`; the `Public API` workflow runs it on every PR, and
 `scripts/public-api.sh --update` rewrites the snapshots after a deliberate
 change. `common`, `self-instrumentation`, `storage-engine`,
-`ingest-engine` and the six adapters follow this; `query-engine`,
+`ingest-engine`, `query-engine` and the six adapters follow this;
 `planner` and `asapdb-server`'s library do not yet.
 
 A snapshot names a type of another crate by the module that defines it,
@@ -312,7 +312,8 @@ enum QueryResult { Vector(InstantVector), Matrix(RangeVector), Scalar(Sample), T
 type Answer = Arc<Vec<ResultSample>>;   // an instant answer as the query engine returns it natively
 struct ResultSample { labels: Arc<LabelSet>, value: f64 }   // labels shared with the stored series: no copy
 
-// Query (QueryEngine → its executor engine)
+// Query (QueryEngine → its executor engine): the two enums are crate-private like
+// ExecutorQueryEngine; QueryEngineError is public, carried by NotAnswered::EngineError
 enum AnswerSource { Planned { plan: PlanId, root: PhysicalASAPNodeId } }
 enum EngineQueryResult { Ready { result: QueryResult }, NotReady }
 struct QueryEngineError { message: String }

@@ -13,8 +13,7 @@ use ingest_engine::CollectorViewOptions;
 use ingest_engine::{IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh};
 use ingest_engine::{IngestionOptions, IngestionStats, WallClock};
 use planner::ParallelismInputs;
-use query_engine::workers::InstalledQueries;
-use query_engine::{QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
+use query_engine::{InstalledQueries, QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
 use self_instrumentation::{
     Gauges, IngestionCounts, QueryMetrics, QueryTimeResultCounts, ResultCacheCounts, ViewTierGauges,
 };
@@ -109,7 +108,7 @@ pub struct EngineOptions {
     /// first.
     pub query_time_results_max_bytes: usize,
     /// Keep each planned query's final answer at each evaluation time
-    /// ([`query_engine::result_cache`]), so a range request recomputes only the
+    /// ([`query_engine::ResultCache`]), so a range request recomputes only the
     /// steps not answered before.
     pub result_cache: bool,
     /// The most bytes of answers the result cache keeps; the least

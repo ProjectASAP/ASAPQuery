@@ -19,6 +19,7 @@ CRATES=(
     crates/common
     crates/self-instrumentation
     crates/core/data-plane/ingest-engine
+    crates/core/data-plane/query-engine
     crates/core/data-plane/storage-engine
     crates/adapters/ingest-file
     crates/adapters/ingest-otlp

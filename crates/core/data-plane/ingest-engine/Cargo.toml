@@ -9,7 +9,8 @@ edition.workspace = true
 # Owns the ingest boundary the ingestion adapters build: `SampleBuilder` and
 # the collector view metrics.
 [features]
-# `test-support`: waits that tests use to force a race; never in production.
+# `test-support`: waits that tests use to force a race, and the view state
+# reader the micro benchmarks time (`test_support`); never in production.
 test-support = []
 
 [dependencies]

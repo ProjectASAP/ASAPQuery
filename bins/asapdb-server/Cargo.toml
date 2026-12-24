@@ -10,8 +10,8 @@ name = "data_plane"
 path = "src/main.rs"
 
 [features]
-# `test-support`: the ingest engine's test waits and the storage engine's
-# view files (the micro benchmarks), for this crate's tests, examples and
+# `test-support`: the ingest engine's test waits and view state reader and
+# the storage engine's view files (the micro benchmarks), for this crate's tests, examples and
 # the integration tests (enabled by their dev-dependency on this crate).
 test-support = ["ingest-engine/test-support", "storage-engine/test-support"]
 

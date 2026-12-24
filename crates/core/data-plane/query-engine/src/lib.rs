@@ -20,7 +20,12 @@
 //! forwards it to Prometheus (or refuses it).
 //!
 //! [`ExecutorQueryEngine`] runs the compiled queries ([`CompiledQueries`])
-//! on the plan's `query-N` workers ([`workers`]).
+//! on the plan's `query-N` workers ([`InstalledQueries`]).
+//!
+//! This file is the crate's public API; every module is private.
+//! `#[doc(hidden)]` items (test accessors) are left out of `public-api.txt`.
+
+#![warn(unreachable_pub)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -40,7 +45,6 @@ use self_instrumentation::QueryMetrics;
 use storage_engine::{RawReads, Snapshots, ViewStore};
 
 use crate::reader_intervals::ReaderIntervals;
-use crate::result_cache::ResultCache;
 
 mod answer;
 mod dispatcher;
@@ -50,19 +54,32 @@ mod query_time_results;
 mod reader_intervals;
 mod request;
 mod result;
-pub mod result_cache;
+mod result_cache;
 mod sql_window;
-pub mod workers;
+mod workers;
 
-pub use answer::{AnswerSource, EngineQueryResult, QueryEngineError};
-pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
+pub(crate) use answer::{AnswerSource, EngineQueryResult};
 pub(crate) use engine::ExecutorQueryEngine;
+// The engine, its options, and how a query it does not answer falls back
+// (the query adapters' routes and asapdb-server).
+pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
 pub use engine::QueryOptions;
+// Why the engine did not answer: in `NotAnswered`, which the Prometheus
+// routes build from a `QueryRunError`.
+pub use answer::QueryEngineError;
+// The installed plan's handle and what asapdb-server reads from it: the
+// compiled queries' measurements, the query-time results and the result
+// cache (`/metrics`), and the snapshot its test accessor returns.
+pub use query_time_results::QueryTimeResults;
+pub use result_cache::ResultCache;
+pub use workers::InstalledQueries;
+// The forwarding seam the query adapters implement, and the headers the
+// routes set on an answer.
 pub use fallback::{
     forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
     FORWARD_REASON_HEADER,
 };
-pub use query_time_results::QueryTimeResults;
+// Requests and results (the query adapters build and render them).
 pub use request::{QueryEval, QueryRequest};
 pub use result::{
     Answer, InstantVector, InstantVectorElement, QueryResult, RangeVector, RangeVectorElement,
@@ -105,7 +122,7 @@ pub enum QueryRunError {
 impl QueryRunError {
     /// Whether the query only lacks data, or was resolved against another
     /// plan (the boundary's `NotReady`), rather than failing to run.
-    pub fn is_not_ready(&self) -> bool {
+    pub(crate) fn is_not_ready(&self) -> bool {
         matches!(self, Self::MissingRows(_) | Self::PlanChanged)
     }
 }
@@ -149,7 +166,7 @@ impl CompiledQueries {
     /// root's, and each shared query-time `OneEvaluation` node's, whose
     /// outputs `results` keeps. Fails when the tasks disagree with the DAG
     /// ([`check_tasks`]).
-    pub fn new(
+    pub(crate) fn new(
         plan: &InstallablePlan,
         views: &[MaterializedView],
         parallelism: &QueryParallelism,
@@ -273,7 +290,10 @@ impl CompiledQueries {
         &self.results
     }
 
-    /// The query-time `OneEvaluation` nodes several queries' runs share.
+    /// The query-time `OneEvaluation` nodes several queries' runs share
+    /// (outside this crate, read only by tests through asapdb-server's
+    /// `EngineHandle::shared_nodes`).
+    #[doc(hidden)]
     pub fn shared_nodes(&self) -> &BTreeSet<PhysicalASAPNodeId> {
         &self.shared
     }
@@ -303,7 +323,7 @@ impl CompiledQueries {
 
     /// The result cache's answer at `time_ms` of the query planned at
     /// `root`, if it keeps one that `snapshot`'s views have not revised.
-    pub fn cached(
+    pub(crate) fn cached(
         &self,
         root: PhysicalASAPNodeId,
         time_ms: i64,
@@ -325,7 +345,7 @@ impl CompiledQueries {
     /// What evaluations starting now read: the newest of `snapshots`
     /// ([`Snapshots::current`]). The evaluations of one range request
     /// share one, so each raw chunk they read whole is converted once.
-    pub fn snapshot(&self, snapshots: &Snapshots) -> Snapshot {
+    pub(crate) fn snapshot(&self, snapshots: &Snapshots) -> Snapshot {
         Snapshot {
             storage_snapshot: snapshots.current(),
             raw_reads: Arc::default(),
@@ -341,7 +361,7 @@ impl CompiledQueries {
     /// it read makes the kept answer stale ([`ResultCache::get`]). The
     /// result cache is not read here: callers read it first
     /// ([`Self::cached`]).
-    pub fn evaluate(
+    pub(crate) fn evaluate(
         &self,
         root: PhysicalASAPNodeId,
         time_ms: i64,
@@ -432,7 +452,9 @@ const _: fn() = || {
 
 /// What evaluations read: the raw data and views published when they
 /// started and the watermark then ([`storage_engine::Snapshot`]), and the
-/// raw chunks they converted so far.
+/// raw chunks they converted so far. Outside this crate, only tests name
+/// it (asapdb-server's `EngineHandle::snapshot`).
+#[doc(hidden)]
 pub struct Snapshot {
     storage_snapshot: storage_engine::Snapshot,
     raw_reads: Arc<RawReads>,
