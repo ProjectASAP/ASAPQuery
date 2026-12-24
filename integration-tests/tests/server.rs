@@ -406,21 +406,15 @@ async fn reports_sample_counters() {
 
 /// `/metrics` reports, in the Prometheus text format, the Remote Write
 /// decode and append phases a write ran, the samples it stored, and the
-/// engine's threads by name.
+/// engine's threads by name. The raw data gauges are set when the ingest
+/// coordinator flushes the shards, which can be after the queue empties,
+/// so the test reads `/metrics` until every line is there.
 #[tokio::test]
 async fn exports_phase_metrics() {
     let state = data_plane("http://unused".into());
     let app = router(state.clone());
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
-    for _ in 0..200 {
-        if state.engine.queued_samples() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let (status, _, body) = send(&app, Request::get("/metrics").body(Body::empty()).unwrap()).await;
-    assert_eq!(status, StatusCode::OK);
-    for line in [
+    let lines = [
         "asap_phase_runs_total{phase=\"remote_write_decode\"} 1",
         "asap_phase_runs_total{phase=\"append\"} 1",
         "asap_samples_total{outcome=\"accepted\"} 3",
@@ -429,7 +423,19 @@ async fn exports_phase_metrics() {
         "asap_thread_cpu_seconds_total{thread=\"ingest\"}",
         "asap_thread_cpu_seconds_total{thread=\"precompute\"}",
         "asap_thread_cpu_seconds_total{thread=\"query-\"}",
-    ] {
+    ];
+    let mut body = String::new();
+    for _ in 0..200 {
+        let (status, _, text) =
+            send(&app, Request::get("/metrics").body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+        body = text;
+        if lines.iter().all(|line| body.contains(line)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    for line in lines {
         assert!(body.contains(line), "{line} missing from\n{body}");
     }
 }
