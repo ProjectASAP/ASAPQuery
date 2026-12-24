@@ -5,12 +5,13 @@
 //! query-time node's `Lifetime`: a `None` node runs in each run that reads
 //! it; a `OneEvaluation` node runs once per evaluation time and its
 //! consumers share it; an `AcrossEvaluations` node is a materialized view.
-//! A `OneEvaluation` node reached from more than one query's run is
+//! Which runs there are is the parallelism plan's decision
+//! ([`common::QueryParallelism`], decided by the planner): one task per
+//! query root and per shared `OneEvaluation` node. A shared node's task is
 //! compiled on its own, and its output at `T` is stored in the query-time
-//! results ([`QueryTimeResults`]): every run at `T`
-//! that reads it binds it as a materialized view slot. Any other node
-//! reached from more than one query's run means the plan and the data
-//! plane disagree, and the plan is refused.
+//! results ([`QueryTimeResults`]): every run at `T` that reads it binds it
+//! as a materialized view slot. At install the engine checks the tasks
+//! against the DAG and refuses a plan they disagree with.
 //!
 //! Each run is compiled once, with the materialized views it reaches
 //! (without passing another view) and the shared nodes below it as view
@@ -19,21 +20,20 @@
 //! forwards it to Prometheus (or refuses it).
 //!
 //! [`ExecutorQueryEngine`] runs the compiled queries ([`CompiledQueries`])
-//! on the `query-N` workers ([`workers`]).
+//! on the plan's `query-N` workers ([`workers`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
-use asap_executor::planner::ir::properties::ExecutionTiming;
 use asap_executor::planner::ir::schema::{Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_executor::planner::stages::Lifetime;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, Value};
+use common::{shareable_at_query_time, DagInputs, QueryParallelism, QueryRun};
 use futures::executor::block_on;
 use futures::StreamExt;
 use self_instrumentation::QueryMetrics;
@@ -144,26 +144,28 @@ pub struct CompiledQueries {
 }
 
 impl CompiledQueries {
-    /// Compiles each query's root of `plan`, whose views are `views`, and
-    /// each query-time `OneEvaluation` node shared by several queries'
-    /// runs, whose outputs `results` keeps. With `share_one_evaluation`
-    /// false, every run computes every node it reads. Fails when a node other than a query-time
-    /// `OneEvaluation` one would be computed in several queries' runs.
+    /// Compiles the run of each task of `parallelism`, the parallelism
+    /// plan's query part for `plan`, whose views are `views`: each query
+    /// root's, and each shared query-time `OneEvaluation` node's, whose
+    /// outputs `results` keeps. Fails when the tasks disagree with the DAG
+    /// ([`check_tasks`]).
     pub fn new(
         plan: &InstallablePlan,
         views: &[MaterializedView],
+        parallelism: &QueryParallelism,
         limits: Limits,
         results: QueryTimeResults<QueryRunError>,
-        share_one_evaluation: bool,
         result_cache: Option<ResultCache>,
     ) -> anyhow::Result<Self> {
         let dag = &plan.dag;
         let view_ids: HashSet<PhysicalASAPNodeId> = views.iter().map(|v| v.node_id).collect();
-        let shared = if share_one_evaluation {
-            shared_nodes(dag, &view_ids)?
-        } else {
-            BTreeSet::new()
-        };
+        let runs = check_tasks(dag, &view_ids.iter().copied().collect(), parallelism)?;
+        let shared: BTreeSet<PhysicalASAPNodeId> = parallelism
+            .tasks
+            .iter()
+            .filter(|task| task.shared)
+            .map(|task| task.output)
+            .collect();
         let reads_raw_data = dag
             .roots
             .iter()
@@ -179,21 +181,19 @@ impl CompiledQueries {
             }
         }
         let mut compiled: BTreeMap<PhysicalASAPNodeId, Result<Run, String>> = BTreeMap::new();
-        for &node in shared.iter().chain(&dag.roots) {
-            if compiled.contains_key(&node) {
-                continue;
-            }
-            // A shared node's own run computes it, rather than reading it.
-            let own_slots: Vec<MaterializedView> = slots
+        for (task, run) in parallelism.tasks.iter().zip(&runs) {
+            let node = task.output;
+            // The slots its run reads: the views and the shared outputs of
+            // the tasks it waits for (a shared node's own run computes it).
+            let read: Vec<MaterializedView> = slots
                 .iter()
-                .filter(|v| !(shared.contains(&node) && v.node_id == node))
+                .filter(|slot| run.reads.contains(&slot.node_id))
                 .cloned()
                 .collect();
-            let read = slots_read(dag, &own_slots, node);
-            let reads = read
+            let reads = task
+                .waits_for
                 .iter()
-                .map(|v| v.node_id)
-                .filter(|id| shared.contains(id))
+                .map(|&index| parallelism.tasks[index].output)
                 .collect();
             let run = compile(dag, &read, &[node as u64])
                 .map(|compiled| Run { compiled, reads })
@@ -463,71 +463,84 @@ fn runnable(
         .try_for_each(|&read| runnable(read, compiled))
 }
 
-/// The query-time `OneEvaluation` nodes that more than one query's run
-/// reaches: each is cut out of the runs above it into a run of its own,
-/// the topmost first, until no node is computed in two runs. A node other
-/// than a query-time `OneEvaluation` one that two runs would compute is an
-/// error: the plan does not share it. A `Scan` is a read, not a
-/// computation, and is never cut.
-fn shared_nodes(
+/// Checks `parallelism`'s tasks against `dag`, whose views are `views`,
+/// and returns each task's run ([`DagInputs::query_run`]), which its
+/// compilation binds the slots of: every query root has a task and every
+/// task outputs a root or a shared node; a shared task outputs a query-time
+/// `OneEvaluation` node; each task's `nodes` are the nodes its run computes
+/// and it waits for exactly the earlier shared tasks whose outputs its run
+/// reads. A node no task shares is computed by every run reading it: a
+/// slower plan, not a wrong one (sharing off has no shared task).
+fn check_tasks(
     dag: &PhysicalASAPDAG,
-    views: &HashSet<PhysicalASAPNodeId>,
-) -> anyhow::Result<BTreeSet<PhysicalASAPNodeId>> {
+    views: &BTreeSet<PhysicalASAPNodeId>,
+    parallelism: &QueryParallelism,
+) -> anyhow::Result<Vec<QueryRun>> {
+    let tasks = &parallelism.tasks;
     let nodes: HashMap<PhysicalASAPNodeId, _> = dag.nodes.iter().map(|n| (n.id, n)).collect();
-    let mut inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
-    for edge in &dag.edges {
-        inputs.entry(edge.consumer).or_default().push(edge.producer);
+    let shared: BTreeSet<PhysicalASAPNodeId> = tasks
+        .iter()
+        .filter(|task| task.shared)
+        .map(|task| task.output)
+        .collect();
+    let mut task_of: HashMap<PhysicalASAPNodeId, usize> = HashMap::new();
+    for (index, task) in tasks.iter().enumerate() {
+        if let Some(other) = task_of.insert(task.output, index) {
+            anyhow::bail!(
+                "query tasks {other} and {index} both output node {}",
+                task.output
+            );
+        }
     }
-    let is_scan = |id: PhysicalASAPNodeId| {
-        matches!(
-            nodes[&id].payload,
-            Operator::NonASAP(NonASAPOp::Scan { .. })
-        )
-    };
-    let mut cut: BTreeSet<PhysicalASAPNodeId> = BTreeSet::new();
-    loop {
-        // How many runs compute each node.
-        let run_roots: BTreeSet<PhysicalASAPNodeId> =
-            dag.roots.iter().chain(&cut).copied().collect();
-        let mut runs_of: HashMap<PhysicalASAPNodeId, usize> = HashMap::new();
-        for &run_root in &run_roots {
-            let mut seen = HashSet::new();
-            let mut pending = vec![run_root];
-            while let Some(id) = pending.pop() {
-                let slot = id != run_root && (views.contains(&id) || cut.contains(&id));
-                if slot || views.contains(&id) || !seen.insert(id) {
-                    continue;
-                }
-                *runs_of.entry(id).or_default() += 1;
-                pending.extend(inputs.get(&id).into_iter().flatten().copied());
-            }
+    if let Some(root) = dag.roots.iter().find(|root| !task_of.contains_key(root)) {
+        anyhow::bail!("the parallelism plan runs no query task for root {root}");
+    }
+    let inputs = DagInputs::new(dag);
+    let mut runs = Vec::with_capacity(tasks.len());
+    for (index, task) in tasks.iter().enumerate() {
+        let output = task.output;
+        let Some(node) = nodes.get(&output) else {
+            anyhow::bail!("query task {index} outputs node {output}, not in the plan");
+        };
+        if !task.shared && !dag.roots.contains(&output) {
+            anyhow::bail!(
+                "query task {index} outputs node {output}, which is neither a query root nor shared"
+            );
         }
-        let several: HashSet<PhysicalASAPNodeId> = runs_of
-            .into_iter()
-            .filter(|&(id, runs)| runs > 1 && !is_scan(id))
-            .map(|(id, _)| id)
-            .collect();
-        if several.is_empty() {
-            return Ok(cut);
+        if task.shared && !shareable_at_query_time(node) {
+            anyhow::bail!(
+                "query task {index} shares node {output} ({:?}, {:?}), but only query-time OneEvaluation nodes are shared",
+                node.output_state.timing,
+                node.lifetime
+            );
         }
-        // The topmost: no input path from another of them reaches them.
-        let below: HashSet<PhysicalASAPNodeId> = several
+        let run = inputs.query_run(output, views, &shared);
+        let computed: Vec<PhysicalASAPNodeId> = run.nodes.iter().copied().collect();
+        if task.nodes != computed {
+            anyhow::bail!(
+                "query task {index} (output {output}) has nodes {:?}, but its run computes {computed:?}",
+                task.nodes
+            );
+        }
+        let mut reads: Vec<usize> = run
+            .reads
             .iter()
-            .flat_map(|id| inputs.get(id).into_iter().flatten().copied())
+            .filter(|id| shared.contains(id))
+            .map(|id| task_of[id])
             .collect();
-        for &id in several.iter().filter(|id| !below.contains(id)) {
-            let node = nodes[&id];
-            let one_evaluation = matches!(node.lifetime, Lifetime::OneEvaluation(_));
-            if !(one_evaluation && node.output_state.timing == ExecutionTiming::QueryTime) {
-                anyhow::bail!(
-                    "node {id} ({:?}, {:?}) would be computed in several queries' runs, but the plan shares only query-time OneEvaluation nodes",
-                    node.output_state.timing,
-                    node.lifetime
-                );
-            }
-            cut.insert(id);
+        reads.sort_unstable();
+        if task.waits_for != reads {
+            anyhow::bail!(
+                "query task {index} (output {output}) waits for tasks {:?}, but reads the shared outputs of tasks {reads:?}",
+                task.waits_for
+            );
         }
+        if let Some(later) = reads.iter().find(|&&read| read >= index) {
+            anyhow::bail!("query task {index} waits for task {later}, not before it");
+        }
+        runs.push(run);
     }
+    Ok(runs)
 }
 
 /// Whether a `Scan` is reachable from `root` without passing a view in

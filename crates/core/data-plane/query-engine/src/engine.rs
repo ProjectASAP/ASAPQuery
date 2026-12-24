@@ -20,16 +20,13 @@ use crate::result_cache::ResultCache;
 use crate::workers::InstalledQueries;
 use crate::CompiledQueries;
 
-/// How the query engine compiles and runs the plan's queries.
+/// How the query engine compiles and runs the plan's queries. How many
+/// workers run them and which runs are shared is the installed plan's
+/// parallelism plan ([`common::QueryParallelism`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryOptions {
     /// The most bytes one query run may hold.
     pub run_memory_limit_bytes: usize,
-    /// Query worker threads: the most query runs at once.
-    pub threads: usize,
-    /// Compute each query-time `OneEvaluation` node several queries read
-    /// once per evaluation time; `false` computes it in every query's run.
-    pub share_one_evaluation_results: bool,
     /// How long a query-time result is kept after its evaluation time.
     pub query_time_results_retention_ms: u64,
     /// The most bytes of query-time results kept.
@@ -74,9 +71,9 @@ impl ExecutorQueryEngine {
         self.installed.get()
     }
 
-    /// Compiles `plan`'s queries and starts the workers.
-    /// `plan`'s queries compiled, refused under `--no-forward` when the
-    /// engine cannot run one; nothing started.
+    /// `plan`'s queries compiled, one run per task of its parallelism
+    /// plan; refused when the tasks disagree with the DAG, and under
+    /// `--no-forward` when the engine cannot run one; nothing started.
     fn compile(&self, plan: &InstalledPlan) -> anyhow::Result<CompiledQueries> {
         let options = &self.options;
         let views = plan.plan.materialized_views()?;
@@ -90,9 +87,9 @@ impl ExecutorQueryEngine {
         let compiled = CompiledQueries::new(
             &plan.plan,
             &views,
+            &plan.parallelism.query,
             limits,
             results,
-            options.share_one_evaluation_results,
             options.result_cache.then(|| {
                 ResultCache::new(
                     ResultCache::horizon_ms(&plan.plan.dag, options.view_retention_margin_ms),
@@ -124,7 +121,7 @@ impl ExecutorQueryEngine {
             plan.id,
             compiled,
             self.published.clone(),
-            self.options.threads,
+            &plan.parallelism.query,
         )?)
     }
 
@@ -272,8 +269,6 @@ mod tests {
     async fn the_query_engine_installs_once_and_reports_not_ready() {
         let options = QueryOptions {
             run_memory_limit_bytes: 1 << 30,
-            threads: 1,
-            share_one_evaluation_results: true,
             query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 20,
             result_cache: true,
@@ -349,6 +344,176 @@ mod tests {
             "{}",
             refused.message
         );
+    }
+
+    /// An engine with no plan, with the result cache off.
+    fn engine() -> ExecutorQueryEngine {
+        let options = QueryOptions {
+            run_memory_limit_bytes: 1 << 30,
+            query_time_results_retention_ms: 60_000,
+            query_time_results_max_bytes: 1 << 20,
+            result_cache: false,
+            result_cache_max_bytes: 0,
+            view_retention_margin_ms: 0,
+            no_forward: false,
+        };
+        ExecutorQueryEngine::new(options, Arc::new(PublishedStore::new(Arc::default())))
+    }
+
+    /// #509 Example 1 with raw data kept, installed as plan 1 with the
+    /// planner's parallelism plan for `inputs`: `sum by (job)
+    /// (rate(m[1m]))` and `topk by (job) (10, sum_over_time(m[1m]))`, both
+    /// reading one query-time `OneEvaluation` `TimeRange` over the scan of
+    /// `m` (with sharing on, task 0, which tasks 1 and 2 wait for).
+    fn example1(inputs: &planner::ParallelismInputs) -> InstalledPlan {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../docs/examples/planner-layering-example1.json"
+        );
+        let workload = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut deployment = planner::DeploymentInputs::default();
+        deployment.deployment_capabilities.raw_data_retained = true;
+        let plan = planner::plan_workload(&workload, &deployment).unwrap().0;
+        InstalledPlan {
+            id: PlanId(1),
+            parallelism: planner::plan_parallelism(&plan, inputs).unwrap(),
+            plan,
+        }
+    }
+
+    /// The engine runs the plan's query parallelism, deciding none of it:
+    /// the plan's workers and range steps in flight (here set apart by
+    /// hand), and the plan's shared tasks: the same DAG installed with the
+    /// planner's plan for sharing on and for sharing off shares one node,
+    /// then none, with no engine option saying so.
+    #[test]
+    fn the_engine_executes_the_plans_query_parallelism() {
+        let sharing = planner::ParallelismInputs::default();
+        let mut installed = example1(&sharing);
+        installed.parallelism.query.workers = 3;
+        installed.parallelism.query.range_steps_in_flight = 2;
+        let shared = installed.parallelism.query.tasks[0].output;
+        let sharing_on = engine();
+        sharing_on.install(installed).unwrap();
+        let queries = sharing_on.installed().unwrap();
+        assert_eq!((queries.workers(), queries.range_steps_in_flight()), (3, 2));
+        assert_eq!(
+            queries.compiled().shared_nodes(),
+            &std::collections::BTreeSet::from([shared])
+        );
+
+        let off = planner::ParallelismInputs {
+            share_one_evaluation_results: false,
+            ..sharing
+        };
+        let sharing_off = engine();
+        sharing_off.install(example1(&off)).unwrap();
+        let queries = sharing_off.installed().unwrap();
+        assert!(queries.compiled().shared_nodes().is_empty());
+        assert_eq!((queries.workers(), queries.range_steps_in_flight()), (1, 1));
+    }
+
+    /// The engine checks the plan's query tasks against the DAG at install
+    /// and refuses a plan they disagree with, saying why: each case is the
+    /// planner's plan for Example 1 changed by hand. A plan without the
+    /// shared task is not among them: every run then computes the node, as
+    /// with sharing off (slower, not wrong).
+    #[test]
+    fn install_refuses_a_plan_whose_query_tasks_disagree_with_the_dag() {
+        let sharing = planner::ParallelismInputs::default();
+        type Change = Box<dyn Fn(&mut InstalledPlan)>;
+        let cases: Vec<(&str, InstalledPlan, Change, &str)> = vec![
+            (
+                "a root's nodes missing a node its run computes",
+                example1(&sharing),
+                Box::new(|plan| {
+                    plan.parallelism.query.tasks[1].nodes.pop();
+                }),
+                "but its run computes",
+            ),
+            (
+                "a root's nodes holding the shared node it reads",
+                example1(&sharing),
+                Box::new(|plan| {
+                    let query = &mut plan.parallelism.query;
+                    let shared = query.tasks[0].output;
+                    query.tasks[1].nodes.push(shared);
+                    query.tasks[1].nodes.sort_unstable();
+                }),
+                "but its run computes",
+            ),
+            (
+                "a root not waiting for the shared task it reads",
+                example1(&sharing),
+                Box::new(|plan| plan.parallelism.query.tasks[1].waits_for.clear()),
+                "waits for tasks [], but reads the shared outputs of tasks [0]",
+            ),
+            (
+                "a shared task after a task waiting for it",
+                example1(&sharing),
+                Box::new(|plan| {
+                    let tasks = &mut plan.parallelism.query.tasks;
+                    let shared = tasks.remove(0);
+                    tasks.push(shared);
+                    tasks[0].waits_for = vec![2];
+                    tasks[1].waits_for = vec![2];
+                }),
+                "waits for task 2, not before it",
+            ),
+            (
+                "a shared task over a node the plan computes per run",
+                example1(&sharing),
+                Box::new(|plan| {
+                    let shared = plan.parallelism.query.tasks[0].output;
+                    let node = plan
+                        .plan
+                        .dag
+                        .nodes
+                        .iter_mut()
+                        .find(|n| n.id == shared)
+                        .unwrap();
+                    node.lifetime = asap_executor::planner::stages::Lifetime::None;
+                }),
+                "but only query-time OneEvaluation nodes are shared",
+            ),
+            (
+                "a root with no task",
+                example1(&sharing),
+                Box::new(|plan| {
+                    plan.parallelism.query.tasks.pop();
+                }),
+                "runs no query task for root",
+            ),
+            (
+                "a task outputting a node that is neither a root nor shared",
+                example1(&sharing),
+                Box::new(|plan| plan.parallelism.query.tasks[0].shared = false),
+                "neither a query root nor shared",
+            ),
+            (
+                "two tasks with one output",
+                example1(&sharing),
+                Box::new(|plan| {
+                    let tasks = &mut plan.parallelism.query.tasks;
+                    tasks.push(tasks[1].clone());
+                }),
+                "both output node",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (case, mut installed, change, refusal) in cases {
+            change(&mut installed);
+            let installing = std::panic::AssertUnwindSafe(|| engine().install(installed));
+            match std::panic::catch_unwind(installing) {
+                Err(_) => wrong.push(format!("{case}: the install panicked")),
+                Ok(Ok(())) => wrong.push(format!("{case}: installed")),
+                Ok(Err(error)) if !error.message.contains(refusal) => {
+                    wrong.push(format!("{case}: refused for another reason: {error}"))
+                }
+                Ok(Err(_)) => {}
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Answers become an instant vector, and steps a matrix of each

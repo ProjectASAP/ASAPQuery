@@ -1,7 +1,10 @@
 //! The parallelism plan of an installed plan ([`plan_parallelism`]): how the
 //! ingest engine cuts the plan's refresh groups into tasks (node
 //! parallelism), runs each task's nodes as copies over disjoint series
-//! (data parallelism by series), and when it builds each task's states.
+//! (data parallelism by series), and when it builds each task's states; and
+//! how the query engine cuts the queries' runs into tasks (a shared
+//! query-time node's run of its own, node parallelism) and runs a range
+//! query's steps (data parallelism by time).
 //!
 //! The engines execute the plan and decide none of it. The rules are the
 //! ones the ingest engine applied itself before: the thread counts are the
@@ -22,11 +25,14 @@ use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView,
 };
-use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_types::plan::physical_asap_dag::{
+    PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
+};
 use asap_types::plan::time_window::{windows_computed_from, TimeWindow};
 use common::{
-    carries_state_across_windows, computes_each_series_alone, BuildTiming, DataParallelism,
-    IngestParallelism, IngestTask, ParallelismPlan,
+    carries_state_across_windows, computes_each_series_alone, shareable_at_query_time, BuildTiming,
+    DagInputs, DataParallelism, IngestParallelism, IngestTask, ParallelismPlan, QueryParallelism,
+    QueryRun, QueryTask,
 };
 
 /// What the parallelism plan is decided for: the deployment's threads and
@@ -43,17 +49,25 @@ pub struct ParallelismInputs {
     pub build_as_samples_arrive: bool,
     /// The views a collector builds (`--collector-views`).
     pub collector_views: BTreeSet<PhysicalASAPNodeId>,
+    /// Query worker threads (`--query-threads`).
+    pub query_workers: u32,
+    /// Whether a query-time `OneEvaluation` node several queries read is
+    /// computed once per evaluation time (off: `--no-shared-results`).
+    pub share_one_evaluation_results: bool,
 }
 
 impl Default for ParallelismInputs {
     /// One thread per pool, every task built when its window closes, no
-    /// collector views: the data plane library's defaults.
+    /// collector views, query-time nodes shared: the data plane library's
+    /// defaults.
     fn default() -> Self {
         Self {
             ingest_shards: 1,
             close_time_workers: 1,
             build_as_samples_arrive: false,
             collector_views: BTreeSet::new(),
+            query_workers: 1,
+            share_one_evaluation_results: true,
         }
     }
 }
@@ -71,9 +85,18 @@ pub struct ParallelismError(pub String);
 /// task over view 1 (a per-series KLL over 10 s windows), `BySeries {
 /// copies: 4 }`, built as samples arrive, waiting for no task.
 ///
-/// Errs for a plan whose views or refresh groups do not derive, and for a
+/// Its two queries' runs, for #509 Example 1 with raw data kept
+/// (`sum by (job) (rate(m[1m]))` and `topk by (job) (10,
+/// sum_over_time(m[1m]))`, both reading the `OneEvaluation` `TimeRange`
+/// node 1 over the scan of `m`), with 4 query workers: a shared task
+/// outputting node 1 (its nodes: the scan of `m` and the range), then one
+/// task per root, each waiting for it; 4 range steps in flight.
+///
+/// Errs for a plan whose views or refresh groups do not derive, for a
 /// collector view that is not refreshed at ingestion or whose windows do
-/// not end on multiples of their width (a collector state's window does).
+/// not end on multiples of their width (a collector state's window does),
+/// and, with sharing on, for a node other than a query-time `OneEvaluation`
+/// one that several queries' runs would compute.
 pub fn plan_parallelism(
     plan: &InstallablePlan,
     inputs: &ParallelismInputs,
@@ -93,13 +116,142 @@ pub fn plan_parallelism(
     for (group, from_collector) in &groups {
         tasks.push(task(&index, group, *from_collector, &task_of, inputs));
     }
+    let views: BTreeSet<PhysicalASAPNodeId> = plan
+        .materialized_views()
+        .map_err(|e| error(&e))?
+        .iter()
+        .map(|view| view.node_id)
+        .collect();
     Ok(ParallelismPlan {
         ingest: IngestParallelism {
             shards: inputs.ingest_shards,
             close_time_workers: inputs.close_time_workers,
             tasks,
         },
+        query: query_parallelism(&index, &views, inputs)?,
     })
+}
+
+/// How the query engine runs `dag`'s queries, whose materialized views are
+/// `views`: the workers, as many range steps in flight, and one task per
+/// query root and per shared node ([`shared_nodes`]), the shared ones first,
+/// each after the shared tasks it reads.
+fn query_parallelism(
+    index: &DagIndex,
+    views: &BTreeSet<PhysicalASAPNodeId>,
+    inputs: &ParallelismInputs,
+) -> Result<QueryParallelism, ParallelismError> {
+    let dag = index.dag;
+    let shared = if inputs.share_one_evaluation_results {
+        shared_nodes(index, views)?
+    } else {
+        BTreeSet::new()
+    };
+    let runs: HashMap<PhysicalASAPNodeId, QueryRun> = shared
+        .iter()
+        .chain(&dag.roots)
+        .map(|&output| (output, index.inputs.query_run(output, views, &shared)))
+        .collect();
+    // The shared outputs, each after the shared outputs its run reads.
+    fn after_reads(
+        output: PhysicalASAPNodeId,
+        shared: &BTreeSet<PhysicalASAPNodeId>,
+        runs: &HashMap<PhysicalASAPNodeId, QueryRun>,
+        order: &mut Vec<PhysicalASAPNodeId>,
+    ) {
+        if order.contains(&output) {
+            return;
+        }
+        for read in runs[&output].reads.iter().filter(|id| shared.contains(id)) {
+            after_reads(*read, shared, runs, order);
+        }
+        order.push(output);
+    }
+    let mut order = Vec::with_capacity(shared.len() + dag.roots.len());
+    for &output in &shared {
+        after_reads(output, &shared, &runs, &mut order);
+    }
+    for &root in &dag.roots {
+        if !order.contains(&root) {
+            order.push(root);
+        }
+    }
+    let tasks = order
+        .iter()
+        .map(|output| {
+            let run = &runs[output];
+            QueryTask {
+                output: *output,
+                nodes: run.nodes.iter().copied().collect(),
+                shared: shared.contains(output),
+                waits_for: order
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, id)| shared.contains(id) && run.reads.contains(id))
+                    .map(|(index, _)| index)
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok(QueryParallelism {
+        workers: inputs.query_workers,
+        range_steps_in_flight: inputs.query_workers,
+        tasks,
+    })
+}
+
+/// The query-time `OneEvaluation` nodes that more than one query's run
+/// reaches: each is cut out of the runs above it into a run of its own,
+/// the topmost first, until no node is computed in two runs. A node other
+/// than a query-time `OneEvaluation` one that two runs would compute is an
+/// error: the plan does not share it. A `Scan` is a read, not a
+/// computation, and is never cut.
+fn shared_nodes(
+    index: &DagIndex,
+    views: &BTreeSet<PhysicalASAPNodeId>,
+) -> Result<BTreeSet<PhysicalASAPNodeId>, ParallelismError> {
+    let dag = index.dag;
+    let is_scan = |id: PhysicalASAPNodeId| {
+        matches!(
+            index.operator(id),
+            Operator::NonASAP(NonASAPOp::Scan { .. })
+        )
+    };
+    let mut cut: BTreeSet<PhysicalASAPNodeId> = BTreeSet::new();
+    loop {
+        // How many runs compute each node.
+        let run_roots: BTreeSet<PhysicalASAPNodeId> =
+            dag.roots.iter().chain(&cut).copied().collect();
+        let mut runs_of: HashMap<PhysicalASAPNodeId, usize> = HashMap::new();
+        for &run_root in &run_roots {
+            for id in index.inputs.query_run(run_root, views, &cut).nodes {
+                *runs_of.entry(id).or_default() += 1;
+            }
+        }
+        let several: HashSet<PhysicalASAPNodeId> = runs_of
+            .into_iter()
+            .filter(|&(id, runs)| runs > 1 && !is_scan(id))
+            .map(|(id, _)| id)
+            .collect();
+        if several.is_empty() {
+            return Ok(cut);
+        }
+        // The topmost: no input path from another of them reaches them.
+        let below: HashSet<PhysicalASAPNodeId> = several
+            .iter()
+            .flat_map(|id| index.inputs.of(*id).iter().copied())
+            .collect();
+        for &id in several.iter().filter(|id| !below.contains(id)) {
+            let node = index.nodes[&id];
+            if !shareable_at_query_time(node) {
+                return Err(ParallelismError(format!(
+                    "node {id} ({:?}, {:?}) would be computed in several queries' runs, but the plan shares only query-time OneEvaluation nodes",
+                    node.output_state.timing, node.lifetime
+                )));
+            }
+            cut.insert(id);
+        }
+    }
 }
 
 /// The task running `group` (`from_collector`: a collector view's group).
@@ -358,21 +510,16 @@ fn split_collector_views(
 /// The DAG's nodes by id and each node's inputs.
 struct DagIndex<'a> {
     dag: &'a PhysicalASAPDAG,
-    nodes:
-        HashMap<PhysicalASAPNodeId, &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode>,
-    inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
+    nodes: HashMap<PhysicalASAPNodeId, &'a PhysicalASAPDAGNode>,
+    inputs: DagInputs,
 }
 
 impl<'a> DagIndex<'a> {
     fn new(dag: &'a PhysicalASAPDAG) -> Self {
-        let mut inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
-        for edge in &dag.edges {
-            inputs.entry(edge.consumer).or_default().push(edge.producer);
-        }
         Self {
             dag,
             nodes: dag.nodes.iter().map(|n| (n.id, n)).collect(),
-            inputs,
+            inputs: DagInputs::new(dag),
         }
     }
 
@@ -398,7 +545,7 @@ impl<'a> DagIndex<'a> {
             if (stop_at.contains(&id) && !starts.contains(&id)) || !seen.insert(id) {
                 continue;
             }
-            pending.extend(self.inputs.get(&id).into_iter().flatten().copied());
+            pending.extend_from_slice(self.inputs.of(id));
         }
         seen
     }
@@ -457,7 +604,138 @@ mod tests {
             close_time_workers: 4,
             build_as_samples_arrive: true,
             collector_views: BTreeSet::new(),
+            query_workers: 4,
+            share_one_evaluation_results: true,
         }
+    }
+
+    /// #509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
+    /// `topk by (job) (10, sum_over_time(m[1m]))`, both reading one
+    /// query-time `OneEvaluation` `TimeRange` over the scan of `m`.
+    fn example1() -> InstallablePlan {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/examples/planner-layering-example1.json"
+        );
+        let workload = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut inputs = DeploymentInputs::default();
+        inputs.deployment_capabilities.raw_data_retained = true;
+        plan_workload(&workload, &inputs).unwrap().0
+    }
+
+    /// Two queries reading one query-time `OneEvaluation` node: it is a
+    /// shared task of its own, first; each root's task leaves it out of its
+    /// nodes and waits for it. The workers and range steps in flight are
+    /// the query workers.
+    #[test]
+    fn a_node_two_queries_read_is_a_shared_task_they_wait_for() {
+        let plan = example1();
+        let query = plan_parallelism(&plan, &four_threads()).unwrap().query;
+        assert_eq!((query.workers, query.range_steps_in_flight), (4, 4));
+        let [shared, first, second] = query.tasks.as_slice() else {
+            panic!("{query:?}");
+        };
+        assert!(
+            shared.shared && !first.shared && !second.shared,
+            "{query:?}"
+        );
+        assert_eq!([first.output, second.output], plan.dag.roots.as_slice());
+        let node = plan
+            .dag
+            .nodes
+            .iter()
+            .find(|node| node.id == shared.output)
+            .unwrap();
+        assert!(shareable_at_query_time(node));
+        assert!(shared.nodes.contains(&shared.output));
+        for root in [first, second] {
+            assert_eq!(root.waits_for, [0]);
+            assert!(!root.nodes.contains(&shared.output), "{root:?}");
+            assert!(root.nodes.contains(&root.output), "{root:?}");
+        }
+        // No node but a `Scan` is computed by two tasks.
+        for id in &shared.nodes {
+            let scan = matches!(
+                plan.dag.nodes.iter().find(|n| n.id == *id).unwrap().payload,
+                Operator::NonASAP(NonASAPOp::Scan { .. })
+            );
+            assert!(scan || !first.nodes.contains(id), "node {id}");
+        }
+    }
+
+    /// Sharing off: no shared task, each root's run computes the node both
+    /// read, and no task waits.
+    #[test]
+    fn with_sharing_off_every_run_computes_the_nodes_it_reads() {
+        let plan = example1();
+        let inputs = ParallelismInputs {
+            share_one_evaluation_results: false,
+            ..four_threads()
+        };
+        let query = plan_parallelism(&plan, &inputs).unwrap().query;
+        assert_eq!(query.tasks.len(), plan.dag.roots.len());
+        let shared = plan_parallelism(&plan, &four_threads())
+            .unwrap()
+            .query
+            .tasks[0]
+            .output;
+        for task in &query.tasks {
+            assert!(!task.shared && task.waits_for.is_empty(), "{task:?}");
+            assert!(task.nodes.contains(&shared), "{task:?}");
+        }
+    }
+
+    /// A node two queries' runs would compute that the plan computes per
+    /// run (`Lifetime::None`) contradicts the plan: refused with sharing
+    /// on, computed twice with it off.
+    #[test]
+    fn a_node_two_runs_compute_that_the_plan_does_not_share_is_refused() {
+        let mut plan = example1();
+        let shared = plan_parallelism(&plan, &four_threads())
+            .unwrap()
+            .query
+            .tasks[0]
+            .output;
+        let node = plan.dag.nodes.iter_mut().find(|n| n.id == shared).unwrap();
+        node.lifetime = asap_types::stages::Lifetime::None;
+        let error = plan_parallelism(&plan, &four_threads()).unwrap_err();
+        assert!(
+            error
+                .0
+                .starts_with(&format!("node {shared} (QueryTime, None)"))
+                && error
+                    .0
+                    .contains("shares only query-time OneEvaluation nodes"),
+            "{error}"
+        );
+        let off = ParallelismInputs {
+            share_one_evaluation_results: false,
+            ..four_threads()
+        };
+        assert!(plan_parallelism(&plan, &off).is_ok());
+    }
+
+    /// A query over views only: its one task computes the nodes above the
+    /// views and reads the views, which are in no task's nodes.
+    #[test]
+    fn a_query_task_stops_at_the_views() {
+        let plan = plan(&["quantile_over_time(0.99, lat[1m])"], &["lat"]);
+        let views: BTreeSet<PhysicalASAPNodeId> = plan
+            .materialized_views()
+            .unwrap()
+            .iter()
+            .map(|view| view.node_id)
+            .collect();
+        let query = plan_parallelism(&plan, &four_threads()).unwrap().query;
+        let [task] = query.tasks.as_slice() else {
+            panic!("{query:?}");
+        };
+        assert!(!task.shared && task.waits_for.is_empty());
+        assert!(
+            task.nodes.iter().all(|node| !views.contains(node)),
+            "{task:?}"
+        );
+        assert!(!task.nodes.is_empty());
     }
 
     /// A per-series quantile sketch: every node computes each series alone,

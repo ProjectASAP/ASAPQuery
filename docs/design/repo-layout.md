@@ -148,7 +148,7 @@ samples and query requests, and never changes it.
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention, `plan_id` and view state key | `storage_engine`: hot tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how long a query-time `Scan` looks back (`raw_data_retention()`) | `storage_engine` keeps them by pane while a window still to close or a query-time `Scan` needs them; optional forward to a raw store |
 | Ingestion, watermark, window close, late data | None | `ingest_engine` (Ingestion rules, below) |
-| Threads, scheduling, evaluation times | None | `ingest_engine`'s shards, pool and committer; `query_engine`'s workers |
+| Threads, scheduling, evaluation times | None | `ingest_engine`'s shards, pool and committer; `query_engine`'s workers (their counts, tasks and shared runs from the parallelism plan) |
 | Queries the plan does not answer | None | `QueryEngine::fallback` decides forward or refuse; the route forwards (Query forwarding, below) |
 | Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `planner` supplies them (`backend_capabilities()`) |
 
@@ -296,7 +296,7 @@ Each lives in the crate that owns its contract:
 // crates/common: the installed plan both engines install (installer → engines)
 struct PlanId(u64);
 struct InstalledPlan { id: PlanId, plan: InstallablePlan, parallelism: ParallelismPlan }
-struct ParallelismPlan { ingest: IngestParallelism }   // decided by planner::plan_parallelism, executed by the engines
+struct ParallelismPlan { ingest: IngestParallelism, query: QueryParallelism }   // decided by planner::plan_parallelism, executed by the engines
 struct InstallError { message: String }
 fn holds_order_sensitive_state(schema: &Schema) -> bool;   // the planner and the ingest engine both apply it
 

@@ -300,8 +300,6 @@ mod tests {
         let engine = |no_forward| {
             let options = QueryOptions {
                 run_memory_limit_bytes: 1 << 20,
-                threads: 1,
-                share_one_evaluation_results: true,
                 query_time_results_retention_ms: 60_000,
                 query_time_results_max_bytes: 1 << 20,
                 result_cache: false,

@@ -355,6 +355,19 @@ impl EngineHandle {
         self.query.compiled().shared_nodes().len()
     }
 
+    /// For tests: the `query-N` workers the query engine runs.
+    #[doc(hidden)]
+    pub fn query_workers(&self) -> usize {
+        self.query.workers()
+    }
+
+    /// For tests: the most steps of one range request the query engine
+    /// runs at once.
+    #[doc(hidden)]
+    pub fn range_steps_in_flight(&self) -> usize {
+        self.query.range_steps_in_flight()
+    }
+
     /// The query-time partition of the view store.
     pub fn query_time_results(&self) -> &QueryTimeResults<QueryRunError> {
         self.query.compiled().query_time_results()
@@ -505,8 +518,8 @@ impl EngineOptions {
     }
 
     /// What the planner decides the parallelism plan for: the thread
-    /// counts, whether tasks may be built as samples arrive, and the views
-    /// the collector builds.
+    /// counts, whether tasks may be built as samples arrive, the views the
+    /// collector builds, and whether query-time nodes are shared.
     pub(crate) fn parallelism_inputs(&self) -> ParallelismInputs {
         let threads = |threads: usize| u32::try_from(threads.max(1)).unwrap_or(u32::MAX);
         ParallelismInputs {
@@ -514,6 +527,8 @@ impl EngineOptions {
             close_time_workers: threads(self.precompute_threads),
             build_as_samples_arrive: self.precompute_mode == PrecomputeMode::Push,
             collector_views: self.collector.views.clone(),
+            query_workers: threads(self.query_threads),
+            share_one_evaluation_results: self.share_one_evaluation_results,
         }
     }
 
@@ -521,8 +536,6 @@ impl EngineOptions {
     pub(crate) fn query(&self) -> QueryOptions {
         QueryOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
-            threads: self.query_threads,
-            share_one_evaluation_results: self.share_one_evaluation_results,
             query_time_results_retention_ms: self.query_time_results_retention_ms,
             query_time_results_max_bytes: self.query_time_results_max_bytes,
             result_cache: self.result_cache,

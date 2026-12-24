@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::AnswerSource;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use common::PlanId;
+use common::{PlanId, QueryParallelism};
 use self_instrumentation::Timer;
 use storage_engine::PublishedStore;
 use tokio::sync::oneshot;
@@ -28,28 +28,34 @@ pub struct InstalledQueries {
     /// Queries for the worker threads.
     queries: Sender<QueryJob>,
     compiled: Arc<CompiledQueries>,
-    threads: usize,
+    /// The `query-N` workers running.
+    workers: usize,
+    /// The most steps of one range request in flight (data parallelism by
+    /// time).
+    range_steps_in_flight: usize,
     published: Arc<PublishedStore>,
 }
 
 impl InstalledQueries {
-    /// Starts `threads` workers running `compiled`, plan `plan`'s queries,
-    /// over the snapshots `published` holds.
+    /// Starts `parallelism`'s workers running `compiled`, plan `plan`'s
+    /// queries, over the snapshots `published` holds.
     pub(crate) fn start(
         plan: PlanId,
         compiled: CompiledQueries,
         published: Arc<PublishedStore>,
-        threads: usize,
+        parallelism: &QueryParallelism,
     ) -> std::io::Result<Self> {
-        let threads = threads.max(1);
+        let workers = (parallelism.workers as usize).max(1);
+        let range_steps_in_flight = (parallelism.range_steps_in_flight as usize).max(1);
         let compiled = Arc::new(compiled);
         let (queries, jobs) = channel::<QueryJob>();
-        spawn_query_workers(compiled.clone(), published.clone(), jobs, threads)?;
+        spawn_query_workers(compiled.clone(), published.clone(), jobs, workers)?;
         Ok(Self {
             plan,
             queries,
             compiled,
-            threads,
+            workers,
+            range_steps_in_flight,
             published,
         })
     }
@@ -115,8 +121,8 @@ impl InstalledQueries {
         if let Some(&(end_ms, _)) = cached.last() {
             self.compiled.note_evaluation(root, end_ms, &snapshot.views);
         }
-        // At most one step per query worker in flight, so a long range neither
-        // floods the workers' queue nor starves instant queries; the client
+        // At most the plan's steps in flight (one per query worker), so a long
+        // range neither floods the workers' queue nor starves instant queries; the client
         // going away drops the rest unrun. Every step runs even when one fails:
         // with `final_query_results_cached` the plan keeps a step's inputs only
         // for the refresh interval, so the older steps of a span are answered
@@ -138,7 +144,7 @@ impl InstalledQueries {
                     Ok::<_, QueryRunError>((time_ms, samples))
                 }
             })
-            .buffered(self.threads)
+            .buffered(self.range_steps_in_flight)
             .collect()
             .await;
         let steps: Vec<_> = results.into_iter().collect::<Result<_, _>>()?;
@@ -195,6 +201,18 @@ impl InstalledQueries {
     /// The compiled queries.
     pub fn compiled(&self) -> &CompiledQueries {
         &self.compiled
+    }
+
+    /// For tests: the `query-N` workers it runs.
+    #[doc(hidden)]
+    pub fn workers(&self) -> usize {
+        self.workers
+    }
+
+    /// For tests: the most steps of one range request it runs at once.
+    #[doc(hidden)]
+    pub fn range_steps_in_flight(&self) -> usize {
+        self.range_steps_in_flight
     }
 }
 

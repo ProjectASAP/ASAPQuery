@@ -17,15 +17,16 @@
 //!   groups it waits for (node parallelism: the groups whose views it
 //!   reads);
 //! - for the queries: the worker count and range steps in flight (data
-//!   parallelism by time), both the input thread count today, and the
-//!   query-time `OneEvaluation` nodes cut into runs of their own because
-//!   several queries read them.
+//!   parallelism by time), both the input query thread count (`(input)`),
+//!   and the query-time `OneEvaluation` nodes cut into runs of their own
+//!   because several queries read them.
 //!
-//! Everything but the query worker count is read from what the engine
-//! exposes: its measurements (the refresh groups it runs, the close-time
-//! workers, the shard threads, and how many parts a window is split into) and its
-//! install log (each group's split, serial and read groups; which groups
-//! the probe lets build as samples arrive; the shared query-time nodes).
+//! Everything is read from what the engines expose: their measurements
+//! (the refresh groups it runs, the close-time workers, the shard threads,
+//! and how many parts a window is split into), the query workers and range
+//! steps in flight they run, and their install logs (each group's split,
+//! serial and read groups; which groups the probe lets build as samples
+//! arrive; the shared query-time nodes).
 //! The snapshots also pin the Planner's output (node ids, groups): a
 //! Planner bump that changes the plans rewrites them.
 //!
@@ -43,7 +44,7 @@ use std::time::Duration;
 use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
 use asapdb_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
 // The `common` crate, not this test's `mod common`.
-use ::common::{BuildTiming, DataParallelism};
+use ::common::{BuildTiming, DataParallelism, IngestParallelism};
 use ingest_engine::collector::CollectorViewOptions;
 use planner::{plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs};
 use serde_json::{json, Value};
@@ -347,8 +348,9 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
 
     writeln!(
         out,
-        "query: workers {t} (input), data parallelism by time: {t} range steps in flight (input)",
-        t = config.query_threads
+        "query: workers {} (input), data parallelism by time: {} range steps in flight (input)",
+        handle.query_workers(),
+        handle.range_steps_in_flight()
     )
     .unwrap();
     let shared: Vec<usize> = log
@@ -583,23 +585,57 @@ fn check(cases: Vec<Case>) {
 
 // ── The planner's parallelism plan, in the same text ────────────────────
 
-/// The ingest lines of `plan`'s parallelism plan for `config`, in the text
+/// The lines of `plan`'s parallelism plan for `config`, in the text
 /// [`installed`] writes; the planner's error instead, when it refuses.
-fn planned_ingest(
-    plan: &InstallablePlan,
-    collector_views: &BTreeSet<usize>,
-    config: Config,
-) -> String {
+fn planned(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: Config) -> String {
     let inputs = ParallelismInputs {
         ingest_shards: config.ingest_threads as u32,
         close_time_workers: config.close_time_threads as u32,
         build_as_samples_arrive: config.build_as_samples_arrive,
         collector_views: collector_views.clone(),
+        query_workers: config.query_threads as u32,
+        share_one_evaluation_results: config.share_query_time_results,
     };
     let parallelism = match plan_parallelism(plan, &inputs) {
-        Ok(parallelism) => parallelism.ingest,
+        Ok(parallelism) => parallelism,
         Err(error) => return format!("install refused: {error}\n"),
     };
+    let mut out = planned_ingest(plan, &parallelism.ingest, config);
+    let query = &parallelism.query;
+    writeln!(
+        out,
+        "query: workers {} (input), data parallelism by time: {} range steps in flight (input)",
+        query.workers, query.range_steps_in_flight
+    )
+    .unwrap();
+    // The engine logs the shared nodes as a set: by id.
+    let shared: BTreeSet<usize> = query
+        .tasks
+        .iter()
+        .filter(|task| task.shared)
+        .map(|task| task.output)
+        .collect();
+    if shared.is_empty() {
+        writeln!(out, "shared query-time nodes: none").unwrap();
+    }
+    for node in shared {
+        writeln!(
+            out,
+            "shared query-time node {node} ({}): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait",
+            operator(plan, node)
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// The ingest lines of `parallelism`, `plan`'s ingest parallelism for
+/// `config`, in the text [`installed`] writes.
+fn planned_ingest(
+    plan: &InstallablePlan,
+    parallelism: &IngestParallelism,
+    config: Config,
+) -> String {
     let width_ms: BTreeMap<usize, u64> = plan
         .ingestion_refresh_groups()
         .unwrap()
@@ -655,13 +691,17 @@ fn planned_ingest(
 }
 
 /// The lines of one installation in a snapshot that the parallelism plan
-/// decides: the shard and worker counts and each refresh group's line.
-fn ingest_lines(installation: &str) -> String {
+/// decides: every line but the header (the shard and worker counts, each
+/// refresh group, the query workers and range steps in flight, and the
+/// shared query-time nodes), or the install refusal.
+fn planned_lines(installation: &str) -> String {
     installation
         .lines()
         .filter(|line| {
             line.starts_with("ingest:")
                 || line.starts_with("refresh group")
+                || line.starts_with("query:")
+                || line.starts_with("shared query-time node")
                 || line.starts_with("install refused")
         })
         .map(|line| format!("{line}\n"))
@@ -670,8 +710,8 @@ fn ingest_lines(installation: &str) -> String {
 
 /// For every case and configuration, the planner's parallelism plan
 /// ([`planner::plan_parallelism`]) printed as the engine's decisions are
-/// equals the ingest lines of the case's snapshot: the planner decides what
-/// the engine decided.
+/// equals the case's snapshot (its ingest and query lines): the planner
+/// decides what the engines decided.
 #[test]
 fn plan_parallelism_matches_today() {
     let mut differ = Vec::new();
@@ -686,8 +726,8 @@ fn plan_parallelism_matches_today() {
         let configs = configs(&case);
         assert_eq!(installations.len(), configs.len(), "{}", path.display());
         for (installation, config) in installations.into_iter().zip(configs) {
-            let expected = ingest_lines(installation);
-            let actual = planned_ingest(plan, &case.collector_views, config);
+            let expected = planned_lines(installation);
+            let actual = planned(plan, &case.collector_views, config);
             if actual != expected {
                 differ.push(format!(
                     "{} {}:\n--- snapshot\n{expected}+++ planner\n{actual}",
