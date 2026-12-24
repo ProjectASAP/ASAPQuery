@@ -1,4 +1,6 @@
-This doc describes the design of the ingest-time precompute engine, the query engine, and the DAG executor contained in `ASAPPlanner/asap-executor`. The ingest-time precompute engine takes a stream of raw data as input, and produces a stream of summaries/materialized views which are stored in a ViewStore (described in `TODO: add link to design doc`). The query engine receives a batch of queries and uses the stored views in the ViewStore to efficiently compute query results.
+# AsapDB data plane design 
+
+This doc describes the design of the ingest-time precompute engine, the query engine, and the DAG executor contained in `ASAPPlanner/asap-executor`. The ingest-time precompute engine takes a stream of raw data as input, and produces a stream of summaries/materialized views which are stored in a ViewStore (described in `TODO: add link to design doc`). The query engine receives a batch of queries and uses the stored views in the ViewStore as well as raw data in the RawDataStore to efficiently compute query results.
 
 ## Ingest-time precompute engine
 
@@ -7,10 +9,11 @@ Data input: Stream of time-series data
 Data output: Stream of summaries
 
 Metrics of success:
-- Sustained ingestion throughput
-- End-to-end processing latency of a data item
-- Memory usage (RSS)
-- CPU usage
+- High performance: Sustained ingestion throughput
+- High performance: End-to-end processing latency of a data item
+- Scalability when query / data scale increase:Scalable to multi-threads in a single-machine setting
+- Low cost: Memory usage (RSS)
+- Low cost: CPU usage
 
 ## Query time engine
 
@@ -19,21 +22,22 @@ Data input: Batch of queries
 Data output: Batch of query results
 
 Metrics of success:
-- Sustained query throughput
-- End-to-end processing latency of a query
-- Memory usage (RSS)
-- CPU usage
+- High performance: Sustained query throughput
+- High performance: End-to-end processing latency of a query
+- Scalability when query / data scale increase: Scalable to multi-threads in a single-machine setting
+- Low cost: Memory usage (RSS)
+- Low cost: CPU usage
 
 
 ## Common design discussion
 
-For both these engines, we essentially need to answer these two question:
+For both ingestion and query engines, we need to answer the following questions for scalability goal:
 > Q1: Given a forest of DAGs to execute (either an ingest-time DAG or a query-time DAG) and a pool of N available threads, what is the best way to distribute the computation across the N threads?
 > Q2: How does data move one from thread to another?
 
-For Q1, distributing the computation may involve running the same forest of DAGs on each thread on disjoint partitions of the data (data parallelism), running disjoint sub-DAGs on each thread (operator parallelism), or some hybrid design. Naturally, this logic may be different for ingest-time vs query-time as they operate in different settings. The ingest-time engine takes raw data as input, while the query-time engine usually operates on materialized summary views (stored in the ViewStore).
+For Q1, distributing the computation may involve running the same forest of DAGs on each thread on disjoint partitions of the data (data parallelism), running disjoint sub-DAGs on each thread (operator parallelism), or a hybrid design. This logic may be different for ingest-time vs query-time as they operate in different settings. The ingest-time engine takes raw data as input, while the query-time engine usually operates on materialized summary views (stored in the ViewStore) as well as raw data, based on the plan.
 
-As we will see below, answering this questions requires us to take the properties of each operator in the DAG into account. These properties includes whether it is stateless or stateful, whether it is maintaining per-group state or not, whether it is a distributive, holistic or algebraic aggregate, etc.
+As we will see below, answering this questions requires us to take the properties of each operator in the DAG into account. These properties includes whether it is stateless or stateful, whether it is maintaining per-group state or not, whether it is mergeable: a distributive, holistic or algebraic aggregate, etc.
 
 For Q2, we answer it separately for engine below.
 
