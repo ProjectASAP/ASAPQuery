@@ -12,7 +12,7 @@
 //! `--no-forward`). The plan is installed in one step, the ingest engine
 //! first, then the query engine ([`engine::EngineHandle::spawn`]).
 //!
-//! Forward mode (`--raw-store-url`, [`ingest_engine::raw_forward`]): every accepted Remote
+//! Forward mode (`--raw-store-url`, [`ingest_engine::RawForwarder`]): every accepted Remote
 //! Write request is also delivered to a raw store (VictoriaMetrics), which
 //! then answers every query the plan does not and every other API path
 //! (labels, series, metadata), proxied with `x-asap-execution: forwarded`.
@@ -32,8 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use engine::{EngineHandle, EngineOptions};
-use ingest_engine::engine::IngestError;
-use ingest_engine::raw_forward;
+use ingest_engine::IngestError;
 use query_clickhouse_http::ClickHouseHttpFallback;
 use query_prometheus_http::PrometheusHttpFallback;
 
@@ -56,7 +55,7 @@ pub struct DataPlane {
     prometheus_fallback: PrometheusHttpFallback,
     /// Forward mode: delivers accepted Remote Write bodies to the raw store,
     /// which also answers what the plan does not. `None`: off.
-    pub raw_forward: Option<Arc<raw_forward::RawForwarder>>,
+    pub raw_forward: Option<Arc<ingest_engine::RawForwarder>>,
     /// The ClickHouse server that answers the `/clickhouse/query` queries
     /// the plan does not; `None`: they are refused.
     clickhouse_fallback: Option<ClickHouseHttpFallback>,
@@ -119,13 +118,13 @@ impl DataPlane {
     /// Prometheus URL). Refused with `--no-forward`, which forbids proxying.
     pub fn with_raw_forward(
         mut self,
-        options: raw_forward::RawForwardOptions,
+        options: ingest_engine::RawForwardOptions,
     ) -> anyhow::Result<Self> {
         if self.engine.query_engine().no_forward() {
             anyhow::bail!("--raw-store-url proxies unplanned queries, which --no-forward refuses");
         }
         self.prometheus_fallback = self.prometheus_fallback.with_base_url(&options.url);
-        self.raw_forward = Some(Arc::new(raw_forward::RawForwarder::start(options)?));
+        self.raw_forward = Some(Arc::new(ingest_engine::RawForwarder::start(options)?));
         Ok(self)
     }
 

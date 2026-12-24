@@ -18,6 +18,7 @@ CARGO_PUBLIC_API_VERSION=0.53.0
 CRATES=(
     crates/common
     crates/self-instrumentation
+    crates/core/data-plane/ingest-engine
     crates/core/data-plane/storage-engine
     crates/adapters/ingest-file
     crates/adapters/ingest-otlp

@@ -107,6 +107,8 @@ pub(crate) enum StoredValue {
     },
 }
 
+// Reached from outside only through `test_support`.
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 /// What persisting one window wrote.
 #[derive(Debug, Default, Clone)]
 pub struct Written {
@@ -169,6 +171,8 @@ impl RetentionFiles {
     }
 }
 
+// Reached from outside only through `test_support`.
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 /// The view files of some refresh groups in one directory, for one plan.
 pub struct ViewFiles {
     dir: PathBuf,
@@ -222,7 +226,7 @@ const STARTED_FILE_NAME: &str = "started";
 /// still open at the stop are gone, also when no window was written yet;
 /// only a directory that never held view data starts fresh, whatever
 /// plan or stream start it is started with.
-pub fn note_started(dir: &Path) -> std::io::Result<bool> {
+pub(crate) fn note_started(dir: &Path) -> std::io::Result<bool> {
     let missing: Vec<PathBuf> = dir
         .ancestors()
         .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.exists())
@@ -259,6 +263,8 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
+// Reached from outside only through `test_support`.
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 impl ViewFiles {
     /// The group files in `dir` (created if missing) of the plan whose
     /// file hashes to `plan_hash`.
@@ -377,7 +383,8 @@ impl ViewFiles {
     }
 
     /// Seals `group`'s active segments now; its next window starts new
-    /// ones.
+    /// ones. For tests and the micro benchmarks.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seal(&mut self, group: usize) -> std::io::Result<()> {
         for (&key, files) in self.files.range_mut((group, i64::MIN)..=(group, i64::MAX)) {
             files.seal_active()?;

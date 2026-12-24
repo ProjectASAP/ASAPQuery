@@ -3,7 +3,7 @@
 //! and starts the query workers.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use crate::{
     Answer, AnswerSource, EngineQueryResult, InstantVector, InstantVectorElement, LabelSet,
@@ -12,7 +12,7 @@ use crate::{
 };
 use asap_executor::runtime::Limits;
 use common::{InstallError, InstalledPlan};
-use storage_engine::PublishedStore;
+use storage_engine::Snapshots;
 
 use crate::QueryTimeResults;
 
@@ -49,18 +49,18 @@ pub struct QueryOptions {
 /// installs one plan.
 pub(crate) struct ExecutorQueryEngine {
     options: QueryOptions,
-    published: Arc<PublishedStore>,
+    snapshots: Snapshots,
     /// Held while a plan is installed, so two installs do not both start.
     installing: Mutex<()>,
     installed: OnceLock<InstalledQueries>,
 }
 
 impl ExecutorQueryEngine {
-    /// An engine with no plan, which will read what `published` holds.
-    pub fn new(options: QueryOptions, published: Arc<PublishedStore>) -> Self {
+    /// An engine with no plan, which will read `snapshots`.
+    pub fn new(options: QueryOptions, snapshots: Snapshots) -> Self {
         Self {
             options,
-            published,
+            snapshots,
             installing: Mutex::new(()),
             installed: OnceLock::new(),
         }
@@ -120,7 +120,7 @@ impl ExecutorQueryEngine {
         Ok(InstalledQueries::start(
             plan.id,
             compiled,
-            self.published.clone(),
+            self.snapshots.clone(),
             &plan.parallelism.query,
         )?)
     }
@@ -253,6 +253,8 @@ fn range_vector(steps: &[(i64, Answer)]) -> RangeVector {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use crate::QueryLanguage;
     use common::PlanId;
     use planner::test_support::one_query_plan;
@@ -276,8 +278,10 @@ mod tests {
             view_retention_margin_ms: 60_000,
             no_forward: false,
         };
-        let engine =
-            ExecutorQueryEngine::new(options, Arc::new(PublishedStore::new(Arc::default())));
+        let engine = ExecutorQueryEngine::new(
+            options,
+            storage_engine::open(storage_engine::StorageConfig::default()).2,
+        );
         let plan = one_query_plan(QUERY, false);
         let root = plan.dag.roots[0];
         let source = |id| AnswerSource::Planned {
@@ -357,7 +361,10 @@ mod tests {
             view_retention_margin_ms: 0,
             no_forward: false,
         };
-        ExecutorQueryEngine::new(options, Arc::new(PublishedStore::new(Arc::default())))
+        ExecutorQueryEngine::new(
+            options,
+            storage_engine::open(storage_engine::StorageConfig::default()).2,
+        )
     }
 
     /// #509 Example 1 with raw data kept, installed as plan 1 with the

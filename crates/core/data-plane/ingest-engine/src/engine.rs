@@ -43,9 +43,8 @@ use asap_executor::values::Batch;
 use common::{BuildTiming, DataParallelism, IngestParallelism, InstallError, InstalledPlan};
 use self_instrumentation::{Metrics, PushMetrics, Timer};
 use storage_engine::{
-    note_started, serve_view_cache, CompressedPanes, PanesToCompress, PersistBacklog,
-    PersistOptions, PersistPool, PublishedStore, RawData, RawSample, RawShards, Series,
-    SeriesPartition, ViewFiles, ViewStore, ViewTier, WindowSlot,
+    CompressedPanes, PanesToCompress, PersistBacklog, PersistPool, RawData, RawSample, RawShards,
+    RawWriter, Series, SeriesPartition, ViewStore, ViewWriter, WindowSlot,
 };
 use tokio::sync::oneshot;
 
@@ -304,8 +303,10 @@ struct Shared {
     /// command the ingest thread ran, refreshed and failed windows as the
     /// precompute thread counts them.
     stats: Mutex<IngestionStats>,
-    /// What query runs read: the raw data and views as last published.
-    published: Arc<PublishedStore>,
+    /// Publishes the raw data query runs read.
+    raw_writer: RawWriter,
+    /// Publishes the views query runs read.
+    view_writer: ViewWriter,
     /// Held by the precompute thread during each refresh; tests hold it to
     /// keep a refresh from finishing.
     precompute_gate: Mutex<()>,
@@ -368,26 +369,11 @@ pub struct IngestOptions {
     /// [`InstalledPrecompute::ingest_collector_states`].
     pub collector: CollectorViewOptions,
     /// The data workload the plan was planned for
-    /// ([`crate::declared_signs::data_workload_of_plan`]): a sample of a
+    /// ([`crate::data_workload_of_plan`]): a sample of a
     /// metric the plan reads whose value breaks the sign it declares is
     /// refused by [`InstalledPrecompute::try_ingest`]
-    /// ([`crate::declared_signs`]). `None`: no sign is checked.
+    /// ([`crate::SignViolations`]). `None`: no sign is checked.
     pub data_workload: Option<DataWorkload>,
-}
-
-/// Where the views are persisted, when they are: the view files'
-/// directory, what names them, how they are synced and rolled, the
-/// persist threads, and the cold tier windows are read back through.
-#[derive(Clone)]
-pub struct PersistedViews {
-    pub dir: std::path::PathBuf,
-    /// The installed plan file's hash ([`storage_engine::plan_hash`]):
-    /// files of another plan are set aside, not loaded.
-    pub plan_hash: u64,
-    pub sync_interval: std::time::Duration,
-    pub segment_ms: i64,
-    pub persist: PersistOptions,
-    pub tier: Arc<ViewTier>,
 }
 
 /// The precompute engine: created before any plan; its install compiles
@@ -395,25 +381,22 @@ pub struct PersistedViews {
 /// v1 installs one plan.
 pub struct IngestEngine {
     options: IngestOptions,
-    persisted: Option<PersistedViews>,
-    published: Arc<PublishedStore>,
+    raw_writer: RawWriter,
+    view_writer: ViewWriter,
     /// Held while a plan is installed, so two installs do not both start.
     installing: Mutex<()>,
     installed: OnceLock<InstalledPrecompute>,
 }
 
 impl IngestEngine {
-    /// An engine with no plan, which will publish what query runs read to
-    /// `published`, and persist the views as `persisted` says.
-    pub fn new(
-        options: IngestOptions,
-        persisted: Option<PersistedViews>,
-        published: Arc<PublishedStore>,
-    ) -> Self {
+    /// An engine with no plan, which will publish what query runs read
+    /// through `raw_writer` and `view_writer` (and persist the views as
+    /// the storage was opened to).
+    pub fn new(options: IngestOptions, raw_writer: RawWriter, view_writer: ViewWriter) -> Self {
         Self {
             options,
-            persisted,
-            published,
+            raw_writer,
+            view_writer,
             installing: Mutex::new(()),
             installed: OnceLock::new(),
         }
@@ -473,8 +456,8 @@ impl IngestEngine {
             declared_signs,
             parallelism,
             &self.options,
-            self.persisted.clone(),
-            self.published.clone(),
+            self.raw_writer.clone(),
+            self.view_writer.clone(),
         )
     }
 
@@ -529,7 +512,7 @@ impl InstalledPrecompute {
     /// Bytes of the published views' rows ([`ViewStore::bytes`]), walked
     /// when asked rather than after every commit.
     pub fn view_bytes(&self) -> u64 {
-        self.shared.published.snapshot().1.bytes() as u64
+        self.shared.view_writer.published().bytes() as u64
     }
 
     /// For tests: makes the ingest coordinator wait `delay`, after every
@@ -546,8 +529,9 @@ impl InstalledPrecompute {
 
     /// Starts the threads that run `ingestion` and `precompute`, compiled
     /// from the installed plan, as its `parallelism` plan says; they
-    /// publish what query runs read to `published`. With `persisted`, the
-    /// views stored in its files are indexed first.
+    /// publish what query runs read through `raw_writer` and
+    /// `view_writer`. With persisted views, the views stored in their files
+    /// are indexed first ([`ViewWriter::open_views`]).
     #[allow(clippy::too_many_arguments)]
     fn start(
         mut ingestion: Ingestion,
@@ -556,8 +540,8 @@ impl InstalledPrecompute {
         declared_signs: DeclaredSigns,
         parallelism: &IngestParallelism,
         options: &IngestOptions,
-        persisted: Option<PersistedViews>,
-        published: Arc<PublishedStore>,
+        raw_writer: RawWriter,
+        view_writer: ViewWriter,
     ) -> anyhow::Result<Self> {
         let precompute = Arc::new(precompute);
         // The tasks the shards build as samples arrive. A dry run checks
@@ -601,49 +585,14 @@ impl InstalledPrecompute {
         }
         let any_as_samples_arrive = as_samples_arrive.contains(&true);
         ingestion.set_push_groups(push_groups.iter().map(Option::is_some).collect());
-        let mut views = ViewStore::default().with_stream_start(options.ingestion.stream_start_ms);
-        let files = match persisted {
-            Some(persisted) => {
-                views = ViewStore::tiered(persisted.tier.clone())
-                    .with_stream_start(options.ingestion.stream_start_ms);
-                let dir = &persisted.dir;
-                let restarted = note_started(dir).map_err(|error| {
-                    std::io::Error::new(
-                        error.kind(),
-                        format!(
-                            "noting the start in view directory {}: {error}",
-                            dir.display()
-                        ),
-                    )
-                })?;
-                let mut files = ViewFiles::open(dir, persisted.plan_hash, persisted.sync_interval)?
-                    .with_segment_ms(persisted.segment_ms);
-                // Indexed, not decoded: the first reads decode what they read.
-                let mut index = files.index(&precompute.views())?;
-                let mut loaded = 0;
-                for (view, schema) in precompute.views().into_iter().flatten() {
-                    for (range, location) in index.remove(&view.node_id).unwrap_or_default() {
-                        if views
-                            .append_stored(&view, range, location, schema.clone())
-                            .is_ok()
-                        {
-                            loaded += 1;
-                        }
-                    }
-                }
-                // Windows marked incomplete before the restart stay so.
-                let incomplete = files.take_incomplete();
-                for &(view, end_ms) in &incomplete {
-                    views.mark_incomplete(view, end_ms);
-                }
-                tracing::info!(dir = %dir.display(), windows = loaded, incomplete = incomplete.len(), "indexed persisted views");
-                if restarted {
-                    ingestion.restarted();
-                }
-                Some((files, loaded, persisted.persist, persisted.tier))
-            }
-            None => None,
-        };
+        let (views, persistence) =
+            view_writer.open_views(&precompute.views(), options.ingestion.stream_start_ms)?;
+        if persistence
+            .as_ref()
+            .is_some_and(storage_engine::ViewPersistence::restarted)
+        {
+            ingestion.restarted();
+        }
         let shard_count = (parallelism.shards as usize).max(1);
         let raw_shards: Vec<Arc<RawData>> = (0..shard_count)
             .map(|_| Arc::new(ingestion.raw_data()))
@@ -676,7 +625,7 @@ impl InstalledPrecompute {
                 })?;
         }
         let running = Arc::new(AtomicBool::new(true));
-        published.publish_raw_data(Arc::new(raw_shards.clone()), None);
+        raw_writer.publish(Arc::new(raw_shards.clone()), None);
         let shared = Arc::new(Shared {
             queued_samples: AtomicU64::new(0),
             shard_queued: (0..shard_count).map(|_| AtomicU64::new(0)).collect(),
@@ -687,7 +636,8 @@ impl InstalledPrecompute {
             running: running.clone(),
             stopping: AtomicBool::new(false),
             stats: Mutex::new(IngestionStats::default()),
-            published,
+            raw_writer,
+            view_writer,
             precompute_gate: Mutex::new(()),
             metrics,
             clock: options.clock.clone(),
@@ -789,33 +739,13 @@ impl InstalledPrecompute {
                 );
             })?;
         let views = Arc::new(views);
-        shared.published.publish_views(views.clone());
-        let persist = match files {
-            Some((files, loaded, persist, tier)) => {
-                shared
-                    .metrics
-                    .view_windows_loaded
-                    .store(loaded, Ordering::Relaxed);
-                shared
-                    .metrics
-                    .view_files_set_aside
-                    .store(files.set_aside(), Ordering::Relaxed);
-                shared
-                    .metrics
-                    .view_file_bytes
-                    .store(files.bytes(), Ordering::Relaxed);
-                let pool = PersistPool::spawn(
-                    files,
-                    persist,
-                    shared.persist_backlog.clone(),
-                    shared.metrics.clone(),
-                )?;
-                let (monitor_running, budget) = (running.clone(), tier.cache.max_bytes());
-                std::thread::Builder::new()
-                    .name("view-cache".into())
-                    .spawn(move || serve_view_cache(tier, budget, monitor_running))?;
-                Some(pool)
-            }
+        shared.view_writer.publish(views.clone());
+        let persist = match persistence {
+            Some(persistence) => Some(persistence.start(
+                shared.persist_backlog.clone(),
+                shared.metrics.clone(),
+                running.clone(),
+            )?),
             None => None,
         };
         let precompute_exited = spawn_precompute(
@@ -849,7 +779,7 @@ impl InstalledPrecompute {
 
     /// Reads the view states of a request's collector view `metrics`
     /// ([`view_states_of`]), then checks, decodes and stages them
-    /// ([`crate::collector`]) once the ingest coordinator has run the
+    /// (`crate::collector`) once the ingest coordinator has run the
     /// commands queued before, and returns once the windows they close are
     /// committed (and written, with persisted views). `ViewIdentity` when a
     /// metric does not parse, before anything else; `Busy` while the
@@ -889,7 +819,7 @@ impl InstalledPrecompute {
     }
 
     /// Queues `samples` for ingestion, but for those breaking their
-    /// metric's declared sign ([`crate::declared_signs`]): `Ok` once the
+    /// metric's declared sign ([`crate::SignViolations`]): `Ok` once the
     /// queues have the others, with the refused ones, if any. `Busy` when
     /// a queue would hold more than `max_queued_samples` (back-pressure:
     /// nothing is queued, so a retry duplicates nothing); `Stopped` when
@@ -1031,7 +961,7 @@ impl InstalledPrecompute {
     /// and waits until it has run and every window it closed is refreshed:
     /// every window ending at or before `barrier_ms` (capped at the wall
     /// clock) is then answered from. Returns the barrier in force; see
-    /// [`Ingestion::advance_watermark_at`].
+    /// `Ingestion::advance_watermark_at`.
     pub async fn advance_watermark(&self, barrier_ms: i64) -> Result<i64, IngestError> {
         self.check_takes_writes()?;
         let (reply, done) = oneshot::channel();
@@ -1705,18 +1635,14 @@ fn serve_ingest(
                 .store(sum(RawData::panes), Ordering::Relaxed);
         }
         if queries_read_raw_data {
-            shared
-                .published
-                .publish_raw_data(snapshot.clone(), watermark_ms);
+            shared.raw_writer.publish(snapshot.clone(), watermark_ms);
         } else {
             // No query reads the raw data, and the next windows to close
             // read it as of their own flush: let the shards' raw data go,
             // so their next appends own it again instead of copying the
             // pane lists this snapshot shares (only the queued refreshes
             // still hold it, until they run).
-            shared
-                .published
-                .publish_raw_data(no_raw_data.clone(), watermark_ms);
+            shared.raw_writer.publish(no_raw_data.clone(), watermark_ms);
             drop(snapshot);
             for raw_data in raw_shards.iter_mut() {
                 *raw_data = no_raw_data[0].clone();
@@ -2367,7 +2293,7 @@ fn serve_precompute(
             committed = true;
         }
         if committed {
-            shared.published.publish_views(views.clone());
+            shared.view_writer.publish(views.clone());
         }
         if let Some(persist) = persist {
             for (group, range_ms, revision, appended, slots) in to_persist {
@@ -2878,6 +2804,7 @@ mod tests {
     use asap_executor::planner::plan::installable_plan::InstallablePlan;
     use planner::test_support::one_query_plan;
     use planner::{plan_parallelism, ParallelismInputs};
+    use storage_engine::StorageConfig;
 
     use super::*;
 
@@ -3282,7 +3209,8 @@ mod tests {
             collector: CollectorViewOptions::default(),
             data_workload: None,
         };
-        IngestEngine::new(options, None, Arc::new(PublishedStore::new(Arc::default())))
+        let (raw_writer, view_writer, _) = storage_engine::open(StorageConfig::default());
+        IngestEngine::new(options, raw_writer, view_writer)
     }
 
     fn samples(seconds: i64) -> Vec<RawSample> {
@@ -3427,7 +3355,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert_eq!(stats.samples_dropped_late + stats.samples_merged_late, 0);
-            let views = running.shared.published.snapshot().1.rows();
+            let views = running.shared.view_writer.published().rows();
             let rows: Vec<(PhysicalASAPNodeId, (i64, i64), Vec<String>)> = views
                 .into_iter()
                 .flat_map(|(view, windows)| {
@@ -3456,6 +3384,7 @@ mod tests {
     /// watermark and the peak RSS; run with `--ignored --nocapture`.
     async fn sparse_backfill_through_a_1ms_chain(delta_ms: i64) {
         let plan = plan_of(&[("max_over_time(data[10m])", 61_001)], &["data"]);
+        let (raw_writer, view_writer, _) = storage_engine::open(StorageConfig::default());
         let engine = IngestEngine::new(
             IngestOptions {
                 ingestion: IngestionOptions {
@@ -3476,8 +3405,8 @@ mod tests {
                 collector: CollectorViewOptions::default(),
                 data_workload: None,
             },
-            None,
-            Arc::new(PublishedStore::new(Arc::default())),
+            raw_writer,
+            view_writer,
         );
         let inputs = ParallelismInputs {
             ingest_shards: 4,
@@ -3519,9 +3448,8 @@ mod tests {
         );
         let windows_per_view: Vec<usize> = running
             .shared
-            .published
-            .snapshot()
-            .1
+            .view_writer
+            .published()
             .rows()
             .values()
             .map(Vec::len)
@@ -3601,7 +3529,7 @@ mod tests {
             running.advance_watermark(600_000).await.unwrap();
             let stats = running.stats();
             assert_eq!(stats.windows_failed, 0, "{stats:?}");
-            let views = running.shared.published.snapshot().1.rows();
+            let views = running.shared.view_writer.published().rows();
             let rows: Vec<(PhysicalASAPNodeId, (i64, i64), Vec<String>)> = views
                 .into_iter()
                 .flat_map(|(view, windows)| {
@@ -3900,7 +3828,7 @@ mod tests {
             running.advance_watermark(600_000).await.unwrap();
             let stats = running.stats();
             assert_eq!(stats.windows_failed, 0, "{stats:?}");
-            let stored = || running.shared.published.snapshot().1.rows();
+            let stored = || running.shared.view_writer.published().rows();
             assert_eq!(
                 stored().len(),
                 retention_ms.len(),

@@ -4,7 +4,7 @@
 //! collector instances that have not reloaded still send states under the
 //! previous views' match keys; those keys mark the windows such states were
 //! for incomplete
-//! ([`ingest_engine::collector::CollectorViewOptions::previous_plan_match_keys`]).
+//! ([`ingest_engine::CollectorViewOptions::previous_plan_match_keys`]).
 
 use std::io::Write;
 use std::path::Path;

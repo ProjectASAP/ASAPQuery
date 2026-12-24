@@ -16,9 +16,8 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{DataStore, MaterializedViewRequest};
 use asap_executor::values::{Batch, Value};
 use futures::StreamExt;
-use storage_engine::{
-    RunStore, ViewFiles, ViewRead, ViewStore, ViewTier, WindowCache, DEFAULT_SEGMENT_MS,
-};
+use storage_engine::test_support::{ViewFiles, ViewStoreTesting, WindowSlotTesting};
+use storage_engine::{Snapshot, ViewRead, ViewStore, ViewTier, WindowCache, DEFAULT_SEGMENT_MS};
 
 const WIDTH_MS: i64 = 60_000;
 const VIEW: usize = 1;
@@ -120,7 +119,7 @@ fn stored_windows(
 
 /// Reads `(0, windows * WIDTH_MS]` of [`VIEW`]; returns its batches.
 fn read_range(views: ViewStore, windows: i64) -> Vec<Batch> {
-    let store = RunStore::new(Default::default(), Arc::new(views));
+    let store = Snapshot::new(Default::default(), Arc::new(views));
     let schema = schema();
     let request = MaterializedViewRequest {
         time_range_ms: (0, windows * WIDTH_MS),

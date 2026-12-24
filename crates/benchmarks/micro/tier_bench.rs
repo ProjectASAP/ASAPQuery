@@ -39,7 +39,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use ingest_engine::ingestion::IngestionOptions;
+use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
 use storage_engine::ViewRead;

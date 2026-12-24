@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use common::{InstallError, InstalledPlan, PlanId};
-use ingest_engine::engine::IngestEngine;
+use ingest_engine::IngestEngine;
 use planner::{plan_parallelism, ParallelismInputs};
 use query_engine::QueryEngine;
 
@@ -70,7 +70,7 @@ impl PlanInstaller {
 #[cfg(test)]
 mod tests {
     use query_engine::NotAnswered;
-    use storage_engine::PublishedStore;
+    use storage_engine::StorageConfig;
 
     use super::*;
     use crate::test_support;
@@ -78,12 +78,12 @@ mod tests {
 
     const QUERY: &str = "sum_over_time(data[10s])";
 
-    /// The two engines, over one published store.
+    /// The two engines, over one store.
     fn parts() -> (Arc<IngestEngine>, Arc<QueryEngine>) {
         let options = test_support::options();
-        let published = Arc::new(PublishedStore::new(Arc::default()));
-        let ingest = Arc::new(IngestEngine::new(options.ingest(), None, published.clone()));
-        let query = Arc::new(QueryEngine::new(options.query(), published));
+        let (raw_writer, view_writer, snapshots) = storage_engine::open(StorageConfig::default());
+        let ingest = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
+        let query = Arc::new(QueryEngine::new(options.query(), snapshots));
         (ingest, query)
     }
 

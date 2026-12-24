@@ -146,7 +146,7 @@ window cache (hot tier) ◄───── persist-N threads: encode once, appen
   decode on miss                   past retention
    ▲
    │ hit: Arc<Vec<Batch>>; miss: decode the fragment from the mapped segment → insert
-query workers (RunStore::read_materialized_view)
+query workers (Snapshot::read_materialized_view)
 ```
 
 ### Window states
@@ -372,7 +372,7 @@ passes. The data plane does not migrate segments.
 
 ### Read path
 
-`RunStore::read_materialized_view` returns a stream of the windows
+`Snapshot::read_materialized_view` returns a stream of the windows
 tiling the range, as today. Each window yields:
 
 - `Pending`/`Pinned`: its batches;

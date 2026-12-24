@@ -12,7 +12,7 @@ use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::plan_workload;
 use serde_json::{json, Value};
@@ -464,7 +464,7 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         max_queued_samples: 2_000,
         max_precompute_backlog: 1,
         view_dir: Some(dir.clone()),
-        slow_refreshes: vec![ingest_engine::engine::SlowRefresh {
+        slow_refreshes: vec![ingest_engine::SlowRefresh {
             group: None,
             end_ms: None,
             part: None,

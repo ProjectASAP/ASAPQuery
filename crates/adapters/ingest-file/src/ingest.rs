@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use ingest_engine::engine::{IngestError, InstalledPrecompute};
 use ingest_engine::InterningSampleBuilder;
+use ingest_engine::{IngestError, InstalledPrecompute};
 
 use crate::{read_file, FileIngestError, FileRead, FileSource};
 

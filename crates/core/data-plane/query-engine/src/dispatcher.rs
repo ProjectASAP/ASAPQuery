@@ -9,11 +9,11 @@
 //! series' labels per query. The other protocols' routes go through
 //! `answer`.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use common::{InstallError, InstalledPlan, PlanId};
-use storage_engine::PublishedStore;
+use storage_engine::Snapshots;
 
 use crate::sql_window::WindowedSql;
 use crate::workers::InstalledQueries;
@@ -107,12 +107,12 @@ pub struct QueryEngine {
 }
 
 impl QueryEngine {
-    /// An engine with `options` over the store `published` (staged: the
-    /// store snapshots and the fallback client come with the storage API).
-    pub fn new(options: QueryOptions, published: Arc<PublishedStore>) -> Self {
+    /// An engine with `options` over the store's `snapshots` (staged: the
+    /// fallback client comes with a later step).
+    pub fn new(options: QueryOptions, snapshots: Snapshots) -> Self {
         let no_forward = options.no_forward;
         Self {
-            engine: ExecutorQueryEngine::new(options, published),
+            engine: ExecutorQueryEngine::new(options, snapshots),
             plan: OnceLock::new(),
             no_forward,
         }
@@ -307,7 +307,10 @@ mod tests {
                 view_retention_margin_ms: 0,
                 no_forward,
             };
-            QueryEngine::new(options, Arc::new(PublishedStore::new(Arc::default())))
+            QueryEngine::new(
+                options,
+                storage_engine::open(storage_engine::StorageConfig::default()).2,
+            )
         };
         let reason = || NotAnswered::NotReady("not yet".into());
         for (no_forward, can_forward, forwarded) in [

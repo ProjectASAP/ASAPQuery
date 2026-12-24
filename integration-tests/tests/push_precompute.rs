@@ -26,8 +26,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use ingest_engine::engine::SlowRefresh;
-use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::SlowRefresh;
+use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use pipelines::{combine_rules, CombineRule};
 use planner::plan_workload;
@@ -1160,8 +1160,8 @@ async fn peak_state_bytes(app: &Router, requests: Vec<Vec<u8>>) -> f64 {
 
 /// Push folding every request's samples as they come, so open state grows
 /// request by request (the default batches them into larger morsels).
-fn per_request() -> ingest_engine::push::MorselBatching {
-    ingest_engine::push::MorselBatching {
+fn per_request() -> ingest_engine::MorselBatching {
+    ingest_engine::MorselBatching {
         max_samples: 0,
         max_age_ms: 0,
     }

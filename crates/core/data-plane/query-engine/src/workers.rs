@@ -11,7 +11,7 @@ use crate::AnswerSource;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use common::{PlanId, QueryParallelism};
 use self_instrumentation::Timer;
-use storage_engine::PublishedStore;
+use storage_engine::Snapshots;
 use tokio::sync::oneshot;
 
 use crate::Answer;
@@ -33,30 +33,30 @@ pub struct InstalledQueries {
     /// The most steps of one range request in flight (data parallelism by
     /// time).
     range_steps_in_flight: usize,
-    published: Arc<PublishedStore>,
+    snapshots: Snapshots,
 }
 
 impl InstalledQueries {
     /// Starts `parallelism`'s workers running `compiled`, plan `plan`'s
-    /// queries, over the snapshots `published` holds.
+    /// queries, over the snapshots `snapshots` reads.
     pub(crate) fn start(
         plan: PlanId,
         compiled: CompiledQueries,
-        published: Arc<PublishedStore>,
+        snapshots: Snapshots,
         parallelism: &QueryParallelism,
     ) -> std::io::Result<Self> {
         let workers = (parallelism.workers as usize).max(1);
         let range_steps_in_flight = (parallelism.range_steps_in_flight as usize).max(1);
         let compiled = Arc::new(compiled);
         let (queries, jobs) = channel::<QueryJob>();
-        spawn_query_workers(compiled.clone(), published.clone(), jobs, workers)?;
+        spawn_query_workers(compiled.clone(), snapshots.clone(), jobs, workers)?;
         Ok(Self {
             plan,
             queries,
             compiled,
             workers,
             range_steps_in_flight,
-            published,
+            snapshots,
         })
     }
 
@@ -83,7 +83,7 @@ impl InstalledQueries {
         let root = self.root(source)?;
         let snapshot = self.snapshot();
         self.compiled
-            .note_evaluation(root, time_ms, &snapshot.views);
+            .note_evaluation(root, time_ms, snapshot.views());
         if let Some(answer) = self.compiled.cached(root, time_ms, &snapshot) {
             return Ok(answer);
         }
@@ -119,7 +119,8 @@ impl InstalledQueries {
             .collect();
         let from_cache = cached.iter().filter(|(_, hit)| hit.is_some()).count();
         if let Some(&(end_ms, _)) = cached.last() {
-            self.compiled.note_evaluation(root, end_ms, &snapshot.views);
+            self.compiled
+                .note_evaluation(root, end_ms, snapshot.views());
         }
         // At most the plan's steps in flight (one per query worker), so a long
         // range neither floods the workers' queue nor starves instant queries; the client
@@ -163,9 +164,9 @@ impl InstalledQueries {
         Ok(steps)
     }
 
-    /// The newest published store, for the steps of one range request.
+    /// The newest published snapshot, for the steps of one range request.
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        Arc::new(self.compiled.snapshot(&self.published))
+        Arc::new(self.compiled.snapshot(&self.snapshots))
     }
 
     /// Runs `root` at `time_ms` on a worker, over `range_step`'s snapshot
@@ -231,13 +232,13 @@ struct QueryJob {
 /// at a time to completion from `jobs`; more queries wait in `jobs`.
 fn spawn_query_workers(
     compiled: Arc<CompiledQueries>,
-    published: Arc<PublishedStore>,
+    snapshots: Snapshots,
     jobs: Receiver<QueryJob>,
     threads: usize,
 ) -> std::io::Result<()> {
     let jobs = Arc::new(Mutex::new(jobs));
     for index in 0..threads {
-        let (compiled, published, jobs) = (compiled.clone(), published.clone(), jobs.clone());
+        let (compiled, snapshots, jobs) = (compiled.clone(), snapshots.clone(), jobs.clone());
         std::thread::Builder::new()
             .name(format!("query-{index}"))
             .spawn(move || loop {
@@ -257,7 +258,7 @@ fn spawn_query_workers(
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let snapshot = match &job.range_step {
                         Some(snapshot) => snapshot.clone(),
-                        None => Arc::new(compiled.snapshot(&published)),
+                        None => Arc::new(compiled.snapshot(&snapshots)),
                     };
                     compiled.evaluate(job.root, job.time_ms, &snapshot)
                 }))

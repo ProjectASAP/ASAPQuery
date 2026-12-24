@@ -44,7 +44,7 @@ use asapdb_server::engine::PrecomputeMode;
 use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use ingest_engine::ingestion::IngestionOptions;
+use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};
 use self_instrumentation::thread_cpu_seconds;
@@ -126,15 +126,15 @@ async fn main() {
             .map_or(EngineOptions::default().ingest_threads, |n| {
                 n.parse().unwrap()
             }),
-        push_batching: ingest_engine::push::MorselBatching {
-            max_samples: std::env::var("PUSH_BATCH_SAMPLES").map_or(
-                ingest_engine::push::MorselBatching::default().max_samples,
-                |n| n.parse().unwrap(),
-            ),
-            max_age_ms: std::env::var("PUSH_BATCH_MAX_MS").map_or(
-                ingest_engine::push::MorselBatching::default().max_age_ms,
-                |n| n.parse().unwrap(),
-            ),
+        push_batching: ingest_engine::MorselBatching {
+            max_samples: std::env::var("PUSH_BATCH_SAMPLES")
+                .map_or(ingest_engine::MorselBatching::default().max_samples, |n| {
+                    n.parse().unwrap()
+                }),
+            max_age_ms: std::env::var("PUSH_BATCH_MAX_MS")
+                .map_or(ingest_engine::MorselBatching::default().max_age_ms, |n| {
+                    n.parse().unwrap()
+                }),
         },
         precompute_mode: std::env::var("PRECOMPUTE_MODE").map_or(PrecomputeMode::Window, |mode| {
             <PrecomputeMode as clap::ValueEnum>::from_str(&mode, false)

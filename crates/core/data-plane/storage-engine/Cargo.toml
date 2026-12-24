@@ -3,6 +3,11 @@ name = "storage-engine"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# `test-support`: the view files below the handles,
+# for this crate's tests and the micro benchmarks; never in production.
+test-support = []
+
 [dependencies]
 self-instrumentation.workspace = true
 asap-executor.workspace = true
@@ -17,3 +22,7 @@ serde_json.workspace = true
 tracing.workspace = true
 rmp-serde = "1"
 futures = "0.3"
+
+[dev-dependencies]
+# The view files and window cache keys the tests write and read directly.
+storage-engine = { path = ".", features = ["test-support"] }

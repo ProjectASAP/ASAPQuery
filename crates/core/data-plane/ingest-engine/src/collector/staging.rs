@@ -287,7 +287,7 @@ impl Staging {
     /// held after it), at `now`. A view's group starts at the oldest window
     /// of its first states, and each group with staged windows is to close
     /// through its newest. Counts each state's outcome in `metrics`.
-    pub fn stage(
+    pub(crate) fn stage(
         &mut self,
         states: Vec<ArrivedState>,
         ingestion: &mut Ingestion,
@@ -514,7 +514,7 @@ impl Staging {
     /// Drops the records held for windows past retention, counted
     /// `dropped_late`: each group's are the first of its held records, so
     /// this costs the records dropped plus one lookup per group.
-    pub fn drop_held_past_retention(&mut self, ingestion: &Ingestion, metrics: &Metrics) {
+    pub(crate) fn drop_held_past_retention(&mut self, ingestion: &Ingestion, metrics: &Metrics) {
         let kept_windows = ingestion.kept_windows();
         let mut next_group = 0;
         while let Some(&(group, ..)) = self
@@ -544,7 +544,7 @@ impl Staging {
 
     /// Marks `window`, closing now, incomplete while a record of it is
     /// held; whether it did (the window is then to mark in the store).
-    pub fn mark_held_at_close(&mut self, window: ClosedWindow) -> bool {
+    pub(crate) fn mark_held_at_close(&mut self, window: ClosedWindow) -> bool {
         let key = (window.group, window.end_ms);
         self.holds_records_of(key) && self.marked_missing_base.insert(key)
     }
@@ -554,7 +554,7 @@ impl Staging {
     /// record on them is no longer repaired. Returns the ones not marked
     /// before, for the committer to mark in the store. A record of a window
     /// marked is not applied.
-    pub fn mark_incomplete(
+    pub(crate) fn mark_incomplete(
         &mut self,
         windows: impl IntoIterator<Item = ClosedWindow>,
         ingestion: &Ingestion,
@@ -591,7 +591,7 @@ impl Staging {
     /// when none is (it is then stored empty). Their state sequences are kept
     /// while the window is, so a record already applied is a duplicate and
     /// a delta finds its base.
-    pub fn take(&mut self, window: ClosedWindow) -> Vec<StagedState> {
+    pub(crate) fn take(&mut self, window: ClosedWindow) -> Vec<StagedState> {
         let key = (window.group, window.end_ms);
         let staged: Vec<StagedState> = self
             .windows
@@ -609,7 +609,7 @@ impl Staging {
 
     /// Drops the states staged for windows of `group` ending at or before
     /// `through` (windows skipped as expired), returning how many.
-    pub fn drop_through(&mut self, group: usize, through: i64) -> u64 {
+    pub(crate) fn drop_through(&mut self, group: usize, through: i64) -> u64 {
         let expired: Vec<(usize, i64)> = self
             .windows
             .range((group, i64::MIN)..=(group, through))

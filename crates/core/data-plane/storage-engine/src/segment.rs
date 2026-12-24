@@ -733,6 +733,8 @@ fn record_head(payload: &[u8]) -> Option<RecordHead> {
 
 /// Where one view's rows of one window are on disk: its fragment in a
 /// segment, its record's grids and its record's revision.
+// Reached from outside only through `test_support`.
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 #[derive(Debug, Clone)]
 pub struct WindowLocation {
     segment: Arc<Segment>,
@@ -757,6 +759,7 @@ impl Bytes {
     }
 }
 
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 impl WindowLocation {
     pub(crate) fn new(
         segment: Arc<Segment>,
@@ -778,7 +781,9 @@ impl WindowLocation {
         self.revision
     }
 
-    /// The segment file holding the fragment.
+    /// The segment file holding the fragment. For tests and the micro
+    /// benchmarks.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn segment_path(&self) -> &Path {
         &self.segment.path
     }
@@ -789,12 +794,14 @@ impl WindowLocation {
         self.offset
     }
 
-    /// The fragment's length in bytes.
+    /// The fragment's length in bytes. For tests and the micro benchmarks.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> u32 {
         self.len
     }
 
     /// Whether the fragment is empty (never, for a written window).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }

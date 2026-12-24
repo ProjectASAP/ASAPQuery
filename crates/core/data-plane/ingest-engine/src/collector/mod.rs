@@ -131,25 +131,25 @@ impl From<&CollectorViewsFile> for CollectorViewOptions {
 
 /// Why a state was rejected, as `asap_collector_states_rejected_total`'s
 /// `reason`.
-pub mod reject {
+pub(crate) mod reject {
     /// No collector view of the installed plan has this view state key.
-    pub const UNKNOWN_VIEW: &str = "unknown_view";
+    pub(crate) const UNKNOWN_VIEW: &str = "unknown_view";
     /// The series' metric (`__name__`) is not the one the view's `Scan`
     /// reads.
-    pub const NAME: &str = "name";
+    pub(crate) const NAME: &str = "name";
     /// The window is not one of the view's, or too far ahead of the clock.
-    pub const WINDOW: &str = "window";
+    pub(crate) const WINDOW: &str = "window";
     /// The bytes are not a state of the view's kernel.
-    pub const DECODE: &str = "decode";
+    pub(crate) const DECODE: &str = "decode";
     /// The state does not merge with the one staged for its series and
     /// window.
-    pub const MERGE: &str = "merge";
+    pub(crate) const MERGE: &str = "merge";
 }
 
 /// What happened to a batch's states.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CollectorStateIngestReport {
-    /// Rejected, by reason ([`reject`]). The other outcomes are counted
+    /// Rejected, by reason (`reject`). The other outcomes are counted
     /// only in the `asap_collector_states_total` metric.
     pub rejected: BTreeMap<&'static str, u64>,
 }
@@ -172,25 +172,25 @@ impl std::ops::AddAssign for CollectorStateIngestReport {
 /// What happened to a staged state (`asap_collector_states_total`'s
 /// `outcome`) or a window (`asap_collector_view_windows_total`'s `outcome`:
 /// [`COMMITTED`](outcome::COMMITTED), [`EMPTY`](outcome::EMPTY)).
-pub mod outcome {
-    pub const STAGED: &str = "staged";
-    pub const DUPLICATE: &str = "duplicate";
-    pub const MERGED: &str = "merged";
+pub(crate) mod outcome {
+    pub(crate) const STAGED: &str = "staged";
+    pub(crate) const DUPLICATE: &str = "duplicate";
+    pub(crate) const MERGED: &str = "merged";
     /// Of a closed window still kept: merged into it (or stored with it).
-    pub const MERGED_LATE: &str = "merged_late";
+    pub(crate) const MERGED_LATE: &str = "merged_late";
     /// Its window was past its view's retention when it arrived.
-    pub const DROPPED_LATE: &str = "dropped_late";
+    pub(crate) const DROPPED_LATE: &str = "dropped_late";
     /// Held for its base (counted again when applied or dropped).
-    pub const HELD: &str = "held";
+    pub(crate) const HELD: &str = "held";
     /// Dropped for a broken state sequence: held past the byte cap,
     /// held for a window marked incomplete for good, or of such a window.
-    pub const INCOMPLETE: &str = "incomplete";
+    pub(crate) const INCOMPLETE: &str = "incomplete";
     /// Staged for a window skipped as past the view's retention.
-    pub const EXPIRED: &str = "expired";
+    pub(crate) const EXPIRED: &str = "expired";
     /// A window committed with its staged states.
-    pub const COMMITTED: &str = "committed";
+    pub(crate) const COMMITTED: &str = "committed";
     /// A window with no state at commit: stored empty.
-    pub const EMPTY: &str = "empty";
+    pub(crate) const EMPTY: &str = "empty";
 }
 
 /// One installed collector view.
@@ -300,7 +300,7 @@ impl CollectorViews {
     /// a series identity and a state. `previous_plan_match_keys` are the
     /// match keys of the previous plan's collector views
     /// ([`CollectorViewOptions::previous_plan_match_keys`]).
-    pub fn new(
+    pub(crate) fn new(
         dag: &PhysicalASAPDAG,
         ingestion: &Ingestion,
         precompute: &Precompute,
@@ -441,7 +441,7 @@ impl CollectorViews {
     /// What `batch` holds at wall-clock time `now_ms` ([`CheckedStates`]);
     /// each rejection is counted in `metrics`, and each view and reason is
     /// logged at most once a minute.
-    pub fn check(
+    pub(crate) fn check(
         &self,
         batch: ViewStateBatch<&'static Series>,
         now_ms: i64,
@@ -630,7 +630,7 @@ impl CollectorViews {
     }
 
     /// The view collector view group `group` builds.
-    pub fn view_of_group(&self, group: usize) -> PhysicalASAPNodeId {
+    pub(crate) fn view_of_group(&self, group: usize) -> PhysicalASAPNodeId {
         self.view_of_group[&group]
     }
 
@@ -638,7 +638,11 @@ impl CollectorViews {
     /// one row per series, as the view's own run writes them: the states
     /// in their view layout, as a computed window seals its states, so a
     /// collector window takes the memory of a computed one.
-    pub fn rows(&self, window: ClosedWindow, states: Vec<StagedState>) -> Result<Computed, String> {
+    pub(crate) fn rows(
+        &self,
+        window: ClosedWindow,
+        states: Vec<StagedState>,
+    ) -> Result<Computed, String> {
         let group = window.group;
         let view = &self.views[&self.view_of_group(group)];
         let family = view.schema.fields[view.state_column].dtype.clone();

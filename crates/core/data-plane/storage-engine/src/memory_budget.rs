@@ -104,7 +104,7 @@ fn monitored_target(budget: Option<u64>, cgroup: &CgroupMemory, cached_bytes: u6
 /// The view cache's monitor: once a second, drops idle windows and, under
 /// a cgroup memory limit, lowers the cache's target while anonymous memory
 /// runs higher than its budget assumed.
-pub fn serve_view_cache(tier: Arc<ViewTier>, budget: Option<u64>, running: Arc<AtomicBool>) {
+pub(crate) fn serve_view_cache(tier: Arc<ViewTier>, budget: Option<u64>, running: Arc<AtomicBool>) {
     let cgroup = own_cgroup();
     while running.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_secs(1));

@@ -60,8 +60,8 @@ use asap_executor::values::{Batch, SchemaRef};
 use common::{BuildTiming, DataParallelism, IngestTask};
 use futures::executor::block_on;
 use storage_engine::{
-    kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore,
-    SeriesPartition, ViewStore, MAX_TIME_MS,
+    kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, SeriesPartition,
+    Snapshot, ViewStore, MAX_TIME_MS,
 };
 
 use crate::collector::CollectorViewOptions;
@@ -318,7 +318,7 @@ impl Ingestion {
     /// first read, which the data plane does not refresh yet, groups
     /// without a bounded window, and tasks that do not run exactly the
     /// refresh groups' views.
-    pub fn new(
+    pub(crate) fn new(
         dag: &PhysicalASAPDAG,
         views: &[MaterializedView],
         groups: Vec<IngestionRefreshGroup>,
@@ -642,17 +642,18 @@ impl Ingestion {
     }
 
     /// After a restart (any start on a view directory that ever held view
-    /// data, [`storage_engine::note_started`]): the raw samples before
-    /// the restart are gone, so a declared stream start no longer makes a
-    /// group's first window complete; it is skipped, as without one.
-    pub fn restarted(&mut self) {
+    /// data, [`storage_engine::ViewPersistence::restarted`]): the raw
+    /// samples before the restart are gone, so a declared stream start no
+    /// longer makes a group's first window complete; it is skipped, as
+    /// without one.
+    pub(crate) fn restarted(&mut self) {
         self.options.stream_start_ms = None;
     }
 
     /// An empty raw store for the metrics the plan scans, in this
     /// ingestion's panes: with push groups, only the metrics with a
     /// raw-data retention or read by a group built from raw data.
-    pub fn raw_data(&self) -> RawData {
+    pub(crate) fn raw_data(&self) -> RawData {
         let kept: Vec<&String> = self
             .scanned_metrics
             .iter()
@@ -715,7 +716,7 @@ impl Ingestion {
     }
 
     /// The raw-data pane width.
-    pub fn pane_width_ms(&self) -> i64 {
+    pub(crate) fn pane_width_ms(&self) -> i64 {
         self.pane_width_ms
     }
 
@@ -728,7 +729,7 @@ impl Ingestion {
     /// for them. A barrier states every sample at or before it was written,
     /// so it counts whole when later. The idle watermark counts when
     /// later.
-    pub fn watermark_ms(&self) -> Option<i64> {
+    pub(crate) fn watermark_ms(&self) -> Option<i64> {
         self.event_watermark_ms().max(self.idle_watermark_ms)
     }
 
@@ -830,7 +831,7 @@ impl Ingestion {
     /// metric is late at or before its eviction cutoff (only windows still
     /// to be closed read it), unless a push group scans it: push shards
     /// drop the samples of sealed windows themselves.
-    pub fn routing(&self) -> Routing {
+    pub(crate) fn routing(&self) -> Routing {
         let kept = self.kept_windows();
         let cutoffs: HashMap<String, Option<i64>> = self
             .scanned_metrics
@@ -930,7 +931,7 @@ impl Ingestion {
 
     /// Takes in what a shard routed: each metric's first sample starts
     /// the groups scanning it.
-    pub fn observe(&mut self, first_seen: &[(Arc<str>, i64)]) {
+    pub(crate) fn observe(&mut self, first_seen: &[(Arc<str>, i64)]) {
         for (metric, timestamp_ms) in first_seen {
             self.start_groups(metric, *timestamp_ms);
         }
@@ -1480,7 +1481,7 @@ pub(crate) struct LateMerged {
 
 /// What a refresh did.
 #[derive(Debug)]
-pub enum Refreshed {
+pub(crate) enum Refreshed {
     /// Ran the window and stored its rows: each view appended to, with its
     /// rows, for the view files.
     Ran(Vec<(PhysicalASAPNodeId, Vec<Batch>)>),
@@ -1549,7 +1550,7 @@ impl Precompute {
     /// With `partition`, the run reads the raw samples of that part of the
     /// series only (for a group split by series); [`Self::merge`] joins the
     /// parts.
-    pub fn compute(
+    pub(crate) fn compute(
         &self,
         window: ClosedWindow,
         raw_data: RawShards,
@@ -1584,7 +1585,7 @@ impl Precompute {
         partition: Option<SeriesPartition>,
     ) -> Result<asap_executor::runtime::IngestionOutputs<Batch>, asap_executor::Error> {
         let group = &self.runs[group];
-        let store = Arc::new(RunStore::for_partition(raw_data, views, partition));
+        let store = Arc::new(Snapshot::for_partition(raw_data, views, partition));
         let instance = group.compiled.instantiate(store)?;
         let context = RunContext::new(
             Scope::Ingestion {
@@ -1676,7 +1677,7 @@ impl Precompute {
     }
 
     /// The run limits.
-    pub fn limits(&self) -> &Limits {
+    pub(crate) fn limits(&self) -> &Limits {
         &self.limits
     }
 
@@ -1687,7 +1688,7 @@ impl Precompute {
     /// a sealed window keeps its compact state columns (exact records at
     /// their family's size, shrunk sketches); a window's rows are a set,
     /// read by series, so their order across batches is not significant.
-    pub fn merge(&self, parts: Vec<Computed>) -> Result<Computed, asap_executor::Error> {
+    pub(crate) fn merge(&self, parts: Vec<Computed>) -> Result<Computed, asap_executor::Error> {
         let mut ran = Vec::new();
         for part in parts {
             match part {
@@ -1721,7 +1722,7 @@ impl Precompute {
 
     /// After [`Self::compute`]: appends a computed window's rows to
     /// `views`.
-    pub fn commit(
+    pub(crate) fn commit(
         &self,
         window: ClosedWindow,
         computed: Computed,
@@ -2025,7 +2026,7 @@ impl Precompute {
 
     /// Each refresh group's views (with their retention margin) and their
     /// output schemas, in plan order, to load them from files.
-    pub fn views(&self) -> Vec<Vec<(MaterializedView, SchemaRef)>> {
+    pub(crate) fn views(&self) -> Vec<Vec<(MaterializedView, SchemaRef)>> {
         self.runs
             .iter()
             .map(|run| {
@@ -2041,12 +2042,12 @@ impl Precompute {
     }
 
     /// Refresh group `group`'s window width.
-    pub fn width_ms(&self, group: usize) -> i64 {
+    pub(crate) fn width_ms(&self, group: usize) -> i64 {
         self.runs[group].width_ms
     }
 
     /// Each refresh group's window width and views, in plan order.
-    pub fn groups(&self) -> Vec<(i64, Vec<PhysicalASAPNodeId>)> {
+    pub(crate) fn groups(&self) -> Vec<(i64, Vec<PhysicalASAPNodeId>)> {
         self.runs
             .iter()
             .map(|run| (run.width_ms, run.views.iter().map(|v| v.node_id).collect()))
@@ -2064,7 +2065,7 @@ pub(crate) struct DagIndex<'a> {
 }
 
 impl<'a> DagIndex<'a> {
-    pub fn new(dag: &'a PhysicalASAPDAG) -> Self {
+    pub(crate) fn new(dag: &'a PhysicalASAPDAG) -> Self {
         let mut inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
         for edge in &dag.edges {
             inputs.entry(edge.consumer).or_default().push(edge.producer);
@@ -2116,7 +2117,7 @@ impl<'a> DagIndex<'a> {
     }
 
     /// The metrics scanned below `views`, not reading through `read_views`.
-    pub fn metrics_below(
+    pub(crate) fn metrics_below(
         &self,
         views: &[PhysicalASAPNodeId],
         read_views: &BTreeSet<PhysicalASAPNodeId>,
@@ -2237,7 +2238,7 @@ impl Eq for WallClock {}
 
 impl WallClock {
     /// For tests: clocks at `now_ms` that move only by [`Self::set`] and
-    /// [`Self::step_wall_clock`].
+    /// `Self::step_wall_clock`.
     pub fn manual(now_ms: i64) -> Self {
         Self(Some(Arc::new(ManualClock {
             wall_ms: AtomicI64::new(now_ms),
@@ -2264,7 +2265,9 @@ impl WallClock {
     }
 
     /// Moves a manual wall clock alone to `now_ms`, as a step of the system
-    /// clock (NTP, a resumed VM) does; the system clocks ignore it.
+    /// clock (NTP, a resumed VM) does; the system clocks ignore it. For
+    /// tests.
+    #[cfg(feature = "test-support")]
     pub fn step_wall_clock(&self, now_ms: i64) {
         if let Some(manual) = &self.0 {
             manual.wall_ms.store(now_ms, Ordering::SeqCst);

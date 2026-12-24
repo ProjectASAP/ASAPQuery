@@ -144,7 +144,7 @@ samples and query requests, and never changes it.
 |---|---|---|
 | Plan search | Stages 1–3 select one `PhysicalASAPDAG` against the cost and accuracy targets | None |
 | Plan contract | `InstallablePlan { wire_version, dag, query_texts }`; the runtime reads `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` from it | `planner` writes it; `PlanInstaller` validates and installs it |
-| Operators | `asap-executor`: `compile`, `instantiate`, and the `DataStore` trait a run reads through | `ingest_engine` runs a refresh group's ingestion run per window; `query_engine` runs a root per evaluation; `storage_engine`'s `RunStore` implements `DataStore` |
+| Operators | `asap-executor`: `compile`, `instantiate`, and the `DataStore` trait a run reads through | `ingest_engine` runs a refresh group's ingestion run per window; `query_engine` runs a root per evaluation; `storage_engine`'s `Snapshot` implements `DataStore` |
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention, `plan_id` and view state key | `storage_engine`: hot tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how long a query-time `Scan` looks back (`raw_data_retention()`) | `storage_engine` keeps them by pane while a window still to close or a query-time `Scan` needs them; optional forward to a raw store |
 | Ingestion, watermark, window close, late data | None | `ingest_engine` (Ingestion rules, below) |
@@ -232,9 +232,9 @@ other crates cannot reach is `pub(crate)` or private.
 `cargo public-api` and compares it with the `public-api.txt` next to the
 crate's `Cargo.toml`; the `Public API` workflow runs it on every PR, and
 `scripts/public-api.sh --update` rewrites the snapshots after a deliberate
-change. `common`, `self-instrumentation`, `storage-engine` and the six
-adapters follow this; the two engines, `planner` and `asapdb-server`'s
-library do not yet.
+change. `common`, `self-instrumentation`, `storage-engine`,
+`ingest-engine` and the six adapters follow this; `query-engine`,
+`planner` and `asapdb-server`'s library do not yet.
 
 A snapshot names a type of another crate by the module that defines it,
 not by the path that crate exports it at: an adapter's snapshot shows
@@ -250,12 +250,17 @@ update that moves a type turns this check red on main until a PR runs
 update run `--update` with `**/public-api.txt` allowed among the files it
 may change.
 
-The storage engine's API is today's store types (`RunStore`, `ViewStore`,
-`PublishedStore`, `RawData`, persistence and window cache), which the
-engines read and write directly. The target API is narrower: `open` returns
-a `RawWriter`, a `ViewWriter` and `Snapshots`, and a `Snapshot` implements
-`DataStore`; persistence, the window cache, the memory budget and the view
-layout become internal to the storage engine.
+The storage engine's entry point is `open(StorageConfig)`, which returns a
+`RawWriter` and a `ViewWriter`, held by the ingest engine, and `Snapshots`,
+held by the query engine; a `Snapshot` implements `DataStore`. The view
+writer opens the view files and indexes their windows, and starts the
+persist and window cache threads; the files, the restart marker and the
+cache thread are internal to the storage engine (the crate's tests and the
+micro benchmarks reach the view files through the `test-support`
+feature). Still staged: the ingest engine builds each shard's `RawData` and
+the committer's `ViewStore` itself and publishes them through the writers,
+and queues windows on the `PersistPool`; the writers take samples and
+windows (`RawWriter::append`, `ViewWriter::commit`) in a later step.
 
 ### Control plane → data plane
 
@@ -508,7 +513,7 @@ answer, and the route carries it out:
 | Ingest engine | a new push engine modeled on ASAPQuery's precompute engine | ingest shards + push precompute + the executor's ingestion (docs/design/parallel-precompute.md) | Keep ours, `crates/core/data-plane/ingest-engine`'s `IngestEngine` |
 | View state | opaque `Arc<dyn Any>` behind a `ViewStore` trait, in memory only, durability deferred | hot tier of decoded windows plus compact on-disk segments | `storage_engine` keeps its own state codecs; no `ViewStore` trait until a second store exists |
 | View id | `(PlanId, PhysicalASAPNodeId)` | the plan file's hash, the refresh group and the node id | Keep it; a `PlanId` in the key comes with a second installed plan. On-disk recovery across plans needs ProjectASAP/ASAPPlanner#1429, as in #935 |
-| Raw data | `RawDataStore` in memory | raw samples in `storage_engine`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `ingest_prometheus_remote_write`'s route (`ingest_engine::raw_forward`) |
+| Raw data | `RawDataStore` in memory | raw samples in `storage_engine`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `ingest_prometheus_remote_write`'s route (`ingest_engine::RawForwarder`) |
 | Sketch kernels | move out of `asap-executor` into a shared ASAPPlanner crate (#935's decision 48) | through `asap-executor` and `asap_sketchlib` | No change until that crate exists |
 | Adapters' dependency | the whole engine crate | the engine whose boundary the adapter speaks (`query_engine` or `ingest_engine`) | as in #935; the boundary types live in that engine, by the owner rule |
 | SQL and Query DSL queries | planned and answered from views | ClickHouse SQL planned over tables that are stored metrics; no Query DSL frontend | ClickHouse SQL answered from the plan; Query DSL forwarded |

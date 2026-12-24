@@ -24,9 +24,8 @@ static malloc_conf: &[u8] =
 use asapdb_server::collector_views_file;
 use asapdb_server::engine::{EngineOptions, PrecomputeMode};
 use asapdb_server::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
-use ingest_engine::collector::CollectorViewOptions;
-use ingest_engine::declared_signs;
-use ingest_engine::ingestion::{IngestionOptions, RawMetrics};
+use ingest_engine::CollectorViewOptions;
+use ingest_engine::{IngestionOptions, RawMetrics};
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(Parser)]
@@ -111,10 +110,10 @@ struct Args {
     precompute_memory_budget_bytes: Option<u64>,
     /// Push mode: a shard folds its pending samples once this many are
     /// pending (0: fold every request's samples at once).
-    #[arg(long, default_value_t = ingest_engine::push::MorselBatching::default().max_samples)]
+    #[arg(long, default_value_t = ingest_engine::MorselBatching::default().max_samples)]
     push_batch_samples: usize,
     /// Push mode: ... or once the oldest pending sample is this old.
-    #[arg(long, default_value_t = ingest_engine::push::MorselBatching::default().max_age_ms)]
+    #[arg(long, default_value_t = ingest_engine::MorselBatching::default().max_age_ms)]
     push_batch_max_ms: u64,
     /// Threads computing closed refresh windows at once: windows of
     /// different refresh groups, and of one group, run in parallel and are
@@ -171,10 +170,10 @@ struct Args {
     clickhouse_database: String,
     /// Forward mode: bytes of Remote Write bodies queued or in flight to the
     /// raw store beyond which writes are refused with 503.
-    #[arg(long, default_value_t = ingest_engine::raw_forward::RawForwardOptions::new("").max_queued_bytes)]
+    #[arg(long, default_value_t = ingest_engine::RawForwardOptions::new("").max_queued_bytes)]
     raw_forward_queue_bytes: u64,
     /// Forward mode: Remote Write requests delivered to the raw store at once.
-    #[arg(long, default_value_t = ingest_engine::raw_forward::RawForwardOptions::new("").concurrency)]
+    #[arg(long, default_value_t = ingest_engine::RawForwardOptions::new("").concurrency)]
     raw_forward_concurrency: usize,
     /// The most bytes one ingestion or query run may hold.
     #[arg(long, default_value_t = EngineOptions::default().run_memory_limit_bytes)]
@@ -375,7 +374,7 @@ async fn main() -> anyhow::Result<()> {
             let installable =
                 asap_executor::planner::plan::installable_plan::InstallablePlan::from_json(&plan)?;
             Some(
-                declared_signs::data_workload_of_plan(&installable, workload)
+                ingest_engine::data_workload_of_plan(&installable, workload)
                     .with_context(|| format!("--workload {}", path.display()))?,
             )
         }
@@ -442,7 +441,7 @@ async fn main() -> anyhow::Result<()> {
                 view_read: args.view_read.into(),
                 precompute_mode: args.precompute_mode,
                 precompute_memory_budget_bytes: args.precompute_memory_budget_bytes,
-                push_batching: ingest_engine::push::MorselBatching {
+                push_batching: ingest_engine::MorselBatching {
                     max_samples: args.push_batch_samples,
                     max_age_ms: args.push_batch_max_ms,
                 },
@@ -474,7 +473,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(state);
     let state = match &args.raw_store_url {
         Some(url) => {
-            let mut options = ingest_engine::raw_forward::RawForwardOptions::new(url.clone());
+            let mut options = ingest_engine::RawForwardOptions::new(url.clone());
             options.max_queued_bytes = args.raw_forward_queue_bytes;
             options.concurrency = args.raw_forward_concurrency;
             let state = Arc::try_unwrap(state)

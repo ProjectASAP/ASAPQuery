@@ -607,7 +607,7 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
         view_dir: Some(dir.clone()),
         precompute_threads: 1,
         slow_refreshes: if slow {
-            vec![ingest_engine::engine::SlowRefresh {
+            vec![ingest_engine::SlowRefresh {
                 group: None,
                 end_ms: None,
                 part: None,

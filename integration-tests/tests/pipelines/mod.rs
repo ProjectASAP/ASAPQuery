@@ -1,7 +1,7 @@
 //! Push precompute's combine rules (docs/design/parallel-precompute.md,
 //! "Combine rules"): each ingestion-time breaker's rule, from the plan node
 //! alone. The tests check the design's table here; the data plane decides
-//! which groups are pushed by its install probe (`ingest_engine::push::probe`).
+//! which groups are pushed by its install probe (`push::probe` in the ingest engine).
 
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPNodeId};
 use asap_planner::InstallablePlan;

@@ -37,7 +37,7 @@ use common::{shareable_at_query_time, DagInputs, QueryParallelism, QueryRun};
 use futures::executor::block_on;
 use futures::StreamExt;
 use self_instrumentation::QueryMetrics;
-use storage_engine::{PublishedStore, RawReads, RawShards, RunStore, ViewStore};
+use storage_engine::{RawReads, Snapshots, ViewStore};
 
 use crate::reader_intervals::ReaderIntervals;
 use crate::result_cache::ResultCache;
@@ -310,7 +310,11 @@ impl CompiledQueries {
         snapshot: &Snapshot,
     ) -> Option<Answer> {
         let cache = self.result_cache.as_ref()?;
-        cache.get(self.root(root).ok()?, time_ms, &snapshot.views)
+        cache.get(
+            self.root(root).ok()?,
+            time_ms,
+            snapshot.storage_snapshot.views(),
+        )
     }
 
     /// The result cache, when it is on.
@@ -318,19 +322,12 @@ impl CompiledQueries {
         self.result_cache.as_ref()
     }
 
-    /// What evaluations starting now read: the newest snapshot of `store`.
-    /// The evaluations of one range request share one, so each raw chunk
-    /// they read whole is converted once.
-    pub fn snapshot(&self, store: &PublishedStore) -> Snapshot {
-        // The watermark first: raw data is published before the watermark
-        // that covers it, so the snapshot read next holds every sample at
-        // or before this watermark.
-        let watermark_ms = store.watermark_ms();
-        let (raw_data, views) = store.snapshot();
+    /// What evaluations starting now read: the newest of `snapshots`
+    /// ([`Snapshots::current`]). The evaluations of one range request
+    /// share one, so each raw chunk they read whole is converted once.
+    pub fn snapshot(&self, snapshots: &Snapshots) -> Snapshot {
         Snapshot {
-            raw_data,
-            views,
-            watermark_ms,
+            storage_snapshot: snapshots.current(),
             raw_reads: Arc::default(),
         }
     }
@@ -351,7 +348,7 @@ impl CompiledQueries {
         snapshot: &Snapshot,
     ) -> Result<Answer, QueryRunError> {
         let root = self.root(root)?;
-        let watermark_ms = snapshot.watermark_ms;
+        let watermark_ms = snapshot.storage_snapshot.watermark_ms();
         let batches = self.output(root, time_ms, snapshot)?;
         let compiled = &self.runs[&root].compiled;
         let schema = compiled
@@ -367,7 +364,7 @@ impl CompiledQueries {
                     time_ms,
                     answer.clone(),
                     watermark_ms,
-                    snapshot.views.revision(),
+                    snapshot.storage_snapshot.views().revision(),
                 );
             }
         }
@@ -387,9 +384,9 @@ impl CompiledQueries {
             self.results.get_or_compute(
                 node,
                 time_ms,
-                snapshot.watermark_ms,
+                snapshot.storage_snapshot.watermark_ms(),
                 self.reads_raw_data.contains(&node),
-                &snapshot.views,
+                snapshot.storage_snapshot.views(),
                 || self.run(node, time_ms, snapshot),
             )
         } else {
@@ -410,12 +407,11 @@ impl CompiledQueries {
         for &read in &run.reads {
             shared.insert(read, self.output(read, time_ms, snapshot)?);
         }
-        let run_store = Arc::new(RunStore::with_query_time_results(
-            snapshot.raw_data.clone(),
-            snapshot.views.clone(),
-            Some(snapshot.raw_reads.clone()),
-            shared,
-        ));
+        let run_store = Arc::new(
+            snapshot
+                .storage_snapshot
+                .for_run(Some(snapshot.raw_reads.clone()), shared),
+        );
         run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
             match run_store.missing_rows() {
                 Some(missing) => QueryRunError::MissingRows(missing),
@@ -431,24 +427,28 @@ impl CompiledQueries {
 fn assert_send_sync<T: Send + Sync>() {}
 const _: fn() = || {
     assert_send_sync::<CompiledQueries>();
-    assert_send_sync::<RunStore>();
+    assert_send_sync::<storage_engine::Snapshot>();
 };
 
 /// What evaluations read: the raw data and views published when they
-/// started, the watermark then, and the raw chunks they converted so far.
+/// started and the watermark then ([`storage_engine::Snapshot`]), and the
+/// raw chunks they converted so far.
 pub struct Snapshot {
-    raw_data: RawShards,
-    views: Arc<ViewStore>,
-    watermark_ms: Option<i64>,
+    storage_snapshot: storage_engine::Snapshot,
     raw_reads: Arc<RawReads>,
 }
 
 impl Snapshot {
+    /// The views as of this snapshot.
+    pub(crate) fn views(&self) -> &Arc<ViewStore> {
+        self.storage_snapshot.views()
+    }
+
     /// Every stored view's rows: per view, each window's `(start, end]`
     /// and batches, oldest first (for comparing two engines' views).
     #[doc(hidden)]
     pub fn view_rows(&self) -> storage_engine::ViewRowsByView {
-        self.views.rows()
+        self.storage_snapshot.views().rows()
     }
 }
 
@@ -594,7 +594,7 @@ fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<Ma
 /// The batches of `compiled`'s one root in a query run at `time_ms`.
 fn run_compiled(
     compiled: &CompiledPhysicalDAG,
-    store: std::sync::Arc<storage_engine::RunStore>,
+    store: std::sync::Arc<storage_engine::Snapshot>,
     time_ms: i64,
     limits: &Limits,
 ) -> Result<Vec<Batch>, asap_executor::Error> {

@@ -18,11 +18,12 @@
 //! whole panes. A series' identity text is computed once, when it is
 //! interned, and each row holds an index into its chunk's series.
 //!
-//! A run reads a [`RunStore`]: an immutable snapshot sharing both parts.
+//! A run reads a [`Snapshot`]: an immutable snapshot sharing both parts.
 //! Each copy of a part has one writer (raw data: each ingest shard, for
 //! its own series; views: the precompute committer), which changes it
 //! (copy on write: clones share every chunk and batch); the copies are
-//! published ([`PublishedStore`]; raw data by the ingest coordinator), so
+//! published ([`crate::RawWriter`], [`crate::ViewWriter`]; raw data by the
+//! ingest coordinator), so
 //! a run never sees a change and never blocks one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -1030,13 +1031,19 @@ fn column_kinds(metric: &str, request: &RawDataRequest) -> Result<Vec<ColumnKind
 /// its series; a read takes the union.
 pub type RawShards = Arc<Vec<Arc<RawData>>>;
 
-/// What one run reads: the store as it was when the run started. It
-/// records the first view or raw read that found its rows missing (a view
-/// window not stored, raw samples evicted), which says the query cannot be
-/// answered from what is stored (rather than that it failed).
-pub struct RunStore {
+/// What one run reads: the store as it was when the run started
+/// ([`crate::Snapshots::current`]), and the watermark it was published
+/// with. It records the first view or raw read that found its rows
+/// missing (a view window not stored, raw samples evicted), which says the
+/// query cannot be answered from what is stored (rather than that it
+/// failed).
+pub struct Snapshot {
     raw_data: RawShards,
     views: Arc<ViewStore>,
+    /// The watermark as of the raw data: no sample at or before it is
+    /// expected any more. `None` before the first, and for a snapshot the
+    /// ingest engine reads while it builds the views.
+    watermark_ms: Option<i64>,
     /// Chunks converted by the other evaluations of the same range request.
     raw_reads: Option<Arc<RawReads>>,
     /// The series the run reads raw samples of; `None`: every series.
@@ -1047,30 +1054,34 @@ pub struct RunStore {
     missing_rows: Mutex<Option<String>>,
 }
 
-impl RunStore {
+impl Snapshot {
+    /// A snapshot of `raw_data` and `views` with no watermark, every
+    /// series read. For tests.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(raw_data: RawShards, views: Arc<ViewStore>) -> Self {
-        Self::with_query_time_results(raw_data, views, None, HashMap::new())
+        Self::published(raw_data, views, None)
     }
 
-    /// A run reading `query_time_results` besides the views and raw data,
-    /// sharing converted raw chunks through `raw_reads`.
-    pub fn with_query_time_results(
+    /// The snapshot of `raw_data` and `views`, published complete through
+    /// `watermark_ms`.
+    pub(crate) fn published(
         raw_data: RawShards,
         views: Arc<ViewStore>,
-        raw_reads: Option<Arc<RawReads>>,
-        query_time_results: HashMap<PhysicalASAPNodeId, Arc<Vec<Batch>>>,
+        watermark_ms: Option<i64>,
     ) -> Self {
         Self {
             raw_data,
             views,
-            raw_reads,
+            watermark_ms,
+            raw_reads: None,
             partition: None,
-            query_time_results,
+            query_time_results: HashMap::new(),
             missing_rows: Mutex::new(None),
         }
     }
 
-    /// A run reading the raw samples of `partition`'s series only.
+    /// A run of the ingest engine reading the raw samples of `partition`'s
+    /// series only.
     pub fn for_partition(
         raw_data: RawShards,
         views: Arc<ViewStore>,
@@ -1078,8 +1089,34 @@ impl RunStore {
     ) -> Self {
         Self {
             partition: partition.map(PartitionReads::new),
-            ..Self::new(raw_data, views)
+            ..Self::published(raw_data, views, None)
         }
+    }
+
+    /// One run over this snapshot's raw data and views, reading
+    /// `query_time_results` besides them and sharing converted raw chunks
+    /// through `raw_reads`.
+    pub fn for_run(
+        &self,
+        raw_reads: Option<Arc<RawReads>>,
+        query_time_results: HashMap<PhysicalASAPNodeId, Arc<Vec<Batch>>>,
+    ) -> Self {
+        Self {
+            raw_reads,
+            query_time_results,
+            ..Self::published(self.raw_data.clone(), self.views.clone(), self.watermark_ms)
+        }
+    }
+
+    /// The views as of this snapshot.
+    pub fn views(&self) -> &Arc<ViewStore> {
+        &self.views
+    }
+
+    /// The watermark the raw data was published with; `None` before the
+    /// first.
+    pub fn watermark_ms(&self) -> Option<i64> {
+        self.watermark_ms
     }
 
     /// Why the run's first view or raw read failed, if one did.
@@ -1098,7 +1135,7 @@ impl RunStore {
     }
 }
 
-impl DataStore for RunStore {
+impl DataStore for Snapshot {
     fn read_raw_data(
         &self,
         source: &Source,
@@ -1400,7 +1437,7 @@ impl WindowSlot {
 
     /// The window was written at `location`: it leaves memory unless the
     /// cache keeps it.
-    pub fn stored(&self, location: WindowLocation) {
+    pub(crate) fn stored(&self, location: WindowLocation) {
         let mut state = self.lock();
         let SlotState::Pending(batches) = &state.0 else {
             return;
@@ -1743,13 +1780,13 @@ const REVISIONS_KEPT: usize = 4096;
 
 impl ViewStore {
     /// Declares where the producer's stream starts (see `stream_start_ms`).
-    pub fn with_stream_start(mut self, stream_start_ms: Option<i64>) -> Self {
+    pub(crate) fn with_stream_start(mut self, stream_start_ms: Option<i64>) -> Self {
         self.stream_start_ms = stream_start_ms;
         self
     }
 
     /// An empty store whose windows, once written, are read through `tier`.
-    pub fn tiered(tier: Arc<ViewTier>) -> Self {
+    pub(crate) fn tiered(tier: Arc<ViewTier>) -> Self {
         Self {
             tier: Some(tier),
             ..Self::default()
@@ -1852,7 +1889,7 @@ impl ViewStore {
 
     /// Adds `view`'s window covering `time_range_ms` already written at
     /// `location` (indexed at startup), read back as `schema`.
-    pub fn append_stored(
+    pub(crate) fn append_stored(
         &mut self,
         view: &MaterializedView,
         time_range_ms: (i64, i64),
@@ -2457,7 +2494,7 @@ fn window_batch_bytes(batch: &Batch, is_shared: impl Fn(&ArrayRef) -> bool) -> u
 }
 
 /// The newest published snapshot of the store, which every query run reads.
-pub struct PublishedStore {
+pub(crate) struct PublishedStore {
     snapshot: RwLock<(RawShards, Arc<ViewStore>)>,
     /// The watermark as of the raw data published, `i64::MIN` before the
     /// first: no sample at or before it is expected any more.
@@ -2465,16 +2502,17 @@ pub struct PublishedStore {
 }
 
 impl PublishedStore {
-    pub fn new(raw_data: RawShards) -> Self {
+    /// Nothing published yet: no raw data, no views.
+    pub(crate) fn new() -> Self {
         Self {
-            snapshot: RwLock::new((raw_data, Arc::default())),
+            snapshot: RwLock::default(),
             watermark_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
         }
     }
 
     /// Makes `raw_data`, complete through `watermark_ms`, what new runs
     /// read.
-    pub fn publish_raw_data(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
+    pub(crate) fn publish_raw_data(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
         self.snapshot.write().unwrap_or_else(|e| e.into_inner()).0 = raw_data;
         if let Some(watermark_ms) = watermark_ms {
             self.watermark_ms.fetch_max(watermark_ms, Ordering::SeqCst);
@@ -2483,20 +2521,35 @@ impl PublishedStore {
 
     /// The watermark as of the raw data published; `None` before the
     /// first.
-    pub fn watermark_ms(&self) -> Option<i64> {
+    pub(crate) fn watermark_ms(&self) -> Option<i64> {
         Some(self.watermark_ms.load(Ordering::SeqCst)).filter(|&w| w != i64::MIN)
     }
 
     /// Makes `views` what new runs read.
-    pub fn publish_views(&self, views: Arc<ViewStore>) {
+    pub(crate) fn publish_views(&self, views: Arc<ViewStore>) {
         self.snapshot.write().unwrap_or_else(|e| e.into_inner()).1 = views;
     }
 
-    /// The newest published raw data and views.
-    pub fn snapshot(&self) -> (RawShards, Arc<ViewStore>) {
+    /// What runs starting now read: the newest published raw data and
+    /// views. The watermark is read first: raw data is published before
+    /// the watermark that covers it, so the snapshot read next holds every
+    /// sample at or before this watermark.
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        let watermark_ms = self.watermark_ms();
+        let (raw_data, views) = self
+            .snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Snapshot::published(raw_data, views, watermark_ms)
+    }
+
+    /// The views last published.
+    pub(crate) fn views(&self) -> Arc<ViewStore> {
         self.snapshot
             .read()
             .unwrap_or_else(|e| e.into_inner())
+            .1
             .clone()
     }
 }

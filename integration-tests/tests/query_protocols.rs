@@ -18,7 +18,7 @@ use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::routing::post;
 use axum::Router;
 use http_body_util::BodyExt;
-use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use query_clickhouse_http::ClickHouseHttpFallback;
 use query_engine::EXECUTION_HEADER;
@@ -425,9 +425,7 @@ async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
     let received = Received::default();
     let url = upstream(received.clone()).await;
     let state = data_plane()
-        .with_raw_forward(ingest_engine::raw_forward::RawForwardOptions::new(
-            url.clone(),
-        ))
+        .with_raw_forward(ingest_engine::RawForwardOptions::new(url.clone()))
         .unwrap()
         .with_clickhouse_fallback(ClickHouseHttpFallback::new(
             &url,

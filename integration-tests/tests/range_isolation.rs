@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::plan_workload;
 use serde_json::json;

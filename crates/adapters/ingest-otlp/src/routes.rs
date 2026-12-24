@@ -12,7 +12,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use ingest_engine::engine::{IngestError, InstalledPrecompute};
+use ingest_engine::{IngestError, InstalledPrecompute};
 use ingest_engine::{InterningSampleBuilder, RawSample, Series};
 
 use crate::{Decoded, Decoder, Encoding, LabelOptions, Limits};
@@ -41,7 +41,7 @@ pub fn router(ingest: InstalledPrecompute, limits: Limits, label_options: LabelO
 /// `POST /v1/metrics`: an OTLP/HTTP metrics body (protobuf, gzip when its
 /// `Content-Encoding` says so), each data point ingested as a sample, or,
 /// under a collector view's metric, staged as that view's state
-/// ([`ingest_engine::collector`]). Replies as OTLP/HTTP asks: 200 with
+/// ([`ingest_engine::CollectorViewMetric`]). Replies as OTLP/HTTP asks: 200 with
 /// an `ExportMetricsServiceResponse` once the engine has the samples and
 /// states, its `partial_success` counting the points rejected (sums with
 /// DELTA temporality, states failing a check, samples breaking their

@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use ingest_engine::engine::InstalledPrecompute;
+use ingest_engine::InstalledPrecompute;
 use ingest_engine::{InterningSampleBuilder, RawSample};
 use ingest_prometheus_remote_write::{refusal, write_reply, Limits};
 

@@ -9,18 +9,18 @@ use std::sync::Arc;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
-use ingest_engine::collector::CollectorViewOptions;
-use ingest_engine::engine::{
-    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PersistedViews, SlowRefresh,
-};
-use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
+use ingest_engine::CollectorViewOptions;
+use ingest_engine::{IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh};
+use ingest_engine::{IngestionOptions, IngestionStats, WallClock};
 use planner::ParallelismInputs;
 use query_engine::workers::InstalledQueries;
 use query_engine::{QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
 use self_instrumentation::{
     Gauges, IngestionCounts, QueryMetrics, QueryTimeResultCounts, ResultCacheCounts, ViewTierGauges,
 };
-use storage_engine::{plan_hash, PersistOptions, PublishedStore, ViewRead, ViewTier, WindowCache};
+use storage_engine::{
+    plan_hash, PersistOptions, PersistedViews, StorageConfig, ViewRead, ViewTier, WindowCache,
+};
 
 use crate::installer::PlanInstaller;
 
@@ -116,7 +116,8 @@ pub struct EngineOptions {
     /// recently used are dropped first.
     pub result_cache_max_bytes: usize,
     /// Where the materialized views are persisted and loaded from at
-    /// startup ([`storage_engine::ViewFiles`]); `None`: kept in memory only.
+    /// startup ([`storage_engine::PersistedViews`]); `None`: kept in memory
+    /// only.
     pub view_dir: Option<std::path::PathBuf>,
     /// How often the view files are synced to disk: a refreshed window is
     /// durable within this long. 0 syncs after every window.
@@ -151,7 +152,7 @@ pub struct EngineOptions {
     pub precompute_mode: PrecomputeMode,
     /// For tasks built as samples arrive: how each shard coalesces samples
     /// into morsels before folding them.
-    pub push_batching: ingest_engine::push::MorselBatching,
+    pub push_batching: ingest_engine::MorselBatching,
     /// For tasks built as samples arrive: bytes of open-window state all
     /// shards may hold together. Over it, nothing waits: while some group has an older window open
     /// (whose seal will free memory) the state is kept; otherwise a shard
@@ -168,9 +169,9 @@ pub struct EngineOptions {
     /// `/v1/metrics`, and the precompute engine does not build them.
     pub collector: CollectorViewOptions,
     /// The data workload the plan was planned for
-    /// ([`ingest_engine::declared_signs::data_workload_of_plan`]): a sample
+    /// ([`ingest_engine::data_workload_of_plan`]): a sample
     /// of a metric the plan reads whose value breaks the sign it declares
-    /// is refused at ingest ([`ingest_engine::declared_signs`]). `None`: no
+    /// is refused at ingest ([`ingest_engine::SignViolations`]). `None`: no
     /// sign is checked.
     pub data_workload: Option<DataWorkload>,
 }
@@ -239,7 +240,7 @@ impl Default for EngineOptions {
             unpersistable_views: Vec::new(),
             precompute_mode: PrecomputeMode::Window,
             precompute_memory_budget_bytes: None,
-            push_batching: ingest_engine::push::MorselBatching::default(),
+            push_batching: ingest_engine::MorselBatching::default(),
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::default(),
             collector: CollectorViewOptions::default(),
@@ -261,7 +262,7 @@ pub struct EngineHandle {
 impl EngineHandle {
     /// For tests: makes the ingest coordinator wait `delay`, after every
     /// shard answered a flush, before it closes windows and publishes the
-    /// routing ([`ingest_engine::engine::InstalledPrecompute::set_routing_delay_after_flush`]).
+    /// routing ([`ingest_engine::InstalledPrecompute::set_routing_delay_after_flush`]).
     #[cfg(feature = "test-support")]
     pub fn set_routing_delay_after_flush(&self, delay: std::time::Duration) {
         self.precompute.set_routing_delay_after_flush(delay);
@@ -298,13 +299,11 @@ impl EngineHandle {
                 },
                 tier,
             });
-        let published = Arc::new(PublishedStore::new(Arc::default()));
-        let precompute = Arc::new(IngestEngine::new(
-            options.ingest(),
-            persisted,
-            published.clone(),
-        ));
-        let query_engine = Arc::new(QueryEngine::new(options.query(), published));
+        let (raw_writer, view_writer, snapshots) = storage_engine::open(StorageConfig {
+            persisted_views: persisted,
+        });
+        let precompute = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
+        let query_engine = Arc::new(QueryEngine::new(options.query(), snapshots));
         PlanInstaller::new(
             precompute.clone(),
             query_engine.clone(),

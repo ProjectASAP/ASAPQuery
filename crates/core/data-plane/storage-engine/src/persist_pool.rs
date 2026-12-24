@@ -122,7 +122,7 @@ pub struct PersistPool {
 impl PersistPool {
     /// Starts `options.threads` threads `persist-0`, `persist-1`, …, over
     /// `files` split by refresh group, counting their queue in `backlog`.
-    pub fn spawn(
+    pub(crate) fn spawn(
         files: ViewFiles,
         options: PersistOptions,
         backlog: Arc<PersistBacklog>,

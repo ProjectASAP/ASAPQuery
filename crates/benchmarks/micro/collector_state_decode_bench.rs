@@ -118,7 +118,7 @@ fn decode(body: &[u8]) -> usize {
     let decoded =
         ingest_otlp::decode_samples(body, None, &ingest_otlp::LabelOptions::default(), &limits)
             .unwrap();
-    ingest_engine::collector::view_states_of(decoded.view_metrics)
+    ingest_engine::view_states_of(decoded.view_metrics)
         .unwrap()
         .views
         .iter()

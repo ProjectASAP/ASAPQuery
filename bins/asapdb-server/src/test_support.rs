@@ -1,6 +1,6 @@
 //! Options and samples for the unit tests.
 
-use ingest_engine::ingestion::{IngestionOptions, WallClock};
+use ingest_engine::{IngestionOptions, WallClock};
 use storage_engine::RawSample;
 
 use crate::engine::EngineOptions;

@@ -366,7 +366,7 @@ impl Default for MorselBatching {
 }
 
 impl PushShard {
-    pub fn new(
+    pub(crate) fn new(
         shard: usize,
         precompute: Arc<Precompute>,
         groups: Vec<Option<PushGroup>>,
@@ -405,7 +405,7 @@ impl PushShard {
     /// into the shard's pending morsel and folds it once it holds
     /// `max_samples` or its oldest sample is `max_age_ms` old. A seal
     /// folds what is pending first, so batching never delays a window.
-    pub fn push(&mut self, samples: &[RawSample], metrics: &Metrics) {
+    pub(crate) fn push(&mut self, samples: &[RawSample], metrics: &Metrics) {
         if self.metrics.is_empty() {
             return;
         }
@@ -556,7 +556,7 @@ impl PushShard {
 
     /// The samples pushed so far for windows already sealed, each with its
     /// window, taken.
-    pub fn take_late(&mut self) -> Vec<(ClosedWindow, RawSample)> {
+    pub(crate) fn take_late(&mut self) -> Vec<(ClosedWindow, RawSample)> {
         std::mem::take(&mut self.late)
     }
 
@@ -627,7 +627,12 @@ impl PushShard {
     /// samples here with the group's rows of no samples, or an empty run)
     /// and sends their partials; drops instances
     /// of windows the coordinator skipped (`through`, by group).
-    pub fn seal(&mut self, windows: &[ClosedWindow], through: &[Option<i64>], metrics: &Metrics) {
+    pub(crate) fn seal(
+        &mut self,
+        windows: &[ClosedWindow],
+        through: &[Option<i64>],
+        metrics: &Metrics,
+    ) {
         if !self.pending.is_empty() {
             self.flush(metrics);
         }

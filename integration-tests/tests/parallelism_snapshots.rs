@@ -45,7 +45,7 @@ use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
 use asapdb_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
 // The `common` crate, not this test's `mod common`.
 use ::common::{BuildTiming, DataParallelism, IngestParallelism};
-use ingest_engine::collector::CollectorViewOptions;
+use ingest_engine::CollectorViewOptions;
 use planner::{plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs};
 use serde_json::{json, Value};
 use tracing::field::{Field, Visit};
