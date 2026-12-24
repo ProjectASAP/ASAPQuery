@@ -23,7 +23,7 @@
 //!
 //! Everything but the query worker count is read from what the engine
 //! exposes: its measurements (the refresh groups it runs, the close-time
-//! workers and shards, and how many parts a window is split into) and its
+//! workers, the shard threads, and how many parts a window is split into) and its
 //! install log (each group's split, serial and read groups; which groups
 //! the probe lets build as samples arrive; the shared query-time nodes).
 //! The snapshots also pin the Planner's output (node ids, groups): a
@@ -40,11 +40,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asap_planner::{InstallablePlan, PlanningWorkload};
-use asapdb_server::engine::{EngineHandle, EngineOptions};
+use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
+use asapdb_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
+// The `common` crate, not this test's `mod common`.
+use ::common::{BuildTiming, DataParallelism};
 use ingest_engine::collector::CollectorViewOptions;
-use ingest_engine::engine::PrecomputeMode;
-use planner::{plan_workload, DeploymentInputs};
+use planner::{plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs};
 use serde_json::{json, Value};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -279,11 +280,7 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
         })
         .collect();
     let close_time_workers = metrics.precompute_threads.load(Ordering::Relaxed);
-    // Only built as samples arrive does the engine measure per shard.
-    let shards = match &metrics.push {
-        Some(push) => push.open_instances.len().to_string(),
-        None => format!("{} (input)", config.ingest_threads),
-    };
+    let shards = handle.ingest().shard_count();
     writeln!(
         out,
         "ingest: shards {shards}, close-time workers {close_time_workers}"
@@ -580,6 +577,129 @@ fn check(cases: Vec<Case>) {
     assert!(
         differ.is_empty(),
         "parallelism decisions changed (UPDATE_PARALLELISM_SNAPSHOTS=1 rewrites them):\n{}",
+        differ.join("\n")
+    );
+}
+
+// ── The planner's parallelism plan, in the same text ────────────────────
+
+/// The ingest lines of `plan`'s parallelism plan for `config`, in the text
+/// [`installed`] writes; the planner's error instead, when it refuses.
+fn planned_ingest(
+    plan: &InstallablePlan,
+    collector_views: &BTreeSet<usize>,
+    config: Config,
+) -> String {
+    let inputs = ParallelismInputs {
+        ingest_shards: config.ingest_threads as u32,
+        close_time_workers: config.close_time_threads as u32,
+        build_as_samples_arrive: config.build_as_samples_arrive,
+        collector_views: collector_views.clone(),
+    };
+    let parallelism = match plan_parallelism(plan, &inputs) {
+        Ok(parallelism) => parallelism.ingest,
+        Err(error) => return format!("install refused: {error}\n"),
+    };
+    let width_ms: BTreeMap<usize, u64> = plan
+        .ingestion_refresh_groups()
+        .unwrap()
+        .iter()
+        .flat_map(|group| {
+            let width_ms = match group.refresh {
+                IngestionRefresh::Periodic(window) => window.width_ms,
+                IngestionRefresh::Once(window) => window.width_ms(),
+                IngestionRefresh::NoWindow => 0,
+            };
+            group.views.iter().map(move |view| (view.node_id, width_ms))
+        })
+        .collect();
+    let mut out = String::new();
+    writeln!(
+        out,
+        "ingest: shards {}, close-time workers {}",
+        parallelism.shards, parallelism.close_time_workers
+    )
+    .unwrap();
+    for (index, task) in parallelism.tasks.iter().enumerate() {
+        let parallelism = match task.data_parallelism {
+            DataParallelism::BySeries { copies } if copies > 1 => format!(
+                "data parallelism ×{copies} by series_id % {copies}, merge: concatenate at window close"
+            ),
+            DataParallelism::BySeries { .. } | DataParallelism::None => "no data parallelism".into(),
+        };
+        let built = match task.built {
+            BuildTiming::ByCollector => "by the collector".to_string(),
+            BuildTiming::AsSamplesArrive => "as samples arrive".to_string(),
+            BuildTiming::WhenWindowCloses if config.build_as_samples_arrive => {
+                format!("when the window closes ({})", task.reason)
+            }
+            BuildTiming::WhenWindowCloses => "when the window closes".to_string(),
+        };
+        let waits_for = if task.waits_for.is_empty() {
+            "-".to_string()
+        } else {
+            let waits: Vec<String> = task.waits_for.iter().map(|t| format!("g{t}")).collect();
+            waits.join(",")
+        };
+        let views: Vec<String> = task.views.iter().map(ToString::to_string).collect();
+        writeln!(
+            out,
+            "refresh group g{index} [{} views: {}]: {parallelism}; built: {built}; one window at a time: {}; waits for: {waits_for}",
+            duration(width_ms[&task.views[0]] as i64),
+            views.join(","),
+            if task.one_window_at_a_time { "yes" } else { "no" },
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// The lines of one installation in a snapshot that the parallelism plan
+/// decides: the shard and worker counts and each refresh group's line.
+fn ingest_lines(installation: &str) -> String {
+    installation
+        .lines()
+        .filter(|line| {
+            line.starts_with("ingest:")
+                || line.starts_with("refresh group")
+                || line.starts_with("install refused")
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// For every case and configuration, the planner's parallelism plan
+/// ([`planner::plan_parallelism`]) printed as the engine's decisions are
+/// equals the ingest lines of the case's snapshot: the planner decides what
+/// the engine decided.
+#[test]
+fn plan_parallelism_matches_today() {
+    let mut differ = Vec::new();
+    for case in corpus_cases().into_iter().chain(synthetic_cases()) {
+        let Ok(plan) = &case.plan else {
+            continue;
+        };
+        let path = snapshots_dir().join(format!("{}.txt", case.name));
+        let snapshot = std::fs::read_to_string(&path).unwrap();
+        // One installation per `== threads: … ==` header, in `configs` order.
+        let installations: Vec<&str> = snapshot.split("\n== ").skip(1).collect();
+        let configs = configs(&case);
+        assert_eq!(installations.len(), configs.len(), "{}", path.display());
+        for (installation, config) in installations.into_iter().zip(configs) {
+            let expected = ingest_lines(installation);
+            let actual = planned_ingest(plan, &case.collector_views, config);
+            if actual != expected {
+                differ.push(format!(
+                    "{} {}:\n--- snapshot\n{expected}+++ planner\n{actual}",
+                    path.display(),
+                    config.header()
+                ));
+            }
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "the planner's parallelism plan differs from the engine's decisions:\n{}",
         differ.join("\n")
     );
 }

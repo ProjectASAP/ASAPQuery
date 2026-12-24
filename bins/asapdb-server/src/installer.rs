@@ -6,20 +6,34 @@ use std::sync::Arc;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use common::{InstallError, InstalledPlan, PlanId};
 use ingest_engine::engine::IngestEngine;
+use planner::{plan_parallelism, ParallelismInputs};
 use query_engine::QueryEngine;
 
 /// Installs plans. v1 installs one: the plan file at startup.
 pub(crate) struct PlanInstaller {
     ingest: Arc<IngestEngine>,
     query: Arc<QueryEngine>,
+    /// The server's threads and switches, which each plan's parallelism
+    /// plan is decided for.
+    parallelism: ParallelismInputs,
 }
 
 impl PlanInstaller {
-    pub(crate) fn new(ingest: Arc<IngestEngine>, query: Arc<QueryEngine>) -> Self {
-        Self { ingest, query }
+    pub(crate) fn new(
+        ingest: Arc<IngestEngine>,
+        query: Arc<QueryEngine>,
+        parallelism: ParallelismInputs,
+    ) -> Self {
+        Self {
+            ingest,
+            query,
+            parallelism,
+        }
     }
 
-    /// Validates `plan` and checks that the query engine takes it, then
+    /// Validates `plan`, decides its parallelism plan
+    /// ([`planner::plan_parallelism`]) and checks that the query engine
+    /// takes it, then
     /// installs it into the ingest engine and then the query engine,
     /// stopping at the first failure. The check comes first because the
     /// ingest engine's start writes to the view directory (the start
@@ -33,10 +47,13 @@ impl PlanInstaller {
     pub(crate) fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
+        let parallelism = plan_parallelism(&plan, &self.parallelism)
+            .map_err(|error| InstallError::new(error.to_string()))?;
         // v1 installs one plan, as plan 1.
         let plan = InstalledPlan {
             id: PlanId(1),
             plan,
+            parallelism,
         };
         self.query.check(&plan)?;
         self.ingest.install(&plan)?;
@@ -86,7 +103,8 @@ mod tests {
     #[tokio::test]
     async fn installs_one_plan_into_both_engines() {
         let (ingest, query) = parts();
-        let installer = PlanInstaller::new(ingest.clone(), query.clone());
+        let installer =
+            PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert_eq!(
             installer.install(one_query_plan(QUERY, false)),
             Ok(PlanId(1))
@@ -105,15 +123,20 @@ mod tests {
     /// query engine.
     #[tokio::test]
     async fn a_failed_install_leaves_no_plan_answering() {
-        let held = || InstalledPlan {
-            id: PlanId(7),
-            plan: one_query_plan("count_over_time(data[10s])", false),
+        let held = || {
+            let plan = one_query_plan("count_over_time(data[10s])", false);
+            InstalledPlan {
+                id: PlanId(7),
+                parallelism: plan_parallelism(&plan, &ParallelismInputs::default()).unwrap(),
+                plan,
+            }
         };
         let mut invalid = one_query_plan(QUERY, false);
         invalid.query_texts.push("up".into());
         // An invalid plan: neither engine gets it.
         let (ingest, query) = parts();
-        let installer = PlanInstaller::new(ingest.clone(), query.clone());
+        let installer =
+            PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert!(installer.install(invalid).is_err());
         assert!(ingest.installed().is_none());
         assert_eq!(plan_of(&query), None);
@@ -121,14 +144,16 @@ mod tests {
         // does not get it.
         let (ingest, query) = parts();
         query.install(&held()).unwrap();
-        let installer = PlanInstaller::new(ingest.clone(), query.clone());
+        let installer =
+            PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());
         assert!(ingest.installed().is_none());
         assert!(!matched(&query, QUERY).await);
         // The ingest engine refuses: the query engine does not get it.
         let (ingest, query) = parts();
         ingest.install(&held()).unwrap();
-        let installer = PlanInstaller::new(ingest.clone(), query.clone());
+        let installer =
+            PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());
         assert_eq!(plan_of(&query), None);
         assert!(!matched(&query, QUERY).await);

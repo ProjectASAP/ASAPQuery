@@ -36,12 +36,11 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Instant;
 
-use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
-use common::{InstallError, InstalledPlan};
+use common::{BuildTiming, DataParallelism, IngestParallelism, InstallError, InstalledPlan};
 use self_instrumentation::{Metrics, PushMetrics, Timer};
 use storage_engine::{
     note_started, serve_view_cache, CompressedPanes, PanesToCompress, PersistBacklog,
@@ -62,24 +61,6 @@ use crate::ingestion::{
 };
 use crate::push::{Partial, PushGroup, PushShard};
 use crate::sample_times::SampleTimes;
-
-/// How the views of a closed refresh window are built
-/// (docs/design/parallel-precompute.md). The `data_plane` binary defaults
-/// to `Push`, the faster mode for a running server. The library default
-/// stays `Window`: it is the reference path every push test compares
-/// against, so tests and other callers get it unless they ask for push.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
-pub enum PrecomputeMode {
-    /// One ingestion run per closed window, over the raw samples the
-    /// shards buffered for it (`--precompute-mode=window`).
-    #[default]
-    Window,
-    /// Each ingest shard folds its samples into its own instance of each
-    /// window's pipelines as they arrive; at close the shards' partials are
-    /// combined and committed. Groups that cannot be pushed keep the
-    /// window path.
-    Push,
-}
 
 /// For tests: the windows of refresh group `group` (any group if
 /// `None`) ending at `end_ms` (any end if `None`) wait `delay_ms` before
@@ -365,23 +346,20 @@ pub struct IngestOptions {
     /// Refresh windows closed and not yet refreshed beyond which the
     /// ingest coordinator waits.
     pub max_precompute_backlog: usize,
-    /// Ingest shard threads.
-    pub ingest_threads: usize,
-    /// Threads computing closed refresh windows at once.
-    pub precompute_threads: usize,
     /// For tests: refresh windows whose computation waits first.
     pub slow_refreshes: Vec<SlowRefresh>,
     /// For tests: fail a window whose inputs are not committed or change.
     pub check_task_inputs: bool,
     /// For tests: how long every shard but the first waits per batch.
     pub shard_delay_ms: u64,
-    /// How the views of a closed window are built.
-    pub precompute_mode: PrecomputeMode,
-    /// Push mode: how each shard coalesces samples into morsels.
+    /// For a task built as samples arrive: how each shard coalesces samples
+    /// into morsels.
     pub push_batching: crate::push::MorselBatching,
-    /// Push mode: bytes of open-window state all shards may hold together.
+    /// For tasks built as samples arrive: bytes of open-window state all
+    /// shards may hold together.
     pub precompute_memory_budget_bytes: Option<u64>,
-    /// For tests, push mode: the combine of the window ending here panics.
+    /// For tests, a task built as samples arrive: the combine of the window
+    /// ending here panics.
     pub panic_in_combine_of_window_end_ms: Option<i64>,
     /// The wall clock the precompute engine reads (the system clock but in
     /// tests).
@@ -446,8 +424,10 @@ impl IngestEngine {
         self.installed.get()
     }
 
-    /// Compiles `plan`'s ingestion and starts its threads.
-    fn start(&self, plan: &InstallablePlan) -> anyhow::Result<InstalledPrecompute> {
+    /// Compiles `installed`'s ingestion and starts its threads, as its
+    /// parallelism plan says.
+    fn start(&self, installed: &InstalledPlan) -> anyhow::Result<InstalledPrecompute> {
+        let (plan, parallelism) = (&installed.plan, &installed.parallelism.ingest);
         if let Some(collector_plan) = &self.options.collector.plan_id {
             let installed = plan.dag.plan_id();
             anyhow::ensure!(
@@ -469,6 +449,7 @@ impl IngestEngine {
             &plan.dag,
             &views,
             groups,
+            &parallelism.tasks,
             self.options.ingestion.clone(),
             limits,
             &self.options.collector,
@@ -490,6 +471,7 @@ impl IngestEngine {
             precompute,
             collector,
             declared_signs,
+            parallelism,
             &self.options,
             self.persisted.clone(),
             self.published.clone(),
@@ -507,7 +489,7 @@ impl IngestEngine {
             ));
         }
         let installed = self
-            .start(&plan.plan)
+            .start(plan)
             .map_err(|error| InstallError::new(format!("{error:#}")))?;
         let _ = self.installed.set(installed);
         Ok(())
@@ -538,6 +520,12 @@ pub struct InstalledPrecompute {
 }
 
 impl InstalledPrecompute {
+    /// For tests: the ingest shard threads it runs.
+    #[doc(hidden)]
+    pub fn shard_count(&self) -> usize {
+        self.shards.len()
+    }
+
     /// Bytes of the published views' rows ([`ViewStore::bytes`]), walked
     /// when asked rather than after every commit.
     pub fn view_bytes(&self) -> u64 {
@@ -557,40 +545,61 @@ impl InstalledPrecompute {
     }
 
     /// Starts the threads that run `ingestion` and `precompute`, compiled
-    /// from the installed plan; they publish what query runs read to
-    /// `published`. With `persisted`, the views stored in its files are
-    /// indexed first.
+    /// from the installed plan, as its `parallelism` plan says; they
+    /// publish what query runs read to `published`. With `persisted`, the
+    /// views stored in its files are indexed first.
+    #[allow(clippy::too_many_arguments)]
     fn start(
         mut ingestion: Ingestion,
         precompute: Precompute,
         collector: CollectorViews,
         declared_signs: DeclaredSigns,
+        parallelism: &IngestParallelism,
         options: &IngestOptions,
         persisted: Option<PersistedViews>,
         published: Arc<PublishedStore>,
     ) -> anyhow::Result<Self> {
         let precompute = Arc::new(precompute);
-        // Push mode: the groups the shards build by push.
-        let push_groups: Vec<Option<PushGroup>> = match options.precompute_mode {
-            PrecomputeMode::Window => vec![None; precompute.groups().len()],
-            PrecomputeMode::Push => {
-                let tasks = precompute.tasks();
-                let candidates: Vec<bool> = (0..tasks.split_by_series.len())
-                    .map(|g| {
-                        tasks.split_by_series[g]
-                            && !tasks.serial[g]
-                            && tasks.reads[g].is_empty()
-                            && !precompute.recomputes(g)
+        // The tasks the shards build as samples arrive. A dry run checks
+        // each: the plan is refused if one would not get exactly its
+        // window's samples.
+        let as_samples_arrive: Vec<bool> = parallelism
+            .tasks
+            .iter()
+            .map(|task| task.built == BuildTiming::AsSamplesArrive)
+            .collect();
+        // A task built as samples arrive has one copy per shard: each shard
+        // folds the samples routed to it.
+        if let Some((index, task)) = parallelism.tasks.iter().enumerate().find(|(_, task)| {
+            task.built == BuildTiming::AsSamplesArrive
+                && task.data_parallelism
+                    != (DataParallelism::BySeries {
+                        copies: parallelism.shards,
                     })
-                    .collect();
-                crate::push::probe(
-                    &precompute,
-                    &candidates,
-                    &ingestion.group_windows(),
-                    &ingestion.group_metrics(),
-                )
-            }
-        };
+        }) {
+            anyhow::bail!(
+                "the parallelism plan builds task {index} (views {:?}) as samples arrive with {:?}, not one per shard ({} shards)",
+                task.views,
+                task.data_parallelism,
+                parallelism.shards
+            );
+        }
+        let push_groups: Vec<Option<PushGroup>> = crate::push::probe(
+            &precompute,
+            &as_samples_arrive,
+            &ingestion.group_windows(),
+            &ingestion.group_metrics(),
+        );
+        if let Some(task) =
+            (0..push_groups.len()).find(|&t| as_samples_arrive[t] && push_groups[t].is_none())
+        {
+            anyhow::bail!(
+                "the parallelism plan builds refresh group {task} (views {:?}) as samples arrive, \
+                 but its dry run at install does not read exactly its window's samples",
+                parallelism.tasks[task].views
+            );
+        }
+        let any_as_samples_arrive = as_samples_arrive.contains(&true);
         ingestion.set_push_groups(push_groups.iter().map(Option::is_some).collect());
         let mut views = ViewStore::default().with_stream_start(options.ingestion.stream_start_ms);
         let files = match persisted {
@@ -635,7 +644,7 @@ impl InstalledPrecompute {
             }
             None => None,
         };
-        let shard_count = options.ingest_threads.max(1);
+        let shard_count = (parallelism.shards as usize).max(1);
         let raw_shards: Vec<Arc<RawData>> = (0..shard_count)
             .map(|_| Arc::new(ingestion.raw_data()))
             .collect();
@@ -645,7 +654,7 @@ impl InstalledPrecompute {
             .map(|(width_ms, views)| (width_ms, views.iter().map(ToString::to_string).collect()))
             .collect();
         let mut metrics = Metrics::new(&groups);
-        if options.precompute_mode == PrecomputeMode::Push {
+        if any_as_samples_arrive {
             metrics.push = Some(PushMetrics::new(groups.len(), shard_count));
         }
         let metrics = Arc::new(metrics);
@@ -708,7 +717,7 @@ impl InstalledPrecompute {
             } else {
                 options.shard_delay_ms
             });
-            let push_init = (options.precompute_mode == PrecomputeMode::Push).then(|| {
+            let push_init = any_as_samples_arrive.then(|| {
                 (
                     precompute.clone(),
                     push_groups.clone(),
@@ -816,7 +825,7 @@ impl InstalledPrecompute {
             job_receiver,
             (events, inbox),
             PoolOptions {
-                threads: options.precompute_threads.max(1),
+                threads: (parallelism.close_time_workers as usize).max(1),
                 slow_refreshes: options.slow_refreshes.clone(),
                 check_task_inputs: options.check_task_inputs,
                 push_parts: shard_count as u32,
@@ -1908,11 +1917,10 @@ fn spawn_precompute(
         .metrics
         .precompute_threads
         .store(options.threads as u64, Ordering::Relaxed);
-    for (group, &split) in precompute.tasks().split_by_series.iter().enumerate() {
-        let parts = if split { options.threads } else { 1 };
+    for (group, &copies) in precompute.tasks().copies.iter().enumerate() {
         shared.metrics.precompute_windows[group]
             .parts
-            .store(parts as u64, Ordering::Relaxed);
+            .store(u64::from(copies), Ordering::Relaxed);
     }
     // Windows taken from the backlog and not yet committed: one at a time
     // when the committer computes them itself; with workers, two per
@@ -2202,13 +2210,7 @@ fn serve_precompute(
     options: &PoolOptions,
     shared: &Shared,
 ) -> bool {
-    // A window of a group split by series runs as one part per worker.
-    let parts = if workers.is_some() {
-        options.threads
-    } else {
-        1
-    };
-    let mut tasks = WindowTasks::new(precompute.tasks().clone(), parts as u32);
+    let mut tasks = WindowTasks::new(precompute.tasks().clone());
     // Late samples and collector states by window, merged once it and the
     // windows built from it are committed.
     let mut late: BTreeMap<ClosedWindow, PendingLate> = BTreeMap::new();
@@ -2309,6 +2311,7 @@ fn serve_precompute(
                         }
                     }
                     None => {
+                        let part = partition.as_ref().map_or(0, |partition| partition.index);
                         let (result, times) = compute_window(
                             precompute,
                             window,
@@ -2318,7 +2321,7 @@ fn serve_precompute(
                             options,
                             shared,
                         );
-                        tasks.computed(seq, 0, result, times);
+                        tasks.computed(seq, part, result, times);
                     }
                 }
             }
@@ -2648,8 +2651,6 @@ struct WindowTask {
 /// order (a reorder buffer per group).
 struct WindowTasks {
     graph: RefreshTaskGraph,
-    /// The parts a window of a group split by series runs as.
-    parts: u32,
     tasks: BTreeMap<u64, WindowTask>,
     next_seq: u64,
     /// Each barrier, after the windows before `seq`.
@@ -2664,10 +2665,9 @@ impl WindowTasks {
         self.tasks.values().any(|task| task.window == window)
     }
 
-    fn new(graph: RefreshTaskGraph, parts: u32) -> Self {
+    fn new(graph: RefreshTaskGraph) -> Self {
         Self {
             graph,
-            parts,
             tasks: BTreeMap::new(),
             next_seq: 0,
             barriers: VecDeque::new(),
@@ -2776,11 +2776,7 @@ impl WindowTasks {
                 && !self.graph.reads[group].iter().any(waits_for)
                 && !(self.graph.serial[group] && waits_for(&group))
             {
-                let parts = if self.graph.split_by_series[group] {
-                    self.parts
-                } else {
-                    1
-                };
+                let parts = self.graph.copies[group];
                 let running = TaskState::Running {
                     parts,
                     done: BTreeMap::new(),
@@ -2879,7 +2875,9 @@ impl WindowTasks {
 
 #[cfg(test)]
 mod tests {
+    use asap_executor::planner::plan::installable_plan::InstallablePlan;
     use planner::test_support::one_query_plan;
+    use planner::{plan_parallelism, ParallelismInputs};
 
     use super::*;
 
@@ -2919,7 +2917,7 @@ mod tests {
 
     /// The tasks of `graph` with `windows` pushed in order.
     fn tasks(graph: RefreshTaskGraph, windows: &[ClosedWindow]) -> WindowTasks {
-        let mut tasks = WindowTasks::new(graph, 1);
+        let mut tasks = WindowTasks::new(graph);
         for &w in windows {
             tasks.push(w, Arc::new(Vec::new()), Instant::now());
         }
@@ -2941,7 +2939,7 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![]],
             serial: vec![false],
-            split_by_series: vec![false],
+            copies: vec![1],
         };
         let mut tasks = tasks(graph, &[window(0, 10), window(0, 20)]);
         assert_eq!(started(&mut tasks), [0, 1]);
@@ -2962,7 +2960,7 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![], vec![0], vec![]],
             serial: vec![false; 3],
-            split_by_series: vec![false; 3],
+            copies: vec![1; 3],
         };
         let mut tasks = tasks(graph, &[window(0, 10), window(1, 10), window(2, 10)]);
         assert_eq!(started(&mut tasks), [0, 2]);
@@ -2978,7 +2976,7 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![]],
             serial: vec![true],
-            split_by_series: vec![false],
+            copies: vec![1],
         };
         let mut tasks = tasks(graph, &[window(0, 10), window(0, 20)]);
         assert_eq!(started(&mut tasks), [0]);
@@ -2995,7 +2993,7 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![], vec![]],
             serial: vec![false; 2],
-            split_by_series: vec![false; 2],
+            copies: vec![1; 2],
         };
         let mut tasks = tasks(graph, &[window(0, 10)]);
         let (reply, _answer) = oneshot::channel();
@@ -3016,9 +3014,9 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![]],
             serial: vec![false],
-            split_by_series: vec![true],
+            copies: vec![3],
         };
-        let mut tasks = WindowTasks::new(graph, 3);
+        let mut tasks = WindowTasks::new(graph);
         tasks.push(window(0, 10), Arc::new(Vec::new()), Instant::now());
         let parts: Vec<Option<SeriesPartition>> =
             tasks.start().into_iter().map(|(_, _, _, p)| p).collect();
@@ -3136,9 +3134,9 @@ mod tests {
         let graph = RefreshTaskGraph {
             reads: vec![vec![]],
             serial: vec![false],
-            split_by_series: vec![false],
+            copies: vec![1],
         };
-        let mut tasks = WindowTasks::new(graph, 1);
+        let mut tasks = WindowTasks::new(graph);
         let partial = |end_ms| Partial {
             window: window(0, end_ms),
             shard: 0,
@@ -3208,10 +3206,15 @@ mod tests {
         let views = plan.materialized_views().unwrap();
         let groups = plan.ingestion_refresh_groups().unwrap();
         let limits = asap_executor::runtime::Limits { max_bytes: 4 << 30 };
+        let tasks = plan_parallelism(&plan, &ParallelismInputs::default())
+            .unwrap()
+            .ingest
+            .tasks;
         let (mut ingestion, _) = Ingestion::new(
             &plan.dag,
             &views,
             groups,
+            &tasks,
             options,
             limits,
             &Default::default(),
@@ -3240,10 +3243,26 @@ mod tests {
     }
 
     fn engine() -> IngestEngine {
-        engine_with(PrecomputeMode::Window, 16)
+        engine_with(16)
     }
 
-    fn engine_with(precompute_mode: PrecomputeMode, max_precompute_backlog: usize) -> IngestEngine {
+    /// `plan` installed as plan `id`, parallelized for 2 shards and 1
+    /// close-time worker, building tasks as samples arrive when
+    /// `as_samples_arrive` allows it.
+    fn installed_plan(id: u64, plan: InstallablePlan, as_samples_arrive: bool) -> InstalledPlan {
+        let inputs = ParallelismInputs {
+            ingest_shards: 2,
+            build_as_samples_arrive: as_samples_arrive,
+            ..ParallelismInputs::default()
+        };
+        InstalledPlan {
+            id: common::PlanId(id),
+            parallelism: plan_parallelism(&plan, &inputs).unwrap(),
+            plan,
+        }
+    }
+
+    fn engine_with(max_precompute_backlog: usize) -> IngestEngine {
         let options = IngestOptions {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: 0,
@@ -3253,12 +3272,9 @@ mod tests {
             run_memory_limit_bytes: 1 << 30,
             max_queued_samples: 1000,
             max_precompute_backlog,
-            ingest_threads: 2,
-            precompute_threads: 1,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             shard_delay_ms: 0,
-            precompute_mode,
             push_batching: crate::push::MorselBatching::default(),
             precompute_memory_budget_bytes: None,
             panic_in_combine_of_window_end_ms: None,
@@ -3336,13 +3352,10 @@ mod tests {
     /// the engine.
     #[tokio::test]
     async fn the_ingest_engine_installs_once_and_ingests_after_it() {
-        use common::PlanId;
         let engine = engine();
         assert!(engine.installed().is_none());
-        let installed = |id| InstalledPlan {
-            id: PlanId(id),
-            plan: one_query_plan("sum_over_time(data[10s])", false),
-        };
+        let installed =
+            |id| installed_plan(id, one_query_plan("sum_over_time(data[10s])", false), false);
         assert_eq!(engine.install(&installed(1)), Ok(()));
         assert!(engine.install(&installed(2)).is_err());
         let running = engine.installed().unwrap();
@@ -3361,12 +3374,8 @@ mod tests {
     /// data plane.
     #[tokio::test]
     async fn an_exited_engine_refuses_writes_as_stopped_and_a_stopped_one_as_shutting_down() {
-        use common::PlanId;
         let engine = engine();
-        let installed = InstalledPlan {
-            id: PlanId(1),
-            plan: one_query_plan("sum_over_time(data[10s])", false),
-        };
+        let installed = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), false);
         engine.install(&installed).unwrap();
         let running = engine.installed().unwrap();
         running.shared.running.store(false, Ordering::SeqCst);
@@ -3392,14 +3401,10 @@ mod tests {
     /// window is sealed the shards drop the skipped windows' instances.
     #[tokio::test]
     async fn pushed_windows_past_the_backlog_store_the_same_views() {
-        use common::PlanId;
         let mut stored = Vec::new();
         for backlog in [1, 1000] {
-            let engine = engine_with(PrecomputeMode::Push, backlog);
-            let plan = InstalledPlan {
-                id: PlanId(1),
-                plan: one_query_plan("sum_over_time(data[10s])", false),
-            };
+            let engine = engine_with(backlog);
+            let plan = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), true);
             assert_eq!(engine.install(&plan), Ok(()));
             let running = engine.installed().unwrap();
             assert!(running.metrics().push.is_some());
@@ -3461,12 +3466,9 @@ mod tests {
                 run_memory_limit_bytes: 1 << 30,
                 max_queued_samples: 1_000_000,
                 max_precompute_backlog: 256,
-                ingest_threads: 4,
-                precompute_threads: 4,
                 slow_refreshes: Vec::new(),
                 check_task_inputs: false,
                 shard_delay_ms: 0,
-                precompute_mode: PrecomputeMode::Push,
                 push_batching: crate::push::MorselBatching::default(),
                 precompute_memory_budget_bytes: None,
                 panic_in_combine_of_window_end_ms: None,
@@ -3477,13 +3479,18 @@ mod tests {
             None,
             Arc::new(PublishedStore::new(Arc::default())),
         );
-        assert_eq!(
-            engine.install(&InstalledPlan {
-                id: common::PlanId(1),
-                plan
-            }),
-            Ok(())
-        );
+        let inputs = ParallelismInputs {
+            ingest_shards: 4,
+            close_time_workers: 4,
+            build_as_samples_arrive: true,
+            ..ParallelismInputs::default()
+        };
+        let installed = InstalledPlan {
+            id: common::PlanId(1),
+            parallelism: plan_parallelism(&plan, &inputs).unwrap(),
+            plan,
+        };
+        assert_eq!(engine.install(&installed), Ok(()));
         let running = engine.installed().unwrap();
         let samples = (0..10)
             .flat_map(|i| {
@@ -3575,20 +3582,17 @@ mod tests {
     /// samples, with no run) stores the same views as the window path.
     #[tokio::test]
     async fn sparse_pushed_windows_store_what_the_window_path_does() {
-        use common::PlanId;
         let mut stored = Vec::new();
-        for mode in [PrecomputeMode::Window, PrecomputeMode::Push] {
-            let engine = engine_with(mode, 16);
-            let plan = InstalledPlan {
-                id: PlanId(1),
-                plan: one_query_plan("sum_over_time(data[10s])", false),
-            };
+        for as_samples_arrive in [false, true] {
+            let engine = engine_with(16);
+            let plan = installed_plan(
+                1,
+                one_query_plan("sum_over_time(data[10s])", false),
+                as_samples_arrive,
+            );
             assert_eq!(engine.install(&plan), Ok(()));
             let running = engine.installed().unwrap();
-            assert_eq!(
-                running.metrics().push.is_some(),
-                mode == PrecomputeMode::Push
-            );
+            assert_eq!(running.metrics().push.is_some(), as_samples_arrive);
             let sparse: Vec<RawSample> = samples(600)
                 .into_iter()
                 .filter(|sample| sample.timestamp_ms % 35_000 == 0)
@@ -3619,6 +3623,232 @@ mod tests {
         assert_eq!(stored[0], stored[1]);
     }
 
+    /// The plan of `query`, evaluated every 10 s at `phase_ms` over the gauge
+    /// `data` (one series, a sample a second), keeping no raw data; SQL
+    /// (`clickhouse_sql`, over the table `data` with label `job`) when `sql`.
+    fn plan_at_phase(query: &str, phase_ms: i64, sql: bool) -> InstallablePlan {
+        let language = if sql {
+            serde_json::json!({"sql": "clickhouse_sql"})
+        } else {
+            serde_json::json!("promql")
+        };
+        let workload = serde_json::from_value(serde_json::json!({
+            "query_workload": {"language": language, "repeating_queries": [{
+                "query": query,
+                "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": phase_ms}},
+                "requirements": {},
+                "predictability": {"predictable": {"known_at": null}},
+            }]},
+            "data_workload": {"arrival": {"ingesting": {"rows_per_second": 1.0}},
+              "sources": {"data": {"series_count": 1, "sample_interval": 1000,
+                "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
+        }))
+        .unwrap();
+        let mut inputs = planner::DeploymentInputs::default();
+        inputs.deployment_capabilities.raw_data_retained = false;
+        if sql {
+            inputs.sql_tables = vec![planner::SqlTable {
+                name: "data".into(),
+                time_column: "time".into(),
+                label_columns: vec!["job".into()],
+            }];
+        }
+        planner::plan_workload(&workload, &inputs).unwrap().0
+    }
+
+    /// The ingest engine executes the parallelism plan but checks it at
+    /// install: each case below is a plan the planner produced, changed by
+    /// hand into one the engine must not run, and the install is refused
+    /// with the reason named.
+    #[test]
+    fn install_refuses_a_plan_its_checks_disagree_with() {
+        // A 1 s chain (task 0) and a 60 s level over it (task 1, reads
+        // task 0's view); task 0 is built as samples arrive, ×2.
+        let chain = || {
+            installed_plan(
+                1,
+                plan_of(&[("max_over_time(data[10m])", 61_000)], &["data"]),
+                true,
+            )
+        };
+        fn as_samples_arrive(task: &mut common::IngestTask) {
+            task.built = BuildTiming::AsSamplesArrive;
+            task.data_parallelism = common::DataParallelism::BySeries { copies: 2 };
+        }
+        type Change = Box<dyn Fn(&mut Vec<common::IngestTask>)>;
+        let cases: Vec<(&str, InstalledPlan, Change, &str)> = vec![
+            (
+                "a task reading another task's views built as samples arrive",
+                chain(),
+                Box::new(|tasks| as_samples_arrive(&mut tasks[1])),
+                "reads other tasks' views",
+            ),
+            (
+                "an order-sensitive task (a counter's rate) built as samples arrive",
+                installed_plan(1, plan_at_phase("rate(data[10s])", 0, false), true),
+                Box::new(|tasks| as_samples_arrive(&mut tasks[0])),
+                "order-sensitive",
+            ),
+            (
+                "a task whose windows run one at a time built as samples arrive",
+                chain(),
+                Box::new(|tasks| tasks[0].one_window_at_a_time = true),
+                "one window at a time",
+            ),
+            (
+                "built as samples arrive with copies other than the shards",
+                chain(),
+                Box::new(|tasks| {
+                    tasks[0].data_parallelism = DataParallelism::BySeries { copies: 3 }
+                }),
+                "not one per shard",
+            ),
+            (
+                "a task that sums series split by series",
+                installed_plan(
+                    1,
+                    plan_at_phase(
+                        "SELECT job, SUM(value) FROM data WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() GROUP BY job",
+                        0,
+                        true,
+                    ),
+                    false,
+                ),
+                Box::new(|tasks| {
+                    tasks[0].data_parallelism = DataParallelism::BySeries { copies: 2 }
+                }),
+                "combines series",
+            ),
+            (
+                "a task that does not wait for the task whose views it reads",
+                chain(),
+                Box::new(|tasks| tasks[1].waits_for.clear()),
+                "reads the views of tasks [0]",
+            ),
+            (
+                "a task waiting for a later task",
+                chain(),
+                Box::new(|tasks| tasks[0].waits_for = vec![1]),
+                "not before it",
+            ),
+            (
+                "a task mixing views of different refresh windows",
+                chain(),
+                Box::new(|tasks| {
+                    let level = tasks.remove(1);
+                    tasks[0].views.extend(level.views);
+                }),
+                "different refreshes",
+            ),
+            (
+                "a view run by two tasks",
+                chain(),
+                Box::new(|tasks| {
+                    let view = tasks[0].views[0];
+                    tasks[1].views.push(view);
+                }),
+                "another task runs",
+            ),
+            (
+                "a view no task runs",
+                chain(),
+                Box::new(|tasks| {
+                    tasks.pop();
+                }),
+                "runs no task for view",
+            ),
+            (
+                "a task's nodes missing a node its views are computed from",
+                chain(),
+                Box::new(|tasks| {
+                    let views = tasks[0].views.clone();
+                    tasks[0].nodes.retain(|node| views.contains(node));
+                }),
+                "leaves out nodes",
+            ),
+            (
+                "a task's nodes holding a node not below its views",
+                chain(),
+                Box::new(|tasks| {
+                    let other = tasks[1].views[0];
+                    tasks[0].nodes.push(other);
+                }),
+                "not below its views",
+            ),
+            (
+                "a chain level (SummaryMergeWindows, carries state) running windows in parallel",
+                chain(),
+                Box::new(|tasks| tasks[1].one_window_at_a_time = false),
+                "carries state across windows",
+            ),
+            (
+                "the collector building views the collector does not",
+                chain(),
+                Box::new(|tasks| {
+                    tasks[0].built = BuildTiming::ByCollector;
+                    tasks[0].data_parallelism = DataParallelism::None;
+                }),
+                "collector build views",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (case, mut installed, change, refusal) in cases {
+            change(&mut installed.parallelism.ingest.tasks);
+            match engine().install(&installed) {
+                Ok(()) => wrong.push(format!("{case}: installed")),
+                Err(error) if !error.message.contains(refusal) => {
+                    wrong.push(format!("{case}: refused for another reason: {error}"))
+                }
+                Err(_) => {}
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A collector view's windows must end on multiples of their width, as
+    /// a collector state's do: a collector task over windows ending 2.5 s
+    /// past each multiple of 5 s is refused at install.
+    #[test]
+    fn install_refuses_a_collector_task_off_width_multiples() {
+        use asap_executor::planner::plan::materialized_view::{IngestionRefresh, RefreshWindow};
+        let plan = one_query_plan("sum_over_time(data[1m])", false);
+        let views = plan.materialized_views().unwrap();
+        let collector = CollectorViewOptions {
+            views: BTreeSet::from([views[0].node_id]),
+            ..CollectorViewOptions::default()
+        };
+        let inputs = ParallelismInputs {
+            collector_views: collector.views.clone(),
+            ..ParallelismInputs::default()
+        };
+        let tasks = plan_parallelism(&plan, &inputs).unwrap().ingest.tasks;
+        let mut groups = plan.ingestion_refresh_groups().unwrap();
+        for group in &mut groups {
+            let IngestionRefresh::Periodic(window) = group.refresh else {
+                panic!("{:?}", group.refresh);
+            };
+            group.refresh = IngestionRefresh::Periodic(RefreshWindow {
+                phase_ms: window.width_ms / 2,
+                ..window
+            });
+        }
+        let error = Ingestion::new(
+            &plan.dag,
+            &views,
+            groups,
+            &tasks,
+            IngestionOptions::default(),
+            Limits { max_bytes: 1 << 30 },
+            &collector,
+        )
+        .err()
+        .expect("refused");
+        assert!(
+            error.to_string().contains("multiples of their width"),
+            "{error}"
+        );
+    }
+
     /// One sample of `metric` a second from `from_s` through `to_s`.
     fn samples_of(metric: &str, from_s: i64, to_s: i64) -> Vec<RawSample> {
         let series = storage_engine::intern_pairs(&[("__name__", metric), ("job", "a")]);
@@ -3640,8 +3870,9 @@ mod tests {
     /// mode and on the window path.
     #[tokio::test]
     async fn a_group_reading_a_group_with_no_samples_yet_stores_its_windows() {
-        // Push mode is the production default; the window path too.
-        for mode in [PrecomputeMode::Push, PrecomputeMode::Window] {
+        // Built as samples arrive is the production default; when the
+        // window closes too.
+        for as_samples_arrive in [true, false] {
             let plan = plan_of(
                 &[
                     ("max_over_time(a[10m])", 61_000),
@@ -3661,11 +3892,8 @@ mod tests {
                     )
                 })
                 .collect();
-            let engine = engine_with(mode, 16);
-            let installed = InstalledPlan {
-                id: common::PlanId(1),
-                plan,
-            };
+            let engine = engine_with(16);
+            let installed = installed_plan(1, plan, as_samples_arrive);
             assert_eq!(engine.install(&installed), Ok(()));
             let running = engine.installed().unwrap();
             assert_eq!(running.try_ingest(samples_of("b", 1, 600)), Ok(None));

@@ -11,10 +11,10 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use ingest_engine::collector::CollectorViewOptions;
 use ingest_engine::engine::{
-    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PersistedViews, PrecomputeMode,
-    SlowRefresh,
+    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PersistedViews, SlowRefresh,
 };
 use ingest_engine::ingestion::{IngestionOptions, IngestionStats, WallClock};
+use planner::ParallelismInputs;
 use query_engine::workers::InstalledQueries;
 use query_engine::{QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
 use self_instrumentation::{
@@ -23,6 +23,27 @@ use self_instrumentation::{
 use storage_engine::{plan_hash, PersistOptions, PublishedStore, ViewRead, ViewTier, WindowCache};
 
 use crate::installer::PlanInstaller;
+
+/// Whether the views of a closed refresh window may be built as samples
+/// arrive (docs/design/parallel-precompute.md): the server's
+/// `--precompute-mode`, an input of the parallelism plan
+/// ([`ParallelismInputs::build_as_samples_arrive`]). The `data_plane`
+/// binary defaults to `Push`, the faster for a running server. The library
+/// default stays `Window`: it is the reference every test of building as
+/// samples arrive compares against, so tests and other callers get it
+/// unless they ask for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum PrecomputeMode {
+    /// Every task is built when its window closes, from the raw samples the
+    /// shards buffered for it (`--precompute-mode=window`).
+    #[default]
+    Window,
+    /// A task the parallelism plan allows is built as samples arrive: each
+    /// ingest shard folds its samples into its own copy of the window's
+    /// run; at close the copies are joined and committed. The other tasks
+    /// are built when their window closes.
+    Push,
+}
 
 /// How the engine ingests samples and runs queries.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,18 +146,19 @@ pub struct EngineOptions {
     /// in the heap.
     #[doc(hidden)]
     pub unpersistable_views: Vec<PhysicalASAPNodeId>,
-    /// How the views of a closed window are built.
+    /// Whether tasks may be built as samples arrive (an input of the
+    /// parallelism plan).
     pub precompute_mode: PrecomputeMode,
-    /// Push mode: how each shard coalesces samples into morsels before
-    /// folding them.
+    /// For tasks built as samples arrive: how each shard coalesces samples
+    /// into morsels before folding them.
     pub push_batching: ingest_engine::push::MorselBatching,
-    /// Push mode: bytes of open-window state all shards may hold together.
-    /// Over it, nothing waits: while some group has an older window open
+    /// For tasks built as samples arrive: bytes of open-window state all
+    /// shards may hold together. Over it, nothing waits: while some group has an older window open
     /// (whose seal will free memory) the state is kept; otherwise a shard
     /// fails its largest open window. `None`: no limit.
     pub precompute_memory_budget_bytes: Option<u64>,
-    /// For tests, push mode: the combine of the window ending at this time
-    /// (ms) panics.
+    /// For tests, a task built as samples arrive: the combine of the window
+    /// ending at this time (ms) panics.
     #[doc(hidden)]
     pub panic_in_combine_of_window_end_ms: Option<i64>,
     /// For tests: the wall clock ingestion reads, set by the test.
@@ -283,7 +305,12 @@ impl EngineHandle {
             published.clone(),
         ));
         let query_engine = Arc::new(QueryEngine::new(options.query(), published));
-        PlanInstaller::new(precompute.clone(), query_engine.clone()).install(plan)?;
+        PlanInstaller::new(
+            precompute.clone(),
+            query_engine.clone(),
+            options.parallelism_inputs(),
+        )
+        .install(plan)?;
         let handle = Self {
             precompute: precompute.installed().expect("installed").clone(),
             query: query_engine.installed().expect("installed").clone(),
@@ -465,18 +492,28 @@ impl EngineOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
             max_queued_samples: self.max_queued_samples,
             max_precompute_backlog: self.max_precompute_backlog,
-            ingest_threads: self.ingest_threads,
-            precompute_threads: self.precompute_threads,
             slow_refreshes: self.slow_refreshes.clone(),
             check_task_inputs: self.check_task_inputs,
             shard_delay_ms: self.shard_delay_ms,
-            precompute_mode: self.precompute_mode,
             push_batching: self.push_batching,
             precompute_memory_budget_bytes: self.precompute_memory_budget_bytes,
             panic_in_combine_of_window_end_ms: self.panic_in_combine_of_window_end_ms,
             clock: self.clock.clone(),
             collector: self.collector.clone(),
             data_workload: self.data_workload.clone(),
+        }
+    }
+
+    /// What the planner decides the parallelism plan for: the thread
+    /// counts, whether tasks may be built as samples arrive, and the views
+    /// the collector builds.
+    pub(crate) fn parallelism_inputs(&self) -> ParallelismInputs {
+        let threads = |threads: usize| u32::try_from(threads.max(1)).unwrap_or(u32::MAX);
+        ParallelismInputs {
+            ingest_shards: threads(self.ingest_threads),
+            close_time_workers: threads(self.precompute_threads),
+            build_as_samples_arrive: self.precompute_mode == PrecomputeMode::Push,
+            collector_views: self.collector.views.clone(),
         }
     }
 

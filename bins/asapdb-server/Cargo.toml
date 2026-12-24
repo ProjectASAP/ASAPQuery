@@ -28,6 +28,7 @@ query-prometheus-http.workspace = true
 ingest-prometheus-remote-write.workspace = true
 ingest-victoriametrics-remote-write.workspace = true
 ingest-otlp.workspace = true
+planner.workspace = true
 query-engine.workspace = true
 storage-engine.workspace = true
 # The data plane's allocator (main.rs): many small per-request allocations.

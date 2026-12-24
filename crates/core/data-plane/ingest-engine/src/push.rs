@@ -712,6 +712,10 @@ mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &planner::plan_parallelism(&plan, &Default::default())
+                .unwrap()
+                .ingest
+                .tasks,
             Default::default(),
             Limits { max_bytes: 1 << 30 },
             &Default::default(),

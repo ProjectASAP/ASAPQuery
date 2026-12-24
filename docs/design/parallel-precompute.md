@@ -325,10 +325,24 @@ guessed.
 - The rule is derived from the plan: from `Reduction` and from the
   Planner's `SummaryTypeCapability`, which is the authoritative merge
   rule. The plan format does not change.
-- Not implemented as a table: install decides per group whether it can
-  be pushed by probing the group's run (`push::probe`); a group that
-  cannot be pushed uses the window path. The rule table above is checked
-  by the push tests only.
+- Not implemented as a table: the parallelism planner
+  (`planner::plan_parallelism`) decides per group whether it is built as
+  samples arrive, from the DAG (every node computes each series alone, no
+  other group's views are read, no window carries state, no view is
+  order-sensitive, and every window below the views is the group's
+  refresh window). The ingest engine executes the plan and checks it at
+  install, refusing a plan that fails any check: the tasks run exactly the
+  refresh groups' views, each task's views share one refresh, its nodes
+  reach down to scans or to the views it reads, and it waits for exactly
+  the earlier tasks whose views it reads; a task built as samples arrive
+  reads no other task's views, runs its windows in parallel, is not
+  order-sensitive (on the compiled schemas), has one copy per shard and
+  passes its probe (`push::probe`, a dry run reading exactly its window's
+  samples); a task split by series reads no other task's views and each
+  of its nodes computes every series alone
+  (`common::computes_each_series_alone`, the planner's rule); a collector
+  task is one of the collector's views, on windows ending at multiples of
+  their width. The rule table above is checked by the push tests only.
 - **Empty windows.** Every shard opens every window and seals it even
   when it saw no sample. Its empty partial costs nothing (no allocation).
   A global build with no input emits its one empty row

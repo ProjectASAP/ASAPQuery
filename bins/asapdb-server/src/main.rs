@@ -22,11 +22,10 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
 use asapdb_server::collector_views_file;
-use asapdb_server::engine::EngineOptions;
+use asapdb_server::engine::{EngineOptions, PrecomputeMode};
 use asapdb_server::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use ingest_engine::collector::CollectorViewOptions;
 use ingest_engine::declared_signs;
-use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::{IngestionOptions, RawMetrics};
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.

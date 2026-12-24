@@ -40,10 +40,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use asapdb_server::engine::EngineOptions;
+use asapdb_server::engine::PrecomputeMode;
 use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::{plan_workload, DeploymentInputs};

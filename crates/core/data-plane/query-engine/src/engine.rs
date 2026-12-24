@@ -299,9 +299,12 @@ mod tests {
             engine.execute(&source(1), &instant).await,
             Ok(EngineQueryResult::NotReady)
         );
+        let parallelism =
+            planner::plan_parallelism(&plan, &planner::ParallelismInputs::default()).unwrap();
         let installed = |id| InstalledPlan {
             id: PlanId(id),
             plan: plan.clone(),
+            parallelism: parallelism.clone(),
         };
         assert_eq!(engine.install(installed(1)), Ok(()));
         assert!(engine.install(installed(2)).is_err());

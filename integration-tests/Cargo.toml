@@ -8,6 +8,8 @@ edition.workspace = true
 [dev-dependencies]
 asapdb-server = { path = "../bins/asapdb-server", features = ["test-support"] }
 query-clickhouse-http.workspace = true
+# The parallelism plan's types (tests/parallelism_snapshots.rs).
+common.workspace = true
 ingest-file.workspace = true
 ingest-engine.workspace = true
 ingest-otlp.workspace = true

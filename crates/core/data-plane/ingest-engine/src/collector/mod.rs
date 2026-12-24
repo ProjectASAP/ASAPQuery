@@ -695,6 +695,22 @@ pub(crate) mod tests {
 
     use crate::ingestion::{IngestionOptions, RawMetrics};
 
+    /// The parallelism plan's tasks of `plan` with `collector`'s views built
+    /// by the collector.
+    fn tasks_of(
+        plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
+        collector: &CollectorViewOptions,
+    ) -> Vec<common::IngestTask> {
+        let inputs = planner::ParallelismInputs {
+            collector_views: collector.views.clone(),
+            ..Default::default()
+        };
+        planner::plan_parallelism(plan, &inputs)
+            .unwrap()
+            .ingest
+            .tasks
+    }
+
     /// The ingestion of a one-chain plan whose chain a collector builds,
     /// and the chain's window width.
     pub(crate) fn ingestion() -> (Ingestion, i64) {
@@ -710,6 +726,7 @@ pub(crate) mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &tasks_of(&plan, &collector),
             IngestionOptions::default(),
             asap_executor::runtime::Limits { max_bytes: 1 << 30 },
             &collector,
@@ -766,6 +783,7 @@ pub(crate) mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &tasks_of(&plan, &options),
             IngestionOptions::default(),
             asap_executor::runtime::Limits { max_bytes: 1 << 30 },
             &options,
@@ -882,6 +900,7 @@ pub(crate) mod tests {
                 &plan.dag,
                 &views,
                 plan.ingestion_refresh_groups().unwrap(),
+                &tasks_of(&plan, &CollectorViewOptions::from(&file)),
                 IngestionOptions {
                     raw_metrics: RawMetrics::of_views_file(&file),
                     ..IngestionOptions::default()
@@ -906,6 +925,7 @@ pub(crate) mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &tasks_of(&plan, &CollectorViewOptions::default()),
             IngestionOptions {
                 raw_metrics: RawMetrics::Listed(BTreeSet::new()),
                 ..IngestionOptions::default()
@@ -936,6 +956,7 @@ pub(crate) mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &tasks_of(&plan, &options),
             IngestionOptions::default(),
             asap_executor::runtime::Limits { max_bytes: 1 << 30 },
             &options,
@@ -1012,6 +1033,7 @@ pub(crate) mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
+            &tasks_of(&plan, &options),
             IngestionOptions::default(),
             asap_executor::runtime::Limits { max_bytes: 1 << 30 },
             &options,

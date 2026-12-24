@@ -94,7 +94,9 @@ not `otlp`). The crate-graph test checks both rules.
 - **`crates/core/planner`** is the integration layer that imports ASAPPlanner
   (`asap-planner`, a pinned git dependency) as a library. Planning is
   ASAPPlanner's; this crate only builds the workload and deployment inputs,
-  calls `plan_installable` and hands the plan on. Its command line is
+  calls `plan_installable` and hands the plan on. It also decides how the
+  engines parallelize an installed plan (`plan_parallelism`, from the
+  server's thread flags), which the server calls at install. Its command line is
   **`bins/asapdb-cli`**, whose executable keeps the name `planner` until
   the rename step.
 - **`bins/asapdb-server`** is the server: `main` (flags, the storage,
@@ -293,7 +295,8 @@ Each lives in the crate that owns its contract:
 ```rust
 // crates/common: the installed plan both engines install (installer → engines)
 struct PlanId(u64);
-struct InstalledPlan { id: PlanId, plan: InstallablePlan }
+struct InstalledPlan { id: PlanId, plan: InstallablePlan, parallelism: ParallelismPlan }
+struct ParallelismPlan { ingest: IngestParallelism }   // decided by planner::plan_parallelism, executed by the engines
 struct InstallError { message: String }
 fn holds_order_sensitive_state(schema: &Schema) -> bool;   // the planner and the ingest engine both apply it
 

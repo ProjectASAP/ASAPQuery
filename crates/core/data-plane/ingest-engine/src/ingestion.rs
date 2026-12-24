@@ -50,8 +50,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
-use asap_executor::planner::ir::operator::Source;
-use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
     ViewRetention,
@@ -59,6 +57,7 @@ use asap_executor::planner::plan::materialized_view::{
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
+use common::{BuildTiming, DataParallelism, IngestTask};
 use futures::executor::block_on;
 use storage_engine::{
     kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, RunStore,
@@ -312,17 +311,18 @@ pub(crate) struct Ingestion {
 }
 
 impl Ingestion {
-    /// Compiles one ingestion run per refresh group of `dag`'s `views`,
-    /// for the [`Precompute`] returned with the ingestion; each of
-    /// `collector`'s views is a group of its own, compiled only for its
-    /// output schema. Refuses views refreshed on first read, which the data
-    /// plane does not refresh yet, groups without a bounded window, and a
-    /// collector view that is not refreshed at ingestion on windows that
-    /// end on multiples of their width.
+    /// Compiles one ingestion run per task of the parallelism plan
+    /// (`tasks`: `dag`'s refresh `groups` as run), for the [`Precompute`]
+    /// returned with the ingestion; a task built by the collector is
+    /// compiled only for its output schema. Refuses views refreshed on
+    /// first read, which the data plane does not refresh yet, groups
+    /// without a bounded window, and tasks that do not run exactly the
+    /// refresh groups' views.
     pub fn new(
         dag: &PhysicalASAPDAG,
         views: &[MaterializedView],
         groups: Vec<IngestionRefreshGroup>,
+        tasks: &[IngestTask],
         options: IngestionOptions,
         limits: Limits,
         collector: &CollectorViewOptions,
@@ -336,19 +336,37 @@ impl Ingestion {
                 view.node_id
             )));
         }
+        let by_collector: BTreeSet<PhysicalASAPNodeId> = tasks
+            .iter()
+            .filter(|task| task.built == BuildTiming::ByCollector)
+            .flat_map(|task| task.views.iter().copied())
+            .collect();
+        if by_collector != collector.views {
+            return Err(IngestionError::Unsupported(format!(
+                "the parallelism plan has the collector build views {by_collector:?}, the collector views are {:?}",
+                collector.views
+            )));
+        }
         let index = DagIndex::new(dag);
-        let groups = split_order_sensitive_views(dag, views, groups)?;
-        let groups = split_collector_views(groups, &collector.views)?;
-        let group_of: HashMap<PhysicalASAPNodeId, usize> = groups
+        let groups = refresh_groups_of_tasks(groups, tasks)?;
+        let task_of: HashMap<PhysicalASAPNodeId, usize> = tasks
             .iter()
             .enumerate()
-            .flat_map(|(index, (group, _))| group.views.iter().map(move |v| (v.node_id, index)))
+            .flat_map(|(index, task)| task.views.iter().map(move |&view| (view, index)))
             .collect();
         let mut runs = Vec::new();
         let mut clocks = Vec::new();
-        let mut tasks = RefreshTaskGraph::default();
-        for (group, from_collector) in groups {
+        let mut graph = RefreshTaskGraph::default();
+        for (group, task) in groups.into_iter().zip(tasks) {
+            let from_collector = task.built == BuildTiming::ByCollector;
             let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
+            // A plan is refused with this message prefix and `why`.
+            let refused = |why: String| {
+                IngestionError::Unsupported(format!(
+                    "the parallelism plan's task {} (views {ids:?}) {why}",
+                    clocks.len()
+                ))
+            };
             let window = match group.refresh {
                 IngestionRefresh::Periodic(window) => window,
                 IngestionRefresh::Once(_) => {
@@ -376,36 +394,66 @@ impl Ingestion {
                 .filter(|v| read.contains(&v.node_id))
                 .cloned()
                 .collect();
-            let read_groups: BTreeSet<usize> = read
+            if let Some(later) = task.waits_for.iter().find(|&&t| t >= clocks.len()) {
+                return Err(refused(format!("waits for task {later}, not before it")));
+            }
+            let reads_tasks: BTreeSet<usize> = read
                 .iter()
-                .filter_map(|id| group_of.get(id).copied())
+                .filter_map(|id| task_of.get(id).copied())
                 .collect();
-            tasks.reads.push(read_groups.into_iter().collect());
+            if task.waits_for.iter().copied().collect::<BTreeSet<_>>() != reads_tasks {
+                return Err(refused(format!(
+                    "waits for tasks {:?}, but reads the views of tasks {:?}",
+                    task.waits_for,
+                    reads_tasks.into_iter().collect::<Vec<_>>()
+                )));
+            }
+            // Its nodes are exactly the walk down from its views, stopping
+            // at scans and at the views it reads.
             let stop: HashSet<PhysicalASAPNodeId> = read.iter().copied().collect();
             let below = index.below(&ids, &stop);
-            tasks.serial.push(
-                below
-                    .iter()
-                    .any(|id| carries_state_across_windows(&index.nodes[id].payload)),
-            );
-            let by_series = !from_collector
-                && read.is_empty()
-                && below
-                    .iter()
-                    .all(|id| computes_each_series_alone(&index.nodes[id].payload));
+            let nodes: BTreeSet<PhysicalASAPNodeId> = task.nodes.iter().copied().collect();
+            if nodes != below {
+                let extra: Vec<_> = nodes.difference(&below).collect();
+                let missing: Vec<_> = below.difference(&nodes).collect();
+                return Err(refused(format!(
+                    "lists nodes {extra:?} not below its views and leaves out nodes {missing:?} below them"
+                )));
+            }
+            let carries_state = nodes
+                .iter()
+                .any(|id| common::carries_state_across_windows(&index.nodes[id].payload));
+            if carries_state && !task.one_window_at_a_time {
+                return Err(refused(
+                    "has a node that carries state across windows, but runs its windows in parallel"
+                        .into(),
+                ));
+            }
+            if from_collector
+                && !matches!(group.refresh, IngestionRefresh::Periodic(window) if window.phase_ms == 0)
+            {
+                return Err(IngestionError::Unsupported(format!(
+                    "collector view {:?}: its windows do not end on multiples of their width",
+                    ids
+                )));
+            }
+            graph.reads.push(task.waits_for.clone());
+            graph.serial.push(task.one_window_at_a_time);
+            let copies = match task.data_parallelism {
+                DataParallelism::BySeries { copies } => copies,
+                DataParallelism::None => 1,
+            };
+            graph.copies.push(copies);
             tracing::info!(
                 views = ?ids,
-                split_by_series = by_series,
-                serial = tasks.serial.last().copied().unwrap_or_default(),
-                reads = ?tasks.reads.last().cloned().unwrap_or_default(),
-                "refresh group: a window's run {}",
-                if by_series {
-                    "is split by series over the precompute threads"
-                } else {
-                    "runs whole: some node combines series, or reads other views"
-                }
+                split_by_series = matches!(task.data_parallelism, DataParallelism::BySeries { .. }),
+                copies,
+                serial = task.one_window_at_a_time,
+                reads = ?task.waits_for,
+                built = ?task.built,
+                reason = %task.reason,
+                "refresh group as the parallelism plan runs it"
             );
-            tasks.split_by_series.push(by_series);
             let roots: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
             let compiled =
                 compile(dag, &read_views, &roots).map_err(|error| IngestionError::Compile {
@@ -419,7 +467,7 @@ impl Ingestion {
                 (BTreeSet::new(), BTreeSet::new())
             } else {
                 (
-                    index.metrics_below(&ids, &read),
+                    storage_engine::scanned_metrics(nodes.iter().map(|id| index.nodes[id])),
                     index.metrics_below(&ids, &collector.views),
                 )
             };
@@ -435,6 +483,35 @@ impl Ingestion {
                     .output_schema(id as u64)
                     .is_ok_and(|schema| common::holds_order_sensitive_state(&schema))
             });
+            // What the planner checked before building a task as samples
+            // arrive, or splitting it by series, checked again on the
+            // compiled plan: a disagreement refuses the plan.
+            if task.built == BuildTiming::AsSamplesArrive {
+                let why = match () {
+                    _ if !read.is_empty() => Some("reads other tasks' views"),
+                    _ if task.one_window_at_a_time => Some("runs one window at a time"),
+                    _ if recomputes => Some("is order-sensitive, computed again on late data"),
+                    _ => None,
+                };
+                if let Some(why) = why {
+                    return Err(refused(format!("is built as samples arrive, but {why}")));
+                }
+            }
+            if matches!(task.data_parallelism, DataParallelism::BySeries { .. }) {
+                if !read.is_empty() {
+                    return Err(refused(
+                        "is split by series, but reads other tasks' views".into(),
+                    ));
+                }
+                if let Some(node) = nodes.iter().find(|&&id| {
+                    let node = index.nodes[&id];
+                    !common::computes_each_series_alone(&node.payload, &node.output_schema)
+                }) {
+                    return Err(refused(format!(
+                        "is split by series, but node {node} combines series"
+                    )));
+                }
+            }
             runs.push(RefreshGroupRun {
                 views,
                 compiled,
@@ -450,8 +527,8 @@ impl Ingestion {
                 phase_ms: millis(window.phase_ms),
                 recomputes,
                 metrics,
-                reads: tasks.reads.last().cloned().unwrap_or_default(),
-                reads_collector: tasks.reads.last().into_iter().flatten().any(|&read| {
+                reads: task.waits_for.clone(),
+                reads_collector: task.waits_for.iter().any(|&read| {
                     let read: &RefreshGroup = &clocks[read];
                     read.collector || read.reads_collector
                 }),
@@ -531,11 +608,11 @@ impl Ingestion {
         let mut computed_again = vec![false; runs.len()];
         for group in 0..runs.len() {
             computed_again[group] = runs[group].recomputes
-                || tasks.reads[group].iter().any(|&read| computed_again[read]);
+                || graph.reads[group].iter().any(|&read| computed_again[read]);
         }
         let mut needed: Vec<i64> = ingestion.groups.iter().map(|g| g.retention_ms).collect();
         for reader in (0..runs.len()).rev().filter(|&g| computed_again[g]) {
-            for &read in &tasks.reads[reader] {
+            for &read in &graph.reads[reader] {
                 needed[read] =
                     needed[read].max(needed[reader].saturating_add(runs[reader].width_ms));
             }
@@ -558,7 +635,7 @@ impl Ingestion {
             ingestion,
             Precompute {
                 runs,
-                tasks,
+                tasks: graph,
                 limits,
             },
         ))
@@ -1421,8 +1498,8 @@ pub(crate) enum Computed {
     AlreadyStored,
 }
 
-/// Which refresh windows may be computed at once, decided when the plan
-/// is installed.
+/// Which refresh windows may be computed at once: the parallelism plan's
+/// tasks ([`IngestTask`]), as the window scheduler reads them.
 ///
 /// A window's task (group `G`, window `(e - W, e]`) is a pure function of
 /// immutable inputs: the raw data as it was when the window closed (every
@@ -1448,59 +1525,10 @@ pub(crate) struct RefreshTaskGraph {
     /// For each refresh group, whether its windows must be computed one at
     /// a time.
     pub serial: Vec<bool>,
-    /// For each refresh group, whether a window's run may be split into
-    /// runs over disjoint sets of series whose rows, merged, are the whole
-    /// run's: every node computes each series alone and no other group's
-    /// views are read.
-    pub split_by_series: Vec<bool>,
-}
-
-/// Whether `operator` computes each series' rows from that series' input
-/// rows alone, so a run over a subset of the series yields exactly those
-/// series' rows. Conservative: a raw `Scan` that keeps the series
-/// identity, a row filter, and summaries that never merge entities
-/// (`Reduction::PerEntity`); anything else may combine series.
-fn computes_each_series_alone<C>(operator: &Operator<C>) -> bool {
-    use asap_executor::planner::ir::operator::arguments::Reduction;
-    use asap_executor::planner::ir::schema::PROMQL_SERIES_IDENTITY;
-    use asap_executor::planner::ir::ASAPOp;
-    match operator {
-        Operator::NonASAP(NonASAPOp::Scan {
-            source: Source::TimeSeries { .. },
-            schema,
-            ..
-        }) => schema
-            .fields
-            .iter()
-            .any(|field| field.name == PROMQL_SERIES_IDENTITY),
-        Operator::NonASAP(NonASAPOp::Filter { .. }) => true,
-        Operator::ASAP(
-            ASAPOp::SummaryAgg { reduction, .. }
-            | ASAPOp::SummaryTumblingWindowChain { reduction, .. },
-        ) => *reduction == Reduction::PerEntity,
-        _ => false,
-    }
-}
-
-/// Whether `operator` may carry state from one window's run to the next.
-/// Conservative: only operators known to compute from the run's own
-/// inputs are not; any operator added later is, until classified.
-fn carries_state_across_windows<C>(operator: &Operator<C>) -> bool {
-    use asap_executor::planner::ir::ASAPOp;
-    match operator {
-        Operator::NonASAP(_) => false,
-        Operator::ASAP(
-            ASAPOp::SummaryAgg { .. }
-            | ASAPOp::SummaryEstimate { .. }
-            | ASAPOp::FinalizeExactAccumulator { .. }
-            | ASAPOp::EvaluatePopulation { .. }
-            | ASAPOp::SummaryMerge { .. }
-            | ASAPOp::SummaryTumblingWindowChain { .. },
-        ) => false,
-        // `MaintainPopulation` maintains membership over time; the others
-        // are reserved and not implemented.
-        _ => true,
-    }
+    /// For each refresh group, the runs over disjoint sets of series
+    /// (`series_id % copies`) a closed window's run is split into, whose
+    /// rows, concatenated, are the whole run's; 1: one run.
+    pub copies: Vec<u32>,
 }
 
 /// The ingestion runs of the plan's refresh groups.
@@ -2117,133 +2145,54 @@ fn with_retention_margin(
     serde_json::from_value(value).map_err(error)
 }
 
-/// `groups` with each group that mixes order-sensitive views
-/// ([`common::holds_order_sensitive_state`]) with others run as two groups of the same window:
-/// the order-sensitive views, whose windows are computed again from raw
-/// samples kept for them, and the others, which can then be built by push
-/// and keep no raw samples. The group read by the other comes first; a
-/// group whose two parts read each other stays whole.
-fn split_order_sensitive_views(
-    dag: &PhysicalASAPDAG,
-    views: &[MaterializedView],
+/// `groups`' views as the parallelism plan's `tasks` run them: one group
+/// per task, of its views in its order, refreshed as their planner group
+/// is. Refuses tasks that leave out a view of `groups`, run one twice, or
+/// run one that no group refreshes.
+fn refresh_groups_of_tasks(
     groups: Vec<IngestionRefreshGroup>,
+    tasks: &[IngestTask],
 ) -> Result<Vec<IngestionRefreshGroup>, IngestionError> {
-    let mut split = Vec::with_capacity(groups.len());
-    for group in groups {
-        if group.views.len() < 2 {
-            split.push(group);
-            continue;
-        }
-        let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
-        let in_group: HashSet<PhysicalASAPNodeId> = ids.iter().copied().collect();
-        let read: HashSet<PhysicalASAPNodeId> = group
-            .views
-            .iter()
-            .flat_map(|v| v.inputs.materialized_views.iter().copied())
-            .filter(|id| !in_group.contains(id))
-            .collect();
-        let read_views: Vec<MaterializedView> = views
-            .iter()
-            .filter(|v| read.contains(&v.node_id))
-            .cloned()
-            .collect();
-        let roots: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
-        let compiled =
-            compile(dag, &read_views, &roots).map_err(|error| IngestionError::Compile {
-                views: ids.clone(),
-                error,
+    let mut planned: HashMap<PhysicalASAPNodeId, (IngestionRefresh, MaterializedView)> = groups
+        .into_iter()
+        .flat_map(|group| {
+            let refresh = group.refresh;
+            group
+                .views
+                .into_iter()
+                .map(move |view| (view.node_id, (refresh, view)))
+        })
+        .collect();
+    let mut run = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let mut refresh = None;
+        let mut views = Vec::with_capacity(task.views.len());
+        for id in &task.views {
+            let (view_refresh, view) = planned.remove(id).ok_or_else(|| {
+                IngestionError::Unsupported(format!(
+                    "the parallelism plan runs view {id}, which no refresh group refreshes or another task runs"
+                ))
             })?;
-        let (sensitive, others): (Vec<MaterializedView>, Vec<MaterializedView>) =
-            group.views.into_iter().partition(|view| {
-                compiled
-                    .output_schema(view.node_id as u64)
-                    .is_ok_and(|schema| common::holds_order_sensitive_state(&schema))
-            });
-        let reads_from = |readers: &[MaterializedView], read: &[MaterializedView]| {
-            readers.iter().any(|reader| {
-                reader
-                    .inputs
-                    .materialized_views
-                    .iter()
-                    .any(|id| read.iter().any(|view| view.node_id == *id))
-            })
-        };
-        let part = |views: Vec<MaterializedView>| IngestionRefreshGroup {
-            refresh: group.refresh,
-            views,
-        };
-        let sensitive_reads_others = reads_from(&sensitive, &others);
-        let others_read_sensitive = reads_from(&others, &sensitive);
-        if sensitive.is_empty() || others.is_empty() {
-            split.push(part(sensitive.into_iter().chain(others).collect()));
-        } else if sensitive_reads_others && others_read_sensitive {
-            // Each part reads the other: kept whole, in the plan's order.
-            let mut views: Vec<MaterializedView> = sensitive.into_iter().chain(others).collect();
-            views.sort_by_key(|view| ids.iter().position(|id| *id == view.node_id));
-            split.push(part(views));
-        } else if others_read_sensitive {
-            split.push(part(sensitive));
-            split.push(part(others));
-        } else {
-            split.push(part(others));
-            split.push(part(sensitive));
-        }
-    }
-    Ok(split)
-}
-
-/// `groups` with each of `collector`'s views taken out as a group of its
-/// own, before the rest of its group (which may read it). Errs for a
-/// collector view that is not in a group, or whose windows do not end on
-/// multiples of their width (a collector state's window does).
-fn split_collector_views(
-    groups: Vec<IngestionRefreshGroup>,
-    collector: &BTreeSet<PhysicalASAPNodeId>,
-) -> Result<Vec<(IngestionRefreshGroup, bool)>, IngestionError> {
-    if collector.is_empty() {
-        return Ok(groups.into_iter().map(|group| (group, false)).collect());
-    }
-    let mut split = Vec::with_capacity(groups.len() + collector.len());
-    let mut found = BTreeSet::new();
-    for group in groups {
-        let (on_collector, here): (Vec<MaterializedView>, Vec<MaterializedView>) = group
-            .views
-            .into_iter()
-            .partition(|view| collector.contains(&view.node_id));
-        for view in on_collector {
-            if !matches!(group.refresh, IngestionRefresh::Periodic(window) if window.phase_ms == 0)
-            {
+            if refresh.is_some_and(|refresh| refresh != view_refresh) {
                 return Err(IngestionError::Unsupported(format!(
-                    "collector view {}: its windows do not end on multiples of their width",
-                    view.node_id
+                    "the parallelism plan's task of views {:?} mixes views of different refreshes",
+                    task.views
                 )));
             }
-            found.insert(view.node_id);
-            let views = vec![view];
-            split.push((
-                IngestionRefreshGroup {
-                    refresh: group.refresh,
-                    views,
-                },
-                true,
-            ));
+            refresh = Some(view_refresh);
+            views.push(view);
         }
-        if !here.is_empty() {
-            split.push((
-                IngestionRefreshGroup {
-                    refresh: group.refresh,
-                    views: here,
-                },
-                false,
-            ));
-        }
+        let refresh = refresh.ok_or_else(|| {
+            IngestionError::Unsupported("the parallelism plan has a task of no view".into())
+        })?;
+        run.push(IngestionRefreshGroup { refresh, views });
     }
-    if let Some(missing) = collector.iter().find(|id| !found.contains(id)) {
+    if let Some(id) = planned.keys().min() {
         return Err(IngestionError::Unsupported(format!(
-            "collector view {missing} is not a materialized view refreshed at ingestion"
+            "the parallelism plan runs no task for view {id}"
         )));
     }
-    Ok(split)
+    Ok(run)
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -2355,6 +2304,7 @@ impl WallClock {
 
 #[cfg(test)]
 mod tests {
+    use asap_executor::planner::ir::{NonASAPOp, Operator};
     use planner::test_support::one_query_plan;
 
     use super::*;
@@ -2383,6 +2333,10 @@ mod tests {
             &plan.dag,
             &plan.materialized_views().unwrap(),
             plan.ingestion_refresh_groups().unwrap(),
+            &planner::plan_parallelism(&plan, &Default::default())
+                .unwrap()
+                .ingest
+                .tasks,
             IngestionOptions::default(),
             Limits { max_bytes: 1 << 30 },
             &CollectorViewOptions::default(),

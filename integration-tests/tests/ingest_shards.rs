@@ -7,11 +7,11 @@ mod common;
 use std::sync::Arc;
 
 use asapdb_server::engine::EngineOptions;
+use asapdb_server::engine::PrecomputeMode;
 use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use planner::plan_workload;

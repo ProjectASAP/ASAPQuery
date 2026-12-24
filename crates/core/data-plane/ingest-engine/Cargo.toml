@@ -26,7 +26,6 @@ storage-engine.workspace = true
 anyhow.workspace = true
 # `PrecomputeMode` is a command-line value of the data plane
 # (`--precompute-mode`).
-clap.workspace = true
 futures = "0.3"
 # Forward mode: the raw store's delivery workers (`raw_forward`).
 reqwest.workspace = true

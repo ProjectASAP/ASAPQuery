@@ -1,10 +1,35 @@
 pub mod common
+pub enum common::BuildTiming
+pub common::BuildTiming::AsSamplesArrive
+pub common::BuildTiming::ByCollector
+pub common::BuildTiming::WhenWindowCloses
+pub enum common::DataParallelism
+pub common::DataParallelism::BySeries
+pub common::DataParallelism::BySeries::copies: u32
+pub common::DataParallelism::None
+pub struct common::IngestParallelism
+pub common::IngestParallelism::close_time_workers: u32
+pub common::IngestParallelism::shards: u32
+pub common::IngestParallelism::tasks: alloc::vec::Vec<common::IngestTask>
+pub struct common::IngestTask
+pub common::IngestTask::built: common::BuildTiming
+pub common::IngestTask::data_parallelism: common::DataParallelism
+pub common::IngestTask::nodes: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub common::IngestTask::one_window_at_a_time: bool
+pub common::IngestTask::reason: alloc::string::String
+pub common::IngestTask::views: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub common::IngestTask::waits_for: alloc::vec::Vec<usize>
 pub struct common::InstallError
 pub common::InstallError::message: alloc::string::String
 impl common::InstallError
 pub fn common::InstallError::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub struct common::InstalledPlan
 pub common::InstalledPlan::id: common::PlanId
+pub common::InstalledPlan::parallelism: common::ParallelismPlan
 pub common::InstalledPlan::plan: asap_types::plan::installable_plan::InstallablePlan
+pub struct common::ParallelismPlan
+pub common::ParallelismPlan::ingest: common::IngestParallelism
 pub struct common::PlanId(pub u64)
+pub fn common::carries_state_across_windows<C>(&asap_types::ir::operator::node::Operator<C>) -> bool
+pub fn common::computes_each_series_alone<C>(&asap_types::ir::operator::node::Operator<C>, &asap_types::ir::schema::Schema) -> bool
 pub fn common::holds_order_sensitive_state(&asap_types::ir::schema::Schema) -> bool

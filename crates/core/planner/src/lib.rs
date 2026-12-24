@@ -11,6 +11,7 @@
 use std::path::Path;
 
 pub mod collector_views;
+pub mod parallelism;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
@@ -21,6 +22,8 @@ use asap_planner::{
 };
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::workload::QueryLanguage;
+
+pub use parallelism::{plan_parallelism, ParallelismError, ParallelismInputs};
 
 /// What the backend gives the Planner about its deployment. The Planner
 /// selects; these only say what can run and what it costs.

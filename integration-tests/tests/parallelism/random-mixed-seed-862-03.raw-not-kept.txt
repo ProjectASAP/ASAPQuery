@@ -2,7 +2,7 @@
 # plan views: 1 SummaryTumblingWindowChain, 8 SummaryTumblingWindowChain, 18 SummaryTumblingWindowChain, 26 SummaryTumblingWindowChain, 31 SummaryTumblingWindowChain, 32 SummaryMergeWindows, 33 SummaryMergeWindows, 39 SummaryTumblingWindowChain, 45 SummaryTumblingWindowChain, 46 SummaryMergeWindows, 47 SummaryMergeWindows
 
 == threads: ingest 1, close-time 1, query 1; build as samples arrive: off; query-time sharing: on ==
-ingest: shards 1 (input), close-time workers 1
+ingest: shards 1, close-time workers 1
 refresh group g0 [1s views: 1,8,18,26]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
 refresh group g1 [1s views: 39]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
 refresh group g2 [30s views: 31]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
@@ -30,7 +30,7 @@ shared query-time node 6 (FinalizeExactAccumulator): a run of its own, computed 
 shared query-time node 13 (SummaryAgg): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
 
 == threads: ingest 4, close-time 4, query 4; build as samples arrive: off; query-time sharing: on ==
-ingest: shards 4 (input), close-time workers 4
+ingest: shards 4, close-time workers 4
 refresh group g0 [1s views: 1,8,18,26]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
 refresh group g1 [1s views: 39]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
 refresh group g2 [30s views: 31]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
