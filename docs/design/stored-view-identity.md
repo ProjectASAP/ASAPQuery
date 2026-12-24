@@ -104,9 +104,9 @@ sub-DAGs, so they have different ids.
 New summary types and operators need no new field in `ViewId`: their type,
 arguments and parameters are on their plan nodes, so they are already hashed.
 
-**Rule:** anything that affects a state must be on its plan node: in the
-operator's arguments (`payload`) or in the summary's size parameters
-(`parameters`).
+**Rule:** anything that affects a state and can differ between views must be on
+its plan node: in the operator's arguments (`payload`) or in the summary's size
+parameters (`parameters`).
 
 **Mergeable states:** states with equal view ids must be mergeable. What decides
 this is on the plan node (summary type and size parameters), except what is fixed
