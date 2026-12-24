@@ -12,3 +12,6 @@ csv = "1"
 serde_json.workspace = true
 # `YYYY-MM-DD HH:MM:SS` timestamps in JSON lines.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# `ingest_file`: the file read on the blocking pool, refused rows logged.
+tokio.workspace = true
+tracing.workspace = true

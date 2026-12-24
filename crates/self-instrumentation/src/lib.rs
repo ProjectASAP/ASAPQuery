@@ -1,15 +1,22 @@
 //! The data plane's own measurements, for profiling and benchmarks: thread
 //! CPU time and wall time of each phase (Remote Write and OTLP decode, append,
 //! precompute per refresh group, query run per query text), query latency,
-//! the watermark, bytes held, and each thread's CPU time by name. The data
-//! plane renders them, with the stores' and the engine's gauges, on
-//! `GET /metrics` in the Prometheus text format.
+//! the watermark, bytes held, and each thread's CPU time by name, rendered
+//! with the stores' and the engines' gauges in the Prometheus text format
+//! for `GET /metrics` ([`render_metrics`]).
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
+
+mod prometheus_text;
+
+pub use prometheus_text::{
+    render_metrics, Gauges, IngestionCounts, QueryTimeResultCounts, ResultCacheCounts,
+    ViewTierGauges,
+};
 
 /// CPU time this thread has used, in nanoseconds.
 pub fn thread_cpu_ns() -> u64 {

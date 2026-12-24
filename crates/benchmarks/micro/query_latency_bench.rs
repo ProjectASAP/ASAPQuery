@@ -15,7 +15,7 @@
 //! levels, so the long window merges each 1-minute window one by one.
 //! `ONLY=text` requests only the queries containing `text`.
 //!
-//! `cargo run --release -p data_plane --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
+//! `cargo run --release -p asapdb_server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -24,15 +24,16 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use asapdb_server::engine::EngineOptions;
+use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane::engine::EngineOptions;
-use data_plane::{router, DataPlane, EXECUTION_HEADER};
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::{IngestionOptions, WallClock};
 use planner::{plan_workload, DeploymentInputs};
 use prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use query_engine::EXECUTION_HEADER;
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 

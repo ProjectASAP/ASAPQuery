@@ -8,7 +8,7 @@
 //! attribute (uncompressed protobuf, as an OpenTelemetry SDK sends it by
 //! default).
 //!
-//! `cargo run --release -p data_plane --example decode_bench`
+//! `cargo run --release -p asapdb_server --example decode_bench`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -16,7 +16,6 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 use std::time::Instant;
 
-use data_plane::remote_write::{decode_otlp_samples, decode_samples};
 use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
 use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
 use otlp::proto::metrics::v1::{
@@ -105,6 +104,11 @@ fn per_sample<T>(body: &[u8], samples: usize, decode: impl Fn(&[u8]) -> Vec<T>) 
 
 fn main() {
     let limits = Limits::default();
+    let otlp_limits = otlp::Limits {
+        max_compressed_bytes: limits.max_compressed_bytes,
+        max_decompressed_bytes: limits.max_decompressed_bytes,
+        max_points: limits.max_samples,
+    };
     let options = otlp::LabelOptions::default();
     for (name, series, per_series) in [
         ("one series per sample", 10_000, 1),
@@ -112,12 +116,11 @@ fn main() {
     ] {
         let samples = series * per_series;
         let remote_write = per_sample(&remote_write_request(series, per_series), samples, |b| {
-            decode_samples(b, &limits).unwrap()
+            prometheus_remote_write::decode_samples(b, &limits).unwrap()
         });
         let otlp = per_sample(&otlp_request(series, per_series), samples, |b| {
-            decode_otlp_samples(b, None, &options, &limits)
+            otlp::decode_samples(b, None, &options, &otlp_limits)
                 .unwrap()
-                .request
                 .samples
         });
         println!(

@@ -1,8 +1,8 @@
 //! ClickHouse's HTTP interface as the data plane speaks it, on ASAPQuery's
 //! route (`/clickhouse/query`): the query, TabSeparated result
 //! bodies, and the [`fallback`] client that sends a query the data plane
-//! does not answer to a ClickHouse server. An adapter: it depends on the
-//! query engine for the query boundary's types only.
+//! does not answer to a ClickHouse server, and the routes ([`router`]) over
+//! the query engine. An adapter: it depends on the query engine only.
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -10,6 +10,9 @@ use std::io::Write as _;
 use query_engine::{QueryEval, QueryLanguage, QueryRequest, QueryResult, SqlDialect, TableValue};
 
 pub mod fallback;
+mod routes;
+
+pub use routes::router;
 
 /// The request has no query (400).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

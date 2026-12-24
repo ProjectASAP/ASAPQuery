@@ -30,6 +30,7 @@ pub struct ForwardedResponse {
 }
 
 /// Sends requests to one Prometheus-compatible server.
+#[derive(Clone)]
 pub struct PrometheusHttpFallback {
     /// Without a trailing `/`.
     base_url: String,

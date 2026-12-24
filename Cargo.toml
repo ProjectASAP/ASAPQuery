@@ -9,11 +9,12 @@ members = [
     "crates/adapters/query-adapter/prometheus-http",
     "crates/common",
     "crates/planner",
-    "crates/data-plane",
     "crates/self-instrumentation",
     "crates/data-plane/ingest-engine",
     "crates/data-plane/query-engine",
     "crates/data-plane/storage-engine",
+    "bins/asapdb-server",
+    "integration-tests",
 ]
 
 [workspace.package]

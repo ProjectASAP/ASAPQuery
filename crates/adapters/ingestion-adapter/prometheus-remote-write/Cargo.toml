@@ -7,9 +7,14 @@ edition.workspace = true
 # it decodes into the ingest engine's `SampleBuilder`, the ingest boundary
 # (the caller interns each series into its own series type). Its in-place
 # protobuf reader (`wire`) and series cache (`series_cache`) also serve the
-# other ingestion adapters' decoders.
+# other ingestion adapters' decoders, and its replies (`write_reply`,
+# `refusal`) the VictoriaMetrics route.
 [dependencies]
 ingest_engine.workspace = true
+# `POST /api/v1/write` (`router`), and its decode time.
+axum.workspace = true
+self_instrumentation.workspace = true
+tracing.workspace = true
 prost = "0.13"
 snap = "1.1"
 # The decoder's series cache (a table of indices hashed by the keys they

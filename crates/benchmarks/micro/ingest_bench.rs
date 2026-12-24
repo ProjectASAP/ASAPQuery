@@ -1,5 +1,5 @@
 //! Ingest throughput of the data plane, in process: plans a mixed workload
-//! (`crates/data-plane/tests/workloads/random-mixed-seed-862-01.json`) for `SERIES` series of
+//! (`integration-tests/tests/workloads/random-mixed-seed-862-01.json`) for `SERIES` series of
 //! its `data` metric, scraped every second, then sends `SECONDS` seconds of
 //! samples by Remote Write (`REQUESTS` requests per scrape, each with a
 //! slice of the series; 1 by default) as fast as the data
@@ -30,7 +30,7 @@
 //! `PACED=1` it also samples the newest window's commit lag every second
 //! and prints its median and max (B2).
 //!
-//! `cargo run --release -p data_plane --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
+//! `cargo run --release -p asapdb_server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -39,10 +39,10 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use asapdb_server::engine::EngineOptions;
+use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use data_plane::engine::EngineOptions;
-use data_plane::{router, DataPlane};
 use ingest_engine::engine::PrecomputeMode;
 use ingest_engine::ingestion::IngestionOptions;
 use planner::{plan_workload, DeploymentInputs};
@@ -65,7 +65,7 @@ async fn main() {
 
     let default_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/workloads/random-mixed-seed-862-01.json"
+        "/../../integration-tests/tests/workloads/random-mixed-seed-862-01.json"
     );
     let custom = std::env::var("WORKLOAD").ok();
     let path = custom.clone().unwrap_or_else(|| default_path.to_string());

@@ -54,8 +54,9 @@ use storage_engine::store::{
 use tokio::sync::oneshot;
 
 use crate::collector::{
-    outcome, ArrivedState, CheckedStates, CollectorStateIngestReport, CollectorViewOptions,
-    CollectorViews, StagedState, Staging, ViewStateBatch,
+    outcome, view_states_of, ArrivedState, CheckedStates, CollectorStateIngestReport,
+    CollectorViewMetric, CollectorViewOptions, CollectorViews, StagedState, Staging,
+    ViewIdentityError,
 };
 use crate::declared_signs::{DeclaredSigns, SignCheck, SignViolations};
 use crate::ingestion::{
@@ -279,7 +280,7 @@ enum PrecomputeJob {
 }
 
 /// Why the engine did not take samples.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IngestError {
     /// A shard would queue more samples than `max_queued_samples`; retry
     /// later.
@@ -292,6 +293,11 @@ pub enum IngestError {
     /// down; retry against the restarted one.
     #[error("the data plane is shutting down")]
     ShuttingDown,
+    /// [`InstalledPrecompute::ingest_collector_states`]: a view metric's
+    /// identity or a state's sequence frame does not parse; nothing of the
+    /// request is taken.
+    #[error(transparent)]
+    ViewIdentity(#[from] ViewIdentityError),
 }
 
 /// What the engine's threads publish to the HTTP side and to each other.
@@ -835,16 +841,19 @@ impl InstalledPrecompute {
         })
     }
 
-    /// Checks, decodes and stages `batch`'s collector states
-    /// ([`crate::collector`]), once the ingest coordinator has run the
+    /// Reads the view states of a request's collector view `metrics`
+    /// ([`view_states_of`]), then checks, decodes and stages them
+    /// ([`crate::collector`]) once the ingest coordinator has run the
     /// commands queued before, and returns once the windows they close are
-    /// committed (and written, with persisted views). `Busy` while the
+    /// committed (and written, with persisted views). `ViewIdentity` when a
+    /// metric does not parse, before anything else; `Busy` while the
     /// precompute backlog is full; `Stopped` when the engine has exited;
     /// `ShuttingDown` once [`Self::stop`] was called.
     pub async fn ingest_collector_states(
         &self,
-        batch: ViewStateBatch<&'static Series>,
+        metrics: Vec<CollectorViewMetric<&'static Series>>,
     ) -> Result<CollectorStateIngestReport, IngestError> {
+        let batch = view_states_of(metrics)?;
         self.check_takes_writes()?;
         if self.precompute_backlog() >= self.max_precompute_backlog {
             return Err(IngestError::Busy);

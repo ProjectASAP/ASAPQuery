@@ -6,12 +6,18 @@
 //! such as an interned `&'static` series) and builds its own sample from
 //! the handle, timestamp and value, so samples are decoded straight into
 //! the engine's type with no copy.
+//!
+//! [`router`] serves `POST /api/v1/write` over the installed ingest
+//! engine, decoding with its interning builder ([`decode_samples`]).
 
 use ingest_engine::SampleBuilder;
 use prost::Message;
 
+mod routes;
 pub mod series_cache;
 pub mod wire;
+
+pub use routes::{decode_samples, refusal, router, write_reply};
 
 use series_cache::SeriesCache;
 use wire::{Reader, Value};

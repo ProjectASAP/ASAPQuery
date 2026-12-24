@@ -59,16 +59,20 @@ pub use answer::{AnswerSource, EngineQueryResult, QueryEngineError};
 pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
 pub(crate) use engine::ExecutorQueryEngine;
 pub use engine::QueryOptions;
-pub use fallback::{FallbackClient, FallbackError, FallbackResponse};
+pub use fallback::{
+    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
+    FORWARD_REASON_HEADER,
+};
 pub use request::{QueryEval, QueryRequest};
 pub use result::{
     Answer, InstantVector, InstantVectorElement, QueryResult, RangeVector, RangeVectorElement,
     ResultSample, Sample, Table, TableValue,
 };
-// `QueryRequest`'s language, and the time bound a request's times stay
-// within, re-exported so a query adapter needs only this crate.
+// `QueryRequest`'s language, the time bound a request's times stay within
+// and the clock a request without a time is evaluated at, re-exported so a
+// query adapter needs only this crate.
 pub use asap_executor::planner::workload::{QueryLanguage, SqlDialect};
-pub use storage_engine::MAX_TIME_MS;
+pub use storage_engine::{wall_clock_ms, MAX_TIME_MS};
 
 /// The most steps after its start one range query may have, as Prometheus
 /// allows (`(end - start) / step`). The plan never evaluates a longer

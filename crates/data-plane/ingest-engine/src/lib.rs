@@ -20,3 +20,7 @@ pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The time bound a sample's time stays within, re-exported so an ingestion
 // adapter needs only this crate.
 pub use storage_engine::MAX_TIME_MS;
+// The sample and series types `InterningSampleBuilder` builds, re-exported
+// so an ingestion adapter needs only this crate.
+pub use storage_engine::series_ids::Series;
+pub use storage_engine::store::RawSample;

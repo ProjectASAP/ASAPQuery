@@ -11,6 +11,7 @@ use query_engine::{
 use reqwest::header::{self, HeaderName, HeaderValue};
 
 /// Sends queries to one ClickHouse server's HTTP interface.
+#[derive(Clone)]
 pub struct ClickHouseHttpFallback {
     /// `<base URL>/?database=<database>`, where every query is sent.
     query_url: String,

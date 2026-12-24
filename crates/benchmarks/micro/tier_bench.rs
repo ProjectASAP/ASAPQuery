@@ -1,6 +1,6 @@
 //! Tiered view storage at scale, in process (docs/design/tiered-view-storage.md,
 //! B1, B2 and the V15 run): plans the dashboard workload
-//! (`crates/data-plane/tests/workloads/dashboard.json`) without raw samples kept, for
+//! (`integration-tests/tests/workloads/dashboard.json`) without raw samples kept, for
 //! `SERIES` series per metric at 1 sample/s; sends `MINUTES` of samples as
 //! fast as they are accepted, with the views persisted in `DIR`; then
 //! answers the plan's instant queries at the last window end for `ROUNDS`
@@ -13,7 +13,7 @@
 //!   no idle eviction).
 //! - `VIEW_READ=pread` reads cold windows with `pread`.
 //! - `WORKLOAD=path` plans another workload file (a planning workload,
-//!   as in `crates/data-plane/tests/workloads/`) instead, at 1 sample/s.
+//!   as in `integration-tests/tests/workloads/`) instead, at 1 sample/s.
 //! - `RESULT_CACHE=0` turns the result cache off, so every round reads
 //!   its views.
 //! - `SCRAPE_MS=n`: one sample per series every `n` ms (default 1,000).
@@ -23,7 +23,7 @@
 //! - `COLD=1` drops the segments' pages from the page cache
 //!   (`POSIX_FADV_DONTNEED`) before each round (B2).
 //!
-//! `cargo run --release -p data_plane --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
+//! `cargo run --release -p asapdb_server --example tier_bench -- SERIES MINUTES DIR [ROUNDS]`
 //! Under a memory limit: `crates/benchmarks/scripts/tiered_views_cgroup.sh`.
 
 #[global_allocator]
@@ -33,11 +33,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use asapdb_server::engine::EngineOptions;
+use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane::engine::EngineOptions;
-use data_plane::{router, DataPlane};
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::IngestionOptions;
 use planner::{plan_workload, DeploymentInputs};
@@ -71,7 +71,7 @@ async fn main() {
         .unwrap_or_else(|| {
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/tests/workloads/dashboard.json"
+                "/../../integration-tests/tests/workloads/dashboard.json"
             )
             .into()
         });

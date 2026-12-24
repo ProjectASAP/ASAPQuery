@@ -20,7 +20,7 @@
 //! Bodies are decoded in file-name order, so series appear as they did
 //! when captured.
 //!
-//! `cargo run --release -p data_plane --example rw_corpus_bench -- DIR [ROUNDS] [THREADS] [SHARDS]`
+//! `cargo run --release -p asapdb_server --example rw_corpus_bench -- DIR [ROUNDS] [THREADS] [SHARDS]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -29,7 +29,7 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use data_plane::remote_write::decode_samples;
+use prometheus_remote_write::decode_samples;
 use prometheus_remote_write::Limits;
 use self_instrumentation::thread_cpu_ns;
 use storage_engine::store::RawSample;

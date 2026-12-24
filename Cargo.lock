@@ -549,6 +549,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "asapdb_server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asap-collector-contract",
+ "asap-executor",
+ "asap-planner",
+ "asap_sketchlib",
+ "asapdb_server",
+ "axum",
+ "clap",
+ "clickhouse_http",
+ "common",
+ "file_ingest",
+ "form_urlencoded",
+ "http-body-util",
+ "ingest_engine",
+ "libc",
+ "otlp",
+ "planner",
+ "prometheus_http",
+ "prometheus_remote_write",
+ "prost",
+ "query_engine",
+ "reqwest",
+ "self_instrumentation",
+ "serde_json",
+ "snap",
+ "storage_engine",
+ "tikv-jemallocator",
+ "tokio",
+ "tower 0.5.3",
+ "tracing",
+ "tracing-subscriber",
+ "victoriametrics_remote_write",
+]
+
+[[package]]
 name = "async-stream"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -889,6 +927,7 @@ dependencies = [
  "form_urlencoded",
  "query_engine",
  "reqwest",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -1015,50 +1054,6 @@ dependencies = [
  "lock_api",
  "once_cell",
  "parking_lot_core",
-]
-
-[[package]]
-name = "data_plane"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "anyhow",
- "asap-collector-contract",
- "asap-executor",
- "asap-planner",
- "asap_sketchlib",
- "axum",
- "chrono",
- "clap",
- "clickhouse_http",
- "common",
- "data_plane",
- "file_ingest",
- "flate2",
- "form_urlencoded",
- "futures",
- "http-body-util",
- "ingest_engine",
- "libc",
- "opentelemetry-proto",
- "otlp",
- "planner",
- "prometheus_http",
- "prometheus_remote_write",
- "prost",
- "query_engine",
- "reqwest",
- "self_instrumentation",
- "serde_json",
- "snap",
- "storage_engine",
- "tikv-jemallocator",
- "tokio",
- "tonic",
- "tower 0.5.3",
- "tracing",
- "tracing-subscriber",
- "victoriametrics_remote_write",
 ]
 
 [[package]]
@@ -1732,6 +1727,8 @@ dependencies = [
  "csv",
  "ingest_engine",
  "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2352,6 +2349,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "integration_tests"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "asap-collector-contract",
+ "asap-executor",
+ "asap-planner",
+ "asap_sketchlib",
+ "asapdb_server",
+ "axum",
+ "chrono",
+ "clickhouse_http",
+ "file_ingest",
+ "flate2",
+ "form_urlencoded",
+ "futures",
+ "http-body-util",
+ "ingest_engine",
+ "opentelemetry-proto",
+ "otlp",
+ "planner",
+ "prometheus_http",
+ "prometheus_remote_write",
+ "prost",
+ "query_engine",
+ "reqwest",
+ "self_instrumentation",
+ "serde_json",
+ "snap",
+ "storage_engine",
+ "tokio",
+ "tonic",
+ "tower 0.5.3",
+ "tracing",
+ "tracing-subscriber",
+ "victoriametrics_remote_write",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2879,6 +2916,7 @@ version = "0.1.0"
 dependencies = [
  "asap-collector-contract",
  "asap-collector-otlp",
+ "axum",
  "bytes",
  "flate2",
  "http-body-util",
@@ -2886,10 +2924,12 @@ dependencies = [
  "opentelemetry-proto",
  "prometheus_remote_write",
  "prost",
+ "self_instrumentation",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "tonic",
+ "tracing",
 ]
 
 [[package]]
@@ -3111,6 +3151,7 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3118,11 +3159,14 @@ name = "prometheus_remote_write"
 version = "0.1.0"
 dependencies = [
  "ahash",
+ "axum",
  "hashbrown 0.15.5",
  "ingest_engine",
  "prost",
+ "self_instrumentation",
  "snap",
  "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
@@ -4380,6 +4424,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "victoriametrics_remote_write"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "ingest_engine",
  "prometheus_remote_write",
  "prost",

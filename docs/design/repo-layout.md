@@ -39,17 +39,20 @@ speeds up incremental builds.
 ```text
 ASAPQuery-backend/
 ├── Cargo.toml                    # workspace
+├── bins/
+│   └── asapdb-server/            # package asapdb_server: main (executable data_plane), PlanInstaller, status/ready/watermark/metrics routes, wiring
+├── integration-tests/            # package integration_tests: end-to-end tests (tests/), workloads, the crate-graph check
 ├── crates/
 │   ├── adapters/
 │   │   ├── ingestion-adapter/    # prometheus-remote-write, victoriametrics-remote-write, otlp, file-ingest
 │   │   └── query-adapter/        # prometheus-http, clickhouse-http, fallback clients
 │   ├── planner/                  # workload → asap-planner → InstallablePlan
-│   ├── data-plane/               # the binary crate (Cargo.toml, src/, tests/, examples/): CLI, PlanInstaller, HTTP routes, /metrics, wiring
+│   ├── data-plane/               # a grouping folder, no package of its own
 │   │   ├── ingest-engine/        # package ingest_engine: ingest shards, push pipelines, asap-executor ingestion
 │   │   ├── storage-engine/       # package storage_engine: view and raw-data stores: hot tier, segments, persistence, codecs
 │   │   └── query-engine/         # package query_engine: planned queries over the stores, result cache
 │   ├── common/                   # the types with no single owner (see Boundaries)
-│   ├── self-instrumentation/     # the backend's own measurements (data-plane renders /metrics)
+│   ├── self-instrumentation/     # the backend's own measurements and their /metrics text
 │   └── benchmarks/               # the backend alone: micro/ (benchmark binaries), scripts/ (profiling)
 ├── eval/                         # cross-system experiments for the paper
 │   ├── baselines/<system>/       # compared systems that run as their own service (compose files)
@@ -67,31 +70,40 @@ ASAPQuery-backend/
 ### Names
 
 Each directory is one crate (`crates/benchmarks` is not a crate: its micro
-benchmarks build as examples of `data-plane`). Folders use hyphens
-(`crates/data-plane`); package names use underscores (`data_plane`), as Rust
-identifiers need. A package is named after its folder, hyphens as
+benchmarks build as examples of `asapdb-server`; `crates/data-plane` is a
+grouping folder of the three engines). Folders use hyphens
+(`bins/asapdb-server`); package names use underscores (`asapdb_server`), as
+Rust identifiers need. A package is named after its folder, hyphens as
 underscores (`crates/data-plane/ingest-engine` is `ingest_engine`); the
 crate-graph test checks it.
 
-- **`crates/adapters/`** holds the protocol edges, which know a wire format
-  and nothing of an engine: `ingestion-adapter/` decodes what is written,
-  `query-adapter/` parses queries, writes responses and holds the fallback
-  clients.
+- **`crates/adapters/`** holds the protocol edges: `ingestion-adapter/`
+  decodes what is written and serves its ingest route over the ingest
+  engine, `query-adapter/` parses queries, writes responses, serves its
+  query routes over the query engine and holds the fallback clients. Each
+  adapter exports a `router(...)` over a state holding only the engine
+  handle it needs.
 - **`crates/planner`** is the integration layer that imports ASAPPlanner
   (`asap-planner`, a pinned git dependency) as a library. Planning is
   ASAPPlanner's; this crate only builds the workload and deployment inputs,
   calls `plan_installable` and hands the plan on.
-- **`crates/data-plane`** holds the binary crate at its top (its `Cargo.toml`,
-  `src/`, `tests/` and `examples/`), and the engines it assembles into one
-  process (`ingest-engine`, `storage-engine`, `query-engine`) as sibling
-  folders beside them. The binary's sources stay in the crate's own `src/`,
-  so they never share a folder with an engine crate.
+- **`bins/asapdb-server`** is the server: `main` (flags, the storage,
+  engines and adapters built, their routers merged and served), the
+  ordered install of both engines with rollback (`PlanInstaller`), and its
+  own routes (status, readiness, the event-time barrier, `/metrics`). Its
+  small library (`DataPlane`, `router`) is what the end-to-end tests build.
+- **`crates/data-plane`** groups the engines assembled into one process
+  (`ingest-engine`, `storage-engine`, `query-engine`).
+- **`integration-tests`** holds the end-to-end tests, their workloads and the
+  crate-graph check, as a crate (a root `tests/` would not compile under a
+  virtual manifest). The test of the executable's shutdown stays in
+  `bins/asapdb-server/tests`, since only its own package can run its binary.
 - **`self-instrumentation`, not `metrics` or `telemetry`.** In a time-series
   database, "metrics" are the data users write. "Telemetry" is also user
   data here (OTLP is OpenTelemetry). The crate holds the backend's
   measurements of itself.
-- **`data-plane`**'s binary keeps the crate's name until a product name is
-  decided (`[[bin]] name` can change it without moving code).
+- **`asapdb-server`**'s executable keeps the name `data_plane` until the
+  rename step (`[[bin]] name`).
 - **No `utils` crate.** A type or helper lives in the crate that owns its
   contract, and its users depend on that crate: the query boundary in
   `query_engine`, the ingest boundary in `ingest_engine`, series ids and
@@ -143,20 +155,21 @@ Rules:
 ### Dependency graph
 
 The goal is the fewest dependencies each crate needs. The test
-`crates/data-plane/tests/crate_graph.rs` checks every `[dependencies]` and
+`integration-tests/tests/crate_graph.rs` checks every `[dependencies]` and
 `[dev-dependencies]` edge on every PR, from `cargo metadata`, against these
 rules:
 
 | Role | Crates | May depend on (workspace) | May use pinned external crates |
 |---|---|---|---|
 | Leaves | `common`, `self_instrumentation` | nothing | `common`: at most `asap-types`; `self_instrumentation`: none |
-| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `ingest_engine` (the ingest boundary's types); `prometheus_remote_write` (the shared protobuf wire decoding) | `otlp`: `asap-collector-otlp` only (the OTLP → Prometheus label rules and view-state key names shared with the collector; no planner types) |
-| Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common`; `query_engine` (the query boundary's types) | none |
+| Ingestion adapters (`ingestion_adapter`) | `prometheus_remote_write`, `victoriametrics_remote_write`, `otlp`, `file_ingest` | `common`; `ingest_engine` (the ingest boundary and the installed engine its route hands requests to); `self_instrumentation` (its decode time); `prometheus_remote_write` (the shared protobuf wire decoding and Remote Write replies) | `otlp`: `asap-collector-otlp` only (the OTLP → Prometheus label rules and view-state key names shared with the collector; no planner types) |
+| Query adapters (`query_adapter`) | `prometheus_http`, `clickhouse_http` | `common`; `query_engine` (the query boundary and the engine its routes answer through) | none |
 | Storage engine | `storage_engine` | `common`, `self_instrumentation` | `asap-executor` (it implements `DataStore`) |
 | Engines | `ingest_engine` (ingest engine), `query_engine` (query engine) | `common`, `self_instrumentation`, `storage_engine`; never each other, never an adapter | `asap-executor`; the ingest engine also `asap-collector-contract` |
 | Planner integration | `planner` (`crates/planner`) | `common` | `asap-planner`, `asap-types`, `asap-collector-contract` |
-| Server wiring | `data_plane` | everything | any |
-| Tests (`[dev-dependencies]`) | | the engines and `data_plane` may also use `planner` to plan test workloads; nothing depends on `data_plane` | any |
+| Server | `asapdb_server` (`bins/asapdb-server`) | everything | any |
+| Integration tests | `integration_tests` | everything | any |
+| Tests (`[dev-dependencies]`) | | the engines and `asapdb_server` may also use `planner` to plan test workloads; no crate but `integration_tests` depends on `asapdb_server`, and none on `integration_tests` | any |
 
 `self_instrumentation` is a shared leaf: the storage engine and both engines
 each depend on it directly, not through `storage_engine`. An edge to `storage_engine`
@@ -176,7 +189,8 @@ needed, so the list only shrinks:
   adapter on `query_engine` (`QueryRequest`, `QueryResult`,
   `FallbackClient`), an ingestion adapter on `ingest_engine`
   (`SampleBuilder`, and for `otlp` the collector view metrics). No engine
-  depends on an adapter, and no crate but `data-plane` does. The ingestion
+  depends on an adapter, and no crate but `asapdb-server` (and the
+  integration tests) does. The ingestion
   adapters decode samples into the caller's types (below);
   `victoriametrics-remote-write` reads Remote Write's protobuf
   (zstd-compressed instead of snappy) with `prometheus-remote-write`'s
@@ -184,8 +198,8 @@ needed, so the list only shrinks:
 - The engines do not depend on each other. There is no store trait, and
   no engine trait: each has one implementation, and a trait is added with
   its second implementation (decision 4).
-- Only `data-plane` knows every crate. It builds the stores, hands them to
-  both engines, and owns `PlanInstaller`.
+- Only `asapdb-server` knows every crate. It builds the stores, hands them to
+  both engines, owns `PlanInstaller`, and merges the adapters' routers.
 
 ### Control plane → data plane
 
@@ -194,7 +208,7 @@ query text per DAG root. Today the control plane writes it as a JSON plan
 file, and the data plane installs it at startup with `--plan`. This stays:
 
 ```rust
-// crates/data-plane
+// bins/asapdb-server
 struct PlanInstaller { /* the two engines */ }
 impl PlanInstaller {
     /// Validates the plan and checks that the query engine takes it
@@ -259,16 +273,19 @@ pub use storage_engine::MAX_TIME_MS;
 
 // crates/data-plane/storage-engine
 const MAX_TIME_MS: i64;   // the largest time, either side of the epoch, the data plane takes
+fn wall_clock_ms() -> i64;   // re-exported by query_engine for the query adapters
 ```
 
-The engines are concrete types with inherent methods, called by
-`data-plane`:
+The engines are concrete types with inherent methods, installed by
+`asapdb-server` and called by the adapters' routes:
 
 ```rust
 // crates/data-plane/ingest-engine
 impl IngestEngine { fn install(&self, plan: &InstalledPlan) -> Result<(), InstallError>; }
 impl InstalledPrecompute {   // what `IngestEngine::installed` returns once a plan is installed
     fn try_ingest(&self, samples: Vec<RawSample>) -> Result<Option<SignViolations>, IngestError>;   // Busy: back-pressure
+    async fn ingest_collector_states(&self, metrics: Vec<CollectorViewMetric<&'static Series>>)
+        -> Result<CollectorStateIngestReport, IngestError>;   // ViewIdentity: a metric does not parse
 }
 // crates/data-plane/query-engine
 impl ExecutorQueryEngine {
@@ -301,8 +318,8 @@ query does not copy every series' labels.
 The same holds on the ingest side. An ingest adapter builds no boundary
 batch type: its decoder takes the caller's series and sample types
 (the ingest engine's `SampleBuilder`, which every ingestion adapter's
-decoder builds through). `data-plane` decodes with the ingest engine's
-`InterningSampleBuilder`, which interns each new series into the store's
+decoder builds through). Each ingestion adapter's route decodes with the
+ingest engine's `InterningSampleBuilder`, which interns each new series into the store's
 series table, so a Remote Write or OTLP request decodes straight into the
 ingest engine's samples, with no label copied per sample.
 
@@ -326,7 +343,7 @@ second plan. A retryable install comes with tracker-delivered plans.
 
 ### Routes
 
-`data-plane` serves:
+`asapdb-server` serves its own routes and merges each adapter's router:
 
 - always: `POST /api/v1/write` (Remote Write), `/api/v1/query` and
   `/api/v1/query_range`, `/api/v1/status/asap` (the installed plan and
@@ -340,8 +357,10 @@ second plan. A retryable install comes with tracker-delivered plans.
   (unanswered queries forwarded with `--clickhouse-url`, else refused, in
   forward mode too).
 
-`/metrics` is rendered in `data-plane` (`metrics_endpoint.rs`) from the
-measurements `self-instrumentation` keeps, so `self-instrumentation` stays a leaf.
+`/metrics` is rendered by `self_instrumentation::render_metrics` from the
+measurements it keeps and plain gauges `asapdb-server` reads from the
+engines and stores, so `self-instrumentation` stays a leaf; the server
+mounts the route.
 
 ### Ingestion rules
 
@@ -432,7 +451,7 @@ answer, and the route carries it out:
 | Ingest engine | a new push engine modeled on ASAPQuery's precompute engine | ingest shards + push precompute + the executor's ingestion (docs/design/parallel-precompute.md) | Keep ours, `crates/data-plane/ingest-engine`'s `IngestEngine` |
 | View state | opaque `Arc<dyn Any>` behind a `ViewStore` trait, in memory only, durability deferred | hot tier of decoded windows plus compact on-disk segments | `storage_engine` keeps its own state codecs; no `ViewStore` trait until a second store exists |
 | View id | `(PlanId, PhysicalASAPNodeId)` | the plan file's hash, the refresh group and the node id | Keep it; a `PlanId` in the key comes with a second installed plan. On-disk recovery across plans needs ProjectASAP/ASAPPlanner#1429, as in #935 |
-| Raw data | `RawDataStore` in memory | raw samples in `storage_engine`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `data-plane` |
+| Raw data | `RawDataStore` in memory | raw samples in `storage_engine`'s store, plus optional forward to a raw store | No `RawDataStore` trait; the forward is `PrometheusHttpFallback::forward` plus an ingest tee in `prometheus_remote_write`'s route (`ingest_engine::raw_forward`) |
 | Sketch kernels | move out of `asap-executor` into a shared ASAPPlanner crate (#935's decision 48) | through `asap-executor` and `asap_sketchlib` | No change until that crate exists |
 | Adapters' dependency | the whole engine crate | the engine whose boundary the adapter speaks (`query_engine` or `ingest_engine`) | as in #935; the boundary types live in that engine, by the owner rule |
 | SQL and Query DSL queries | planned and answered from views | ClickHouse SQL planned over tables that are stored metrics; no Query DSL frontend | ClickHouse SQL answered from the plan; Query DSL forwarded |
@@ -445,8 +464,8 @@ answer, and the route carries it out:
    names and shapes, so ASAPQuery's adapters can move here without changes.
 2. **The workload tracker lives in `planner`.** It produces a planning
    input. The query adapters only report each query they receive to it.
-3. **No rename for now.** The binary keeps the `data-plane` name; a product
-   name can be set later with `[[bin]] name`.
+3. **No rename for now.** The executable keeps the `data_plane` name; a
+   product name can be set later with `[[bin]] name`.
 4. **A trait is added with its second implementation.** `FallbackClient` has
    two (Prometheus, ClickHouse), called through `dyn` per
    forwarded request. The engines and stores have one each, so they are

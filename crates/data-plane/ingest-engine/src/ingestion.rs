@@ -2299,7 +2299,7 @@ impl WallClock {
     /// time now, stopped, so a pause under load between their writes is
     /// never taken for an idle stream.
     pub fn stopped() -> Self {
-        Self::manual(wall_clock_ms())
+        Self::manual(storage_engine::wall_clock_ms())
     }
 
     /// Moves a manual wall clock to `now_ms`, and its monotonic clock by
@@ -2333,7 +2333,7 @@ impl WallClock {
     pub fn now_ms(&self) -> i64 {
         match &self.0 {
             Some(manual) => manual.wall_ms.load(Ordering::SeqCst),
-            None => wall_clock_ms(),
+            None => storage_engine::wall_clock_ms(),
         }
     }
 
@@ -2350,13 +2350,6 @@ impl WallClock {
             }
         }
     }
-}
-
-/// Milliseconds since the Unix epoch.
-pub fn wall_clock_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

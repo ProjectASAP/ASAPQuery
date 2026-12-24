@@ -15,7 +15,7 @@ FEEDER=$ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources
 patch -p0 -N -s -d "$FEEDER" < "$ASAPQ_BENCH/campaign/paced-feeder-realistic.diff" || true   # already applied: skipped
 (cd "$FEEDER/paced-feeder" && cargo build --release)
 install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/"
-(cd "$ASAPQ_BENCH/backend" && cargo build --release -p planner -p data_plane)
+(cd "$ASAPQ_BENCH/backend" && cargo build --release -p planner -p asapdb_server)
 install -m 0755 "$CARGO_TARGET_DIR/release/data_plane" "$CARGO_TARGET_DIR/release/planner" "$BIN_DIR/"
 if [ "${ASAPQUERY_ENGINE:-0}" = 1 ]; then
   (cd "$ASAPQ_BENCH/ASAPQuery" && cargo build --release -p query_engine_rust --bin query_engine_rust)

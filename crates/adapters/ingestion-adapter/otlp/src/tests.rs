@@ -13,6 +13,7 @@ use proto::resource::v1::Resource;
 type LabelSet = std::collections::BTreeMap<String, String>;
 
 const LIMITS: Limits = Limits {
+    max_compressed_bytes: 32 * 1024 * 1024,
     max_decompressed_bytes: 128 * 1024 * 1024,
     max_points: 1_000_000,
 };

@@ -2,9 +2,9 @@
 
 > **Paths.** This document predates the folder moves of
 > `docs/design/repo-layout.md` and keeps its original paths: `data_plane/` is
-> now `crates/data-plane/`, `control_plane/` is `crates/planner/`,
+> now `bins/asapdb-server/` (its tests in `integration-tests/`), `control_plane/` is `crates/planner/`,
 > `examples/*_bench.rs` are in `crates/benchmarks/micro/` (`remote_write_load.rs`
-> stays in `crates/data-plane/examples/`), the workloads in `examples/` are in
+> stays in `bins/asapdb-server/examples/`), the workloads in `examples/` are in
 > `docs/examples/`, `scripts/profile.sh` and `scripts/tiered_views_cgroup.sh`
 > are in `crates/benchmarks/scripts/`, and `bench/demo/` is split into `eval/`,
 > `eval/demo/` and `deployment/monitoring/`. The data plane's sources are

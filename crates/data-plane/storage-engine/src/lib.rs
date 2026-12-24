@@ -18,4 +18,12 @@ pub mod window_cache;
 /// dropped and a query refused, as Prometheus refuses a time it cannot
 /// represent. Leaves room for any window offset in the store's windows.
 pub const MAX_TIME_MS: i64 = i64::MAX / 4;
+
+/// Milliseconds since the Unix epoch.
+pub fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 pub(crate) mod xor_chunk;

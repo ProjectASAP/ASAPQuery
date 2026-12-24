@@ -4,7 +4,7 @@
 #   crates/benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]
 #
 # Build with symbols first, so frames have names and stacks are whole:
-#   CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p data_plane
+#   CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p asapdb_server
 # Needs `perf` (and perf_event_paranoid <= 1, or root). The flamegraph is
 # drawn with inferno (`inferno-collapse-perf`, `inferno-flamegraph`); without
 # it, with the FlameGraph scripts (`stackcollapse-perf.pl`, `flamegraph.pl`)

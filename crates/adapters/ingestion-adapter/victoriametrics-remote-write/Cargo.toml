@@ -9,6 +9,8 @@ edition.workspace = true
 [dependencies]
 ingest_engine.workspace = true
 prometheus_remote_write.workspace = true
+# `POST /api/v1/import` (`router`).
+axum.workspace = true
 zstd = "0.13"
 # `encode`, for senders and tests.
 prost = "0.13"

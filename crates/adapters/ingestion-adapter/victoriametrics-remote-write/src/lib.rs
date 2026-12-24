@@ -4,12 +4,17 @@
 //! [`Decoder`] decompresses a body and hands the protobuf to
 //! `prometheus_remote_write`'s decoder, so the samples are walked, validated
 //! and built into the caller's types exactly as a Prometheus Remote Write
-//! body's are.
+//! body's are. [`router`] serves `POST /api/v1/import` over the installed
+//! ingest engine.
 
 use std::io::Read;
 
 use ingest_engine::SampleBuilder;
 use prometheus_remote_write::{Limits, RemoteWriteError, KEPT_DECOMPRESSED_BYTES};
+
+mod routes;
+
+pub use routes::{decode_samples, router};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum VictoriaMetricsRemoteWriteError {

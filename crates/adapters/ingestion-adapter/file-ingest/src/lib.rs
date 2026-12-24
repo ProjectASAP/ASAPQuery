@@ -21,12 +21,17 @@
 //!
 //! Rows go to the caller in batches of [`FileSource::batch_size`], in file
 //! order. An error stops the read: the batches already sent stay sent.
+//! [`ingest_file`] ingests a file into the installed ingest engine.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
 use ingest_engine::SampleBuilder;
+
+mod ingest;
+
+pub use ingest::ingest_file;
 
 /// A file to ingest and how its rows become samples.
 #[derive(Debug, Clone, PartialEq)]

@@ -78,7 +78,7 @@ pub struct WindowState {
 /// A view metric whose metadata lacks or misstates the view identity, or
 /// one of whose states has a missing or bad sequence frame: the whole
 /// request is refused.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("metric {metric}: view identity: {reason}")]
 pub struct ViewIdentityError {
     pub metric: String,

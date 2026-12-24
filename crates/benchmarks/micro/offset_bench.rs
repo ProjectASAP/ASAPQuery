@@ -5,18 +5,18 @@
 //!
 //! `offset_bench [SERIES] [RUNS]`
 
-#[path = "../../data-plane/tests/common/mod.rs"]
+#[path = "../../../integration-tests/tests/common/mod.rs"]
 #[allow(dead_code)]
 mod common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use asapdb_server::engine::EngineOptions;
+use asapdb_server::{router, DataPlane};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane::engine::EngineOptions;
-use data_plane::{router, DataPlane};
 use http_body_util::BodyExt;
 use ingest_engine::ingestion::IngestionOptions;
 use planner::plan_workload;

@@ -5,19 +5,17 @@
 //! the time per request. The request is decoded twice first, so the series
 //! are interned and the thread's decoder warm, as in a running data plane.
 //!
-//! `cargo run --release -p data_plane --example collector_state_decode_bench`
+//! `cargo run --release -p asapdb_server --example collector_state_decode_bench`
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use data_plane::remote_write::decode_otlp_samples;
 use otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
 use otlp::proto::common::v1::{any_value, AnyValue, KeyValue};
 use otlp::proto::metrics::v1::{
     metric::Data, Metric, ResourceMetrics, ScopeMetrics, Summary, SummaryDataPoint,
 };
-use prometheus_remote_write::Limits;
 
 /// Counts the heap allocated and its peak.
 struct Counting;
@@ -112,14 +110,15 @@ fn request() -> Vec<u8> {
 /// Decodes `body` until each state has its interned series; the number
 /// of states.
 fn decode(body: &[u8]) -> usize {
-    let limits = Limits {
+    let limits = otlp::Limits {
+        max_compressed_bytes: usize::MAX,
         max_decompressed_bytes: 1 << 30,
-        max_samples: 1 << 24,
-        ..Limits::default()
+        max_points: 1 << 24,
     };
-    let decoded = decode_otlp_samples(body, None, &otlp::LabelOptions::default(), &limits).unwrap();
-    decoded
-        .view_states
+    let decoded =
+        otlp::decode_samples(body, None, &otlp::LabelOptions::default(), &limits).unwrap();
+    ingest_engine::collector::view_states_of(decoded.view_metrics)
+        .unwrap()
         .views
         .iter()
         .flat_map(|view| &view.series)
