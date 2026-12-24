@@ -58,7 +58,8 @@ Start at the view node and hash each node together with the ids of its inputs:
 fn sub_dag_id(node) -> String {
     content_id(
         node.payload with each input replaced by sub_dag_id(input),
-        node.parameters,
+                              // the operator and its arguments, e.g. KLL, 1m windows
+        node.parameters,      // the summary's size parameters (θ), e.g. k = 200
         node.output_schema,
     )
 }
@@ -85,8 +86,9 @@ Nested summaries need no special handling. For `p50(p90(x))`, using a summary
 only for the inner p90 and using one only for the outer p50 are different
 sub-DAGs, so they have different ids.
 
-**Rule:** anything that affects a state must be on its plan node, in the
-operator's arguments or in `parameters`. A setting kept elsewhere, such as a
+**Rule:** anything that affects a state must be on its plan node: in the
+operator's arguments (`payload`) or in the summary's size parameters
+(`parameters`). A setting kept elsewhere, such as a
 hash seed in a runtime's configuration, would be missed by the key.
 `Scan` is identified by its source name. Two deployments with different data
 under one name must not share a store.
