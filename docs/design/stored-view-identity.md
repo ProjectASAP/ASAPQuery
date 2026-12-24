@@ -106,8 +106,14 @@ arguments and parameters are on their plan nodes, so they are already hashed.
 
 **Rule:** anything that affects a state must be on its plan node: in the
 operator's arguments (`payload`) or in the summary's size parameters
-(`parameters`). A setting kept elsewhere, such as a
-hash seed in a runtime's configuration, would be missed by the view id.
+(`parameters`).
+
+**Mergeable states:** states with equal view ids must be mergeable. What decides
+this is on the plan node (summary type and size parameters), except what is fixed
+for every view, such as the summary library's hash function and seeds. Changing
+those must raise `STATE_FORMAT_VERSION`. If they ever differ between views, they
+must move into `parameters`.
+
 `Scan` is identified by its source name. Two deployments with different data
 under one name must not share a store.
 
