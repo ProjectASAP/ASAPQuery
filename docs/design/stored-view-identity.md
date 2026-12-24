@@ -18,7 +18,7 @@ Goals:
 
 - Equal keys always mean the same stored state.
 - A store has one way to look up a view, which also works after a replan.
-- New summary types and operators need no change to the key, because the key is only for coverage and properties that this view can offer.
+- New summary types and operators need no change to the key, because the key hashes the whole sub-DAG.
 
 ## Concepts
 
@@ -26,7 +26,7 @@ Goals:
 - **State:** what is stored for a view for one time interval. It may be a
   summary, an exact accumulator state or a final value.
 - **Identity:** is this the same view? Decided by equality of keys.
-- **Matching/look-up:** can this view answer this query? Decided by comparing the
+- **Matching:** can this view answer this query? Decided by comparing the
   view's properties with the query's requirements.
 
 The key handles identity only.
