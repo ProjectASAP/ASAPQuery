@@ -82,7 +82,7 @@ def fmt(x, digits=3):
 
 
 def autosketch_planning_secs(data):
-    """Search + measured benchmark (sketch-bench/scripts/autosketch_benchmark_time.py)."""
+    """Search + measured benchmark (sketch-bench/scripts/studies/autosketch_benchmark_time.py)."""
     a = data["autosketch"]
     measured = a.get("benchmark_secs_measured")
     return None if measured is None else a["search_secs"] + measured

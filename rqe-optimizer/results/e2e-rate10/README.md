@@ -115,7 +115,7 @@ converts: classic PromQL 12/12, multigroup SQL 8/8, all SQL 8/8 and PromQL
 cargo build --release -p rqe-optimizer --examples
 DIR=rqe-optimizer/results/e2e-rate10; TMP=$(mktemp -d)
 # SAT: the saturation dir of ../autosketch-vs-asap-hydra/README.md, "Reproduce"
-python3 $SKETCH_BENCH/scripts/export_autosketch_eval_table.py --synthetic --samples-per-sec 10 \
+python3 $SKETCH_BENCH/scripts/studies/export_autosketch_eval_table.py --synthetic --samples-per-sec 10 \
     --revision acc2db1 --out $TMP
 for t in classic all multigroup; do
   f=synthetic-templates$t-shared1

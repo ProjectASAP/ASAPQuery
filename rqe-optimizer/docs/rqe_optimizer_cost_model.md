@@ -335,7 +335,7 @@ with `k_D = 1`, roll-ups included.
 ### Instance shape and size law
 
 Each row of the cost table (from
-[`sketch-bench/scripts/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/study_saturation.py))
+[`sketch-bench/scripts/studies/study_saturation.py --phase optimizer-cost`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/studies/study_saturation.py))
 is measured on one instance, at whatever key count the benchmark fed it
 (`measured_keys`). A key is one distinct entry an instance stores exactly,
 such as one group's running sum in an exact accumulator. Turning a row into a

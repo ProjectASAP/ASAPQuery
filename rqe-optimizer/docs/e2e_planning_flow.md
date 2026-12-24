@@ -121,34 +121,35 @@ not an average, since longer samples expose worse cases
 | `target_*` | `accuracy_sla` | Per-family targets from the analysis |
 
 Copying these numbers into `MetricFacts` is **manual**. sketch-bench's
-[`sketch-bench/scripts/recommend_config.py`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/recommend_config.py) reads the same
+[`sketch-bench/scripts/studies/recommend_config.py`](https://github.com/ProjectASAP/sketch-bench/blob/main/scripts/studies/recommend_config.py) reads the same
 file, but it recommends one config per query from the curves; it doesn't write
 facts for the optimizer.
 
-## 3. Measuring the sketches: `sketch-bench/scripts/study_saturation.py`
+## 3. Measuring the sketches: `sketch-bench/scripts/studies/study_saturation.py`
 
 The optimizer reads two things from one directory, `SATURATION_DIR`: the
 saturation curves, for accuracy, and the cost table, for CPU and memory. Both
-come from `sketch-bench/scripts/study_saturation.py`, and its configs are one grid (sketch-bench#174).
+come from `sketch-bench/scripts/studies/study_saturation.py`, and its configs are one grid (sketch-bench#174).
 Run it on a quiet machine. We use CloudLab `clnode109`. Cost and timing runs
 must be the only job on the machine.
 
 ```bash
 (cd $SKETCH_BENCH && cargo build -p aqpbm-cli --release)
+export ASAPBENCH=$SKETCH_BENCH/target/release/asapbench
 D=SATURATION_DIR
 
 # Accuracy grid to N = 1e7, with merge curves (KLL needs them, sketch-bench#158; top-k
 # merges with a heap of m·k and reads its plain curve, sketch-bench#182).
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase accuracy --n-max 1e7 --seeds 3 --jobs 48 \
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase accuracy --n-max 1e7 --seeds 3 --jobs 48 \
     --merge-shards-list 1,4,16,64 --out $D/out_grid_1e7_cost
 
 # Larger N for the points that need it: list them in a CSV with
 # sketch,config,dist,param,cardinality columns.
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase accuracy --n-max 1e9 --seeds 3 --jobs 16 \
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase accuracy --n-max 1e9 --seeds 3 --jobs 16 \
     --points-from points.csv --out $D/out_1e9
 
 # The cost table (serial).
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase optimizer-cost --out $D/optimizer_cost
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase optimizer-cost --out $D/optimizer_cost
 ```
 
 - **Grid:** `--thetas`, `--cardinalities` and `--alphas` set the data shapes,
@@ -174,7 +175,7 @@ python3 $SKETCH_BENCH/scripts/study_saturation.py --phase optimizer-cost --out $
 
 Accuracy runs split cleanly across machines; only the cost table needs a
 machine to itself.
-1. Build sketch-bench's `approxbench` once and copy it, with sketch-bench's
+1. Build ASAPBench's `asapbench` once and copy it, with sketch-bench's
    `scripts/` and `configs/`, to
    each machine. The machines must share the OS and libc.
 2. Give each machine a disjoint set of points: whole families with
@@ -183,7 +184,7 @@ machine to itself.
 3. Concatenate the parts into one run directory:
 
    ```bash
-   python3 $SKETCH_BENCH/scripts/merge_study_parts.py $D/out_grid_1e7_cost part_a/grid part_b/grid
+   python3 $SKETCH_BENCH/scripts/studies/merge_study_parts.py $D/out_grid_1e7_cost part_a/grid part_b/grid
    ```
 
    It refuses a point that appears in two parts and mismatched headers.

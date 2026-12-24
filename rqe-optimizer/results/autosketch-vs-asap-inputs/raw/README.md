@@ -2,7 +2,7 @@
 
 These are the raw approxbench records (gzipped JSONL, one record per
 benchmark run) behind `../saturation/`, from the sketch-bench study on
-asap_sketchlib 0.3.0 run on 2026-10-07 with `sketch-bench/scripts/study_saturation.py`
+asap_sketchlib 0.3.0 run on 2026-10-07 with `sketch-bench/scripts/studies/study_saturation.py`
 (sketch-bench main at the time, with sketch-bench#186's full-cross grid). The curves and
 the cost table in `../saturation/` are reduced from them; the figures read
 only those.

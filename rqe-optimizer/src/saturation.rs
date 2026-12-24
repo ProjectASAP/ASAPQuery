@@ -1,5 +1,5 @@
 //! Sketch accuracy read from the saturation study's error-vs-N curves
-//! (`sketch-bench/scripts/study_saturation.py`, sketch-bench#130, sketch-bench#140) at the number of items a
+//! (`sketch-bench/scripts/studies/study_saturation.py`, sketch-bench#130, sketch-bench#140) at the number of items a
 //! deployment's answer covers. Design decisions: sketch-bench#156.
 //!
 //! The curve is read at the number of items one group receives over the

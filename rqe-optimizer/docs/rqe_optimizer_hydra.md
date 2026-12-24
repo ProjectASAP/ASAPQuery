@@ -257,7 +257,7 @@ them all; `hydra-kll` is measured in that same run, alongside `hydra-cms`,
    contiguous chunks (`sketch-bench/sketch-bench/src/wrappers/mod.rs`); exactness checks
    for CMS, CountSketch and HLL; merge curves for KLL and UnivMon cells.
 7. **Cost table.** Hydra rows in `study_saturation.py` (`SKETCHES`,
-   `OPTIMIZER_FAMILIES`) and `approxbench atomic-costs`: `m_h` (including
+   `OPTIMIZER_FAMILIES`) and `asapbench sketch-bench atomic-costs`: `m_h` (including
    each KLL cell's merge buffer, sketch-bench#191), `c_ins,h` per record at the schema
    width, `c_mrg,h`, and `c_probe,h` per probe at the target grouping.
 8. **Key enumeration.** Benchmark the chosen tracker (§6) at its grouping,

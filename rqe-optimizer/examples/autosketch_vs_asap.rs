@@ -945,7 +945,7 @@ fn evaluate(w: &Workload, runs: usize, weights: &[(&str, f64, f64)], slas: &[f64
     let probes: usize = plan.searches.iter().map(|s| s.probes.len()).sum();
     // The distinct probed (metric, config) pairs and the data shape each is
     // benchmarked on: AutoSketch benchmarks a config once per metric, on that
-    // metric's data. sketch-bench/scripts/autosketch_benchmark_time.py times them.
+    // metric's data. sketch-bench/scripts/studies/autosketch_benchmark_time.py times them.
     let mut probed_configs = BTreeMap::new();
     for s in &plan.searches {
         let r = raqes.iter().find(|r| r.id == s.raqe_id).unwrap();

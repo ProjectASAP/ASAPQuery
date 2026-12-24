@@ -242,7 +242,7 @@ while IFS=$'\t' read -r table target result; do
   target/release/examples/autosketch_vs_asap synthetic --table $DIR/inputs/tables/$table \
       --target $target --runs 3 --no-chosen --saturation-dir $SAT --out $DIR/$result
 done < $DIR/inputs/tables/plan.tsv
-python3 $SKETCH_BENCH/scripts/autosketch_benchmark_time.py --binary $SKETCH_BENCH/target/release/approxbench \
+python3 $SKETCH_BENCH/scripts/studies/autosketch_benchmark_time.py --asapbench $SKETCH_BENCH/target/release/asapbench \
     --out $DIR/autosketch-benchmark-times.json $DIR/synthetic-*-tp95.json
 python3 rqe-optimizer/scripts/plot_autosketch_vs_asap_synthetic.py $DIR
 python3 rqe-optimizer/scripts/plot_autosketch_vs_asap_sla.py $DIR $DIR/synthetic-*-tp95.json

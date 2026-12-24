@@ -23,7 +23,7 @@ latency bounds log-spaced from the tightest feasible bound to the unbounded
 plan's latency, plus a bound at AutoSketch's latency: each method's
 **cost-latency frontier**. AutoSketch-Adapted ignores latency and is one
 point. AutoSketch's planning time is its search **plus its measured
-benchmark**: `sketch-bench/scripts/autosketch_benchmark_time.py` ran approxbench's
+benchmark**: `sketch-bench/scripts/studies/autosketch_benchmark_time.py` ran approxbench's
 accuracy benchmark (1e8 items, exact baseline and scoring) once per distinct
 probed (config, data shape), serially on idle clnode155
 (`autosketch-benchmark-times.json`), and charged it once per probed
@@ -156,22 +156,23 @@ workload: RQEs, streams, targets and data shapes.
 
 ```sh
 (cd $SKETCH_BENCH && cargo build -p aqpbm-cli --release)
+export ASAPBENCH=$SKETCH_BENCH/target/release/asapbench
 # Accuracy grid with merge curves (parallel), then the targeted 1e9 points.
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase accuracy --n-max 1e7 --seeds 3 \
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase accuracy --n-max 1e7 --seeds 3 \
     --jobs 48 --merge-shards-list 1,4,16,64 --out DIR/out_grid_1e7_cost
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase accuracy --n-max 1e9 --seeds 3 \
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase accuracy --n-max 1e9 --seeds 3 \
     --jobs 16 --points-from POINTS.csv --out DIR/out_1e9
 # Cost table, serially on a quiet machine.
-python3 $SKETCH_BENCH/scripts/study_saturation.py --phase optimizer-cost --out DIR/optimizer_cost
+python3 $SKETCH_BENCH/scripts/studies/study_saturation.py --phase optimizer-cost --out DIR/optimizer_cost
 
 # Workload tables and plan.tsv, then the runs.
-python3 $SKETCH_BENCH/scripts/export_autosketch_eval_table.py --synthetic --keep-duplicate-queries --out TABLES
+python3 $SKETCH_BENCH/scripts/studies/export_autosketch_eval_table.py --synthetic --keep-duplicate-queries --out TABLES
 # Or use the committed inputs: TABLES=rqe-optimizer/results/autosketch-vs-asap-inputs/tables,
 # DIR=rqe-optimizer/results/autosketch-vs-asap-inputs/saturation.
 SATURATION_DIR=DIR rqe-optimizer/scripts/run_autosketch_vs_asap_synthetic.sh TABLES run
 # AutoSketch's measured benchmark (serially, on an idle machine; writes
 # benchmark_secs_measured into the results), then the figures.
-python3 $SKETCH_BENCH/scripts/autosketch_benchmark_time.py --binary $SKETCH_BENCH/target/release/approxbench \
+python3 $SKETCH_BENCH/scripts/studies/autosketch_benchmark_time.py --asapbench $SKETCH_BENCH/target/release/asapbench \
     --out OUT/autosketch-benchmark-times.json OUT/synthetic-*.json
 rqe-optimizer/scripts/run_autosketch_vs_asap_synthetic.sh TABLES plot
 ```

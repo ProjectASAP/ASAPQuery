@@ -12,9 +12,9 @@ on its branch, `docs/autosketch-vs-planner-eval`).
 
 The crate moved here from ProjectASAP/sketch-bench, which still measures the
 sketches and exports the tables the runner reads: the saturation study
-(`sketch-bench/scripts/study_saturation.py`), the cost table, and the
-eval-table exporters (`sketch-bench/scripts/export_autosketch_eval_table.py`,
-`sketch-bench/scripts/case_study_tables.py`). Paths written
+(`sketch-bench/scripts/studies/study_saturation.py`), the cost table, and the
+eval-table exporters (`sketch-bench/scripts/studies/export_autosketch_eval_table.py`,
+`sketch-bench/scripts/studies/case_study_tables.py`). Paths written
 `sketch-bench/...` are in that repo, and commands using `$SKETCH_BENCH` run
 from a checkout of it.
 `sketch-bench#N` is an issue or PR there.
@@ -141,7 +141,7 @@ window with a 60 s slide).
 ### Workload tables
 
 `results/autosketch-vs-asap-hydra/inputs/tables/*.json`, from
-`sketch-bench/scripts/export_autosketch_eval_table.py --synthetic`. They are built as RQEs
+`sketch-bench/scripts/studies/export_autosketch_eval_table.py --synthetic`. They are built as RQEs
 directly; no PromQL is parsed. `plan.tsv` lists one run per table. A table
 has `workloads[0].rqes` (one entry per RQE) and `workloads[0].schemas` (each
 multi-grouping metric's labels, cardinalities and skew). An RQE:
@@ -187,7 +187,7 @@ The raw study records are in `autosketch-vs-asap-inputs/raw/`.
 deterministic; planning times depend on the machine.
 
 **Run a new workload.** Write a table in the format above (add templates to
-`SCHEMA_TEMPLATES` in `sketch-bench/scripts/export_autosketch_eval_table.py`, or write the
+`SCHEMA_TEMPLATES` in `sketch-bench/scripts/studies/export_autosketch_eval_table.py`, or write the
 JSON yourself) and run:
 
 ```sh
@@ -198,7 +198,7 @@ target/release/examples/autosketch_vs_asap synthetic --table MY_TABLE.json \
 Leave out `--no-chosen` to keep each plan's `chosen`; add `--weights cpu` or
 `--slas-ms 1000` to run less. A new data shape (θ, K, a) or sketch config not
 on the measured grid needs a new saturation study
-(`sketch-bench/scripts/study_saturation.py`); new windows, intervals, groupings or
+(`sketch-bench/scripts/studies/study_saturation.py`); new windows, intervals, groupings or
 queries on the same shapes do not.
 
 **See how the plan reacts to one change.** `examples/workload_scenarios.rs`
