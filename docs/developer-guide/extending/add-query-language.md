@@ -11,4 +11,4 @@ A new protocol or query frontend.
 - Files to touch.
 - The test that proves it works.
 
-*Written from (ASAPQuery repo unless noted):* docs/03-how-to-guides/development/add-protocol-adapter.md, add-query-language.md
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* docs/03-how-to-guides/development/add-protocol-adapter.md, add-query-language.md

@@ -222,7 +222,7 @@ HTTP queries ─► query workers: one query run per worker thread over
   serial engine read. Inside a run, a node feeding several views runs once
   and each batch reaches every view (one producer, many consumers).
 - Borrowed from the ASAPQuery precompute engine
-  (`asap-query-engine/src/precompute_engine/`): routing by series hash to
+  (`asap-query-engine/src/precompute_engine/` at tag `legacy-asapquery-dec-24-2026`): routing by series hash to
   one worker per shard; a watermark that is the newest applied sample less
   the allowed lateness, combined across workers so that time moves only
   as far as every worker with samples has applied, and workers with no

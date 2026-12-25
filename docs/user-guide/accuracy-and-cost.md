@@ -11,4 +11,4 @@ How wrong an answer can be, and how memory buys accuracy.
 - Memory vs error, measured [from Benchmarking].
 - Tuning for your dashboards.
 
-*Written from (ASAPQuery repo unless noted):* new page; numbers from benchmarks/
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* new page; numbers from benchmarks/

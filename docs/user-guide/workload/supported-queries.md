@@ -11,4 +11,4 @@ Which PromQL and SQL patterns AsapDB answers, and the error type of each.
 - SQL: supported shapes.
 - What is not supported yet.
 
-*Written from (ASAPQuery repo unless noted):* README "Supported Queries"
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* README "Supported Queries"

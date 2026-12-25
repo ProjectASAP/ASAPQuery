@@ -11,4 +11,4 @@ Teach the planner a new query shape.
 - Files to touch.
 - The test that proves it works.
 
-*Written from (ASAPQuery repo unless noted):* planner docs
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* planner docs

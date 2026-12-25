@@ -11,4 +11,4 @@ Use a new summary from asap_sketchlib.
 - Files to touch.
 - The test that proves it works.
 
-*Written from (ASAPQuery repo unless noted):* docs/03-how-to-guides/development/add-new-sketch.md
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* docs/03-how-to-guides/development/add-new-sketch.md

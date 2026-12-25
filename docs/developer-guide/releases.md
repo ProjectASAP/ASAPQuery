@@ -12,4 +12,4 @@ How versions are numbered and shipped.
 - Docker images and crates.
 - Changelog.
 
-*Written from (ASAPQuery repo unless noted):* docs/03-how-to-guides/operations/publishing-docker-images.md
+*Written from (ASAPQuery repo at tag `legacy-asapquery-dec-24-2026` unless noted):* docs/03-how-to-guides/operations/publishing-docker-images.md
