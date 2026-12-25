@@ -18,20 +18,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout backend
-        uses: actions/checkout@v4
-
-      - name: Configure private Cargo dependencies
+      # The token opens the PR, so that MVP CI runs on it (a PR opened with
+      # GITHUB_TOKEN triggers no workflows). Without it, skip with a notice.
+      - name: Check for the automation token
+        id: token
         env:
           ASAP_CI_REPO_TOKEN: ${{ secrets.ASAP_CI_REPO_TOKEN }}
-        run: git config --global url."https://x-access-token:${ASAP_CI_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+        run: |
+          if [ -n "$ASAP_CI_REPO_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ASAP_CI_REPO_TOKEN is not set; skipping the Planner sync, which needs it to open its PR."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v4
 
       - name: Update Planner revision and lockfile
+        if: steps.token.outputs.present == 'true'
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: ./scripts/sync-asapplanner-main.sh
 
       - name: Create or update synchronization PR
+        if: steps.token.outputs.present == 'true'
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.ASAP_CI_REPO_TOKEN }}
