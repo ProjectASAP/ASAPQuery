@@ -17,7 +17,7 @@ are relative to this directory, `$ASAPQ_BENCH`.
 | `demo/live/` | The live demo's helpers: `proxy.py`, `query_load.py`, `accuracy.py`, `compare.py`, `verify.py`, `browse.py`, exporters, and `planner/cost_inputs.json`. |
 | `../deployment/monitoring/` | Prometheus and process-exporter configuration, Grafana provisioning, the comparison dashboard's generator (`grafana/make_dashboard.py`), screenshots, Docker Compose or plain binaries (`run_binaries.sh`). |
 | `workloads/` | Workload manifests. |
-| `campaign/` | Records of the multi-host campaign: workload generators (`gen_*.py`), job queue, scale sweep, reruns, collection and summaries, and `paced-feeder-realistic.diff` (realistic feeder values; `scripts/build.sh` applies it). |
+| `campaign/` | Records of the multi-host campaign: workload generators (`gen_*.py`), job queue, scale sweep, reruns, collection and summaries, and `paced-feeder-realistic.diff` (realistic feeder values, made against tag `legacy-asapquery-dec-24-2026`; `scripts/build.sh` applies it and stops if a hunk fails). |
 
 `demo/live/demo_sequence*.sh`, `demo/live/chain_*.sh`, `demo/live/after_sequence_limits.sh`
 and most of `campaign/` are records of the sequences that were run: they name

@@ -1,7 +1,7 @@
 diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/encode.rs paced-feeder/src/encode.rs
---- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/encode.rs	2026-11-20 20:42:30.113822466 +0000
-+++ paced-feeder/src/encode.rs	2026-11-21 16:31:06.745609522 +0000
-@@ -466,6 +466,7 @@
+--- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/encode.rs
++++ paced-feeder/src/encode.rs
+@@ -390,6 +390,7 @@
              series,
              kind: Kind::Counter,
              seed: 0,
@@ -10,8 +10,8 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
          Workload {
              samples_per_sec: 1,
 diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/table.rs paced-feeder/src/table.rs
---- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/table.rs	2026-11-20 20:42:30.141822796 +0000
-+++ paced-feeder/src/table.rs	2026-11-21 20:49:19.088426624 +0000
+--- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/table.rs
++++ paced-feeder/src/table.rs
 @@ -54,7 +54,154 @@
  #[serde(deny_unknown_fields)]
  struct GaugeValues {
@@ -167,8 +167,8 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
 +    })
  }
  
- #[derive(Deserialize)]
-@@ -67,6 +214,8 @@
+ /// A recording to replay instead of generated values: `steps` values per
+@@ -76,6 +223,8 @@
  #[serde(deny_unknown_fields)]
  struct CounterValues {
      increment: KeySkew,
@@ -177,7 +177,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
  }
  
  /// The metrics of `workloads[0].e2e.metrics` in the table at `path`, in name
-@@ -103,7 +252,7 @@
+@@ -112,7 +261,7 @@
              records.push(Arc::new(metric));
              continue;
          }
@@ -186,7 +186,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
          metrics.push(metric);
          rates.push(rate);
      }
-@@ -148,7 +297,7 @@
+@@ -157,7 +306,7 @@
      })
  }
  
@@ -195,10 +195,14 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
      let kind = spec.get("type").and_then(Value::as_str).unwrap_or_default();
      if kind != "gauge" && kind != "counter" {
          bail!("type `{kind}` is not supported; the feeder generates `gauge`, `counter` and `records` metrics");
-@@ -161,21 +310,77 @@
-         );
+@@ -192,24 +341,81 @@
+                 values: Arc::new(replay.values),
+             },
+             seed: splitmix64(seed ^ fnv1a(name)),
++            realistic: None,
+         };
+         return Ok((metric, spec.samples_per_sec_per_series));
      }
-     let series = series_labels(&spec.labels)?;
 -    let (skew, kind) = if spec.kind == "gauge" {
 +    let sps = spec.samples_per_sec_per_series;
 +    let (skew, kind, real) = if spec.kind == "gauge" {
@@ -279,7 +283,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
      };
      ensure!(
          skew.keys == series.len() as u64,
-@@ -194,6 +399,7 @@
+@@ -228,6 +434,7 @@
          scales,
          kind,
          seed: splitmix64(seed ^ fnv1a(name)),
@@ -287,11 +291,28 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
      };
      Ok((metric, spec.samples_per_sec_per_series))
  }
+@@ -457,14 +664,14 @@
+             "labels": [{"name": "job", "cardinality": 2}],
+             "values": {"replay": {"steps": 3, "values": [1.0, 2.0, 3.0, 10.0, 20.0, 30.0]}},
+         });
+-        let (m, rate) = metric("data", &spec, 7).unwrap();
++        let (m, rate) = metric("data", &spec, 7, &BTreeMap::new()).unwrap();
+         assert_eq!(rate, 10);
+         let seen: Vec<f64> = (0..4).map(|n| m.value(1, n)).collect();
+         assert_eq!(seen, [10.0, 20.0, 30.0, 10.0]);
+         // One value per series and step, no more and no fewer.
+         let mut short = spec.clone();
+         short["values"]["replay"]["values"] = json!([1.0, 2.0]);
+-        assert!(metric("data", &short, 7).is_err());
++        assert!(metric("data", &short, 7, &BTreeMap::new()).is_err());
+     }
+ 
+     #[test]
 diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/workload.rs paced-feeder/src/workload.rs
---- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/workload.rs	2026-11-20 20:42:30.113822466 +0000
-+++ paced-feeder/src/workload.rs	2026-11-21 20:48:57.020163207 +0000
-@@ -66,6 +66,140 @@
-     Counter,
+--- $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/src/workload.rs
++++ paced-feeder/src/workload.rs
+@@ -64,6 +64,140 @@
+     Replay { steps: usize, values: Arc<Vec<f64>> },
  }
  
 +/// Realistic values (2026-11-21, `values.realistic` in the table), in place of
@@ -431,7 +452,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
  #[derive(Debug, Clone)]
  pub struct Metric {
      pub name: String,
-@@ -76,6 +210,8 @@
+@@ -74,6 +208,8 @@
      pub scales: Vec<f64>,
      pub kind: Kind,
      pub seed: u64,
@@ -440,7 +461,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
  }
  
  /// Gauge and counter `metrics` and `records` metrics, sent by one feeder.
-@@ -128,6 +264,7 @@
+@@ -125,6 +261,7 @@
                  pareto_scale,
              },
              seed,
@@ -448,7 +469,7 @@ diff -ru -x target $ASAPQ_BENCH/ASAPQuery/asap-tools/data-sources/paced-feeder/s
          };
          Self {
              samples_per_sec,
-@@ -208,6 +345,9 @@
+@@ -205,6 +342,9 @@
  impl Metric {
      pub fn value(&self, series: usize, sample_index: u64) -> f64 {
          let scale = self.scales[series];
