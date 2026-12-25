@@ -562,6 +562,131 @@ impl OperatorNode {
     }
 }
 
+/// What a free variable fills where an operator reads it: the kind of value a
+/// `Slot` holds, or the rows of a free variable relation of `schema`. A free variable's
+/// declared domain must be of this kind (`MemoGroupError::FreeVariableKindMismatch`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FreeVariableUse<'a> {
+    WindowRange,
+    Reduction,
+    Measure,
+    QuantileLevel,
+    RowCount,
+    Relation(&'a Schema),
+}
+
+impl<C> Operator<C> {
+    /// The free variables this operator's own arguments read: every `Slot::FreeVariable`
+    /// among its fields (`TimeRange.range`, `Limit.n`,
+    /// `Aggregate.reduction`, each measure, `Quantile.q`, `TopK.k`) and a
+    /// `FreeVariableRelation`'s id. Not its children's.
+    ///
+    /// Example: `TimeRange { range: FreeVariable("q5.c0"), .. }` reads `{q5.c0}`;
+    /// a `Join` over a `FreeVariableRelation("triage.Y")` reads nothing
+    /// itself (its right child does).
+    pub fn own_free_variables(&self) -> BTreeSet<FreeVariableId> {
+        self.free_variable_uses()
+            .into_iter()
+            .map(|(free_variable, _)| free_variable.clone())
+            .collect()
+    }
+
+    /// Each free variable this operator's own arguments read, with what it fills.
+    pub(crate) fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
+        use NonASAPOp::*;
+        let Operator::NonASAP(op) = self else {
+            return Vec::new();
+        };
+        let mut uses = Vec::new();
+        match op {
+            FreeVariableRelation { id, schema } => {
+                uses.push((id, FreeVariableUse::Relation(schema)))
+            }
+            TimeRange { range, .. } => uses.extend(
+                range
+                    .free_variable()
+                    .map(|h| (h, FreeVariableUse::WindowRange)),
+            ),
+            Limit { n, .. } => uses.extend(
+                n.iter()
+                    .filter_map(Slot::free_variable)
+                    .map(|h| (h, FreeVariableUse::RowCount)),
+            ),
+            Aggregate {
+                reduction,
+                measures,
+                ..
+            } => {
+                uses.extend(
+                    reduction
+                        .free_variable()
+                        .map(|h| (h, FreeVariableUse::Reduction)),
+                );
+                for measure in measures {
+                    match measure {
+                        Slot::FreeVariable(h) => uses.push((h, FreeVariableUse::Measure)),
+                        Slot::Value(AggIntent::Quantile { q, .. }) => uses.extend(
+                            q.free_variable()
+                                .map(|h| (h, FreeVariableUse::QuantileLevel)),
+                        ),
+                        Slot::Value(AggIntent::TopK { k }) => {
+                            uses.extend(k.free_variable().map(|h| (h, FreeVariableUse::RowCount)))
+                        }
+                        Slot::Value(_) => {}
+                    }
+                }
+            }
+            Scan { .. }
+            | Values { .. }
+            | Filter { .. }
+            | Project { .. }
+            | Join { .. }
+            | SetOp { .. }
+            | Concat { .. }
+            | Dedup { .. }
+            | Sort { .. }
+            | BinaryOp { .. }
+            | SQLWindowFunc { .. }
+            | TimeShift { .. }
+            | TimeRangeCover { .. }
+            | PromqlVectorFromScalar(_)
+            | PromqlRelabel { .. }
+            | PromqlInfoEnrich { .. }
+            | PromqlSeriesSample { .. }
+            | PromqlSubquery { .. } => {}
+        }
+        uses
+    }
+}
+
+impl OperatorNode {
+    /// The free variables the tree under this node reads: every node's own free variables
+    /// (`Operator::own_free_variables`), each shared node visited once.
+    pub fn reads_free_variables(&self) -> BTreeSet<FreeVariableId> {
+        let mut free_variables = BTreeSet::new();
+        let mut visited = HashSet::new();
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            if !visited.insert(node as *const OperatorNode) {
+                continue;
+            }
+            free_variables.extend(
+                node.operator
+                    .free_variable_uses()
+                    .into_iter()
+                    .map(|(free_variable, _)| free_variable.clone()),
+            );
+            pending.extend(
+                node.operator
+                    .children()
+                    .into_iter()
+                    .map(|child| child.as_ref()),
+            );
+        }
+        free_variables
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ir::Slot;
@@ -720,130 +845,5 @@ mod tests {
         for (operator, expected) in table {
             assert_eq!(operator.keeps_input_window(), expected, "{operator:?}");
         }
-    }
-}
-
-/// What a free variable fills where an operator reads it: the kind of value a
-/// `Slot` holds, or the rows of a free variable relation of `schema`. A free variable's
-/// declared domain must be of this kind (`MemoGroupError::FreeVariableKindMismatch`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum FreeVariableUse<'a> {
-    WindowRange,
-    Reduction,
-    Measure,
-    QuantileLevel,
-    RowCount,
-    Relation(&'a Schema),
-}
-
-impl<C> Operator<C> {
-    /// The free variables this operator's own arguments read: every `Slot::FreeVariable`
-    /// among its fields (`TimeRange.range`, `Limit.n`,
-    /// `Aggregate.reduction`, each measure, `Quantile.q`, `TopK.k`) and a
-    /// `FreeVariableRelation`'s id. Not its children's.
-    ///
-    /// Example: `TimeRange { range: FreeVariable("q5.c0"), .. }` reads `{q5.c0}`;
-    /// a `Join` over a `FreeVariableRelation("triage.Y")` reads nothing
-    /// itself (its right child does).
-    pub fn own_free_variables(&self) -> BTreeSet<FreeVariableId> {
-        self.free_variable_uses()
-            .into_iter()
-            .map(|(free_variable, _)| free_variable.clone())
-            .collect()
-    }
-
-    /// Each free variable this operator's own arguments read, with what it fills.
-    pub(crate) fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
-        use NonASAPOp::*;
-        let Operator::NonASAP(op) = self else {
-            return Vec::new();
-        };
-        let mut uses = Vec::new();
-        match op {
-            FreeVariableRelation { id, schema } => {
-                uses.push((id, FreeVariableUse::Relation(schema)))
-            }
-            TimeRange { range, .. } => uses.extend(
-                range
-                    .free_variable()
-                    .map(|h| (h, FreeVariableUse::WindowRange)),
-            ),
-            Limit { n, .. } => uses.extend(
-                n.iter()
-                    .filter_map(Slot::free_variable)
-                    .map(|h| (h, FreeVariableUse::RowCount)),
-            ),
-            Aggregate {
-                reduction,
-                measures,
-                ..
-            } => {
-                uses.extend(
-                    reduction
-                        .free_variable()
-                        .map(|h| (h, FreeVariableUse::Reduction)),
-                );
-                for measure in measures {
-                    match measure {
-                        Slot::FreeVariable(h) => uses.push((h, FreeVariableUse::Measure)),
-                        Slot::Value(AggIntent::Quantile { q, .. }) => uses.extend(
-                            q.free_variable()
-                                .map(|h| (h, FreeVariableUse::QuantileLevel)),
-                        ),
-                        Slot::Value(AggIntent::TopK { k }) => {
-                            uses.extend(k.free_variable().map(|h| (h, FreeVariableUse::RowCount)))
-                        }
-                        Slot::Value(_) => {}
-                    }
-                }
-            }
-            Scan { .. }
-            | Values { .. }
-            | Filter { .. }
-            | Project { .. }
-            | Join { .. }
-            | SetOp { .. }
-            | Concat { .. }
-            | Dedup { .. }
-            | Sort { .. }
-            | BinaryOp { .. }
-            | SQLWindowFunc { .. }
-            | TimeShift { .. }
-            | TimeRangeCover { .. }
-            | PromqlVectorFromScalar(_)
-            | PromqlRelabel { .. }
-            | PromqlInfoEnrich { .. }
-            | PromqlSeriesSample { .. }
-            | PromqlSubquery { .. } => {}
-        }
-        uses
-    }
-}
-
-impl OperatorNode {
-    /// The free variables the tree under this node reads: every node's own free variables
-    /// (`Operator::own_free_variables`), each shared node visited once.
-    pub fn reads_free_variables(&self) -> BTreeSet<FreeVariableId> {
-        let mut free_variables = BTreeSet::new();
-        let mut visited = HashSet::new();
-        let mut pending = vec![self];
-        while let Some(node) = pending.pop() {
-            if !visited.insert(node as *const OperatorNode) {
-                continue;
-            }
-            free_variables.extend(
-                node.operator
-                    .free_variable_uses()
-                    .into_iter()
-                    .map(|(free_variable, _)| free_variable.clone()),
-            );
-            pending.extend(
-                node.operator
-                    .children()
-                    .into_iter()
-                    .map(|child| child.as_ref()),
-            );
-        }
-        free_variables
     }
 }

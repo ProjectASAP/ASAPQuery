@@ -51,7 +51,7 @@ impl Moments {
         } else {
             self.count.saturating_sub(1)
         };
-        (divisor > 0).then(|| self.sum_squared_deviations / divisor as f64)
+        (divisor > 0).then_some(self.sum_squared_deviations / divisor as f64)
     }
 }
 
@@ -96,7 +96,7 @@ impl CoMoments {
         let covariance = self.co_moment / count;
         let left = (self.sum_squared_deviations_left / count).sqrt();
         let right = (self.sum_squared_deviations_right / count).sqrt();
-        (left != 0. && right != 0.).then(|| covariance / left / right)
+        (left != 0. && right != 0.).then_some(covariance / left / right)
     }
 }
 
@@ -723,7 +723,7 @@ mod tests {
             let covariance = self.co_moment / self.count as f64;
             let left = self.left.variance(true)?.sqrt();
             let right = self.right.variance(true)?.sqrt();
-            (left != 0. && right != 0.).then(|| covariance / left / right)
+            (left != 0. && right != 0.).then_some(covariance / left / right)
         }
     }
 
