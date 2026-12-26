@@ -1,6 +1,6 @@
 //! The directory's tests as one binary: linked one per file, each carried
 //! its own copy of every dependency, which outgrew CI's disk.
-//! One file: `cargo test -p asap-integration-tests --test integration <file>::`.
+//! One file: `cargo test -p asap-planner-integration-tests --test integration <file>::`.
 
 mod physical_common;
 mod planning_common;
@@ -10,7 +10,6 @@ mod aggregate;
 mod binary_op;
 mod calibration_terms;
 mod cost_model_1_latency_bounds;
-mod crate_graph;
 mod default_cost_plan_ranking;
 mod deployment_exclusions;
 mod exact_reduce_execution;
