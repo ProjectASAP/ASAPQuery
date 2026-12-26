@@ -1,42 +1,15 @@
 # Troubleshooting and FAQ
 
-Common problems first, starting with "my query is not faster".
+Find your symptom, then the fix.
 
-## My query is not faster
+## By symptom
 
-Look at the `x-asap-execution` header of the response:
+- [Slow queries](slow-queries.md): my query is not faster.
+- [Answer error too large](answer-error-too-large.md): is the answer exact, and how far off can it be?
+- [Wrong or missing results](wrong-or-missing-results.md): data is not arriving, or answers are empty or partial.
+- [Query not supported](query-not-supported.md): a query is refused, always forwarded, or does not plan.
 
-- `forwarded` without `x-asap-forward-reason`: the query text is not one of
-  the workload's queries. The text must match exactly; dashboard variables
-  change it ([Limits in v1](../workload/v1-limits.md)).
-- `forwarded` with `x-asap-forward-reason`: the query is planned, but its
-  window is not stored yet (right after start, or older than the plan
-  keeps) or the run failed. The reason says which.
-- `plan`: AsapDB answered. Check `asap_phase_cpu_seconds_total{phase="query"}`
-  on `/metrics` for its cost.
-
-## Is the answer exact?
-
-Only when the workload's accuracy target for that query is exact
-(`max_error: 0.0`). Otherwise it is within the target, with the target's
-failure probability ([Accuracy targets](../concepts/accuracy-targets.md)).
-A forwarded answer is the other database's.
-
-## Data is not arriving
-
-- Check `/api/v1/status/asap` and `asap_samples_total{outcome=...}`
-  ([Monitoring](../operate/monitoring.md)). `unrouted` means no query of the workload
-  reads the metric; `dropped_future` means the sender's clock is ahead.
-- Remote Write gets 503: an ingest shard's queue holds more than
-  `--max-queued-samples` samples; senders retry. When refreshes fall
-  `--max-precompute-backlog` windows behind, ingestion waits, so the queues
-  fill and the 503s follow.
-- Remote Write gets 400 naming a sample: its value breaks the sign the
-  workload declares for the metric ([Load data](../load-data.md#sign-checks)).
-- The first window after start is skipped unless `--stream-start-ms` is
-  set, so the first answers come one window later.
-- OTLP over gRPC needs `--otlp-grpc-listen`; OTLP and `/api/v1/import` are
-  not served with `--raw-store-url`.
+Each page ends with what to change, or how to file an issue with a repro bundle.
 
 ## FAQ
 

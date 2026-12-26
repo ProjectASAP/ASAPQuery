@@ -1,13 +1,13 @@
-# Plan a workload with asap_planner
+# Inspect plans
 
 `asap_planner` runs the planner's stages on a workload, up to the stage you
 choose, and prints what each stage produced: as text, or as a JSON document
-for the [Plan Viewer](../user-guide/plan-viewer.md). It reports candidates, selection,
+for the [Plan Viewer](#the-plan-viewer). It reports candidates, selection,
 modeled costs and accuracy checks; it does not deploy or execute the plan.
 
 ## Build and run
 
-Run from an up-to-date ASAPPlanner repository root. You need Rust/Cargo,
+Run from the repository root. You need Rust/Cargo,
 a C/C++ toolchain, CMake, and the libclang shared library. HiGHS is built as a
 native dependency; its Rust bindings use libclang.
 
@@ -36,8 +36,13 @@ minutes in a debug build.
 asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3
   [--format text|json] [--verbose] [--out <file>] [--sql-catalog-table <json>]...
   [--cost-inputs <file>] [--deployment-capabilities <file>]
-  [--ignore-accuracy-guarantees] [--plan-file <file>]
+  [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>]
+  [--price-plan <file>] [--search-space-pruning <rule>=on|off]...
 ```
+
+`--report-file`, `--price-plan` and `--search-space-pruning` are for cost
+calibration and for measuring the search; every flag is in the
+[CLI reference](../cli-reference/index.md#asap_planner).
 
 | Option | Meaning |
 | --- | --- |
@@ -73,59 +78,7 @@ and the JSON document's `stage3_plan_selection` has
 ## Deployment capabilities
 
 The `--deployment-capabilities` file is a `DeploymentCapabilities` JSON
-object; an omitted field keeps its default.
-
-`supported_summaries` lists the sketch summary types the deployment builds,
-each with the statistics it reads from them, e.g.
-`[{"summary_type": "KLL", "readouts": ["Quantile"]}]`. Without the file, or
-when the file leaves it out, the planner uses the summary types the
-Planner's executor builds. To plan for a runtime that builds every summary
-type, pass the ready-to-use
-[`every-summary-family.json`](../../tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
-which lists each one with every statistic it answers.
-
-Besides
-`supported_summaries`, `raw_data_retained` and
-`query_time_results_retained`, three fields say what the executor cannot
-do or what the caller rules out:
-
-```json
-{
-  "counter_semantics": {"reset_handling": true, "extrapolation": false},
-  "state_not_mergeable_across_windows": [{"exact": "Counter"}, {"sketch": "KLL"}],
-  "excluded_candidates": [
-    {"timing": "query_time", "operator": "Scan"},
-    {"summary_family": {"sketch": "KLL"}, "sketch_parameter_range": {"kll_k": {"at_most": 1403}}},
-    {"timing": "query_time", "aggregate_measure": "rate"}
-  ]
-}
-```
-
-- `counter_semantics` (default: both `true`): without `extrapolation`, no
-  `rate`, `increase` or `delta` and no `Counter` state is planned;
-  without `reset_handling`, no `rate`, `increase`, `irate` or `resets`
-  and no `Counter` or `IRate` state. One `Counter` state answers both
-  `rate` and `increase`; the earlier names `Rate` and `Increase` are
-  refused.
-- `state_not_mergeable_across_windows` (default none): for each family
-  listed, no tumbling-window chain and no state kept across evaluations;
-  its state is built and finalized within one evaluation.
-- `excluded_candidates` (default none): each entry is a
-  `CandidateExclusion` that rules out every physical candidate matching all
-  the fields it sets: `timing`, `kept_across_evaluations`, `operator`,
-  `per_entity_reduction`, `aggregate_measure` (an `Aggregate` measure's
-  JSON `kind`, e.g. `"rate"` or `"i_rate"`), `summary_family`,
-  `sketch_parameter_range` and `readout` (`{"summary_type": "KLL",
-  "statistic": "Quantile"}`). `aggregate_measure` matches the `Aggregate`
-  only: to rule out the counter state as well, add `{"summary_family":
-  {"exact": "Counter"}}`. An entry that sets no field, or whose fields match
-  no operator in common, is refused.
-
-Stage 2 prints each candidate a capability rules out as
-`ExcludedByDeployment(<source>)`, e.g.
-`ExcludedByDeployment(counter_not_extrapolated)`, or
-`ExcludedByDeployment(excluded_candidates[0])` for the first entry of
-`excluded_candidates`. When no plan is left, Stage 3 names those sources.
+object, described in [Deployment capabilities](../api-reference/formats/deployment-capabilities.md).
 
 ## Stages
 
@@ -193,7 +146,7 @@ status 2).
 ## Inspect the result
 
 With `--format json`, open the document in the
-[Plan Viewer](../user-guide/plan-viewer.md), or read Stage 3 directly:
+[Plan Viewer](#the-plan-viewer), or read Stage 3 directly:
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
@@ -226,3 +179,51 @@ text.
 - **`Unable to find libclang`:** install `libclang-dev`, or point
   `LIBCLANG_PATH` at the directory containing `libclang.so` (a directory, not
   the file name), then re-run the same command.
+
+## The Plan Viewer
+
+The Plan Viewer shows one `asap_planner --format json` document per
+workload: every stage's output and the plan Stage 3 selects. Starting it,
+the examples and planning your own workload are in the user guide's
+[Plan Viewer](../user-guide/plan-viewer.md) page; this section describes
+the panels that show the planner's stages.
+
+### Read the page
+
+From top to bottom:
+
+| Panel | What it shows |
+| --- | --- |
+| Query workload | Each query with its accuracy (`exact`, or `ε=…, δ=…`), latency bound and how often it runs. A line under it counts the candidates per stage. |
+| Data workload | The facts given about each source (series count, sample interval, distinct values per label, …) and the deployment capabilities. |
+| Stage 3 · plans by cost | The selected plan (`✓ selected`) and the plans it beat: valid but costlier, or `✗ invalid` with the reason. Click a plan to draw it in the lanes. |
+| Stage 0 lane | The queries as lowered by the frontends. Data flows bottom-up. |
+| Stage 1 and Stage 2 lanes | The logical candidate, and the physical candidate with each node's timing and cost. |
+| Materialized views | What a deployment would install for the selected plan, one row per Stage 2 node. |
+| Memo | The memo after each step, one tab per step (Stage 0, Pass 1 and two Pass 2 tabs). Each box is a memo group, with its candidates inside. A double border with `✚ new` marks candidates that step added. On the last tab, the selected plan's candidates are green. A group with many candidates shows one count per origin; click a count to list them. |
+
+The Memo panel appears only when the document has a `memo` section.
+
+In the lanes:
+
+- blue nodes are data sources, grey are relational operators and purple are
+  summary operators;
+- a thick border marks a query's result, and `shared ×n` marks a node that n
+  queries read;
+- click a `SummaryTumblingWindowChain` node to unfold its tumbling windows, and click again to fold them.
+
+To follow one query, pick it in **highlight query**: everything it does not
+reach dims, in the lanes and in the Memo. Click a node to see its details;
+click the background to go back. Drag to pan and scroll to zoom.
+
+### When something goes wrong
+
+| Symptom | What to do |
+| --- | --- |
+| `Could not load the planner output: …` | The document is from an older planner; write it again with `asap_planner`. |
+| `Planning failed` with a network error or `HTTP 501` | The page was opened without the server. Start `server.py` and open the address it prints. |
+| The examples don't change after a planner change | Restart the server with `--regenerate`. |
+| No Memo panel | The document has no `memo` section (it was written by an older planner). |
+
+For the document format and the viewer's code, see
+[`tools/planner/dag-viewer/README.md`](../../tools/planner/dag-viewer/README.md).

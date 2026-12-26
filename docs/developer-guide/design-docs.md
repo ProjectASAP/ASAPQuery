@@ -16,6 +16,7 @@ the top.
 | [Parallel precompute](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/parallel-precompute.md) | Implemented | Building views as samples arrive, in parallel over shards |
 | [Tiered view storage](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/tiered-view-storage.md) | Implemented | Memory tier, on-disk segments, read path and memory accounting |
 | [Collector sketch ingest](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/collector-sketch-ingest.md) | Proposal (its header); `--collector-views` implements its core | Views built by the collector and ingested over OTLP |
+| [Planner design docs](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/README.md) | Mixed (each says) | The planner's concepts, architecture, decisions and proposals |
 | [Data plane and demo plan](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/demo-plan.md) | Plan | Ties the three component designs together for the single-server demo |
 
 ## How to propose a design

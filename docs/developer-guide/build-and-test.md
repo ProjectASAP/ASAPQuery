@@ -53,7 +53,7 @@ python3 scripts/ci/verify_metricsql_vendored_baseline.py
 a server built from its router, drives it over its protocols, and compares
 its answers with the Planner's executor run over every raw sample
 (`planner_executor_parity`, among others). The crate-graph test
-(`crate_graph`) checks the [dependency rules](repo-layout.md#dependency-rules).
+(`crate_graph`) checks the [dependency rules](architecture/crate-graph.md).
 
 ## PromQL compliance
 
@@ -61,22 +61,16 @@ There is no PromQL compliance suite in this repository yet. PromQL
 semantics come from the planner's executor (`asap-executor`), which the
 planner's own tests cover.
 
-## Benchmarks before and after a change
+## Benchmarks and profiling
 
-`crates/benchmarks/micro/` holds micro benchmarks, built as examples of
-`asap-data-plane-server`:
-
-```sh
-cargo run --release -p asap-data-plane-server --example ingest_bench -- 10000 300
-```
-
-`crates/benchmarks/scripts/profile.sh` records a flamegraph of a running
-server. Comparisons with other systems are in
-[eval/](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md).
+See [Benchmarks](performance/benchmarks.md) and [Profiling](performance/profiling.md).
 
 ## What CI runs
 
 On every pull request (`.github/workflows/mvp-ci.yml`): `cargo fmt`,
-`cargo check`, `cargo clippy` with warnings denied, `cargo test`, and the
-eval harness's Python unit tests. The Public API workflow checks the
+`cargo check`, `cargo clippy` with warnings denied, `cargo test`, the
+eval harness's Python unit tests, the docs check
+(`python3 scripts/ci/check_docs.py`) and the library guide's example
+(`cargo run -p asap-examples --example plan_a_workload`). Which test
+catches what is in [Testing](testing.md). The Public API workflow checks the
 `public-api.txt` snapshots on every non-draft pull request.

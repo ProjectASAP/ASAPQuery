@@ -1,12 +1,14 @@
-# Architecture
+# Data plane architecture
 
-Planner, plan, data plane: one figure and a code map.
+The data plane: one figure and a code map.
 
-This page is for developers and architects of the backend. It covers what
+This page is for developers and architects of the backend. The whole system
+is in the [overview](overview.md). It covers what
 the backend does and does not decide, the parts of the data plane, how a
 sample and a query move through them, and the code interfaces between
-them. The folder tree, package names and dependency rules are in
-[repo-layout.md](../repo-layout.md).
+them. The folder tree and package names are in
+[repo-layout.md](../repo-layout.md), and the dependency rules in
+[crate-graph.md](crate-graph.md).
 
 ## Figure
 
@@ -35,7 +37,7 @@ samples and query requests, and never changes it.
 | Concern | ASAPPlanner | Backend |
 |---|---|---|
 | Plan search | Stages 1–3 select one `PhysicalASAPDAG` against the cost and accuracy targets | None |
-| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`, with `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` | `asap_data_plane_server::planning` writes it; `PlanInstaller` validates and installs it ([plan-interface.md](../../api-reference/formats/plan-file.md)) |
+| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`, with `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` | `asap_data_plane_server::planning` writes it; `PlanInstaller` validates and installs it ([plan file](../../api-reference/formats/plan-file.md)) |
 | Operators | `asap-executor`: `compile`, `instantiate`, and the `DataStore` trait a run reads through | The ingest engine runs a refresh group's ingestion run per window; the query engine runs a root per evaluation; `asap_storage_engine::Snapshot` implements `DataStore` |
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention and view state key | The storage engine: memory tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how far a query-time `Scan` looks back | The storage engine keeps them by pane while a window still to close or a query-time `Scan` needs them |

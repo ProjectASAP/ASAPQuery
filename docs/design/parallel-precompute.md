@@ -406,7 +406,7 @@ In push mode:
   allowed lateness) is pushed into that window's instance.
 - A sample for a window already sealed is merged into the committed
   window while it is within retention, as on the window path (late
-  samples, `docs/developer-guide/architecture.md`). It is still appended to the raw
+  samples, `docs/developer-guide/architecture/data-plane.md`). It is still appended to the raw
   data if a query-time `Scan` reads its metric.
   `asap_samples_total{outcome="merged_late"}` counts it.
 - Counter states see each series' samples in arrival order. A series is

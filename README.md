@@ -22,7 +22,7 @@ PlanningWorkload (JSON) ──asapdb-cli──> plan.json (InstallablePlan) + re
 The full walk-through is the [quickstart](docs/user-guide/getting-started/quickstart.md).
 These steps run the bundled Example 1 workload
 ([docs/examples/planner-layering-example1.json](docs/examples/planner-layering-example1.json)).
-Writing your own workload will be covered in a forthcoming guide.
+Every field of a workload file is in the [workload file format](docs/api-reference/formats/workload-file.md).
 
 **1. Install.**
 
@@ -70,7 +70,7 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
 | `bins/asapdb-server` | `asapdb-server` executable: runs `asap-data-plane-server`'s startup, binds and serves |
 | `crates/core/asap-data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
-| `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/README.md](crates/core/planner/README.md), [docs/planner/](docs/planner/README.md)) |
+| `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/README.md](crates/core/planner/README.md), [library user guide](docs/library-user-guide/index.md)) |
 | `crates/core/data-plane/asap-ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
 | `crates/core/data-plane/asap-query-engine` | matches queries to the plan, answers them, result cache, fallback |
 | `crates/core/data-plane/asap-storage-engine` | raw samples and views: memory tier, segments, persistence |
@@ -79,18 +79,27 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `crates/adapters/asap-query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
 | `crates/asap-self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
 | `asap-integration-tests` | end-to-end tests and the crate-graph check |
-| `asap-examples` | runnable examples, such as the `remote_write_load` generator |
+| `asap-examples` | runnable examples, such as the `remote_write_load` generator and the library guide's `plan_a_workload` |
 | `tools/planner` | the planner's manual developer tools (DAG viewer, calibration gate, planner benchmark) |
 | `crates/benchmarks` | micro benchmarks and profiling scripts (not a crate) |
 | `eval` | comparisons with other systems and the live demo ([eval/README.md](eval/README.md)) |
 
+## Use the planner as a library
+
+The planner is also a Rust library you can embed: give it a workload and a
+description of your deployment, get back the plan file. Depend on
+`asap-planner` by git tag and call `asap_planner::plan_installable`; the
+[library user guide](docs/library-user-guide/index.md) shows how, with an
+example CI runs (`cargo run -p asap-examples --example plan_a_workload`).
+
 ## Documentation
 
 - [User guide](docs/user-guide/index.md): quickstart, workloads, loading data, querying, operating.
+- [Library user guide](docs/library-user-guide/index.md): embedding the planner in your own program.
 - [CLI reference](docs/cli-reference/index.md): every command and flag, generated from the code.
-- [API reference](docs/api-reference/index.md): the HTTP routes and their replies.
-- [Developer guide](docs/developer-guide/index.md): architecture, repository layout, plan interface, build and test.
-- [docs/design/](docs/design/): per-feature design records.
+- [API reference](docs/api-reference/index.md): the HTTP routes and their replies, and the workload, plan and deployment-capabilities file formats.
+- [Developer guide](docs/developer-guide/index.md): architecture, repository layout, testing, how-tos, debugging.
+- [docs/design/](docs/design/): per-feature design records, the planner's in [docs/design/planner/](docs/design/planner/README.md).
 
 ## Development
 
