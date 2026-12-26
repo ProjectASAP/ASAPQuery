@@ -1,7 +1,7 @@
 //! SQL aggregate-function name catalog: independent, hand-maintained data
 //! mapping a resolved function name to (arity, canonical semantic) --
 //! deliberately pulled out of `asap-frontend-sql::sql::lower_agg_intent`
-//! (issue #225) so the mapping is its own small, independently-testable
+//! (issue ProjectASAP/ASAPPlanner#225) so the mapping is its own small, independently-testable
 //! artifact rather than buried in a hand-written `match`.
 //!
 //! Design lifted from [`tobilg/polyglot`](https://github.com/tobilg/polyglot)'s
@@ -33,11 +33,11 @@
 //!   `lower_agg_intent` (or DataFusion's own physical planner) ever has to
 //!   understand the ClickHouse name itself -- this is what generalizes
 //!   `uniqExact`'s old bespoke `UniqExactRewrite` + `uniq_exact_udaf` pair
-//!   (issue #221): a new builtin that rewrites to an already-handled shape is
+//!   (issue ProjectASAP/ASAPPlanner#221): a new builtin that rewrites to an already-handled shape is
 //!   a new entry in this table, not a new `FunctionRewrite` impl and a new
 //!   stub-`AggregateUDF` constructor -- or [`RewriteKind::PassThrough`] for a
 //!   builtin with no native shape to rewrite to at all (`argMax`/`argMin`,
-//!   issue #232): the call survives unchanged and `lower_agg_intent` handles
+//!   issue ProjectASAP/ASAPPlanner#232): the call survives unchanged and `lower_agg_intent` handles
 //!   the ClickHouse name itself directly.
 //! - [`CLICKHOUSE_SCALAR_BUILTINS`] -- ClickHouse-only *scalar* names
 //!   DataFusion doesn't know at all (`splitByChar`, `toDate`, `match`,
@@ -45,18 +45,18 @@
 //!   [`RewriteKind`] here: unlike an aggregate call, a scalar call already
 //!   lowers generically (`asap-frontend-sql::sql::expr`'s
 //!   `Expr::ScalarFunction` arm), so a stub `ScalarUDF` registered for the
-//!   name is the whole fix (issue #230).
+//!   name is the whole fix (issue ProjectASAP/ASAPPlanner#230).
 //! - [`CLICKHOUSE_WINDOW_BUILTINS`] -- ClickHouse-only *window* names
 //!   DataFusion doesn't know at all (`lagInFrame`, `leadInFrame`). No
 //!   [`RewriteKind`] here either: `asap-frontend-sql::sql::
 //!   lower_window_func_kind` already maps each name directly to its own
 //!   `WindowFuncKind` variant, so a stub `WindowUDF` registered for the name
-//!   is the whole fix (issue #267).
+//!   is the whole fix (issue ProjectASAP/ASAPPlanner#267).
 //!
 //! Generating these tables from a live introspectable source -- ClickHouse's
 //! `system.functions`, DataFusion's own in-process UDF/UDAF registry -- the
 //! way `polyglot`'s `tools/*/extract_functions.py` do, is a deliberately
-//! deferred follow-up (issue #225, item 3: it needs a decision on where such
+//! deferred follow-up (issue ProjectASAP/ASAPPlanner#225, item 3: it needs a decision on where such
 //! extraction tooling would actually run, e.g. whether a live ClickHouse
 //! instance in CI/dev is a given). Until then these are ordinary hand-edited
 //! Rust consts.
@@ -218,17 +218,17 @@ pub enum RewriteKind {
     /// is needed once the call wears DataFusion's own name.
     CountDistinct,
     /// `f(cond)` -> `sum(CASE WHEN cond THEN 1 ELSE 0 END)` -- ClickHouse's
-    /// conditional-count family. Predates per-measure filters (issue #466,
+    /// conditional-count family. Predates per-measure filters (issue ProjectASAP/ASAPPlanner#466,
     /// `Aggregate.filters`); the `-If` combinators' move onto that field is
     /// left for a follow-up, so the indicator sum stays: it lands on the
     /// existing `Sum` path -- including the general non-column-argument
     /// materialization `asap-frontend-sql`'s `lower_aggregate` already does
-    /// for any reducer over an expression (issue #110).
+    /// for any reducer over an expression (issue ProjectASAP/ASAPPlanner#110).
     CountIfToSum,
     /// No native DataFusion aggregate shape to rewrite to at all -- the call
     /// survives unchanged (`ClickHouseBuiltinRewrite` is a no-op for it) and
     /// reaches `lower_agg_intent`, which builds an `AggIntent` directly from
-    /// the ClickHouse name itself. `argMax`/`argMin` (issue #232): a
+    /// the ClickHouse name itself. `argMax`/`argMin` (issue ProjectASAP/ASAPPlanner#232): a
     /// two-column, row-selecting aggregate ("return `arg`'s value from the
     /// row where `val` is maximal") that fits no existing single-column
     /// `AggIntent` reducer shape and has no native DataFusion equivalent to
@@ -280,7 +280,7 @@ pub const CLICKHOUSE_BUILTINS: &[ClickHouseBuiltin] = &[
         rewrite: RewriteKind::CountIfToSum,
     },
     // argMax(arg, val) -- "arg's value from the row where val is maximal".
-    // No native DataFusion aggregate shape to rewrite to (issue #232), so
+    // No native DataFusion aggregate shape to rewrite to (issue ProjectASAP/ASAPPlanner#232), so
     // `lower_agg_intent` builds `AggIntent::Extension` from these directly.
     ClickHouseBuiltin {
         name: "argmax",
@@ -311,7 +311,7 @@ pub const CLICKHOUSE_BUILTINS: &[ClickHouseBuiltin] = &[
 /// end already rejects them explicitly elsewhere (`array_agg`, `grouping`).
 ///
 /// This list exists for one reason: `asap-frontend-sql`'s DataFusion-registry
-/// drift test (issue #225, item 3 -- see
+/// drift test (issue ProjectASAP/ASAPPlanner#225, item 3 -- see
 /// `asap_frontend_sql::sql::catalog_drift`) walks a real `SessionContext`'s
 /// resolved aggregate names and requires every one to be either in
 /// [`NATIVE_FUNCTIONS`], a [`CLICKHOUSE_BUILTINS`] name, or listed here. A
@@ -400,7 +400,7 @@ pub fn lookup_clickhouse_builtin(name: &str) -> Option<&'static ClickHouseBuilti
 /// accepts the name at all -- via a stub `ScalarUDF`, see
 /// `asap-frontend-sql::sql::clickhouse_scalar_builtin_stub_udf` -- the
 /// existing generic lowering already produces a structurally correct node.
-/// No rewrite/semantic classification is needed (issue #230).
+/// No rewrite/semantic classification is needed (issue ProjectASAP/ASAPPlanner#230).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClickHouseScalarBuiltin {
     /// Lowercase function name, matching the name a stub `ScalarUDF` is
@@ -494,7 +494,7 @@ pub struct ClickHouseWindowBuiltin {
 
 /// ClickHouse-only *window* builtin names DataFusion's planner has no native
 /// equivalent for at all -- each needs a stub `WindowUDF` registered so the
-/// planner accepts the call. `lagInFrame`/`leadInFrame` (issue #267) differ
+/// planner accepts the call. `lagInFrame`/`leadInFrame` (issue ProjectASAP/ASAPPlanner#267) differ
 /// from ANSI `LAG`/`LEAD` (which DataFusion's native `lag`/`lead` already
 /// model) by respecting the window frame bounds instead of ignoring them --
 /// conflating the two under one `WindowFuncKind` would make the frame clause
@@ -502,7 +502,7 @@ pub struct ClickHouseWindowBuiltin {
 /// its own catalog entry and its own `WindowFuncKind` variant
 /// (`LagInFrame`/`LeadInFrame`). `WindowFuncKind` itself still has no frame
 /// representation, so the frame-respecting behavior isn't modeled yet either
-/// -- see issue #231.
+/// -- see issue ProjectASAP/ASAPPlanner#231.
 pub const CLICKHOUSE_WINDOW_BUILTINS: &[ClickHouseWindowBuiltin] = &[
     // lagInFrame(x[, offset[, default]]) -- like LAG, but NULL/default past
     // the frame boundary instead of reaching arbitrarily far back.

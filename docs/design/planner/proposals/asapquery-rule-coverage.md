@@ -51,7 +51,7 @@ does not create a new strategy category.
 | Whether a finer grouping can answer a coarser grouping | `RollupStrategy` |
 | Whether tighter accuracy can answer a looser request | `AccuracyReconciliationStrategy` |
 | Whether a larger Top-K result can answer a smaller limit | `TopKLimitReuseStrategy` |
-| Whether and when a summary is materialized | Stage 2 materialization (#509) |
+| Whether and when a summary is materialized | Stage 2 materialization (ProjectASAP/ASAPPlanner#509) |
 | Which window framework implements a range | the physical deployment/window-selection planner |
 | How expired physical state is cleaned up | runtime/storage lifecycle management, not a planner strategy |
 
@@ -59,7 +59,7 @@ Accordingly, ASAPQuery's four collapsible temporal/spatial patterns extend the
 existing semantic-rewrite owner. Temporal and spatial function recognition is
 already front-end lowering into `AggIntent`; sketch compatibility remains in
 `ASAPStrategies`; labels remain in `HydraGroupingStrategy`; and
-materialization decisions belong to Stage 2 materialization (#509). Window
+materialization decisions belong to Stage 2 materialization (ProjectASAP/ASAPPlanner#509). Window
 framework selection is separate physical-planning work. None of these become a
 parallel syntax-oriented `PatternStrategy`.
 

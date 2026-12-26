@@ -1,4 +1,4 @@
-//! `asap-stage0-memo` — #509 Stage 0: the memo groups of the workload's
+//! `asap-stage0-memo` — ProjectASAP/ASAPPlanner#509 Stage 0: the memo groups of the workload's
 //! query roots (a [`Memo`] without candidates). Each node of the queries'
 //! DAGs becomes the group of its expression, found or added by
 //! [`Memo::find_or_add_group`], so identical sub-expressions, within one

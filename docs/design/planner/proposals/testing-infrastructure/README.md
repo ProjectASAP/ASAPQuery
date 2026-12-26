@@ -3,7 +3,7 @@
 > Status: proposal, not implemented. Design decisions are settled
 > (2026-11-15); the tests and infrastructure are tracked in a tracking
 > issue. Audience: planner developers.
-> Companion: [Would these tests have caught the #1207 bugs?](bug-coverage.md)
+> Companion: [Would these tests have caught the ProjectASAP/ASAPPlanner#1207 bugs?](bug-coverage.md)
 
 ## Principles
 
@@ -72,7 +72,7 @@ rule-firing coverage (which rules no test exercises) and mutation testing
   candidate is equivalent to its group's exact expression (frontend AST or
   DataFusion logical plan vs. memo group; a candidate's ASAP rewrite vs.
   the exact form), checked by executing both on small generated data
-  (suggested in #1353).
+  (suggested in ProjectASAP/ASAPPlanner#1353).
 
 ## Tests to add (tracking)
 
@@ -133,7 +133,7 @@ exercises them.
   - Oracle: always-on invariant at each stage boundary (DataFusion checks
     the schema after every optimizer rule).
   - Today: none.
-  - Blocked by: none (#1207 PRs 5–6 have landed).
+  - Blocked by: none (ProjectASAP/ASAPPlanner#1207 PRs 5–6 have landed).
 - **T5 Memo consistency**
   - Tests: expressions in a group agree on schema and properties
     (including `aggregate_coverage`); no two groups with the same
@@ -270,9 +270,9 @@ Logic: everything above plus `asap-stage3-plan-selection::select_plan`
   - Input → output: `crates/core/planner/asap-planner-cli/tests/corpus_snapshots/` corpora →
     selected plan per query.
   - Oracle: stability snapshot.
-  - Today: Stage 3 only; nightly; failing since #1207 stubbed the later
+  - Today: Stage 3 only; nightly; failing since ProjectASAP/ASAPPlanner#1207 stubbed the later
     stages.
-  - To do: re-bless once #1207 lands; decide whether to snapshot each
+  - To do: re-bless once ProjectASAP/ASAPPlanner#1207 lands; decide whether to snapshot each
     stage, not just Stage 3.
   - Blocked by: the golden runner.
 
@@ -285,7 +285,7 @@ Logic: everything above plus `asap-stage3-plan-selection::select_plan`
     `function_rules.rs` tests.
   - Today: 32 hand-written tests of dormant pre-memo code;
     `guarantee/ddsketch.rs` has 0 tests.
-  - Blocked by: none (#1207 is complete); confirm which code is still dormant first.
+  - Blocked by: none (ProjectASAP/ASAPPlanner#1207 is complete); confirm which code is still dormant first.
 - **T14 Composition algebra (`asap-accuracy`: `error_contract`, `logical_edge`, `guarantee`)**
   - Tests: how ε/δ combine.
   - Input → output: generated guarantees → composed guarantee.
@@ -388,7 +388,7 @@ against vacuous tests.
 ## Audit of existing tests
 
 Done 2026-11-13 at `76418c7a7` by reading the code (nothing was run); the
-report is not committed, since it goes stale as #1207 lands, and is re-run
+report is not committed, since it goes stale as ProjectASAP/ASAPPlanner#1207 lands, and is re-run
 when cleanup starts. Each test was classified by subject, oracle, input
 source, entry point, strength, cost and proposed fate, and the report
 listed overlaps, stale tests and ignored tests. Its gaps are items under
@@ -396,7 +396,7 @@ listed overlaps, stale tests and ignored tests. Its gaps are items under
 
 ## Design decisions
 
-All decided (2026-11-15; `case.toml` spec 2026-11-18). #1239 implemented
+All decided (2026-11-15; `case.toml` spec 2026-11-18). ProjectASAP/ASAPPlanner#1239 implemented
 D1, D3, D4 and D28; D2's 5 digits and `--summary` remain.
 
 ### A. Golden content
@@ -408,12 +408,12 @@ D1, D3, D4 and D28; D2's 5 digits and `--summary` remain.
   outside goldens (e.g. behind a debug flag), to match output to logs and
   error messages.
 - **D2 Numbers. Decided: 5 significant digits, compared with a relative
-  tolerance** (revised in #1354). The printer rounds costs and ε/δ to 5
+  tolerance** (revised in ProjectASAP/ASAPPlanner#1354). The printer rounds costs and ε/δ to 5
   significant digits, the precision of AWS cloud prices. The runner parses
   both files and compares numbers with a relative tolerance of about one
   unit in the 5th digit (1e-4), so a value near a rounding boundary does
   not flip the golden; everything else compares exactly. Refactors alone
-  moved costs by up to 3e-11 relative (#1239), which a 12-digit text
+  moved costs by up to 3e-11 relative (ProjectASAP/ASAPPlanner#1239), which a 12-digit text
   comparison would flag.
 - **D3 Exclusions. Decided:** goldens leave out timings, solver statistics
   (gap, node counts), absolute paths and raw ids (D1), as corpus snapshots
@@ -562,7 +562,7 @@ mutations = ["shuffle"]  # rename would break the table-to-metric link
 
 - **D18 Stage 3 determinism. Decided: two kinds of Stage 3 golden.** A
   MILP can return a different plan of equal cost (ties), or stop at a
-  different plan under a time limit or several threads. #1207 PR 6
+  different plan under a time limit or several threads. ProjectASAP/ASAPPlanner#1207 PR 6
   already solves with one thread and zero gap; the tie-break remains.
   - Small cases: one thread, fixed seed, no time limit, solved to proven
     optimality, with a deterministic tie-break (e.g. a tiny penalty
@@ -587,7 +587,7 @@ mutations = ["shuffle"]  # rename would break the table-to-metric link
 ### H. More
 
 - **D22 Pending cases. Decided: no** (revised 2026-11-18). They were for
-  writing T8 cases before #1207 PR 4 implemented the rules; PRs 4–7 have
+  writing T8 cases before ProjectASAP/ASAPPlanner#1207 PR 4 implemented the rules; PRs 4–7 have
   landed. A bug's case is committed in the PR that fixes it.
 - **D23 Whole workload and per query. Decided: both.** Goldens plan the
   whole workload, since sharing is the point; per-query planning stays
@@ -612,7 +612,7 @@ mutations = ["shuffle"]  # rename would break the table-to-metric link
   that generates the corpus. `corpus_snapshots.rs` is then deleted.
   `sketch_plan_snapshots` migrates the same way: each workload becomes
   `tests/goldens/workloads/<name>/`, with its deployment's capabilities
-  as the case's `deployment_capabilities.json` (#1419).
+  as the case's `deployment_capabilities.json` (ProjectASAP/ASAPPlanner#1419).
 
 ## Open questions
 

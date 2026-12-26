@@ -15,7 +15,7 @@ use serde_json::json;
 /// Stage 2 offers that plan; Stage 3 selects a `OneEvaluation` build whose
 /// not-materialized sibling would avoid a second scan.
 #[test]
-#[ignore = "Stage 3 misses the cheaper plan Stage 2 offers (#1142)"]
+#[ignore = "Stage 3 misses the cheaper plan Stage 2 offers (ProjectASAP/ASAPPlanner#1142)"]
 fn exact_coarse_sum_reuses_fine_sum() {
     let related = fuzz_workload("avg_sum_by_instance_region_and_instance", false);
     let mut base = related.clone();
@@ -132,7 +132,7 @@ fn reaches(
 /// copy alone). Execution contexts are one per evaluation grid, so the two
 /// copies run apart and cost 0.0590 + 0.0590 / 2 = 0.0885/s.
 #[test]
-#[ignore = "planner bug: #1385"]
+#[ignore = "planner bug: ProjectASAP/ASAPPlanner#1385"]
 fn slower_repeat_reuses_faster_sum() {
     let related = fuzz_workload("slower_repeat_exact_sum", false);
     let mut base = related.clone();
@@ -152,7 +152,7 @@ fn slower_repeat_reuses_faster_sum() {
 ///
 /// Under the default unit costs both quantiles are exact plans, and no
 /// rule reads the filtered quantile from the by-city exact values
-/// (#1358): the filtered query pays its own scan and sort. The last
+/// (ProjectASAP/ASAPPlanner#1358): the filtered query pays its own scan and sort. The last
 /// assertion pins that; when the rule exists it fails, and should then
 /// expect the reuse.
 #[test]

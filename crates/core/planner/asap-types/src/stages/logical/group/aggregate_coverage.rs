@@ -662,7 +662,7 @@ fn of_summary_agg(build: &ASAPOp<Built<'_>>) -> Result<AggregateCoverage, Covera
 /// passes, so it selects no output rows. Example: `COUNT(*) FILTER (WHERE
 /// service = 's1') GROUP BY service` counts 0 for `s0`; lifted, it would
 /// cover what `COUNT(*) GROUP BY service` covers for `service = 's1'`,
-/// and a rule would answer it by a `Filter` that drops `s0` (#1406).
+/// and a rule would answer it by a `Filter` that drops `s0` (ProjectASAP/ASAPPlanner#1406).
 fn of_aggregate<'m>(
     child: &Built<'m>,
     filter: Option<&Predicate<Built<'m>>>,

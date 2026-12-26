@@ -54,7 +54,7 @@ pub fn resolve_column_ref(col: &ColumnRef, schema: &Schema) -> Result<ColumnId, 
                 // sample value is always numeric, and the labels are keys, not
                 // values. Requiring numeric (rather than "the sole non-ts column
                 // of any type") avoids binding `SampleValue` to a label column in
-                // a `[ts, host:Utf8]`-shaped schema (#70), and still resolves an
+                // a `[ts, host:Utf8]`-shaped schema (ProjectASAP/ASAPPlanner#70), and still resolves an
                 // outer ranking's sort key (`topk(k, sum by (job) (…))`).
                 let numeric: Vec<ColumnId> = (0..schema.fields.len())
                     .filter(|&i| Some(i) != schema.time_index)
@@ -113,7 +113,7 @@ mod tests {
     fn sample_value_does_not_bind_a_label_column() {
         // `[ts:Timestamp, host:Utf8]` has no `value` column and its sole non-ts
         // column is a *label* (Utf8), not a sample value. `SampleValue` must not
-        // bind to it (#70) — resolution fails cleanly instead of picking a label.
+        // bind to it (ProjectASAP/ASAPPlanner#70) — resolution fails cleanly instead of picking a label.
         let s = Schema::with_time_index(
             vec![
                 Field::plain("ts", DataType::Timestamp, false),

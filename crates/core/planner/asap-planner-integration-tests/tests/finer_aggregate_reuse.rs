@@ -43,7 +43,7 @@ fn filtered_sum_costs_little_beyond_the_finer_sums() {
 /// The joint optimum is 0.1963/s: q1 keeps the NYC and SF states of a KLL
 /// by city built over q0's query-time rows.
 #[test]
-#[ignore = "needs #1095's engine: since #1047 P7 Stage 3 has no per-query seed, and the joint search ends at 0.3321/s, above the separate plans' 0.2285/s"]
+#[ignore = "needs ProjectASAP/ASAPPlanner#1095's engine: since ProjectASAP/ASAPPlanner#1047 P7 Stage 3 has no per-query seed, and the joint search ends at 0.3321/s, above the separate plans' 0.2285/s"]
 fn filtered_kll_states_cost_no_more_than_separate_plans() {
     let grouped = format!("SELECT city, {P90} FROM metrics WHERE {WINDOW} GROUP BY city");
     let filtered = format!("SELECT {P90} FROM metrics WHERE {WINDOW} AND city IN ('NYC', 'SF')");

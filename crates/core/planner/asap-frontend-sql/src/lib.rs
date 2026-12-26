@@ -1,6 +1,6 @@
 //! SQL front end: parse + plan (via DataFusion) → the name-based
 //! [`UnresolvedOp`](asap_frontend_common::UnresolvedOp) tree, built directly
-//! (issue #179) → [`resolve_root`].
+//! (issue ProjectASAP/ASAPPlanner#179) → [`resolve_root`].
 //!
 //! Emits the shared front-end tree (`UnresolvedOp` / `UnresolvedScalar`,
 //! name-based [`ColumnRef`](asap_types::ir::scalar::ColumnRef)s) directly, rather
@@ -112,7 +112,7 @@ pub(crate) async fn lower_sql_with_bounds(
     // checks (such as temporal subtraction, whose duration unit the IR cannot
     // represent) surface here as `ResolveDAGError::Schema`.
     let root = resolve_root(&unresolved)?;
-    // #509 Example 2: the L2 and entropy idioms become frequency intents.
+    // ProjectASAP/ASAPPlanner#509 Example 2: the L2 and entropy idioms become frequency intents.
     let root = frequency::recognize_frequency_idioms(&root).unwrap_or(root);
     Ok((root, lowerer.boundary_rows_approximated()))
 }

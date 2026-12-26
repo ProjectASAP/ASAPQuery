@@ -52,8 +52,9 @@ python3 report.py --prep ../prep/seed-862.workload-01.s1000 --run ../runs/w01 \
     --arm-dir backend=../runs/w01-backend2/backend
 ```
 
-`prepare.py` declares `data` non-negative (`values_non_negative`, ASAPPlanner
-#780; its values are Pareto) only when the backend's pinned Planner has #780.
+`prepare.py` declares `data` non-negative (`values_non_negative`,
+ProjectASAP/ASAPPlanner#780; its values are Pareto) only when the backend's
+pinned Planner has it.
 
 # ASAP data plane vs VictoriaMetrics demo
 

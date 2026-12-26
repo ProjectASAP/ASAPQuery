@@ -68,7 +68,7 @@ fn four_threads() -> ParallelismInputs {
     }
 }
 
-/// #509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
+/// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
 /// `topk by (job) (10, sum_over_time(m[1m]))`, both reading one
 /// query-time `OneEvaluation` `TimeRange` over the scan of `m`.
 fn example1() -> InstallablePlan {

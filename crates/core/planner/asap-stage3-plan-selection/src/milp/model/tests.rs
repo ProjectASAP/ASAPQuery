@@ -855,7 +855,7 @@ fn a_materialized_chain_runs_once_and_retains_what_its_consumers_read_back() {
 /// The chain of [`a_materialized_chain_runs_once_and_retains_what_its_consumers_read_back`]:
 /// its $h_v$, in seconds, would be at least 60 or 300 times a read, an
 /// unbounded column with whole-number coefficients that HiGHS's presolve
-/// takes for an integer (#1533). Its selection model holds $h_v$ as a
+/// takes for an integer (ProjectASAP/ASAPPlanner#1533). Its selection model holds $h_v$ as a
 /// share in $[0, 1]$ of the 300 s the longest read needs, and the optimum
 /// still retains 300 s.
 #[test]
@@ -931,7 +931,7 @@ fn retention_is_a_share_of_the_longest_need() {
 /// 30, held as a share of the most any read keeps: in $[0, 1]$, its term
 /// 2 · 30 per unit. Unbounded and in windows (whole numbers), HiGHS's
 /// presolve takes it for an integer and its root reduced-cost fixing steps
-/// through up to 1,024 of its values at every root LP solve (#1533).
+/// through up to 1,024 of its values at every root LP solve (ProjectASAP/ASAPPlanner#1533).
 #[test]
 fn resident_windows_are_a_share_of_the_most_any_read_keeps() {
     let mut memo = empty_memo();

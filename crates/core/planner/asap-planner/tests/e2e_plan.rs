@@ -1,5 +1,5 @@
-//! End-to-end coverage for the library facade (#429) and for plugging a
-//! different optimization pass into it (#430).
+//! End-to-end coverage for the library facade (ProjectASAP/ASAPPlanner#429) and for plugging a
+//! different optimization pass into it (ProjectASAP/ASAPPlanner#430).
 
 use asap_frontend_sql::{lower_sql_dialect, SqlCatalog};
 use asap_planner::PlanningModels;

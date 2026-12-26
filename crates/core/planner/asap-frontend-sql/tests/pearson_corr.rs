@@ -118,7 +118,7 @@ async fn corr_rejects_unrepresented_forms() {
     }
 }
 
-// A `FILTER` clause becomes the measure's own predicate (#466), leaving the
+// A `FILTER` clause becomes the measure's own predicate (ProjectASAP/ASAPPlanner#466), leaving the
 // two inputs untouched.
 #[tokio::test]
 async fn corr_filter_is_a_measure_filter() {

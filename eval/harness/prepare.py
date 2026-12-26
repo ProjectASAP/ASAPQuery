@@ -49,7 +49,7 @@ CAPABILITIES = {
 }
 
 
-# ASAPPlanner #780: `SourceFacts::values_non_negative`. A backend pinned
+# ProjectASAP/ASAPPlanner#780: `SourceFacts::values_non_negative`. A backend pinned
 # before it rejects the field, so the converter declares the gauge's sign
 # only when the backend's Planner has it.
 GAUGE_SIGN_COMMIT = "7565c47e"

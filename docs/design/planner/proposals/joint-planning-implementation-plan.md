@@ -1,6 +1,6 @@
 # Joint Planning Implementation Plan
 
-**Status:** Source migration implemented. The working branch has one candidate-connection production route. The legacy planner, old memo selector, algorithm fallback, and temporary comparison entry points have been removed. Validation evidence was recorded in the workload report (`docs/planner/develop_docs/joint-candidate-workload-evaluation.md`, no longer carried; see git history); current release readiness is tracked by [PR #934 checks](https://github.com/ProjectASAP/ASAPPlanner/pull/934/checks). Source deletion alone does not establish release readiness.
+**Status:** Source migration implemented. The working branch has one candidate-connection production route. The legacy planner, old memo selector, algorithm fallback, and temporary comparison entry points have been removed. Validation evidence was recorded in the workload report (`docs/planner/develop_docs/joint-candidate-workload-evaluation.md`, no longer carried; see git history); current release readiness is tracked by [PR ProjectASAP/ASAPPlanner#934 checks](https://github.com/ProjectASAP/ASAPPlanner/pull/934/checks). Source deletion alone does not establish release readiness.
 
 ## Outcome and scope
 

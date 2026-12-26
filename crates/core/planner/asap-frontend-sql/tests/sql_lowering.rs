@@ -1,7 +1,7 @@
 //! End-to-end SQL → unresolved → resolved operator DAG lowering tests.
 //!
 //! Validates the DataFusion front end: SQL parses + plans, lowers directly to
-//! the name-based `UnresolvedOp` tree (issue #179), and the shared
+//! the name-based `UnresolvedOp` tree (issue ProjectASAP/ASAPPlanner#179), and the shared
 //! `resolve_root` produces the positional, canonical `OperatorNode` DAG (the
 //! same resolver the PromQL path uses). Every node's schema is derived during
 //! resolution, so a successful `lower` already proves schema derivation is
@@ -159,7 +159,7 @@ fn find_aggregate_node(node: &OperatorNode) -> Option<&OperatorNode> {
 
 /// The names of the columns the first `Aggregate`'s reducers read, resolved
 /// against its child's schema, plus whether that child is a materializing
-/// `Project` (issue #110).
+/// `Project` (issue ProjectASAP/ASAPPlanner#110).
 fn reducer_input_names(node: &OperatorNode) -> (Vec<String>, bool) {
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -293,7 +293,7 @@ async fn single_agg_group_by_keeps_key_in_output_schema() {
 async fn count_ranked_topk_is_heavy_hitter() {
     // `ORDER BY COUNT(*) DESC LIMIT k` over a single COUNT aggregate is the one
     // case the heavy-hitter (frequency) sketch is correct for. The shared
-    // `canonicalize` pass (issue #34) promotes it to the canonical two-level
+    // `canonicalize` pass (issue ProjectASAP/ASAPPlanner#34) promotes it to the canonical two-level
     // form: an outer global `TopK` (by: []) over the explicit inner `Count`
     // grouped by `service`.
     let qe = lower(
@@ -329,7 +329,7 @@ async fn count_ranked_topk_is_heavy_hitter() {
 
 #[tokio::test]
 async fn count_ranked_topk_via_alias_is_also_heavy_hitter() {
-    // Regression for #20: aliasing `COUNT(*)` in the ORDER BY used to defeat the
+    // Regression for ProjectASAP/ASAPPlanner#20: aliasing `COUNT(*)` in the ORDER BY used to defeat the
     // SQL front-end gate. The positional `canonicalize` pass now promotes it too,
     // so the aliased and inline forms produce an identical canonical DAG.
     let inline = lower(
@@ -358,7 +358,7 @@ async fn count_ranked_topk_via_alias_is_also_heavy_hitter() {
 }
 
 /// A heavy-hitter sketch ranks every row; a count over only some rows
-/// (#466) stays a generic Sort + Limit: an explicit `FILTER`, and the
+/// (ProjectASAP/ASAPPlanner#466) stays a generic Sort + Limit: an explicit `FILTER`, and the
 /// `IsNotNull` filter `COUNT(col)` gets over a nullable column.
 #[tokio::test]
 async fn filtered_count_ranking_is_not_a_heavy_hitter() {
@@ -429,7 +429,7 @@ async fn distinct_value_reducer_is_rejected_not_dropped() {
 #[tokio::test]
 async fn aggregate_over_an_expression_reduces_a_derived_column() {
     // The canonical `AggIntent` reduces a column, not an arbitrary expression.
-    // `SUM(bytes + 1)` used to be rejected for that reason; since #110 the
+    // `SUM(bytes + 1)` used to be rejected for that reason; since ProjectASAP/ASAPPlanner#110 the
     // expression is materialized as a derived column in a `Project` beneath
     // the aggregate, and reduced there.
     let qe = lower("SELECT SUM(bytes + 1) FROM metrics").await;
@@ -530,7 +530,7 @@ fn join_eq_columns(join: &OperatorNode) -> [usize; 2] {
 
 #[tokio::test]
 async fn join_predicate_disambiguates_shared_column_name() {
-    // Issue #7: `metrics.service = hosts.service` shares a column name across the
+    // Issue ProjectASAP/ASAPPlanner#7: `metrics.service = hosts.service` shares a column name across the
     // join. The qualified refs must bind to two *distinct* positions in the
     // concatenated schema, not collapse onto the first `service`.
     // metrics(ts,service,latency,bytes) ++ hosts(service,region)
@@ -550,7 +550,7 @@ async fn join_predicate_disambiguates_shared_column_name() {
 
 #[tokio::test]
 async fn derived_table_join_disambiguates_via_alias() {
-    // Issue #66: a join over two *derived tables* must bind its keys to distinct
+    // Issue ProjectASAP/ASAPPlanner#66: a join over two *derived tables* must bind its keys to distinct
     // positions. Before the fix the derived output columns lost their qualifier,
     // so `a.service` and `b.service` both fell back to the first bare `service`
     // (col 0) — `service = service`, always true → a silent cross product.
@@ -607,7 +607,7 @@ async fn self_join_disambiguates_via_aliases() {
 
 #[tokio::test]
 async fn qualified_where_over_join_resolves_to_right_side() {
-    // Issue #7 beyond the join key: a WHERE on the *duplicated* column name
+    // Issue ProjectASAP/ASAPPlanner#7 beyond the join key: a WHERE on the *duplicated* column name
     // (`service` exists on both sides) must bind to the qualified side, not the
     // first match. metrics.service = col 1, hosts.service = col 4 → `hosts.service`
     // must resolve to 4. (Unoptimized plan keeps the Filter above the Join — no
@@ -686,7 +686,7 @@ async fn aggregate_over_join_binds_against_concatenated_schema() {
     );
 }
 
-// ── Issue #111: IN / EXISTS subquery predicates become semi / anti joins ────
+// ── Issue ProjectASAP/ASAPPlanner#111: IN / EXISTS subquery predicates become semi / anti joins ────
 //
 // The front end now leaves them as `UnresolvedScalar::{InSubquery, Exists}`
 // filter conjuncts; the shared `canonicalize` pass (run by `resolve_root`)
@@ -857,7 +857,7 @@ async fn window_aggregate_lowers_to_windowfunc() {
     assert_eq!(args, &vec![ScalarExpr::Column(3)], "SUM(bytes) → arg col 3");
 }
 
-// ── Window frames (issue #268) ───────────────────────────────────────────────
+// ── Window frames (issue ProjectASAP/ASAPPlanner#268) ───────────────────────────────────────────────
 
 /// The frame clause must actually reach the IR, not just the display string:
 /// three window frames that differ semantically must lower to different
@@ -986,7 +986,7 @@ async fn groups_frame_is_rejected() {
     assert!(format!("{err}").contains("GROUPS"), "got {err}");
 }
 
-// ── Nested query functions: derived tables / inline views (issue #27) ───────────
+// ── Nested query functions: derived tables / inline views (issue ProjectASAP/ASAPPlanner#27) ───────────
 
 /// Collect every `AggIntent` in the DAG, root-to-leaf (every reachable node,
 /// including operators referenced from scalar positions).
@@ -1009,7 +1009,7 @@ fn all_intents(root: &Rc<OperatorNode>) -> Vec<AggIntent> {
 #[tokio::test]
 async fn derived_table_aggregate_over_aggregate_nests() {
     // `MAX(s)` over a derived table `(SELECT service, SUM(bytes) AS s … GROUP BY
-    // service)` — the SQL counterpart of PromQL function nesting (issue #27).
+    // service)` — the SQL counterpart of PromQL function nesting (issue ProjectASAP/ASAPPlanner#27).
     // Both reductions survive into the canonical DAG: an outer `Max` over
     // the inner `Sum`.
     let qe = lower(
@@ -1365,7 +1365,7 @@ async fn sql_comparisons_and_arithmetic_carry_sql_semantics() {
     );
 }
 
-// ── Issue #115: Quantile / Cardinality carry their input column ─────────────
+// ── Issue ProjectASAP/ASAPPlanner#115: Quantile / Cardinality carry their input column ─────────────
 
 #[tokio::test]
 async fn quantile_carries_its_input_column() {
@@ -1418,8 +1418,8 @@ async fn count_distinct_carries_its_input_column() {
 #[tokio::test]
 async fn quantile_and_count_distinct_over_an_expression_bind_the_derived_column() {
     // A SQL aggregate has no "sample value" to fall back on, so an expression
-    // argument must never reach the canonical DAG as `col: None` (#115).
-    // Since #110 it reaches the canonical DAG as `col: Some(derived)`
+    // argument must never reach the canonical DAG as `col: None` (ProjectASAP/ASAPPlanner#115).
+    // Since ProjectASAP/ASAPPlanner#110 it reaches the canonical DAG as `col: Some(derived)`
     // instead of being rejected.
     for q in [
         "SELECT approx_percentile_cont(bytes * 8, 0.95) FROM metrics",
@@ -1441,7 +1441,7 @@ async fn quantile_and_count_distinct_over_an_expression_bind_the_derived_column(
     }
 }
 
-// ── Issue #111: median / approx_median → the φ=0.5 quantile ─────────────────
+// ── Issue ProjectASAP/ASAPPlanner#111: median / approx_median → the φ=0.5 quantile ─────────────────
 
 #[tokio::test]
 async fn median_lowers_to_the_half_quantile() {
@@ -1474,8 +1474,8 @@ async fn median_is_the_same_intent_as_an_explicit_half_percentile() {
 
 #[tokio::test]
 async fn median_over_an_expression_binds_the_derived_column() {
-    // Was rejected when filed (#111); supported since #110 materialized the
-    // expression. What must still hold is the #115 rule: never `col: None`.
+    // Was rejected when filed (ProjectASAP/ASAPPlanner#111); supported since ProjectASAP/ASAPPlanner#110 materialized the
+    // expression. What must still hold is the ProjectASAP/ASAPPlanner#115 rule: never `col: None`.
     let qe = lower("SELECT median(bytes * 8) FROM metrics").await;
     let (_, measures) = find_aggregate(&qe).expect("expected an Aggregate");
     assert!(
@@ -1484,7 +1484,7 @@ async fn median_over_an_expression_binds_the_derived_column() {
     );
 }
 
-// ── Issue #110: expression GROUP BY (time bucketing) ────────────────────────
+// ── Issue ProjectASAP/ASAPPlanner#110: expression GROUP BY (time bucketing) ────────────────────────
 
 #[tokio::test]
 async fn time_bucketing_group_by_lowers_to_a_derived_key() {
@@ -1545,7 +1545,7 @@ async fn time_bucketing_keeps_the_scan_predicate() {
 
 #[tokio::test]
 async fn a_plain_group_by_inserts_no_projection() {
-    // Queries that lowered before #110 must keep their exact DAG shape — the
+    // Queries that lowered before ProjectASAP/ASAPPlanner#110 must keep their exact DAG shape — the
     // projection appears only when something actually needs materializing.
     for q in [
         "SELECT service, SUM(bytes) FROM metrics GROUP BY service",
@@ -1585,7 +1585,7 @@ async fn a_shared_expression_is_materialized_once() {
     );
 }
 
-// ── Issue #118: multi-level grouping expands into one Aggregate per level ───
+// ── Issue ProjectASAP/ASAPPlanner#118: multi-level grouping expands into one Aggregate per level ───
 
 /// The branches of the first `Concat` along the single-child spine.
 fn merge_branches(node: &OperatorNode) -> &Vec<Rc<OperatorNode>> {
@@ -1719,7 +1719,7 @@ async fn grouping_function_is_rejected() {
 
 #[tokio::test]
 async fn a_non_column_key_inside_a_grouping_set_is_rejected() {
-    // The #110 derived-column machinery covers plain `GROUP BY <expr>`; inside a
+    // The ProjectASAP/ASAPPlanner#110 derived-column machinery covers plain `GROUP BY <expr>`; inside a
     // grouping set the key also has to be reinstatable as a typed null.
     let err = lower_sql(
         "SELECT date_trunc('minute', ts) AS m, SUM(bytes) FROM metrics GROUP BY ROLLUP(m)",
@@ -1735,7 +1735,7 @@ async fn a_non_column_key_inside_a_grouping_set_is_rejected() {
 
 #[tokio::test]
 async fn multi_level_grouping_composes_with_a_derived_reducer_argument() {
-    // #110's materializing Project sits beneath every level's Aggregate.
+    // ProjectASAP/ASAPPlanner#110's materializing Project sits beneath every level's Aggregate.
     let qe = lower("SELECT service, SUM(bytes * 8) FROM metrics GROUP BY ROLLUP(service)").await;
     for b in merge_branches(&qe) {
         let NonASAPOp::Project { child, .. } = op(b) else {
@@ -1784,7 +1784,7 @@ async fn an_ambiguous_passthrough_column_is_rejected_only_when_projecting() {
     assert!(format!("{err}").contains("ambiguous column"), "got {err}");
 }
 
-// ── Issue #111: array_agg is deliberately not an intent (WONTFIX) ───────────
+// ── Issue ProjectASAP/ASAPPlanner#111: array_agg is deliberately not an intent (WONTFIX) ───────────
 
 #[tokio::test]
 async fn array_agg_is_deliberately_rejected() {
@@ -1806,7 +1806,7 @@ async fn array_agg_is_deliberately_rejected() {
     );
 }
 
-// ── ClickHouse identifier case (ClickBench corpus, issue #132) ──────────────
+// ── ClickHouse identifier case (ClickBench corpus, issue ProjectASAP/ASAPPlanner#132) ──────────────
 
 /// ClickHouse identifiers are case-sensitive: a mixed-case column resolves
 /// verbatim under `ClickhouseSQL`, and a case-folded spelling does not. The
@@ -1845,8 +1845,8 @@ async fn clickhouse_identifiers_keep_their_case() {
     lower("SELECT SERVICE FROM metrics").await;
 }
 
-// ── Issue #225: catalog-driven ClickHouse builtins (countIf, generalizing
-// uniqExact from #221) ───────────────────────────────────────────────────
+// ── Issue ProjectASAP/ASAPPlanner#225: catalog-driven ClickHouse builtins (countIf, generalizing
+// uniqExact from ProjectASAP/ASAPPlanner#221) ───────────────────────────────────────────────────
 
 async fn lower_clickhouse(sql: &str) -> Rc<OperatorNode> {
     lower_sql_dialect(sql, &catalog(), SqlDialect::ClickhouseSQL)
@@ -2182,9 +2182,9 @@ async fn project_filter_and_outer_aggregate_preserve_temporal_child() {
 async fn count_if_lowers_to_a_sum_over_a_derived_indicator_column() {
     // ClickHouse's `countIf(cond)` has no DataFusion equivalent at all, so it
     // goes through the same stub-UDAF + catalog-driven `FunctionRewrite`
-    // mechanism `uniqExact` (#221) does — rewritten, before `lower_agg_intent`
+    // mechanism `uniqExact` (ProjectASAP/ASAPPlanner#221) does — rewritten, before `lower_agg_intent`
     // ever runs, to `sum(CASE WHEN cond THEN 1 ELSE 0 END)`. A per-measure
-    // filter (#466) could express it as a filtered `Count` now; that move is
+    // filter (ProjectASAP/ASAPPlanner#466) could express it as a filtered `Count` now; that move is
     // a follow-up, so the indicator sum is still the shape to expect.
     let qe = lower_clickhouse("SELECT countIf(bytes > 100) AS big FROM metrics").await;
     let (by, measures) = find_aggregate(&qe).expect("expected an Aggregate");
@@ -2241,7 +2241,7 @@ async fn count_if_composes_with_group_by() {
     ));
 }
 
-// ── Issue #232: argMax/argMin -- AggIntent::Extension, not a first-class
+// ── Issue ProjectASAP/ASAPPlanner#232: argMax/argMin -- AggIntent::Extension, not a first-class
 // core variant. A repo-wide search (PromQL front end, other SQL dialects,
 // docs) turned up no second deployment model wanting this two-column,
 // row-selecting shape, so per `AggIntent::Extension`'s own "core only grows
@@ -2315,7 +2315,7 @@ async fn arg_max_payload_preserves_both_column_names() {
 #[tokio::test]
 async fn arg_max_rejects_a_non_column_argument() {
     // Same "bare column only" rule as every other reducer (`reducer_col`,
-    // issue #115) -- an expression argument is rejected, not silently
+    // issue ProjectASAP/ASAPPlanner#115) -- an expression argument is rejected, not silently
     // dropped or materialized into the wrong column.
     let err = lower_sql_dialect(
         "SELECT argMax(service, latency * 2) FROM metrics",
@@ -2330,7 +2330,7 @@ async fn arg_max_rejects_a_non_column_argument() {
     );
 }
 
-// ── Issue #267: lagInFrame/leadInFrame get distinct WindowFuncKind variants,
+// ── Issue ProjectASAP/ASAPPlanner#267: lagInFrame/leadInFrame get distinct WindowFuncKind variants,
 // not conflated with ANSI Lag/Lead ──────────────────────────────────────────
 
 #[tokio::test]
@@ -2366,7 +2366,7 @@ async fn lead_in_frame_lowers_to_its_own_kind_not_lead() {
     assert_eq!(*func, WindowFuncKind::LeadInFrame);
 }
 
-/// Issue #184: `NOW()` in a predicate must lower to the timestamp-typed
+/// Issue ProjectASAP/ASAPPlanner#184: `NOW()` in a predicate must lower to the timestamp-typed
 /// `CurrentTimestamp` leaf, not the semantically-opaque function catch-all or
 /// PromQL's Float64 Unix-seconds `EvalTimestamp`.
 #[tokio::test]
@@ -2408,7 +2408,7 @@ async fn coerced_literal_is_folded() {
     );
 }
 
-/// Same for ClickHouse's `now()`, since #184 was raised specifically against
+/// Same for ClickHouse's `now()`, since ProjectASAP/ASAPPlanner#184 was raised specifically against
 /// the ClickHouse dialect.
 #[tokio::test]
 async fn clickhouse_now_in_predicate_lowers_to_current_timestamp() {
@@ -2444,7 +2444,7 @@ async fn current_timestamp_lowers_to_typed_current_timestamp_leaf() {
 }
 
 // A `count` over a non-null input is a plain row count; over a nullable
-// input it keeps SQL's NULL-skipping as the measure's own filter (#466), and
+// input it keeps SQL's NULL-skipping as the measure's own filter (ProjectASAP/ASAPPlanner#466), and
 // only the multi-level grouping path, which cannot carry one, still rejects it.
 #[tokio::test]
 async fn count_null_semantics_become_a_measure_filter() {
@@ -2893,7 +2893,7 @@ async fn distinct_with_derived_sibling() {
     }
 }
 
-// ── Issue #466: per-measure FILTER predicates ─────────────────────────────────
+// ── Issue ProjectASAP/ASAPPlanner#466: per-measure FILTER predicates ─────────────────────────────────
 
 /// The first `Aggregate`'s `filters`, positional against its child.
 fn aggregate_filters(qe: &OperatorNode) -> &[Option<Predicate>] {

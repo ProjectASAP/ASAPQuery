@@ -1,4 +1,4 @@
-//! The pluggable optimization pass (issue #430).
+//! The pluggable optimization pass (issue ProjectASAP/ASAPPlanner#430).
 //!
 //! An [`OptimizationPass`] is the whole optimization stage behind one
 //! signature: pre-ASAP IR in, post-ASAP DAG out. The trait deliberately names

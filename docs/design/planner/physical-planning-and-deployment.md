@@ -46,7 +46,7 @@ decided by a `PhysicalPropertiesAssignment`, as the layer contract below states.
 1. **Logical Post-ASAP** (`CandidateLogicalASAPDAGs`) decides what to compute: summary
    families, readouts and sharing. It does not decide placement; timing that a
    realization strategy writes while building a candidate is provisional.
-2. **Materialization** (Stage 2, #509) chooses, for each sub-DAG whose
+2. **Materialization** (Stage 2, ProjectASAP/ASAPPlanner#509) chooses, for each sub-DAG whose
    output may be stored (a `SummaryAgg` or a `MaintainPopulation`), whether
    it is materialized and with which timing and `Lifetime` (`None`,
    `OneEvaluation(medium)` or `AcrossEvaluations(medium)`), and records it in
@@ -248,7 +248,7 @@ Quantile(.5)  Quantile(.99)
 It establishes that KLL with `k=200` is used and that the merge is shared by the
 two readouts. It does not determine when KLL states are built or retained.
 
-**Stage 2 Materialization (#509)** will choose when states are built and how
+**Stage 2 Materialization (ProjectASAP/ASAPPlanner#509)** will choose when states are built and how
 long they are retained, using workload demand, window/freshness requirements
 and supported physical implementations. The runtime selects by
 feasibility and cost after physical compilation. Retained state includes
@@ -312,7 +312,7 @@ the query DAG (which reads the view). *Maintenance* stays materialization's
 word (section 2): it covers
 how state is built, retained, reused and scheduled. A precompute DAG is the
 physical object that maintenance compiles to, so reusing *maintenance* for it
-collapses two layers: Stage 2 materialization (#509) owns maintenance, and
+collapses two layers: Stage 2 materialization (ProjectASAP/ASAPPlanner#509) owns maintenance, and
 `asap_executor::physical_planner` owns the DAGs.
 
 ### Precompute Physical DAG
@@ -619,7 +619,7 @@ absolute interval.
 
 Known limitation: the key is only as good as the coverage it carries. A
 coverage depends on where a filter sits, not only on which rows are
-aggregated (#1494), so one stored state can get two keys.
+aggregated (ProjectASAP/ASAPPlanner#1494), so one stored state can get two keys.
 
 ### Input slots and compilation
 
@@ -867,7 +867,7 @@ The complete example makes the ownership boundary explicit:
 | Stage | KLL example decision |
 | --- | --- |
 | **Logical Post-ASAP DAG** | Use `KLL(k=200)` with shared merge for p50/p99 |
-| **Stage 2 Materialization (#509)** | Maintain 1-minute tumbling windows and reuse them for aligned five-minute queries |
+| **Stage 2 Materialization (ProjectASAP/ASAPPlanner#509)** | Maintain 1-minute tumbling windows and reuse them for aligned five-minute queries |
 | **Materialization** | Record tumbling-window width, query window, freshness and reuse requirements and each node's execution timing |
 | **Physical Plan Compiler** | Lower to native KLL build, merge, and readout operators |
 | **Physical DAG** | Define precompute and query DAGs with typed input/output boundaries |

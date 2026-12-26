@@ -1,6 +1,6 @@
 //! `@ start()` in range queries of different spans, planned together and
 //! run with the Planner's executor: each query's answer equals the answer
-//! of the same query planned alone (#1294).
+//! of the same query planned alone (ProjectASAP/ASAPPlanner#1294).
 
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_planner::{

@@ -59,14 +59,14 @@ evaluations) is offered when the deployment declares
 `query_time_results_retained` in its `deployment_capabilities`: Stage 2 then
 adds query-time `AcrossEvaluations` for a tumbling-window chain that builds
 one new tumbling window per evaluation. Pattern A's shared EH needs window segments shared across
-queries (#628, #634), so A1–A3 do not exist yet. B3's
+queries (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634), so A1–A3 do not exist yet. B3's
 4 kept tumbling windows plus the newest cost 436.59 per second under cost model 1,
 between B2 (3.611) and B1 (654.54).
 
 ## Invariants and tests
 
 **Reading physical properties.** The physical DAG records each node's
-timing and `Lifetime` (#667, #1200). Tests read them through
+timing and `Lifetime` (ProjectASAP/ASAPPlanner#667, ProjectASAP/ASAPPlanner#1200). Tests read them through
 `planner_layering_common::materializing(p, node)` without the lifetime length or
 storage medium (`MaterializedAtIngestion`, `MaterializedAtQueryTime`, `NotMaterialized`), and the materialized
 event-time span through `retention_ms(p, node)`. The IR does not record
@@ -88,12 +88,12 @@ it.
 
 | Invariant | Test | Status |
 |---|---|---|
-| The shared EH yields exactly A1, A2, A3 | `stage2_physical_asap_optimization_a_shared_eh_has_three_materialization_options` | ignored: the shared EH (#628, #634) |
-| At rest, A2 is not generated; A1 and A3 remain | `stage2_physical_asap_optimization_a_at_rest_drops_the_ingestion_time_option` | ignored: the shared EH (#628, #634) |
-| A materialized EH is one build node read by all five queries, priced once | `stage2_physical_asap_optimization_a_materialized_eh_is_built_once_for_all_consumers` | ignored: the shared EH (#628, #634) |
-| A3 costs strictly more than A1 (five builds instead of one: a `Lifetime::None` node is charged per consuming query) | `stage3_plan_selection_a_rebuilding_per_query_costs_more_than_building_once` | ignored: the shared EH (#628, #634) |
-| As given, A1 is the cheapest of the three | `stage3_plan_selection_a_once_adhoc_prefers_the_query_time_eh` | ignored: the shared EH (#628, #634) |
-| Monthly, A2's cost relative to A1 drops: cost(A2)/cost(A1) monthly < as given | `stage3_plan_selection_a_monthly_amortizes_ingestion_time_maintenance` | ignored: the shared EH (#628, #634) |
+| The shared EH yields exactly A1, A2, A3 | `stage2_physical_asap_optimization_a_shared_eh_has_three_materialization_options` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
+| At rest, A2 is not generated; A1 and A3 remain | `stage2_physical_asap_optimization_a_at_rest_drops_the_ingestion_time_option` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
+| A materialized EH is one build node read by all five queries, priced once | `stage2_physical_asap_optimization_a_materialized_eh_is_built_once_for_all_consumers` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
+| A3 costs strictly more than A1 (five builds instead of one: a `Lifetime::None` node is charged per consuming query) | `stage3_plan_selection_a_rebuilding_per_query_costs_more_than_building_once` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
+| As given, A1 is the cheapest of the three | `stage3_plan_selection_a_once_adhoc_prefers_the_query_time_eh` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
+| Monthly, A2's cost relative to A1 drops: cost(A2)/cost(A1) monthly < as given | `stage3_plan_selection_a_monthly_amortizes_ingestion_time_maintenance` | ignored: the shared EH (ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634) |
 
 ### Pattern B
 
@@ -103,7 +103,7 @@ it.
 | Until B3: the tumbling KLL candidate yields B1 and B2, both priced within the 200 ms latency bound (implementer test) | `stage2_physical_asap_optimization_b_tumbling_kll_has_b1_and_b2` | passes |
 | B1 builds at ingestion time; its merge and estimate run at query time | `stage2_physical_asap_optimization_b_b1_builds_at_ingestion_and_merges_at_query_time` | passes |
 | B3 runs nothing at ingestion time | `stage2_physical_asap_optimization_b_b3_keeps_query_time_windows` | passes |
-| The sliding KLL yields exactly ingestion time and query time, kept | `stage2_physical_asap_optimization_b_sliding_kll_has_two_materialization_options` | ignored: sliding windows (#522) |
+| The sliding KLL yields exactly ingestion time and query time, kept | `stage2_physical_asap_optimization_b_sliding_kll_has_two_materialization_options` | ignored: sliding windows (ProjectASAP/ASAPPlanner#522) |
 | Each cost model chooses what its deployment pays for: cost model 1 the whole-window KLL; cost model 2 the exact plan (smallest peak memory); cost model 3 with lowest latency B1 in 256 GB, and the whole-window KLL in 4 GB, where B1 is invalid on peak memory | `stage3_plan_selection_b_cost_models_choose_differently` | passes |
 | Under cost model 3, the Pareto front over peak memory, disk and latency is {exact, whole-window KLL, B1} and B1 is selected; B2 is dominated by the whole-window KLL; least memory selects the exact plan | `stage3_plan_selection_b_pareto_front_over_memory_disk_and_latency` | removed: cost model 3 no longer has a Pareto-front objective |
 

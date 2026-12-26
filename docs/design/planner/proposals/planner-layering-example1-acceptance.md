@@ -17,7 +17,7 @@ whose expectation needs a feature that is not in the stack yet is
 
 ## Scope
 
-| Stage | Doc (#509) | MVP (this spec) |
+| Stage | Doc (ProjectASAP/ASAPPlanner#509) | MVP (this spec) |
 |---|---|---|
 | Query-language frontends | 1 workload `LogicalDAG` | same |
 | Logical ASAP-aware optimization | Pass 1 (3) × identical-expression rule (2) × window-composition rule (3 × 3) = **54** | Pass 1 (3), each with 2 identical-expression candidates and 6 window-composition candidates (Q1's rate and Q2's option in six 10-s tumbling windows, alone or both, each also with a shared scan) = **27**. Sliding windows are not implemented. |
@@ -94,7 +94,7 @@ Invariants:
 Ignored until their feature lands:
 
 * Hydra (`HydraCountMinSketch` over all (job, series) keys, a heap per job) as a third
-  Q2 summary (#605).
+  Q2 summary (ProjectASAP/ASAPPlanner#605).
 
 ## Physical ASAP-aware optimization: 72 candidates
 
@@ -176,7 +176,7 @@ per evaluation, within its 100 ms.
 
 1. **Q2's top-*k* options.** The doc lists "exact, Count-Min + heap, Hydra".
    The planner offers exact, Count-Min + heap and CountSketch + heap; Hydra
-   comes in #605. The tests follow the planner.
+   comes in ProjectASAP/ASAPPlanner#605. The tests follow the planner.
 2. **Count-Min + heap is invalid.** The doc expects the accuracy model to
    judge it. Plan selection admits Count-Min only over weights proven
    non-negative; the workload declares `http_requests_total` a counter

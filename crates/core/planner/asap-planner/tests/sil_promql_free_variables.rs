@@ -174,7 +174,7 @@ async fn a_label_value_set_is_a_semi_join_with_the_free_variable_relation() {
 /// A weighted choice after `offset` is one query per alternative,
 /// each with its own time shift.
 #[tokio::test]
-#[ignore = "needs TimeShift's offset as a slot (#1609)"]
+#[ignore = "needs TimeShift's offset as a slot (ProjectASAP/ASAPPlanner#1609)"]
 async fn an_offset_choice_is_a_time_shift_per_alternative() {
     let p = with_free_variables(
         "q3 EVERY 10s: PROMQL sum(rate(logins_total[5m] offset {5m: 0.5, 1h: 0.5})) REQUIRE EXACT;",

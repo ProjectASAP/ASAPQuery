@@ -1,6 +1,6 @@
 //! The data plane answers exactly what the Planner's executor answers for
 //! the same installed plan and the same raw samples, on public PromQL
-//! workloads: the #509 examples (`docs/examples/`) and the planner's mixed and
+//! workloads: the ProjectASAP/ASAPPlanner#509 examples (`docs/examples/`) and the planner's mixed and
 //! sketch-plan workloads (`tests/workloads/`, copied unchanged from
 //! `tools/planner/dag-viewer/workloads/random-mixed-seed-862/`,
 //! `crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/`

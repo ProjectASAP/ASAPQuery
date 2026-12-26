@@ -94,7 +94,7 @@ pub struct ParallelismError(pub String);
 /// task over view 1 (a per-series KLL over 10 s windows), `BySeries {
 /// copies: 4 }`, built as samples arrive, waiting for no task.
 ///
-/// Its two queries' runs, for #509 Example 1 with raw data kept
+/// Its two queries' runs, for ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept
 /// (`sum by (job) (rate(m[1m]))` and `topk by (job) (10,
 /// sum_over_time(m[1m]))`, both reading the `OneEvaluation` `TimeRange`
 /// node 1 over the scan of `m`), with 4 query workers: a shared task

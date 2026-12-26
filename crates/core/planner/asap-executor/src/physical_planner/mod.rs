@@ -222,7 +222,7 @@ fn compile_internal(
             // A store keeps each window with the span of data it
             // summarizes, so a chain over `TimeShift(s)` is read `s`
             // further back than its readers read it: its windows are
-            // stamped `s` later (#1704).
+            // stamped `s` later (ProjectASAP/ASAPPlanner#1704).
             let (read_window, read_at_ms) = match node.payload.chain_tumbling_window_width_ms() {
                 Some(_) => (stored_chain_read_window(id, &graph)?, None),
                 None => match window_below(id, &graph) {
@@ -844,14 +844,14 @@ fn compile_internal(
                 };
                 // Refreshed: its newest window, `(T - length_ms, T]`. Built
                 // for its readers: the windows they read, whole tumbling
-                // windows, read through the shifts below the chain (#1336).
+                // windows, read through the shifts below the chain (ProjectASAP/ASAPPlanner#1336).
                 // A shift passes its rows through with their own times, so
                 // over `TimeShift(s)` the chain keeps the rows in `(T - o -
                 // s - length_ms, T - o - s]` and stamps each window `s`
                 // later, at an end in `(T - o - length_ms, T - o]`, where the
                 // `TimeRange`s above select it. Refreshed, the ingestion
                 // run's window is the one it builds, whatever the shifts,
-                // stamped `s` later too (#1704).
+                // stamped `s` later too (ProjectASAP/ASAPPlanner#1704).
                 let (read_end_offset_ms, length_ms, built_for_readers) =
                     chain_input_window(id, &graph, "a tumbling-window chain", Some(width_ms))?;
                 let shift_ms = shift_ms_below_chain(&graph, id)
@@ -2496,7 +2496,7 @@ fn stored_chain_read_window(
 /// reads its input through `TimeShift`s ([`shift_ms_below_chain`]): its
 /// wider windows are refreshed at their own phase and grouped from the
 /// epoch, which the narrower windows' shifted stamps do not line up with,
-/// so it is refused rather than answered from the wrong windows (#1704).
+/// so it is refused rather than answered from the wrong windows (ProjectASAP/ASAPPlanner#1704).
 /// Example: 5-minute windows merged from a 1-minute chain over
 /// `TimeShift(5m)`.
 fn refuse_merged_windows_over_a_shift(id: NodeId, graph: &CompileGraph<'_>) -> Result<(), Error> {

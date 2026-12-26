@@ -55,7 +55,7 @@ fn ok(q: &str) -> Rc<OperatorNode> {
 }
 
 /// Every `AggIntent` in the tree. `AggIntent` only ever lives in
-/// `Aggregate.measures`, never in a scalar position (issue #205);
+/// `Aggregate.measures`, never in a scalar position (issue ProjectASAP/ASAPPlanner#205);
 /// `children()` also descends into the operators a scalar position reads.
 fn intents(e: &OperatorNode) -> Vec<AggIntent> {
     let mut out = Vec::new();
@@ -117,7 +117,7 @@ fn corpus_lowering_is_total_and_fully_parseable() {
     );
 
     // Coverage floor (ratchet, not an exact count). The scalar-threshold operand
-    // (#35) unblocked the dominant `<vector> <cmp> <scalar>` shape, taking
+    // (ProjectASAP/ASAPPlanner#35) unblocked the dominant `<vector> <cmp> <scalar>` shape, taking
     // coverage from ~13 to ~863/949. Remaining gaps are un-implemented functions
     // (histogram_*, absent, changes-derivatives-with-scalar, without(), …).
     assert!(
@@ -243,7 +243,7 @@ fn all_targets_missing_core_lowers() {
 fn scalar_threshold_comparisons_lower_to_binaryop_scalar() {
     // ~822/949 corpus queries are `<vector> <cmp> <scalar>`. The numeric
     // threshold is now a `ScalarExpr` operand of the `BinaryOp` (issue
-    // #35) — the single biggest unblock for real alerts.
+    // ProjectASAP/ASAPPlanner#35) — the single biggest unblock for real alerts.
     for q in [
         "prometheus_config_last_reload_successful != 1",
         "increase(prometheus_tsdb_compactions_failed_total[1m]) > 0",
@@ -260,7 +260,7 @@ fn scalar_threshold_comparisons_lower_to_binaryop_scalar() {
 #[test]
 fn absent_function_lowers_to_absent_intent() {
     // `absent(up{job="prometheus"})` — "job missing" alerts. Lowers to the
-    // `Absent` intent (issue #47); the empty→synthesized-sample logic is a
+    // `Absent` intent (issue ProjectASAP/ASAPPlanner#47); the empty→synthesized-sample logic is a
     // post-ASAP concern.
     let qe = ok(r#"absent(up{job="prometheus"})"#);
     assert!(intents(&qe)
@@ -271,9 +271,9 @@ fn absent_function_lowers_to_absent_intent() {
 #[test]
 fn changes_function_body_lowers_to_changes_intent() {
     // `changes(process_start_time_seconds{…}[15m])` — restart-detection. Lowers
-    // to the `Changes` intent (issue #44), NOT aliased to a sample count. The
+    // to the `Changes` intent (issue ProjectASAP/ASAPPlanner#44), NOT aliased to a sample count. The
     // full alert `changes(...) > 2` still needs the scalar-threshold operand
-    // (#35) — pinned by `scalar_threshold_comparisons_are_rejected__GAP`.
+    // (ProjectASAP/ASAPPlanner#35) — pinned by `scalar_threshold_comparisons_are_rejected__GAP`.
     let qe = ok(
         r#"changes(process_start_time_seconds{job=~"prometheus|pushgateway|alertmanager"}[15m])"#,
     );
@@ -290,8 +290,8 @@ fn delta_function_body_lowers_to_delta_intent() {
 #[test]
 fn predict_linear_function_body_lowers_with_horizon() {
     // The canonical "disk will fill in 24h" alert body. `predict_linear` lowers
-    // to `PredictLinear { seconds }` (issue #44); the full `... <= 0 and ...`
-    // alert still needs the scalar operand (#35).
+    // to `PredictLinear { seconds }` (issue ProjectASAP/ASAPPlanner#44); the full `... <= 0 and ...`
+    // alert still needs the scalar operand (ProjectASAP/ASAPPlanner#35).
     let qe = ok(
         r#"predict_linear(node_filesystem_avail_bytes{fstype!~"^(fuse.*|tmpfs|cifs|nfs)"}[3h], 86400)"#,
     );
@@ -305,7 +305,7 @@ fn without_grouping_lowers_to_the_exclusion_form() {
     // `(min without (cpu) (rate(node_cpu_seconds_total{mode="idle"}[1h]))) > 0.8`
     // — `without(...)` groups by every label except the listed ones. The
     // complement isn't enumerated (open usage-derived schema); the excluded
-    // labels are stored and the kept set is runtime-resolved (issue #39).
+    // labels are stored and the kept set is runtime-resolved (issue ProjectASAP/ASAPPlanner#39).
     let qe = ok(r#"(min without (cpu) (rate(node_cpu_seconds_total{mode="idle"}[1h]))) > 0.8"#);
     // Top level is the `> 0.8` comparison; the `min without (cpu)` is its LHS.
     let NonASAPOp::Filter { child: lhs, .. } = qe.expect_non_asap() else {

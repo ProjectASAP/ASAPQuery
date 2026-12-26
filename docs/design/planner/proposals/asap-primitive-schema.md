@@ -16,7 +16,7 @@ The LogicalASAPDAG will share/reuse the NonASAP operator and ScalarExpr nodes in
 | `FinalizeExactAccumulator` | exact accumulator state → value | implemented |
 | `MaintainPopulation` | values → maintained membership (state) | implemented |
 | `EvaluatePopulation` | maintained membership → value | implemented |
-| `SummaryMerge` | state × N → state | implemented (#560: identical schemas); coverage check in #646; rollup with `group_by` |
+| `SummaryMerge` | state × N → state | implemented (ProjectASAP/ASAPPlanner#560: identical schemas); coverage check in ProjectASAP/ASAPPlanner#646; rollup with `group_by` |
 | `SummarySubtract` | state × state → state | reserved |
 | `SummaryDelete` | state → state without one key | reserved |
 | `SummaryJoin` | state × binding rows → value per row | implemented: the per-binding readout of a free variable (§5.8) |
@@ -116,7 +116,7 @@ A node in the physical data will represent the data or summary instance, so a no
 | What does it store? | `definition` (what is computed) + `selection` (which rows were taken) | §4.2.1 |
 | How is it computed? | by the planner, from the memo group's input groups, in one walk that yields both the definition and the selection | §4.2.2 |
 | How expensive is it? | proportional to the few operators directly under the `SummaryAgg`, not to the whole sub-DAG; derived once per memo group | §4.2.3 |
-| What uses it? | merge (in #646), rollup; slice, reuse (planned); subtract (reserved) | §5.6, §5.7 |
+| What uses it? | merge (in ProjectASAP/ASAPPlanner#646), rollup; slice, reuse (planned); subtract (reserved) | §5.6, §5.7 |
 | Where is it in the code? | `GroupProperties::aggregate_coverage`, derived in `stages/logical/group/aggregate_coverage.rs` | §6.6 |
 | What is left out? | the deployment and runtime implementation, e.g. SDS | §4.3 |
 
@@ -607,7 +607,7 @@ Both need the same KLL state, so the planner builds it once (sub-DAG sharing, [P
 
 | Question | Answer |
 |---|---|
-| What comes out? | the same columns, with `state` replaced by the answer: `quantile` Float64 here. Counts and cardinalities are Int64 (Float64 when the state was built per series, `PerEntity`). A top-k evaluation is a `topk` Utf8 field today; #579 changes it to return the selected rows: the partition keys, the item identity columns and a Float64 `value` score |
+| What comes out? | the same columns, with `state` replaced by the answer: `quantile` Float64 here. Counts and cardinalities are Int64 (Float64 when the state was built per series, `PerEntity`). A top-k evaluation is a `topk` Utf8 field today; ProjectASAP/ASAPPlanner#579 changes it to return the selected rows: the partition keys, the item identity columns and a Float64 `value` score |
 | When is it rejected? | the input is not a sketch, or the sketch cannot answer the question. For example, asking a KLL for a cardinality |
 | What is its coverage? | none for now: unlike an exact readout (§5.3), an estimate is not an exact `Aggregate`'s value, so it takes no `Aggregate`'s coverage |
 | State or value? | value. The node carries the evaluation's error bound |
@@ -875,19 +875,19 @@ input groups                       output groups
 | `A` + a KLL with `k = 400` | ✗ | different schema: `k` is part of the state type, so the merge is rejected before coverage is checked | |
 | `(A + B)` + the state of `m[1m] offset 2m`, ts ∈ `(t − 3m, t − 2m]` | ✓ | a merge has coverage like any state, so merges nest | `(t − 3m, t]` |
 
-**Whether inputs may overlap** depends on the summary type (family and algorithm, §3). This is #592 (open), which adds `FieldDataType::family_merges` and `merge_relation`; #646 alone requires every merge to be overlap-free:
+**Whether inputs may overlap** depends on the summary type (family and algorithm, §3). This is ProjectASAP/ASAPPlanner#592 (open), which adds `FieldDataType::family_merges` and `merge_relation`; ProjectASAP/ASAPPlanner#646 alone requires every merge to be overlap-free:
 
 | Rule | Summary types | Example |
 |---|---|---|
 | **must not overlap** | KLL, DDSketch, Count-Min, Count Sketch, UnivMon, exact `Sum`/`Count` | KLL `A + C` ✗: the rows in `(t − 60s, t − 30s]` would be counted twice |
 | **may overlap** | HLL, exact `Min`/`Max` | HLL over `A`'s and `C`'s rows ✓: a value seen twice is still one distinct value. The result keeps both boxes, `(t − 1m, t]` and `(t − 90s, t − 30s]`, which together cover `(t − 90s, t]` |
-| **cannot merge (yet)** | `CountMinSketchWithHeap`, `CountSketchWithHeap`, Theta, KMV, exact `Rate`/`IRate`/`Increase`, samples, wavelets, models | no sound merge is modeled yet, so #592 rejects them |
+| **cannot merge (yet)** | `CountMinSketchWithHeap`, `CountSketchWithHeap`, Theta, KMV, exact `Rate`/`IRate`/`Increase`, samples, wavelets, models | no sound merge is modeled yet, so ProjectASAP/ASAPPlanner#592 rejects them |
 | **right inside left** | subtraction | 5.7 |
 
 | Question | Answer |
 |---|---|
 | What comes out? | the children's schema; with `group_by`, its columns in order, then the state column. A `group_by` of no columns over a SQL relation's states stands for a global SQL aggregate, which has one row over no input rows: it outputs one state, empty when there is no input state |
-| When is it rejected? | no children; a child is not state; the schemas differ (e.g. different sketch parameters); the definitions differ (different column, filters or source); the selections may overlap (#646; with #592, only where the family does not allow it); the family cannot merge at all (#592); a `group_by` column is not a group key of the children's build, appears twice, or is the state or time column; `group_by` over a family that cannot merge different groups (counter states, `IRate`, Theta, Hydra) |
+| When is it rejected? | no children; a child is not state; the schemas differ (e.g. different sketch parameters); the definitions differ (different column, filters or source); the selections may overlap (ProjectASAP/ASAPPlanner#646; with ProjectASAP/ASAPPlanner#592, only where the family does not allow it); the family cannot merge at all (ProjectASAP/ASAPPlanner#592); a `group_by` column is not a group key of the children's build, appears twice, or is the state or time column; `group_by` over a family that cannot merge different groups (counter states, `IRate`, Theta, Hydra) |
 | What is its coverage? | the shared `definition` (with `group_by`, the same build grouped by the columns `group_by` names), and the union of the children's selections. Two boxes join when they differ in only one dimension and their union is again one constraint, as in the paper's one range per column: touching time windows (`(t − 2m, t − 1m]` and `(t − 1m, t]` give `(t − 2m, t]`), touching value ranges (`latency < 100` and `latency >= 100` give `latency ∈ (−∞, ∞)`, which still excludes NULL), or value sets of one column (`{us}` and `{eu}` give `{us, eu}`). Gaps stay as separate boxes |
 | State or value? | state in, state out |
 

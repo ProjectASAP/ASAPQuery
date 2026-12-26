@@ -8,7 +8,7 @@ ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus 
 
 ## Context
 
-- **`crates/core/planner/asap-executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues #1336, #1311, #1345, #1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
+- **`crates/core/planner/asap-executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues ProjectASAP/ASAPPlanner#1336, ProjectASAP/ASAPPlanner#1311, ProjectASAP/ASAPPlanner#1345, ProjectASAP/ASAPPlanner#1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
 - **DataFusion plans are trees.** The ASAP plan is a DAG: a node can have several consumers, both within a query and across queries.
 - **The plan already says where nodes are shared.** At query time, a node with several consumers is one of:
   - a leaf: a raw `Scan` or a read of a materialized view;

@@ -1029,7 +1029,7 @@ mod tests {
     }
 
     /// A fixed interval without an evaluation phase is rejected at parse
-    /// time, naming `fixed_interval_at` (#1260).
+    /// time, naming `fixed_interval_at` (ProjectASAP/ASAPPlanner#1260).
     #[test]
     fn fixed_interval_without_phase_is_rejected() {
         let error =

@@ -2,7 +2,7 @@
 //! shared: one node of the plan across their roots, planned by Pass 2
 //! (ASAP-aware CSE). Some older cost-selection tests stay ignored: with the built-in cost model,
 //! plan selection still selects an exact plan for at least one of their
-//! queries (#580).
+//! queries (ProjectASAP/ASAPPlanner#580).
 
 use asap_types::ir::{ASAPOp, OperatorNode};
 use std::rc::Rc;
@@ -225,7 +225,7 @@ async fn identical_sql_percentiles_share_one_producer() {
 /// column build one KLL, named after its input, while each query keeps its
 /// own output column.
 #[tokio::test]
-#[ignore = "plan selection still selects an exact plan for at least one query: with the built-in cost model its query-time summary costs more than exact (#580)"]
+#[ignore = "plan selection still selects an exact plan for at least one query: with the built-in cost model its query-time summary costs more than exact (ProjectASAP/ASAPPlanner#580)"]
 async fn sql_p50_and_p99_share_one_producer() {
     let p50 =
         "SELECT approx_percentile_cont(l_extendedprice, 0.5) FROM lineitem WHERE l_orderkey > 10";

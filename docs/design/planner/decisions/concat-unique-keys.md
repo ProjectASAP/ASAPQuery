@@ -1,13 +1,13 @@
-# `Concat` and `unique_keys`: the discriminator override (issue #228)
+# `Concat` and `unique_keys`: the discriminator override (issue ProjectASAP/ASAPPlanner#228)
 
-> **Status: reverted (#1096).** Option 1 below was accepted and implemented,
+> **Status: reverted (ProjectASAP/ASAPPlanner#1096).** Option 1 below was accepted and implemented,
 > then `discriminator_unique_key` and `ConcatDiscriminatorKey` were removed
 > because no production path ever set the key, so `Concat` always drops
 > `unique_keys` (Option 2). Re-add Option 1 when a call site needs it. The
 > legacy `replacement.rs` and `explanation.rs` mentioned below have been
 > removed.
 
-> Historical: `crates/core/planner/asap-types/src/pre_asap/query_expr.rs` was removed in #543;
+> Historical: `crates/core/planner/asap-types/src/pre_asap/query_expr.rs` was removed in ProjectASAP/ASAPPlanner#543;
 > `Concat` is now `NonASAPOp::Concat` (`crates/core/planner/asap-types/src/ir/operator/non_asap.rs`).
 
 > **Update**: the investigation below found no current call site paying for a
@@ -23,9 +23,9 @@
 ## Context
 
 [`QueryExpr::Concat`](../../../../crates/core/planner/asap-types/src/ir/operator/non_asap.rs) (the
-n-ary exact `UNION ALL` node, renamed from `Merge` in #226) always drops
+n-ary exact `UNION ALL` node, renamed from `Merge` in ProjectASAP/ASAPPlanner#226) always drops
 `unique_keys` on its output — `merge_drops_the_branches_unique_keys` and
-`merge_and_setop_agree_on_unique_keys` pin this down. Issue #228 asks whether
+`merge_and_setop_agree_on_unique_keys` pin this down. Issue ProjectASAP/ASAPPlanner#228 asks whether
 a `Concat`'s *constructor* should be able to assert a compound unique key
 (`(discriminator_col, inner_key)`) when it can prove branch disjointness via
 an explicit discriminator column (e.g. PromQL `histogram_quantiles`'s
@@ -68,7 +68,7 @@ Both current `Concat`-constructing call sites, and every consumer of
   there is no discriminator column even available to ride along at this call
   site; wiring one in would mean *first* deciding to stop rejecting
   `GROUPING()` and surfacing `__grouping_id` as real IR — a separate, larger
-  change outside #228's scope, not a small addition to this lowering.
+  change outside ProjectASAP/ASAPPlanner#228's scope, not a small addition to this lowering.
 - **Every other `QueryExpr::Concat { … }` construction site** in the repo is
   a test/tooling AST match (`promql_lowering.rs`, `promql_conformance.rs`,
   `sql_lowering.rs`, `dag_export.rs`, `variant_coverage.rs`, netflow/synthetic

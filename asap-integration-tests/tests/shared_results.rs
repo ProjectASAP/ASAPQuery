@@ -18,7 +18,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-/// #509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
+/// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
 /// `topk by (job) (10, sum_over_time(m[1m]))` share the planned
 /// `OneEvaluation` `TimeRange` over the scan of `m`.
 fn plan_json() -> String {

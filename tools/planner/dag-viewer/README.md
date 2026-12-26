@@ -21,7 +21,7 @@ To start it, see the [Plan Viewer guide](../../../docs/user-guide/plan-viewer.md
 
 ## The page
 
-- **Examples**: one tab per entry of `examples.json`: #509 Examples 1, 3a
+- **Examples**: one tab per entry of `examples.json`: ProjectASAP/ASAPPlanner#509 Examples 1, 3a
   and 3b. The local server plans each one the first time it starts.
   `#example3b` in the URL opens that example.
 - **Workload sets** (button): one table per set listed in

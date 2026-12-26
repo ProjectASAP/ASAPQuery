@@ -145,7 +145,7 @@ pub const SQL_FREQUENCY_COLUMN: &str = "src_ip";
 const WINDOWS_MS: [u64; 4] = [60_000, 120_000, 300_000, 600_000];
 /// The windows a related query may also take: production rule sets pair a
 /// 5-minute window with 30-minute and 1-hour ones over one metric
-/// (ASAPWorkloads query catalog #1–#2, #122).
+/// (ASAPWorkloads query catalog ProjectASAP/ASAPPlanner#1–ProjectASAP/ASAPPlanner#2, ProjectASAP/ASAPPlanner#122).
 const RELATED_WINDOWS_MS: [u64; 6] = [60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000];
 const REPEAT_INTERVALS_MS: [u64; 3] = [10_000, 30_000, 60_000];
 const QUANTILES: [f64; 4] = [0.5, 0.9, 0.95, 0.99];

@@ -480,7 +480,7 @@ mod tests {
     /// A root holding a `TimeShift` at `@ start()` is refused before Stage
     /// 0: the stages read an anchored shift's offset back from the request's
     /// end, so front ends lower `@ start()` as `@ end() offset <span>`
-    /// (#1294).
+    /// (ProjectASAP/ASAPPlanner#1294).
     #[test]
     fn a_time_shift_at_start_is_refused() {
         let at_start = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeShift {

@@ -1,7 +1,7 @@
 # Sharing Operators Between Pre-ASAP IR and Post-ASAP IR
 
 > Status: proposal, not implemented. Audience: planner designers and architects.
-> Note: since #1200, operator nodes carry no `timing`; physical stages keep each
+> Note: since ProjectASAP/ASAPPlanner#1200, operator nodes carry no `timing`; physical stages keep each
 > node's timing and lifetime in a `PhysicalPropertiesAssignment`, and
 > `validate_execution_timing` no longer exists. The `timing` text below predates that.
 > Addresses [#468](https://github.com/ProjectASAP/ASAPPlanner/issues/468).
@@ -347,7 +347,7 @@ enum ExecutionTiming {
 | `operator` | Operation category, parameters and dependencies | `Operator`, `NonASAPOp` and `ASAPOp` in §1 |
 | `result_kind`, `schema` | The output category and fields, including identity/time metadata | Derived from `operator` and its actual inputs, then retained on the resolved node (§2.1) |
 | `guarantee` | An established result-accuracy guarantee, when available | Existing `AccuracyGuarantee` and composition rules (§2.2); `None` never means exact |
-| `timing` | The assigned ingestion/query execution phase | Physical planning under #509 (§2.3); `None` means not assigned |
+| `timing` | The assigned ingestion/query execution phase | Physical planning under ProjectASAP/ASAPPlanner#509 (§2.3); `None` means not assigned |
 
 `AccuracyGuarantee` retains its existing definition. `Operator`, `OperatorNode`,
 `OperatorResultKind` and the common node layout are proposed; `Schema` is unified
@@ -404,7 +404,7 @@ field on selected `ASAPOp` variants.
 The representation must preserve the resulting execution constraints: ingestion-time
 work cannot depend on query-time results, and consumers must receive values or state
 that are available when needed. Materialization choices, retention and plan selection
-remain governed by #509; this document does not define another lifecycle policy.
+remain governed by ProjectASAP/ASAPPlanner#509; this document does not define another lifecycle policy.
 These constraints also apply to query sub-DAGs referenced by scalar expressions.
 
 PromQL evaluation timestamps and SQL statement time are separate from these

@@ -841,7 +841,7 @@ mod tests {
         );
     }
 
-    /// Both presets cost disk (#1469): the illustrative preset at a fortieth
+    /// Both presets cost disk (ProjectASAP/ASAPPlanner#1469): the illustrative preset at a fortieth
     /// of its memory cost per byte-second (block storage against memory);
     /// the Fargate preset at the page's ephemeral-storage cost,
     /// $0.0000000308 per GB-second ÷ 2^30 bytes per GB, the free 20 GB per
@@ -862,7 +862,7 @@ mod tests {
         );
     }
 
-    /// The demo deployment's inputs (#1469): cost model 3's lowest mean
+    /// The demo deployment's inputs (ProjectASAP/ASAPPlanner#1469): cost model 3's lowest mean
     /// latency within 96 GiB of memory, 101,456,000,000 bytes of disk and
     /// 20 cores; view windows in files of 15 min, kept 60 s past their
     /// retention, under a 2 GiB cache of decoded windows.

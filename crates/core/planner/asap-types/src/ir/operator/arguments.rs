@@ -27,10 +27,10 @@ impl ColState for ColumnRef {}
 /// (and `by`) = no grouping (a global operation).
 ///
 /// Heavy-hitter `AggIntent::TopK` carries its grouping here too, via the
-/// enclosing `Aggregate.by` (issue #13) — so reduce, rank, and window groupings
+/// enclosing `Aggregate.by` (issue ProjectASAP/ASAPPlanner#13) — so reduce, rank, and window groupings
 /// all share this one type.
 ///
-/// ## `by` vs `without` (issue #39)
+/// ## `by` vs `without` (issue ProjectASAP/ASAPPlanner#39)
 ///
 /// The stored [`keys`](Self::keys) are **kept** labels for `by(...)` and
 /// **excluded** labels for `without(...)`. PromQL's `without(labels)` groups by
@@ -73,7 +73,7 @@ impl<C> GroupKeys<C> {
             without: false,
         }
     }
-    /// `without(keys)` — group by every label *except* these (issue #39). The
+    /// `without(keys)` — group by every label *except* these (issue ProjectASAP/ASAPPlanner#39). The
     /// kept set is runtime-resolved; only the excluded positions are stored.
     pub fn without(keys: Vec<C>) -> Self {
         Self {
@@ -379,7 +379,7 @@ pub enum WindowFrameBound {
 }
 
 /// A symbolic label matcher on the **info metric** side of an
-/// [`crate::ir::NonASAPOp::PromqlInfoEnrich`] (issue #84). Unlike a `Scan` predicate it is not
+/// [`crate::ir::NonASAPOp::PromqlInfoEnrich`] (issue ProjectASAP/ASAPPlanner#84). Unlike a `Scan` predicate it is not
 /// resolved positionally — it references the info metric's labels (`__name__`
 /// picks the metric, the rest constrain data labels), which aren't in the input
 /// vector's schema; the post-ASAP realization pass applies it against the info metric.
@@ -391,7 +391,7 @@ pub struct InfoMatcher {
     pub value: String,
 }
 
-/// Series-sampling selection mode (PromQL `limitk` / `limit_ratio`, issue #86).
+/// Series-sampling selection mode (PromQL `limitk` / `limit_ratio`, issue ProjectASAP/ASAPPlanner#86).
 /// A [`crate::ir::NonASAPOp::PromqlSeriesSample`] keeps a *subset of whole series*, unchanged — it does
 /// not rank or reduce, so it is distinct from `TopK` and from `Sort → Limit`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -414,7 +414,7 @@ pub struct VectorMatch {
 }
 
 /// PromQL `@` modifier — pins a selector's evaluation time to an anchor instead
-/// of the query evaluation time (issue #40).
+/// of the query evaluation time (issue ProjectASAP/ASAPPlanner#40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AtModifier {
     /// `@ start()` — the query range's start instant.
@@ -426,7 +426,7 @@ pub enum AtModifier {
     Timestamp(i64),
 }
 
-/// PromQL per-selector **time-shift** modifiers — `offset` and `@` (issue #40).
+/// PromQL per-selector **time-shift** modifiers — `offset` and `@` (issue ProjectASAP/ASAPPlanner#40).
 /// Neither changes a selector's *schema*; both move *when* it is evaluated, so
 /// the shift is a pass-through wrapper ([`crate::ir::NonASAPOp::TimeShift`]) over the
 /// selector rather than a new leaf shape. The runtime resolves the anchor and

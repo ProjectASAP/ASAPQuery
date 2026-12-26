@@ -91,7 +91,7 @@ Cartesian product. `cost_sorted` returns a `RankedTargetSubDAGCandidates` view
 for each target. `global_selection` coordinates supported sharing and
 composition choices; `assemble_selected_dag(root)` assembles one selected DAG
 per query root. This does not prove global physical optimality or decide
-which summaries are materialized; Stage 2 materialization (#509) will own that.
+which summaries are materialized; Stage 2 materialization (ProjectASAP/ASAPPlanner#509) will own that.
 The [workflow design](input-output-workflow.md#workflows) describes the call
 order.
 

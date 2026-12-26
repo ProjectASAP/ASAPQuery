@@ -14,7 +14,7 @@ execution remain downstream. The
 | Layer | Owner | Examples |
 |---|---|---|
 | Logical candidate semantics | ASAPPlanner | Query rewrite; summary family and parameters; grouping; accuracy guarantees when established. |
-| Summary materialization and realization selection | ASAPPlanner Stage 2 materialization (#509) | a timing and a lifetime per sub-DAG (`None`, `OneEvaluation(medium)` or `AcrossEvaluations(medium)`), and how much a materialized output retains; direct build or incremental update; window implementations compared using provider evidence. |
+| Summary materialization and realization selection | ASAPPlanner Stage 2 materialization (ProjectASAP/ASAPPlanner#509) | a timing and a lifetime per sub-DAG (`None`, `OneEvaluation(medium)` or `AcrossEvaluations(medium)`), and how much a materialized output retains; direct build or incremental update; window implementations compared using provider evidence. |
 | Concrete implementation and deployment | The deployment runtime and its workload optimizer | Library and data-structure implementation, exact tumbling-window layout, placement, sharding, storage, transmission, materialization IDs, executor configuration, and workload-wide assignment. |
 
 The runtime's ingestion and query components execute the compiled downstream
@@ -24,7 +24,7 @@ a different summary, materialization, or realization framework.
 
 ## Incremental-maintenance example
 
-Once Stage 2 materialization (#509) owns summary-maintenance decisions,
+Once Stage 2 materialization (ProjectASAP/ASAPPlanner#509) owns summary-maintenance decisions,
 ASAPPlanner may decide that a logical summary should be incrementally
 maintained: new data updates existing summary state. It may also select the
 planner-visible window realization—such as tumbling windows, sliding windows over tumbling windows, or an

@@ -376,7 +376,7 @@ fn a_shared_one_evaluation_at_end_shift_runs_its_input_once_per_request() {
 /// A range query every 60 s at a 30 s step over 90 s, its `@ start()`
 /// lowered as `@ end() offset 90s`: its input runs once per request, at
 /// `k · 60 s − 90 s`, on the grid gcd(60 s, 90 s) = 30 s. The same query
-/// twice runs it once per request (#1294).
+/// twice runs it once per request (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
     let entry = QueryWorkloadEntry {
@@ -414,7 +414,7 @@ fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
 /// range query of span 600 s: two shifts over one `m[5m]`, `@ end()` and
 /// `@ end() offset 600s`. Their inputs are computed at two times of each
 /// request, so `consumers` keeps the query once per shift, and `m[5m]` is
-/// computed in two contexts, each once per request (#1294).
+/// computed in two contexts, each once per request (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn consumers_separate_two_shifts_of_one_query_by_offset() {
     use asap_types::ir::operator::TimeShift;

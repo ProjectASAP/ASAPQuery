@@ -6,7 +6,7 @@
 //!
 //! Every schema is derived purely from the query's own usage. That is the
 //! honest state for the observability domain (metric label sets are
-//! open-ended). A registry-backed source catalog is tracked in #1112.
+//! open-ended). A registry-backed source catalog is tracked in ProjectASAP/ASAPPlanner#1112.
 
 use asap_types::ir::operator::{AggIntent, GroupKeys, Reduction};
 use asap_types::ir::scalar::ColumnRef;
@@ -20,7 +20,7 @@ use crate::unresolved::{UnresolvedOp, UnresolvedScalar};
 /// referenced by an **enclosing** scope rather than by `tree` itself. This is
 /// how an independently-bound `BinaryOp` side still sees an outer aggregate's
 /// group keys — the `__name__` / `job` in `sum by (__name__)(a or b)`, which
-/// appear in neither side's own matchers (issue #52).
+/// appear in neither side's own matchers (issue ProjectASAP/ASAPPlanner#52).
 pub(crate) fn resolve_schema_with_inherited(tree: &UnresolvedOp, inherited: &[String]) -> Schema {
     let mut columns = default_leaf_columns();
     for name in collect_referenced_columns(tree).iter().chain(inherited) {
@@ -287,7 +287,7 @@ mod tests {
     }
 
     // Inherited names are seeded alongside the tree's own references; plain
-    // `resolve_schema` does not conjure them (issue #52).
+    // `resolve_schema` does not conjure them (issue ProjectASAP/ASAPPlanner#52).
     #[test]
     fn inherited_names_are_seeded_alongside_referenced() {
         let schema = resolve_schema_with_inherited(&src("m"), &["__name__".into()]);
