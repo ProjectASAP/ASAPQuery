@@ -30,6 +30,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
@@ -217,28 +218,34 @@ fn limit_open_files() {
 
 /// A data plane under test: its routes, its state and its view directory.
 /// Dropped at the end of its case, it stops the engine, whose threads
-/// would otherwise keep running with the view files open, and removes the
-/// view directory.
-struct ServedDataPlane {
-    app: Router,
-    state: Arc<DataPlane>,
+/// would otherwise keep running with the view files open, drops the routes
+/// and the state, and then removes the view directory.
+struct DataPlaneUnderTest {
+    app: ManuallyDrop<Router>,
+    state: ManuallyDrop<Arc<DataPlane>>,
     view_dir: Option<tempfile::TempDir>,
 }
 
-impl std::ops::Deref for ServedDataPlane {
+impl std::ops::Deref for DataPlaneUnderTest {
     type Target = Router;
     fn deref(&self) -> &Router {
         &self.app
     }
 }
 
-impl Drop for ServedDataPlane {
+impl Drop for DataPlaneUnderTest {
     fn drop(&mut self) {
+        // `wait_stopped` waits only for an engine told to stop.
         self.state.engine.stop();
         let stopped = self
             .state
             .engine
             .wait_stopped(std::time::Duration::from_secs(60));
+        // SAFETY: dropped once, here, and not used after.
+        unsafe {
+            ManuallyDrop::drop(&mut self.app);
+            ManuallyDrop::drop(&mut self.state);
+        }
         let view_dir = self.view_dir.take().map(|dir| {
             let path = dir.path().to_path_buf();
             (dir.close(), path)
@@ -264,7 +271,7 @@ async fn data_plane(
     start_ms: i64,
     result_cache: bool,
     views: Views,
-) -> ServedDataPlane {
+) -> DataPlaneUnderTest {
     // `PARITY_INGEST_THREADS=n` runs the data plane over `n` ingest shards.
     let ingest_threads = std::env::var("PARITY_INGEST_THREADS")
         .map_or(EngineOptions::default().ingest_threads, |n| {
@@ -293,7 +300,7 @@ async fn data_plane_over(
     result_cache: bool,
     shards: Shards,
     views: Views,
-) -> ServedDataPlane {
+) -> DataPlaneUnderTest {
     limit_open_files();
     let (view_dir, view_cache_max_bytes) = match views {
         Views::InMemory => (None, None),
@@ -303,6 +310,8 @@ async fn data_plane_over(
         clock: WallClock::stopped(),
         view_dir: view_dir.as_ref().map(|dir| dir.path().to_path_buf()),
         view_cache_max_bytes,
+        // Two persist threads, not one per core, for each data plane.
+        persist_threads: 2,
         no_forward: true,
         result_cache,
         ingest_threads: shards.ingest_threads,
@@ -363,9 +372,9 @@ async fn data_plane_over(
         common::barrier_status(app.clone(), EVALUATION_MS).await,
         StatusCode::OK
     );
-    ServedDataPlane {
-        app,
-        state,
+    DataPlaneUnderTest {
+        app: ManuallyDrop::new(app),
+        state: ManuallyDrop::new(state),
         view_dir,
     }
 }
