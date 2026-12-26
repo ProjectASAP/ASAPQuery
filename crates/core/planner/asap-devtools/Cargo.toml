@@ -5,24 +5,24 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-asap-frontend-promql = { path = "../frontend-promql" }
-asap-frontend-metricsql = { path = "../frontend-metricsql" }
-asap-frontend-sql = { path = "../frontend-sql" }
-asap-stage0-memo = { path = "../stage0-memo" }
-asap-stage1-pass1-per-computation-candidates = { path = "../stage1-pass1-per-computation-candidates" }
-asap-stage1-pass2-reuse-candidates = { path = "../stage1-pass2-reuse-candidates" }
-asap-stage2-physical-optimization = { path = "../stage2-physical-optimization" }
-asap-cost = { path = "../cost" }
-asap-stage3-plan-selection = { path = "../stage3-plan-selection" }
+asap-frontend-promql = { path = "../asap-frontend-promql" }
+asap-frontend-metricsql = { path = "../asap-frontend-metricsql" }
+asap-frontend-sql = { path = "../asap-frontend-sql" }
+asap-stage0-memo = { path = "../asap-stage0-memo" }
+asap-stage1-pass1-per-computation-candidates = { path = "../asap-stage1-pass1-per-computation-candidates" }
+asap-stage1-pass2-reuse-candidates = { path = "../asap-stage1-pass2-reuse-candidates" }
+asap-stage2-physical-optimization = { path = "../asap-stage2-physical-optimization" }
+asap-cost = { path = "../asap-cost" }
+asap-stage3-plan-selection = { path = "../asap-stage3-plan-selection" }
 # The installable plan of the selected candidate (`InstallablePlan`),
 # whose stored outputs and plan file `asap_planner` writes.
-asap-planner = { path = "../planner" }
+asap-planner = { path = "../asap-planner" }
 # The stage pipeline and operator labels `planner_fuzz` shares with
 # `asap_planner`.
-asap-planner-cli = { path = "../planner-cli" }
+asap-planner-cli = { path = "../asap-planner-cli" }
 # The executor's supported summary families, which `asap_planner` plans
 # with when the deployment declares none, as `plan_installable` does.
-asap-executor = { path = "../executor" }
+asap-executor = { path = "../asap-executor" }
 # The engine-comparison harness of sketch-bench (`aqpbm_core::harness`;
 # no default features: no sketch library, polars or CLI crate): `asap_run bench-external
 # --lane asap` runs the Planner's executor as an engine under test
@@ -34,7 +34,7 @@ futures = "0.3"
 # Used by the variant_coverage bin (catalog schemas,
 # async SQL path, JSON output) and by the topk_ir / canonical_examples
 # examples. Regular deps, not dev-deps: `[[bin]]` targets can't see dev-deps.
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_yaml = "0.9"
@@ -43,8 +43,8 @@ tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 [dev-dependencies]
 # The data generator of the harness's workloads, at the harness's pin.
 aqpbm-datagen = { git = "https://github.com/ProjectASAP/sketch-bench", rev = "7c0d121192beaf3b68b1b1ec36aab8aafc90d0ae" }
-asap-types = { path = "../types", features = ["test-support"] }
-asap-stage2-physical-optimization = { path = "../stage2-physical-optimization" }
+asap-types = { path = "../asap-types", features = ["test-support"] }
+asap-stage2-physical-optimization = { path = "../asap-stage2-physical-optimization" }
 
 
 [[test]]

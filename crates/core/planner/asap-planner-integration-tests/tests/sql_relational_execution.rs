@@ -6,7 +6,7 @@
 use crate::physical_common::run_selected_root as run;
 use asap_executor::values::Value;
 use asap_frontend_sql::{lower_sql, SqlCatalog};
-use asap_integration_tests::planning::selected_dag;
+use asap_planner_integration_tests::planning::selected_dag;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::Source;
 use asap_types::ir::schema::{DataType, Field, Schema};

@@ -8,11 +8,11 @@ edition = "2021"
 # Reads Pass 1's memo through `asap_types::stages`; depends on no other
 # stage crate.
 [dependencies]
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 # The accuracy rules Pass 2 applies: readout levels, the metric rule,
 # alpha^log and the deployment's measured accuracy (`AccuracyEvidence`).
-asap-accuracy = { path = "../accuracy" }
+asap-accuracy = { path = "../asap-accuracy" }
 thiserror = "2"
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }

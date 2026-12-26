@@ -21,8 +21,8 @@ use asap_types::ir::Slot;
 use std::rc::Rc;
 
 use asap_frontend_sql::{lower_sql, SqlCatalog};
-use asap_integration_tests::physical_export::physical_asap_dag;
-use asap_integration_tests::planning::logical_candidates_ignoring_guarantees;
+use asap_planner_integration_tests::physical_export::physical_asap_dag;
+use asap_planner_integration_tests::planning::logical_candidates_ignoring_guarantees;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, Predicate};

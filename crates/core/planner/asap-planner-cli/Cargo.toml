@@ -5,26 +5,26 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-asap-types = { path = "../types" }
-asap-frontend-promql = { path = "../frontend-promql" }
-asap-frontend-metricsql = { path = "../frontend-metricsql" }
-asap-frontend-sql = { path = "../frontend-sql" }
-asap-stage1-pass1-per-computation-candidates = { path = "../stage1-pass1-per-computation-candidates" }
-asap-cost = { path = "../cost" }
-asap-stage3-plan-selection = { path = "../stage3-plan-selection" }
+asap-types = { path = "../asap-types" }
+asap-frontend-promql = { path = "../asap-frontend-promql" }
+asap-frontend-metricsql = { path = "../asap-frontend-metricsql" }
+asap-frontend-sql = { path = "../asap-frontend-sql" }
+asap-stage1-pass1-per-computation-candidates = { path = "../asap-stage1-pass1-per-computation-candidates" }
+asap-cost = { path = "../asap-cost" }
+asap-stage3-plan-selection = { path = "../asap-stage3-plan-selection" }
 # The installable plan of the selected candidate (`InstallablePlan`),
 # whose stored outputs and plan file `asap_planner` writes.
-asap-planner = { path = "../planner" }
+asap-planner = { path = "../asap-planner" }
 # The executor's supported summary families, which `asap_planner` plans
 # with when the deployment declares none, as `plan_installable` does.
-asap-executor = { path = "../executor" }
+asap-executor = { path = "../asap-executor" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # `planning_stages` lowers SQL, whose frontend is async, on its own runtime.
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }
 # The golden runner (`tests/goldens.rs`): its own test harness, `case.toml`
 # parsing and the line diff it prints on failure.
 libtest-mimic = "0.8"

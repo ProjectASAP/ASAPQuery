@@ -35,7 +35,7 @@ fn views_plan_json() -> String {
             "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
     }))
     .unwrap();
-    let plan = planner::plan_workload(&workload, &common::inputs(false))
+    let plan = parallelism_planner::plan_workload(&workload, &common::inputs(false))
         .unwrap()
         .0;
     serde_json::to_string(&plan).unwrap()

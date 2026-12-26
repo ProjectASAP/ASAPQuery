@@ -157,7 +157,7 @@ fn slower_repeat_reuses_faster_sum() {
 /// expect the reuse.
 #[test]
 fn grouped_filtered_quantile_plans() {
-    let settings = asap_integration_tests::planning::summary_cpu_free();
+    let settings = asap_planner_integration_tests::planning::summary_cpu_free();
     let w = fuzz_workload("percentile_filtered_and_by_city", true);
     let mut grouped = w.clone();
     grouped.queries = vec![w.queries[2].clone()];

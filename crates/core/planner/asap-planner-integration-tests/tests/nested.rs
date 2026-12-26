@@ -12,8 +12,8 @@ use asap_types::ir::Slot;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asap_integration_tests::fixtures::lower_promql;
-use asap_integration_tests::fixtures::metric_schema;
+use asap_planner_integration_tests::fixtures::lower_promql;
+use asap_planner_integration_tests::fixtures::metric_schema;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::{
     AggIntent, AtModifier, BinaryOpKind, GroupKeys, PromQLVectorSetOpKind, Reduction, Source,

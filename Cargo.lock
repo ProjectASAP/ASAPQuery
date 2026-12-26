@@ -104,6 +104,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "aqpbm-core"
+version = "0.1.0"
+source = "git+https://github.com/ProjectASAP/sketch-bench?rev=7c0d121192beaf3b68b1b1ec36aab8aafc90d0ae#7c0d121192beaf3b68b1b1ec36aab8aafc90d0ae"
+dependencies = [
+ "anyhow",
+ "aqpbm-datagen",
+ "bitflags",
+ "chrono",
+ "libc",
+ "rand 0.9.5",
+ "rand_xoshiro",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "aqpbm-datagen"
+version = "0.1.0"
+source = "git+https://github.com/ProjectASAP/sketch-bench?rev=7c0d121192beaf3b68b1b1ec36aab8aafc90d0ae#7c0d121192beaf3b68b1b1ec36aab8aafc90d0ae"
+dependencies = [
+ "rand 0.9.5",
+ "rand_distr",
+ "rand_xoshiro",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "ar_archive_writer"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -339,10 +368,10 @@ dependencies = [
 [[package]]
 name = "asap-accuracy"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
  "asap_sketchlib",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -366,8 +395,8 @@ source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=b49cacb019c86fe83
 [[package]]
 name = "asap-cost"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
+ "asap-executor",
  "asap-types",
  "asap_sketchlib",
  "serde",
@@ -376,17 +405,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-devtools"
+version = "0.1.0"
+dependencies = [
+ "aqpbm-core",
+ "aqpbm-datagen",
+ "asap-cost",
+ "asap-executor",
+ "asap-frontend-metricsql",
+ "asap-frontend-promql",
+ "asap-frontend-sql",
+ "asap-planner",
+ "asap-planner-cli",
+ "asap-stage0-memo",
+ "asap-stage1-pass1-per-computation-candidates",
+ "asap-stage1-pass2-reuse-candidates",
+ "asap-stage2-physical-optimization",
+ "asap-stage3-plan-selection",
+ "asap-types",
+ "futures",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+]
+
+[[package]]
 name = "asap-executor"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "ahash",
  "arrow",
+ "asap-executor",
+ "asap-frontend-promql",
+ "asap-planner",
  "asap-types",
  "asap_sketchlib",
  "chrono",
  "futures",
  "regex",
+ "rmp-serde",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -396,7 +454,6 @@ dependencies = [
 [[package]]
 name = "asap-frontend-common"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
  "serde",
@@ -406,9 +463,9 @@ dependencies = [
 [[package]]
 name = "asap-frontend-metricsql"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-frontend-common",
+ "asap-frontend-metricsql",
  "asap-types",
  "metricsql_parser",
  "thiserror 2.0.20",
@@ -417,7 +474,6 @@ dependencies = [
 [[package]]
 name = "asap-frontend-promql"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-frontend-common",
  "asap-types",
@@ -427,7 +483,6 @@ dependencies = [
 [[package]]
 name = "asap-frontend-sil"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
  "serde",
@@ -437,20 +492,23 @@ dependencies = [
 [[package]]
 name = "asap-frontend-sql"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-frontend-common",
+ "asap-frontend-sql",
  "asap-sql-function-catalog",
  "asap-types",
  "datafusion",
+ "serde",
  "serde_json",
+ "serde_yaml",
+ "tokio",
 ]
 
 [[package]]
 name = "asap-planner"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
+ "arrow",
  "asap-accuracy",
  "asap-cost",
  "asap-executor",
@@ -464,20 +522,65 @@ dependencies = [
  "asap-stage2-physical-optimization",
  "asap-stage3-plan-selection",
  "asap-types",
+ "futures",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "asap-planner-cli"
+version = "0.1.0"
+dependencies = [
+ "asap-cost",
+ "asap-executor",
+ "asap-frontend-metricsql",
+ "asap-frontend-promql",
+ "asap-frontend-sql",
+ "asap-planner",
+ "asap-stage1-pass1-per-computation-candidates",
+ "asap-stage3-plan-selection",
+ "asap-types",
+ "libtest-mimic",
+ "serde",
+ "serde_json",
+ "similar",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "asap-planner-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "asap-accuracy",
+ "asap-cost",
+ "asap-devtools",
+ "asap-executor",
+ "asap-frontend-promql",
+ "asap-frontend-sil",
+ "asap-frontend-sql",
+ "asap-planner",
+ "asap-planner-cli",
+ "asap-stage0-memo",
+ "asap-stage1-pass1-per-computation-candidates",
+ "asap-stage2-physical-optimization",
+ "asap-stage3-plan-selection",
+ "asap-types",
+ "asap_sketchlib",
+ "futures",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "asap-sql-function-catalog"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 
 [[package]]
 name = "asap-stage0-memo"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
 ]
@@ -485,7 +588,6 @@ dependencies = [
 [[package]]
 name = "asap-stage1-pass1-per-computation-candidates"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
  "thiserror 2.0.20",
@@ -494,7 +596,6 @@ dependencies = [
 [[package]]
 name = "asap-stage1-pass2-reuse-candidates"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-accuracy",
  "asap-types",
@@ -504,7 +605,6 @@ dependencies = [
 [[package]]
 name = "asap-stage2-physical-optimization"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-types",
 ]
@@ -512,7 +612,6 @@ dependencies = [
 [[package]]
 name = "asap-stage3-plan-selection"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "asap-accuracy",
  "asap-cost",
@@ -527,8 +626,8 @@ dependencies = [
 [[package]]
 name = "asap-types"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
+ "asap-types",
  "asap_sketchlib",
  "serde",
  "serde_json",
@@ -561,7 +660,7 @@ dependencies = [
  "ingest-engine",
  "ingest-file",
  "ingest-prometheus-remote-write",
- "planner",
+ "parallelism-planner",
  "reqwest",
  "serde",
  "serde_json",
@@ -582,7 +681,7 @@ dependencies = [
  "ingest-otlp",
  "ingest-prometheus-remote-write",
  "libc",
- "planner",
+ "parallelism-planner",
  "reqwest",
  "serde_json",
  "tikv-jemallocator",
@@ -983,6 +1082,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1068,7 +1173,7 @@ dependencies = [
  "ingest-prometheus-remote-write",
  "ingest-victoriametrics-remote-write",
  "libc",
- "planner",
+ "parallelism-planner",
  "prost",
  "query-clickhouse-http",
  "query-engine",
@@ -1742,6 +1847,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "escape8259"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f1f0d310082fd5de539d4f41601182241147498444a7695c520288a0cdbead6"
+
+[[package]]
 name = "examples"
 version = "0.1.0"
 dependencies = [
@@ -2192,7 +2303,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tokio",
  "tower-service",
  "tracing",
@@ -2358,7 +2469,7 @@ dependencies = [
  "bytes",
  "common",
  "futures",
- "planner",
+ "parallelism-planner",
  "reqwest",
  "self-instrumentation",
  "serde",
@@ -2455,7 +2566,7 @@ dependencies = [
  "ingest-prometheus-remote-write",
  "ingest-victoriametrics-remote-write",
  "opentelemetry-proto",
- "planner",
+ "parallelism-planner",
  "prost",
  "query-clickhouse-http",
  "query-engine",
@@ -2613,6 +2724,18 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "libtest-mimic"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14e6ba06f0ade6e504aff834d7c34298e5155c6baca353cc6a4aaff2f9fd7f33"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "clap",
+ "escape8259",
+]
 
 [[package]]
 name = "linux-raw-sys"
@@ -2773,7 +2896,6 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "metricsql_common"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "chrono",
 ]
@@ -2781,7 +2903,6 @@ dependencies = [
 [[package]]
 name = "metricsql_parser"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a6d6f353df1db152a3a0387504996801b#d0f9bb1a6d6f353df1db152a3a0387504996801b"
 dependencies = [
  "ahash",
  "chrono",
@@ -3005,6 +3126,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "parallelism-planner"
+version = "0.1.0"
+dependencies = [
+ "asap-collector-contract",
+ "asap-planner",
+ "asap-types",
+ "common",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3138,20 +3273,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "planner"
-version = "0.1.0"
-dependencies = [
- "asap-collector-contract",
- "asap-planner",
- "asap-types",
- "common",
- "futures",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3205,6 +3326,22 @@ dependencies = [
  "lrlex",
  "lrpar",
  "regex",
+]
+
+[[package]]
+name = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+dependencies = [
+ "bitflags",
+ "chacha20",
+ "core_detect",
+ "num-traits",
+ "rand 0.10.2",
+ "rand_xorshift",
+ "regex-syntax",
+ "unarray",
 ]
 
 [[package]]
@@ -3264,7 +3401,7 @@ dependencies = [
  "chrono",
  "common",
  "futures",
- "planner",
+ "parallelism-planner",
  "self-instrumentation",
  "serde_json",
  "sqlparser",
@@ -3306,7 +3443,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
@@ -3344,7 +3481,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -3447,12 +3584,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "rand_distr"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8615d50dcf34fa31f7ab52692afec947c4dd0ab803cc87cb3b0b4570ff7463"
+dependencies = [
+ "num-traits",
+ "rand 0.9.5",
+]
+
+[[package]]
 name = "rand_pcg"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "caa0f4137e1c0a72f4c651489402276c8e8e1cf081f3b0ba156d2cbeef09e86a"
 dependencies = [
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "rand_xoshiro"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41"
+dependencies = [
+ "rand_core 0.9.5",
 ]
 
 [[package]]
@@ -3752,6 +3917,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3761,6 +3935,19 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serde_yaml"
+version = "0.9.34+deprecated"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
+dependencies = [
+ "indexmap 2.14.2",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -3805,6 +3992,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "similar"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
 name = "siphasher"
@@ -4211,6 +4404,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml"
+version = "0.9.12+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow 0.7.15",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "0.7.5+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow 1.0.5",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
 name = "tonic"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4385,6 +4617,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "unarray"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4407,6 +4645,12 @@ name = "unicode-width"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"
@@ -4761,6 +5005,18 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "winnow"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "wit-bindgen"

@@ -2308,7 +2308,7 @@ impl WallClock {
 #[cfg(test)]
 mod tests {
     use asap_executor::planner::ir::{NonASAPOp, Operator};
-    use planner::test_support::one_query_plan;
+    use parallelism_planner::test_support::one_query_plan;
 
     use super::*;
 
@@ -2336,7 +2336,7 @@ mod tests {
             &plan.dag,
             &plan.materialized_views().unwrap(),
             plan.ingestion_refresh_groups().unwrap(),
-            &planner::plan_parallelism(&plan, &Default::default())
+            &parallelism_planner::plan_parallelism(&plan, &Default::default())
                 .unwrap()
                 .ingest
                 .tasks,

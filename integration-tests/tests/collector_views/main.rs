@@ -43,8 +43,8 @@ use ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest;
 use ingest_otlp::proto::common::v1::{any_value, AnyValue};
 use ingest_otlp::proto::metrics::v1::Metric;
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use planner::collector_views::collector_sub_dag;
-use planner::plan_workload;
+use parallelism_planner::collector_views::collector_sub_dag;
+use parallelism_planner::plan_workload;
 use serde_json::Value;
 
 const QUERY: &str = "quantile_over_time(0.99, data[5m])";
@@ -61,7 +61,7 @@ fn plan() -> (InstallablePlan, usize, i64, f64) {
 
 /// The plan of [`QUERY`] for `inputs`, with its DDSketch chain's node id,
 /// width and α.
-fn plan_for(inputs: &planner::DeploymentInputs) -> (InstallablePlan, usize, i64, f64) {
+fn plan_for(inputs: &parallelism_planner::DeploymentInputs) -> (InstallablePlan, usize, i64, f64) {
     plan_of(&[QUERY], inputs)
 }
 
@@ -69,7 +69,7 @@ fn plan_for(inputs: &planner::DeploymentInputs) -> (InstallablePlan, usize, i64,
 /// its DDSketch chain's node id, width and α.
 fn plan_of(
     queries: &[&str],
-    inputs: &planner::DeploymentInputs,
+    inputs: &parallelism_planner::DeploymentInputs,
 ) -> (InstallablePlan, usize, i64, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workloads/sketch-plan-quantile-single.json");
@@ -1058,7 +1058,7 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/parallelism-planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (file, _) = collector_sub_dag(plan, &capabilities).unwrap();
@@ -1487,7 +1487,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
 async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (plan, node, width_ms, alpha) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/parallelism-planner/tests/data/collector-capabilities.json");
     let mut capabilities: Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     capabilities["window_close_delay_ms"] = 1_000.into();
@@ -1826,7 +1826,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 fn the_promote_flag_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/planner/tests/data/collector-capabilities.json");
+        .join("../crates/core/parallelism-planner/tests/data/collector-capabilities.json");
     let capabilities =
         CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let promoted = [

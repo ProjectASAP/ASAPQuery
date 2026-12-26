@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use asap_planner::{InstallablePlan, MaterializedViewRefresh, ViewRetention};
 use asap_planner::{InstallablePlanError, PlanningWorkload};
-use planner::{load_plan, plan_workload, save_plan, DeploymentInputs, PlanError};
+use parallelism_planner::{load_plan, plan_workload, save_plan, DeploymentInputs, PlanError};
 
 fn example(name: &str) -> PlanningWorkload {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(

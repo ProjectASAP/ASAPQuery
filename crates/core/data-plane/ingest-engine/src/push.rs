@@ -704,7 +704,7 @@ impl PushShard {
 
 #[cfg(test)]
 mod tests {
-    use planner::test_support::one_query_plan;
+    use parallelism_planner::test_support::one_query_plan;
 
     use super::*;
     use crate::ingestion::Ingestion;
@@ -717,7 +717,7 @@ mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
-            &planner::plan_parallelism(&plan, &Default::default())
+            &parallelism_planner::plan_parallelism(&plan, &Default::default())
                 .unwrap()
                 .ingest
                 .tasks,

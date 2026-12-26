@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use asap_executor::values::Value;
-use asap_integration_tests::fixtures::lower_promql;
-use asap_integration_tests::planning::selected_dag;
+use asap_planner_integration_tests::fixtures::lower_promql;
+use asap_planner_integration_tests::planning::selected_dag;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::{Reduction, Source};
 use asap_types::ir::{NonASAPOp, OperatorNode};

@@ -9,7 +9,7 @@ arrow.workspace = true
 ahash.workspace = true
 chrono = { version = "0.4.39", default-features = false, features = ["std"] }
 futures = "0.3"
-planner-types = { package = "asap-types", path = "../types" }
+planner-types = { package = "asap-types", path = "../asap-types" }
 asap_sketchlib = { workspace = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -31,8 +31,8 @@ asap-executor = { path = ".", features = ["test-support"] }
 rmp-serde = "1"
 # The planning stages through the facade (a dev-dependency cycle, for
 # integration tests only).
-asap-planner = { path = "../planner" }
-asap-frontend-promql = { path = "../frontend-promql" }
+asap-planner = { path = "../asap-planner" }
+asap-frontend-promql = { path = "../asap-frontend-promql" }
 
 [[test]]
 name = "executor"

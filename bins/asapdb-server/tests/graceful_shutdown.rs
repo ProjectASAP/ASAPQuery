@@ -74,9 +74,14 @@ fn one_query_plan_json(query: &str, series: usize, extra: Value) -> String {
             "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
     }))
     .unwrap();
-    let mut inputs = planner::DeploymentInputs::default();
+    let mut inputs = parallelism_planner::DeploymentInputs::default();
     inputs.deployment_capabilities.raw_data_retained = false;
-    serde_json::to_string(&planner::plan_workload(&workload, &inputs).unwrap().0).unwrap()
+    serde_json::to_string(
+        &parallelism_planner::plan_workload(&workload, &inputs)
+            .unwrap()
+            .0,
+    )
+    .unwrap()
 }
 
 /// A port free when asked.

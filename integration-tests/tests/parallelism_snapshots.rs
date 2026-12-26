@@ -46,7 +46,7 @@ use data_plane_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
 // The `common` crate, not this test's `mod common`.
 use ::common::{BuildTiming, DataParallelism, IngestParallelism};
 use ingest_engine::CollectorViewOptions;
-use planner::{plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs};
+use parallelism_planner::{plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs};
 use serde_json::{json, Value};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -709,7 +709,7 @@ fn planned_lines(installation: &str) -> String {
 }
 
 /// For every case and configuration, the planner's parallelism plan
-/// ([`planner::plan_parallelism`]) printed as the engine's decisions are
+/// ([`parallelism_planner::plan_parallelism`]) printed as the engine's decisions are
 /// equals the case's snapshot (its ingest and query lines): the planner
 /// decides what the engines decided.
 #[test]

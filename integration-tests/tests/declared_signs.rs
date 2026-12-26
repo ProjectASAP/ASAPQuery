@@ -26,7 +26,7 @@ use ingest_otlp::proto::metrics::v1::{
     metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
 };
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
-use planner::{plan_workload, DeploymentInputs};
+use parallelism_planner::{plan_workload, DeploymentInputs};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

@@ -6,9 +6,9 @@ edition = "2021"
 # Shared front-end layer: the name-based `UnresolvedOp` tree every front end
 # emits, and the resolver that binds it into the unified `OperatorNode` IR.
 [dependencies]
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 serde = { version = "1", features = ["derive", "rc"] }
 thiserror = "2"
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }

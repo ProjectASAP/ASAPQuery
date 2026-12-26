@@ -14,36 +14,72 @@ members = [
     "crates/core/data-plane/ingest-engine",
     "crates/core/data-plane/query-engine",
     "crates/core/data-plane/storage-engine",
-    "crates/core/planner",
+    "crates/core/parallelism-planner",
+    "crates/core/planner/asap-accuracy",
+    "crates/core/planner/asap-cost",
+    "crates/core/planner/asap-devtools",
+    "crates/core/planner/asap-executor",
+    "crates/core/planner/asap-frontend-common",
+    "crates/core/planner/asap-frontend-metricsql",
+    "crates/core/planner/asap-frontend-promql",
+    "crates/core/planner/asap-frontend-sil",
+    "crates/core/planner/asap-frontend-sql",
+    "crates/core/planner/asap-planner",
+    "crates/core/planner/asap-planner-cli",
+    "crates/core/planner/asap-planner-integration-tests",
+    "crates/core/planner/asap-sql-function-catalog",
+    "crates/core/planner/asap-stage0-memo",
+    "crates/core/planner/asap-stage1-pass1-per-computation-candidates",
+    "crates/core/planner/asap-stage1-pass2-reuse-candidates",
+    "crates/core/planner/asap-stage2-physical-optimization",
+    "crates/core/planner/asap-stage3-plan-selection",
+    "crates/core/planner/asap-types",
+    "crates/core/planner/metricsql_common",
     "crates/self-instrumentation",
     "examples",
     "integration-tests",
 ]
+# The vendored MetricsQL parser is not a member: `metricsql_common` holds
+# what the frontend uses, and scripts/ci/verify_metricsql_vendored_baseline.py
+# checks the parser's own test baseline.
+exclude = ["crates/core/planner/metricsql_parser"]
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
 
 [workspace.dependencies]
-# The backend depends on three Planner crates, at one immutable revision:
+# The planner library (crates/core/planner/), by path: the data plane uses
 # `asap-planner` to plan, `asap-executor` to execute, and `asap-types` for
 # the plan types `common`'s boundary names (such as `QueryLanguage`).
 # Elsewhere, Planner IR types are reached through `asap_executor::planner`.
-asap-planner = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "d0f9bb1a6d6f353df1db152a3a0387504996801b" }
-asap-executor = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "d0f9bb1a6d6f353df1db152a3a0387504996801b" }
-asap-types = { git = "https://github.com/ProjectASAP/ASAPPlanner", rev = "d0f9bb1a6d6f353df1db152a3a0387504996801b" }
+asap-planner = { path = "crates/core/planner/asap-planner" }
+asap-executor = { path = "crates/core/planner/asap-executor" }
+asap-types = { path = "crates/core/planner/asap-types" }
 # The collector <-> backend wire contract (sequence frame, view metadata keys,
 # collector-views.json, capabilities, exact-state header, OTLP -> Prometheus
-# labels), from the collector repo; it pins the same Planner revision.
+# labels), from the collector repo; its `asap-types` dependency is patched to
+# this workspace's (the `[patch]` at the end).
 asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "b49cacb019c86fe83837a5592c354295e9ae6a37", package = "asap-collector-contract" }
 # The part of that contract with no planner types: the OTLP -> Prometheus
 # label rules and the view metadata and state keys, which the OTLP adapter
 # reads. Same revision as the contract, which re-exports it.
 asap-collector-otlp = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "b49cacb019c86fe83837a5592c354295e9ae6a37", package = "asap-collector-otlp" }
-# The sketch library the Planner's executor pins, for the byte encodings of
-# the sketch states the data plane persists; keep it at exactly the Planner's
-# rev, so cargo builds one copy for both.
+# The sketch library, one revision for the planner and the data plane: the
+# executor's kernels and the byte encodings of the sketch states the data
+# plane persists. main at c5f7866 (through #272): sketch analytics (#262),
+# the full-name `SketchAlgorithm` variants (#260), the DDSketch, Bloom,
+# Space-Saving and HLL-HIP states without exact side fields (#252,
+# #256-#259), and what the executor needs: `Kll::shrink_to_fit` (#267),
+# `DdSketch::shrink_to_fit` (#270), the zero-copy sketch views its mapped
+# state columns read (#271), DDSketch indexable bounds computed once (#273),
+# and sealed DDSketch stores with `u32` counts (#272).
 asap_sketchlib = { git = "https://github.com/ProjectASAP/asap_sketchlib", rev = "c5f786637766461532d5ee310436cae8bb61d152" }
+
+# The one Arrow version of the workspace (DataFusion in the SQL frontend uses it too).
+arrow = { version = "58.4", default-features = false }
+# The hasher Arrow already uses, for the executor's hot interning maps.
+ahash = { version = "0.8", default-features = false, features = ["std", "runtime-rng"] }
 
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: a plan file reloads to the plan it was written from
@@ -59,7 +95,7 @@ tokio = { version = "1.0", features = ["full"] }
 axum = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 query-clickhouse-http = { path = "crates/adapters/query-clickhouse-http" }
-planner = { path = "crates/core/planner" }
+parallelism-planner = { path = "crates/core/parallelism-planner" }
 data-plane-server = { path = "crates/core/data-plane-server" }
 common = { path = "crates/common" }
 ingest-file = { path = "crates/adapters/ingest-file" }
@@ -71,3 +107,19 @@ ingest-prometheus-remote-write = { path = "crates/adapters/ingest-prometheus-rem
 query-engine = { path = "crates/core/data-plane/query-engine" }
 storage-engine = { path = "crates/core/data-plane/storage-engine" }
 ingest-victoriametrics-remote-write = { path = "crates/adapters/ingest-victoriametrics-remote-write" }
+
+# ASAPCollector's contract crates (above) still depend on `asap-types` from
+# the ASAPPlanner repository. Without this patch cargo builds that copy as
+# well, and its types are not this workspace's `asap_types` (the data plane
+# passes them between the two). The patch builds the collector's planner
+# dependencies from this workspace instead, so the lock resolves nothing
+# from the ASAPPlanner repository. It goes away when the contract moves here
+# (#955).
+[patch."https://github.com/ProjectASAP/ASAPPlanner"]
+asap-types = { path = "crates/core/planner/asap-types" }
+asap-executor = { path = "crates/core/planner/asap-executor" }
+
+[profile.dev]
+# Backtraces and profilers keep file:line; full variable info is opt-in via
+# CARGO_PROFILE_DEV_DEBUG=2. `profile.test` inherits this.
+debug = "line-tables-only"

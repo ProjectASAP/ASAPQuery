@@ -8,7 +8,7 @@ edition = "2021"
 # from. Depends only on asap-types, never on Stage 1's crate, plan selection
 # or the executor.
 [dependencies]
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }

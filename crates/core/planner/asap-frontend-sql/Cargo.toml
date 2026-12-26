@@ -9,9 +9,9 @@ edition = "2021"
 # independent SQL function-name catalog (asap-sql-function-catalog, issue
 # #225) it consults when lowering an aggregate call — never promql-parser.
 [dependencies]
-asap-types = { path = "../types" }
-asap-frontend-common = { path = "../frontend-common" }
-asap-sql-function-catalog = { path = "../sql-function-catalog" }
+asap-types = { path = "../asap-types" }
+asap-frontend-common = { path = "../asap-frontend-common" }
+asap-sql-function-catalog = { path = "../asap-sql-function-catalog" }
 # Planning only: no parquet/compression (never reads data) and no crypto/encoding
 # functions (no corpus uses them). `nested_expressions` stays: it provides
 # `map(...)` and `col['key']` access used by the o11y corpus.
@@ -34,7 +34,7 @@ serde_json = "1"
 test-support = []
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }
 asap-frontend-sql = { path = ".", features = ["test-support"] }
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 # bgp_jan2024_workload corpus is sourced verbatim as YAML (ASAPQuery PR #561)
