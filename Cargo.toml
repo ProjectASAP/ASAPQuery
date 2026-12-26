@@ -111,13 +111,12 @@ ingest-victoriametrics-remote-write = { path = "crates/adapters/ingest-victoriam
 # ASAPCollector's contract crates (above) still depend on `asap-types` from
 # the ASAPPlanner repository. Without this patch cargo builds that copy as
 # well, and its types are not this workspace's `asap_types` (the data plane
-# passes them between the two). The patch builds the collector's planner
-# dependencies from this workspace instead, so the lock resolves nothing
+# passes them between the two). The patch builds the collector's
+# `asap-types` from this workspace instead, so the lock resolves nothing
 # from the ASAPPlanner repository. It goes away when the contract moves here
 # (#955).
 [patch."https://github.com/ProjectASAP/ASAPPlanner"]
 asap-types = { path = "crates/core/planner/asap-types" }
-asap-executor = { path = "crates/core/planner/asap-executor" }
 
 [profile.dev]
 # Backtraces and profilers keep file:line; full variable info is opt-in via
