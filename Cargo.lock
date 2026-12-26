@@ -665,6 +665,7 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "http-body-util",
+ "libc",
  "opentelemetry-proto",
  "prost",
  "reqwest",
