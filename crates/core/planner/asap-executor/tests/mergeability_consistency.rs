@@ -1014,7 +1014,7 @@ fn not_mergeable_operators_differ_when_split() {
 #[test]
 #[ignore = "inconsistency: mergeability refuses counter states split by time \
             (OrderSensitive), but the executor's SummaryMerge of the copies' states \
-            equals the single copy's increase, resets on copy boundaries included"]
+            equals the single copy's increase, resets on copy boundaries included; see #978"]
 fn counter_states_classified_not_mergeable_by_time_differ_when_split() {
     let case = Case {
         name: "counter state per series",
