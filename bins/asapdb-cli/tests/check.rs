@@ -8,17 +8,17 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use data_plane_server::server_args::ServerArgs;
-use data_plane_server::startup::serve;
+use asap_data_plane_server::server_args::ServerArgs;
+use asap_data_plane_server::startup::serve;
 use serde_json::Value;
 
 /// The workload the plans below are planned from (a quantile, whose
 /// DDSketch view the collector can build), and another workload.
-const WORKLOAD: &str = "integration-tests/tests/workloads/sketch-plan-quantile-single.json";
+const WORKLOAD: &str = "asap-integration-tests/tests/workloads/sketch-plan-quantile-single.json";
 const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
 /// Today's collector's capabilities.
 const COLLECTOR_CAPABILITIES: &str =
-    "crates/core/parallelism-planner/tests/data/collector-capabilities.json";
+    "crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json";
 
 /// `relative`, a path in the repository.
 fn repo(relative: &str) -> PathBuf {
@@ -319,7 +319,7 @@ fn check_and_the_server_refuse_a_command_line_alike() {
     // Example 1's plan (its `Scan` read at query time) with a predicate on a
     // column the `Scan` does not have: its queries do not compile, which
     // `--no-forward` refuses at install (the fixture of
-    // integration-tests/tests/no_forward.rs).
+    // asap-integration-tests/tests/no_forward.rs).
     let uncompilable = dir.join("uncompilable.json");
     let output = cli(&[
         "plan",

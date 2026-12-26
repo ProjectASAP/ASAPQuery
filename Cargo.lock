@@ -393,6 +393,14 @@ version = "0.1.0"
 source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=b49cacb019c86fe83837a5592c354295e9ae6a37#b49cacb019c86fe83837a5592c354295e9ae6a37"
 
 [[package]]
+name = "asap-common"
+version = "0.1.0"
+dependencies = [
+ "asap-types",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "asap-cost"
 version = "0.1.0"
 dependencies = [
@@ -402,6 +410,43 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "asap-data-plane-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asap-collector-contract",
+ "asap-common",
+ "asap-data-plane-server",
+ "asap-executor",
+ "asap-ingest-engine",
+ "asap-ingest-file",
+ "asap-ingest-otlp",
+ "asap-ingest-prometheus-remote-write",
+ "asap-ingest-victoriametrics-remote-write",
+ "asap-parallelism-planner",
+ "asap-planner",
+ "asap-query-clickhouse-http",
+ "asap-query-engine",
+ "asap-query-prometheus-http",
+ "asap-self-instrumentation",
+ "asap-storage-engine",
+ "asap_sketchlib",
+ "axum",
+ "clap",
+ "form_urlencoded",
+ "http-body-util",
+ "libc",
+ "prost",
+ "reqwest",
+ "serde_json",
+ "snap",
+ "tikv-jemallocator",
+ "tokio",
+ "tower 0.5.3",
+ "tracing",
 ]
 
 [[package]]
@@ -428,6 +473,13 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tokio",
+]
+
+[[package]]
+name = "asap-examples"
+version = "0.1.0"
+dependencies = [
+ "snap",
 ]
 
 [[package]]
@@ -505,6 +557,146 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-ingest-engine"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "asap-collector-contract",
+ "asap-common",
+ "asap-executor",
+ "asap-parallelism-planner",
+ "asap-self-instrumentation",
+ "asap-storage-engine",
+ "asap_sketchlib",
+ "bytes",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "asap-ingest-file"
+version = "0.1.0"
+dependencies = [
+ "asap-ingest-engine",
+ "chrono",
+ "csv",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "asap-ingest-otlp"
+version = "0.1.0"
+dependencies = [
+ "asap-collector-contract",
+ "asap-collector-otlp",
+ "asap-ingest-engine",
+ "asap-ingest-prometheus-remote-write",
+ "asap-self-instrumentation",
+ "axum",
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "opentelemetry-proto",
+ "prost",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tonic",
+ "tracing",
+]
+
+[[package]]
+name = "asap-ingest-prometheus-remote-write"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "asap-ingest-engine",
+ "asap-self-instrumentation",
+ "axum",
+ "hashbrown 0.15.5",
+ "prost",
+ "snap",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "asap-ingest-victoriametrics-remote-write"
+version = "0.1.0"
+dependencies = [
+ "asap-ingest-engine",
+ "asap-ingest-prometheus-remote-write",
+ "axum",
+ "prost",
+ "thiserror 1.0.69",
+ "zstd",
+]
+
+[[package]]
+name = "asap-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "asap-collector-contract",
+ "asap-common",
+ "asap-data-plane-server",
+ "asap-executor",
+ "asap-ingest-engine",
+ "asap-ingest-file",
+ "asap-ingest-otlp",
+ "asap-ingest-prometheus-remote-write",
+ "asap-ingest-victoriametrics-remote-write",
+ "asap-parallelism-planner",
+ "asap-planner",
+ "asap-query-clickhouse-http",
+ "asap-query-engine",
+ "asap-query-prometheus-http",
+ "asap-self-instrumentation",
+ "asap-storage-engine",
+ "asap_sketchlib",
+ "axum",
+ "chrono",
+ "flate2",
+ "form_urlencoded",
+ "futures",
+ "http-body-util",
+ "opentelemetry-proto",
+ "prost",
+ "reqwest",
+ "serde_json",
+ "snap",
+ "tokio",
+ "tonic",
+ "tower 0.5.3",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "asap-parallelism-planner"
+version = "0.1.0"
+dependencies = [
+ "asap-collector-contract",
+ "asap-common",
+ "asap-planner",
+ "asap-types",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "asap-planner"
 version = "0.1.0"
 dependencies = [
@@ -575,6 +767,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-query-clickhouse-http"
+version = "0.1.0"
+dependencies = [
+ "asap-query-engine",
+ "async-trait",
+ "axum",
+ "form_urlencoded",
+ "reqwest",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "asap-query-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asap-common",
+ "asap-executor",
+ "asap-parallelism-planner",
+ "asap-self-instrumentation",
+ "asap-storage-engine",
+ "async-trait",
+ "chrono",
+ "futures",
+ "serde_json",
+ "sqlparser",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "asap-query-prometheus-http"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "asap-query-engine",
+ "async-trait",
+ "axum",
+ "bytes",
+ "form_urlencoded",
+ "reqwest",
+ "ryu",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "asap-self-instrumentation"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "asap-sql-function-catalog"
 version = "0.1.0"
 
@@ -624,6 +876,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-storage-engine"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "asap-executor",
+ "asap-self-instrumentation",
+ "asap-storage-engine",
+ "asap_sketchlib",
+ "futures",
+ "libc",
+ "rmp-serde",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "asap-types"
 version = "0.1.0"
 dependencies = [
@@ -653,14 +924,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asap-collector-contract",
+ "asap-data-plane-server",
+ "asap-ingest-engine",
+ "asap-ingest-file",
+ "asap-ingest-prometheus-remote-write",
+ "asap-parallelism-planner",
  "asap-planner",
  "axum",
  "clap",
- "data-plane-server",
- "ingest-engine",
- "ingest-file",
- "ingest-prometheus-remote-write",
- "parallelism-planner",
  "reqwest",
  "serde",
  "serde_json",
@@ -673,15 +944,15 @@ name = "asapdb-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asap-data-plane-server",
+ "asap-ingest-file",
+ "asap-ingest-otlp",
+ "asap-ingest-prometheus-remote-write",
+ "asap-parallelism-planner",
  "axum",
  "clap",
- "data-plane-server",
  "form_urlencoded",
- "ingest-file",
- "ingest-otlp",
- "ingest-prometheus-remote-write",
  "libc",
- "parallelism-planner",
  "reqwest",
  "serde_json",
  "tikv-jemallocator",
@@ -1048,14 +1319,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "common"
-version = "0.1.0"
-dependencies = [
- "asap-types",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "const-random"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1150,43 +1413,6 @@ dependencies = [
  "lock_api",
  "once_cell",
  "parking_lot_core",
-]
-
-[[package]]
-name = "data-plane-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asap-collector-contract",
- "asap-executor",
- "asap-planner",
- "asap_sketchlib",
- "axum",
- "clap",
- "common",
- "data-plane-server",
- "form_urlencoded",
- "http-body-util",
- "ingest-engine",
- "ingest-file",
- "ingest-otlp",
- "ingest-prometheus-remote-write",
- "ingest-victoriametrics-remote-write",
- "libc",
- "parallelism-planner",
- "prost",
- "query-clickhouse-http",
- "query-engine",
- "query-prometheus-http",
- "reqwest",
- "self-instrumentation",
- "serde_json",
- "snap",
- "storage-engine",
- "tikv-jemallocator",
- "tokio",
- "tower 0.5.3",
- "tracing",
 ]
 
 [[package]]
@@ -1853,13 +2079,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f0d310082fd5de539d4f41601182241147498444a7695c520288a0cdbead6"
 
 [[package]]
-name = "examples"
-version = "0.1.0"
-dependencies = [
- "snap",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2458,132 +2677,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ingest-engine"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "anyhow",
- "asap-collector-contract",
- "asap-executor",
- "asap_sketchlib",
- "bytes",
- "common",
- "futures",
- "parallelism-planner",
- "reqwest",
- "self-instrumentation",
- "serde",
- "serde_json",
- "smallvec",
- "storage-engine",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ingest-file"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "csv",
- "ingest-engine",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ingest-otlp"
-version = "0.1.0"
-dependencies = [
- "asap-collector-contract",
- "asap-collector-otlp",
- "axum",
- "bytes",
- "flate2",
- "http-body-util",
- "ingest-engine",
- "ingest-prometheus-remote-write",
- "opentelemetry-proto",
- "prost",
- "self-instrumentation",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tonic",
- "tracing",
-]
-
-[[package]]
-name = "ingest-prometheus-remote-write"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "axum",
- "hashbrown 0.15.5",
- "ingest-engine",
- "prost",
- "self-instrumentation",
- "snap",
- "thiserror 1.0.69",
- "tracing",
-]
-
-[[package]]
-name = "ingest-victoriametrics-remote-write"
-version = "0.1.0"
-dependencies = [
- "axum",
- "ingest-engine",
- "ingest-prometheus-remote-write",
- "prost",
- "thiserror 1.0.69",
- "zstd",
-]
-
-[[package]]
-name = "integration-tests"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "anyhow",
- "asap-collector-contract",
- "asap-executor",
- "asap-planner",
- "asap_sketchlib",
- "axum",
- "chrono",
- "common",
- "data-plane-server",
- "flate2",
- "form_urlencoded",
- "futures",
- "http-body-util",
- "ingest-engine",
- "ingest-file",
- "ingest-otlp",
- "ingest-prometheus-remote-write",
- "ingest-victoriametrics-remote-write",
- "opentelemetry-proto",
- "parallelism-planner",
- "prost",
- "query-clickhouse-http",
- "query-engine",
- "query-prometheus-http",
- "reqwest",
- "self-instrumentation",
- "serde_json",
- "snap",
- "storage-engine",
- "tokio",
- "tonic",
- "tower 0.5.3",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3126,20 +3219,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "parallelism-planner"
-version = "0.1.0"
-dependencies = [
- "asap-collector-contract",
- "asap-planner",
- "asap-types",
- "common",
- "futures",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3375,59 +3454,6 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
-]
-
-[[package]]
-name = "query-clickhouse-http"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "form_urlencoded",
- "query-engine",
- "reqwest",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
-]
-
-[[package]]
-name = "query-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asap-executor",
- "async-trait",
- "chrono",
- "common",
- "futures",
- "parallelism-planner",
- "self-instrumentation",
- "serde_json",
- "sqlparser",
- "storage-engine",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "query-prometheus-http"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "async-trait",
- "axum",
- "bytes",
- "form_urlencoded",
- "query-engine",
- "reqwest",
- "ryu",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3840,13 +3866,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "self-instrumentation"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4094,25 +4113,6 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "storage-engine"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "asap-executor",
- "asap_sketchlib",
- "futures",
- "libc",
- "rmp-serde",
- "self-instrumentation",
- "serde",
- "serde_bytes",
- "serde_json",
- "storage-engine",
- "tracing",
- "zstd",
 ]
 
 [[package]]

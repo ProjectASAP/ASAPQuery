@@ -316,7 +316,7 @@ guessed.
   Planner's `SummaryTypeCapability`, which is the authoritative merge
   rule. The plan format does not change.
 - Not implemented as a table: the parallelism planner
-  (`parallelism_planner::plan_parallelism`) decides per group whether it is built as
+  (`asap_parallelism_planner::plan_parallelism`) decides per group whether it is built as
   samples arrive, from the DAG (every node computes each series alone, no
   other group's views are read, no window carries state, no view is
   order-sensitive, and every window below the views is the group's
@@ -330,7 +330,7 @@ guessed.
   passes its probe (`push::probe`, a dry run reading exactly its window's
   samples); a task split by series reads no other task's views and each
   of its nodes computes every series alone
-  (`common::computes_each_series_alone`, the planner's rule); a collector
+  (`asap_common::computes_each_series_alone`, the planner's rule); a collector
   task is one of the collector's views, on windows ending at multiples of
   their width. The rule table above is checked by the push tests only.
 - **Empty windows.** Every shard opens every window and seals it even

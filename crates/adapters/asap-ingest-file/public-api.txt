@@ -1,0 +1,36 @@
+pub mod asap_ingest_file
+pub use asap_ingest_file::SampleBuilder
+pub enum asap_ingest_file::CsvTimestamps
+pub asap_ingest_file::CsvTimestamps::Column(alloc::string::String)
+pub asap_ingest_file::CsvTimestamps::Synthesized
+pub asap_ingest_file::CsvTimestamps::Synthesized::start_ms: i64
+pub asap_ingest_file::CsvTimestamps::Synthesized::step_ms: i64
+pub enum asap_ingest_file::FileFormat
+pub asap_ingest_file::FileFormat::Csv
+pub asap_ingest_file::FileFormat::Csv::timestamps: asap_ingest_file::CsvTimestamps
+pub asap_ingest_file::FileFormat::JsonLines
+pub asap_ingest_file::FileFormat::JsonLines::timestamp_col: alloc::string::String
+pub asap_ingest_file::FileFormat::JsonLines::timestamp_unit: asap_ingest_file::TimestampUnit
+pub enum asap_ingest_file::TimestampUnit
+pub asap_ingest_file::TimestampUnit::Millis
+pub asap_ingest_file::TimestampUnit::Seconds
+impl core::str::traits::FromStr for asap_ingest_file::TimestampUnit
+pub type asap_ingest_file::TimestampUnit::Err = alloc::string::String
+pub fn asap_ingest_file::TimestampUnit::from_str(&str) -> core::result::Result<Self, alloc::string::String>
+pub struct asap_ingest_file::FileIngestError(pub alloc::string::String)
+impl core::error::Error for asap_ingest_file::FileIngestError
+impl core::fmt::Display for asap_ingest_file::FileIngestError
+pub fn asap_ingest_file::FileIngestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct asap_ingest_file::FileRead
+pub asap_ingest_file::FileRead::newest_timestamp_ms: core::option::Option<i64>
+pub asap_ingest_file::FileRead::rows: u64
+pub struct asap_ingest_file::FileSource
+pub asap_ingest_file::FileSource::batch_size: usize
+pub asap_ingest_file::FileSource::format: asap_ingest_file::FileFormat
+pub asap_ingest_file::FileSource::label_cols: alloc::vec::Vec<alloc::string::String>
+pub asap_ingest_file::FileSource::metric_name: alloc::string::String
+pub asap_ingest_file::FileSource::path: std::path::PathBuf
+pub asap_ingest_file::FileSource::value_col: alloc::string::String
+pub fn asap_ingest_file::check_first_row(&asap_ingest_file::FileSource) -> core::result::Result<(), asap_ingest_file::FileIngestError>
+pub async fn asap_ingest_file::ingest_file(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_file::FileSource, bool) -> core::result::Result<asap_ingest_file::FileRead, asap_ingest_file::FileIngestError>
+pub fn asap_ingest_file::read_file<B: asap_ingest_engine::sample_builder::SampleBuilder>(&asap_ingest_file::FileSource, &mut B, impl core::ops::function::FnMut(alloc::vec::Vec<<B as asap_ingest_engine::sample_builder::SampleBuilder>::Sample>) -> core::result::Result<(), alloc::string::String>) -> core::result::Result<asap_ingest_file::FileRead, asap_ingest_file::FileIngestError>
