@@ -18,7 +18,7 @@ use super::{FuzzQuery, FuzzSettings, FuzzWorkload, Language, Planner};
 /// One reuse pattern of the design docs and the relation that checks it.
 pub struct DocumentedPattern {
     pub pattern: &'static str,
-    /// The doc (under `docs/planner/design_docs/`) section and line range on the
+    /// The doc (under `docs/design/planner/`) section and line range on the
     /// main branch that states it, and for the patterns taken from
     /// production queries, their numbers in the ASAPWorkloads query catalog
     /// (`ProjectASAP/ASAPWorkloads`, `docs/query-catalog.md`).

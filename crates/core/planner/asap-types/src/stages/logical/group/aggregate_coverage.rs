@@ -3,7 +3,7 @@
 //! `definition` (what it computes, its inputs named by memo group) and
 //! `selection` (which output rows of that computation it took, in the
 //! selection algebra of [`crate::ir::properties::selection`]). Design:
-//! `docs/planner/design_docs/proposals/asap-primitive-schema.md` §4.2, after
+//! `docs/design/planner/proposals/asap-primitive-schema.md` §4.2, after
 //! Goldstein & Larson's view matching.
 //!
 //! The memo derives it once per aggregate group ([`aggregate_coverage`])

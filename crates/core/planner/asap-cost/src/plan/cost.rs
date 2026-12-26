@@ -90,7 +90,7 @@ impl PlanCost {
 /// lateness, then the refresh of the newest window of every ingestion-time
 /// view it reads, queued behind the refreshes closing at the same instant),
 /// then the request's execution on one query thread
-/// (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+/// (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 /// 2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct QueryLatency {

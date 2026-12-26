@@ -1,5 +1,5 @@
 //! What a data plane keeps of its query results between requests
-//! (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+//! (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
 //! 2): the outputs of query-time nodes computed once per evaluation time
 //! and shared by the queries at that time, kept for a while after it, and
 //! each query's final answer per evaluation time, kept so a range request

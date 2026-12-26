@@ -9,7 +9,7 @@ This page runs the bundled Example 1 workload end to end:
 - `sum by (job) (rate(http_requests_total[1m]))`
 - `topk by (job) (10, sum_over_time(http_requests_total[1m]))`
 
-A guide to writing your own workload is coming ([Workload file](../workload/workload-file.md)).
+A guide to writing your own workload is coming ([Workload file](../workload/writing-a-workload.md)).
 
 ## Start AsapDB
 

@@ -187,7 +187,7 @@ Each distinct shrunk signature gets one draft.
 
 Each reuse pattern that the design docs say the planner supports (or plans to
 support) is listed below with the relation that checks it. Doc paths are under
-`docs/planner/design_docs/`, with line ranges on main at the time of writing.
+`docs/design/planner/`, with line ranges on main at the time of writing.
 `summary.md` repeats the table with each run's status. The status column here
 is from a one-hour run when the tool was added: 12 seeds, the default search
 and the memo search, 1,697 cases and 46,927 checks. The rows for g, h and l
