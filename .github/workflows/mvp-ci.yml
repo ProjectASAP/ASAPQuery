@@ -168,6 +168,11 @@ jobs:
           # shellcheck disable=SC2086 # the packages are separate words
           cargo test $PLANNER_PACKAGES --locked
 
+      # The developer guide quotes this example (lower a query into the
+      # Pre-ASAP IR); running it keeps the page from going stale.
+      - name: Run the developer guide's lowering example
+        run: cargo run -p asap-devtools --example lower_a_query --locked
+
       # The viewer's Python tests run its JavaScript in V8 through py_mini_racer;
       # they and the Node tests plan their documents with target/debug/asap_planner,
       # which the planner test build above already linked for devtools' tests.
