@@ -1,9 +1,0 @@
-AGENTS.md
-.github/PULL_REQUEST_TEMPLATE/projectasap.md
-.github/ISSUE_TEMPLATE/projectasap-correctness-bug.md
-.github/ISSUE_TEMPLATE/projectasap-performance.md
-.github/ISSUE_TEMPLATE/projectasap-existing-design-feature.md
-.github/ISSUE_TEMPLATE/projectasap-new-design-feature.md
-.github/ISSUE_TEMPLATE/projectasap-refactor.md
-.github/ISSUE_TEMPLATE/projectasap-exploration.md
-.github/ISSUE_TEMPLATE/projectasap-documentation.md
