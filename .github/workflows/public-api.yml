@@ -1,10 +1,9 @@
 name: Public API
 
 # Each library crate's public API against its committed snapshot
-# (scripts/public-api.sh). A workflow of its own, not a job of MVP CI: it
-# needs a nightly toolchain, and the Planner update merges on MVP CI alone
-# (a Planner path in a snapshot may change with an update that may touch
-# only the two Cargo files).
+# (scripts/public-api.sh): the data-plane crates and the planner's
+# asap-planner, asap-types and asap-executor. A workflow of its own, not a
+# job of MVP CI: it needs a nightly toolchain.
 
 on:
   pull_request:
