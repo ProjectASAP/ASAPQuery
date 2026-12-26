@@ -79,7 +79,11 @@ jobs:
 
       - name: List the planner packages
         working-directory: ASAPQuery
-        run: echo "PLANNER_EXCLUDES=$(python3 scripts/ci/planner_packages.py --exclude)" >> "$GITHUB_ENV"
+        # On its own line, so a failing script fails the step instead of
+        # leaving an empty list (which would lint the whole workspace).
+        run: |
+          excludes=$(python3 scripts/ci/planner_packages.py --exclude)
+          echo "PLANNER_EXCLUDES=$excludes" >> "$GITHUB_ENV"
 
       - name: Lint data plane
         env:
@@ -130,7 +134,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: List the planner packages
-        run: echo "PLANNER_PACKAGES=$(python3 scripts/ci/planner_packages.py -p)" >> "$GITHUB_ENV"
+        # On its own line, so a failing script fails the step.
+        run: |
+          packages=$(python3 scripts/ci/planner_packages.py -p)
+          echo "PLANNER_PACKAGES=$packages" >> "$GITHUB_ENV"
 
       - name: Lint planner
         run: |
@@ -173,7 +180,10 @@ jobs:
           cache-targets: false
 
       - name: List the planner packages
-        run: echo "PLANNER_PACKAGES=$(python3 scripts/ci/planner_packages.py -p)" >> "$GITHUB_ENV"
+        # On its own line, so a failing script fails the step.
+        run: |
+          packages=$(python3 scripts/ci/planner_packages.py -p)
+          echo "PLANNER_PACKAGES=$packages" >> "$GITHUB_ENV"
 
       - name: Test planner
         run: |

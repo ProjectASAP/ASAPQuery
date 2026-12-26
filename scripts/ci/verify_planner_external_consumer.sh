@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The planner stays a standalone library that another repository uses by git
 # tag: a crate outside this workspace depends on `asap-planner`, `asap-types`
-# and `asap-frontend-metricsql` through `git = ..., tag = ...` and runs.
+# and `asap-frontend-metricsql` through `git = ..., tag = ...`, and at run
+# time plans one PromQL workload through the `asap_planner` facade.
 #
 # HEAD (committed files only) is copied into a temporary repository and
 # tagged there, so the check needs no push and works in a shallow clone.
@@ -35,23 +36,37 @@ edition = "2021"
 asap-planner = { git = "$url", tag = "$tag" }
 asap-types = { git = "$url", tag = "$tag" }
 asap-frontend-metricsql = { git = "$url", tag = "$tag" }
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+serde_json = "1"
 
 [workspace]
 TOML
 cp "$repo_root/Cargo.lock" "$work/consumer/Cargo.lock"
 
-cat >"$work/consumer/src/main.rs" <<'RS'
+workload="$work/planner-repo/crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/quantile-exact.json"
+cat >"$work/consumer/src/main.rs" <<RS
+/// A PromQL workload of the planner's sketch-plan snapshots: one
+/// quantile_over_time query.
+const WORKLOAD: &str = include_str!("$workload");
+
 fn main() {
     asap_frontend_metricsql::lower_metricsql(
         "sum(rate(requests_total[5m]))",
         std::time::Duration::from_secs(15),
     )
     .expect("a downstream crate can parse and lower MetricsQL");
-    let workload: Option<asap_types::workload::PlanningWorkload> = None;
-    let plan: Option<asap_planner::InstallablePlan> = None;
-    assert!(workload.is_none() && plan.is_none());
-    assert!(asap_planner::INSTALLABLE_PLAN_WIRE_VERSION > 0);
-    println!("planner used by git tag: ok");
+    let workload: asap_types::workload::PlanningWorkload =
+        serde_json::from_str(WORKLOAD).expect("reads the workload");
+    let input = asap_planner::UserInput::new(
+        &workload,
+        asap_planner::FrontendInput::Promql,
+        asap_planner::PlanningModels::builtin(),
+    );
+    let (plan, _report) = futures::executor::block_on(asap_planner::plan_installable(input))
+        .expect("the facade plans the workload");
+    assert_eq!(plan.wire_version, asap_planner::INSTALLABLE_PLAN_WIRE_VERSION);
+    assert_eq!(plan.query_texts.len(), 1);
+    println!("planner used by git tag: planned {:?}", plan.query_texts[0]);
 }
 RS
 
