@@ -41,4 +41,6 @@ tracing.workspace = true
 [dev-dependencies]
 asap_sketchlib.workspace = true
 asap-parallelism-planner = { workspace = true, features = ["test-support"] }
+# The parallelism phase the tests decide each plan's parallelism with.
+asap-planner.workspace = true
 asap-self-instrumentation = { workspace = true, features = ["test-support"] }
