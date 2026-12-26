@@ -1,0 +1,17 @@
+[package]
+name = "ingest-file"
+version.workspace = true
+edition.workspace = true
+
+# CSV and JSON-lines files read into samples, with ASAPQuery's file
+# ingest options. An adapter: it builds the caller's samples through the
+# ingest engine's `SampleBuilder`, the ingest boundary.
+[dependencies]
+ingest-engine.workspace = true
+csv = "1"
+serde_json.workspace = true
+# `YYYY-MM-DD HH:MM:SS` timestamps in JSON lines.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# `ingest_file`: the file read on the blocking pool, refused rows logged.
+tokio.workspace = true
+tracing.workspace = true

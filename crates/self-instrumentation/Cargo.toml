@@ -1,0 +1,11 @@
+[package]
+name = "self-instrumentation"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Accessors the tests of other crates read counts through.
+test-support = []
+
+[dependencies]
+libc = "0.2"

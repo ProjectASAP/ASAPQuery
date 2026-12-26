@@ -1,0 +1,36 @@
+# Monitoring Prometheus for the ASAP data plane vs VictoriaMetrics demo.
+# Every target is on the run host's loopback (host networking). Ports:
+#   19091 node-exporter (+ textfile collector: the harness report)
+#   19092 process-exporter (per-process CPU/RSS of the arms, feeders, harness)
+#   19093 harness run.py --metrics-port (per-query latency, phases, component CPU/RSS)
+#   19500 VictoriaMetrics arm (its own /metrics)
+#   19601 ASAP data plane, `asap` arm (GET /metrics, `asap_*`); 19301/19401 the backend arms
+#   19100 Prometheus exact-reference arm (its own /metrics)
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+# More scrape jobs dropped in by a run (the live demo: eval/demo/monitoring/),
+# relative to this file; none by default.
+scrape_config_files: ["scrape.d/*.yml"]
+scrape_configs:
+  - job_name: harness
+    scrape_interval: 1s
+    scrape_timeout: 1s
+    static_configs: [{targets: ["127.0.0.1:19093"]}]
+  - job_name: node
+    static_configs: [{targets: ["127.0.0.1:19091"]}]
+  - job_name: process
+    static_configs: [{targets: ["127.0.0.1:19092"]}]
+  - job_name: asap_data_plane
+    scrape_interval: 2s
+    scrape_timeout: 2s
+    static_configs:
+      - {targets: ["127.0.0.1:19601"], labels: {arm: asap}}
+      - {targets: ["127.0.0.1:19301"], labels: {arm: backend}}
+      - {targets: ["127.0.0.1:19401"], labels: {arm: backend_alone}}
+  - job_name: victoriametrics
+    scrape_interval: 2s
+    scrape_timeout: 2s
+    static_configs: [{targets: ["127.0.0.1:19500"], labels: {arm: victoriametrics}}]
+  - job_name: prometheus_reference
+    static_configs: [{targets: ["127.0.0.1:19100"], labels: {arm: prometheus}}]

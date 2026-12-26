@@ -7,19 +7,9 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
-        # rqe-optimizer's committed eval results and inputs (JSON up to ~2 MB).
-        exclude: ^rqe-optimizer/(results|data)/
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-executables-have-shebangs
-
-  # Docker linting
-  - repo: https://github.com/hadolint/hadolint
-    rev: v2.12.0
-    hooks:
-      - id: hadolint-docker
-        files: ^.*Dockerfile.*$
-        args: ['--ignore', 'DL3007', '--ignore', 'DL3008', '--ignore', 'DL3013']
 
   # Shell script linting
   - repo: https://github.com/shellcheck-py/shellcheck-py
@@ -36,37 +26,11 @@ repos:
         language_version: python3
         files: \.(py|pyi)$
 
-  - repo: https://github.com/pycqa/isort
-    rev: 5.13.2 # last version of isort that supports python 3.8
-    hooks:
-      - id: isort
-        name: isort (python)
-        files: ^asap-tools/data-sources/prometheus-exporters/.*\.py$
-        args: ["--settings-file", "asap-tools/data-sources/prometheus-exporters/.isort.cfg"]
-
   - repo: https://github.com/pycqa/flake8
     rev: 6.1.0
     hooks:
       - id: flake8
         files: \.(py|pyi)$
-
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: "v1.14.1"
-    hooks:
-      - id: mypy
-        files: ^asap-tools/data-sources/prometheus-exporters/.*\.py$
-        args: [--config-file=asap-tools/data-sources/prometheus-exporters/.mypy.ini]
-
-      - id: mypy
-        files: ^asap-tools/queriers/prometheus-client/
-        args: [--config-file=asap-tools/queriers/prometheus-client/pyproject.toml]
-        additional_dependencies:
-          - types-requests
-          - types-PyYAML
-          - typing-extensions
-          - numpy
-          - prometheus-client
-          - urllib3
 
   # Rust formatting, linting, and tests (workspace-level)
   - repo: local
@@ -101,12 +65,4 @@ repos:
         entry: bash -c 'cargo test --workspace'
         language: system
         files: \.rs$
-        pass_filenames: false
-
-      - id: pytest-summary-ingest
-        name: pytest (asap-summary-ingest)
-        description: Run asap-summary-ingest unit tests against vendored promql_utilities.
-        entry: bash -c 'pip install -q -e asap-common/dependencies/py/promql_utilities/ && python3 -m pytest asap-summary-ingest/tests/'
-        language: system
-        files: ^(asap-summary-ingest|asap-common/dependencies/py)/
         pass_filenames: false

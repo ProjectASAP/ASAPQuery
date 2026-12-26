@@ -1,0 +1,192 @@
+pub mod storage_engine
+pub enum storage_engine::ColumnKind
+pub storage_engine::ColumnKind::Label(alloc::string::String)
+pub storage_engine::ColumnKind::SeriesIdentity
+pub storage_engine::ColumnKind::Time
+pub storage_engine::ColumnKind::Value
+pub enum storage_engine::ViewRead
+pub storage_engine::ViewRead::Mmap
+pub storage_engine::ViewRead::Pread
+pub struct storage_engine::Asapv1Decoder(_)
+impl storage_engine::Asapv1Decoder
+pub fn storage_engine::Asapv1Decoder::decode(&self, &[u8]) -> core::option::Option<alloc::rcs::arc::Arc<dyn asap_executor::summary_kernels::traits::AggregateCore>>
+pub fn storage_engine::Asapv1Decoder::of_state(&dyn asap_executor::summary_kernels::traits::AggregateCore) -> core::option::Option<Self>
+pub struct storage_engine::CacheStats
+pub storage_engine::CacheStats::bytes: u64
+pub storage_engine::CacheStats::entries: u64
+pub storage_engine::CacheStats::evictions: u64
+pub storage_engine::CacheStats::hits: u64
+pub storage_engine::CacheStats::misses: u64
+pub struct storage_engine::CgroupMemory
+pub storage_engine::CgroupMemory::anon_bytes: u64
+pub storage_engine::CgroupMemory::current_bytes: u64
+pub storage_engine::CgroupMemory::file_bytes: u64
+pub storage_engine::CgroupMemory::max_bytes: core::option::Option<u64>
+pub struct storage_engine::CompressedPanes
+pub struct storage_engine::PanesToCompress
+impl storage_engine::PanesToCompress
+pub fn storage_engine::PanesToCompress::encode(self) -> storage_engine::CompressedPanes
+pub fn storage_engine::PanesToCompress::samples(&self) -> usize
+pub struct storage_engine::PartitionReads
+pub struct storage_engine::PersistBacklog
+impl storage_engine::PersistBacklog
+pub fn storage_engine::PersistBacklog::bytes(&self) -> u64
+pub fn storage_engine::PersistBacklog::windows(&self) -> u64
+pub struct storage_engine::PersistOptions
+pub storage_engine::PersistOptions::delay: core::time::Duration
+pub storage_engine::PersistOptions::max_backlog_bytes: u64
+pub storage_engine::PersistOptions::threads: usize
+pub storage_engine::PersistOptions::unpersistable_views: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub struct storage_engine::PersistPool
+impl storage_engine::PersistPool
+pub fn storage_engine::PersistPool::barrier(&self, impl core::ops::function::FnOnce() + core::marker::Send + 'static)
+pub fn storage_engine::PersistPool::finish(self) -> bool
+pub fn storage_engine::PersistPool::queue(&self, usize, (i64, i64), alloc::vec::Vec<(asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, alloc::vec::Vec<asap_executor::values::batch::Batch>)>, alloc::vec::Vec<core::option::Option<alloc::rcs::arc::Arc<storage_engine::WindowSlot>>>, u64)
+pub fn storage_engine::PersistPool::queue_incomplete(&self, usize, (i64, i64), alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>)
+pub struct storage_engine::PersistedViews
+pub storage_engine::PersistedViews::dir: std::path::PathBuf
+pub storage_engine::PersistedViews::persist: storage_engine::PersistOptions
+pub storage_engine::PersistedViews::plan_hash: u64
+pub storage_engine::PersistedViews::segment_ms: i64
+pub storage_engine::PersistedViews::sync_interval: core::time::Duration
+pub storage_engine::PersistedViews::tier: alloc::rcs::arc::Arc<storage_engine::ViewTier>
+pub struct storage_engine::RawData
+impl storage_engine::RawData
+pub fn storage_engine::RawData::append(&mut self, &[storage_engine::RawSample])
+pub fn storage_engine::RawData::bytes(&self) -> usize
+pub fn storage_engine::RawData::emptied(&self) -> Self
+pub fn storage_engine::RawData::evict_through(&mut self, &str, i64)
+pub fn storage_engine::RawData::for_metrics<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a alloc::string::String>, i64) -> Self
+pub fn storage_engine::RawData::install_compressed(&mut self, storage_engine::CompressedPanes)
+pub fn storage_engine::RawData::is_empty(&self) -> bool
+pub fn storage_engine::RawData::len(&self) -> usize
+pub fn storage_engine::RawData::pane_width_ms(&self) -> i64
+pub fn storage_engine::RawData::panes(&self) -> usize
+pub fn storage_engine::RawData::panes_to_compress(&mut self, &str, i64) -> core::option::Option<storage_engine::PanesToCompress>
+pub fn storage_engine::RawData::read(&self, &str, &asap_executor::sources::data_store::RawDataRequest<'_>, core::option::Option<&storage_engine::RawReads>, core::option::Option<&storage_engine::PartitionReads>) -> core::result::Result<alloc::vec::Vec<asap_executor::values::batch::Batch>, asap_executor::error::Error>
+pub fn storage_engine::RawData::reads(&self, &str) -> bool
+pub fn storage_engine::RawData::sample_times(&self, &str, i64) -> alloc::vec::Vec<(u32, i64)>
+pub fn storage_engine::RawData::seal_through(&mut self, i64)
+pub struct storage_engine::RawReads
+impl core::default::Default for storage_engine::RawReads
+pub fn storage_engine::RawReads::default() -> Self
+pub struct storage_engine::RawSample
+pub storage_engine::RawSample::labels: &'static storage_engine::Series
+pub storage_engine::RawSample::timestamp_ms: i64
+pub storage_engine::RawSample::value: f64
+pub struct storage_engine::RawWriter
+impl storage_engine::RawWriter
+pub fn storage_engine::RawWriter::publish(&self, storage_engine::RawShards, core::option::Option<i64>)
+pub struct storage_engine::Series
+pub storage_engine::Series::id: u32
+pub storage_engine::Series::identity: alloc::rcs::arc::Arc<str>
+pub storage_engine::Series::metric: alloc::rcs::arc::Arc<str>
+impl storage_engine::Series
+pub fn storage_engine::Series::labels(&self) -> &alloc::rcs::arc::Arc<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
+pub fn storage_engine::Series::metric_key(&self) -> usize
+impl core::cmp::Eq for storage_engine::Series
+impl core::cmp::Ord for storage_engine::Series
+pub fn storage_engine::Series::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for storage_engine::Series
+pub fn storage_engine::Series::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for storage_engine::Series
+pub fn storage_engine::Series::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::hash::Hash for storage_engine::Series
+pub fn storage_engine::Series::hash<H: core::hash::Hasher>(&self, &mut H)
+impl core::ops::deref::Deref for storage_engine::Series
+pub type storage_engine::Series::Target = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub fn storage_engine::Series::deref(&self) -> &Self::Target
+pub struct storage_engine::SeriesPartition
+pub storage_engine::SeriesPartition::count: u32
+pub storage_engine::SeriesPartition::index: u32
+pub struct storage_engine::Snapshot
+impl storage_engine::Snapshot
+pub fn storage_engine::Snapshot::for_partition(storage_engine::RawShards, alloc::rcs::arc::Arc<storage_engine::ViewStore>, core::option::Option<storage_engine::SeriesPartition>) -> Self
+pub fn storage_engine::Snapshot::for_run(&self, core::option::Option<alloc::rcs::arc::Arc<storage_engine::RawReads>>, std::collections::hash::map::HashMap<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, alloc::rcs::arc::Arc<alloc::vec::Vec<asap_executor::values::batch::Batch>>>) -> Self
+pub fn storage_engine::Snapshot::missing_rows(&self) -> core::option::Option<alloc::string::String>
+pub fn storage_engine::Snapshot::views(&self) -> &alloc::rcs::arc::Arc<storage_engine::ViewStore>
+pub fn storage_engine::Snapshot::watermark_ms(&self) -> core::option::Option<i64>
+impl asap_executor::sources::data_store::DataStore for storage_engine::Snapshot
+pub fn storage_engine::Snapshot::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::data_store::MaterializedViewRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::batch::Batch>, asap_executor::error::Error>
+pub fn storage_engine::Snapshot::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::data_store::RawDataRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::batch::Batch>, asap_executor::error::Error>
+pub struct storage_engine::Snapshots
+impl storage_engine::Snapshots
+pub fn storage_engine::Snapshots::current(&self) -> storage_engine::Snapshot
+pub struct storage_engine::StorageConfig
+pub storage_engine::StorageConfig::persisted_views: core::option::Option<storage_engine::PersistedViews>
+pub struct storage_engine::ViewPersistence
+impl storage_engine::ViewPersistence
+pub fn storage_engine::ViewPersistence::restarted(&self) -> bool
+pub fn storage_engine::ViewPersistence::start(self, alloc::rcs::arc::Arc<storage_engine::PersistBacklog>, alloc::rcs::arc::Arc<self_instrumentation::Metrics>, alloc::rcs::arc::Arc<core::sync::atomic::AtomicBool>) -> core::io::error::Result<storage_engine::PersistPool>
+pub struct storage_engine::ViewStore
+impl storage_engine::ViewStore
+pub fn storage_engine::ViewStore::append(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), alloc::vec::Vec<asap_executor::values::batch::Batch>) -> core::result::Result<(), asap_executor::error::Error>
+pub fn storage_engine::ViewStore::changed_since(&self, u64, i64) -> bool
+pub fn storage_engine::ViewStore::hold_for_readers(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, &[usize])
+pub fn storage_engine::ViewStore::mark_incomplete(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64)
+pub fn storage_engine::ViewStore::merge_late(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), u64, alloc::vec::Vec<asap_executor::values::batch::Batch>, bool) -> core::result::Result<core::option::Option<alloc::vec::Vec<asap_executor::values::batch::Batch>>, asap_executor::error::Error>
+pub fn storage_engine::ViewStore::reader_committed(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, usize, i64)
+pub fn storage_engine::ViewStore::replace_window(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), u64, alloc::vec::Vec<asap_executor::values::batch::Batch>, bool) -> core::result::Result<core::option::Option<alloc::vec::Vec<asap_executor::values::batch::Batch>>, asap_executor::error::Error>
+pub fn storage_engine::ViewStore::revision(&self) -> u64
+pub fn storage_engine::ViewStore::slot(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64) -> core::option::Option<alloc::rcs::arc::Arc<storage_engine::WindowSlot>>
+pub fn storage_engine::ViewStore::stored_through(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> core::option::Option<i64>
+pub fn storage_engine::ViewStore::unmark_incomplete(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64)
+pub fn storage_engine::ViewStore::window_cache(&self) -> core::option::Option<&storage_engine::WindowCache>
+pub fn storage_engine::ViewStore::window_revision(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64) -> core::option::Option<u64>
+impl storage_engine::ViewStore
+pub fn storage_engine::ViewStore::bytes(&self) -> usize
+pub struct storage_engine::ViewTier
+pub storage_engine::ViewTier::cache: storage_engine::WindowCache
+pub storage_engine::ViewTier::cold_read_bytes: core::sync::atomic::AtomicU64
+pub storage_engine::ViewTier::cold_reads: core::sync::atomic::AtomicU64
+pub storage_engine::ViewTier::decode: self_instrumentation::PhaseStats
+pub storage_engine::ViewTier::decode_delay: core::time::Duration
+pub storage_engine::ViewTier::pending_bytes: core::sync::atomic::AtomicU64
+pub storage_engine::ViewTier::pinned_bytes: core::sync::atomic::AtomicU64
+pub storage_engine::ViewTier::read: storage_engine::ViewRead
+impl storage_engine::ViewTier
+pub fn storage_engine::ViewTier::new(storage_engine::WindowCache, storage_engine::ViewRead, core::time::Duration) -> Self
+pub struct storage_engine::ViewWriter
+impl storage_engine::ViewWriter
+pub fn storage_engine::ViewWriter::open_views(&self, &[alloc::vec::Vec<(asap_types::plan::materialized_view::MaterializedView, asap_executor::values::SchemaRef)>], core::option::Option<i64>) -> core::io::error::Result<(storage_engine::ViewStore, core::option::Option<storage_engine::ViewPersistence>)>
+pub fn storage_engine::ViewWriter::publish(&self, alloc::rcs::arc::Arc<storage_engine::ViewStore>)
+pub fn storage_engine::ViewWriter::published(&self) -> alloc::rcs::arc::Arc<storage_engine::ViewStore>
+pub struct storage_engine::WindowCache
+impl storage_engine::WindowCache
+pub fn storage_engine::WindowCache::evict_idle(&self, std::time::Instant)
+pub fn storage_engine::WindowCache::get(&self, storage_engine::WindowKey, std::time::Instant) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<asap_executor::values::batch::Batch>>>
+pub fn storage_engine::WindowCache::idle_from_readers(self) -> Self
+pub fn storage_engine::WindowCache::insert(&self, storage_engine::WindowKey, alloc::rcs::arc::Arc<alloc::vec::Vec<asap_executor::values::batch::Batch>>, u64, std::time::Instant)
+pub fn storage_engine::WindowCache::max_bytes(&self) -> core::option::Option<u64>
+pub fn storage_engine::WindowCache::new(core::option::Option<u64>, core::option::Option<core::time::Duration>) -> Self
+pub fn storage_engine::WindowCache::remove(&self, storage_engine::WindowKey)
+pub fn storage_engine::WindowCache::set_target_bytes(&self, core::option::Option<u64>)
+pub fn storage_engine::WindowCache::set_view_idle(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, core::option::Option<core::time::Duration>)
+pub fn storage_engine::WindowCache::stats(&self) -> storage_engine::CacheStats
+pub struct storage_engine::WindowKey
+pub storage_engine::WindowKey::end_ms: i64
+pub storage_engine::WindowKey::revision: u64
+pub storage_engine::WindowKey::view: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
+pub struct storage_engine::WindowSlot
+impl storage_engine::WindowSlot
+pub fn storage_engine::WindowSlot::pin(&self)
+pub const storage_engine::DEFAULT_SEGMENT_MS: i64
+pub const storage_engine::MAX_TIME_MS: i64
+pub fn storage_engine::by_identity(&str) -> core::option::Option<&'static storage_engine::Series>
+pub fn storage_engine::column_kind(&asap_types::ir::schema::Schema, usize) -> core::option::Option<storage_engine::ColumnKind>
+pub fn storage_engine::default_view_cache_budget(&storage_engine::CgroupMemory, u64) -> core::option::Option<u64>
+pub fn storage_engine::intern_pairs<N: core::convert::AsRef<str>, V: core::convert::AsRef<str>>(&[(N, V)]) -> &'static storage_engine::Series
+pub fn storage_engine::kept_ms(&asap_types::plan::materialized_view::MaterializedView) -> i64
+pub fn storage_engine::millis(u64) -> i64
+pub fn storage_engine::open(storage_engine::StorageConfig) -> (storage_engine::RawWriter, storage_engine::ViewWriter, storage_engine::Snapshots)
+pub fn storage_engine::own_cgroup() -> core::option::Option<std::path::PathBuf>
+pub fn storage_engine::plan_hash(&[u8]) -> u64
+pub fn storage_engine::read_cgroup(&std::path::Path) -> core::io::error::Result<storage_engine::CgroupMemory>
+pub fn storage_engine::result_labels(&str) -> core::result::Result<storage_engine::Labels, serde_json::error::Error>
+pub fn storage_engine::scanned_metrics<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode>) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub fn storage_engine::stored_metric(&asap_types::ir::operator::arguments::Source) -> &str
+pub fn storage_engine::wall_clock_ms() -> i64
+pub fn storage_engine::window_end(i64, i64) -> i64
+pub fn storage_engine::with_view_layout_states(asap_executor::values::batch::Batch) -> core::result::Result<asap_executor::values::batch::Batch, asap_executor::error::Error>
+pub type storage_engine::Labels = alloc::rcs::arc::Arc<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
+pub type storage_engine::RawShards = alloc::rcs::arc::Arc<alloc::vec::Vec<alloc::rcs::arc::Arc<storage_engine::RawData>>>

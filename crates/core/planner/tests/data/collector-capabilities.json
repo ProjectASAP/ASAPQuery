@@ -1,0 +1,72 @@
+{
+  "capabilities_version": 3,
+  "executor": {
+    "supported_summaries": [
+      {
+        "summary": {
+          "summary_type": "DDSketch",
+          "readouts": []
+        },
+        "input": "value",
+        "parameters": {
+          "alpha": {
+            "gt": 0,
+            "lt": 1
+          }
+        }
+      },
+      {
+        "summary": {
+          "summary_type": "KLL",
+          "readouts": []
+        },
+        "input": "value",
+        "parameters": {
+          "k": {
+            "ge": 8,
+            "le": 26602
+          }
+        }
+      }
+    ],
+    "counter_semantics": {
+      "extrapolation": false,
+      "reset_handling": false
+    },
+    "excluded_candidates": [],
+    "query_time_results_retained": false,
+    "raw_data_retained": false,
+    "state_not_mergeable_across_windows": []
+  },
+  "predicate_ops": [
+    "Eq",
+    "Ne"
+  ],
+  "exact_accumulators": [
+    "Sum",
+    "Count",
+    "Min",
+    "Max"
+  ],
+  "operators": [
+    {
+      "kind": "Scan",
+      "sources": [
+        "TimeSeries"
+      ]
+    },
+    {
+      "kind": "Filter"
+    },
+    {
+      "kind": "SummaryTumblingWindowChain",
+      "reductions": [
+        "PerEntity"
+      ]
+    }
+  ],
+  "placement": {
+    "partitioned_by": "series"
+  },
+  "window_close_delay_ms": 6000
+}

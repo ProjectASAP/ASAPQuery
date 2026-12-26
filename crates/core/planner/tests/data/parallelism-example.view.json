@@ -1,0 +1,2053 @@
+{
+  "schema": "asapdb-parallelism/v1",
+  "queries": [
+    {
+      "name": "q1",
+      "root": 5,
+      "text": "quantile_over_time(0.99, latency_seconds[1h])"
+    },
+    {
+      "name": "q2",
+      "root": 20,
+      "text": "max by (job) (quantile_over_time(0.99, latency_seconds[1h])) and on(job) (sum by (job) (rate(requests_total[5m])) > 10)"
+    }
+  ],
+  "ingest": {
+    "shards": 4,
+    "close_time_workers": 4,
+    "kind": "mix",
+    "tasks": [
+      {
+        "id": "T0",
+        "label": "T0 · data ×4 · as samples arrive",
+        "data_parallelism": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "built": "as_samples_arrive",
+        "refresh": "1m",
+        "refresh_ms": 60000,
+        "outputs": [
+          1,
+          7
+        ],
+        "one_window_at_a_time": false,
+        "shared": false,
+        "waits_for": [],
+        "why": "every node computes each series alone and every Scan reads exactly the window",
+        "nodes": [
+          {
+            "node": 0,
+            "layer": 0,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 6,
+            "layer": 0,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 1,
+            "layer": 1,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": "concatenate",
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 7,
+            "layer": 1,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": "concatenate",
+            "reads_all": null,
+            "duplicated": null
+          }
+        ]
+      },
+      {
+        "id": "T1",
+        "label": "T1 · data ×4 · when the window closes",
+        "data_parallelism": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "built": "when_window_closes",
+        "refresh": "1m",
+        "refresh_ms": 60000,
+        "outputs": [
+          14
+        ],
+        "one_window_at_a_time": false,
+        "shared": false,
+        "waits_for": [],
+        "why": "not a candidate to build as samples arrive: order-sensitive, computed again on late data",
+        "nodes": [
+          {
+            "node": 13,
+            "layer": 0,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": null,
+            "reads_all": 4,
+            "duplicated": null
+          },
+          {
+            "node": 14,
+            "layer": 1,
+            "data": {
+              "kind": "by_series",
+              "copies": 4
+            },
+            "merge_point": "concatenate",
+            "reads_all": null,
+            "duplicated": null
+          }
+        ]
+      }
+    ]
+  },
+  "query": {
+    "workers": 16,
+    "range_steps_in_flight": 16,
+    "kind": "mix",
+    "tasks": [
+      {
+        "id": "Q0",
+        "label": "Q0 · q1",
+        "data_parallelism": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "built": null,
+        "refresh": null,
+        "refresh_ms": null,
+        "outputs": [
+          5
+        ],
+        "one_window_at_a_time": false,
+        "shared": false,
+        "waits_for": [],
+        "why": "the run of q1",
+        "nodes": [
+          {
+            "node": 2,
+            "layer": 0,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 3,
+            "layer": 1,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 4,
+            "layer": 2,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 5,
+            "layer": 3,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          }
+        ]
+      },
+      {
+        "id": "Q1",
+        "label": "Q1 · q2",
+        "data_parallelism": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "built": null,
+        "refresh": null,
+        "refresh_ms": null,
+        "outputs": [
+          20
+        ],
+        "one_window_at_a_time": false,
+        "shared": false,
+        "waits_for": [],
+        "why": "the run of q2",
+        "nodes": [
+          {
+            "node": 8,
+            "layer": 0,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 15,
+            "layer": 0,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 9,
+            "layer": 1,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 16,
+            "layer": 1,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 10,
+            "layer": 2,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 17,
+            "layer": 2,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 11,
+            "layer": 3,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 18,
+            "layer": 3,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 12,
+            "layer": 4,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 19,
+            "layer": 4,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          },
+          {
+            "node": 20,
+            "layer": 5,
+            "data": {
+              "kind": "by_time",
+              "steps_in_flight": 16
+            },
+            "merge_point": null,
+            "reads_all": null,
+            "duplicated": null
+          }
+        ]
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": 0,
+      "operator": "Scan",
+      "metric": "latency_seconds",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 1,
+      "operator": "SummaryTumblingWindowChain",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+    },
+    {
+      "id": 2,
+      "operator": "TimeRange",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 3,
+      "operator": "SummaryMerge",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+    },
+    {
+      "id": 4,
+      "operator": "SummaryEstimate",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 5,
+      "operator": "Project",
+      "metric": "",
+      "root_of": [
+        "q1"
+      ],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 6,
+      "operator": "Scan",
+      "metric": "latency_seconds",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 7,
+      "operator": "SummaryTumblingWindowChain",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+    },
+    {
+      "id": 8,
+      "operator": "TimeRange",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 9,
+      "operator": "SummaryMerge",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+    },
+    {
+      "id": 10,
+      "operator": "SummaryEstimate",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 11,
+      "operator": "Project",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 12,
+      "operator": "Aggregate",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "merge (Distributive, Aggregate)",
+      "mergeability_by_time": "merge (Distributive, Aggregate)"
+    },
+    {
+      "id": 13,
+      "operator": "Scan",
+      "metric": "requests_total",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 14,
+      "operator": "SummaryTumblingWindowChain",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "not mergeable (OrderSensitive)"
+    },
+    {
+      "id": 15,
+      "operator": "TimeRange",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 16,
+      "operator": "SummaryMerge",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "not mergeable (OrderSensitive)"
+    },
+    {
+      "id": 17,
+      "operator": "FinalizeExactAccumulator",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 18,
+      "operator": "Aggregate",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "merge (Distributive, Aggregate)",
+      "mergeability_by_time": "merge (Distributive, Aggregate)"
+    },
+    {
+      "id": 19,
+      "operator": "Filter",
+      "metric": "",
+      "root_of": [],
+      "mergeability_by_series": "concatenate",
+      "mergeability_by_time": "concatenate"
+    },
+    {
+      "id": 20,
+      "operator": "BinaryOp",
+      "metric": "",
+      "root_of": [
+        "q2"
+      ],
+      "mergeability_by_series": "not mergeable (CrossPartitionMatch)",
+      "mergeability_by_time": "concatenate"
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "task": "T0",
+        "node": 0
+      },
+      "to": {
+        "task": "T0",
+        "node": 1
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "T0",
+        "node": 6
+      },
+      "to": {
+        "task": "T0",
+        "node": 7
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "T1",
+        "node": 13
+      },
+      "to": {
+        "task": "T1",
+        "node": 14
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "T0",
+        "node": 1
+      },
+      "to": {
+        "task": "Q0",
+        "node": 2
+      },
+      "kind": "via_store"
+    },
+    {
+      "from": {
+        "task": "Q0",
+        "node": 2
+      },
+      "to": {
+        "task": "Q0",
+        "node": 3
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q0",
+        "node": 3
+      },
+      "to": {
+        "task": "Q0",
+        "node": 4
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q0",
+        "node": 4
+      },
+      "to": {
+        "task": "Q0",
+        "node": 5
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "T0",
+        "node": 7
+      },
+      "to": {
+        "task": "Q1",
+        "node": 8
+      },
+      "kind": "via_store"
+    },
+    {
+      "from": {
+        "task": "T1",
+        "node": 14
+      },
+      "to": {
+        "task": "Q1",
+        "node": 15
+      },
+      "kind": "via_store"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 8
+      },
+      "to": {
+        "task": "Q1",
+        "node": 9
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 15
+      },
+      "to": {
+        "task": "Q1",
+        "node": 16
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 9
+      },
+      "to": {
+        "task": "Q1",
+        "node": 10
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 16
+      },
+      "to": {
+        "task": "Q1",
+        "node": 17
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 10
+      },
+      "to": {
+        "task": "Q1",
+        "node": 11
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 17
+      },
+      "to": {
+        "task": "Q1",
+        "node": 18
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 11
+      },
+      "to": {
+        "task": "Q1",
+        "node": 12
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 18
+      },
+      "to": {
+        "task": "Q1",
+        "node": 19
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 12
+      },
+      "to": {
+        "task": "Q1",
+        "node": 20
+      },
+      "kind": "within"
+    },
+    {
+      "from": {
+        "task": "Q1",
+        "node": 19
+      },
+      "to": {
+        "task": "Q1",
+        "node": 20
+      },
+      "kind": "within"
+    }
+  ],
+  "timeline": {
+    "window": "1m",
+    "windows": [
+      {
+        "name": "w0",
+        "start": 0,
+        "end": 96,
+        "closes": true
+      },
+      {
+        "name": "w1",
+        "start": 96,
+        "end": 192,
+        "closes": true
+      },
+      {
+        "name": "w2",
+        "start": 192,
+        "end": 288,
+        "closes": true
+      },
+      {
+        "name": "w3",
+        "start": 288,
+        "end": 582,
+        "closes": false
+      }
+    ],
+    "end": 582,
+    "lanes": [
+      {
+        "pool": "ingest_shards",
+        "first": 0,
+        "last": 0,
+        "pool_size": 4,
+        "label": "shard 0",
+        "tracks": 1
+      },
+      {
+        "pool": "ingest_shards",
+        "first": 1,
+        "last": 1,
+        "pool_size": 4,
+        "label": "shard 1",
+        "tracks": 1
+      },
+      {
+        "pool": "ingest_shards",
+        "first": 2,
+        "last": 2,
+        "pool_size": 4,
+        "label": "shard 2",
+        "tracks": 1
+      },
+      {
+        "pool": "ingest_shards",
+        "first": 3,
+        "last": 3,
+        "pool_size": 4,
+        "label": "shard 3",
+        "tracks": 1
+      },
+      {
+        "pool": "close_time_workers",
+        "first": 0,
+        "last": 0,
+        "pool_size": 4,
+        "label": "close-time worker 0",
+        "tracks": 1
+      },
+      {
+        "pool": "close_time_workers",
+        "first": 1,
+        "last": 1,
+        "pool_size": 4,
+        "label": "close-time worker 1",
+        "tracks": 1
+      },
+      {
+        "pool": "close_time_workers",
+        "first": 2,
+        "last": 2,
+        "pool_size": 4,
+        "label": "close-time worker 2",
+        "tracks": 1
+      },
+      {
+        "pool": "close_time_workers",
+        "first": 3,
+        "last": 3,
+        "pool_size": 4,
+        "label": "close-time worker 3",
+        "tracks": 1
+      },
+      {
+        "pool": "query_workers",
+        "first": 0,
+        "last": 0,
+        "pool_size": 16,
+        "label": "query worker 0",
+        "tracks": 1
+      },
+      {
+        "pool": "query_workers",
+        "first": 1,
+        "last": 1,
+        "pool_size": 16,
+        "label": "query worker 1",
+        "tracks": 1
+      },
+      {
+        "pool": "query_workers",
+        "first": 2,
+        "last": 15,
+        "pool_size": 16,
+        "label": "query workers 2–15 (×14)",
+        "tracks": 1
+      }
+    ],
+    "bars": [
+      {
+        "id": "T0@w0#0",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 0,
+        "lanes": 1,
+        "track": 0,
+        "start": 0,
+        "end": 96,
+        "window": "w0",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "label": "T0 copy 0 · series_id % 4 = 0 · w0 · append + update",
+        "short": "T0 %4=0"
+      },
+      {
+        "id": "T0@w0#1",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 1,
+        "lanes": 1,
+        "track": 0,
+        "start": 0,
+        "end": 96,
+        "window": "w0",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "label": "T0 copy 1 · series_id % 4 = 1 · w0 · append + update",
+        "short": "T0 %4=1"
+      },
+      {
+        "id": "T0@w0#2",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 2,
+        "lanes": 1,
+        "track": 0,
+        "start": 0,
+        "end": 96,
+        "window": "w0",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "label": "T0 copy 2 · series_id % 4 = 2 · w0 · append + update",
+        "short": "T0 %4=2"
+      },
+      {
+        "id": "T0@w0#3",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 3,
+        "lanes": 1,
+        "track": 0,
+        "start": 0,
+        "end": 96,
+        "window": "w0",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "label": "T0 copy 3 · series_id % 4 = 3 · w0 · append + update",
+        "short": "T0 %4=3"
+      },
+      {
+        "id": "T0@w1#0",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 0,
+        "lanes": 1,
+        "track": 0,
+        "start": 96,
+        "end": 192,
+        "window": "w1",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "label": "T0 copy 0 · series_id % 4 = 0 · w1 · append + update",
+        "short": "T0 %4=0"
+      },
+      {
+        "id": "T0@w1#1",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 1,
+        "lanes": 1,
+        "track": 0,
+        "start": 96,
+        "end": 192,
+        "window": "w1",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "label": "T0 copy 1 · series_id % 4 = 1 · w1 · append + update",
+        "short": "T0 %4=1"
+      },
+      {
+        "id": "T0@w1#2",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 2,
+        "lanes": 1,
+        "track": 0,
+        "start": 96,
+        "end": 192,
+        "window": "w1",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "label": "T0 copy 2 · series_id % 4 = 2 · w1 · append + update",
+        "short": "T0 %4=2"
+      },
+      {
+        "id": "T0@w1#3",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 3,
+        "lanes": 1,
+        "track": 0,
+        "start": 96,
+        "end": 192,
+        "window": "w1",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "label": "T0 copy 3 · series_id % 4 = 3 · w1 · append + update",
+        "short": "T0 %4=3"
+      },
+      {
+        "id": "T0@w2#0",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 0,
+        "lanes": 1,
+        "track": 0,
+        "start": 192,
+        "end": 288,
+        "window": "w2",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "label": "T0 copy 0 · series_id % 4 = 0 · w2 · append + update",
+        "short": "T0 %4=0"
+      },
+      {
+        "id": "T0@w2#1",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 1,
+        "lanes": 1,
+        "track": 0,
+        "start": 192,
+        "end": 288,
+        "window": "w2",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "label": "T0 copy 1 · series_id % 4 = 1 · w2 · append + update",
+        "short": "T0 %4=1"
+      },
+      {
+        "id": "T0@w2#2",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 2,
+        "lanes": 1,
+        "track": 0,
+        "start": 192,
+        "end": 288,
+        "window": "w2",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "label": "T0 copy 2 · series_id % 4 = 2 · w2 · append + update",
+        "short": "T0 %4=2"
+      },
+      {
+        "id": "T0@w2#3",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 3,
+        "lanes": 1,
+        "track": 0,
+        "start": 192,
+        "end": 288,
+        "window": "w2",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "label": "T0 copy 3 · series_id % 4 = 3 · w2 · append + update",
+        "short": "T0 %4=3"
+      },
+      {
+        "id": "T0@w3#0",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 0,
+        "lanes": 1,
+        "track": 0,
+        "start": 288,
+        "end": 582,
+        "window": "w3",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "label": "T0 copy 0 · series_id % 4 = 0 · w3 · append + update",
+        "short": "T0 %4=0"
+      },
+      {
+        "id": "T0@w3#1",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 1,
+        "lanes": 1,
+        "track": 0,
+        "start": 288,
+        "end": 582,
+        "window": "w3",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "label": "T0 copy 1 · series_id % 4 = 1 · w3 · append + update",
+        "short": "T0 %4=1"
+      },
+      {
+        "id": "T0@w3#2",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 2,
+        "lanes": 1,
+        "track": 0,
+        "start": 288,
+        "end": 582,
+        "window": "w3",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "label": "T0 copy 2 · series_id % 4 = 2 · w3 · append + update",
+        "short": "T0 %4=2"
+      },
+      {
+        "id": "T0@w3#3",
+        "task": "T0",
+        "kind": "as_samples_arrive",
+        "lane": 3,
+        "lanes": 1,
+        "track": 0,
+        "start": 288,
+        "end": 582,
+        "window": "w3",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": null,
+        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "label": "T0 copy 3 · series_id % 4 = 3 · w3 · append + update",
+        "short": "T0 %4=3"
+      },
+      {
+        "id": "T1@w0#0",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 4,
+        "lanes": 1,
+        "track": 0,
+        "start": 102,
+        "end": 156,
+        "window": "w0",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 0",
+        "label": "T1 copy 0 · keeps series_id % 4 = 0 · w0 · reads all samples",
+        "short": "T1 %4=0"
+      },
+      {
+        "id": "T1@w0#1",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 5,
+        "lanes": 1,
+        "track": 0,
+        "start": 102,
+        "end": 156,
+        "window": "w0",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 1",
+        "label": "T1 copy 1 · keeps series_id % 4 = 1 · w0 · reads all samples",
+        "short": "T1 %4=1"
+      },
+      {
+        "id": "T1@w0#2",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 6,
+        "lanes": 1,
+        "track": 0,
+        "start": 102,
+        "end": 156,
+        "window": "w0",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 2",
+        "label": "T1 copy 2 · keeps series_id % 4 = 2 · w0 · reads all samples",
+        "short": "T1 %4=2"
+      },
+      {
+        "id": "T1@w0#3",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 7,
+        "lanes": 1,
+        "track": 0,
+        "start": 102,
+        "end": 156,
+        "window": "w0",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 3",
+        "label": "T1 copy 3 · keeps series_id % 4 = 3 · w0 · reads all samples",
+        "short": "T1 %4=3"
+      },
+      {
+        "id": "T1@w1#0",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 4,
+        "lanes": 1,
+        "track": 0,
+        "start": 198,
+        "end": 252,
+        "window": "w1",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 0",
+        "label": "T1 copy 0 · keeps series_id % 4 = 0 · w1 · reads all samples",
+        "short": "T1 %4=0"
+      },
+      {
+        "id": "T1@w1#1",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 5,
+        "lanes": 1,
+        "track": 0,
+        "start": 198,
+        "end": 252,
+        "window": "w1",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 1",
+        "label": "T1 copy 1 · keeps series_id % 4 = 1 · w1 · reads all samples",
+        "short": "T1 %4=1"
+      },
+      {
+        "id": "T1@w1#2",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 6,
+        "lanes": 1,
+        "track": 0,
+        "start": 198,
+        "end": 252,
+        "window": "w1",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 2",
+        "label": "T1 copy 2 · keeps series_id % 4 = 2 · w1 · reads all samples",
+        "short": "T1 %4=2"
+      },
+      {
+        "id": "T1@w1#3",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 7,
+        "lanes": 1,
+        "track": 0,
+        "start": 198,
+        "end": 252,
+        "window": "w1",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 3",
+        "label": "T1 copy 3 · keeps series_id % 4 = 3 · w1 · reads all samples",
+        "short": "T1 %4=3"
+      },
+      {
+        "id": "T1@w2#0",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 4,
+        "lanes": 1,
+        "track": 0,
+        "start": 294,
+        "end": 348,
+        "window": "w2",
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 0",
+        "label": "T1 copy 0 · keeps series_id % 4 = 0 · w2 · reads all samples",
+        "short": "T1 %4=0"
+      },
+      {
+        "id": "T1@w2#1",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 5,
+        "lanes": 1,
+        "track": 0,
+        "start": 294,
+        "end": 348,
+        "window": "w2",
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 1",
+        "label": "T1 copy 1 · keeps series_id % 4 = 1 · w2 · reads all samples",
+        "short": "T1 %4=1"
+      },
+      {
+        "id": "T1@w2#2",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 6,
+        "lanes": 1,
+        "track": 0,
+        "start": 294,
+        "end": 348,
+        "window": "w2",
+        "copy": {
+          "first": 2,
+          "last": 2,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 2",
+        "label": "T1 copy 2 · keeps series_id % 4 = 2 · w2 · reads all samples",
+        "short": "T1 %4=2"
+      },
+      {
+        "id": "T1@w2#3",
+        "task": "T1",
+        "kind": "when_window_closes",
+        "lane": 7,
+        "lanes": 1,
+        "track": 0,
+        "start": 294,
+        "end": 348,
+        "window": "w2",
+        "copy": {
+          "first": 3,
+          "last": 3,
+          "of": 4,
+          "by": "series"
+        },
+        "data": {
+          "kind": "by_series",
+          "copies": 4
+        },
+        "reads_all": 4,
+        "slice": "reads all samples of the window, keeps series_id % 4 = 3",
+        "label": "T1 copy 3 · keeps series_id % 4 = 3 · w2 · reads all samples",
+        "short": "T1 %4=3"
+      },
+      {
+        "id": "Q0@eval",
+        "task": "Q0",
+        "kind": "query_run",
+        "lane": 8,
+        "lanes": 1,
+        "track": 0,
+        "start": 366,
+        "end": 408,
+        "window": null,
+        "copy": null,
+        "data": {
+          "kind": "none"
+        },
+        "reads_all": null,
+        "slice": null,
+        "label": "Q0 · q1",
+        "short": "Q0"
+      },
+      {
+        "id": "Q1@eval",
+        "task": "Q1",
+        "kind": "query_run",
+        "lane": 9,
+        "lanes": 1,
+        "track": 0,
+        "start": 366,
+        "end": 408,
+        "window": null,
+        "copy": null,
+        "data": {
+          "kind": "none"
+        },
+        "reads_all": null,
+        "slice": null,
+        "label": "Q1 · q2",
+        "short": "Q1"
+      },
+      {
+        "id": "Q0@range-steps#0",
+        "task": "Q0",
+        "kind": "range_steps",
+        "lane": 8,
+        "lanes": 1,
+        "track": 0,
+        "start": 426,
+        "end": 498,
+        "window": null,
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes q1 at t = start + 0·1m: one evaluation time of the range",
+        "label": "Q0 (q1) step 1 · t = start",
+        "short": "Q0 step 1"
+      },
+      {
+        "id": "Q0@range-steps#1",
+        "task": "Q0",
+        "kind": "range_steps",
+        "lane": 9,
+        "lanes": 1,
+        "track": 0,
+        "start": 426,
+        "end": 498,
+        "window": null,
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes q1 at t = start + 1·1m: one evaluation time of the range",
+        "label": "Q0 (q1) step 2 · t = start+1m",
+        "short": "Q0 step 2"
+      },
+      {
+        "id": "Q0@range-steps#2-15",
+        "task": "Q0",
+        "kind": "range_steps",
+        "lane": 10,
+        "lanes": 1,
+        "track": 0,
+        "start": 426,
+        "end": 498,
+        "window": null,
+        "copy": {
+          "first": 2,
+          "last": 15,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes t = start + 2·1m … start + 15·1m, one step per worker",
+        "label": "Q0 steps 3–16 (×14) · t = start + 2·1m … 15·1m",
+        "short": "×14"
+      },
+      {
+        "id": "Q0@range-queued#0",
+        "task": "Q0",
+        "kind": "queued_steps",
+        "lane": 8,
+        "lanes": 1,
+        "track": 0,
+        "start": 498,
+        "end": 570,
+        "window": null,
+        "copy": {
+          "first": 0,
+          "last": 0,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes q1 at t = start + 16·1m: one evaluation time of the range",
+        "label": "Q0 step 17 · queued · t = start+16m",
+        "short": "Q0 step 17"
+      },
+      {
+        "id": "Q0@range-queued#1",
+        "task": "Q0",
+        "kind": "queued_steps",
+        "lane": 9,
+        "lanes": 1,
+        "track": 0,
+        "start": 498,
+        "end": 570,
+        "window": null,
+        "copy": {
+          "first": 1,
+          "last": 1,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes q1 at t = start + 17·1m: one evaluation time of the range",
+        "label": "Q0 step 18 · queued · t = start+17m",
+        "short": "Q0 step 18"
+      },
+      {
+        "id": "Q0@range-queued#2-15",
+        "task": "Q0",
+        "kind": "queued_steps",
+        "lane": 10,
+        "lanes": 1,
+        "track": 0,
+        "start": 498,
+        "end": 570,
+        "window": null,
+        "copy": {
+          "first": 2,
+          "last": 15,
+          "of": 16,
+          "by": "time"
+        },
+        "data": {
+          "kind": "by_time",
+          "steps_in_flight": 16
+        },
+        "reads_all": null,
+        "slice": "computes t = start + 18·1m … start + 31·1m, one step per worker",
+        "label": "Q0 steps 19–32 (×14) · t = start + 18·1m … 31·1m",
+        "short": "×14"
+      }
+    ],
+    "commits": [
+      {
+        "id": "T0@w0",
+        "task": "T0",
+        "window": "w0",
+        "at": 96,
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "views": [
+          1,
+          7
+        ]
+      },
+      {
+        "id": "T0@w1",
+        "task": "T0",
+        "window": "w1",
+        "at": 192,
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "views": [
+          1,
+          7
+        ]
+      },
+      {
+        "id": "T0@w2",
+        "task": "T0",
+        "window": "w2",
+        "at": 288,
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "views": [
+          1,
+          7
+        ]
+      },
+      {
+        "id": "T1@w0",
+        "task": "T1",
+        "window": "w0",
+        "at": 156,
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "views": [
+          14
+        ]
+      },
+      {
+        "id": "T1@w1",
+        "task": "T1",
+        "window": "w1",
+        "at": 252,
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "views": [
+          14
+        ]
+      },
+      {
+        "id": "T1@w2",
+        "task": "T1",
+        "window": "w2",
+        "at": 348,
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "views": [
+          14
+        ]
+      }
+    ],
+    "brackets": [
+      {
+        "task": "T0",
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "start": 0,
+        "split": "split by series_id % 4: each sample goes to one shard",
+        "merge": "concatenate at window close into views 1,7"
+      },
+      {
+        "task": "T0",
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "start": 96,
+        "split": "split by series_id % 4: each sample goes to one shard",
+        "merge": "concatenate at window close into views 1,7"
+      },
+      {
+        "task": "T0",
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "start": 192,
+        "split": "split by series_id % 4: each sample goes to one shard",
+        "merge": "concatenate at window close into views 1,7"
+      },
+      {
+        "task": "T0",
+        "first_lane": 0,
+        "last_lane": 3,
+        "track": 0,
+        "start": 288,
+        "split": "split by series_id % 4: each sample goes to one shard",
+        "merge": "concatenate at window close into views 1,7"
+      },
+      {
+        "task": "T1",
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "start": 102,
+        "split": "split by series_id % 4: each copy reads all samples of the window, keeps its own series",
+        "merge": "concatenate at window close into view 14"
+      },
+      {
+        "task": "T1",
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "start": 198,
+        "split": "split by series_id % 4: each copy reads all samples of the window, keeps its own series",
+        "merge": "concatenate at window close into view 14"
+      },
+      {
+        "task": "T1",
+        "first_lane": 4,
+        "last_lane": 7,
+        "track": 0,
+        "start": 294,
+        "split": "split by series_id % 4: each copy reads all samples of the window, keeps its own series",
+        "merge": "concatenate at window close into view 14"
+      },
+      {
+        "task": "Q0",
+        "first_lane": 8,
+        "last_lane": 10,
+        "track": 0,
+        "start": 426,
+        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "merge": "steps assembled into the range result of q1"
+      },
+      {
+        "task": "Q0",
+        "first_lane": 8,
+        "last_lane": 10,
+        "track": 0,
+        "start": 498,
+        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "merge": "steps assembled into the range result of q1"
+      }
+    ],
+    "arrivals": [
+      {
+        "at": 366,
+        "label": "q1, q2 arrive"
+      },
+      {
+        "at": 426,
+        "label": "range request of q1"
+      }
+    ],
+    "arrows": [
+      {
+        "kind": "via_store",
+        "from": "T0@w2",
+        "to": "Q0@eval",
+        "label": "view 1 window w2 via store (from T0)",
+        "short": "via store: view 1",
+        "views": [
+          1
+        ]
+      },
+      {
+        "kind": "via_store",
+        "from": "T0@w2",
+        "to": "Q1@eval",
+        "label": "view 7 window w2 via store (from T0)",
+        "short": "via store: view 7",
+        "views": [
+          7
+        ]
+      },
+      {
+        "kind": "via_store",
+        "from": "T1@w2",
+        "to": "Q1@eval",
+        "label": "view 14 window w2 via store (from T1)",
+        "short": "via store: view 14",
+        "views": [
+          14
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "kind": "split",
+        "task": "T0",
+        "lane": 0,
+        "row": 0,
+        "below": false,
+        "at": 0,
+        "until": 96,
+        "anchor": "start",
+        "texts": [
+          "T0 split by series_id % 4: each sample goes to one shard",
+          "T0 split by series_id % 4",
+          "T0 split: series_id % 4",
+          "T0: series_id % 4",
+          "T0 %4"
+        ]
+      },
+      {
+        "kind": "merge",
+        "task": "T0",
+        "lane": 0,
+        "row": 0,
+        "below": false,
+        "at": 96,
+        "until": 192,
+        "anchor": "end",
+        "texts": [
+          "T0 ⇒ concatenate at window close into views 1,7",
+          "T0 ⇒ concatenate into views 1,7",
+          "T0 ⇒ views 1,7",
+          "T0 ⇒"
+        ]
+      },
+      {
+        "kind": "split",
+        "task": "T1",
+        "lane": 4,
+        "row": 0,
+        "below": false,
+        "at": 102,
+        "until": 192,
+        "anchor": "start",
+        "texts": [
+          "T1 split by series_id % 4: each copy reads all samples of the window, keeps its own series",
+          "T1 split by series_id % 4: each copy reads all, keeps 1/4",
+          "T1 split by series_id % 4",
+          "T1 split: series_id % 4",
+          "T1: series_id % 4",
+          "T1 %4"
+        ]
+      },
+      {
+        "kind": "merge",
+        "task": "T1",
+        "lane": 4,
+        "row": 0,
+        "below": false,
+        "at": 198,
+        "until": 288,
+        "anchor": "start",
+        "texts": [
+          "T1 ⇒ concatenate at window close into view 14",
+          "T1 ⇒ concatenate into view 14",
+          "T1 ⇒ view 14",
+          "T1 ⇒"
+        ]
+      },
+      {
+        "kind": "range",
+        "task": "Q0",
+        "lane": 10,
+        "row": 0,
+        "below": true,
+        "at": 0,
+        "until": 570,
+        "anchor": "end",
+        "texts": [
+          "range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
+          "range [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
+          "32 steps of 1m, ≤16 in flight",
+          "≤16 in flight"
+        ]
+      },
+      {
+        "kind": "sub_dag",
+        "task": "Q0",
+        "lane": 10,
+        "row": 1,
+        "below": true,
+        "at": 0,
+        "until": 570,
+        "anchor": "end",
+        "texts": [
+          "×16 copies of Q0: TimeRange → SummaryMerge → SummaryEstimate → Project",
+          "×16 copies of Q0 (4 nodes)",
+          "×16 copies of Q0"
+        ]
+      },
+      {
+        "kind": "merge",
+        "task": "Q0",
+        "lane": 10,
+        "row": 2,
+        "below": true,
+        "at": 0,
+        "until": 570,
+        "anchor": "end",
+        "texts": [
+          "⇒ steps assembled into the range result of q1",
+          "⇒ range result",
+          "⇒"
+        ]
+      }
+    ]
+  }
+}

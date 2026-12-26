@@ -1,24 +1,38 @@
-# Code comments
+# ProjectASAP agent policy
 
-Keep code comments succinct. The goal of code comments is to help readability by explaining the current code and/or giving some intuitive reasoning.
-This can use an example. Code comments should not include git history, or issue numbers or historical facts.
-
-# Process conventions
-
-- **Keep PRs small and single-purpose.** Split a PR that mixes multiple
-  objectives (e.g. a rename + unrelated behavior change) into separate PRs so
-  the repo stays runnable and reviewable at every merge point.
-- **PR titles follow Conventional Commits**: `<type>(<scope>): <summary>`,
-  e.g. `fix(precompute): ...`, `feat(query-engine): ...`,
-  `refactor(asap-tools): ...`, `perf(precompute): ...`. Match the existing
-  scope names used in this repo's PR history (`precompute`, `query-engine`,
-  `planner`, `asap-tools`, `sql-parser`, `deps`, etc.) rather than inventing
-  new ones.
-- **Never amend commits unless the user explicitly asks.** Always create a
-  new commit instead.
-
-# Code design and test coverage
-
-See `.agents/skills/code-design-review.md` and
-`.agents/skills/test-coverage-review.md` — apply them while writing code,
-not just when asked to review.
+- Work in a dedicated Git worktree unless the user explicitly says otherwise.
+- Create the dedicated Git worktree inside the repository root at
+  `.worktrees/<worktree-name>`. Do not create worktrees as sibling directories
+  outside the repository root.
+- Create new worktrees from `origin/main` unless another base is specified.
+  Fetch the base first, and never disturb an existing dirty working tree.
+- Do not use `git add -A` or other broad staging commands; stage only the files
+  relevant to the requested change.
+- Do not amend commits unless the user explicitly asks you to.
+- Keep communication and generated prose concise.
+- Prefer the minimally complex implementation that satisfies the requirement.
+- Do not introduce a conceptual layer, abstraction, or public interface without
+  explaining the concrete need it addresses.
+- Comments explain non-obvious intent, invariants, or constraints. Do not
+  duplicate the implementation or use comments as a substitute for maintained
+  documentation.
+- Choose a document's audience before writing it: user, developer, or
+  designer/architect/researcher. Do not mix implementation details into user
+  documentation.
+- Add focused unit and end-to-end coverage in proportion to the behavior being
+  changed. Give each new test a short statement of the behavior it verifies.
+- Define acceptance behavior before implementation when practical. For
+  consequential changes, prefer test design or final review by a person or agent
+  that did not implement the change; never claim independence when it did not
+  occur.
+- For correctness fixes, first establish a regression test that fails for the
+  original behavior, then confirm it passes after the fix.
+- Commit at incremental logical boundaries when commits are requested.
+- Keep pull-request descriptions top-down and concise. Explain why, what, and
+  how. Explicitly describe **Before this PR** and **After this PR**, using an
+  end-to-end example, screenshot, measurement, or diagram appropriate to the
+  change.
+- Agents must not complete fields reserved for human judgment, approval, or
+  attestation.
+- Do not create, push, or publish commits or pull requests unless the user has
+  authorized those external changes.

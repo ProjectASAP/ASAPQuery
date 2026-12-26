@@ -1,0 +1,62 @@
+# random-mixed-seed-862-05.raw-kept: corpus workload, raw data kept
+# plan views: 1 SummaryTumblingWindowChain, 2 SummaryMergeWindows, 9 SummaryTumblingWindowChain, 17 SummaryTumblingWindowChain, 24 SummaryTumblingWindowChain, 30 SummaryTumblingWindowChain, 36 SummaryTumblingWindowChain, 37 SummaryMergeWindows, 43 SummaryTumblingWindowChain, 44 SummaryMergeWindows, 50 SummaryTumblingWindowChain, 51 SummaryMergeWindows
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 1, close-time workers 1
+refresh group g0 [10s views: 1]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
+refresh group g1 [10s views: 43]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
+refresh group g2 [1m views: 2,36]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g0
+refresh group g3 [1m views: 44,50]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g1
+refresh group g4 [1s views: 9,17,24,30]: no data parallelism; built: when the window closes; one window at a time: no; waits for: -
+refresh group g5 [5m views: 37]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g2
+refresh group g6 [5m views: 51]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g3
+query: workers 1, data parallelism by time: 1 range steps in flight
+shared query-time node 7 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 1, close-time 1, query 1; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 1, close-time workers 1
+refresh group g0 [10s views: 1]: no data parallelism; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g1 [10s views: 43]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: order-sensitive, computed again on late data); one window at a time: no; waits for: -
+refresh group g2 [1m views: 2,36]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g0
+refresh group g3 [1m views: 44,50]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g1
+refresh group g4 [1s views: 9,17,24,30]: no data parallelism; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g5 [5m views: 37]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g2
+refresh group g6 [5m views: 51]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g3
+query: workers 1, data parallelism by time: 1 range steps in flight
+shared query-time node 7 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: off; query-time sharing: on ==
+ingest: shards 4, close-time workers 4
+refresh group g0 [10s views: 1]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
+refresh group g1 [10s views: 43]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
+refresh group g2 [1m views: 2,36]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g0
+refresh group g3 [1m views: 44,50]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g1
+refresh group g4 [1s views: 9,17,24,30]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
+refresh group g5 [5m views: 37]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g2
+refresh group g6 [5m views: 51]: no data parallelism; built: when the window closes; one window at a time: yes; waits for: g3
+query: workers 4, data parallelism by time: 4 range steps in flight
+shared query-time node 7 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 4, close-time 4, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 4, close-time workers 4
+refresh group g0 [10s views: 1]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g1 [10s views: 43]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes (not a candidate to build as samples arrive: order-sensitive, computed again on late data); one window at a time: no; waits for: -
+refresh group g2 [1m views: 2,36]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g0
+refresh group g3 [1m views: 44,50]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g1
+refresh group g4 [1s views: 9,17,24,30]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g5 [5m views: 37]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g2
+refresh group g6 [5m views: 51]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g3
+query: workers 4, data parallelism by time: 4 range steps in flight
+shared query-time node 7 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait
+
+== threads: ingest 2, close-time 3, query 4; build as samples arrive: allowed; query-time sharing: on ==
+ingest: shards 2, close-time workers 3
+refresh group g0 [10s views: 1]: data parallelism ×2 by series_id % 2, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g1 [10s views: 43]: data parallelism ×3 by series_id % 3, merge: concatenate at window close; built: when the window closes (not a candidate to build as samples arrive: order-sensitive, computed again on late data); one window at a time: no; waits for: -
+refresh group g2 [1m views: 2,36]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g0
+refresh group g3 [1m views: 44,50]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g1
+refresh group g4 [1s views: 9,17,24,30]: data parallelism ×2 by series_id % 2, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
+refresh group g5 [5m views: 37]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g2
+refresh group g6 [5m views: 51]: no data parallelism; built: when the window closes (not a candidate to build as samples arrive: reads other views); one window at a time: yes; waits for: g3
+query: workers 4, data parallelism by time: 4 range steps in flight
+shared query-time node 7 (FinalizeExactAccumulator): a run of its own, computed once per evaluation time by the first query run reading it; the other runs wait

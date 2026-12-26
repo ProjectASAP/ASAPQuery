@@ -1,0 +1,47 @@
+asapdb-parallelism/v1
+q1 (root 5): quantile_over_time(0.99, latency_seconds[1h])
+q2 (root 20): max by (job) (quantile_over_time(0.99, latency_seconds[1h])) and on(job) (sum by (job) (rate(requests_total[5m])) > 10)
+
+ingest: shards 4, close-time workers 4
+  mix: node parallelism between 2 tasks, data parallelism inside 2
+  T0 [1m views: 1,7]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: as samples arrive; one window at a time: no; waits for: -
+    why: every node computes each series alone and every Scan reads exactly the window
+    0 Scan latency_seconds  [x4 by series]
+    6 Scan latency_seconds  [x4 by series]
+      1 SummaryTumblingWindowChain  [x4 by series] <MERGE concatenate
+      7 SummaryTumblingWindowChain  [x4 by series] <MERGE concatenate
+  T1 [1m views: 14]: data parallelism ×4 by series_id % 4, merge: concatenate at window close; built: when the window closes; one window at a time: no; waits for: -
+    why: not a candidate to build as samples arrive: order-sensitive, computed again on late data
+    13 Scan requests_total  [x4 by series] [reads all x4]
+      14 SummaryTumblingWindowChain  [x4 by series] <MERGE concatenate
+
+query: workers 16, data parallelism by time: up to 16 range steps in flight (range queries only)
+  mix: node parallelism between 2 tasks, data parallelism inside 2
+  Q0 output 5: not shared; waits for: -
+    why: the run of q1
+    2 TimeRange  [by time x16]
+      3 SummaryMerge  [by time x16]
+        4 SummaryEstimate  [by time x16]
+          5 Project  [by time x16]  (q1 root)
+  Q1 output 20: not shared; waits for: -
+    why: the run of q2
+    8 TimeRange  [by time x16]
+    15 TimeRange  [by time x16]
+      9 SummaryMerge  [by time x16]
+      16 SummaryMerge  [by time x16]
+        10 SummaryEstimate  [by time x16]
+        17 FinalizeExactAccumulator  [by time x16]
+          11 Project  [by time x16]
+          18 Aggregate  [by time x16]
+            12 Aggregate  [by time x16]
+            19 Filter  [by time x16]
+              20 BinaryOp  [by time x16]  (q2 root)
+
+edges between tasks:
+  T0.1 : via store :> Q0.2
+  T0.7 : via store :> Q1.8
+  T1.14 : via store :> Q1.15
+
+legend: task = node parallelism (one task)   [xN by series] [by time xN] data parallelism   <MERGE merge point
+        [reads all xN] each copy scans every sample of the window, keeps 1/N   [dup xN] in N tasks
+        ==waits==> waits (sync)   : via store :> via store   ~~dup~~> same node in another task

@@ -1,0 +1,18 @@
+# Per-process CPU and RSS of the benchmark's processes (process-exporter groups
+# by the name below; the first matching group wins). Matched on command
+# lines, so the monitoring stack's own processes (its Prometheus, Grafana)
+# are not counted. A run can add its own groups in front
+# (PROCESS_EXPORTER_CONFIG names that file; see docker-compose.yml).
+process_names:
+  - name: asapdb-server
+    comm: [asapdb-server]
+  - name: victoria-metrics
+    cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:195']
+  - name: prometheus-reference
+    cmdline: ['prometheus-3\.5\.0.*--web\.listen-address=127\.0\.0\.1:19[1-4]']
+  - name: feeder
+    comm: [paced_feeder]
+  - name: harness
+    cmdline: ['python3.*run\.py']
+  - name: query_engine_rust
+    comm: [query_engine_rust]
