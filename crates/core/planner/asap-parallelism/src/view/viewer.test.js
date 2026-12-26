@@ -1,7 +1,7 @@
 // The page's color mapping (viewer.js) against the legend table
 // (legend.json) and the example view the Rust tests pin
-// (tests/data/parallelism-example.view.json):
-//   node crates/core/asap-parallelism-planner/src/parallelism_view/viewer.test.js
+// (asap-planner-integration-tests' deployment_phases/data/parallelism-example.view.json):
+//   node crates/core/planner/asap-parallelism/src/view/viewer.test.js
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +10,8 @@ const path = require('node:path');
 const viewer = require('./viewer.js');
 const legend = JSON.parse(fs.readFileSync(path.join(__dirname, 'legend.json'), 'utf8'));
 const view = JSON.parse(fs.readFileSync(
-  path.join(__dirname, '../../tests/data/parallelism-example.view.json'), 'utf8'));
+  path.join(__dirname,
+    '../../../asap-planner-integration-tests/tests/deployment_phases/data/parallelism-example.view.json'), 'utf8'));
 
 const isColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 

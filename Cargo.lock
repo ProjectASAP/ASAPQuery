@@ -558,6 +558,7 @@ dependencies = [
  "asap-executor",
  "asap-installed-plan",
  "asap-parallelism-planner",
+ "asap-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",
  "asap_sketchlib",
@@ -682,6 +683,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-parallelism"
+version = "0.1.0"
+dependencies = [
+ "asap-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "asap-parallelism-planner"
 version = "0.1.0"
 dependencies = [
@@ -705,6 +716,7 @@ dependencies = [
  "asap-frontend-promql",
  "asap-frontend-sil",
  "asap-frontend-sql",
+ "asap-parallelism",
  "asap-source-pushdown",
  "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",
@@ -786,6 +798,7 @@ dependencies = [
  "asap-executor",
  "asap-installed-plan",
  "asap-parallelism-planner",
+ "asap-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",
  "async-trait",
