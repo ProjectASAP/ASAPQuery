@@ -1,0 +1,212 @@
+# Inspect plans
+
+`asap_planner` runs the planner's stages on a workload, up to the stage you
+choose, and prints what each stage produced: as text, or as a JSON document
+for the [Plan Viewer](#the-plan-viewer). It reports candidates, selection,
+modeled costs and accuracy checks; it does not deploy or execute the plan.
+
+## Build and run
+
+Run from the repository root. You need Rust/Cargo,
+a C/C++ toolchain, CMake, and the libclang shared library. HiGHS is built as a
+native dependency; its Rust bindings use libclang.
+
+On Ubuntu/Debian, install the native build dependencies with:
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential cmake libclang-dev
+```
+
+Run it through Cargo; a checkout does not put `asap_planner` on your `PATH`:
+
+```sh
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
+  --run-until stage3
+```
+
+The `--` separates Cargo options from planner options. Release builds are
+recommended: each stage runs to completion with no time limit, which can take
+minutes in a debug build.
+
+## Options
+
+```text
+asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3
+  [--format text|json] [--verbose] [--out <file>] [--sql-catalog-table <json>]...
+  [--cost-inputs <file>] [--deployment-capabilities <file>]
+  [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>]
+  [--price-plan <file>] [--search-space-pruning <rule>=on|off]...
+```
+
+`--report-file`, `--price-plan` and `--search-space-pruning` are for cost
+calibration and for measuring the search; every flag is in the
+[CLI reference](../cli-reference/index.md#asap_planner).
+
+Two flags need more words than the reference gives them:
+
+- `--verbose` (text only) prints every candidate, edge and pruned candidate in full. By default each stage starts with a legend; memo groups show the groups that read them, the queries that reach them and (from Pass 2) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause.
+- `--cost-inputs <file>` takes the cost model and its costs (`CostInputs` JSON; ready-to-use files are in `tools/planner/dag-viewer/cost-inputs/`). Stage 3 implements cost model 1 (usage over time, the default) and cost model 3's `lowest_mean_latency` once latency is calibrated (`cluster-lowest-mean-latency.json` is one); cost model 2 and cost model 3's other objectives end Stage 3 with an `UnsupportedCostModel` error ([Inputs](inputs.md#models-accuracy-cost-and-the-deployment)).
+
+Any other option, or a missing required one, is a usage error (exit
+status 2). An input the planner cannot read exits with status 1. So does a
+run in which a stage failed (for example, Pass 1 rejected a query, or no
+plan meets the requirements): the output is still written, with the error
+under the stage that failed.
+
+With a selected plan, `asap_planner` also compiles it on the Planner's
+executor and reports the result; it never changes the exit status. When the
+executor cannot run the plan, standard error gets one line
+
+```text
+note: the Planner's executor cannot run this plan: <reason>
+```
+
+and the JSON document's `stage3_plan_selection` has
+`"planner_executor_can_run": false` with the reason in
+`planner_executor_error` (otherwise `"planner_executor_can_run": true`).
+
+## Deployment capabilities
+
+The `--deployment-capabilities` file is a `DeploymentCapabilities` JSON
+object, described in [Deployment capabilities](../api-reference/formats/deployment-capabilities.md).
+
+## Stages
+
+| `--run-until` | Prints, after the stages before it |
+| --- | --- |
+| `stage0` | The frontends' query DAGs and their memo groups. |
+| `stage1_pass1` | Stage 1 Pass 1: each computation's candidates. |
+| `stage1_pass2` | Stage 1 Pass 2: the memo after its rules (with a chain group for every legal tumbling-window width), each candidate's logical edges with $\alpha^{\log}$ and why an edge fails, and the candidates Pass 2 eliminated with their causes. |
+| `stage2` | Stage 2: the physical candidates, their physical edges with $\alpha^{\mathrm{phys}}$ and why an edge fails, and the candidates pruned with their reasons. |
+| `stage3` | Stage 3: the selected plan, its cost per node, its materialized views (node, refresh, retention), each query's accepted accuracy, the candidates Stage 3 pruned and the selection MILP's size. |
+
+Every stage sees every legal tumbling-window width at once, so the selected
+plan is the best over all of them.
+
+## Plan a workload file
+
+The example below plans the checked-in
+[range-heavy workload](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
+with raw data retained and AWS Fargate costs:
+
+```sh
+echo '{"raw_data_retained": true, "query_time_results_retained": false}' > capabilities.json
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+  --workload tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json \
+  --deployment-capabilities capabilities.json \
+  --cost-inputs tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json \
+  --run-until stage3
+```
+
+A SQL workload also needs its tables:
+
+```sh
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+  --workload tools/planner/dag-viewer/memo-examples/sql/rollupheavy-t11-service-endpoint-5m.json \
+  $(python3 -c 'import json; [print("--sql-catalog-table", json.dumps(t, separators=(",", ":"))) for t in json.load(open("tools/planner/dag-viewer/memo-examples/sql/tables.json"))]') \
+  --run-until stage3
+```
+
+See [Run and inspect a query](../developer-guide/planner/run-a-query.md) for workload, source-fact and
+SQL examples. To try a single query, write a one-query workload file.
+
+## Write a plan file
+
+`--plan-file <file>` writes the selected plan as an `InstallablePlan` JSON
+file (`wire_version`, the selected DAG and the query texts), the input a
+runtime installs; a runtime reads it with `InstallablePlan::from_json`. The
+plan file is written whether or not the Planner's executor can run the plan:
+another runtime may run it.
+
+```sh
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
+  --run-until stage3 --plan-file plan.json
+```
+
+| Run | Exit status | `plan.json` |
+| --- | --- | --- |
+| Stage 3 selects a plan the Planner's executor runs | 0 | written |
+| Stage 3 selects a plan the Planner's executor cannot run | 0, with the `note:` line on standard error | written |
+| Stage 3 selects no plan, or the run fails | 1, with `asap_planner: <why> (no plan file written to plan.json)` when Stage 3 selected none | not written; a file already there is left as it is |
+
+`--plan-file` with a `--run-until` before `stage3` is a usage error (exit
+status 2).
+
+## Inspect the result
+
+With `--format json`, open the document in the
+[Plan Viewer](#the-plan-viewer), or read Stage 3 directly:
+
+```sh
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
+  --run-until stage3 --format json --out plan.json
+python3 -c 'import json; print(json.dumps(json.load(open("plan.json"))["stage3_plan_selection"]["cost"], indent=2))'
+```
+
+Sections of stages that were not run are `null`. In
+`stage3_plan_selection`, check `plan`, `cost` and any `error`: a written
+document alone does not mean planning succeeded. Costs are model predictions, not measured execution times or a
+cloud bill.
+
+The JSON document numbers memo groups and candidates canonically (depth
+first from the query roots, in query order), while `--format text` prints
+the planner's own ids, so one group can be `G2` in the JSON and `G5` in the
+text.
+
+## Troubleshooting
+
+- **`asap_planner: command not found`:** use `cargo run ... -- ...`, or the
+  binary's path after `cargo build --release -p asap-planner-cli --bin asap_planner`.
+- **`unknown argument ...`:** the option does not exist. Earlier
+  `stage_pipeline` options such as `--promql`, `--example`, `--table`,
+  `--cost-model` and `--milp-time-limit-s` were removed: write a workload
+  file, use `--sql-catalog-table` and `--cost-inputs`. There is no time limit.
+- **`--run-until is required`:** name the last stage to run.
+- **Cannot read the workload:** paths are relative to your working
+  directory; an absolute path avoids ambiguity.
+- **`Unable to find libclang`:** install `libclang-dev`, or point
+  `LIBCLANG_PATH` at the directory containing `libclang.so` (a directory, not
+  the file name), then re-run the same command.
+
+## The Plan Viewer
+
+The Plan Viewer shows one `asap_planner --format json` document per
+workload: every stage's output and the plan Stage 3 selects. Starting it,
+the examples and planning your own workload are in the user guide's
+[Plan Viewer](../user-guide/plan-viewer.md) page; this section describes
+the panels that show the planner's stages.
+
+### Read the page
+
+Besides the panels the user guide describes, two show the planner's stages:
+
+| Panel | What it shows |
+| --- | --- |
+| Input (eyebrow "the queries as one logical DAG") | Stage 0's output: the queries as lowered by the frontends. Data flows bottom-up. |
+| The counts under "Planner output" | The candidates per stage. |
+| Selected plan (eyebrow "Stage 3") | The physical DAG Stage 3 selected, with each node's timing and cost. |
+| Memo | The memo after each step, one tab per step. Each big box is a memo group, with its candidates inside; a candidate that step added is marked `✚ new`, a pruned one `✗ pruned` (shown with **show pruned candidates**), the selected plan's `✓ selected` and green. **show Stage 2 variants** draws, per candidate, how Stage 2 can run it; **selected plan only** (last tab) keeps the groups the plan uses. |
+
+The Memo panel appears only when the document has a `memo` section.
+**highlight query** dims what the query does not reach, in the lanes and in
+the Memo.
+
+### When something goes wrong
+
+| Symptom | What to do |
+| --- | --- |
+| `Could not load the planner output: …` | The document is from an older planner; write it again with `asap_planner`. |
+| `Could not plan <file>: …` | The server could not plan the workload; the message says why (a network error: the page was opened without `server.py`). |
+| The examples don't change after a planner change | Restart the server with `--regenerate`. |
+| No Memo panel | The document has no `memo` section (it was written by an older planner). |
+
+A workload opened in the page is planned with `--ignore-accuracy-guarantees`
+unless its workload set says `"accuracy_guarantees": "enforced"`; run
+`asap_planner` yourself to plan with them enforced.
+
+For the document format and the viewer's code, see
+[`tools/planner/dag-viewer/README.md`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/README.md).

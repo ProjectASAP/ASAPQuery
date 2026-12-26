@@ -1,5 +1,5 @@
 //! A `FinalizeExactAccumulator` covers what the aggregate it finalizes to
-//! covers (`docs/planner/design_docs/proposals/asap-primitive-schema.md` §4.2.2):
+//! covers (`docs/design/planner/proposals/asap-primitive-schema.md` §4.2.2):
 //! `rate(m[5m])` finalized from a counter state has the coverage of
 //! `Aggregate(Rate)` over the same rows, whichever form creates the group.
 use asap_types::ir::operator::arguments::{GroupKeys, Reduction};

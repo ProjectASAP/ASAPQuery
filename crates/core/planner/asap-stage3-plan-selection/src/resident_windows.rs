@@ -1,6 +1,6 @@
 //! The windows an in-memory ingestion-time view keeps resident under the
 //! data plane's window cache, per read the selection may choose
-//! (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+//! (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
 //! 1): `plan_cost` charges a view the most any one of its readers keeps
 //! resident ([`asap_cost::plan::resident_windows::view_resident_windows`]);
 //! here each read of one of its executions (an edge out of it, or a query

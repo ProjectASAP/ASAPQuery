@@ -1,5 +1,5 @@
 //! The accuracy extension of the selection MILP
-//! (`docs/planner/design_docs/concepts/accuracy-models.md`, "Checking each query's
+//! (`docs/design/planner/concepts/accuracy-models.md`, "Checking each query's
 //! target in selection: constraint (K)"): constraint (K), per execution and
 //! per error metric, over the error each execution adds and passes on
 //! ([`AccuracyRules`], [`ErrorModel`]), and the same rule checked on one

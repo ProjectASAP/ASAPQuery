@@ -1,7 +1,7 @@
 //! The workspace crate graph follows the dependency rules listed in
-//! docs/developer-guide/repo-layout.md (why the data plane is split this
-//! way: docs/developer-guide/architecture.md), and the folders follow the
-//! layout. One test for the whole workspace: the planner library
+//! docs/developer-guide/architecture/crate-graph.md (why the data plane is
+//! split this way: docs/developer-guide/architecture/data-plane.md), and the
+//! folders follow the layout. One test for the whole workspace: the planner library
 //! (`crates/core/planner/`) and the data plane.
 //!
 //! The test reads `cargo metadata --format-version 1 --no-deps` and checks
@@ -356,7 +356,7 @@ fn pinned_crates_allowed(role: Role) -> &'static [&'static str] {
 type Exception = (&'static str, &'static str);
 
 /// The forbidden edges the workspace has today, each with its reason and the
-/// step that removes it (also listed in docs/developer-guide/repo-layout.md).
+/// step that removes it (also listed in docs/developer-guide/architecture/crate-graph.md).
 const EXCEPTIONS: &[Exception] = &[
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: the planner encodes and decodes each

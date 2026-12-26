@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Calibration gate (test C10 of
-docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md, section 2.4):
+docs/design/planner/proposals/stage3-lowest-mean-latency.md, section 2.4):
 check a deployment's calibration file against its own measurements.
 
 For each calibration case (a workload, the plan that ran for it, and what

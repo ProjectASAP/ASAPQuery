@@ -1,6 +1,12 @@
 # API Reference
 
-The HTTP APIs and the Rust crates.
+The HTTP APIs, the file formats and the Rust crates.
+
+## File formats
+
+- [Workload file](formats/workload-file.md): the queries and what is known about the data.
+- [Plan file](formats/plan-file.md): the plan the planner writes and the server installs.
+- [Deployment capabilities](formats/deployment-capabilities.md): what a deployment can run, which the planner plans for.
 
 ## HTTP
 

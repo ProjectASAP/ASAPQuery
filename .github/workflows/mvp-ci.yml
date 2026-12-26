@@ -81,6 +81,11 @@ jobs:
         working-directory: ASAPQuery
         run: python3 -m unittest discover -s eval/harness -p 'test_*.py'
 
+      # Relative links, quoted examples and the asap_planner flags in docs/.
+      - name: Check docs
+        working-directory: ASAPQuery
+        run: python3 scripts/ci/check_docs.py
+
       - name: Check workspace formatting
         working-directory: ASAPQuery
         run: cargo fmt --all -- --check
@@ -106,6 +111,14 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # the excludes are separate words
           cargo test --workspace $PLANNER_EXCLUDES --locked
+
+      # The library user guide quotes this example; running it keeps the
+      # page from going stale.
+      - name: Run the library guide example
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        working-directory: ASAPQuery
+        run: cargo run -p asap-examples --example plan_a_workload --locked
 
   # The planner library: what ASAPPlanner's own CI ran.
   planner:
@@ -154,6 +167,11 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # the packages are separate words
           cargo test $PLANNER_PACKAGES --locked
+
+      # The developer guide quotes this example (lower a query into the
+      # Pre-ASAP IR); running it keeps the page from going stale.
+      - name: Run the developer guide's lowering example
+        run: cargo run -p asap-devtools --example lower_a_query --locked
 
       # The viewer's Python tests run its JavaScript in V8 through py_mini_racer;
       # they and the Node tests plan their documents with target/debug/asap_planner,

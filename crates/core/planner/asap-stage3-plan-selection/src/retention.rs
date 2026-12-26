@@ -5,7 +5,7 @@
 //! query-time `Scan` reads for that reader: [`asap_cost::read_back_ms`]
 //! over candidates; and every read of an execution's rows
 //! (`SelectableExecutions::reads_back`)
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 5, "Cost and retention").
 
 use asap_types::ir::Operator;

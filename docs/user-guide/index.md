@@ -21,13 +21,17 @@ Using AsapDB takes four steps:
 - [Installation](getting-started/installation.md): build from source or with Docker.
 - [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.
-- Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md).
-- Write your workload: [workload file](workload/workload-file.md), [supported queries](workload/supported-queries.md), [limits in v1](workload/v1-limits.md).
+- Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md), [cost](concepts/cost.md), and the [glossary](concepts/glossary.md).
+- Write your workload: [writing a workload](workload/writing-a-workload.md), [supported queries](workload/supported-queries.md), [limits in v1](workload/v1-limits.md).
+- [Plan Viewer](plan-viewer.md): see the plan AsapDB picks for a workload, and why.
 - [Load data](load-data.md): every ingest path and what happens to each sample.
 - [Query AsapDB](query.md): the query APIs, Grafana, and who answered.
 - [Connect to other databases](connectors/index.md): Prometheus and ClickHouse.
 - [Accuracy and cost](accuracy-and-cost.md): how wrong an answer can be.
-- Operate AsapDB: [configuration](operate/configuration.md), [monitoring](operate/monitoring.md), [troubleshooting](operate/troubleshooting.md).
+- Operate AsapDB: [configuration](operate/configuration.md), [monitoring](operate/monitoring.md).
+- [Troubleshooting](troubleshooting/index.md): by symptom, each with a fix or a repro bundle for an issue.
 
-Every flag is in the [CLI reference](../cli-reference/index.md), and every
-route in the [API reference](../api-reference/index.md).
+Every flag is in the [CLI reference](../cli-reference/index.md); every
+route, and the workload, plan and deployment-capabilities file formats, in
+the [API reference](../api-reference/index.md). To embed the planner in
+your own program, see the [Library user guide](../library-user-guide/index.md).
