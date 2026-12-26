@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use asap_data_plane_server::collector_views_file;
-use asap_parallelism_planner::{
+use asap_data_plane_server::planning::{
     load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
 };
 use asap_planner::{
@@ -147,7 +147,7 @@ fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<Installa
         // The file's fields over this backend's own capabilities: a field it
         // leaves out keeps the backend's value, not the Planner's default.
         let mut capabilities =
-            serde_json::to_value(asap_parallelism_planner::backend_capabilities())?;
+            serde_json::to_value(asap_data_plane_server::planning::backend_capabilities())?;
         let given: serde_json::Value = read_json(path)?;
         if let (Some(capabilities), Some(given)) = (capabilities.as_object_mut(), given.as_object())
         {

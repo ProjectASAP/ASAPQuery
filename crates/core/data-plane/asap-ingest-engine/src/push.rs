@@ -704,7 +704,7 @@ impl PushShard {
 
 #[cfg(test)]
 mod tests {
-    use asap_parallelism_planner::test_support::one_query_plan;
+    use crate::test_planning::one_query_plan;
 
     use super::*;
     use crate::ingestion::Ingestion;

@@ -1,0 +1,1134 @@
+{
+  "installable_plan_wire_version": 19,
+  "plan_id": "33c85c723398020e93fa668d31d13e9c",
+  "backend_reads_raw": {
+    "data": false,
+    "data_total": true
+  },
+  "window_close_delay_ms": 6000,
+  "promote_resource_attributes": [],
+  "dag": {
+    "nodes": [
+      {
+        "id": 0,
+        "payload": {
+          "NonASAP": {
+            "Scan": {
+              "source": {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              },
+              "predicates": [],
+              "schema": {
+                "fields": [
+                  {
+                    "name": "ts",
+                    "dtype": {
+                      "Plain": "timestamp"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "value",
+                    "dtype": {
+                      "Plain": "float64"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "job",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "region",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "service",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "$promql_series_identity",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": false
+                  }
+                ],
+                "time_index": 0,
+                "unique_keys": [
+                  [
+                    5,
+                    0
+                  ]
+                ],
+                "closed": true
+              }
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "lifetime": "None",
+        "output_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "job",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              5,
+              0
+            ]
+          ],
+          "closed": true
+        }
+      },
+      {
+        "id": 1,
+        "payload": {
+          "ASAP": {
+            "SummaryTumblingWindowChain": {
+              "child": 0,
+              "summary_type": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "input": {
+                "item": null,
+                "weight": {
+                  "Column": "SampleValue"
+                }
+              },
+              "reduction": "PerEntity",
+              "filter": null,
+              "tumbling_window_width_ms": 5000
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "SummaryState"
+        },
+        "lifetime": {
+          "AcrossEvaluations": "Memory"
+        },
+        "output_schema": {
+          "fields": [
+            {
+              "name": "window_end",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "state",
+              "dtype": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "nullable": false
+            },
+            {
+              "name": "job",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              0,
+              2,
+              3,
+              4,
+              5
+            ]
+          ],
+          "closed": true
+        },
+        "retention_ms": 300000,
+        "view_coverage": {
+          "definition_id": "3e8cbc23d2b7af6c113192779dd75033",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        }
+      },
+      {
+        "id": 9,
+        "payload": {
+          "ASAP": {
+            "SummaryTumblingWindowChain": {
+              "child": 0,
+              "summary_type": {
+                "Sketch": "DDSketch"
+              },
+              "input": {
+                "item": null,
+                "weight": {
+                  "Column": "SampleValue"
+                }
+              },
+              "reduction": "PerEntity",
+              "filter": null,
+              "tumbling_window_width_ms": 1000
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "SummaryState"
+        },
+        "lifetime": {
+          "AcrossEvaluations": "Memory"
+        },
+        "parameters": {
+          "DDSketch": {
+            "alpha": 0.05
+          }
+        },
+        "output_schema": {
+          "fields": [
+            {
+              "name": "window_end",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "state",
+              "dtype": {
+                "Sketch": "DDSketch"
+              },
+              "nullable": false
+            },
+            {
+              "name": "job",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              0,
+              2,
+              3,
+              4,
+              5
+            ]
+          ],
+          "closed": true
+        },
+        "retention_ms": 100000,
+        "view_coverage": {
+          "definition_id": "986e2658d713afefff49432c82ab071f",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        }
+      },
+      {
+        "id": 18,
+        "payload": {
+          "NonASAP": {
+            "Scan": {
+              "source": {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              },
+              "predicates": [],
+              "schema": {
+                "fields": [
+                  {
+                    "name": "ts",
+                    "dtype": {
+                      "Plain": "timestamp"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "value",
+                    "dtype": {
+                      "Plain": "float64"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "region",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "service",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "$promql_series_identity",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": false
+                  }
+                ],
+                "time_index": 0,
+                "unique_keys": [
+                  [
+                    4,
+                    0
+                  ]
+                ],
+                "closed": true
+              }
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "lifetime": "None",
+        "output_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              4,
+              0
+            ]
+          ],
+          "closed": true
+        }
+      },
+      {
+        "id": 19,
+        "payload": {
+          "ASAP": {
+            "SummaryTumblingWindowChain": {
+              "child": 18,
+              "summary_type": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "input": {
+                "item": null,
+                "weight": {
+                  "Column": "SampleValue"
+                }
+              },
+              "reduction": "PerEntity",
+              "filter": null,
+              "tumbling_window_width_ms": 2000
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "SummaryState"
+        },
+        "lifetime": {
+          "AcrossEvaluations": "Memory"
+        },
+        "output_schema": {
+          "fields": [
+            {
+              "name": "window_end",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "state",
+              "dtype": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              0,
+              2,
+              3,
+              4
+            ]
+          ],
+          "closed": true
+        },
+        "retention_ms": 60000,
+        "view_coverage": {
+          "definition_id": "737bd2639b32e82ad72d50f3142d811e",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        }
+      },
+      {
+        "id": 24,
+        "payload": {
+          "ASAP": {
+            "SummaryTumblingWindowChain": {
+              "child": 18,
+              "summary_type": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "input": {
+                "item": null,
+                "weight": {
+                  "Column": "SampleValue"
+                }
+              },
+              "reduction": "PerEntity",
+              "filter": null,
+              "tumbling_window_width_ms": 60000
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "SummaryState"
+        },
+        "lifetime": {
+          "AcrossEvaluations": "Memory"
+        },
+        "output_schema": {
+          "fields": [
+            {
+              "name": "window_end",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "state",
+              "dtype": {
+                "ExactAggregate": [
+                  "Sum",
+                  "Sum"
+                ]
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              0,
+              2,
+              3,
+              4
+            ]
+          ],
+          "closed": true
+        },
+        "retention_ms": 1200000,
+        "view_coverage": {
+          "definition_id": "737bd2639b32e82ad72d50f3142d811e",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        }
+      },
+      {
+        "id": 30,
+        "payload": {
+          "NonASAP": {
+            "Scan": {
+              "source": {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              },
+              "predicates": [],
+              "schema": {
+                "fields": [
+                  {
+                    "name": "ts",
+                    "dtype": {
+                      "Plain": "timestamp"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "value",
+                    "dtype": {
+                      "Plain": "float64"
+                    },
+                    "nullable": false
+                  },
+                  {
+                    "name": "region",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": true
+                  },
+                  {
+                    "name": "$promql_series_identity",
+                    "dtype": {
+                      "Plain": "utf8"
+                    },
+                    "nullable": false
+                  }
+                ],
+                "time_index": 0,
+                "unique_keys": [
+                  [
+                    3,
+                    0
+                  ]
+                ],
+                "closed": true
+              }
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "lifetime": "None",
+        "output_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              3,
+              0
+            ]
+          ],
+          "closed": true
+        }
+      },
+      {
+        "id": 31,
+        "payload": {
+          "ASAP": {
+            "SummaryTumblingWindowChain": {
+              "child": 30,
+              "summary_type": {
+                "Sketch": "DDSketch"
+              },
+              "input": {
+                "item": null,
+                "weight": {
+                  "Column": "SampleValue"
+                }
+              },
+              "reduction": "PerEntity",
+              "filter": null,
+              "tumbling_window_width_ms": 1000
+            }
+          }
+        },
+        "output_state": {
+          "timing": "ingestion_time",
+          "primitive": "SummaryState"
+        },
+        "lifetime": {
+          "AcrossEvaluations": "Memory"
+        },
+        "parameters": {
+          "DDSketch": {
+            "alpha": 0.05
+          }
+        },
+        "output_schema": {
+          "fields": [
+            {
+              "name": "window_end",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "state",
+              "dtype": {
+                "Sketch": "DDSketch"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "closed": true
+        },
+        "retention_ms": 100000,
+        "view_coverage": {
+          "definition_id": "0c7f962d8fde713c1de7a58752019151",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "producer": 0,
+        "consumer": 1,
+        "role": "Input",
+        "intermediate_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "job",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              5,
+              0
+            ]
+          ],
+          "closed": true
+        },
+        "data_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "grouping": "NotApplicable",
+        "window": "NotApplicable"
+      },
+      {
+        "producer": 0,
+        "consumer": 9,
+        "role": "Input",
+        "intermediate_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "job",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              5,
+              0
+            ]
+          ],
+          "closed": true
+        },
+        "data_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "grouping": "NotApplicable",
+        "window": "NotApplicable"
+      },
+      {
+        "producer": 18,
+        "consumer": 19,
+        "role": "Input",
+        "intermediate_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              4,
+              0
+            ]
+          ],
+          "closed": true
+        },
+        "data_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "grouping": "NotApplicable",
+        "window": "NotApplicable"
+      },
+      {
+        "producer": 18,
+        "consumer": 24,
+        "role": "Input",
+        "intermediate_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "service",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              4,
+              0
+            ]
+          ],
+          "closed": true
+        },
+        "data_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "grouping": "NotApplicable",
+        "window": "NotApplicable"
+      },
+      {
+        "producer": 30,
+        "consumer": 31,
+        "role": "Input",
+        "intermediate_schema": {
+          "fields": [
+            {
+              "name": "ts",
+              "dtype": {
+                "Plain": "timestamp"
+              },
+              "nullable": false
+            },
+            {
+              "name": "value",
+              "dtype": {
+                "Plain": "float64"
+              },
+              "nullable": false
+            },
+            {
+              "name": "region",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": true
+            },
+            {
+              "name": "$promql_series_identity",
+              "dtype": {
+                "Plain": "utf8"
+              },
+              "nullable": false
+            }
+          ],
+          "time_index": 0,
+          "unique_keys": [
+            [
+              3,
+              0
+            ]
+          ],
+          "closed": true
+        },
+        "data_state": {
+          "timing": "ingestion_time",
+          "primitive": "Raw"
+        },
+        "grouping": "NotApplicable",
+        "window": "NotApplicable"
+      }
+    ],
+    "roots": [
+      1,
+      9,
+      19,
+      24,
+      31
+    ],
+    "scalar_roots": []
+  }
+}
