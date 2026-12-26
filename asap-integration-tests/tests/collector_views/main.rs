@@ -31,6 +31,7 @@ use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_data_plane_server::collector_views_file::{self, start_then_save, PREVIOUS_FILE_NAME};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::engine::PrecomputeMode;
+use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{IngestionOptions, RawMetrics, WallClock};
@@ -38,7 +39,6 @@ use asap_ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest
 use asap_ingest_otlp::proto::common::v1::{any_value, AnyValue};
 use asap_ingest_otlp::proto::metrics::v1::Metric;
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_parallelism_planner::plan_workload;
 use asap_planner::{assign_to_source, InstallablePlan, PhysicalASAPNodeId, SourceCapabilities};
 use asap_sketchlib::DdSketch;
 use axum::http::StatusCode;
@@ -60,7 +60,7 @@ fn plan() -> (InstallablePlan, usize, i64, f64) {
 /// The plan of [`QUERY`] for `inputs`, with its DDSketch chain's node id,
 /// width and α.
 fn plan_for(
-    inputs: &asap_parallelism_planner::DeploymentInputs,
+    inputs: &asap_data_plane_server::planning::DeploymentInputs,
 ) -> (InstallablePlan, usize, i64, f64) {
     plan_of(&[QUERY], inputs)
 }
@@ -69,7 +69,7 @@ fn plan_for(
 /// its DDSketch chain's node id, width and α.
 fn plan_of(
     queries: &[&str],
-    inputs: &asap_parallelism_planner::DeploymentInputs,
+    inputs: &asap_data_plane_server::planning::DeploymentInputs,
 ) -> (InstallablePlan, usize, i64, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workloads/sketch-plan-quantile-single.json");

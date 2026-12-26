@@ -418,7 +418,6 @@ dependencies = [
  "asap-ingest-prometheus-remote-write",
  "asap-ingest-victoriametrics-remote-write",
  "asap-installed-plan",
- "asap-parallelism-planner",
  "asap-planner",
  "asap-query-clickhouse-http",
  "asap-query-engine",
@@ -429,12 +428,15 @@ dependencies = [
  "axum",
  "clap",
  "form_urlencoded",
+ "futures",
  "http-body-util",
  "libc",
  "prost",
  "reqwest",
+ "serde",
  "serde_json",
  "snap",
+ "thiserror 1.0.69",
  "tikv-jemallocator",
  "tokio",
  "tower 0.5.3",
@@ -557,7 +559,6 @@ dependencies = [
  "asap-collector-contract",
  "asap-executor",
  "asap-installed-plan",
- "asap-parallelism-planner",
  "asap-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",
@@ -656,7 +657,6 @@ dependencies = [
  "asap-ingest-otlp",
  "asap-ingest-prometheus-remote-write",
  "asap-ingest-victoriametrics-remote-write",
- "asap-parallelism-planner",
  "asap-planner",
  "asap-query-clickhouse-http",
  "asap-query-engine",
@@ -690,18 +690,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
-]
-
-[[package]]
-name = "asap-parallelism-planner"
-version = "0.1.0"
-dependencies = [
- "asap-planner",
- "asap-types",
- "futures",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -797,7 +785,6 @@ dependencies = [
  "anyhow",
  "asap-executor",
  "asap-installed-plan",
- "asap-parallelism-planner",
  "asap-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",
@@ -946,7 +933,6 @@ dependencies = [
  "asap-ingest-engine",
  "asap-ingest-file",
  "asap-ingest-prometheus-remote-write",
- "asap-parallelism-planner",
  "asap-planner",
  "axum",
  "clap",
@@ -966,7 +952,6 @@ dependencies = [
  "asap-ingest-file",
  "asap-ingest-otlp",
  "asap-ingest-prometheus-remote-write",
- "asap-parallelism-planner",
  "axum",
  "clap",
  "form_urlencoded",

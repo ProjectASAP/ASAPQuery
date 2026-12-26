@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::engine::PrecomputeMode;
+use asap_data_plane_server::planning::{plan_workload, DeploymentInputs, SqlTable};
 use asap_data_plane_server::{router, DataPlane};
 use asap_executor::physical_planner::compile;
 use asap_executor::planner::ir::operator::Source;
@@ -44,7 +45,6 @@ use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::{Batch, Value};
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_parallelism_planner::{plan_workload, DeploymentInputs, SqlTable};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
 use asap_storage_engine::stored_metric;

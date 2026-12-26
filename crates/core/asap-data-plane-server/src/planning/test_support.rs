@@ -1,9 +1,10 @@
-//! A plan for the other crates' unit tests (the `test-support` feature,
-//! which they enable as a dev-dependency only).
+//! A plan for this crate's tests and the other crates' tests that build a
+//! server (the `test-support` feature, which they enable as a
+//! dev-dependency only).
 
 use asap_planner::InstallablePlan;
 
-use crate::DeploymentInputs;
+use super::DeploymentInputs;
 
 /// The plan of `query`, evaluated every 10 s over the gauge `data` (one
 /// series, one sample a second), for a deployment that keeps raw data or
@@ -23,7 +24,7 @@ pub fn one_query_plan(query: &str, raw_data_retained: bool) -> InstallablePlan {
     .expect("a valid workload");
     let mut inputs = DeploymentInputs::default();
     inputs.deployment_capabilities.raw_data_retained = raw_data_retained;
-    crate::plan_workload(&workload, &inputs)
+    super::plan_workload(&workload, &inputs)
         .expect("the workload plans")
         .0
 }

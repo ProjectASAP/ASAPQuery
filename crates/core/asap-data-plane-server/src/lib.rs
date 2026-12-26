@@ -5,7 +5,9 @@
 //! the adapters' routers and the server's own (status, readiness, the
 //! event-time barrier, `/metrics`). The `asapdb-server` executable binds
 //! and serves them; `asapdb-cli check` runs the same startup without
-//! serving ([`startup::check`]).
+//! serving ([`startup::check`]). [`planning`] plans a workload with the
+//! planner for this data plane and reads and writes the plan file;
+//! `asapdb-cli plan` runs it.
 //!
 //! The protocols are adapters, each with its own router over the engine
 //! handle it needs: `asap_ingest_prometheus_remote_write`, `asap_ingest_victoriametrics_remote_write`
@@ -26,6 +28,7 @@
 pub mod collector_views_file;
 pub mod engine;
 mod installer;
+pub mod planning;
 pub mod server_args;
 pub mod startup;
 #[cfg(test)]

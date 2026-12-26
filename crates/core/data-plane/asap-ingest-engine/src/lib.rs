@@ -18,6 +18,8 @@ mod push;
 mod raw_forward;
 mod sample_builder;
 mod sample_times;
+#[cfg(test)]
+mod test_planning;
 
 // The engine, its options, the installed plan's handle and its errors.
 pub use engine::{IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh};
