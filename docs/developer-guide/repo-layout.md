@@ -79,8 +79,10 @@ ASAPQuery/
   is `ingest-otlp`; `crates/core/planner/asap-types` is `asap-types`.
 - The grouping folders `bins/`, `crates/`, `crates/adapters/`,
   `crates/core/`, `crates/core/data-plane/` and `crates/core/planner/` hold
-  only crates, no package of their own. `crates/benchmarks/` and
-  `crates/core/planner/calibration/` are not crates.
+  only crates and grouping folders, no package of their own. The exceptions,
+  `crates/benchmarks/` and `crates/core/planner/calibration/` (not crates),
+  are listed in the crate-graph test's `GROUPING_FOLDER_EXCEPTIONS`, which
+  only shrinks.
 - A crate is under `crates/core/planner/` exactly when it is a planner crate.
 
 ## Dependency rules
@@ -103,13 +105,14 @@ naming rules above. A new crate fails the test until it has a role.
 | Unrestricted | `asap-devtools`, `asap-planner-integration-tests` | every planner crate; nothing depends on them |
 
 A stage crate's tests (`[dev-dependencies]`) never use another stage crate
-or the facade. Planner crates may use `asap_sketchlib`, no other pinned
+or the facade, and no crate's tests use `asap-devtools` or
+`asap-planner-integration-tests` (but each other's). Planner crates may use `asap_sketchlib`, no other pinned
 external crate.
 
 **The planner stays a standalone library**: no crate under
 `crates/core/planner/` depends on a crate outside it, in tests either.
-`scripts/ci/verify_metricsql_external_consumer.sh` builds `asap-planner`
-and `asap-types` from outside the workspace.
+`scripts/ci/verify_planner_external_consumer.sh` uses `asap-planner` and
+`asap-types` by git tag from a crate outside the workspace.
 
 ### Data plane to planner
 

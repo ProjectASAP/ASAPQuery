@@ -62,7 +62,7 @@ target.
 | Executor | `executor` | Stage 4: runs a `PhysicalASAPDAG` over `asap_sketchlib` summaries; no stage crate depends on it |
 | Command line | `planner-cli` | `asap_planner`: a workload's stages as text or as the Plan Viewer document; its end-to-end and snapshot tests |
 | Developer inspection | `devtools` | Corpus coverage tools, the planner fuzzer, the benchmark lane |
-| End-to-end validation | `integration-tests` | Verify behavior across frontends, stages and execution |
+| End-to-end validation | `asap-planner-integration-tests` | Verify behavior across frontends, stages and execution |
 
 ## Inputs and outputs
 

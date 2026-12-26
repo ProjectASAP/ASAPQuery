@@ -88,7 +88,7 @@ deploy)
   for ((i = 0; i < nodes; i++)); do
     stage=$(mktemp -d)
     mkdir -p "$stage/workloads" "$stage/catalogs"
-    cp "$bin" "$here/runner.py" "$repo/tools/dag-viewer/deployment-capabilities/every-summary-family.json" "$stage/"
+    cp "$bin" "$here/runner.py" "$repo/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json" "$stage/"
     cp "$bench/shard$((i % shards)).jsonl" "$stage/shard.jsonl"
     python3 - "$bench" "$stage" "$stage/shard.jsonl" <<'EOF'
 import json, shutil, sys

@@ -1,6 +1,6 @@
 //! Block detection, and the optimum solved block by block against the
 //! same MILP solved whole, on small generated MILPs (planner-built MILPs:
-//! `integration-tests`, `stage3_block_solve`).
+//! `asap-planner-integration-tests`, `stage3_block_solve`).
 
 use good_lp::{constraint, variable, Expression, ProblemVariables};
 

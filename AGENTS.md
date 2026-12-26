@@ -33,9 +33,6 @@
   → after** (one end-to-end example), **Interfaces** (diff blocks, or "None"),
   **Algorithm changes** (or "None"), **Decisions and open questions**,
   **Verification**, and **Follow-ups**.
-- A PR that changes planner snapshots
-  (`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/`) says under
-  **Verification** which queries changed and why; a person confirms the why.
 - Agents must not complete fields reserved for human judgment, approval, or
   attestation.
 - Do not create, push, or publish commits or pull requests unless the user has
