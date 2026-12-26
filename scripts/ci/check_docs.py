@@ -26,9 +26,8 @@ Exits 1 and lists each problem when a check fails.
 import glob
 import os
 import re
-import sys
-
 import subprocess
+import sys
 
 # The folders the docs site publishes.
 PUBLISHED = (
@@ -43,7 +42,7 @@ REQUIRED_INCLUDES = (
     "docs/library-user-guide/plan-a-workload.md",
     "docs/developer-guide/planner/lower-a-query.md",
 )
-HREF = re.compile(r"<a\s[^>]*href=\"([^\"]+)\"")
+HREF = re.compile(r"""<a\s[^>]*href=(?:"([^"]+)"|'([^']+)')""")
 
 LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFERENCE = re.compile(r"^\s*\[(?!\^)[^\]]+\]:\s*(\S+)")
@@ -128,7 +127,7 @@ def check_links():
         with open(path, encoding="utf-8") as f:
             text = f.read()
         for number, line in lines_outside_code(text):
-            targets = LINK.findall(line) + HREF.findall(line)
+            targets = LINK.findall(line) + [d or s for d, s in HREF.findall(line)]
             ref = REFERENCE.match(line)
             if ref:
                 targets.append(ref.group(1))
@@ -150,7 +149,8 @@ def check_links():
                 if published(path) and not published(resolved + ("/" if os.path.isdir(resolved) else "")):
                     problems.append(
                         f"{path}:{number}: {target} leaves the published docs; use "
-                        f"https://github.com/ProjectASAP/ASAPQuery/blob/main/{resolved}"
+                        f"https://github.com/ProjectASAP/ASAPQuery/"
+                        f"{'tree' if os.path.isdir(resolved) else 'blob'}/main/{resolved}"
                     )
                     continue
                 if anchor and resolved.endswith(".md") and os.path.isfile(resolved):
@@ -216,9 +216,10 @@ DOC_PATHS_ELSEWHERE = {
     # Other repositories' files, named with their repository.
     "docs/api/api_univmon.md": "asap_sketchlib's docs",
     "docs/query-catalog.md": "ProjectASAP/ASAPWorkloads",
-    # The planner concepts doc the Stage 3 and asap-types comments cite was
-    # never added to either repository; the comments are listed for a
-    # follow-up that writes it or repoints them.
+    # The planner concepts doc that comments in asap-stage3-plan-selection,
+    # asap-cost and asap-types cite was never added to either repository;
+    # the comments are listed for a follow-up that writes it or repoints
+    # them.
     "docs/design/planner/concepts/memo-groups-properties-requirements.md": "missing (follow-up)",
 }
 

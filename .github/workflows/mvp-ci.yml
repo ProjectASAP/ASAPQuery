@@ -67,7 +67,9 @@ jobs:
           (cd scripts/ci && python3 -m unittest test_check_docker_context)
           python3 scripts/ci/check_docker_context.py
 
-      # Relative links, quoted examples and the asap_planner flags in docs/.
+      # Links in every tracked Markdown file (published pages stay inside the
+      # published docs), quoted examples, the asap_planner flags, docs paths
+      # named in source files and the plan wire version in the docs.
       - name: Check docs
         working-directory: ASAPQuery
         run: python3 scripts/ci/check_docs.py
