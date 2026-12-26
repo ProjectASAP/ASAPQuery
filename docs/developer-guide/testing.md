@@ -15,6 +15,7 @@ Which test catches what, and how to update a snapshot after an intended change.
 | Public API | `public-api.txt` next to the `Cargo.toml` of each data-plane library crate and of three planner crates (`asap-planner`, `asap-types`, `asap-executor`) | An unintended change to a crate's public API | `scripts/public-api.sh` |
 | CLI reference | `bins/asapdb-server/src/cli_docs.rs` | The [CLI reference](../cli-reference/index.md) disagreeing with the executables' flags | `cargo test -p asapdb-server -p asapdb-cli --bins cli_reference` |
 | Docs | `scripts/ci/check_docs.py` | A broken relative link, a quoted example that drifted from its file, an undocumented `asap_planner` flag | `python3 scripts/ci/check_docs.py` |
+| Tool callers | `scripts/ci/check_tool_callers.py` | A file under `tools/` or `scripts/` that no workflow, doc, code or other script names | `python3 scripts/ci/check_tool_callers.py` |
 | Library example | `asap-examples/examples/plan_a_workload.rs` | The [library guide](../library-user-guide/plan-a-workload.md) example no longer compiling or running | `cargo run -p asap-examples --example plan_a_workload` |
 
 ## Update after an intended change

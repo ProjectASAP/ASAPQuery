@@ -29,12 +29,20 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   its old name (it is `asapdb`), nor do `docs/` and `deployment/` call the
   product "ASAPQuery-backend" outside links to that old repository
   (`test_check_docs.py` tests this rule).
+- `check_tool_callers.py`: every file under `tools/` and `scripts/` has a
+  caller. A tool folder is named by a file outside it; an entry point
+  (`*.py`, `*.sh`, `*.js`, `*.mjs`, `*.html`, a shebang) by its path in a
+  workflow, a doc, code or another script, or by its name in its own tool
+  folder; a data file (workload, fixture, cost input) by its name or a
+  relative path anywhere, or by a convention the script lists. A Markdown
+  file marked historical in its first lines does not count as a caller.
 
 Run them from the repository root:
 
 ```sh
 python3 scripts/ci/check_docs.py
 (cd scripts/ci && python3 -m unittest test_check_docs)
+python3 scripts/ci/check_tool_callers.py
 bash scripts/ci/verify_planner_external_consumer.sh
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 python3 scripts/ci/check_docker_context.py
