@@ -16,9 +16,11 @@ path = "src/main.rs"
 asap-planner.workspace = true
 # `check` runs the server's own startup with the server's own flags
 # (`ServerArgs`, `startup::check`), so it refuses exactly what the server
-# refuses; `plan` writes the collector-views file the server reads
-# (`collector_views_file::new`).
+# refuses.
 asap-data-plane-server.workspace = true
+# `plan` writes the collector-views file the server reads
+# (`CollectorViewsFile::new`).
+asap-collector-contract.workspace = true
 # The client subcommands: HTTP to a running server.
 reqwest.workspace = true
 tokio.workspace = true

@@ -2,7 +2,10 @@
 # The planner stays a standalone library that another repository uses by git
 # tag: a crate outside this workspace depends on `asap-planner`, `asap-types`
 # and `asap-frontend-metricsql` through `git = ..., tag = ...`, and at run
-# time plans one PromQL workload through the `asap_planner` facade.
+# time plans one PromQL workload through the `asap_planner` facade. It
+# also depends on `asap-collector-contract`, which the collector repository
+# pins by git with `asap-types`, and round-trips a state-sequence frame, so
+# the contract builds over `asap-types` alone.
 #
 # HEAD (committed files only) is copied into a temporary repository and
 # tagged there, so the check needs no push and works in a shallow clone.
@@ -36,6 +39,7 @@ edition = "2021"
 asap-planner = { git = "$url", tag = "$tag" }
 asap-types = { git = "$url", tag = "$tag" }
 asap-frontend-metricsql = { git = "$url", tag = "$tag" }
+asap-collector-contract = { git = "$url", tag = "$tag" }
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 serde_json = "1"
 
@@ -66,6 +70,10 @@ fn main() {
         .expect("the facade plans the workload");
     assert_eq!(plan.wire_version, asap_planner::INSTALLABLE_PLAN_WIRE_VERSION);
     assert_eq!(plan.query_texts.len(), 1);
+    let framed = asap_collector_contract::state_sequence::frame_sequence(7, b"state");
+    let (sequence, state) = asap_collector_contract::state_sequence::unframe_sequence(&framed)
+        .expect("the contract unframes its own frame");
+    assert_eq!((sequence, state), (7, &b"state"[..]));
     println!("planner used by git tag: planned {:?}", plan.query_texts[0]);
 }
 RS

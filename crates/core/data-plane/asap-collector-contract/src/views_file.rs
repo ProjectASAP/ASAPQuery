@@ -4,9 +4,13 @@
 
 use std::collections::BTreeMap;
 
+use asap_types::deployment_capabilities::source::SourceCapabilities;
+use asap_types::plan::installable_plan::InstallablePlan;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_types::plan::INSTALLABLE_PLAN_WIRE_VERSION;
 use serde::{Deserialize, Serialize};
 
+use crate::prometheus_labels::promoted_resource_attributes;
 use crate::view_match::{distinct_match_keys, ViewMatchKey};
 
 /// `collector-views.json`.
@@ -23,7 +27,7 @@ pub struct CollectorViewsFile {
     /// samples of the metrics marked `false`.
     pub backend_reads_raw: BTreeMap<String, bool>,
     /// The collector's declared `window_close_delay_ms`
-    /// ([`crate::capabilities::CollectorCapabilities`]): the longest time after a
+    /// ([`SourceCapabilities::window_close_delay_ms`]): the longest time after a
     /// window's end before the collector emits it. A receiver waits at
     /// least this long after a window's end before it closes a window the
     /// collector builds; the collector does not read it.
@@ -41,6 +45,29 @@ pub struct CollectorViewsFile {
 }
 
 impl CollectorViewsFile {
+    /// The collector-views file of the selected `plan` for the planner's
+    /// source phase, as `asapdb-cli plan` writes it: the source's sub-DAG
+    /// `dag` and its raw reads `backend_reads_raw` (the source assignment's),
+    /// the plan's wire version and id, the collector's declared close delay,
+    /// and the resource attributes promoted to labels, normalized as the OTLP
+    /// label rules name them ([`promoted_resource_attributes`]).
+    pub fn new(
+        plan: &InstallablePlan,
+        dag: PhysicalASAPDAG,
+        backend_reads_raw: BTreeMap<String, bool>,
+        capabilities: &SourceCapabilities,
+        promote_resource_attributes: &[String],
+    ) -> Self {
+        Self {
+            installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
+            plan_id: plan.dag.plan_id(),
+            backend_reads_raw,
+            window_close_delay_ms: capabilities.window_close_delay_ms,
+            promote_resource_attributes: promoted_resource_attributes(promote_resource_attributes),
+            dag,
+        }
+    }
+
     /// Each materialized view of `dag` with its match key, sorted by node
     /// id. Errs when `dag` is not a valid installable DAG, or when two
     /// views share a match key ([`distinct_match_keys`]).
