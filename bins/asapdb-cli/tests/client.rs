@@ -1,5 +1,5 @@
 //! The client subcommands against a data plane served in this process on a
-//! local port (as integration-tests/tests/server.rs serves one): `import`
+//! local port (as asap-integration-tests/tests/server.rs serves one): `import`
 //! sends a CSV's rows over Remote Write and reports what the server did
 //! with them (a row breaking its metric's declared sign refused, the others
 //! accepted; the same rows again dropped as duplicates), `query` reads them
@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
 
-use data_plane_server::engine::EngineOptions;
-use data_plane_server::{router, DataPlane};
-use ingest_engine::{IngestionOptions, WallClock};
+use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::{IngestionOptions, WallClock};
 use serde_json::json;
 
 const QUERY: &str = "sum by (job) (sum_over_time(data[1m]))";

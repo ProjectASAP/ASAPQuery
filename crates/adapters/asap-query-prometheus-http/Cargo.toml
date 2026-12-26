@@ -1,0 +1,31 @@
+[package]
+name = "asap-query-prometheus-http"
+version.workspace = true
+edition.workspace = true
+
+# The Prometheus HTTP API: query parameters, response bodies, and the
+# fallback client of a Prometheus-compatible server. An adapter: it
+# depends on the query engine for the query boundary (`QueryRequest`,
+# `QueryResult`, `FallbackClient`, `QueryEngine` its routes answer with).
+[dependencies]
+asap-query-engine.workspace = true
+# `asap_query_engine::FallbackClient`'s async method.
+async-trait.workspace = true
+ahash = "0.8"
+# A forwarded response's body, as reqwest returns it.
+bytes = "1"
+form_urlencoded = "1"
+reqwest.workspace = true
+# Shortest round-trip float digits for range responses.
+ryu = "1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The query routes (`router`), forwarding through the fallback client, and
+# range bodies built on the blocking pool.
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

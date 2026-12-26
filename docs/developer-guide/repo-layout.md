@@ -10,29 +10,29 @@ crate may depend on which. Why the backend is split this way is in
 ASAPQuery/
 ├── Cargo.toml                    # workspace
 ├── bins/                         # binary crates; nothing depends on them
-│   ├── asapdb-server/            # the server: runs data-plane-server's startup, binds and serves
+│   ├── asapdb-server/            # the server: runs asap-data-plane-server's startup, binds and serves
 │   └── asapdb-cli/               # the command line: plan, parallelism, check; query, import, status
 ├── crates/
 │   ├── adapters/
-│   │   ├── ingest-file/
-│   │   ├── ingest-otlp/
-│   │   ├── ingest-prometheus-remote-write/
-│   │   ├── ingest-victoriametrics-remote-write/
-│   │   ├── query-clickhouse-http/
-│   │   └── query-prometheus-http/
+│   │   ├── asap-ingest-file/
+│   │   ├── asap-ingest-otlp/
+│   │   ├── asap-ingest-prometheus-remote-write/
+│   │   ├── asap-ingest-victoriametrics-remote-write/
+│   │   ├── asap-query-clickhouse-http/
+│   │   └── asap-query-prometheus-http/
 │   ├── core/
 │   │   ├── planner/              # the planner library: one crate per folder (below), and calibration/
-│   │   ├── parallelism-planner/  # the data plane's parallelism and collector-view planning
-│   │   ├── data-plane-server/    # the server's flags, startup, install and routes
+│   │   ├── asap-parallelism-planner/ # the data plane's parallelism and collector-view planning
+│   │   ├── asap-data-plane-server/   # the server's flags, startup, install and routes
 │   │   └── data-plane/
-│   │       ├── ingest-engine/
-│   │       ├── query-engine/
-│   │       └── storage-engine/
-│   ├── common/
-│   ├── self-instrumentation/
+│   │       ├── asap-ingest-engine/
+│   │       ├── asap-query-engine/
+│   │       └── asap-storage-engine/
+│   ├── asap-common/
+│   ├── asap-self-instrumentation/
 │   └── benchmarks/               # not a crate: micro/ and scripts/
-├── integration-tests/
-├── examples/
+├── asap-integration-tests/
+├── asap-examples/
 ├── eval/
 ├── deployment/
 ├── tools/
@@ -48,23 +48,23 @@ ASAPQuery/
 |---|---|
 | `bins/asapdb-server/` | The server's `main`: parses `ServerArgs`, runs the startup, binds `--listen` (and `--otlp-grpc-listen`), serves, shuts down |
 | `bins/asapdb-cli/` | The command line: `plan` (workload → plan file, collector views file), `parallelism` (a plan's parallelism as text, JSON or HTML), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
-| `crates/core/data-plane-server/` | The data plane as a server, short of binding its ports: the server's flags (`ServerArgs`), the startup they drive (`startup`), wiring of storage, engines and adapters, plan install (`PlanInstaller`), status, readiness, event-time barrier and `/metrics` routes (`DataPlane`, `router`) |
+| `crates/core/asap-data-plane-server/` | The data plane as a server, short of binding its ports: the server's flags (`ServerArgs`), the startup they drive (`startup`), wiring of storage, engines and adapters, plan install (`PlanInstaller`), status, readiness, event-time barrier and `/metrics` routes (`DataPlane`, `router`) |
 | `crates/core/planner/` | The planner library, one crate per folder: the facade `asap-planner`; `asap-types` (plan IR and plan types); `asap-executor` (the runtime the data plane executes plans with); the frontends `asap-frontend-*`, `asap-sql-function-catalog` and the vendored `metricsql_common` and `metricsql_parser` (not a workspace member); the stages `asap-stage0-memo`, `asap-stage1-pass1-per-computation-candidates`, `asap-stage1-pass2-reuse-candidates`, `asap-stage2-physical-optimization`, `asap-stage3-plan-selection`; the models `asap-accuracy`, `asap-cost`; `asap-planner-cli` (the `asap_planner` command line), `asap-devtools`, `asap-planner-integration-tests`; and `calibration/` (measured cost files, not a crate). See [docs/planner/](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/planner/README.md) |
-| `crates/core/parallelism-planner/` | Calls `asap-planner` on a workload with this backend's deployment inputs; decides a plan's parallelism (`plan_parallelism`) |
-| `crates/core/data-plane/ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, raw-store forwarding; the ingest boundary (`SampleBuilder`) |
-| `crates/core/data-plane/query-engine/` | `QueryEngine`: matches a query to the plan, runs it on the query workers, says whether to forward; SQL window matching, result cache; the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
-| `crates/core/data-plane/storage-engine/` | Raw samples and views: memory tier, window cache, segments, persistence, persist threads |
-| `crates/common/` | Types no single crate owns: `InstalledPlan`, `PlanId`, `InstallError`, `ParallelismPlan` |
-| `crates/self-instrumentation/` | The backend's measurements of itself and their `/metrics` text |
-| `crates/adapters/ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, raw-store tee; its protobuf reader, series cache and replies serve the other ingest adapters |
-| `crates/adapters/ingest-victoriametrics-remote-write/` | VictoriaMetrics Remote Write (zstd), `POST /api/v1/import` |
-| `crates/adapters/ingest-otlp/` | OTLP metrics over HTTP (`POST /v1/metrics`) and gRPC (`MetricsService`) |
-| `crates/adapters/ingest-file/` | CSV and JSON-lines files at startup (`--ingest-file`) |
-| `crates/adapters/query-prometheus-http/` | Prometheus HTTP API (`/api/v1/query`, `/api/v1/query_range`) and its fallback client |
-| `crates/adapters/query-clickhouse-http/` | ClickHouse HTTP routes (`/clickhouse/query`, `/clickhouse/ping`) and their fallback client |
-| `crates/benchmarks/` | Micro benchmarks (`micro/`, built as examples of `data-plane-server`) and profiling scripts (`scripts/`) |
-| `integration-tests/` | End-to-end tests, their workloads, and the crate-graph check |
-| `examples/` | Runnable examples (`cargo run -p examples --example <name>`), such as `remote_write_load` |
+| `crates/core/asap-parallelism-planner/` | Calls `asap-planner` on a workload with this backend's deployment inputs; decides a plan's parallelism (`plan_parallelism`) |
+| `crates/core/data-plane/asap-ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, raw-store forwarding; the ingest boundary (`SampleBuilder`) |
+| `crates/core/data-plane/asap-query-engine/` | `QueryEngine`: matches a query to the plan, runs it on the query workers, says whether to forward; SQL window matching, result cache; the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
+| `crates/core/data-plane/asap-storage-engine/` | Raw samples and views: memory tier, window cache, segments, persistence, persist threads |
+| `crates/asap-common/` | Types no single crate owns: `InstalledPlan`, `PlanId`, `InstallError`, `ParallelismPlan` |
+| `crates/asap-self-instrumentation/` | The backend's measurements of itself and their `/metrics` text |
+| `crates/adapters/asap-ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, raw-store tee; its protobuf reader, series cache and replies serve the other ingest adapters |
+| `crates/adapters/asap-ingest-victoriametrics-remote-write/` | VictoriaMetrics Remote Write (zstd), `POST /api/v1/import` |
+| `crates/adapters/asap-ingest-otlp/` | OTLP metrics over HTTP (`POST /v1/metrics`) and gRPC (`MetricsService`) |
+| `crates/adapters/asap-ingest-file/` | CSV and JSON-lines files at startup (`--ingest-file`) |
+| `crates/adapters/asap-query-prometheus-http/` | Prometheus HTTP API (`/api/v1/query`, `/api/v1/query_range`) and its fallback client |
+| `crates/adapters/asap-query-clickhouse-http/` | ClickHouse HTTP routes (`/clickhouse/query`, `/clickhouse/ping`) and their fallback client |
+| `crates/benchmarks/` | Micro benchmarks (`micro/`, built as examples of `asap-data-plane-server`) and profiling scripts (`scripts/`) |
+| `asap-integration-tests/` | End-to-end tests, their workloads, and the crate-graph check |
+| `asap-examples/` | Runnable examples (`cargo run -p asap-examples --example <name>`), such as `remote_write_load` |
 | `eval/` | Comparisons with other systems and the live demo; see [eval/README.md](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md) |
 | `deployment/` | Docker image, Compose file, and `monitoring/` (Prometheus, exporters, Grafana) |
 | `tools/planner/` | The planner's manual developer tools: `dag-viewer/`, `calibration_gate/`, `planner-bench/`, `clickhouse/`, `metrics_observability/` |
@@ -74,9 +74,9 @@ ASAPQuery/
 ## Names
 
 - Each leaf folder is one crate. A package is named exactly after its
-  folder: `crates/core/data-plane/ingest-engine` is package
-  `ingest-engine`, written `ingest_engine::` in code; `crates/adapters/ingest-otlp`
-  is `ingest-otlp`; `crates/core/planner/asap-types` is `asap-types`.
+  folder: `crates/core/data-plane/asap-ingest-engine` is package
+  `asap-ingest-engine`, written `asap_ingest_engine::` in code; `crates/adapters/asap-ingest-otlp`
+  is `asap-ingest-otlp`; `crates/core/planner/asap-types` is `asap-types`.
 - The grouping folders `bins/`, `crates/`, `crates/adapters/`,
   `crates/core/`, `crates/core/data-plane/` and `crates/core/planner/` hold
   only crates and grouping folders, no package of their own. The exceptions,
@@ -87,7 +87,7 @@ ASAPQuery/
 
 ## Dependency rules
 
-`integration-tests/tests/crate_graph.rs` checks every `[dependencies]` and
+`asap-integration-tests/tests/crate_graph.rs` checks every `[dependencies]` and
 `[dev-dependencies]` edge from `cargo metadata` against these rules, and the
 naming rules above. A new crate fails the test until it has a role.
 
@@ -118,7 +118,7 @@ workload through the facade.
 ### Data plane to planner
 
 Every data-plane crate may depend on `asap-types` and `asap-executor`. Only
-`data-plane-server`, the binaries, `integration-tests` and `examples` depend
+`asap-data-plane-server`, the binaries, `asap-integration-tests` and `asap-examples` depend
 on the facade `asap-planner`; the engines and the storage engine use it in
 tests only. No data-plane crate depends on any other planner crate.
 
@@ -126,30 +126,30 @@ tests only. No data-plane crate depends on any other planner crate.
 
 | Role | Crates | May depend on (workspace) | Pinned external crates |
 |---|---|---|---|
-| Leaves | `common`, `self-instrumentation` | no data-plane crate | none |
-| Ingestion adapters | `ingest-*` | `common`, `ingest-engine`, `self-instrumentation`, `ingest-prometheus-remote-write` | `ingest-otlp`: `asap-collector-otlp`; others none |
-| Query adapters | `query-*` | `common`, `query-engine` | none |
-| Storage engine | `storage-engine` | `common`, `self-instrumentation` | none |
-| Engines | `ingest-engine`, `query-engine` | `common`, `self-instrumentation`, `storage-engine`; never each other, never an adapter | `ingest-engine`: `asap-collector-contract` |
-| Parallelism planner | `parallelism-planner` | `common` | `asap-collector-contract` |
-| Data plane server | `data-plane-server` | every library crate | `asap-collector-contract` |
+| Leaves | `asap-common`, `asap-self-instrumentation` | no data-plane crate | none |
+| Ingestion adapters | `asap-ingest-*` | `asap-common`, `asap-ingest-engine`, `asap-self-instrumentation`, `asap-ingest-prometheus-remote-write` | `asap-ingest-otlp`: `asap-collector-otlp`; others none |
+| Query adapters | `asap-query-*` | `asap-common`, `asap-query-engine` | none |
+| Storage engine | `asap-storage-engine` | `asap-common`, `asap-self-instrumentation` | none |
+| Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-common`, `asap-self-instrumentation`, `asap-storage-engine`; never each other, never an adapter | `asap-ingest-engine`: `asap-collector-contract` |
+| Parallelism planner | `asap-parallelism-planner` | `asap-common` | `asap-collector-contract` |
+| Data plane server | `asap-data-plane-server` | every library crate | `asap-collector-contract` |
 | Binaries | `asapdb-server`, `asapdb-cli` | every library crate; never a binary | any |
-| Integration tests | `integration-tests` | every library crate; never a binary | any |
-| Examples | `examples` | everything but the binaries | any |
+| Integration tests | `asap-integration-tests` | every library crate; never a binary | any |
+| Examples | `asap-examples` | everything but the binaries | any |
 
-In `[dev-dependencies]`, the engines may also use `parallelism-planner`, and any crate
+In `[dev-dependencies]`, the engines may also use `asap-parallelism-planner`, and any crate
 may use any pinned crate. Nothing depends on a binary; only the binaries,
-the integration tests and the examples depend on `data-plane-server`; and
-none depends on `integration-tests` or `examples`.
+the integration tests and the examples depend on `asap-data-plane-server`; and
+none depends on `asap-integration-tests` or `asap-examples`.
 
-`data-plane-server` is named owner first (the data plane, as a server) and
-sits in `crates/core/` beside `parallelism-planner`, not in `crates/core/data-plane/`,
+`asap-data-plane-server` is named owner first (the data plane, as a server) and
+sits in `crates/core/` beside `asap-parallelism-planner`, not in `crates/core/data-plane/`,
 which groups the three engines only: it depends on the adapters, which an
 engine may not.
 
 The test's `EXCEPTIONS` list holds the forbidden edges the workspace still
 has, and fails when one is no longer needed. It has two:
-`storage-engine` → `asap_sketchlib`, and `parallelism-planner` →
+`asap-storage-engine` → `asap_sketchlib`, and `asap-parallelism-planner` →
 `asap-planner` (until the parallelism planner moves into the planner).
 
 ## `crates/benchmarks/` versus `eval/`

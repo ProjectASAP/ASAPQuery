@@ -4,16 +4,16 @@ A new way to send data into AsapDB.
 
 ## Working example to start from
 
-`crates/adapters/ingest-victoriametrics-remote-write/`: one route,
+`crates/adapters/asap-ingest-victoriametrics-remote-write/`: one route,
 `POST /api/v1/import`, decoding the Remote Write protobuf (zstd instead of
-snappy) with `ingest-prometheus-remote-write`'s decoder.
-`crates/adapters/ingest-otlp/` is a larger one.
+snappy) with `asap-ingest-prometheus-remote-write`'s decoder.
+`crates/adapters/asap-ingest-otlp/` is a larger one.
 
 ## Files to touch
 
-- A new crate `crates/adapters/ingest-<name>/` (package `ingest-<name>`),
-  depending only on `common`, `ingest-engine`, `self-instrumentation` and
-  `ingest-prometheus-remote-write`
+- A new crate `crates/adapters/asap-ingest-<name>/` (package `asap-ingest-<name>`),
+  depending only on `asap-common`, `asap-ingest-engine`, `asap-self-instrumentation` and
+  `asap-ingest-prometheus-remote-write`
   ([dependency rules](../repo-layout.md#dependency-rules)).
 - Its decoder, building samples through the ingest engine's
   `SampleBuilder` (the route uses `InterningSampleBuilder`, so no label is
@@ -22,13 +22,13 @@ snappy) with `ingest-prometheus-remote-write`'s decoder.
   `try_ingest`, and map `IngestError::Busy` to the protocol's retry reply
   (503), sign violations to a partial-write reply, and a stopped engine to
   500.
-- `crates/core/data-plane-server`: merging the router (and any flag, in `ServerArgs`).
-- `integration-tests/tests/crate_graph.rs`: the crate's role;
+- `crates/core/asap-data-plane-server`: merging the router (and any flag, in `ServerArgs`).
+- `asap-integration-tests/tests/crate_graph.rs`: the crate's role;
   `scripts/public-api.sh`: the crate and its `public-api.txt`.
 
 ## The test that proves it works
 
-An end-to-end test in `integration-tests/tests/` that installs a plan,
+An end-to-end test in `asap-integration-tests/tests/` that installs a plan,
 writes samples over the new route, closes the windows with
 `POST /api/v1/precompute/watermark`, and checks a planned query's answer
 against the same samples sent by Remote Write.

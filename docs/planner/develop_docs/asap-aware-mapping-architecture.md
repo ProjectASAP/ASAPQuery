@@ -12,7 +12,7 @@ One crate per planning stage. A stage crate depends only on `asap-types` and
 the shared models (`asap-accuracy`, `asap-cost`), never on another stage crate
 or on the executor: the types one stage hands the next are in
 `asap_types::stages`, and the planner facade calls each stage in turn. The
-workspace's `crate_graph` test (`integration-tests/tests/crate_graph.rs`)
+workspace's `crate_graph` test (`asap-integration-tests/tests/crate_graph.rs`)
 checks these edges with `cargo metadata`.
 
 | Crate | Role |

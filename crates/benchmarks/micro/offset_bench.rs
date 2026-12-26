@@ -5,22 +5,22 @@
 //!
 //! `offset_bench [SERIES] [RUNS]`
 
-#[path = "../../../integration-tests/tests/common/mod.rs"]
+#[path = "../../../asap-integration-tests/tests/common/mod.rs"]
 #[allow(dead_code)]
 mod common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::IngestionOptions;
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_parallelism_planner::plan_workload;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane_server::engine::EngineOptions;
-use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
-use ingest_engine::IngestionOptions;
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use parallelism_planner::plan_workload;
 use serde_json::json;
 use tower::ServiceExt;
 

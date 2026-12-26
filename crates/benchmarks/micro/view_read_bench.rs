@@ -6,7 +6,7 @@
 //! ways, with the page cache warm and after dropping it, and prints ns per
 //! window and per row, and the process's `RssAnon`/`RssFile`.
 //!
-//! `cargo run --release -p data-plane-server --example view_read_bench -- [SERIES] [WINDOWS] [SAMPLES] [DIR] [FAMILY]`
+//! `cargo run --release -p asap-data-plane-server --example view_read_bench -- [SERIES] [WINDOWS] [SAMPLES] [DIR] [FAMILY]`
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -23,8 +23,8 @@ use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::{DDSketchAccumulator, DatasketchesKLLAccumulator};
 use asap_executor::values::{Batch, Value};
 use asap_executor::AggregateCore;
-use storage_engine::test_support::ViewFiles;
-use storage_engine::ViewRead;
+use asap_storage_engine::test_support::ViewFiles;
+use asap_storage_engine::ViewRead;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

@@ -1,0 +1,54 @@
+pub mod asap_common
+pub enum asap_common::BuildTiming
+pub asap_common::BuildTiming::AsSamplesArrive
+pub asap_common::BuildTiming::ByCollector
+pub asap_common::BuildTiming::WhenWindowCloses
+pub enum asap_common::DataParallelism
+pub asap_common::DataParallelism::BySeries
+pub asap_common::DataParallelism::BySeries::copies: u32
+pub asap_common::DataParallelism::None
+pub struct asap_common::DagInputs
+impl asap_common::DagInputs
+pub fn asap_common::DagInputs::new(&asap_types::plan::physical_asap_dag::PhysicalASAPDAG) -> Self
+pub fn asap_common::DagInputs::of(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> &[asap_types::plan::physical_asap_dag::PhysicalASAPNodeId]
+pub fn asap_common::DagInputs::query_run(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, &alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>, &alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>) -> asap_common::QueryRun
+pub struct asap_common::IngestParallelism
+pub asap_common::IngestParallelism::close_time_workers: u32
+pub asap_common::IngestParallelism::shards: u32
+pub asap_common::IngestParallelism::tasks: alloc::vec::Vec<asap_common::IngestTask>
+pub struct asap_common::IngestTask
+pub asap_common::IngestTask::built: asap_common::BuildTiming
+pub asap_common::IngestTask::data_parallelism: asap_common::DataParallelism
+pub asap_common::IngestTask::nodes: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub asap_common::IngestTask::one_window_at_a_time: bool
+pub asap_common::IngestTask::reason: alloc::string::String
+pub asap_common::IngestTask::views: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub asap_common::IngestTask::waits_for: alloc::vec::Vec<usize>
+pub struct asap_common::InstallError
+pub asap_common::InstallError::message: alloc::string::String
+impl asap_common::InstallError
+pub fn asap_common::InstallError::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct asap_common::InstalledPlan
+pub asap_common::InstalledPlan::id: asap_common::PlanId
+pub asap_common::InstalledPlan::parallelism: asap_common::ParallelismPlan
+pub asap_common::InstalledPlan::plan: asap_types::plan::installable_plan::InstallablePlan
+pub struct asap_common::ParallelismPlan
+pub asap_common::ParallelismPlan::ingest: asap_common::IngestParallelism
+pub asap_common::ParallelismPlan::query: asap_common::QueryParallelism
+pub struct asap_common::PlanId(pub u64)
+pub struct asap_common::QueryParallelism
+pub asap_common::QueryParallelism::range_steps_in_flight: u32
+pub asap_common::QueryParallelism::tasks: alloc::vec::Vec<asap_common::QueryTask>
+pub asap_common::QueryParallelism::workers: u32
+pub struct asap_common::QueryRun
+pub asap_common::QueryRun::nodes: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub asap_common::QueryRun::reads: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub struct asap_common::QueryTask
+pub asap_common::QueryTask::nodes: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
+pub asap_common::QueryTask::output: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
+pub asap_common::QueryTask::shared: bool
+pub asap_common::QueryTask::waits_for: alloc::vec::Vec<usize>
+pub fn asap_common::carries_state_across_windows<C>(&asap_types::ir::operator::node::Operator<C>) -> bool
+pub fn asap_common::computes_each_series_alone<C>(&asap_types::ir::operator::node::Operator<C>, &asap_types::ir::schema::Schema) -> bool
+pub fn asap_common::holds_order_sensitive_state(&asap_types::ir::schema::Schema) -> bool
+pub fn asap_common::shareable_at_query_time(&asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode) -> bool

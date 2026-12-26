@@ -1,5 +1,5 @@
 //! Range-query cost of a dashboard refresh, in process: plans the demo's
-//! dashboard workload (`integration-tests/tests/workloads/dashboard.json`) for `SERIES`
+//! dashboard workload (`asap-integration-tests/tests/workloads/dashboard.json`) for `SERIES`
 //! series of each metric, every query also requested as a range of 1 h at
 //! 15 s steps, sends 2 h 5 min of samples (one per series every `SCRAPE`
 //! seconds) and closes the windows with an event-time barrier at the last
@@ -11,7 +11,7 @@
 //! `PLAN` is `views` (no raw samples kept, the default) or `raw`;
 //! `RESULT_CACHE=0` turns the result cache off.
 //!
-//! `cargo run --release -p data-plane-server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
+//! `cargo run --release -p asap-data-plane-server --example range_bench -- [SERIES] [PLAN] [SCRAPE]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -20,17 +20,17 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::IngestionOptions;
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_parallelism_planner::{plan_workload, DeploymentInputs};
+use asap_query_engine::EXECUTION_HEADER;
+use asap_self_instrumentation::thread_cpu_seconds;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane_server::engine::EngineOptions;
-use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
-use ingest_engine::IngestionOptions;
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use parallelism_planner::{plan_workload, DeploymentInputs};
-use query_engine::EXECUTION_HEADER;
-use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
 const STEP_MS: i64 = 15_000;
@@ -46,7 +46,7 @@ async fn main() {
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../integration-tests/tests/workloads/dashboard.json"
+        "/../../asap-integration-tests/tests/workloads/dashboard.json"
     );
     let mut workload: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

@@ -1,20 +1,23 @@
 [workspace]
 resolver = "2"
 members = [
+    "asap-examples",
+    "asap-integration-tests",
     "bins/asapdb-cli",
     "bins/asapdb-server",
-    "crates/adapters/ingest-file",
-    "crates/adapters/ingest-otlp",
-    "crates/adapters/ingest-prometheus-remote-write",
-    "crates/adapters/ingest-victoriametrics-remote-write",
-    "crates/adapters/query-clickhouse-http",
-    "crates/adapters/query-prometheus-http",
-    "crates/common",
-    "crates/core/data-plane-server",
-    "crates/core/data-plane/ingest-engine",
-    "crates/core/data-plane/query-engine",
-    "crates/core/data-plane/storage-engine",
-    "crates/core/parallelism-planner",
+    "crates/adapters/asap-ingest-file",
+    "crates/adapters/asap-ingest-otlp",
+    "crates/adapters/asap-ingest-prometheus-remote-write",
+    "crates/adapters/asap-ingest-victoriametrics-remote-write",
+    "crates/adapters/asap-query-clickhouse-http",
+    "crates/adapters/asap-query-prometheus-http",
+    "crates/asap-common",
+    "crates/asap-self-instrumentation",
+    "crates/core/asap-data-plane-server",
+    "crates/core/asap-parallelism-planner",
+    "crates/core/data-plane/asap-ingest-engine",
+    "crates/core/data-plane/asap-query-engine",
+    "crates/core/data-plane/asap-storage-engine",
     "crates/core/planner/asap-accuracy",
     "crates/core/planner/asap-cost",
     "crates/core/planner/asap-devtools",
@@ -35,9 +38,6 @@ members = [
     "crates/core/planner/asap-stage3-plan-selection",
     "crates/core/planner/asap-types",
     "crates/core/planner/metricsql_common",
-    "crates/self-instrumentation",
-    "examples",
-    "integration-tests",
 ]
 # The vendored MetricsQL parser is not a member: `metricsql_common` holds
 # what the frontend uses, and scripts/ci/verify_metricsql_vendored_baseline.py
@@ -51,7 +51,7 @@ version = "0.1.0"
 [workspace.dependencies]
 # The planner library (crates/core/planner/), by path: the data plane uses
 # `asap-planner` to plan, `asap-executor` to execute, and `asap-types` for
-# the plan types `common`'s boundary names (such as `QueryLanguage`).
+# the plan types `asap-common`'s boundary names (such as `QueryLanguage`).
 # Elsewhere, Planner IR types are reached through `asap_executor::planner`.
 asap-planner = { path = "crates/core/planner/asap-planner" }
 asap-executor = { path = "crates/core/planner/asap-executor" }
@@ -94,19 +94,19 @@ clap = { version = "4.0", features = ["derive", "env"] }
 tokio = { version = "1.0", features = ["full"] }
 axum = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-query-clickhouse-http = { path = "crates/adapters/query-clickhouse-http" }
-parallelism-planner = { path = "crates/core/parallelism-planner" }
-data-plane-server = { path = "crates/core/data-plane-server" }
-common = { path = "crates/common" }
-ingest-file = { path = "crates/adapters/ingest-file" }
-self-instrumentation = { path = "crates/self-instrumentation" }
-ingest-otlp = { path = "crates/adapters/ingest-otlp" }
-ingest-engine = { path = "crates/core/data-plane/ingest-engine" }
-query-prometheus-http = { path = "crates/adapters/query-prometheus-http" }
-ingest-prometheus-remote-write = { path = "crates/adapters/ingest-prometheus-remote-write" }
-query-engine = { path = "crates/core/data-plane/query-engine" }
-storage-engine = { path = "crates/core/data-plane/storage-engine" }
-ingest-victoriametrics-remote-write = { path = "crates/adapters/ingest-victoriametrics-remote-write" }
+asap-query-clickhouse-http = { path = "crates/adapters/asap-query-clickhouse-http" }
+asap-parallelism-planner = { path = "crates/core/asap-parallelism-planner" }
+asap-data-plane-server = { path = "crates/core/asap-data-plane-server" }
+asap-common = { path = "crates/asap-common" }
+asap-ingest-file = { path = "crates/adapters/asap-ingest-file" }
+asap-self-instrumentation = { path = "crates/asap-self-instrumentation" }
+asap-ingest-otlp = { path = "crates/adapters/asap-ingest-otlp" }
+asap-ingest-engine = { path = "crates/core/data-plane/asap-ingest-engine" }
+asap-query-prometheus-http = { path = "crates/adapters/asap-query-prometheus-http" }
+asap-ingest-prometheus-remote-write = { path = "crates/adapters/asap-ingest-prometheus-remote-write" }
+asap-query-engine = { path = "crates/core/data-plane/asap-query-engine" }
+asap-storage-engine = { path = "crates/core/data-plane/asap-storage-engine" }
+asap-ingest-victoriametrics-remote-write = { path = "crates/adapters/asap-ingest-victoriametrics-remote-write" }
 
 # ASAPCollector's contract crates (above) still depend on `asap-types` from
 # the ASAPPlanner repository. Without this patch cargo builds that copy as

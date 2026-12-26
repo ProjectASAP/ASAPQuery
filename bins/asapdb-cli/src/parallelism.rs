@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
+use asap_parallelism_planner::{load_plan, parallelism_view, plan_parallelism, plan_workload};
+use asap_parallelism_planner::{DeploymentInputs, ParallelismInputs};
 use clap::ValueEnum;
-use parallelism_planner::{load_plan, parallelism_view, plan_parallelism, plan_workload};
-use parallelism_planner::{DeploymentInputs, ParallelismInputs};
 
 use crate::read_json;
 

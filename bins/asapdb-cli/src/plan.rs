@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use asap_collector_contract::capabilities::CollectorCapabilities;
+use asap_parallelism_planner::collector_views::collector_sub_dag;
+use asap_parallelism_planner::{
+    load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
+};
 use asap_planner::{InstallablePlan, PlanningWorkload};
-use parallelism_planner::collector_views::collector_sub_dag;
-use parallelism_planner::{load_plan, plan_workload, save_plan, save_report, DeploymentInputs};
 
 use crate::read_json;
 
@@ -133,7 +135,8 @@ fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<Installa
     if let Some(path) = &args.deployment_capabilities {
         // The file's fields over this backend's own capabilities: a field it
         // leaves out keeps the backend's value, not the Planner's default.
-        let mut capabilities = serde_json::to_value(parallelism_planner::backend_capabilities())?;
+        let mut capabilities =
+            serde_json::to_value(asap_parallelism_planner::backend_capabilities())?;
         let given: serde_json::Value = read_json(path)?;
         if let (Some(capabilities), Some(given)) = (capabilities.as_object_mut(), given.as_object())
         {

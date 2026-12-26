@@ -1,14 +1,14 @@
 //! `asapdb-cli import`: a CSV or JSON-lines file's rows sent to a running
 //! server as Remote Write requests, read with the server's own file ingest
-//! flags and parsing (`--ingest-*`, [`ingest_file::read_file`]).
+//! flags and parsing (`--ingest-*`, [`asap_ingest_file::read_file`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use data_plane_server::server_args::IngestFileArgs;
-use ingest_file::SampleBuilder;
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_data_plane_server::server_args::IngestFileArgs;
+use asap_ingest_file::SampleBuilder;
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use reqwest::StatusCode;
 
 use crate::connection::ServerConnection;
@@ -134,7 +134,7 @@ pub async fn import(args: &ImportArgs) -> anyhow::Result<ImportCounts> {
         index: HashMap::new(),
     };
     let reader = tokio::task::spawn_blocking(move || {
-        ingest_file::read_file(&source, &mut builder, |batch| {
+        asap_ingest_file::read_file(&source, &mut builder, |batch| {
             batches
                 .blocking_send(batch)
                 .map_err(|_| "the import stopped".to_string())
