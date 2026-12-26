@@ -717,7 +717,7 @@ mod tests {
             &plan.dag,
             &views,
             plan.ingestion_refresh_groups().unwrap(),
-            &asap_parallelism_planner::plan_parallelism(&plan, &Default::default())
+            &asap_planner::plan_parallelism(&plan, &Default::default())
                 .unwrap()
                 .ingest
                 .tasks,

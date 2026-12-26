@@ -14,7 +14,8 @@ use std::process::Command;
 
 /// The parallelism viewer's example workload: two PromQL queries over a
 /// gauge and a counter.
-const WORKLOAD: &str = "crates/core/asap-parallelism-planner/tests/data/parallelism-example.json";
+const WORKLOAD: &str =
+    "crates/core/planner/asap-planner-integration-tests/tests/deployment_phases/data/parallelism-example.json";
 /// The collector capabilities the tests use.
 const COLLECTOR_CAPABILITIES: &str =
     "crates/core/planner/asap-planner-integration-tests/tests/deployment_phases/data/source-capabilities.json";

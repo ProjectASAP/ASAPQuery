@@ -34,6 +34,9 @@ asap-executor = { path = "../asap-executor" }
 # The source phase after Stage 3, re-exported: callers run it on a selected
 # plan (`assign_to_source`); `plan_installable` does not.
 asap-source-pushdown = { path = "../asap-source-pushdown" }
+# The parallelism phase after it, re-exported: a deployment runs it when it
+# installs a selected plan (`plan_parallelism`).
+asap-parallelism = { path = "../asap-parallelism" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

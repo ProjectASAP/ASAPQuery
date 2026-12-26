@@ -298,11 +298,9 @@ mod tests {
             engine.execute(&source(1), &instant).await,
             Ok(EngineQueryResult::NotReady)
         );
-        let parallelism = asap_parallelism_planner::plan_parallelism(
-            &plan,
-            &asap_parallelism_planner::ParallelismInputs::default(),
-        )
-        .unwrap();
+        let parallelism =
+            asap_planner::plan_parallelism(&plan, &asap_planner::ParallelismInputs::default())
+                .unwrap();
         let installed = |id| InstalledPlan {
             id: PlanId(id),
             plan: plan.clone(),
@@ -375,7 +373,7 @@ mod tests {
     /// (rate(m[1m]))` and `topk by (job) (10, sum_over_time(m[1m]))`, both
     /// reading one query-time `OneEvaluation` `TimeRange` over the scan of
     /// `m` (with sharing on, task 0, which tasks 1 and 2 wait for).
-    fn example1(inputs: &asap_parallelism_planner::ParallelismInputs) -> InstalledPlan {
+    fn example1(inputs: &asap_planner::ParallelismInputs) -> InstalledPlan {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../docs/examples/planner-layering-example1.json"
@@ -388,7 +386,7 @@ mod tests {
             .0;
         InstalledPlan {
             id: PlanId(1),
-            parallelism: asap_parallelism_planner::plan_parallelism(&plan, inputs).unwrap(),
+            parallelism: asap_planner::plan_parallelism(&plan, inputs).unwrap(),
             plan,
         }
     }
@@ -400,7 +398,7 @@ mod tests {
     /// then none, with no engine option saying so.
     #[test]
     fn the_engine_executes_the_plans_query_parallelism() {
-        let sharing = asap_parallelism_planner::ParallelismInputs::default();
+        let sharing = asap_planner::ParallelismInputs::default();
         let mut installed = example1(&sharing);
         installed.parallelism.query.workers = 3;
         installed.parallelism.query.range_steps_in_flight = 2;
@@ -414,7 +412,7 @@ mod tests {
             &std::collections::BTreeSet::from([shared])
         );
 
-        let off = asap_parallelism_planner::ParallelismInputs {
+        let off = asap_planner::ParallelismInputs {
             share_one_evaluation_results: false,
             ..sharing
         };
@@ -432,7 +430,7 @@ mod tests {
     /// with sharing off (slower, not wrong).
     #[test]
     fn install_refuses_a_plan_whose_query_tasks_disagree_with_the_dag() {
-        let sharing = asap_parallelism_planner::ParallelismInputs::default();
+        let sharing = asap_planner::ParallelismInputs::default();
         type Change = Box<dyn Fn(&mut InstalledPlan)>;
         let cases: Vec<(&str, InstalledPlan, Change, &str)> = vec![
             (

@@ -30,3 +30,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 asap-parallelism-planner = { workspace = true, features = ["test-support"] }
+# The parallelism phase the tests decide each plan's parallelism with.
+asap-planner.workspace = true

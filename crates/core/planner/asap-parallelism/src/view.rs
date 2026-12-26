@@ -31,10 +31,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use asap_planner::InstallablePlan;
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
 use asap_types::ir::{NonASAPOp, Operator};
+use asap_types::plan::installable_plan::InstallablePlan;
 use asap_types::plan::materialized_view::IngestionRefresh;
 use asap_types::plan::parallelism_plan::{BuildTiming, DataParallelism, ParallelismPlan};
 use asap_types::plan::physical_asap_dag::{DagInputs, PhysicalASAPDAGNode, PhysicalASAPNodeId};
@@ -49,10 +49,10 @@ pub const SCHEMA: &str = "asapdb-parallelism/v1";
 
 /// Each legend entry's label and colors (light, dark), keyed by
 /// [`LegendKey`]: the one table the HTML page colors by.
-pub const LEGEND_JSON: &str = include_str!("parallelism_view/legend.json");
+pub const LEGEND_JSON: &str = include_str!("view/legend.json");
 
-const PAGE_TEMPLATE: &str = include_str!("parallelism_view/page.html");
-const VIEWER_JS: &str = include_str!("parallelism_view/viewer.js");
+const PAGE_TEMPLATE: &str = include_str!("view/page.html");
+const VIEWER_JS: &str = include_str!("view/viewer.js");
 
 /// An installed plan as its parallelism plan runs it: one lane per engine,
 /// each task with its nodes and their marks.

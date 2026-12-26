@@ -706,11 +706,11 @@ pub(crate) mod tests {
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
         collector: &CollectorViewOptions,
     ) -> Vec<asap_executor::planner::plan::parallelism_plan::IngestTask> {
-        let inputs = asap_parallelism_planner::ParallelismInputs {
-            collector_views: collector.views.clone(),
+        let inputs = asap_planner::ParallelismInputs {
+            source_views: collector.views.clone(),
             ..Default::default()
         };
-        asap_parallelism_planner::plan_parallelism(plan, &inputs)
+        asap_planner::plan_parallelism(plan, &inputs)
             .unwrap()
             .ingest
             .tasks

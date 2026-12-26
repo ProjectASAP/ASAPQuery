@@ -2806,7 +2806,7 @@ impl WindowTasks {
 mod tests {
     use asap_executor::planner::plan::installable_plan::InstallablePlan;
     use asap_parallelism_planner::test_support::one_query_plan;
-    use asap_parallelism_planner::{plan_parallelism, ParallelismInputs};
+    use asap_planner::{plan_parallelism, ParallelismInputs};
     use asap_storage_engine::StorageConfig;
 
     use super::*;
@@ -3759,7 +3759,7 @@ mod tests {
             ..CollectorViewOptions::default()
         };
         let inputs = ParallelismInputs {
-            collector_views: collector.views.clone(),
+            source_views: collector.views.clone(),
             ..ParallelismInputs::default()
         };
         let tasks = plan_parallelism(&plan, &inputs).unwrap().ingest.tasks;

@@ -4,8 +4,10 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use asap_parallelism_planner::{load_plan, parallelism_view, plan_parallelism, plan_workload};
-use asap_parallelism_planner::{DeploymentInputs, ParallelismInputs};
+use asap_data_plane_server::engine::ServerThreads;
+use asap_parallelism_planner::{load_plan, plan_workload, DeploymentInputs};
+use asap_planner::parallelism_view::parallelism_view;
+use asap_planner::{plan_parallelism, ParallelismInputs};
 use clap::ValueEnum;
 
 use crate::read_json;
@@ -87,15 +89,19 @@ pub fn run(args: &ParallelismArgs) -> anyhow::Result<()> {
     let cores = args.cores.unwrap_or_else(|| {
         std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
     });
-    let mut inputs = ParallelismInputs::defaults_for_cores(cores);
-    inputs.ingest_shards = args.shards.unwrap_or(inputs.ingest_shards).max(1);
-    inputs.close_time_workers = args
-        .close_time_workers
-        .unwrap_or(inputs.close_time_workers)
-        .max(1);
-    inputs.query_workers = args.query_workers.unwrap_or(inputs.query_workers).max(1);
-    inputs.build_as_samples_arrive = args.build_as_samples_arrive;
-    inputs.share_one_evaluation_results = !args.no_shared_results;
+    // The server's default pools on `cores`, under the thread flags given.
+    let defaults = ServerThreads::defaults_for_cores(cores);
+    let inputs = ParallelismInputs {
+        ingest_shards: args.shards.unwrap_or(defaults.ingest).max(1),
+        close_time_workers: args
+            .close_time_workers
+            .unwrap_or(defaults.close_time)
+            .max(1),
+        build_as_samples_arrive: args.build_as_samples_arrive,
+        source_views: Default::default(),
+        query_workers: args.query_workers.unwrap_or(defaults.query).max(1),
+        share_one_evaluation_results: !args.no_shared_results,
+    };
     let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
     let text = match args.format {
         ViewFormat::Text => view.to_text(),

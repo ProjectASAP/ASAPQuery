@@ -16,7 +16,9 @@
 //! ([`InstallablePlan`]). After selection, a deployment runs the source
 //! phase on the selected plan ([`assign_to_source`]: which nodes a source
 //! such as a collector computes before ingest, from its
-//! [`SourceCapabilities`]). A caller who already holds pre-ASAP IR — a
+//! [`SourceCapabilities`]), and the parallelism phase when it installs it
+//! ([`plan_parallelism`]: how the engines parallelize it for the
+//! deployment's threads). A caller who already holds pre-ASAP IR — a
 //! new frontend, a deserialized plan, a test that does not want to build SQL
 //! and a catalog — calls [`optimize`] with its own [`ParsedWorkload`].
 //!
@@ -70,7 +72,11 @@ pub use asap_cost::{
     OperatorKind, RecommendedThreads, RefreshIoWait, ResourceSpeed, ResourceUnitCost, RoleThreads,
 };
 pub use asap_frontend_sql::SqlCatalog;
-// The source phase after Stage 3, run on a selected plan.
+// The phases after Stage 3, each run on a selected plan: the source phase,
+// then the parallelism phase (and its viewer).
+pub use asap_parallelism::{
+    plan_parallelism, view as parallelism_view, ParallelismError, ParallelismInputs,
+};
 pub use asap_source_pushdown::{assign_to_source, NotAssigned, SourceAssignment};
 pub use asap_stage3_plan_selection::{
     AcceptedAccuracy, ErrorSelectingPlan, RejectionCause, Selection,
@@ -88,6 +94,10 @@ pub use asap_types::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, InstallableDagError, MaterializedView,
     MaterializedViewInputs, MaterializedViewRefresh, RawDataRetention, RefreshWindow,
     ViewRetention,
+};
+pub use asap_types::plan::parallelism_plan::{
+    BuildTiming, DataParallelism, IngestParallelism, IngestTask, ParallelismPlan, QueryParallelism,
+    QueryTask,
 };
 pub use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId, ViewCoverage};
 pub use asap_types::plan::{AbsoluteWindow, TimeWindow};

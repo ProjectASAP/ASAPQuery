@@ -40,7 +40,7 @@ samples and query requests, and never changes it.
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention and view state key | The storage engine: memory tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how far a query-time `Scan` looks back | The storage engine keeps them by pane while a window still to close or a query-time `Scan` needs them |
 | Ingestion, watermark, window close, late data | None | The ingest engine (Ingestion rules, below) |
-| Threads and parallelism | None | `asap_parallelism_planner::plan_parallelism` decides the `ParallelismPlan` for the server's threads; the engines execute it |
+| Threads and parallelism | None | The planner's parallelism phase (`asap_planner::plan_parallelism`, crate `asap-parallelism`) decides the `ParallelismPlan` for the server's threads (`ServerThreads` defaults, thread flags); the engines execute it |
 | Queries the plan does not answer | None | `QueryEngine::fallback` decides forward or refuse; the query adapter's route forwards |
 | Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `asap-parallelism-planner` supplies them (`backend_capabilities()`) |
 
@@ -60,8 +60,8 @@ Rules:
 |---|---|
 | `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: flags (`ServerArgs`), the startup they drive, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
 | `asapdb-server` (`bins/`) | Runs `asap-data-plane-server`'s startup, binds and serves |
-| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap-parallelism-planner`: plan file; the planner's source phase `assign_to_source` and `collector_views_file::new`: collector views file), `parallelism` view, `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
-| `asap-parallelism-planner` | Workload and deployment inputs, `plan_workload` (over ASAPPlanner's `plan_installable`), `plan_parallelism` |
+| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap-parallelism-planner`: plan file; the planner's source phase `assign_to_source` and `collector_views_file::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
+| `asap-parallelism-planner` | Workload and deployment inputs, `plan_workload` (over ASAPPlanner's `plan_installable`) |
 | `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
 | `asap-storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
 | `asap-query-engine` | Matching a request to the plan's query texts, query workers (`query-N`), shared query-time results, the result cache, why a query was not answered |
@@ -77,7 +77,7 @@ The plan crosses from the command line to the server as a file
 with `--plan` at startup. `PlanInstaller::install`:
 
 1. validates the plan (`InstallablePlan::validate`);
-2. decides its `ParallelismPlan` with `asap_parallelism_planner::plan_parallelism` for the
+2. decides its `ParallelismPlan` with the planner's `asap_planner::plan_parallelism` for the
    server's thread flags; this refuses a plan the ingest engine cannot run,
    and, with sharing on, one that would compute a node other than a
    query-time `OneEvaluation` node in several queries' runs;
@@ -263,8 +263,10 @@ pub struct IngestParallelism { shards: u32, close_time_workers: u32, tasks: Vec<
 pub struct QueryParallelism { workers: u32, range_steps_in_flight: u32, tasks: Vec<QueryTask> }
 pub fn holds_order_sensitive_state(schema: &Schema) -> bool;   // applied by the planner and the ingest engine
 
-// planner
+// asap-planner (the parallelism phase, crate asap-parallelism)
 pub fn plan_parallelism(plan: &InstallablePlan, inputs: &ParallelismInputs) -> Result<ParallelismPlan, ParallelismError>;
+
+// asap-parallelism-planner
 pub fn backend_capabilities() -> DeploymentCapabilities;
 
 // asap-data-plane-server (crate-private)

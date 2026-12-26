@@ -1,5 +1,5 @@
 //! The parallelism viewer over the example workload of the parallelism
-//! design (`tests/data/parallelism-example.json`): `q1`, a p99 of
+//! design (`data/parallelism-example.json`): `q1`, a p99 of
 //! `latency_seconds` over 1 h, and `q2`, its max by job where the job's
 //! request rate is above 10.
 //!
@@ -8,33 +8,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use asap_parallelism_planner::parallelism_view::timeline::{
+use asap_planner::parallelism_view::timeline::{
     ArrowKind, BarKind, CommitTick, ThreadPool, TimelineArrow, TimelineBar,
 };
-use asap_parallelism_planner::parallelism_view::{
-    BuiltView, DataParallelismView, EdgeKind, TaskView, SCHEMA,
+use asap_planner::parallelism_view::{
+    parallelism_view, BuiltView, DataParallelismView, EdgeKind, ParallelismView, TaskView, SCHEMA,
 };
-use asap_parallelism_planner::{
-    parallelism_view, plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs,
-    ParallelismView,
+use asap_planner::{
+    plan_parallelism, DataParallelism, InstallablePlan, ParallelismInputs, PlanningWorkload,
 };
-use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
-use asap_types::plan::parallelism_plan::DataParallelism;
 
-fn data(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file)
-}
-
-fn example_plan() -> InstallablePlan {
-    let text = std::fs::read_to_string(data("parallelism-example.json")).unwrap();
-    let workload: PlanningWorkload = serde_json::from_str(&text).unwrap();
-    plan_workload(&workload, &DeploymentInputs::default())
-        .unwrap()
-        .0
-}
+use super::{
+    data_path, data_plane_capabilities, example_plan, plan_workload, sixteen_cores,
+    try_plan_workload,
+};
 
 /// The example at the server's defaults on 16 cores: 4 shards, 4
 /// close-time workers, 16 query workers, building as samples arrive allowed.
@@ -45,7 +33,7 @@ fn example_view(inputs: &ParallelismInputs) -> ParallelismView {
 
 /// Compares `actual` with the file `name` (or rewrites it).
 fn check_snapshot(name: &str, actual: &str) {
-    let path = data(name);
+    let path = data_path(name);
     if std::env::var_os("UPDATE_PARALLELISM_VIEW").is_some() {
         std::fs::write(&path, actual).unwrap();
         return;
@@ -61,7 +49,7 @@ fn check_snapshot(name: &str, actual: &str) {
 /// The text the viewer prints for the example, pinned.
 #[test]
 fn text_of_the_example_matches_its_snapshot() {
-    let view = example_view(&ParallelismInputs::defaults_for_cores(16));
+    let view = example_view(&sixteen_cores());
     check_snapshot("parallelism-example.txt", &view.to_text());
 }
 
@@ -69,7 +57,7 @@ fn text_of_the_example_matches_its_snapshot() {
 /// is the fixture the page's script test (`viewer.test.js`) colors.
 #[test]
 fn json_round_trips_and_names_its_schema() {
-    let view = example_view(&ParallelismInputs::defaults_for_cores(16));
+    let view = example_view(&sixteen_cores());
     let json = serde_json::to_string_pretty(&view).unwrap();
     let back: ParallelismView = serde_json::from_str(&json).unwrap();
     assert_eq!(back, view);
@@ -82,7 +70,7 @@ fn json_round_trips_and_names_its_schema() {
 /// filled, and the view inline.
 #[test]
 fn the_html_page_has_no_external_url() {
-    let view = example_view(&ParallelismInputs::defaults_for_cores(16));
+    let view = example_view(&sixteen_cores());
     let html = view.to_html();
     for forbidden in [
         "http://",
@@ -107,7 +95,7 @@ fn the_html_page_has_no_external_url() {
 fn built_when_the_window_closes_a_split_tasks_scan_is_duplicated() {
     let inputs = ParallelismInputs {
         build_as_samples_arrive: false,
-        ..ParallelismInputs::defaults_for_cores(16)
+        ..sixteen_cores()
     };
     let view = example_view(&inputs);
     let split: Vec<_> = view
@@ -137,12 +125,10 @@ fn built_when_the_window_closes_a_split_tasks_scan_is_duplicated() {
 /// read one query-time `OneEvaluation` node.
 fn example1_view(inputs: &ParallelismInputs) -> ParallelismView {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../docs/examples/planner-layering-example1.json");
+        .join("../../../../docs/examples/planner-layering-example1.json");
     let workload: PlanningWorkload =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let plan = plan_workload(&workload, &DeploymentInputs::default())
-        .unwrap()
-        .0;
+    let plan = plan_workload(&workload, &data_plane_capabilities());
     parallelism_view(&plan, &plan_parallelism(&plan, inputs).unwrap())
 }
 
@@ -151,7 +137,7 @@ fn example1_view(inputs: &ParallelismInputs) -> ParallelismView {
 /// runs: duplicated, with an edge between its copies, and no task waits.
 #[test]
 fn with_sharing_off_a_node_two_queries_read_is_duplicated() {
-    let on = example1_view(&ParallelismInputs::defaults_for_cores(16));
+    let on = example1_view(&sixteen_cores());
     let Some(shared) = on.query.tasks.iter().find(|task| task.shared) else {
         panic!("the example shares a node:\n{}", on.to_text());
     };
@@ -161,7 +147,7 @@ fn with_sharing_off_a_node_two_queries_read_is_duplicated() {
 
     let off = example1_view(&ParallelismInputs {
         share_one_evaluation_results: false,
-        ..ParallelismInputs::defaults_for_cores(16)
+        ..sixteen_cores()
     });
     assert!(off.query.tasks.iter().all(|task| task.waits_for.is_empty()));
     let node = shared.outputs[0];
@@ -190,11 +176,11 @@ fn with_sharing_off_a_node_two_queries_read_is_duplicated() {
 #[test]
 fn a_collector_tasks_nodes_are_on_the_collector() {
     let plan = example_plan();
-    let first = plan_parallelism(&plan, &ParallelismInputs::defaults_for_cores(16)).unwrap();
+    let first = plan_parallelism(&plan, &sixteen_cores()).unwrap();
     let view = first.ingest.tasks[0].views[0];
     let inputs = ParallelismInputs {
-        collector_views: BTreeSet::from([view]),
-        ..ParallelismInputs::defaults_for_cores(16)
+        source_views: BTreeSet::from([view]),
+        ..sixteen_cores()
     };
     let view_of = parallelism_view(&plan, &plan_parallelism(&plan, &inputs).unwrap());
     let task = view_of
@@ -215,7 +201,7 @@ fn a_collector_tasks_nodes_are_on_the_collector() {
 /// Every corpus workload (`docs/examples`, `asap-integration-tests/tests/workloads`)
 /// that plans, for a deployment keeping raw data and one that does not.
 fn corpus_plans() -> Vec<(String, InstallablePlan)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let mut files: Vec<PathBuf> = ["docs/examples", "asap-integration-tests/tests/workloads"]
         .iter()
         .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
@@ -228,9 +214,9 @@ fn corpus_plans() -> Vec<(String, InstallablePlan)> {
         let workload: PlanningWorkload =
             serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         for raw_data_retained in [true, false] {
-            let mut inputs = DeploymentInputs::default();
-            inputs.deployment_capabilities.raw_data_retained = raw_data_retained;
-            if let Ok((plan, _)) = plan_workload(&workload, &inputs) {
+            let mut capabilities = data_plane_capabilities();
+            capabilities.raw_data_retained = raw_data_retained;
+            if let Ok(plan) = try_plan_workload(&workload, &capabilities) {
                 plans.push((format!("{} raw {raw_data_retained}", file.display()), plan));
             }
         }
@@ -247,7 +233,7 @@ fn corpus_inputs() -> Vec<ParallelismInputs> {
             all.push(ParallelismInputs {
                 build_as_samples_arrive,
                 share_one_evaluation_results,
-                ..ParallelismInputs::defaults_for_cores(16)
+                ..sixteen_cores()
             });
         }
     }
@@ -328,7 +314,7 @@ fn every_node_of_a_task_split_by_series_concatenates_per_asapplanner() {
 /// runs reading the last windows via store, and a range request of q1.
 #[test]
 fn timeline_of_the_example_matches_its_snapshot() {
-    let view = example_view(&ParallelismInputs::defaults_for_cores(16));
+    let view = example_view(&sixteen_cores());
     check_snapshot("parallelism-example.timeline.txt", &view.timeline.to_text());
 }
 
@@ -336,7 +322,7 @@ fn timeline_of_the_example_matches_its_snapshot() {
 /// first run reading it, the other run blocked until it is ready.
 #[test]
 fn timeline_of_example1_matches_its_snapshot() {
-    let view = example1_view(&ParallelismInputs::defaults_for_cores(16));
+    let view = example1_view(&sixteen_cores());
     check_snapshot(
         "parallelism-example1.timeline.txt",
         &view.timeline.to_text(),
@@ -362,12 +348,18 @@ fn timeline_of_example1_matches_its_snapshot() {
 fn timeline_inputs() -> Vec<ParallelismInputs> {
     let mut all = Vec::new();
     for base in [
-        ParallelismInputs::defaults_for_cores(16),
-        ParallelismInputs::defaults_for_cores(1),
+        sixteen_cores(),
+        // The server's defaults on 1 core: one thread per pool.
+        ParallelismInputs {
+            ingest_shards: 1,
+            close_time_workers: 1,
+            query_workers: 1,
+            ..sixteen_cores()
+        },
         ParallelismInputs {
             ingest_shards: 2,
             close_time_workers: 3,
-            ..ParallelismInputs::defaults_for_cores(16)
+            ..sixteen_cores()
         },
     ] {
         for build_as_samples_arrive in [true, false] {

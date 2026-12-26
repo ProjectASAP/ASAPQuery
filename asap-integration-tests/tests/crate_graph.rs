@@ -16,7 +16,7 @@
 //!
 //! - **stage crates** (the frontends, Stage 0's memo, Stage 1's Pass 1 and
 //!   Pass 2, Stage 2's physical optimization, Stage 3's plan selection, and
-//!   the source phase after it, `asap-source-pushdown`)
+//!   the phases after it, `asap-source-pushdown` and `asap-parallelism`)
 //!   never depend on each other, and their tests never call another stage
 //!   crate or the facade; they may depend on the shared crates;
 //! - **asap-accuracy** and **asap-cost** depend only on asap-types;
@@ -109,7 +109,7 @@ enum Role {
     PlannerFrontendHelper,
     /// A stage crate: a frontend, Stage 0 (memo), Stage 1 (Pass 1 or Pass 2),
     /// Stage 2 (physical optimization), Stage 3 (plan selection) or a phase
-    /// after it (the source phase).
+    /// after it (the source phase, the parallelism phase).
     PlannerStage,
     /// `asap-planner`: the facade; orchestrates the stages and owns the
     /// public API.
@@ -184,7 +184,8 @@ fn role_of(name: &str) -> Option<Role> {
         | "asap-stage1-pass2-reuse-candidates"
         | "asap-stage2-physical-optimization"
         | "asap-stage3-plan-selection"
-        | "asap-source-pushdown" => Role::PlannerStage,
+        | "asap-source-pushdown"
+        | "asap-parallelism" => Role::PlannerStage,
         "asap-planner" => Role::PlannerFacade,
         "asap-executor" => Role::PlannerRuntime,
         "asap-planner-cli" => Role::PlannerCli,
@@ -629,6 +630,7 @@ fn planning_crates_read_no_environment_variables() {
         "asap-stage2-physical-optimization",
         "asap-stage3-plan-selection",
         "asap-source-pushdown",
+        "asap-parallelism",
         "asap-planner",
     ]
     .iter()

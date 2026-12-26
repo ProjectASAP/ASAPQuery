@@ -46,10 +46,10 @@ use asap_executor::planner::plan::parallelism_plan::{
     BuildTiming, DataParallelism, IngestParallelism,
 };
 use asap_ingest_engine::CollectorViewOptions;
-use asap_parallelism_planner::{
-    plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs,
+use asap_parallelism_planner::{plan_workload, DeploymentInputs};
+use asap_planner::{
+    plan_parallelism, IngestionRefresh, InstallablePlan, ParallelismInputs, PlanningWorkload,
 };
-use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
 use serde_json::{json, Value};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -595,7 +595,7 @@ fn planned(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: Co
         ingest_shards: config.ingest_threads as u32,
         close_time_workers: config.close_time_threads as u32,
         build_as_samples_arrive: config.build_as_samples_arrive,
-        collector_views: collector_views.clone(),
+        source_views: collector_views.clone(),
         query_workers: config.query_threads as u32,
         share_one_evaluation_results: config.share_query_time_results,
     };
