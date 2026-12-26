@@ -125,9 +125,9 @@ cargo run -p asap-devtools --example canonical_examples
 ## Library development and design
 
 - [Library API definitions and examples](../../library-user-guide/plan-a-workload.md)
-- [Design overview](../../design/planner/README.md)
+- [Design overview](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/README.md)
 - [Pre-ASAP IR reference](pre-asap-ir.md)
-- [Post-ASAP IR reference](../../design/planner/concepts/post-asap-ir.md)
+- [Post-ASAP IR reference](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/concepts/post-asap-ir.md)
 
 The corpus commands require `--sample-interval-ms`, the nonzero sample
 interval in milliseconds of every metric a PromQL query reads. The examples

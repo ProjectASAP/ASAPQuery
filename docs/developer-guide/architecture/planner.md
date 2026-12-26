@@ -25,6 +25,6 @@ meet an accuracy target) and `asap-cost` (what a node and a plan cost).
 Read next:
 
 - [ASAP-aware mapping architecture](../planner/asap-aware-mapping-architecture.md): each stage mapped to its code.
-- [Planning stages design](../../design/planner/proposals/planner-layering.md): why the stages are split this way.
+- [Planning stages design](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/planner-layering.md): why the stages are split this way.
 - [Planner developer docs](../planner/index.md): contracts, IR references, snapshots.
 - [Glossary](../../user-guide/concepts/glossary.md): the internal terms (memo, candidate, Pre-ASAP IR).

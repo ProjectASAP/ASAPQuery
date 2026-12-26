@@ -3,7 +3,7 @@
 Isolate a wrong answer to the plan, the executor or the data plane.
 
 Start from the user's repro bundle
-([Wrong or missing results](../../user-guide/troubleshooting/wrong-or-missing-results.md#file-an-issue)):
+([Wrong or missing results](../../user-guide/troubleshooting/index.md#repro-bundle)):
 the workload, the plan file, the server's command line and the query.
 
 1. **Is it the approximation?** Set every query's accuracy target in the
@@ -22,11 +22,5 @@ the workload, the plan file, the server's command line and the query.
    ([Inspect plans](../../library-user-guide/inspect-plans.md)) and compare
    each query's subtree with what the query means.
 
-!!! note "Skeleton"
-    The steps above are an outline; the parts below are still to write.
-
-TODO:
-
-- A worked example from a fixed bug, step by step.
-- How to run the executor alone over a CSV of samples.
-- Which parity test names files picked up from `tests/workloads/`.
+!!! note "Partial page"
+    This page is not complete yet.

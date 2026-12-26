@@ -29,10 +29,5 @@ and the memory and disk views hold (`asap_view_cache_*`,
 `asap_planner --format text` prints each stage's time and the plan
 selection's solve times ([Inspect plans](../../library-user-guide/inspect-plans.md)).
 
-!!! note "Skeleton"
-    The parts below are still to write.
-
-TODO:
-
-- Profiling the planner itself (which stage, which MILP) with a recipe.
-- Reading per-component RSS of the server, not only view memory.
+!!! note "Partial page"
+    This page is not complete yet.

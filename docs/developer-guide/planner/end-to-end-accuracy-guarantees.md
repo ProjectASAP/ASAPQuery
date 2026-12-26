@@ -2,7 +2,7 @@
 
 This guide explains how to implement, extend, and validate the end-to-end
 accuracy model. Read the
-[design document](../../design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md)
+[design document](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md)
 first. The
 design document owns architectural decisions and correctness invariants; this
 guide owns concrete interfaces, formulas, evidence requirements, and developer
@@ -31,7 +31,7 @@ guarantees are combined. `AccuracyTarget` is the requirement; `AccuracyGuarantee
 is the evidence produced for one concrete candidate.
 
 The design document's
-[end-to-end example](../../design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md#end-to-end-example)
+[end-to-end example](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md#end-to-end-example)
 is the canonical numeric walkthrough from allocation through legality
 checking.
 
@@ -90,7 +90,7 @@ checked against the target before being treated as satisfying it. This is distin
 candidate visibility: a Stage 1 candidate whose output has no guarantee is
 still enumerated and appears in the stage document, but Stage 3 rejects it
 for any approximate target. Presence and cost are not accuracy certification.
-See the [workflow design](../../design/planner/architecture/input-output-workflow.md#planning-evidence-inputs)
+See the [workflow design](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/input-output-workflow.md#planning-evidence-inputs)
 for this boundary.
 
 ## Error contracts

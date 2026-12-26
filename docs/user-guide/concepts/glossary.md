@@ -18,17 +18,17 @@ AsapDB.
 | Drop-in | user-facing | AsapDB in front of the database you have: it answers the workload and forwards every other query ([Two ways to run](../two-ways-to-run.md)). |
 | Forwarded query | user-facing | A query the plan does not answer, sent on to `--prometheus-url`, `--clickhouse-url` or the raw store; its response carries `x-asap-execution: forwarded`. |
 | Ingest shard | internal | One of the ingest engine's threads; each owns a share of the series and precomputes their views as samples arrive. |
-| Materialized view | user-facing | A node of the physical DAG whose output is materialized across evaluations (lifetime `AcrossEvaluations`, at ingestion time or at query time), with how long it is materialized (`retention_ms` on the node). A node materialized for `OneEvaluation` is not a view: its output is discarded after one evaluation. Code: `MaterializedView`, `PhysicalASAPDAG::materialized_views`. |
+| Materialized view | user-facing | A node of the physical DAG whose output is materialized across evaluations (lifetime `AcrossEvaluations`, at ingestion time or at query time), with how long it is materialized (`retention_ms` on the node). A node materialized for `OneEvaluation` is not a view: its output is discarded after one evaluation. *Internal:* code `MaterializedView`, `PhysicalASAPDAG::materialized_views`. |
 | Memo | internal | The memo groups (the distinct logical sub-expressions of the workload), each query's root over them, and each group's candidate implementations. Stage 0 builds it without candidates (the frontends' roots hash-consed), Stage 1 adds the candidates and Stage 2 implements them. Code: `Memo`, `MemoGroup`, `CandidateForMemoGroup` (`asap_types::stages`). |
 | Physical plan | internal | A concrete execution and deployment choice: runtime topology of data lifecycle stages, placement of computation, transmission, storage. Physical plans are owned by downstream systems. |
 | Plan | user-facing | Which summaries and exact aggregates to keep for each window, how long to keep each one, which raw samples to keep, and how each query is answered from them ([Plan and summaries](plan-and-summaries.md)). |
-| Plan file | user-facing | A plan as JSON (`InstallablePlan`), written by `asapdb-cli plan --out` and installed by `asapdb-server --plan` ([format](../../api-reference/formats/plan-file.md)). |
+| Plan file | user-facing | A plan as JSON, written by `asapdb-cli plan --out` and installed by `asapdb-server --plan` ([format](../../api-reference/formats/plan-file.md)). *Internal:* type `InstallablePlan`. |
 | Post-ASAP IR | internal | A logical plan representation that can contain ASAP primitives, alongside relational and time-series operations. |
 | Pre-ASAP IR | internal | The common, exact representation of query intent. It contains no ASAP primitive or summary choice. |
 | Query intent | internal | The semantics of what a query requests, independent of the source language. Different query strings can express the same intent. |
 | Query language | user-facing | A source syntax such as SQL, PromQL, or MetricsQL. |
 | Query workload | user-facing | A set of queries considered together. It can describe a batch of queries or queries that recur while data arrives. |
-| Raw data sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. Code names them with `raw_data_sample`, e.g. `RawDataSample`. |
+| Raw data sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. *Internal:* code names them with `raw_data_sample`, e.g. `RawDataSample`. |
 | Refresh group | internal | The views refreshed at ingestion that one ingestion run per window refreshes together (`ingestion_refresh_groups`). |
 | Sketch | user-facing | An approximate summary of fixed size with a known error, such as KLL, DDSketch, Count-Min or HyperLogLog. |
 | Source facts | user-facing | What the workload says about each metric or table: series count, sample interval, metric type, signs, distinct values per label. The planner uses them as written. |
@@ -39,4 +39,4 @@ AsapDB.
 | Summary sample | internal | The subset of input rows a sampling summary family, such as a reservoir, keeps as its state. Code names it `SummarySample` / `summary_sample`, e.g. `FieldDataType::SummarySample(SamplingKind, SamplingParams)`. A summary sample is not a raw data sample, and the rows it is drawn from need not be raw data samples. |
 | Watermark | user-facing | The event time up to which windows are closed; `asapdb-cli status` shows it. |
 | Workload | user-facing | The queries you tell AsapDB about up front, each fully written out, with how often each is asked, how accurate each answer must be, and what is known about the data. Planned once into a plan file ([Workload](workload.md)). |
-| Workload file | user-facing | The JSON file holding a workload (`PlanningWorkload`) ([format](../../api-reference/formats/workload-file.md)). |
+| Workload file | user-facing | The JSON file holding a workload ([format](../../api-reference/formats/workload-file.md)). *Internal:* type `PlanningWorkload`. |

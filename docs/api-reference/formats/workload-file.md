@@ -10,7 +10,7 @@ in [Writing a workload](../../user-guide/workload/writing-a-workload.md).
 ## Example
 
 The bundled
-[Example 1](../../examples/planner-layering-example1.json): two PromQL
+[Example 1](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json): two PromQL
 queries asked every 10 s, the first exact, the second within 1 % with
 probability 99.9 %.
 
@@ -57,7 +57,7 @@ Times are in milliseconds.
 
 | Field | Required | Holds |
 |---|---|---|
-| `language` | yes | `"promql"`, `"metricsql"`, or SQL with its dialect: `{"sql": "datafusion_sql"}` or `{"sql": "clickhouse_sql"}` |
+| `language` | yes | `"promql"`, `"metricsql"`, SQL with its dialect (`{"sql": "datafusion_sql"}` or `{"sql": "clickhouse_sql"}`), or `"datafusion"` |
 | `repeating_queries` | no | Queries asked again and again, such as dashboard panels ([entry](#a-repeating-query)) |
 | `query_batch` | no | Queries asked a fixed number of times, such as reports ([entry](#a-batch-query)) |
 | `group_latency_bounds` | no | Latency bounds over several queries together: `{"query_indices": [0, 1], "max_latency_ms": 200.0}` |
@@ -96,7 +96,7 @@ Times are in milliseconds.
 
 | Field | Required | Holds |
 |---|---|---|
-| `arrival` | yes | How data arrives: `{"ingesting": {"rows_per_second": 1000.0}}`, `{"mixed": {"rows_per_second": 1000.0}}`, `"at_rest"` or `"unknown"` |
+| `arrival` | yes | How data arrives: `{"ingesting": {"rows_per_second": 1000.0}}`, `{"mixed": {"rows_per_second": 1000.0}}`, `"at_rest"` or `"unknown"`. `ingesting` and `mixed` also take `max_out_of_order_ms`: how late a row may arrive relative to the newest row of its series (unset: a PromQL source arrives in order, and a SQL source gets no ingestion-time counter build) |
 | `sources` | no | Facts per metric (PromQL, MetricsQL) or table (SQL), keyed by its name |
 
 Each source's facts are optional; an unknown fact is never taken as zero.

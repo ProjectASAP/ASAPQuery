@@ -42,8 +42,3 @@ target, and, under cost model 3's lowest mean latency, the
   after upgrading the planner across a format change.
 - Build the runtime (`asap-executor`) and the planner from the same tag:
   the executor compiles the DAG as is.
-
-TODO:
-
-- State which planner changes bump `wire_version`, once the release
-  process records it ([Releases](../developer-guide/releases.md)).

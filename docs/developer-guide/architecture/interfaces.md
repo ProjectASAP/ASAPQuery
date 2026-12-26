@@ -32,4 +32,4 @@ which depends only on `asap-types`:
 
 What a collector declares it can run is a planner type,
 `asap_types::deployment_capabilities::source::SourceCapabilities`. The
-design is [Collector sketch ingest](../../design/collector-sketch-ingest.md).
+design is [Collector sketch ingest](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/collector-sketch-ingest.md).

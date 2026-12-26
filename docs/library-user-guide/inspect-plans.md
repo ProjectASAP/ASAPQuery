@@ -44,18 +44,10 @@ asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2
 calibration and for measuring the search; every flag is in the
 [CLI reference](../cli-reference/index.md#asap_planner).
 
-| Option | Meaning |
-| --- | --- |
-| `--workload <file>` | A `PlanningWorkload` JSON file: the queries, their requirements and recurrence, and the data-source facts. Repeat it to plan several files together, including PromQL, MetricsQL and SQL files; sources they share must have the same facts. Required. |
-| `--run-until <stage>` | The last stage to run. Every stage up to and including it is printed. Required. |
-| `--format text\|json` | `text` (the default) for reading; `json` for an `asap-stage-pipeline/v2` document. |
-| `--verbose` | Text only: print every candidate, edge and pruned candidate in full. By default each stage starts with a legend; memo groups show the groups that read them, the queries that reach them and (from Pass 2) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause. |
-| `--out <file>` | Write to this file instead of standard output. |
-| `--sql-catalog-table <json>` | One SQL table a SQL workload reads, as `{"name", "columns": [{"name", "type", "nullable"}], "time_index"}`. Repeat it per table. |
-| `--cost-inputs <file>` | The cost model and its costs (`CostInputs` JSON). The files in `tools/planner/dag-viewer/cost-inputs/` are ready to use. Without it, the built-in usage-over-time model is used. Stage 3 costs only usage-over-time models (`aws-fargate-us-east-1.json` is one); a provisioned- or cluster-capacity model ends Stage 3 with an `UnsupportedCostModel` error. |
-| `--deployment-capabilities <file>` | What the deployment can do, e.g. `{"raw_data_retained": true, "query_time_results_retained": false}`. Set it to match your deployment; see [Deployment capabilities](#deployment-capabilities). |
-| `--ignore-accuracy-guarantees` | Accept candidates without an accuracy guarantee. By default each query's accuracy requirement is enforced. |
-| `--plan-file <file>` | Also write the plan Stage 3 selects to this file, as `InstallablePlan` JSON; needs `--run-until stage3`. See [Write a plan file](#write-a-plan-file). |
+Two flags need more words than the reference gives them:
+
+- `--verbose` (text only) prints every candidate, edge and pruned candidate in full. By default each stage starts with a legend; memo groups show the groups that read them, the queries that reach them and (from Pass 2) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause.
+- `--cost-inputs <file>` takes the cost model and its costs (`CostInputs` JSON; ready-to-use files are in `tools/planner/dag-viewer/cost-inputs/`). Stage 3 implements cost model 1 (usage over time, the default) and cost model 3's `lowest_mean_latency` once latency is calibrated (`cluster-lowest-mean-latency.json` is one); cost model 2 and cost model 3's other objectives end Stage 3 with an `UnsupportedCostModel` error ([Inputs](inputs.md#models-accuracy-cost-and-the-deployment)).
 
 Any other option, or a missing required one, is a usage error (exit
 status 2). An input the planner cannot read exits with status 1. So does a
@@ -96,7 +88,7 @@ plan is the best over all of them.
 ## Plan a workload file
 
 The example below plans the checked-in
-[range-heavy workload](../../tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
+[range-heavy workload](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
 with raw data retained and AWS Fargate costs:
 
 ```sh
@@ -217,4 +209,4 @@ unless its workload set says `"accuracy_guarantees": "enforced"`; run
 `asap_planner` yourself to plan with them enforced.
 
 For the document format and the viewer's code, see
-[`tools/planner/dag-viewer/README.md`](../../tools/planner/dag-viewer/README.md).
+[`tools/planner/dag-viewer/README.md`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/README.md).
