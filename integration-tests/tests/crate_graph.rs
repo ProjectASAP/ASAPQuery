@@ -29,12 +29,13 @@
 //! - the **CLI** (`asap-planner-cli`) may depend on every planner crate but
 //!   devtools and the integration tests;
 //! - **asap-devtools** and **asap-planner-integration-tests** may depend on
-//!   any planner crate, and nothing depends on them.
+//!   any planner crate, and nothing depends on them, in tests either (but
+//!   each other).
 //!
 //! **The planner stays a standalone library**: no crate under
 //! `crates/core/planner/` depends on a crate outside it, in tests either
-//! (scripts/ci/verify_metricsql_external_consumer.sh builds `asap-planner`
-//! and `asap-types` from outside the workspace).
+//! (scripts/ci/verify_planner_external_consumer.sh uses `asap-planner` and
+//! `asap-types` by git tag from outside the workspace).
 //!
 //! **Data plane → planner** ([`data_plane_to_planner_rule_violated`]): every
 //! data-plane crate may depend on `asap-types` and `asap-executor`; only
@@ -89,7 +90,9 @@
 //!
 //! The layout checks: a package is named exactly after its folder
 //! ([`package_name_violations`]), the grouping folders ([`GROUPING_FOLDERS`])
-//! hold only crates, no package of their own ([`grouping_folder_violations`]),
+//! hold no package of their own ([`grouping_folder_violations`]) and nothing
+//! but crates and grouping folders, apart from the folders listed in
+//! [`GROUPING_FOLDER_EXCEPTIONS`] ([`grouping_folder_entry_violations`]),
 //! and a crate is under `crates/core/planner/` exactly when its role is a
 //! planner role ([`planner_folder_violations`]).
 
@@ -223,9 +226,18 @@ fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'st
 fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str> {
     use Role::*;
     if dev {
-        return (from == PlannerStage && matches!(to, PlannerStage | PlannerFacade)).then_some(
-            "a stage crate's tests never call another stage crate, directly or through the facade",
-        );
+        return match (from, to) {
+            (PlannerUnrestricted, _) => None,
+            (_, PlannerUnrestricted) => Some(
+                "no crate depends on asap-devtools or asap-planner-integration-tests, \
+                 in tests either",
+            ),
+            (PlannerStage, PlannerStage | PlannerFacade) => Some(
+                "a stage crate's tests never call another stage crate, directly or through \
+                 the facade",
+            ),
+            _ => None,
+        };
     }
     match (from, to) {
         (PlannerUnrestricted, _) => None,
@@ -503,6 +515,69 @@ const GROUPING_FOLDERS: &[&str] = &[
     "crates/core/planner",
 ];
 
+/// The folders directly in a grouping folder that are neither a crate nor a
+/// grouping folder. The list only shrinks: an entry that is gone, or has
+/// become a crate, fails the test.
+const GROUPING_FOLDER_EXCEPTIONS: &[&str] = &[
+    // Micro benchmarks and profiling scripts, built as examples of
+    // data-plane-server.
+    "crates/benchmarks",
+    // The planner's measured cost files; moves out with the tools cleanup
+    // (#957).
+    "crates/core/planner/calibration",
+];
+
+/// One message per entry directly in a grouping folder under `root` that is
+/// neither a folder holding a `Cargo.toml` (a crate, a workspace member or
+/// not), nor a grouping folder, nor in `exceptions`; then one per exception
+/// that is no longer such an entry. Dot entries (editor and OS files) are
+/// skipped.
+fn grouping_folder_entry_violations(root: &std::path::Path, exceptions: &[&str]) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut exception_used = vec![false; exceptions.len()];
+    for grouping in GROUPING_FOLDERS {
+        let Ok(entries) = std::fs::read_dir(root.join(grouping)) else {
+            continue;
+        };
+        let mut names: Vec<(String, std::path::PathBuf)> = entries
+            .map(|entry| entry.expect("reads a folder entry"))
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.path(),
+                )
+            })
+            .filter(|(name, _)| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        for (name, path) in names {
+            let relative = format!("{grouping}/{name}");
+            if path.is_dir()
+                && (path.join("Cargo.toml").is_file()
+                    || GROUPING_FOLDERS.contains(&relative.as_str()))
+            {
+                continue;
+            }
+            match exceptions.iter().position(|e| *e == relative) {
+                Some(i) => exception_used[i] = true,
+                None => violations.push(format!(
+                    "`{relative}` is in the grouping folder `{grouping}` but is not a crate: \
+                     move it into a crate"
+                )),
+            }
+        }
+    }
+    for (exception, used) in exceptions.iter().zip(exception_used) {
+        if !used {
+            violations.push(format!(
+                "exception `{exception}` is no longer needed: delete it from \
+                 GROUPING_FOLDER_EXCEPTIONS"
+            ));
+        }
+    }
+    violations
+}
+
 /// One message per package of `metadata` whose manifest is directly in a
 /// grouping folder ([`GROUPING_FOLDERS`], relative to the workspace root).
 fn grouping_folder_violations(metadata: &Value) -> Vec<String> {
@@ -583,6 +658,80 @@ fn package_names_are_their_folder_names() {
 fn grouping_folders_hold_no_package() {
     let violations = grouping_folder_violations(&workspace_metadata());
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The repository root: this crate's parent folder.
+fn repository_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("integration-tests is in the repository root")
+        .to_path_buf()
+}
+
+/// The grouping folders hold only crates and grouping folders, apart from
+/// the listed exceptions.
+#[test]
+fn grouping_folders_hold_only_crates() {
+    let violations =
+        grouping_folder_entry_violations(&repository_root(), GROUPING_FOLDER_EXCEPTIONS);
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The checker reports a file and a non-crate folder in a grouping folder,
+/// and an exception that is no longer needed.
+#[test]
+fn checker_rejects_a_non_crate_in_a_grouping_folder_and_a_stale_exception() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("grouping_folder_entries");
+    let _ = std::fs::remove_dir_all(&root);
+    for folder in [
+        "crates/core/planner/asap-types",
+        "crates/core/planner/notes",
+        "crates/benchmarks",
+    ] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("crates/core/planner/asap-types/Cargo.toml"), "").unwrap();
+    std::fs::write(root.join("crates/core/planner/README.md"), "").unwrap();
+    std::fs::write(root.join("crates/core/planner/.DS_Store"), "").unwrap();
+    assert_eq!(
+        grouping_folder_entry_violations(
+            &root,
+            &["crates/benchmarks", "crates/core/planner/calibration"]
+        ),
+        vec![
+            "`crates/core/planner/README.md` is in the grouping folder `crates/core/planner` \
+             but is not a crate: move it into a crate"
+                .to_string(),
+            "`crates/core/planner/notes` is in the grouping folder `crates/core/planner` \
+             but is not a crate: move it into a crate"
+                .to_string(),
+            "exception `crates/core/planner/calibration` is no longer needed: delete it from \
+             GROUPING_FOLDER_EXCEPTIONS"
+                .to_string(),
+        ]
+    );
+}
+
+/// Cargo.lock resolves nothing from the ASAPPlanner repository (the planner
+/// is built from this workspace), and every `[patch]` entry of the root
+/// `Cargo.toml` is used: cargo lists an unused one as `[[patch.unused]]`.
+#[test]
+fn lock_has_no_asapplanner_source_and_every_patch_is_used() {
+    let lock =
+        std::fs::read_to_string(repository_root().join("Cargo.lock")).expect("reads Cargo.lock");
+    let asapplanner: Vec<&str> = lock
+        .lines()
+        .filter(|line| line.starts_with("source = ") && line.contains("ProjectASAP/ASAPPlanner"))
+        .collect();
+    assert!(
+        asapplanner.is_empty(),
+        "Cargo.lock resolves from ASAPPlanner: {asapplanner:?}"
+    );
+    assert!(
+        !lock.contains("[[patch.unused]]"),
+        "a [patch] entry of Cargo.toml is unused (Cargo.lock lists it under [[patch.unused]]): \
+         delete it"
+    );
 }
 
 #[test]
@@ -860,7 +1009,7 @@ fn checker_ignores_external_crates_and_non_stage_planner_dev_dependencies() {
 }
 
 #[test]
-fn checker_rejects_a_dev_dependency_between_stage_crates_or_on_the_facade() {
+fn checker_rejects_a_dev_dependency_between_stage_crates_on_the_facade_or_on_devtools() {
     let metadata = serde_json::json!({"packages": [
         package("asap-types", &[], &[]),
         package("asap-planner", &["asap-types"], &[]),
@@ -873,6 +1022,11 @@ fn checker_rejects_a_dev_dependency_between_stage_crates_or_on_the_facade() {
             &["asap-stage0-memo"],
         ),
         package("asap-frontend-promql", &["asap-types"], &["asap-planner"]),
+        // Allowed: the planner's integration tests on devtools. Forbidden:
+        // the cost model's tests on devtools.
+        package("asap-devtools", &["asap-types"], &[]),
+        package("asap-planner-integration-tests", &[], &["asap-devtools"]),
+        package("asap-cost", &["asap-types"], &["asap-devtools"]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
@@ -884,6 +1038,10 @@ fn checker_rejects_a_dev_dependency_between_stage_crates_or_on_the_facade() {
             "forbidden [dev-dependencies] edge asap-frontend-promql -> asap-planner: \
              a stage crate's tests never call another stage crate, directly or through \
              the facade"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-cost -> asap-devtools: \
+             no crate depends on asap-devtools or asap-planner-integration-tests, \
+             in tests either"
                 .to_string(),
         ]
     );
