@@ -1,0 +1,10 @@
+pub mod asap_installed_plan
+pub struct asap_installed_plan::InstallError
+pub asap_installed_plan::InstallError::message: alloc::string::String
+impl asap_installed_plan::InstallError
+pub fn asap_installed_plan::InstallError::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct asap_installed_plan::InstalledPlan
+pub asap_installed_plan::InstalledPlan::id: asap_installed_plan::PlanId
+pub asap_installed_plan::InstalledPlan::parallelism: asap_types::plan::parallelism_plan::ParallelismPlan
+pub asap_installed_plan::InstalledPlan::plan: asap_types::plan::installable_plan::InstallablePlan
+pub struct asap_installed_plan::PlanId(pub u64)

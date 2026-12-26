@@ -16,7 +16,7 @@ TOOLCHAIN=nightly-2026-12-01
 CARGO_PUBLIC_API_VERSION=0.53.0
 # Package name = folder name, so each folder names its package.
 CRATES=(
-    crates/asap-common
+    crates/core/data-plane/asap-installed-plan
     crates/core/asap-data-plane-server
     crates/asap-self-instrumentation
     crates/core/data-plane/asap-ingest-engine

@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use asap_common::DataParallelism;
 use asap_parallelism_planner::parallelism_view::timeline::{
     ArrowKind, BarKind, CommitTick, ThreadPool, TimelineArrow, TimelineBar,
 };
@@ -21,6 +20,7 @@ use asap_parallelism_planner::{
 };
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
+use asap_types::plan::parallelism_plan::DataParallelism;
 
 fn data(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -203,11 +203,11 @@ fn a_collector_tasks_nodes_are_on_the_collector() {
         .iter()
         .find(|task| task.outputs == [view])
         .unwrap();
-    assert_eq!(task.built, Some(BuiltView::ByCollector));
+    assert_eq!(task.built, Some(BuiltView::BySource));
     assert!(task
         .nodes
         .iter()
-        .all(|p| p.data == DataParallelismView::OnCollector));
+        .all(|p| p.data == DataParallelismView::OnSource));
 }
 
 // ── Over the corpus ─────────────────────────────────────────────────────
@@ -452,12 +452,8 @@ fn check_timeline(name: &str, view: &ParallelismView) {
         (ThreadPool::CloseTimeWorkers, view.ingest.close_time_workers),
         (ThreadPool::QueryWorkers, view.query.workers),
     ];
-    if timeline
-        .lanes
-        .iter()
-        .any(|l| l.pool == ThreadPool::Collector)
-    {
-        pools.push((ThreadPool::Collector, 1));
+    if timeline.lanes.iter().any(|l| l.pool == ThreadPool::Source) {
+        pools.push((ThreadPool::Source, 1));
     }
     for (pool, size) in pools {
         let threads: Vec<u32> = timeline
@@ -480,7 +476,7 @@ fn check_timeline(name: &str, view: &ParallelismView) {
     // Bars: on their pool's lanes, copy k on thread k, every copy drawn.
     let pool_of = |kind: BarKind| match kind {
         BarKind::AsSamplesArrive => ThreadPool::IngestShards,
-        BarKind::ByCollector => ThreadPool::Collector,
+        BarKind::BySource => ThreadPool::Source,
         BarKind::WhenWindowCloses | BarKind::NextWindowRun => ThreadPool::CloseTimeWorkers,
         _ => ThreadPool::QueryWorkers,
     };

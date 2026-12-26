@@ -40,7 +40,7 @@ impl core::default::Default for asap_ingest_engine::CollectorViewOptions
 pub fn asap_ingest_engine::CollectorViewOptions::default() -> Self
 pub struct asap_ingest_engine::IngestEngine
 impl asap_ingest_engine::IngestEngine
-pub fn asap_ingest_engine::IngestEngine::install(&self, &asap_common::plan::InstalledPlan) -> core::result::Result<(), asap_common::plan::InstallError>
+pub fn asap_ingest_engine::IngestEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_ingest_engine::IngestEngine::installed(&self) -> core::option::Option<&asap_ingest_engine::InstalledPrecompute>
 pub fn asap_ingest_engine::IngestEngine::new(asap_ingest_engine::IngestOptions, asap_storage_engine::open::RawWriter, asap_storage_engine::open::ViewWriter) -> Self
 pub struct asap_ingest_engine::IngestOptions

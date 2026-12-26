@@ -12,7 +12,7 @@ snappy) with `asap-ingest-prometheus-remote-write`'s decoder.
 ## Files to touch
 
 - A new crate `crates/adapters/asap-ingest-<name>/` (package `asap-ingest-<name>`),
-  depending only on `asap-common`, `asap-ingest-engine`, `asap-self-instrumentation` and
+  depending only on `asap-installed-plan`, `asap-ingest-engine`, `asap-self-instrumentation` and
   `asap-ingest-prometheus-remote-write`
   ([dependency rules](../repo-layout.md#dependency-rules)).
 - Its decoder, building samples through the ingest engine's

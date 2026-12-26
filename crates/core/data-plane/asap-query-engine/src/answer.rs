@@ -1,5 +1,5 @@
-use asap_common::PlanId;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_installed_plan::PlanId;
 
 use crate::QueryResult;
 
