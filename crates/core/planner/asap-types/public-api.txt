@@ -83,6 +83,69 @@ pub asap_types::canonical_form::FloatBits::SignedZeros
 pub fn asap_types::canonical_form::canonical_hash<T: serde_core::ser::Serialize + ?core::marker::Sized, H: core::hash::Hasher>(&T, asap_types::canonical_form::FloatBits, &mut H)
 pub fn asap_types::canonical_form::same_canonical_form<T: serde_core::ser::Serialize + ?core::marker::Sized>(&T, &T, asap_types::canonical_form::FloatBits) -> bool
 pub mod asap_types::deployment_capabilities
+pub mod asap_types::deployment_capabilities::source
+pub enum asap_types::deployment_capabilities::source::CapabilitiesError
+pub asap_types::deployment_capabilities::source::CapabilitiesError::Operators(alloc::string::String)
+pub asap_types::deployment_capabilities::source::CapabilitiesError::Parse(serde_json::error::Error)
+pub asap_types::deployment_capabilities::source::CapabilitiesError::Version(u32)
+impl core::error::Error for asap_types::deployment_capabilities::source::CapabilitiesError
+pub fn asap_types::deployment_capabilities::source::CapabilitiesError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for asap_types::deployment_capabilities::source::CapabilitiesError
+pub fn asap_types::deployment_capabilities::source::CapabilitiesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum asap_types::deployment_capabilities::source::PartitionedBy
+pub asap_types::deployment_capabilities::source::PartitionedBy::Labels(alloc::vec::Vec<alloc::string::String>)
+pub asap_types::deployment_capabilities::source::PartitionedBy::Series
+pub enum asap_types::deployment_capabilities::source::ReductionKind
+pub asap_types::deployment_capabilities::source::ReductionKind::PerEntity
+pub asap_types::deployment_capabilities::source::ReductionKind::Reduce
+impl asap_types::deployment_capabilities::source::ReductionKind
+pub fn asap_types::deployment_capabilities::source::ReductionKind::of<C>(&asap_types::ir::operator::arguments::Reduction<C>) -> Self
+pub enum asap_types::deployment_capabilities::source::SourceKind
+pub asap_types::deployment_capabilities::source::SourceKind::Table
+pub asap_types::deployment_capabilities::source::SourceKind::TimeSeries
+impl asap_types::deployment_capabilities::source::SourceKind
+pub fn asap_types::deployment_capabilities::source::SourceKind::of(&asap_types::ir::operator::arguments::Source) -> Self
+pub enum asap_types::deployment_capabilities::source::SummaryInputKind
+pub asap_types::deployment_capabilities::source::SummaryInputKind::Label
+pub asap_types::deployment_capabilities::source::SummaryInputKind::Value
+pub struct asap_types::deployment_capabilities::source::ExecutorCapabilities
+pub asap_types::deployment_capabilities::source::ExecutorCapabilities::rest: asap_types::deployment_capabilities::DeploymentCapabilities
+pub asap_types::deployment_capabilities::source::ExecutorCapabilities::supported_summaries: alloc::vec::Vec<asap_types::deployment_capabilities::source::SourceSummary>
+impl serde_core::ser::Serialize for asap_types::deployment_capabilities::source::ExecutorCapabilities
+pub fn asap_types::deployment_capabilities::source::ExecutorCapabilities::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for asap_types::deployment_capabilities::source::ExecutorCapabilities
+pub fn asap_types::deployment_capabilities::source::ExecutorCapabilities::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct asap_types::deployment_capabilities::source::OperatorCapability
+pub asap_types::deployment_capabilities::source::OperatorCapability::kind: asap_types::ir::operator::kind::OperatorKind
+pub asap_types::deployment_capabilities::source::OperatorCapability::reductions: alloc::vec::Vec<asap_types::deployment_capabilities::source::ReductionKind>
+pub asap_types::deployment_capabilities::source::OperatorCapability::sources: alloc::vec::Vec<asap_types::deployment_capabilities::source::SourceKind>
+pub struct asap_types::deployment_capabilities::source::ParameterRange
+pub asap_types::deployment_capabilities::source::ParameterRange::ge: core::option::Option<f64>
+pub asap_types::deployment_capabilities::source::ParameterRange::gt: core::option::Option<f64>
+pub asap_types::deployment_capabilities::source::ParameterRange::le: core::option::Option<f64>
+pub asap_types::deployment_capabilities::source::ParameterRange::lt: core::option::Option<f64>
+impl asap_types::deployment_capabilities::source::ParameterRange
+pub fn asap_types::deployment_capabilities::source::ParameterRange::contains(&self, f64) -> bool
+impl serde_core::ser::Serialize for asap_types::deployment_capabilities::source::ParameterRange
+pub fn asap_types::deployment_capabilities::source::ParameterRange::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+pub struct asap_types::deployment_capabilities::source::Placement
+pub asap_types::deployment_capabilities::source::Placement::partitioned_by: asap_types::deployment_capabilities::source::PartitionedBy
+pub struct asap_types::deployment_capabilities::source::SourceCapabilities
+pub asap_types::deployment_capabilities::source::SourceCapabilities::capabilities_version: u32
+pub asap_types::deployment_capabilities::source::SourceCapabilities::exact_accumulators: alloc::vec::Vec<asap_types::summary_type::ExactKind>
+pub asap_types::deployment_capabilities::source::SourceCapabilities::executor: asap_types::deployment_capabilities::source::ExecutorCapabilities
+pub asap_types::deployment_capabilities::source::SourceCapabilities::operators: alloc::vec::Vec<asap_types::deployment_capabilities::source::OperatorCapability>
+pub asap_types::deployment_capabilities::source::SourceCapabilities::placement: asap_types::deployment_capabilities::source::Placement
+pub asap_types::deployment_capabilities::source::SourceCapabilities::predicate_ops: alloc::vec::Vec<asap_types::ir::scalar::expr_ir::CompareOpKind>
+pub asap_types::deployment_capabilities::source::SourceCapabilities::window_close_delay_ms: u64
+impl asap_types::deployment_capabilities::source::SourceCapabilities
+pub fn asap_types::deployment_capabilities::source::SourceCapabilities::from_json(&str) -> core::result::Result<Self, asap_types::deployment_capabilities::source::CapabilitiesError>
+pub fn asap_types::deployment_capabilities::source::SourceCapabilities::operator(&self, asap_types::ir::operator::kind::OperatorKind) -> core::option::Option<&asap_types::deployment_capabilities::source::OperatorCapability>
+pub struct asap_types::deployment_capabilities::source::SourceSummary
+pub asap_types::deployment_capabilities::source::SourceSummary::input: asap_types::deployment_capabilities::source::SummaryInputKind
+pub asap_types::deployment_capabilities::source::SourceSummary::parameters: alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::deployment_capabilities::source::ParameterRange>
+pub asap_types::deployment_capabilities::source::SourceSummary::summary: asap_types::deployment_capabilities::SupportedSummary
+pub const asap_types::deployment_capabilities::source::SOURCE_CAPABILITIES_VERSION: u32
 pub enum asap_types::deployment_capabilities::DeploymentCapabilitiesError
 pub asap_types::deployment_capabilities::DeploymentCapabilitiesError::InvalidExclusion
 pub asap_types::deployment_capabilities::DeploymentCapabilitiesError::InvalidExclusion::index: usize

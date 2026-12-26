@@ -685,7 +685,6 @@ dependencies = [
 name = "asap-parallelism-planner"
 version = "0.1.0"
 dependencies = [
- "asap-collector-contract",
  "asap-planner",
  "asap-types",
  "futures",
@@ -706,6 +705,7 @@ dependencies = [
  "asap-frontend-promql",
  "asap-frontend-sil",
  "asap-frontend-sql",
+ "asap-source-pushdown",
  "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",
  "asap-stage1-pass2-reuse-candidates",
@@ -825,6 +825,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-source-pushdown"
+version = "0.1.0"
+dependencies = [
+ "asap-types",
+ "serde_json",
+]
+
+[[package]]
 name = "asap-sql-function-catalog"
 version = "0.1.0"
 
@@ -921,7 +929,6 @@ name = "asapdb-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "asap-collector-contract",
  "asap-data-plane-server",
  "asap-ingest-engine",
  "asap-ingest-file",

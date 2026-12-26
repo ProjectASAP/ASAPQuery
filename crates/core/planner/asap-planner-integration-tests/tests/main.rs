@@ -12,6 +12,7 @@ mod calibration_terms;
 mod cost_model_1_latency_bounds;
 mod default_cost_plan_ranking;
 mod deployment_exclusions;
+mod deployment_phases;
 mod exact_reduce_execution;
 mod filtered_aggregates;
 mod finer_aggregate_reuse;

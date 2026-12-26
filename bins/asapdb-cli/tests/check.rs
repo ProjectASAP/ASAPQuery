@@ -18,7 +18,7 @@ const WORKLOAD: &str = "asap-integration-tests/tests/workloads/sketch-plan-quant
 const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
 /// Today's collector's capabilities.
 const COLLECTOR_CAPABILITIES: &str =
-    "crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json";
+    "crates/core/planner/asap-planner-integration-tests/tests/deployment_phases/data/source-capabilities.json";
 
 /// `relative`, a path in the repository.
 fn repo(relative: &str) -> PathBuf {

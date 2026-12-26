@@ -13,7 +13,10 @@
 //!
 //! [`e2e_plan`] runs both steps. [`plan_installable`] runs them for a
 //! deployment runtime and returns the single selected DAG ready to install
-//! ([`InstallablePlan`]). A caller who already holds pre-ASAP IR — a
+//! ([`InstallablePlan`]). After selection, a deployment runs the source
+//! phase on the selected plan ([`assign_to_source`]: which nodes a source
+//! such as a collector computes before ingest, from its
+//! [`SourceCapabilities`]). A caller who already holds pre-ASAP IR — a
 //! new frontend, a deserialized plan, a test that does not want to build SQL
 //! and a catalog — calls [`optimize`] with its own [`ParsedWorkload`].
 //!
@@ -67,9 +70,12 @@ pub use asap_cost::{
     OperatorKind, RecommendedThreads, RefreshIoWait, ResourceSpeed, ResourceUnitCost, RoleThreads,
 };
 pub use asap_frontend_sql::SqlCatalog;
+// The source phase after Stage 3, run on a selected plan.
+pub use asap_source_pushdown::{assign_to_source, NotAssigned, SourceAssignment};
 pub use asap_stage3_plan_selection::{
     AcceptedAccuracy, ErrorSelectingPlan, RejectionCause, Selection,
 };
+pub use asap_types::deployment_capabilities::source::{CapabilitiesError, SourceCapabilities};
 pub use asap_types::deployment_capabilities::{
     CandidateExclusion, CounterSemanticsSupport, DeploymentCapabilities, ExclusionSource,
     FinalResultsCache, SketchReadout, SupportedSummary,

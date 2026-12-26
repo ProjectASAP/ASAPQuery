@@ -1,81 +1,94 @@
-//! Which part of the installed plan the collector runs
-//! (docs/design/collector-sketch-ingest.md, §1 and §2): the collector's
-//! declared capabilities ([`CollectorCapabilities`], the shared collector
-//! contract crate's), the bottom-up rule
-//! that assigns plan nodes to it ([`collector_sub_dag`]), and the
-//! collector-views file both the collector and the data plane load
-//! ([`asap_collector_contract::views_file::CollectorViewsFile`]).
+//! The planner's source phase, after plan selection: which nodes of a
+//! selected plan a source computes before ingest (source pushdown), from the
+//! capabilities it declares ([`SourceCapabilities`]). The bottom-up rule
+//! ([`assign_to_source`]) returns the source's sub-DAG and the metrics the
+//! data plane still reads raw ([`SourceAssignment`]); the data plane writes
+//! them as its source's file (for the collector, `collector-views.json`,
+//! docs/design/collector-sketch-ingest.md, §1 and §2).
 //!
-//! A node is assigned to the collector if and only if (e) its states do not
+//! A node is assigned to the source if and only if (e) its states do not
 //! depend on the order of their samples, (a) its operator and arguments are
 //! within the capabilities, (b) every input is assigned (a raw `Scan` is
 //! assigned by (a) alone), (c) it runs at ingestion, and (d) it is correct
-//! on one collector instance's partition of the series; the rules are
+//! on one source instance's partition of the series; the rules are
 //! checked in that order. The
-//! assigned nodes whose output leaves the collector (the producers of cut
+//! assigned nodes whose output leaves the source (the producers of cut
 //! edges) are the sub-DAG's roots: a `Scan` among them is the raw path, any
 //! other must be a materialized view, or it and every assigned node above it
 //! are unassigned, until each is a `Scan` or a view.
 
+#![warn(unreachable_pub)]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use asap_collector_contract::views_file::CollectorViewsFile;
-use asap_planner::{
-    ExecutionTiming, InstallablePlan, InstallablePlanError, PhysicalASAPDAG, PhysicalASAPNodeId,
-    INSTALLABLE_PLAN_WIRE_VERSION,
+use asap_types::deployment_capabilities::source::{
+    PartitionedBy, ReductionKind, SourceCapabilities, SourceKind, SourceSummary, SummaryInputKind,
 };
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::kind::OperatorKind;
+use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
-use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::schema::{holds_order_sensitive_state, FieldDataType};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
-use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
+use asap_types::plan::installable_plan::{InstallablePlan, InstallablePlanError};
+use asap_types::plan::physical_asap_dag::{
+    PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
+};
 use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 
-use asap_collector_contract::capabilities::{
-    CollectorCapabilities, CollectorSummary, PartitionedBy, ReductionKind, SourceKind,
-    SummaryInputKind,
-};
-
-/// Why a node is not on the collector, for the command's report.
+/// What the source computes before ingest: the source phase's output.
 #[derive(Debug, Clone, PartialEq)]
-pub enum NotOnCollector {
+pub struct SourceAssignment {
+    /// The sub-DAG the source runs: the assigned nodes but the `Scan`s that
+    /// feed no assigned node, and the edges between them, as in the plan.
+    /// Its `roots` are the views whose states leave the source.
+    pub dag: PhysicalASAPDAG,
+    /// Per metric a `Scan` of the plan reads: whether the data plane still
+    /// reads its raw samples (a `Scan` of it feeds a node off the source, is
+    /// a query root, or runs at query time).
+    pub backend_reads_raw: BTreeMap<String, bool>,
+    /// Why each other node is not assigned, in node order: the first rule it
+    /// fails, in the order (e), (a)–(d).
+    pub not_assigned: Vec<(PhysicalASAPNodeId, NotAssigned)>,
+}
+
+impl SourceAssignment {
+    /// The views the source builds (`dag.roots`): what the parallelism phase
+    /// takes as the source's views.
+    pub fn views(&self) -> BTreeSet<PhysicalASAPNodeId> {
+        self.dag.roots.iter().copied().collect()
+    }
+}
+
+/// Why a node is not assigned to the source, for the caller's report.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotAssigned {
     /// Rule (a), with what is outside the capabilities.
     NotInCapabilities(String),
-    /// Rule (b).
-    InputNotOnCollector,
-    /// Rule (c).
+    /// Rule (b): an input is not assigned.
+    InputNotAssigned,
+    /// Rule (c): it does not run at ingestion.
     NotAtIngestion,
-    /// Rule (d).
+    /// Rule (d): not correct on one source instance's partition.
     NotLocalToPartition,
-    /// v1: a node whose output leaves the collector (a sub-DAG root) that
+    /// v1: a node whose output leaves the source (a sub-DAG root) that
     /// is not a materialized view, or a node above one.
     RootNotAView,
     /// Rule (e): its states depend on the order of their samples (a
-    /// counter's, an instant rate's), so the backend computes its windows
+    /// counter's, an instant rate's), so the data plane computes its windows
     /// again from raw samples when late ones come, whatever the
     /// capabilities declare.
     OrderSensitive,
 }
 
-/// The installed plan's collector sub-DAG, as the collector-views file
-/// carries it, and why each other node is not on the collector (in node
-/// order; the first rule it fails, in the order (e), (a)–(d)). The file's
-/// `promote_resource_attributes` is empty: the caller sets the resource
-/// attributes both the collector and the data plane's OTLP path make
-/// labels. Errs for a plan
-/// whose views do not derive, or whose cut does not stand as a DAG of its
-/// own.
-pub fn collector_sub_dag(
+/// The nodes of the selected `plan` the source computes before ingest, by
+/// rules (e), (a)–(d) and the view-root rule, with why each other node is
+/// not assigned. Errs for a plan whose views do not derive, or whose
+/// sub-DAG does not derive its views on its own.
+pub fn assign_to_source(
     plan: &InstallablePlan,
-    capabilities: &CollectorCapabilities,
-) -> Result<
-    (
-        CollectorViewsFile,
-        Vec<(PhysicalASAPNodeId, NotOnCollector)>,
-    ),
-    InstallablePlanError,
-> {
+    capabilities: &SourceCapabilities,
+) -> Result<SourceAssignment, InstallablePlanError> {
     let dag = &plan.dag;
     let index = Index::new(dag);
     let views: BTreeSet<PhysicalASAPNodeId> = plan
@@ -84,30 +97,30 @@ pub fn collector_sub_dag(
         .map(|view| view.node_id)
         .collect();
     let mut assigned: BTreeSet<PhysicalASAPNodeId> = BTreeSet::new();
-    let mut reasons: BTreeMap<PhysicalASAPNodeId, NotOnCollector> = BTreeMap::new();
-    for &id in &index.bottom_up {
-        let node = index.nodes[&id];
-        let reason = asap_types::ir::schema::holds_order_sensitive_state(&node.output_schema)
-            .then_some(NotOnCollector::OrderSensitive)
+    let mut reasons: BTreeMap<PhysicalASAPNodeId, NotAssigned> = BTreeMap::new();
+    for id in index.bottom_up() {
+        let node = index.node(id);
+        let reason = holds_order_sensitive_state(&node.output_schema)
+            .then_some(NotAssigned::OrderSensitive)
             .or_else(|| {
                 within_capabilities(node, &index, capabilities)
                     .err()
-                    .map(NotOnCollector::NotInCapabilities)
+                    .map(NotAssigned::NotInCapabilities)
             })
             .or_else(|| {
                 (!index
                     .inputs(id)
                     .iter()
                     .all(|input| assigned.contains(input)))
-                .then_some(NotOnCollector::InputNotOnCollector)
+                .then_some(NotAssigned::InputNotAssigned)
             })
             .or_else(|| {
                 (node.output_state.timing != ExecutionTiming::IngestionTime)
-                    .then_some(NotOnCollector::NotAtIngestion)
+                    .then_some(NotAssigned::NotAtIngestion)
             })
             .or_else(|| {
                 (!local_to_partition(node, &index, &capabilities.placement.partitioned_by))
-                    .then_some(NotOnCollector::NotLocalToPartition)
+                    .then_some(NotAssigned::NotLocalToPartition)
             });
         match reason {
             Some(reason) => {
@@ -119,7 +132,7 @@ pub fn collector_sub_dag(
         }
     }
     // v1: every sub-DAG root that is not a `Scan` must be a view; otherwise it
-    // and every assigned node above it go back to the backend.
+    // and every assigned node above it go back to the data plane.
     loop {
         let bad = assigned.iter().copied().find(|&id| {
             !index.is_scan(id) && index.is_sub_dag_root(id, &assigned) && !views.contains(&id)
@@ -127,7 +140,7 @@ pub fn collector_sub_dag(
         let Some(bad) = bad else { break };
         for id in index.above(bad) {
             if assigned.remove(&id) {
-                reasons.insert(id, NotOnCollector::RootNotAView);
+                reasons.insert(id, NotAssigned::RootNotAView);
             }
         }
     }
@@ -138,7 +151,7 @@ pub fn collector_sub_dag(
         .collect();
     // The sub-DAG: the assigned nodes other than `Scan`s, and the `Scan`s
     // that feed one.
-    let on_collector: BTreeSet<PhysicalASAPNodeId> = assigned
+    let on_source: BTreeSet<PhysicalASAPNodeId> = assigned
         .iter()
         .copied()
         .filter(|&id| {
@@ -153,22 +166,20 @@ pub fn collector_sub_dag(
         nodes: dag
             .nodes
             .iter()
-            .filter(|node| on_collector.contains(&node.id))
+            .filter(|node| on_source.contains(&node.id))
             .cloned()
             .collect(),
         edges: dag
             .edges
             .iter()
-            .filter(|edge| {
-                on_collector.contains(&edge.producer) && on_collector.contains(&edge.consumer)
-            })
+            .filter(|edge| on_source.contains(&edge.producer) && on_source.contains(&edge.consumer))
             .cloned()
             .collect(),
         roots,
         scalar_roots: Vec::new(),
     };
     // A metric is still read raw when one of its `Scan`s feeds a node off
-    // the collector (or is a root), or runs at query time.
+    // the source (or is a root), or runs at query time.
     let mut backend_reads_raw: BTreeMap<String, bool> = BTreeMap::new();
     for node in &dag.nodes {
         if let Operator::NonASAP(NonASAPOp::Scan {
@@ -178,39 +189,34 @@ pub fn collector_sub_dag(
         {
             let read_here = node.output_state.timing != ExecutionTiming::IngestionTime
                 || !assigned.contains(&node.id)
-                || index.roots.contains(&node.id)
+                || index.is_query_root(node.id)
                 || index
                     .consumers(node.id)
                     .iter()
-                    .any(|c| !on_collector.contains(c));
+                    .any(|c| !on_source.contains(c));
             *backend_reads_raw.entry(metric.clone()).or_default() |= read_here;
         }
     }
     if !sub_dag.roots.is_empty() {
-        // The collector loads it into the planner's types: check that its
+        // The source loads it into the planner's types: check that its
         // views derive.
         sub_dag
             .materialized_views()
             .map_err(InstallablePlanError::from)?;
     }
-    let file = CollectorViewsFile {
-        installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
-        plan_id: dag.plan_id(),
-        backend_reads_raw,
-        window_close_delay_ms: capabilities.window_close_delay_ms,
-        promote_resource_attributes: Vec::new(),
+    Ok(SourceAssignment {
         dag: sub_dag,
-    };
-    Ok((file, reasons.into_iter().collect()))
+        backend_reads_raw,
+        not_assigned: reasons.into_iter().collect(),
+    })
 }
 
-/// The DAG's nodes by id, each node's inputs and consumers, and the nodes
-/// in bottom-up order (every input before its consumers).
+/// The DAG with its nodes by id and each node's inputs and consumers.
 struct Index<'a> {
+    dag: &'a PhysicalASAPDAG,
     nodes: HashMap<PhysicalASAPNodeId, &'a PhysicalASAPDAGNode>,
     inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
     consumers: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
-    bottom_up: Vec<PhysicalASAPNodeId>,
     /// The query roots, operator and scalar: their outputs leave the DAG.
     roots: BTreeSet<PhysicalASAPNodeId>,
 }
@@ -226,26 +232,6 @@ impl<'a> Index<'a> {
                 .or_default()
                 .push(edge.consumer);
         }
-        // Depth-first postorder over the inputs: a valid DAG has no cycle.
-        let mut bottom_up = Vec::with_capacity(dag.nodes.len());
-        let mut placed = BTreeSet::new();
-        fn visit(
-            id: PhysicalASAPNodeId,
-            inputs: &HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
-            placed: &mut BTreeSet<PhysicalASAPNodeId>,
-            order: &mut Vec<PhysicalASAPNodeId>,
-        ) {
-            if !placed.insert(id) {
-                return;
-            }
-            for &input in inputs.get(&id).into_iter().flatten() {
-                visit(input, inputs, placed, order);
-            }
-            order.push(id);
-        }
-        for node in &dag.nodes {
-            visit(node.id, &inputs, &mut placed, &mut bottom_up);
-        }
         let roots = dag
             .roots
             .iter()
@@ -258,12 +244,48 @@ impl<'a> Index<'a> {
             )
             .collect();
         Self {
+            dag,
             nodes: dag.nodes.iter().map(|node| (node.id, node)).collect(),
             inputs,
             consumers,
-            bottom_up,
             roots,
         }
+    }
+
+    /// The DAG's nodes, every input before its consumers: a depth-first
+    /// postorder over the inputs (a valid DAG has no cycle).
+    fn bottom_up(&self) -> Vec<PhysicalASAPNodeId> {
+        fn visit(
+            index: &Index,
+            id: PhysicalASAPNodeId,
+            placed: &mut BTreeSet<PhysicalASAPNodeId>,
+            order: &mut Vec<PhysicalASAPNodeId>,
+        ) {
+            if !placed.insert(id) {
+                return;
+            }
+            for &input in index.inputs(id) {
+                visit(index, input, placed, order);
+            }
+            order.push(id);
+        }
+        let mut order = Vec::with_capacity(self.dag.nodes.len());
+        let mut placed = BTreeSet::new();
+        for node in &self.dag.nodes {
+            visit(self, node.id, &mut placed, &mut order);
+        }
+        order
+    }
+
+    /// Node `id` of the DAG.
+    fn node(&self, id: PhysicalASAPNodeId) -> &'a PhysicalASAPDAGNode {
+        self.nodes[&id]
+    }
+
+    /// Whether `id`'s output is a query's result (an operator root or an
+    /// operator a scalar root reads): it leaves the DAG.
+    fn is_query_root(&self, id: PhysicalASAPNodeId) -> bool {
+        self.roots.contains(&id)
     }
 
     fn inputs(&self, id: PhysicalASAPNodeId) -> &[PhysicalASAPNodeId] {
@@ -281,8 +303,8 @@ impl<'a> Index<'a> {
         )
     }
 
-    /// Whether assigned node `id`'s output leaves the collector, so it is a
-    /// root of the collector sub-DAG: a consumer is not assigned, or it is a
+    /// Whether assigned node `id`'s output leaves the source, so it is a
+    /// root of the source's sub-DAG: a consumer is not assigned, or it is a
     /// query root.
     fn is_sub_dag_root(
         &self,
@@ -323,7 +345,7 @@ impl<'a> Index<'a> {
 fn within_capabilities(
     node: &PhysicalASAPDAGNode,
     index: &Index,
-    capabilities: &CollectorCapabilities,
+    capabilities: &SourceCapabilities,
 ) -> Result<(), String> {
     let kind = OperatorKind::of(&node.payload);
     let operator = capabilities
@@ -377,7 +399,8 @@ fn within_capabilities(
             summary_input,
             query,
         }) => {
-            let algorithm = index.nodes[summary_input]
+            let algorithm = index
+                .node(*summary_input)
                 .output_schema
                 .fields
                 .iter()
@@ -400,8 +423,8 @@ fn within_capabilities(
 /// The capabilities' entry of sketch `algorithm`.
 fn summary_entry(
     algorithm: SketchAlgorithm,
-    capabilities: &CollectorCapabilities,
-) -> Result<&CollectorSummary, String> {
+    capabilities: &SourceCapabilities,
+) -> Result<&SourceSummary, String> {
     capabilities
         .executor
         .supported_summaries
@@ -416,7 +439,7 @@ fn within_summaries(
     summary_type: &FieldDataType,
     input: &SummaryUpdate,
     node: &PhysicalASAPDAGNode,
-    capabilities: &CollectorCapabilities,
+    capabilities: &SourceCapabilities,
 ) -> Result<(), String> {
     let algorithm = match summary_type {
         FieldDataType::Sketch(algorithm) => algorithm,
@@ -456,13 +479,13 @@ fn within_summaries(
 
 /// An exact accumulator build within the capabilities: its kind is in
 /// `exact_accumulators` (the one statement of which exact accumulators a
-/// collector builds, and the one check the collector's loader makes too),
-/// and it reads each sample's value (the one input the collector folds
+/// source builds, and the one check the source's loader makes too),
+/// and it reads each sample's value (the one input the source folds
 /// into an exact state).
 fn within_exact(
     summary_type: &FieldDataType,
     input: &SummaryUpdate,
-    capabilities: &CollectorCapabilities,
+    capabilities: &SourceCapabilities,
 ) -> Result<(), String> {
     let declared = matches!(
         summary_type,
@@ -486,7 +509,7 @@ fn within_exact(
     Ok(())
 }
 
-/// A predicate the collector evaluates: a conjunction of comparisons of a
+/// A predicate the source evaluates: a conjunction of comparisons of a
 /// column with a `Utf8` literal (a label matcher), each with an op of
 /// `ops`.
 fn literal_comparisons_only<C>(
