@@ -1,0 +1,300 @@
+pub mod asap_planner
+pub use asap_planner::AbsoluteWindow
+pub use asap_planner::AcceptedAccuracy
+pub use asap_planner::AccuracyNote
+pub use asap_planner::CandidateExclusion
+pub use asap_planner::ClusterLimits
+pub use asap_planner::ClusterObjective
+pub use asap_planner::Constraint
+pub use asap_planner::CostInputs
+pub use asap_planner::CostModel
+pub use asap_planner::CounterSemanticsSupport
+pub use asap_planner::DataPlaneExecution
+pub use asap_planner::DeploymentCapabilities
+pub use asap_planner::ErrorSelectingPlan
+pub use asap_planner::ExceededLatencyTarget
+pub use asap_planner::ExclusionSource
+pub use asap_planner::ExecutionTiming
+pub use asap_planner::FinalResultsCache
+pub use asap_planner::INSTALLABLE_PLAN_WIRE_VERSION
+pub use asap_planner::IngestionRefresh
+pub use asap_planner::IngestionRefreshGroup
+pub use asap_planner::InstallableDagError
+pub use asap_planner::InstallablePlan
+pub use asap_planner::InstallablePlanError
+pub use asap_planner::InstalledFreeVariable
+pub use asap_planner::IntervalConstraintLimit
+pub use asap_planner::LatencyTarget
+pub use asap_planner::MaterializedView
+pub use asap_planner::MaterializedViewInputs
+pub use asap_planner::MaterializedViewRefresh
+pub use asap_planner::MeasuredOperationCosts
+pub use asap_planner::NodeCostSource
+pub use asap_planner::OperatorCost
+pub use asap_planner::OperatorKind
+pub use asap_planner::PhysicalASAPDAG
+pub use asap_planner::PhysicalASAPNodeId
+pub use asap_planner::PlanningWorkload
+pub use asap_planner::RawDataRetention
+pub use asap_planner::RecommendedThreads
+pub use asap_planner::RefreshIoWait
+pub use asap_planner::RefreshWindow
+pub use asap_planner::RejectionCause
+pub use asap_planner::ResourceSpeed
+pub use asap_planner::ResourceUnitCost
+pub use asap_planner::RoleThreads
+pub use asap_planner::Selection
+pub use asap_planner::SelectionBox
+pub use asap_planner::SketchAlgorithm
+pub use asap_planner::SketchParameterRange
+pub use asap_planner::SketchParams
+pub use asap_planner::SketchReadout
+pub use asap_planner::SqlCatalog
+pub use asap_planner::StatisticKind
+pub use asap_planner::SummaryFamily
+pub use asap_planner::SupportedSummary
+pub use asap_planner::TimeWindow
+pub use asap_planner::ViewCoverage
+pub use asap_planner::ViewRetention
+pub mod asap_planner::intent
+#[non_exhaustive] pub enum asap_planner::intent::IntentError
+pub asap_planner::intent::IntentError::BindingColumnNotFound
+pub asap_planner::intent::IntentError::BindingColumnNotFound::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::BindingColumnNotFound::variable: alloc::string::String
+pub asap_planner::intent::IntentError::BindingSizeUnknown
+pub asap_planner::intent::IntentError::BindingSizeUnknown::variable: alloc::string::String
+pub asap_planner::intent::IntentError::IntervalTooLong
+pub asap_planner::intent::IntentError::IntervalTooLong::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::IntervalTooLong::round_interval_ms: u64
+pub asap_planner::intent::IntentError::InvalidRateOverride(alloc::string::String)
+pub asap_planner::intent::IntentError::Lowering
+pub asap_planner::intent::IntentError::Lowering::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::Lowering::source: asap_planner::LoweringError
+pub asap_planner::intent::IntentError::MixedQueryLanguages
+pub asap_planner::intent::IntentError::MixedQueryLanguages::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::Plan(asap_planner::PlanError)
+pub asap_planner::intent::IntentError::ScalarFreeVariableNeedsOneRow
+pub asap_planner::intent::IntentError::ScalarFreeVariableNeedsOneRow::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::ScalarFreeVariableNeedsOneRow::values: u64
+pub asap_planner::intent::IntentError::ScalarFreeVariableNeedsOneRow::variable: alloc::string::String
+pub asap_planner::intent::IntentError::ScalarQueryAtATime
+pub asap_planner::intent::IntentError::ScalarQueryAtATime::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::Sil(asap_frontend_sil::SilError)
+pub asap_planner::intent::IntentError::UnsupportedFreeVariableShape
+pub asap_planner::intent::IntentError::UnsupportedFreeVariableShape::query_id: alloc::string::String
+pub asap_planner::intent::IntentError::UnsupportedFreeVariableShape::reason: alloc::string::String
+pub enum asap_planner::intent::IntentPlanningMode
+pub asap_planner::intent::IntentPlanningMode::IntentFull
+pub asap_planner::intent::IntentPlanningMode::IntentOnDemandFreeVariables
+pub asap_planner::intent::IntentPlanningMode::QueryAtATime
+pub struct asap_planner::intent::IntentPlan
+pub asap_planner::intent::IntentPlan::group_query_indices: alloc::vec::Vec<alloc::vec::Vec<usize>>
+pub asap_planner::intent::IntentPlan::intent_rounds: alloc::vec::Vec<asap_planner::intent::IntentRound>
+pub asap_planner::intent::IntentPlan::plan: asap_types::plan::installable_plan::InstallablePlan
+pub asap_planner::intent::IntentPlan::planning_mode: asap_planner::intent::IntentPlanningMode
+impl asap_planner::intent::IntentPlan
+pub fn asap_planner::intent::IntentPlan::latency_target_name(&self, asap_cost::plan::latency_targets::LatencyTarget) -> core::option::Option<alloc::string::String>
+pub struct asap_planner::intent::IntentPlanningOptions
+pub asap_planner::intent::IntentPlanningOptions::mode: asap_planner::intent::IntentPlanningMode
+pub asap_planner::intent::IntentPlanningOptions::trigger_rate_overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
+pub struct asap_planner::intent::IntentRound
+pub asap_planner::intent::IntentRound::group_latency_bounds: alloc::vec::Vec<asap_frontend_sil::IntentGroupLatencyBound>
+pub asap_planner::intent::IntentRound::intent_name: alloc::string::String
+pub asap_planner::intent::IntentRound::queries: alloc::vec::Vec<asap_planner::intent::IntentRoundQuery>
+pub asap_planner::intent::IntentRound::round_interval_ms: u64
+pub struct asap_planner::intent::IntentRoundQuery
+pub asap_planner::intent::IntentRoundQuery::accuracy: asap_types::accuracy::target::AccuracyTarget
+pub asap_planner::intent::IntentRoundQuery::exclusive_choice: core::option::Option<asap_frontend_sil::ExclusiveChoice>
+pub asap_planner::intent::IntentRoundQuery::free_variables: alloc::vec::Vec<asap_types::ir::free_variable::FreeVariableId>
+pub asap_planner::intent::IntentRoundQuery::max_latency_ms: core::option::Option<f64>
+pub asap_planner::intent::IntentRoundQuery::output_variables: alloc::vec::Vec<core::option::Option<alloc::string::String>>
+pub asap_planner::intent::IntentRoundQuery::query_id: alloc::string::String
+pub asap_planner::intent::IntentRoundQuery::query_index: usize
+pub struct asap_planner::intent::IntentsWithFreeVariables
+pub asap_planner::intent::IntentsWithFreeVariables::intent_rounds: alloc::vec::Vec<asap_planner::intent::IntentRound>
+pub asap_planner::intent::IntentsWithFreeVariables::parsed: asap_types::workload::parsed_workload::ParsedWorkload
+pub async fn asap_planner::intent::lower_intents_with_free_variables(&[asap_frontend_sil::Intent], &asap_frontend_sql::sql::types::SqlCatalog, &asap_types::workload::data::DataWorkload, &asap_planner::intent::IntentPlanningOptions) -> core::result::Result<asap_planner::intent::IntentsWithFreeVariables, asap_planner::intent::IntentError>
+pub async fn asap_planner::intent::plan_intents(&[asap_frontend_sil::Intent], &asap_frontend_sql::sql::types::SqlCatalog, &asap_types::workload::data::DataWorkload, asap_planner::PlanningModels<'_>, &asap_planner::intent::IntentPlanningOptions) -> core::result::Result<(asap_planner::intent::IntentPlan, asap_planner::SelectedPlanReport), asap_planner::intent::IntentError>
+pub mod asap_planner::tutorials
+pub mod asap_planner::tutorials::_01_background
+pub mod asap_planner::tutorials::_02_planning_a_workload
+pub mod asap_planner::tutorials::_03_accuracy_targets
+pub mod asap_planner::tutorials::_04_deployment_and_cost
+pub mod asap_planner::tutorials::_05_executing_a_plan
+pub mod asap_planner::tutorials::_06_extending
+#[non_exhaustive] pub enum asap_planner::FrontendInput<'a>
+pub asap_planner::FrontendInput::Metricsql
+pub asap_planner::FrontendInput::Promql
+pub asap_planner::FrontendInput::Sql
+pub asap_planner::FrontendInput::Sql::catalog: &'a asap_frontend_sql::sql::types::SqlCatalog
+#[non_exhaustive] pub enum asap_planner::LoweringError
+pub asap_planner::LoweringError::Metricsql(asap_frontend_metricsql::MetricsqlError)
+pub asap_planner::LoweringError::Promql(asap_frontend_promql::error::PromqlError)
+pub asap_planner::LoweringError::Sql(asap_frontend_sql::error::SqlError)
+#[non_exhaustive] pub enum asap_planner::OptimizationInputError
+pub asap_planner::OptimizationInputError::ChoiceFreeVariableInQuery
+pub asap_planner::OptimizationInputError::ChoiceFreeVariableInQuery::free_variable: asap_types::ir::free_variable::FreeVariableId
+pub asap_planner::OptimizationInputError::ChoiceFreeVariableInQuery::query_index: usize
+pub asap_planner::OptimizationInputError::Workload(asap_types::workload::planning::WorkloadError)
+#[non_exhaustive] pub enum asap_planner::OptimizeError
+pub asap_planner::OptimizeError::ContractViolation
+pub asap_planner::OptimizeError::ContractViolation::detail: alloc::string::String
+pub asap_planner::OptimizeError::ContractViolation::pass: &'static str
+pub asap_planner::OptimizeError::Input(asap_planner::OptimizationInputError)
+pub asap_planner::OptimizeError::InvalidPlan
+pub asap_planner::OptimizeError::InvalidPlan::error: asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError
+pub asap_planner::OptimizeError::InvalidPlan::pass: &'static str
+pub asap_planner::OptimizeError::PerComputationCandidates(asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError)
+pub asap_planner::OptimizeError::Selection(asap_planner::SelectionError)
+pub asap_planner::OptimizeError::SeriesIdentity(asap_types::ir::schema::series_identity::SeriesIdentityError)
+#[non_exhaustive] pub enum asap_planner::PlanError
+pub asap_planner::PlanError::Input(asap_planner::UserInputError)
+pub asap_planner::PlanError::Installable(asap_types::plan::installable_plan::InstallablePlanError)
+pub asap_planner::PlanError::Lowering
+pub asap_planner::PlanError::Lowering::entry_index: core::option::Option<usize>
+pub asap_planner::PlanError::Lowering::source: asap_planner::LoweringError
+pub asap_planner::PlanError::Optimize(asap_planner::OptimizeError)
+pub asap_planner::PlanError::Parsed(asap_types::workload::parsed_workload::ParsedWorkloadError)
+pub enum asap_planner::RunUntil
+pub asap_planner::RunUntil::Pass1
+pub asap_planner::RunUntil::Pass2
+pub asap_planner::RunUntil::Stage0
+pub asap_planner::RunUntil::Stage2
+pub asap_planner::RunUntil::Stage3
+impl asap_planner::RunUntil
+pub fn asap_planner::RunUntil::name(self) -> &'static str
+impl core::str::traits::FromStr for asap_planner::RunUntil
+pub type asap_planner::RunUntil::Err = alloc::string::String
+pub fn asap_planner::RunUntil::from_str(&str) -> core::result::Result<Self, alloc::string::String>
+#[non_exhaustive] pub enum asap_planner::SelectionError
+pub asap_planner::SelectionError::InvalidDeploymentCapabilities(asap_types::deployment_capabilities::DeploymentCapabilitiesError)
+pub asap_planner::SelectionError::LogicalASAPCandidates(alloc::string::String)
+pub asap_planner::SelectionError::NotRun
+pub asap_planner::SelectionError::Selection(asap_stage3_plan_selection::report::ErrorSelectingPlan)
+#[non_exhaustive] pub enum asap_planner::UserInputError
+pub asap_planner::UserInputError::FrontendMismatch
+pub asap_planner::UserInputError::FrontendMismatch::frontend: &'static str
+pub asap_planner::UserInputError::FrontendMismatch::language: alloc::string::String
+pub asap_planner::UserInputError::Workload(asap_types::workload::planning::WorkloadError)
+#[non_exhaustive] pub struct asap_planner::OptimizationInput<'a>
+pub asap_planner::OptimizationInput::models: asap_planner::PlanningModels<'a>
+pub asap_planner::OptimizationInput::workload: &'a asap_types::workload::parsed_workload::ParsedWorkload
+impl<'a> asap_planner::OptimizationInput<'a>
+pub fn asap_planner::OptimizationInput<'a>::new(&'a asap_types::workload::parsed_workload::ParsedWorkload, asap_planner::PlanningModels<'a>) -> Self
+pub fn asap_planner::OptimizationInput<'a>::validate(&self) -> core::result::Result<(), asap_planner::OptimizationInputError>
+#[non_exhaustive] pub struct asap_planner::PlanOutput
+pub asap_planner::PlanOutput::optimality_gap: core::option::Option<asap_stage3_plan_selection::report::OptimalityGap>
+pub asap_planner::PlanOutput::plan: asap_types::plan::physical_asap_dag::PhysicalASAPDAG
+impl asap_planner::PlanOutput
+pub fn asap_planner::PlanOutput::new(asap_types::plan::physical_asap_dag::PhysicalASAPDAG) -> Self
+pub struct asap_planner::PlanSearchSettings
+pub asap_planner::PlanSearchSettings::inspect: bool
+pub asap_planner::PlanSearchSettings::search_space_pruning: asap_types::stages::search_space_pruning::SearchSpacePruning
+#[non_exhaustive] pub struct asap_planner::PlanningModels<'a>
+pub asap_planner::PlanningModels::cost_inputs: &'a asap_cost::model::CostInputs
+pub asap_planner::PlanningModels::deployment_capabilities: &'a asap_types::deployment_capabilities::DeploymentCapabilities
+pub asap_planner::PlanningModels::evidence: &'a dyn asap_accuracy::evidence::AccuracyEvidence
+pub asap_planner::PlanningModels::free_variable_serving: asap_types::stages::free_variable_serving::FreeVariableServing
+pub asap_planner::PlanningModels::ignore_accuracy_guarantees: bool
+impl<'a> asap_planner::PlanningModels<'a>
+pub fn asap_planner::PlanningModels<'a>::builtin() -> asap_planner::PlanningModels<'static>
+pub fn asap_planner::PlanningModels<'a>::new(&'a dyn asap_accuracy::evidence::AccuracyEvidence) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_cost_inputs(self, &'a asap_cost::model::CostInputs) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_deployment_capabilities(self, &'a asap_types::deployment_capabilities::DeploymentCapabilities) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_free_variable_serving(self, asap_types::stages::free_variable_serving::FreeVariableServing) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_ignore_accuracy_guarantees(self, bool) -> Self
+pub struct asap_planner::PlanningReport
+pub asap_planner::PlanningReport::logical_candidates: usize
+pub asap_planner::PlanningReport::memo_groups: usize
+pub asap_planner::PlanningReport::pass1_ms: f64
+pub asap_planner::PlanningReport::pass2_ms: f64
+pub asap_planner::PlanningReport::physical_candidates: usize
+pub asap_planner::PlanningReport::stage2_ms: f64
+pub asap_planner::PlanningReport::stage2_pruned_candidates: usize
+pub asap_planner::PlanningReport::stage3_ms: f64
+pub struct asap_planner::PlanningRun
+pub asap_planner::PlanningRun::logical_asap_candidates: core::option::Option<asap_types::stages::logical::memo_candidates::LogicalASAPMemoCandidates>
+pub asap_planner::PlanningRun::pass1_memo: core::option::Option<asap_types::stages::logical::memo::Memo>
+pub asap_planner::PlanningRun::physical_asap_candidates: core::option::Option<asap_types::stages::physical::memo_candidates::PhysicalASAPMemoCandidates>
+pub asap_planner::PlanningRun::report: asap_planner::PlanningReport
+pub asap_planner::PlanningRun::selection: core::result::Result<(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, asap_stage3_plan_selection::report::Selection), asap_planner::SelectionError>
+pub asap_planner::PlanningRun::stage0_memo: core::option::Option<asap_types::stages::logical::memo::Memo>
+pub struct asap_planner::PredictedNodeUsage
+pub asap_planner::PredictedNodeUsage::average_memory_bytes: f64
+pub asap_planner::PredictedNodeUsage::bytes_per_window: u64
+pub asap_planner::PredictedNodeUsage::cost_per_second: core::option::Option<f64>
+pub asap_planner::PredictedNodeUsage::cost_source: asap_cost::measured::NodeCostSource
+pub asap_planner::PredictedNodeUsage::cpu_core_seconds_per_second: f64
+pub asap_planner::PredictedNodeUsage::disk_bytes: u64
+pub asap_planner::PredictedNodeUsage::disk_read_bytes_per_second: f64
+pub asap_planner::PredictedNodeUsage::disk_written_bytes_per_second: f64
+pub asap_planner::PredictedNodeUsage::ingest_cpu_core_seconds_per_second: f64
+pub asap_planner::PredictedNodeUsage::node_id: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
+pub asap_planner::PredictedNodeUsage::one_time_build_cpu_ms: f64
+pub asap_planner::PredictedNodeUsage::operator: asap_types::ir::operator::kind::OperatorKind
+pub asap_planner::PredictedNodeUsage::peak_memory_bytes: u64
+pub asap_planner::PredictedNodeUsage::priced_outside_measured_scale: bool
+pub asap_planner::PredictedNodeUsage::query_ms_per_step: f64
+pub asap_planner::PredictedNodeUsage::refresh_cpu_ms_per_window: f64
+pub asap_planner::PredictedNodeUsage::refresh_wall_ms_per_window: f64
+pub asap_planner::PredictedNodeUsage::stored_bytes_per_window: u64
+pub asap_planner::PredictedNodeUsage::timing: asap_types::ir::properties::execution_data_state::ExecutionTiming
+pub struct asap_planner::PredictedQueryUsage
+pub asap_planner::PredictedQueryUsage::allowed_lateness_ms: f64
+pub asap_planner::PredictedQueryUsage::evaluations_per_second: f64
+pub asap_planner::PredictedQueryUsage::latency_ms: f64
+pub asap_planner::PredictedQueryUsage::precompute_execution_ms: f64
+pub asap_planner::PredictedQueryUsage::precompute_queueing_ms: f64
+pub asap_planner::PredictedQueryUsage::query_execution_ms: f64
+pub struct asap_planner::PredictedUsage
+pub asap_planner::PredictedUsage::average_memory_bytes: f64
+pub asap_planner::PredictedUsage::cpu_core_seconds_per_second: f64
+pub asap_planner::PredictedUsage::disk_bytes: u64
+pub asap_planner::PredictedUsage::disk_read_bytes_per_second: f64
+pub asap_planner::PredictedUsage::disk_written_bytes_per_second: f64
+pub asap_planner::PredictedUsage::peak_cpu_cores: u32
+pub asap_planner::PredictedUsage::peak_memory_bytes: u64
+pub asap_planner::PredictedUsage::per_node: alloc::vec::Vec<asap_planner::PredictedNodeUsage>
+pub asap_planner::PredictedUsage::per_query: alloc::vec::Vec<asap_planner::PredictedQueryUsage>
+pub asap_planner::PredictedUsage::precompute_load: f64
+pub asap_planner::PredictedUsage::recommended_configuration: asap_cost::plan::cost::RecommendedThreads
+pub asap_planner::PredictedUsage::scanned_bytes_per_second: f64
+pub struct asap_planner::QueryAccuracyNote
+pub asap_planner::QueryAccuracyNote::note: asap_types::workload::query::AccuracyNote
+pub asap_planner::QueryAccuracyNote::query_index: usize
+pub struct asap_planner::SelectedPlanReport
+pub asap_planner::SelectedPlanReport::accuracy_notes: alloc::vec::Vec<asap_planner::QueryAccuracyNote>
+pub asap_planner::SelectedPlanReport::assumed_data_facts: alloc::vec::Vec<asap_types::workload::assumed_data_fact::AssumedDataFact>
+pub asap_planner::SelectedPlanReport::cost_per_second: core::option::Option<f64>
+pub asap_planner::SelectedPlanReport::exceeded_latency_targets: alloc::vec::Vec<asap_cost::plan::latency_targets::ExceededLatencyTarget>
+pub asap_planner::SelectedPlanReport::optimality_gap: core::option::Option<asap_stage3_plan_selection::report::OptimalityGap>
+pub asap_planner::SelectedPlanReport::predicted_usage: asap_planner::PredictedUsage
+pub struct asap_planner::Stage1ToStage3Pass
+impl asap_planner::OptimizationPass for asap_planner::Stage1ToStage3Pass
+pub fn asap_planner::Stage1ToStage3Pass::name(&self) -> &'static str
+pub fn asap_planner::Stage1ToStage3Pass::optimize(&self, asap_planner::OptimizationInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::OptimizeError>
+#[non_exhaustive] pub struct asap_planner::UserInput<'a>
+pub asap_planner::UserInput::frontend_specific: asap_planner::FrontendInput<'a>
+pub asap_planner::UserInput::models: asap_planner::PlanningModels<'a>
+pub asap_planner::UserInput::workload: &'a asap_types::workload::planning::PlanningWorkload
+impl<'a> asap_planner::UserInput<'a>
+pub fn asap_planner::UserInput<'a>::new(&'a asap_types::workload::planning::PlanningWorkload, asap_planner::FrontendInput<'a>, asap_planner::PlanningModels<'a>) -> Self
+pub fn asap_planner::UserInput<'a>::validate(&self) -> core::result::Result<(), asap_planner::UserInputError>
+pub trait asap_planner::OptimizationPass
+pub fn asap_planner::OptimizationPass::name(&self) -> &'static str
+pub fn asap_planner::OptimizationPass::optimize(&self, asap_planner::OptimizationInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::OptimizeError>
+impl asap_planner::OptimizationPass for asap_planner::Stage1ToStage3Pass
+pub fn asap_planner::Stage1ToStage3Pass::name(&self) -> &'static str
+pub fn asap_planner::Stage1ToStage3Pass::optimize(&self, asap_planner::OptimizationInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::OptimizeError>
+pub fn asap_planner::assumed_data_facts(&asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &asap_cost::plan::cost::PlanCost, &asap_types::workload::data::DataWorkload) -> alloc::vec::Vec<asap_types::workload::assumed_data_fact::AssumedDataFact>
+pub fn asap_planner::check_plan_compiles(&asap_types::plan::installable_plan::InstallablePlan) -> core::result::Result<(), alloc::string::String>
+pub fn asap_planner::compile_ingestion_refresh(&asap_types::plan::installable_plan::InstallablePlan, &asap_types::plan::materialized_view::IngestionRefreshGroup) -> core::result::Result<asap_executor::physical_planner::compiled::CompiledPhysicalDAG, asap_types::plan::installable_plan::InstallablePlanError>
+pub fn asap_planner::compile_query_run(&asap_types::plan::installable_plan::InstallablePlan) -> core::result::Result<asap_executor::physical_planner::compiled::CompiledPhysicalDAG, asap_types::plan::installable_plan::InstallablePlanError>
+pub async fn asap_planner::e2e_plan(asap_planner::UserInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::PlanError>
+pub fn asap_planner::installable_plan_of(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::workload::query::QueryWorkloadEntry], &[asap_types::workload::free_variable::FreeVariable]) -> core::result::Result<asap_types::plan::installable_plan::InstallablePlan, asap_types::plan::installable_plan::InstallablePlanError>
+pub fn asap_planner::optimize(&dyn asap_planner::OptimizationPass, asap_planner::OptimizationInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::OptimizeError>
+pub async fn asap_planner::plan_installable(asap_planner::UserInput<'_>) -> core::result::Result<(asap_types::plan::installable_plan::InstallablePlan, asap_planner::SelectedPlanReport), asap_planner::PlanError>
+pub fn asap_planner::run_planning(alloc::vec::Vec<asap_types::ir::operator::query::QueryRoot>, &[asap_types::workload::query::QueryWorkloadEntry], &[asap_types::workload::query::GroupLatencyBound], &asap_types::workload::data::DataWorkload, asap_planner::PlanningModels<'_>, asap_planner::PlanSearchSettings) -> core::result::Result<asap_planner::PlanningRun, asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError>
+pub fn asap_planner::run_planning_over(&asap_types::workload::parsed_workload::ParsedWorkload, asap_planner::PlanningModels<'_>, asap_planner::PlanSearchSettings, asap_planner::RunUntil) -> core::result::Result<asap_planner::PlanningRun, asap_planner::OptimizeError>
+pub fn asap_planner::run_planning_until(&[asap_types::ir::operator::query::QueryRoot], &[asap_types::workload::query::QueryWorkloadEntry], &asap_types::workload::data::DataWorkload, asap_planner::PlanningModels<'_>, asap_planner::PlanSearchSettings, asap_planner::RunUntil) -> core::result::Result<asap_planner::PlanningRun, asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError>
+pub fn asap_planner::selected_plan_report(&asap_cost::plan::cost::PlanCost, alloc::vec::Vec<asap_types::workload::assumed_data_fact::AssumedDataFact>) -> asap_planner::SelectedPlanReport
