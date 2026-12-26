@@ -6,7 +6,8 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   library. HEAD is tagged in a temporary repository, and a crate outside
   the workspace depends on `asap-planner`, `asap-types` and
   `asap-frontend-metricsql` by `git` + `tag` and plans a workload through
-  the facade.
+  the facade. It also depends on `asap-collector-contract`, which the
+  collector repository pins by git, and round-trips a state-sequence frame.
 - `verify_metricsql_vendored_baseline.py`: runs the vendored MetricsQL
   parser's own tests (`crates/core/planner/metricsql_parser`, not a workspace
   member) and fails when its known-failure baseline drifts.

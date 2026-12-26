@@ -379,18 +379,11 @@ dependencies = [
 [[package]]
 name = "asap-collector-contract"
 version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=b49cacb019c86fe83837a5592c354295e9ae6a37#b49cacb019c86fe83837a5592c354295e9ae6a37"
 dependencies = [
- "asap-collector-otlp",
  "asap-types",
  "serde",
  "serde_json",
 ]
-
-[[package]]
-name = "asap-collector-otlp"
-version = "0.1.0"
-source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=b49cacb019c86fe83837a5592c354295e9ae6a37#b49cacb019c86fe83837a5592c354295e9ae6a37"
 
 [[package]]
 name = "asap-cost"
@@ -591,7 +584,6 @@ name = "asap-ingest-otlp"
 version = "0.1.0"
 dependencies = [
  "asap-collector-contract",
- "asap-collector-otlp",
  "asap-ingest-engine",
  "asap-ingest-prometheus-remote-write",
  "asap-self-instrumentation",
@@ -929,6 +921,7 @@ name = "asapdb-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asap-collector-contract",
  "asap-data-plane-server",
  "asap-ingest-engine",
  "asap-ingest-file",
