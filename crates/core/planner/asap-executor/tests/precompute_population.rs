@@ -3,7 +3,8 @@ use asap_executor::sources::InMemoryDataStore;
 use asap_executor::{
     physical_planner::{compile, test_support::views_at, CompiledPhysicalDAG},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, Value},
+    values::Value,
+    Batch,
 };
 use planner_types::ir::Slot;
 

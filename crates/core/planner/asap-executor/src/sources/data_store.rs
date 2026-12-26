@@ -1,7 +1,7 @@
 use crate::{
     runtime::{OutputStream, RunContext},
-    values::{Batch, SchemaRef},
-    Error,
+    values::SchemaRef,
+    Batch, Error,
 };
 use planner_types::ir::operator::Source;
 use planner_types::ir::{FreeVariableId, ScalarExpr};

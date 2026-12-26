@@ -4,7 +4,7 @@
 //! end-of-series NaN) are never rows; an ordinary NaN is. And a `TimeShift`
 //! with an `@` anchor, which evaluates its input at the anchor's time.
 use super::*;
-use crate::values::arrow_columns::{float64_array, timestamp_array};
+use crate::arrow_columns::{float64_array, timestamp_array};
 use crate::values::is_stale_marker;
 use arrow::array::Array;
 use planner_types::ir::operator::AtModifier;

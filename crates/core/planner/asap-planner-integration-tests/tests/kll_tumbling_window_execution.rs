@@ -7,8 +7,8 @@ use asap_executor::{
     plan::{PhysicalDAG, PhysicalOperator, PlanProperties},
     runtime::{Input, Limits, OutputStream, RunContext, Scope},
     summary_kernels::datasketches_kll::DatasketchesKLLAccumulator,
-    values::{Batch, SchemaRef, Value},
-    AggregateCore, Error,
+    values::{SchemaRef, Value},
+    AggregateCore, Batch, Error,
 };
 use asap_types::ir::operator::arguments::TimeShift;
 use asap_types::ir::operator::{GroupKeys, Reduction, Source};

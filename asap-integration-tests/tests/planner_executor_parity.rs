@@ -42,7 +42,8 @@ use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_planner::{InstallablePlan, PlanningWorkload};

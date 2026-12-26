@@ -7,7 +7,8 @@
 use asap_executor::physical_planner::{compile, test_support::views_at};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{AtModifier, Reduction, TimeShift};
 use planner_types::ir::scalar::ColumnRef;

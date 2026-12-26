@@ -10,7 +10,7 @@ use asap_executor::sources::InMemoryDataStore;
 use asap_executor::{
     physical_planner::{compile, promql_rows},
     runtime::{Limits, RunContext, Scope},
-    values::Batch,
+    Batch,
 };
 use asap_planner::{e2e_plan, FrontendInput, PlanningModels, UserInput};
 use futures::{executor::block_on, StreamExt};

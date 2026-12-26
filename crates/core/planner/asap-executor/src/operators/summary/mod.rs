@@ -1,8 +1,8 @@
 use super::group_table::GroupTable;
 use super::*;
-use crate::values::arrow_columns::ColumnDepth;
-use crate::values::arrow_columns::{float64_array, timestamp_array};
-use crate::values::StateColumn;
+use crate::arrow_columns::ColumnDepth;
+use crate::arrow_columns::{float64_array, timestamp_array};
+use crate::StateColumn;
 use crate::StateColumnUpdater;
 use arrow::array::{Array, BooleanArray, UInt32Array};
 use planner_types::summary_type::{MergeInputRule, SummaryTypeCapability};
@@ -48,7 +48,7 @@ impl Operator {
     ) -> Result<Self, Error> {
         use crate::summary_kernels::weighted_frequency::WeightedFrequency;
         use planner_types::summary_type::SketchAlgorithm as A;
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         let SummaryFamilyType::Sketch(
             algorithm @ (A::CountMinSketchWithHeap | A::CountSketchWithHeap | A::CountMinSketch),
         ) = &family
@@ -62,10 +62,10 @@ impl Operator {
         // kernel; the heap families through the weighted-frequency kernel.
         match algorithm {
             A::CountMinSketch => {
-                crate::summary_kernels::factory::create_planner_accumulator(
+                crate::factory::create_planner_accumulator(
                     &family,
                     Some(theta),
-                    &crate::summary_kernels::state_column_updater::sketch_update(&family),
+                    &crate::summaries::state_column_updater::sketch_update(&family),
                 )
                 .map_err(Error::Invalid)?;
             }
@@ -134,7 +134,7 @@ impl Operator {
         row_weight: RowWeight,
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         // The grid's shape only: the grid itself is allocated when it runs.
         crate::capability::hydra_cms_shape(&family, parameters.as_ref()).map_err(Error::Invalid)?;
         validate_groups(&input, &groups)?;
@@ -213,7 +213,7 @@ impl Operator {
     ) -> Result<Self, Error> {
         use planner_types::summary_type::SketchAlgorithm as A;
         let family = &field(&input, state)?.dtype;
-        crate::values::validate_family(family)?;
+        crate::capability::validate_native_family(family)?;
         if !matches!(
             family,
             SummaryFamilyType::Sketch(A::CountMinSketchWithHeap | A::CountSketchWithHeap)
@@ -231,7 +231,7 @@ impl Operator {
                 "keyed evaluation must preserve partitions and return a Float64 score",
             ));
         }
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         Ok(Self {
             kind: Kind::KeyedEvaluation { state, k },
             inputs: vec![input],
@@ -251,7 +251,7 @@ impl Operator {
         time: Option<usize>,
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         validate_groups(&input, &groups)?;
         if !accepts_update_type(&family, plain(&input, value)?.0) {
             return Err(invalid("summary update type is unsupported by its family"));
@@ -319,7 +319,7 @@ impl Operator {
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
         validate_groups(&input, &groups)?;
-        crate::values::validate_family(&field(&input, state)?.dtype)?;
+        crate::capability::validate_native_family(&field(&input, state)?.dtype)?;
         if matches!(field(&input, state)?.dtype, SummaryFamilyType::Plain(_)) {
             return Err(invalid("summary state required"));
         }
@@ -346,7 +346,7 @@ impl Operator {
         query: SummaryEvaluation,
     ) -> Result<Self, Error> {
         let family = &field(&input, state)?.dtype;
-        crate::values::validate_family(family)?;
+        crate::capability::validate_native_family(family)?;
         match &query {
             SummaryEvaluation::Sketch(query) => {
                 crate::capability::validate_sketch_evaluation(family, query)?
@@ -731,11 +731,8 @@ async fn build_per_group_summary(
                 else {
                     return Err(invalid("summary values are plain"));
                 };
-                let values = crate::values::arrow_columns::decode(
-                    values.as_ref(),
-                    dtype,
-                    ColumnDepth::BatchColumn,
-                );
+                let values =
+                    crate::arrow_columns::decode(values.as_ref(), dtype, ColumnDepth::BatchColumn);
                 for (row, &group) in groups.iter().enumerate() {
                     if !kept(&mask, row) || matches!(values[row], Value::Null) {
                         continue;
@@ -777,7 +774,7 @@ impl RowWeights {
                 let SummaryFamilyType::Plain(dtype) = &batch.schema().fields[column].dtype else {
                     unreachable!("validated weight column")
                 };
-                Self::Column(crate::values::arrow_columns::decode(
+                Self::Column(crate::arrow_columns::decode(
                     batch.column(column).as_ref(),
                     dtype,
                     ColumnDepth::BatchColumn,
@@ -795,7 +792,7 @@ fn decoded_columns(batch: &Batch, columns: &[usize]) -> Vec<Vec<Value>> {
             let SummaryFamilyType::Plain(dtype) = &batch.schema().fields[column].dtype else {
                 unreachable!("validated item column")
             };
-            crate::values::arrow_columns::decode(
+            crate::arrow_columns::decode(
                 batch.column(column).as_ref(),
                 dtype,
                 ColumnDepth::BatchColumn,
@@ -981,8 +978,8 @@ async fn merge_summary(
     output: &SchemaRef,
     context: &RunContext,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::ScalarState;
-    use crate::values::StateStorage;
     let family = &input_schema.fields[state_column].dtype;
     // Every family but the counter merges in any order: fold the input
     // batch by batch, holding one batch at a time. Counter states join
@@ -1175,8 +1172,8 @@ impl ObjectMerger {
         group_count: usize,
         seed: &dyn Fn() -> Result<u64, Error>,
     ) -> Result<(), Error> {
+        use crate::summaries::state_column::StateStorage;
         use crate::summary_kernels::HydraCmsGroup;
-        use crate::values::StateStorage;
         if self.merged.len() < group_count {
             self.merged.resize(group_count, None);
         }
@@ -1348,8 +1345,8 @@ async fn merge_summary_streaming(
     output: &SchemaRef,
     context: &RunContext,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::{ExactAccumulator, ScalarState};
-    use crate::values::StateStorage;
     let family = &input_schema.fields[state_column].dtype;
     let exact_family = matches!(family, SummaryFamilyType::ExactAggregate(..));
     let mut table = GroupTable::new(groups.to_vec());
@@ -1482,8 +1479,8 @@ fn evaluate_states(
     range_ms: Option<(i64, i64)>,
     output: &SchemaRef,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::{statistic_of, ExactAccumulator, ScalarState};
-    use crate::values::StateStorage;
     let (states, indices) = state_indices(batch, state)?;
     let field = &output.fields[state];
     let integral = field.dtype == SummaryFamilyType::Plain(DataType::Int64);
@@ -1672,7 +1669,7 @@ fn evaluate_states(
         .iter()
         .map(|value| value.as_ref().unwrap_or(&Value::Null))
         .collect::<Vec<_>>();
-    arrays[state] = crate::values::arrow_columns::encode(dtype, ColumnDepth::BatchColumn, &cells)?;
+    arrays[state] = crate::arrow_columns::encode(dtype, ColumnDepth::BatchColumn, &cells)?;
     columns[state] = None;
     Batch::from_parts(output.clone(), arrays, columns, kept.num_rows())
 }
@@ -1735,7 +1732,7 @@ fn keyed_evaluation(
         let SummaryFamilyType::Plain(dtype) = &field.dtype else {
             return Err(invalid("top-k items are plain"));
         };
-        arrays.push(crate::values::arrow_columns::encode(
+        arrays.push(crate::arrow_columns::encode(
             dtype,
             ColumnDepth::BatchColumn,
             &values.iter().collect::<Vec<_>>(),

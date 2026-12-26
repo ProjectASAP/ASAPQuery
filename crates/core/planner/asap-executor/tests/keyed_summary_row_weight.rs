@@ -6,7 +6,8 @@ use asap_executor::{
     physical_planner::compile_node,
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Reduction};

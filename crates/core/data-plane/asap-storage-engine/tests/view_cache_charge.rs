@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use asap_executor::planner::ir::schema::{DataType, Field, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_storage_engine::test_support::{ViewFiles, ViewStoreTesting, WindowSlotTesting};
 use asap_storage_engine::{ViewRead, ViewStore, ViewTier, WindowCache, WindowKey};
 

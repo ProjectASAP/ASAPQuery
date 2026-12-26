@@ -2,7 +2,7 @@ use asap_executor::{
     physical_planner::CompiledPhysicalDAG,
     runtime::{Limits, RunContext, Scope},
     sources::InMemoryDataStore,
-    values::Batch,
+    Batch,
 };
 use futures::{executor::block_on, StreamExt, TryStreamExt};
 use std::sync::Arc;

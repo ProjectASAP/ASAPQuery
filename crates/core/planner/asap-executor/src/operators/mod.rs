@@ -3,8 +3,8 @@ mod aligned_binary;
 use crate::plan::{Boundedness, Emission, PhysicalOperator, PlanProperties};
 use crate::{
     runtime::{Cooperative, Input, OutputStream, Reservation, RunContext},
-    values::{field, plain, Batch, SchemaRef, Value},
-    Error,
+    values::{field, plain, SchemaRef, Value},
+    Batch, Error,
 };
 use futures::StreamExt;
 use planner_types::ir::scalar::ColumnRef;

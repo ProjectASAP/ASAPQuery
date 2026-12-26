@@ -6,7 +6,7 @@
 //! for the bound row `(h0)`, the state's point count of item `h0`.
 
 use super::*;
-use crate::summary_kernels::state_column_updater::item_text;
+use crate::summaries::state_column_updater::item_text;
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::summary_type::{SketchStatistic, StatisticKind};
 
@@ -108,7 +108,7 @@ pub(in crate::operators) fn execute<'a>(
                     else {
                         unreachable!("validated plain key column")
                     };
-                    crate::values::arrow_columns::decode(
+                    crate::arrow_columns::decode(
                         batch.column(column).as_ref(),
                         dtype,
                         ColumnDepth::BatchColumn,

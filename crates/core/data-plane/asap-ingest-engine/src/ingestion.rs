@@ -61,7 +61,8 @@ use asap_executor::planner::plan::materialized_view::{
 use asap_executor::planner::plan::parallelism_plan::{BuildTiming, DataParallelism, IngestTask};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, SchemaRef};
+use asap_executor::values::SchemaRef;
+use asap_executor::Batch;
 use asap_storage_engine::{
     kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, SeriesPartition,
     Snapshot, ViewStore, MAX_TIME_MS,

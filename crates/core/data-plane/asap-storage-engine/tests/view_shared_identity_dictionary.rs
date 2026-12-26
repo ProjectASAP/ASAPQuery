@@ -14,7 +14,8 @@ use asap_executor::planner::ir::schema::{DataType, Field, Schema, PROMQL_SERIES_
 use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{DataStore, MaterializedViewRequest};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_storage_engine::test_support::{ViewFiles, ViewStoreTesting, WindowSlotTesting};
 use asap_storage_engine::{
     Snapshot, ViewRead, ViewStore, ViewTier, WindowCache, DEFAULT_SEGMENT_MS,

@@ -3,8 +3,8 @@ use asap_executor::{
     operators::Operator,
     plan::{PhysicalDAG, PhysicalOperator},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
-    Error,
+    values::{SchemaRef, Value},
+    Batch, Error,
 };
 use futures::{executor::block_on, FutureExt, StreamExt};
 use planner_types::ir::operator::JoinKind;

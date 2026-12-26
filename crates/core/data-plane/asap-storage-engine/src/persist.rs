@@ -49,8 +49,9 @@ use asap_executor::summary_kernels::{
     HllSketchAccumulator, HydraCms, HydraCmsGroup, HydraKllSketchAccumulator, IncreaseAccumulator,
     KmvAccumulator,
 };
-use asap_executor::values::{Batch, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
 use asap_executor::AggregateCore;
+use asap_executor::Batch;
 use asap_sketchlib::sketches::hll::HyperLogLogImpl;
 use asap_sketchlib::{
     Classic, CountMinF64, CountMinSketch, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap,

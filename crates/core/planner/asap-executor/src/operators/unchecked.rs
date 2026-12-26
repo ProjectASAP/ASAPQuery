@@ -19,7 +19,7 @@ impl TryFrom<UncheckedOperator> for Operator {
             output,
         } = unchecked;
         for schema in inputs.iter().chain(std::iter::once(&output)) {
-            crate::values::validate_schema(schema)?;
+            crate::summaries::capability::validate_schema(schema)?;
         }
         let input = |index| {
             inputs

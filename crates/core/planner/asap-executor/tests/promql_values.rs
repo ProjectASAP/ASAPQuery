@@ -7,8 +7,8 @@ use asap_executor::{
     operators::{Expression, Operator, Reduction, SortKey},
     physical_planner::CompiledPhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
-    Error,
+    values::{SchemaRef, Value},
+    Batch, Error,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{AggIntent, GroupKeys};

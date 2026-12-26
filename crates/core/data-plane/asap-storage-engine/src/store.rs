@@ -42,8 +42,9 @@ use asap_executor::planner::plan::materialized_view::{MaterializedView, ViewRete
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::runtime::{OutputStream, RunContext};
 use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest};
-use asap_executor::values::{Batch, BatchColumn, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
 use asap_executor::Error;
+use asap_executor::{Batch, BatchColumn};
 use asap_self_instrumentation::{PhaseStats, Timer};
 use futures::{stream, StreamExt};
 

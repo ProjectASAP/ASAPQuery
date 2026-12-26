@@ -9,7 +9,8 @@ use asap_executor::{
     physical_planner::compile,
     runtime::{Limits, RunContext, Scope},
     sources::InMemoryDataStore,
-    values::{Batch, Value},
+    values::Value,
+    Batch,
 };
 use asap_frontend_sql::{lower_sql, SqlCatalog};
 use asap_planner_integration_tests::planning::{

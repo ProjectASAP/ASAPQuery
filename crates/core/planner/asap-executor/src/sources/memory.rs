@@ -173,7 +173,7 @@ impl InMemoryDataStore {
         schema: SchemaRef,
         rows: RawRows,
     ) -> Result<(), Error> {
-        crate::values::validate_schema(&schema)?;
+        crate::summaries::capability::validate_schema(&schema)?;
         if self.raw_data.iter().any(|table| table.source == source) {
             return Err(Error::Invalid(format!(
                 "raw data {source:?} is bound twice"
