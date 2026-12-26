@@ -131,7 +131,7 @@ impl DataPlane {
         if self.engine.query_engine().no_forward() {
             anyhow::bail!("--raw-store-url proxies unplanned queries, which --no-forward refuses");
         }
-        self.prometheus_fallback = self.prometheus_fallback.with_base_url(&options.url);
+        self.prometheus_fallback = self.prometheus_fallback.clone().with_base_url(&options.url);
         self.raw_forward = Some(Arc::new(ingest_engine::RawForwarder::start(options)?));
         Ok(self)
     }
@@ -157,8 +157,23 @@ impl DataPlane {
     /// Bounds each forwarded query by `timeout`, from sending the request to
     /// reading the whole response (default [`DEFAULT_FORWARD_TIMEOUT`]).
     pub fn with_forward_timeout(mut self, timeout: Duration) -> Self {
-        self.prometheus_fallback = self.prometheus_fallback.with_timeout(timeout);
+        self.prometheus_fallback = self.prometheus_fallback.clone().with_timeout(timeout);
         self
+    }
+}
+
+impl Drop for DataPlane {
+    /// Stops the engine ([`EngineHandle::stop`]); its threads never exit
+    /// on their own, as each holds a sender of another's channel. Nothing
+    /// waits: the threads exit after the drop returns, once precompute has
+    /// committed the windows queued, the persist threads have written and
+    /// synced them, and the view-cache monitor has seen the engine stop
+    /// (within about a second), so the view files stay open until then. A
+    /// caller that needs them closed (to remove the view directory, say)
+    /// calls [`EngineHandle::stop`] and [`EngineHandle::wait_stopped`]
+    /// before dropping the data plane.
+    fn drop(&mut self) {
+        self.engine.stop();
     }
 }
 

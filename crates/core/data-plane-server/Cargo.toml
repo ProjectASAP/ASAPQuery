@@ -59,6 +59,8 @@ http-body-util = "0.1"
 snap = "1.1"
 prost = "0.13"
 reqwest.workspace = true
+# A view directory removed after its test (tests/engine_threads.rs).
+tempfile = "3"
 # The micro benchmarks' allocator, the server's.
 tikv-jemallocator = "0.6"
 

@@ -146,5 +146,7 @@ pub fn data_plane_server::DataPlane::with_forward_timeout(self, core::time::Dura
 pub fn data_plane_server::DataPlane::with_options(alloc::string::String, alloc::string::String, data_plane_server::engine::EngineOptions) -> anyhow::Result<Self>
 pub fn data_plane_server::DataPlane::with_otlp_label_options(self, ingest_otlp::LabelOptions) -> Self
 pub fn data_plane_server::DataPlane::with_raw_forward(self, ingest_engine::raw_forward::RawForwardOptions) -> anyhow::Result<Self>
+impl core::ops::drop::Drop for data_plane_server::DataPlane
+pub fn data_plane_server::DataPlane::drop(&mut self)
 pub const data_plane_server::DEFAULT_FORWARD_TIMEOUT: core::time::Duration
 pub fn data_plane_server::router(alloc::rcs::arc::Arc<data_plane_server::DataPlane>) -> axum::routing::Router
