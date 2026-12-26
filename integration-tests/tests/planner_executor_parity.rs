@@ -195,6 +195,53 @@ fn fresh_view_dir() -> std::path::PathBuf {
     dir
 }
 
+/// The most files this test binary keeps open: 1024, the default soft
+/// limit on many hosts. CI runners allow 65536, which hides a data plane
+/// under test that leaves its files open after its case.
+const OPEN_FILE_LIMIT: libc::rlim_t = 1024;
+
+/// Lowers this process's open-file limit to [`OPEN_FILE_LIMIT`], once.
+fn limit_open_files() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` and `setrlimit` read and write only `limit`.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            limit.rlim_cur = limit.rlim_cur.min(OPEN_FILE_LIMIT);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+        }
+    });
+}
+
+/// A data plane under test: its routes, its state and its view directory.
+/// Dropped at the end of its case, it leaves no view directory behind.
+struct ServedDataPlane {
+    app: Router,
+    state: Arc<DataPlane>,
+    view_dir: Option<std::path::PathBuf>,
+}
+
+impl std::ops::Deref for ServedDataPlane {
+    type Target = Router;
+    fn deref(&self) -> &Router {
+        &self.app
+    }
+}
+
+impl Drop for ServedDataPlane {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.view_dir {
+            if !std::thread::panicking() {
+                assert!(!dir.exists(), "{} left behind", dir.display());
+            }
+        }
+    }
+}
+
 /// The data plane running `plan` with `--no-forward`, fed `points` by
 /// Remote Write (one request per minute of event time) from `start_ms`,
 /// with the barrier at the evaluation time, its result cache on or off,
@@ -205,7 +252,7 @@ async fn data_plane(
     start_ms: i64,
     result_cache: bool,
     views: Views,
-) -> Router {
+) -> ServedDataPlane {
     // `PARITY_INGEST_THREADS=n` runs the data plane over `n` ingest shards.
     let ingest_threads = std::env::var("PARITY_INGEST_THREADS")
         .map_or(EngineOptions::default().ingest_threads, |n| {
@@ -215,9 +262,7 @@ async fn data_plane(
         ingest_threads,
         precompute_mode: PrecomputeMode::Window,
     };
-    data_plane_over(plan, points, start_ms, result_cache, shards, views)
-        .await
-        .0
+    data_plane_over(plan, points, start_ms, result_cache, shards, views).await
 }
 
 /// How the data plane under test ingests: shard count and precompute mode.
@@ -228,7 +273,7 @@ struct Shards {
 }
 
 /// As [`data_plane`], over `shards`, with view windows kept as `views`
-/// says; also returns the data plane, whose stored views T2 compares.
+/// says.
 async fn data_plane_over(
     plan: &InstallablePlan,
     points: &[Point],
@@ -236,14 +281,15 @@ async fn data_plane_over(
     result_cache: bool,
     shards: Shards,
     views: Views,
-) -> (Router, Arc<DataPlane>) {
+) -> ServedDataPlane {
+    limit_open_files();
     let (view_dir, view_cache_max_bytes) = match views {
         Views::InMemory => (None, None),
         Views::EveryReadCold => (Some(fresh_view_dir()), Some(0)),
     };
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        view_dir,
+        view_dir: view_dir.clone(),
         view_cache_max_bytes,
         no_forward: true,
         result_cache,
@@ -305,7 +351,11 @@ async fn data_plane_over(
         common::barrier_status(app.clone(), EVALUATION_MS).await,
         StatusCode::OK
     );
-    (app, state)
+    ServedDataPlane {
+        app,
+        state,
+        view_dir,
+    }
 }
 
 /// The data plane's answer to `query` at the evaluation time, or its error.
@@ -977,7 +1027,7 @@ async fn push_precompute_answers_what_the_planner_executor_answers() {
                 let start_ms = EVALUATION_MS - reach_back_ms(&plan);
                 let points = points(&plan, start_ms);
                 let expected = reference_answers(&plan, &points, start_ms);
-                let (app, _state) = data_plane_over(
+                let app = data_plane_over(
                     &plan,
                     &points,
                     start_ms,
@@ -1159,12 +1209,12 @@ async fn push_precompute_stores_the_window_paths_view_rows() {
             };
             let start_ms = EVALUATION_MS - reach_back_ms(&plan);
             let points = points(&plan, start_ms);
-            let (_, by_window) =
+            let by_window =
                 data_plane_over(&plan, &points, start_ms, false, window, Views::InMemory).await;
-            let (_, by_push) =
+            let by_push =
                 data_plane_over(&plan, &points, start_ms, false, push, Views::InMemory).await;
-            let expected = within_retention(stored_views(&by_window), &plan);
-            let served = within_retention(stored_views(&by_push), &plan);
+            let expected = within_retention(stored_views(&by_window.state), &plan);
+            let served = within_retention(stored_views(&by_push.state), &plan);
             compared_views += expected.len();
             let equal = if tolerance(&plan) > 1e-9 {
                 shapes(&expected) == shapes(&served)
@@ -1175,8 +1225,8 @@ async fn push_precompute_stores_the_window_paths_view_rows() {
                 mismatches.push(format!(
                     "{label}: stored views differ: {}; stats: window path {:?}, push {:?}",
                     first_difference(&expected, &served),
-                    by_window.engine.stats(),
-                    by_push.engine.stats()
+                    by_window.state.engine.stats(),
+                    by_push.state.engine.stats()
                 ));
             }
         }

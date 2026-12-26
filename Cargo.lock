@@ -2454,6 +2454,7 @@ dependencies = [
  "ingest-otlp",
  "ingest-prometheus-remote-write",
  "ingest-victoriametrics-remote-write",
+ "libc",
  "opentelemetry-proto",
  "planner",
  "prost",

@@ -40,6 +40,9 @@ tracing-subscriber.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # HTTP clients of a running data plane (tests/planner_executor_parity.rs).
 reqwest.workspace = true
+# `setrlimit`: the parity tests run under a low open-file limit
+# (tests/planner_executor_parity.rs).
+libc = "0.2"
 # Remote Write bodies built by hand, and the reference decoder's series
 # cache (tests/remote_write_reference.rs).
 snap = "1.1"
