@@ -139,7 +139,7 @@ unsupported semantics or exhausted resources must not produce a partial result
 advertised as exact. A runtime's current-series implementation rejects evaluations
 older than retained state and falls back while coverage is insufficient.
 
-At the PR ProjectASAP/ASAPPlanner#404/#700 implementation boundary, current-series populations are deployable;
+At the PR ProjectASAP/ASAPPlanner#404/ProjectASAP/ASAPPlanner#700 implementation boundary, current-series populations are deployable;
 SQL `Rows` candidates are representable but require a table-update/deletion executor.
 Existing SQL window-summary compilation is separate. The SQL executor work is being
 implemented separately; this design does not treat it as already shipped.

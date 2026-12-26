@@ -1,6 +1,6 @@
 # Would the proposed tests have caught the ProjectASAP/ASAPPlanner#1207 stack bugs?
 
-Source: "#1207 Stack Bug Ledger" (108 bugs, PRs 1–9, as of 2026-11-12).
+Source: "ProjectASAP/ASAPPlanner#1207 Stack Bug Ledger" (108 bugs, PRs 1–9, as of 2026-11-12).
 Test IDs refer to [the testing infrastructure proposal](README.md). Classification is a judgement from
 each bug's title, example and cause; nothing was run.
 
