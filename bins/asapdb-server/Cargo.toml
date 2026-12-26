@@ -24,10 +24,10 @@ axum.workspace = true
 
 [dev-dependencies]
 # `test-support`: the startup reads `ASAP_TEST_PERSIST_DELAY_MS`, which
-# `tests/graceful_shutdown.rs` sets for the executable it runs.
+# `tests/graceful_shutdown.rs` sets for the executable it runs; the plans
+# it serves (`planning::test_support`).
 asap-data-plane-server = { workspace = true, features = ["test-support"] }
-# Plans the shutdown test serves, the requests it sends and their bodies.
-asap-parallelism-planner.workspace = true
+# The requests the shutdown test sends and their bodies.
 asap-ingest-prometheus-remote-write.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

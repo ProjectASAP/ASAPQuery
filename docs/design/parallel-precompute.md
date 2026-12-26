@@ -316,7 +316,7 @@ guessed.
   Planner's `SummaryTypeCapability`, which is the authoritative merge
   rule. The plan format does not change.
 - Not implemented as a table: the parallelism planner
-  (`asap_parallelism_planner::plan_parallelism`) decides per group whether it is built as
+  (`asap_planner::plan_parallelism`, the planner's parallelism phase) decides per group whether it is built as
   samples arrive, from the DAG (every node computes each series alone, no
   other group's views are read, no window carries state, no view is
   order-sensitive, and every window below the views is the group's

@@ -661,8 +661,8 @@ mod query_engine_tests {
     use asap_query_engine::{Fallback, NotAnswered, QueryLanguage, QueryRequest, QueryResult};
 
     use super::EngineHandle;
+    use crate::planning::test_support::one_query_plan;
     use crate::test_support;
-    use asap_parallelism_planner::test_support::one_query_plan;
 
     const QUERY: &str = "sum_over_time(data[10s])";
 

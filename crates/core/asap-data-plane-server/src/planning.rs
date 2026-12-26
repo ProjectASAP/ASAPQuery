@@ -1,25 +1,26 @@
-//! Backend control plane: asks ASAPPlanner for the workload's plan and
-//! writes it for the data plane to install.
+//! The data plane's planning: asks the planner for the workload's plan and
+//! reads and writes the plan file the server installs.
 //!
-//! The Planner runs every planning stage, including plan selection, and
+//! The planner runs every planning stage, including plan selection, and
 //! returns the selected DAG ready to install ([`InstallablePlan`]): the DAG,
 //! with each materialized view's and query-time `Scan`'s `retention_ms`,
-//! and the query each root answers. This crate only supplies the
-//! deployment inputs: what the data plane can execute and keep, and how
-//! Stage 3 costs candidates.
+//! and the query each root answers. This module only supplies the
+//! deployment inputs: what the data plane can execute and keep
+//! ([`backend_capabilities`]), and how Stage 3 costs candidates.
 
 use std::path::Path;
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+use asap_executor::planner::ir::schema::{DataType, Field, Schema};
+use asap_executor::planner::workload::QueryLanguage;
+pub use asap_installed_plan::backend_capabilities;
 use asap_planner::{
     plan_installable, CostInputs, DeploymentCapabilities, FrontendInput, InstallablePlan,
     InstallablePlanError, PlanningModels, PlanningWorkload, SelectedPlanReport, SqlCatalog,
     UserInput,
 };
-use asap_types::ir::schema::{DataType, Field, Schema};
-use asap_types::workload::QueryLanguage;
 
 /// What the backend gives the Planner about its deployment. The Planner
 /// selects; these only say what can run and what it costs.
@@ -82,14 +83,20 @@ impl Default for DeploymentInputs {
     }
 }
 
+/// Why planning a workload or reading or writing a plan file failed.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
+    /// The planner refused the workload (bad input, or no candidate meets
+    /// its requirements on this deployment).
     #[error("planning: {0}")]
     Planning(#[from] asap_planner::PlanError),
+    /// A plan file that is not a valid plan (bad input).
     #[error("invalid plan: {0}")]
     InvalidPlan(#[from] InstallablePlanError),
+    /// A plan file the planner's executor cannot compile (bad input).
     #[error("plan the executor cannot run: {0}")]
     NotExecutable(String),
+    /// Reading or writing the file at `path` failed.
     #[error("{path}: {message}")]
     File { path: String, message: String },
 }
@@ -147,22 +154,4 @@ pub fn load_plan(path: &Path) -> Result<InstallablePlan, PlanError> {
     plan.validate()?;
     asap_planner::check_plan_compiles(&plan).map_err(PlanError::NotExecutable)?;
     Ok(plan)
-}
-
-/// What this backend's data plane can execute and keep: every summary the
-/// Planner's executor builds (the Planner's default when left `None`) and
-/// raw samples, kept in its store for query-time `Scan`s. It refreshes no
-/// view on first read yet, so no query-time result is kept across
-/// evaluations. It keeps each planned query's final answer per evaluation
-/// time (the data plane's result cache), so a range request's earlier
-/// steps are read from the cache and their inputs need not be kept for
-/// the whole span (`final_query_results_cached`).
-pub fn backend_capabilities() -> DeploymentCapabilities {
-    DeploymentCapabilities {
-        supported_summaries: None,
-        raw_data_retained: true,
-        query_time_results_retained: false,
-        final_query_results_cached: true,
-        ..DeploymentCapabilities::default()
-    }
 }

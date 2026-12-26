@@ -685,12 +685,12 @@ impl CollectorViews {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::test_planning::one_query_plan;
     use asap_executor::arrow::array::UInt32Array;
     use asap_executor::planner::plan::INSTALLABLE_PLAN_WIRE_VERSION;
     use asap_executor::planner::summary_type::{SketchAlgorithm, SketchParams};
     use asap_executor::values::BatchColumn;
     use asap_executor::StateColumnUpdater;
-    use asap_parallelism_planner::test_support::one_query_plan;
     use asap_sketchlib::DdSketch;
     use asap_storage_engine::ViewStore;
 
@@ -762,15 +762,17 @@ pub(crate) mod tests {
                 "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = asap_parallelism_planner::DeploymentInputs::default();
-        inputs.deployment_capabilities.raw_data_retained = false;
-        inputs.deployment_capabilities.excluded_candidates = serde_json::from_value(
-            serde_json::json!([{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]),
+        crate::test_planning::plan(
+            &workload,
+            asap_planner::FrontendInput::Promql,
+            |capabilities| {
+                capabilities.raw_data_retained = false;
+                capabilities.excluded_candidates = serde_json::from_value(serde_json::json!(
+                    [{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]
+                ))
+                .unwrap();
+            },
         )
-        .unwrap();
-        asap_parallelism_planner::plan_workload(&workload, &inputs)
-            .unwrap()
-            .0
     }
 
     /// A window built from a collector's states holds them as the window
