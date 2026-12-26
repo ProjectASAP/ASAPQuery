@@ -23,5 +23,5 @@ PromQL or SQL.
   [`PhysicalASAPDAG`](crate::PhysicalASAPDAG) that Stage 3 selects as the
   cheapest plan meeting every query's requirements.
 - The stages from workload to plan, in one picture: the
-  [planner pipeline](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/planner/design_docs/concepts/planner-pipeline.md); every term
-  is defined in the [glossary](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/planner/design_docs/concepts/glossary.md).
+  [planner pipeline](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/concepts/planner-pipeline.md); every term
+  is defined in the [glossary](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/user-guide/concepts/glossary.md).

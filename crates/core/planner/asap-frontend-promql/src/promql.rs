@@ -730,7 +730,7 @@ impl PromqlLowerer<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         // `Concat` claims no unique key, although each branch's φ would make
-        // `(φ, key)` one; see `docs/planner/design_docs/decisions/concat-unique-keys.md`.
+        // `(φ, key)` one; see `docs/design/planner/decisions/concat-unique-keys.md`.
         Ok(Unresolved::concat(branches))
     }
 

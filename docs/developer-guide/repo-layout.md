@@ -2,7 +2,7 @@
 
 What each folder of the repository holds, how packages are named, and which
 crate may depend on which. Why the backend is split this way is in
-[architecture.md](architecture.md).
+[architecture.md](architecture/data-plane.md).
 
 ## Folder tree
 

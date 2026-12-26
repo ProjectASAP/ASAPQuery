@@ -5,7 +5,7 @@ Why the code is the way it is: settled design decisions.
 ## Index
 
 The design records are in
-[docs/design/](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/). The developer guide's [Architecture](architecture.md)
+[docs/design/](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/). The developer guide's [Architecture](architecture/data-plane.md)
 page is the current overview; the records below explain individual
 features in depth. Some predate the current folder layout and say so at
 the top.

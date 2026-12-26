@@ -22,12 +22,12 @@ Using AsapDB takes four steps:
 - [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.
 - Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md).
-- Write your workload: [workload file](workload/workload-file.md), [supported queries](workload/supported-queries.md), [limits in v1](workload/v1-limits.md).
+- Write your workload: [workload file](workload/writing-a-workload.md), [supported queries](workload/supported-queries.md), [limits in v1](workload/v1-limits.md).
 - [Load data](load-data.md): every ingest path and what happens to each sample.
 - [Query AsapDB](query.md): the query APIs, Grafana, and who answered.
 - [Connect to other databases](connectors/index.md): Prometheus and ClickHouse.
 - [Accuracy and cost](accuracy-and-cost.md): how wrong an answer can be.
-- Operate AsapDB: [configuration](operate/configuration.md), [monitoring](operate/monitoring.md), [troubleshooting](operate/troubleshooting.md).
+- Operate AsapDB: [configuration](operate/configuration.md), [monitoring](operate/monitoring.md), [troubleshooting](troubleshooting/index.md).
 
 Every flag is in the [CLI reference](../cli-reference/index.md), and every
 route in the [API reference](../api-reference/index.md).

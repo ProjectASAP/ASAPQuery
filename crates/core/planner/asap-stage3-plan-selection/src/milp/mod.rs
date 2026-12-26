@@ -1,5 +1,5 @@
 //! Stage 3's selection MILP
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! sections 3–5): its variables over execution contexts and one function
 //! per constraint family ([`model`]), the retention amount $h_v$ and
 //! constraint (R) ([`retention`]), each query's exact-only reads,

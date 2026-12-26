@@ -110,7 +110,7 @@ Deployments supply storage/ingestion sources and adapt output protocols. The
 library depends on no deployment runtime. A runtime's raw `Scan` remains a separate
 deployment capability.
 
-See [the design](../../../../docs/planner/design_docs/physical-planning-and-deployment.md).
+See [the design](../../../../docs/design/planner/physical-planning-and-deployment.md).
 
 ## Module boundaries
 

@@ -1,5 +1,5 @@
 //! The objective's coefficients
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! sections 3 and 5, "Cost and retention") under cost model 1, from
 //! `asap-cost`: per execution of a candidate in a context
 //! ([`crate::selectable`]), per edge in a context, and per amount a
@@ -84,7 +84,7 @@ use crate::retention::{
 use crate::selectable::{read_need, Execution, ReadBack, Reader, SelectableExecutions};
 
 /// The objective's coefficients
-/// (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+/// (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 /// section 5, "Cost and retention"), per second.
 #[cfg_attr(test, derive(Default))]
 pub(crate) struct ExecutionCosts {

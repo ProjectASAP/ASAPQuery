@@ -1,5 +1,5 @@
 //! Aggregate coverage (`AggregateCoverage`), derived once per memo group
-//! from its input groups (`docs/planner/design_docs/proposals/asap-primitive-schema.md`
+//! from its input groups (`docs/design/planner/proposals/asap-primitive-schema.md`
 //! §4.2.2). The memo of the worked example:
 //!
 //! ```text

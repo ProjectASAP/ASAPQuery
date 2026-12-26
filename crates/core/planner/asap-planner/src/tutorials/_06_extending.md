@@ -4,7 +4,7 @@
 
 This chapter walks through the two most common contributions: a new sketch
 family and a new reuse rule. It is for contributors, and complements the
-recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/planner/develop_docs/extend-asap-aware-mapping.md).
+recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/developer-guide/howtos/extend-the-mapping.md).
 
 - Adding a sketch family, one stage at a time:
   - its type and parameters (`SketchAlgorithm`, `SketchParams`,
