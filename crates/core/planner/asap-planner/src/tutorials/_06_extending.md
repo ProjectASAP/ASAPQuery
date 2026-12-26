@@ -24,4 +24,4 @@ recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPQuery/
   summary families are read only through
   `SummaryTypeCapability`.
 - Testing an extension: unit tests beside the change and an end-to-end test
-  in `integration-tests` that the planned workload uses it.
+  in `asap-planner-integration-tests` that the planned workload uses it.

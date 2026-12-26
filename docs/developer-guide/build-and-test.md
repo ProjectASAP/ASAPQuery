@@ -43,9 +43,13 @@ python3 -m pip install py-mini-racer==0.6.0
 (cd tools/planner/dag-viewer && python3 -m unittest test_viewer test_server)
 (cd tools/planner/calibration_gate && python3 -m unittest test_calibration_gate)
 node --test tools/planner/dag-viewer/stages.test.mjs tools/planner/dag-viewer/memo.test.mjs
-bash scripts/ci/verify_metricsql_external_consumer.sh   # the planner builds from outside the workspace
+bash scripts/ci/verify_planner_external_consumer.sh   # a crate outside the workspace uses the planner by git tag
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 ```
+
+The planner's plan snapshots (`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/`)
+record the plan selected for each query. A PR that changes them says under
+**Verification** which queries changed and why, and a person confirms the why.
 
 ## Correctness against exact answers
 

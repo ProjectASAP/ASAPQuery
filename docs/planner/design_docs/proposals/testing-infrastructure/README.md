@@ -327,7 +327,7 @@ proposed fate. Its lists, re-checked against main when the work starts:
 - `planner_fuzz`: metamorphic relations with witnesses and shrinking; seeds
   in `crates/core/planner/asap-devtools/tests/planner_fuzz_seeds/`.
 - `cross_language.rs`: PromQL/SQL shape equivalence (pre-memo; to replace).
-- `integration-tests`: ~30 hand-written end-to-end files; slow (the
+- `asap-planner-integration-tests`: ~30 hand-written end-to-end files; slow (the
   slowest take minutes each in debug).
 - Frontend conformance: `promql_conformance.rs`, `victoriametrics_go_golden.rs`.
 
@@ -616,4 +616,4 @@ mutations = ["shuffle"]  # rename would break the table-to-metric link
 
 ## Open questions
 
-- Which existing `integration-tests` files migrate to JSON goldens.
+- Which existing `asap-planner-integration-tests` files migrate to JSON goldens.
