@@ -26,9 +26,9 @@ The extractor converts query logs, Grafana dashboard JSON, and Prometheus YAML
 rules into deduplicated, one-query-per-line fixtures:
 
 ```sh
-python3 tools/metrics_observability/extract_promql.py \
+python3 tools/planner/metrics_observability/extract_promql.py \
   <benchmark-root>/metrics_observability \
-  crates/frontend-promql/tests/lowering_corpora/metrics_observability
+  crates/core/planner/asap-frontend-promql/tests/lowering_corpora/metrics_observability
 ```
 
 The generated corpora are CMU logs, CMU dashboards, CMU rules, Claude logs,
@@ -98,9 +98,9 @@ From the metrics-observability worktree:
 
 ```sh
 # Regenerate fixtures when benchmark source files change.
-python3 tools/metrics_observability/extract_promql.py \
+python3 tools/planner/metrics_observability/extract_promql.py \
   <benchmark-root>/metrics_observability \
-  crates/frontend-promql/tests/lowering_corpora/metrics_observability
+  crates/core/planner/asap-frontend-promql/tests/lowering_corpora/metrics_observability
 
 # Re-run totals, errors, pre-ASAP, and sketch-only post-ASAP candidates.
 cargo test -p asap-frontend-promql --test metrics_observability -- --nocapture
@@ -109,7 +109,7 @@ cargo test -p asap-frontend-promql --test metrics_observability -- --nocapture
 METRICS_OBSERVABILITY_REPORT=1 \
   cargo test -p asap-frontend-promql --test metrics_observability -- --nocapture \
   > /tmp/metrics-observability-report.txt 2>&1
-python3 tools/metrics_observability/summarize_misses.py \
+python3 tools/planner/metrics_observability/summarize_misses.py \
   /tmp/metrics-observability-report.txt
 ```
 

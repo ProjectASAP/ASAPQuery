@@ -6,7 +6,7 @@ Audience: planner designers and the implementers of materialization in
 physical ASAP-aware optimization and its pricing in plan selection.
 Source: [planner-layering.md](planner-layering.md), "Example 4: Materialization
 of window summaries in physical planning" and the Materialization section.
-Tests: `crates/integration-tests/tests/planner_layering_example4.rs` (helpers
+Tests: `crates/core/planner/asap-planner-integration-tests/tests/planner_layering_example4.rs` (helpers
 in `tests/planner_layering_common/`; workloads in
 `asap_devtools::planner_layering_examples`).
 
@@ -162,7 +162,7 @@ it.
 ## Devtool
 
 No Example 4 workload file. Pattern A and B run as the
-`tools/dag-viewer/workloads/planner-layering/example3a.json` and
+`tools/planner/dag-viewer/workloads/planner-layering/example3a.json` and
 `example3b.json` workloads, and Pattern B's materialization choices
 (B1, B2, and B3 with a `--deployment-capabilities` file holding
 `{"query_time_results_retained": true}`) appear in the `3b` document; the

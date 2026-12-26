@@ -3,10 +3,10 @@ deliberately exercised without a live (or embedded) ClickHouse: `chdb` is
 never imported here, matching `extract_functions.fetch_clickhouse_aggregate_names`
 being the only function in that module that needs it.
 
-Run with: python3 -m unittest tools/clickhouse/test_extract_functions.py
-(or `python3 -m pytest tools/clickhouse/` if pytest is available -- these
+Run with: python3 -m unittest tools/planner/clickhouse/test_extract_functions.py
+(or `python3 -m pytest tools/planner/clickhouse/` if pytest is available -- these
 are plain `unittest.TestCase`s, either runner works). Not wired into CI --
-see tools/clickhouse/README.md for why.
+see tools/planner/clickhouse/README.md for why.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import unittest
 
 from extract_functions import combinator_base, diff, format_report, parse_catalog_names
 
-# A trimmed stand-in for crates/sql-function-catalog/src/lib.rs's shape --
+# A trimmed stand-in for crates/core/planner/asap-sql-function-catalog/src/lib.rs's shape --
 # enough surrounding structure (a preceding NATIVE_FUNCTIONS-like table, the
 # doc comment, the real field layout) to prove the parser targets the right
 # block and ignores everything else, without depending on the real file's

@@ -16,7 +16,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
+REPO = HERE.parents[2]
 BINARY = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")) / "debug" / "asap_planner"
 EXAMPLES = HERE / "examples.json"
 # The `--cost-inputs` file of each cost model a request may name: <name>.json.

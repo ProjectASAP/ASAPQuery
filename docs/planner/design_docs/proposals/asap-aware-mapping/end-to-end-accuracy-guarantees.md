@@ -4,11 +4,11 @@
 > targets and per-family guarantees (`AccuracyTarget`, `AccuracyGuarantee`);
 > per-operator error contracts (`ErrorContract { error_factor_per_input,
 > linear_bound_holds_up_to_per_input }` in
-> [`crates/accuracy/src/error_contract/mod.rs`](../../../../crates/accuracy/src/error_contract/mod.rs));
+> [`crates/core/planner/asap-accuracy/src/error_contract/mod.rs`](../../../../../crates/core/planner/asap-accuracy/src/error_contract/mod.rs));
 > readout requirements
-> ([`crates/accuracy/src/readout_caps/mod.rs`](../../../../crates/accuracy/src/readout_caps/mod.rs));
+> ([`crates/core/planner/asap-accuracy/src/readout_caps/mod.rs`](../../../../../crates/core/planner/asap-accuracy/src/readout_caps/mod.rs));
 > and the logical edge check
-> ([`crates/accuracy/src/logical_edge/mod.rs`](../../../../crates/accuracy/src/logical_edge/mod.rs)).
+> ([`crates/core/planner/asap-accuracy/src/logical_edge/mod.rs`](../../../../../crates/core/planner/asap-accuracy/src/logical_edge/mod.rs)).
 > The guarantee composition and propagation pipeline this proposal describes
 > (`CompositionOperator`, `AccuracyModel`, `AccuracyBudgetAllocator`) is not
 > in the code: the per-operator error contracts replaced it. The

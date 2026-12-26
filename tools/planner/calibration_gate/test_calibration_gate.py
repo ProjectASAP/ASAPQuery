@@ -2,7 +2,7 @@
 bytes per window, writes, disk at the peak, cold reads and memory, and the
 plan's totals, against a deployment's measured file.
 
-Run from tools/calibration_gate: `python3 -m unittest -v test_calibration_gate`.
+Run from tools/planner/calibration_gate: `python3 -m unittest -v test_calibration_gate`.
 The cases are synthetic: a plan of one 1 s chain (node 3) read by a merge
 (node 4), and a report with the planner's per-node storage figures.
 """

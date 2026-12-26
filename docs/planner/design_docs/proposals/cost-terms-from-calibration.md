@@ -8,7 +8,7 @@ tracks them (R² 0.04 and 0.02 over the calibration's groups and queries),
 so no term is added for them.
 
 **Audience:** Implementers of the cost model (`asap-cost`) and of
-deployment calibration (`tools/calibration_gate/`).
+deployment calibration (`tools/planner/calibration_gate/`).
 
 A calibration of a data plane against the planner's predictions (the C10
 gate of `stage3-lowest-mean-latency.md`, section 6.2) found costs the
@@ -153,7 +153,7 @@ reader reads only resident windows.
 
 ### Code interface
 
-`crates/cost/src/model.rs`:
+`crates/core/planner/asap-cost/src/model.rs`:
 
 ```rust
 pub struct DataPlaneExecution {
@@ -186,7 +186,7 @@ pub struct ViewWindowCache {
 In JSON: `"data_plane_execution": {"view_window_cache": {"idle_ms": 60000}}`,
 with `max_bytes`, `file_span_ms` and `retention_margin_ms` optional.
 
-`crates/cost/src/node/usage/mod.rs`: under the cache an in-memory
+`crates/core/planner/asap-cost/src/node/usage/mod.rs`: under the cache an in-memory
 ingestion-time view's node charges its windows in files (retained, plus
 the file slack) as disk and its
 window being built as memory, and reports `cached_windows:
@@ -196,19 +196,19 @@ and the bytes per window in the view's files (its states at the measured
 `stored_bytes_per_state`, else the decoded bytes) for disk, disk writes and
 cold reads.
 
-`crates/cost/src/plan/resident_windows.rs`: `ChainReader { read:
+`crates/core/planner/asap-cost/src/plan/resident_windows.rs`: `ChainReader { read:
 WindowRead, times: ReadTimes }` with `retained_windows(width_ms)`;
 `reader_resident_windows(width_ms, idle_ms, reader)`,
 `written_resident_windows(width_ms, retained, idle_ms)` and
 `view_resident_windows(width_ms, retained, idle_ms, readers)`, each
 `(mean, most)`. `plan_cost` charges each cached view
 `view_resident_windows` of its readers (`resident_view_windows` in
-`crates/cost/src/plan/cost.rs`).
+`crates/core/planner/asap-cost/src/plan/cost.rs`).
 
-`crates/stage3-plan-selection/src/resident_windows.rs`:
+`crates/core/planner/asap-stage3-plan-selection/src/resident_windows.rs`:
 `resident_reads(...) -> Vec<ResidentRead>`, the windows each read keeps
 (`ExecutionCosts::resident_reads`, with `per_resident_window` per view);
-`crates/stage3-plan-selection/src/milp/retention.rs`:
+`crates/core/planner/asap-stage3-plan-selection/src/milp/retention.rs`:
 `resident_window_terms` ($r_v$ and (W), in both MILPs) and
 `resident_windows_quantity` (a selection's, in
 `selection_cost_per_second`).
@@ -339,7 +339,7 @@ the greedy bound counts it without them.
 
 ### Code interface
 
-`crates/cost/src/model.rs`:
+`crates/core/planner/asap-cost/src/model.rs`:
 
 ```rust
 pub struct DataPlaneExecution {
@@ -369,17 +369,17 @@ pub struct AnswerCache {
 }
 ```
 
-`crates/cost/src/plan/kept_results.rs`: `kept_per_grid` (an `f64`),
+`crates/core/planner/asap-cost/src/plan/kept_results.rs`: `kept_per_grid` (an `f64`),
 `held_by_bounded_cache`, `steps_computed_per_request` (an `f64`),
 `computed_range(entry, answer_cache)`. `asap_types`:
 `RangeEvaluation::mean_evaluations_per_request`. `asap_cost`:
 `step_rounds(steps: f64, query_threads) -> f64`; `computations` and
 `context_executions_per_second` take the answer cache.
-`crates/cost/src/node/usage/mod.rs`: `NodeResourceUsageAndCost::kept_result_bytes`,
+`crates/core/planner/asap-cost/src/node/usage/mod.rs`: `NodeResourceUsageAndCost::kept_result_bytes`,
 a query-time `OneEvaluation` node's kept results, in its memory and cost.
 `plan_cost` bounds that pool and adds the answers.
 
-`crates/stage3-plan-selection/src/milp/kept_results.rs`:
+`crates/core/planner/asap-stage3-plan-selection/src/milp/kept_results.rs`:
 `kept_result_terms` ($t$, $b$, $H$, $w_{q,e}$ and their rows, in both
 MILPs) and `kept_results_quantity` (a selection's, in
 `selection_cost_per_second`), over `ExecutionCosts::{kept_result_bytes_per_execution,

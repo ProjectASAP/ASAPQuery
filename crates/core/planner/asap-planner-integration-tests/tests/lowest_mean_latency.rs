@@ -1,5 +1,5 @@
 //! Acceptance and regression tests of cost model 3's `lowest_mean_latency`
-//! (`docs/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
 //! 6.1 and 6.3): Stage 3 selects the plan with the smallest
 //! frequency-weighted mean query latency (freshness wait plus query
 //! execution) among the plans within the cluster's limits.

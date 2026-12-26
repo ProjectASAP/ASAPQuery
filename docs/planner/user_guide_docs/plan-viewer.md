@@ -12,11 +12,11 @@ plans.
 From the repository root, with Rust/Cargo and Python 3 installed:
 
 ```sh
-python3 tools/dag-viewer/server.py
+python3 tools/planner/dag-viewer/server.py
 ```
 
 The server builds `asap_planner` (a few minutes the first time), writes the
-example documents into `tools/dag-viewer/out/` and prints the address, `http://127.0.0.1:8000`. On a
+example documents into `tools/planner/dag-viewer/out/` and prints the address, `http://127.0.0.1:8000`. On a
 remote machine, forward the port first: `ssh -L 8000:127.0.0.1:8000 <host>`.
 
 | Option | Use it to |
@@ -80,7 +80,7 @@ it. Or click **Workload sets** and pick a row.
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-    --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+    --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
     --run-until stage3 --format json --out plan.json
 ```
 
@@ -99,4 +99,4 @@ every option, see [Plan a workload with asap_planner](asap-planner.md).
 | No Memo panel | The document has no `memo` section (it was written by an older planner). |
 
 For the document format and the viewer's code, see
-[`tools/dag-viewer/README.md`](../../tools/dag-viewer/README.md).
+[`tools/planner/dag-viewer/README.md`](../../../tools/planner/dag-viewer/README.md).

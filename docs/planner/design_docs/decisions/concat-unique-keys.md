@@ -7,8 +7,8 @@
 > legacy `replacement.rs` and `explanation.rs` mentioned below have been
 > removed.
 
-> Historical: `crates/types/src/pre_asap/query_expr.rs` was removed in #543;
-> `Concat` is now `NonASAPOp::Concat` (`crates/types/src/ir/operator/non_asap.rs`).
+> Historical: `crates/core/planner/asap-types/src/pre_asap/query_expr.rs` was removed in #543;
+> `Concat` is now `NonASAPOp::Concat` (`crates/core/planner/asap-types/src/ir/operator/non_asap.rs`).
 
 > **Update**: the investigation below found no current call site paying for a
 > redundant `Dedup` that this override would remove, and the original version
@@ -22,7 +22,7 @@
 
 ## Context
 
-[`QueryExpr::Concat`](../../../crates/types/src/ir/operator/non_asap.rs) (the
+[`QueryExpr::Concat`](../../../../crates/core/planner/asap-types/src/ir/operator/non_asap.rs) (the
 n-ary exact `UNION ALL` node, renamed from `Merge` in #226) always drops
 `unique_keys` on its output — `merge_drops_the_branches_unique_keys` and
 `merge_and_setop_agree_on_unique_keys` pin this down. Issue #228 asks whether
@@ -47,7 +47,7 @@ Both current `Concat`-constructing call sites, and every consumer of
 `Schema::unique_keys` in the DAG:
 
 - **PromQL `histogram_quantiles`** —
-  [`walk_histogram_quantiles`](../../../crates/frontend-promql/src/promql.rs).
+  [`walk_histogram_quantiles`](../../../../crates/core/planner/asap-frontend-promql/src/promql.rs).
   Each branch is `PromqlRelabel { dst: label, value: Literal(φᵢ), child: Aggregate{…} }`
   — the discriminator (φ, formatted the way `open_metrics_float` renders it)
   really is a distinct literal per branch, so the "prove disjointness via a
@@ -56,7 +56,7 @@ Both current `Concat`-constructing call sites, and every consumer of
   directly — **no `Dedup` or dedup-equivalent node follows it**, in this
   function or in any caller (`walk_call` returns its result unmodified).
 - **SQL `ROLLUP`/`CUBE`/`GROUPING SETS`** —
-  [`lower_grouping_sets`](../../../crates/frontend-sql/src/sql/mod.rs). Each
+  [`lower_grouping_sets`](../../../../crates/core/planner/asap-frontend-sql/src/sql/mod.rs). Each
   level's branch is `Project { …, child: Aggregate{…} }`, reinstating omitted
   keys as typed `NULL`s, and the levels are `Concat`ed. The function returns
   `Unresolved::Concat { children: branches }` directly — **no `Dedup` follows
@@ -75,7 +75,7 @@ Both current `Concat`-constructing call sites, and every consumer of
   test fixtures) — none of them builds a fresh `Concat` with a `Dedup` on top
   that this feature could remove.
 - **Every consumer of `Schema::unique_keys`** in the DAG, to check for a
-  cost beyond "a literal `Dedup` node": `share_common_sub_dags` (now `Memo::find_or_add_group`, `crates/types/src/stages/logical/memo/hash_consing/mod.rs`)
+  cost beyond "a literal `Dedup` node": `share_common_sub_dags` (now `Memo::find_or_add_group`, `crates/core/planner/asap-types/src/stages/logical/memo/hash_consing/mod.rs`)
   (gates CSE producer-sharing on `Schema::has_unique_key()`) and
   `asap_aware_mapping::rollup::is_legal_rollup_source` (gates rollup-source
   legality the same way, on an *`Aggregate`'s* own output schema). Neither
@@ -107,7 +107,7 @@ for why it's fine to ship unused.
 ### What shipped
 
 `QueryExpr::Concat` gained an opt-in field, `discriminator_unique_key: Option<ConcatDiscriminatorKey<C>>`
-(`crates/types/src/pre_asap/query_expr.rs`), plus:
+(`crates/core/planner/asap-types/src/pre_asap/query_expr.rs`), plus:
 
 - `ConcatDiscriminatorKey<C>` — a small struct with **private** `discriminator: C` /
   `inner_key: Vec<C>` fields, buildable only via `ConcatDiscriminatorKey::new(discriminator, inner_key)`.
@@ -215,7 +215,7 @@ establish both obligations above before using it as uniqueness evidence.
 Rejecting unknown fields protects the assertion object from schema drift, but
 cannot prove facts about the underlying rows.
 
-### Tests added (`crates/types/src/pre_asap/query_expr.rs`)
+### Tests added (`crates/core/planner/asap-types/src/pre_asap/query_expr.rs`)
 
 - `merge_drops_the_branches_unique_keys` / `merge_and_setop_agree_on_unique_keys` —
   unchanged, still pass (default behavior untouched).

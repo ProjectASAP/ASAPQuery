@@ -1,5 +1,5 @@
 //! The data plane's result cache and answer cache in the selection MILP
-//! (`docs/design_docs/proposals/cost-terms-from-calibration.md`, section
+//! (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
 //! 2), charged as `plan_cost` charges them.
 //!
 //! - **Kept query-time results.** Each execution's are in its own cost

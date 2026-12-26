@@ -1,5 +1,5 @@
 //! Shared inputs of the lowest-mean-latency tests
-//! (`docs/design_docs/proposals/stage3-lowest-mean-latency.md`, section 6):
+//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section 6):
 //! workloads over the gauge `m`, cost inputs written as the deployment's
 //! JSON, and the plan and report the one Planner call returns.
 //!

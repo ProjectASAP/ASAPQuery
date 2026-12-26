@@ -1,7 +1,7 @@
 //! The windows of a stored tumbling-window chain that stay resident in
 //! memory when the data plane keeps every window in a file and the
 //! recently written or read ones also in a cache of decoded windows
-//! (`docs/design_docs/proposals/cost-terms-from-calibration.md`, section
+//! (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
 //! 1). A view's resident windows are those of its largest single reader:
 //! the windows that reader read within the cache's idle time and the
 //! windows written within it, among the windows that reader alone needs

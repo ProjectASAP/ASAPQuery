@@ -218,11 +218,11 @@ since without it W-RangeHeavy's first seven queries have no feasible plan.
 ## Document format
 
 The `asap-stage-pipeline/v2` document is described in the header comment of
-`crates/planner-cli/src/bin/asap_planner.rs`.
+`crates/core/planner/asap-planner-cli/src/bin/asap_planner.rs`.
 
 ## Tests
 
-From `tools/dag-viewer`:
+From `tools/planner/dag-viewer`:
 
 ```bash
 python3 -m unittest test_viewer test_server

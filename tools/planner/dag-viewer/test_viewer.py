@@ -2,7 +2,7 @@
 stages.js and the page itself (app.js) run in V8 through py_mini_racer with
 a stub DOM, plus the page's files and the example list.
 
-Run from tools/dag-viewer: `python3 -m unittest test_viewer`. The JS tests
+Run from tools/planner/dag-viewer: `python3 -m unittest test_viewer`. The JS tests
 are skipped without py_mini_racer (`pip install py-mini-racer==0.6.0`); the
 ones over a planned document need a built asap_planner (`cargo build -p
 asap-planner-cli --bin asap_planner`; CARGO_TARGET_DIR is honored).

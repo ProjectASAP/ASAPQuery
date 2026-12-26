@@ -1,5 +1,5 @@
 //! Stage 3, plan selection
-//! (`docs/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
 //! section 3, "Stage 3: baseline selection and plan output", and sections
 //! 4 and 5).
 //!

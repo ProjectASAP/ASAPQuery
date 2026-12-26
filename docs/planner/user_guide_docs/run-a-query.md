@@ -33,7 +33,7 @@ each stage produced:
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-    --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+    --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
     --run-until stage3
 ```
 
@@ -60,7 +60,7 @@ what a query means, with exact operators only.
 
 ```sh
 cargo run -p asap-planner-cli --bin asap_planner -- \
-    --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+    --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
     --run-until stage0
 ```
 

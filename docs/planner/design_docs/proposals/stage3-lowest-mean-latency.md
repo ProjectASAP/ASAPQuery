@@ -356,7 +356,7 @@ log-ratio of 0.36.
 **Gate status.** At 1k series the gate passes at 1.5× with terms (1) and
 (2). At 10k series it does not until (3) is modelled.
 
-C10 runs (`tools/calibration_gate`; every run's plan priced as it ran;
+C10 runs (`tools/planner/calibration_gate`; every run's plan priced as it ran;
 queries with failed evaluations left out; a query compared by its wall time
 per request, since a node it shares with another query is computed once and
 waited for, so its CPU is the first reader's alone):

@@ -83,7 +83,7 @@ fn asap_planner_with_env(args: &[String], env: &[(&str, &str)], scratch: &Path) 
     let mut command = Command::new(env!("CARGO_BIN_EXE_asap_planner"));
     command
         .envs(env.iter().copied())
-        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.."))
         .args(["--run-until", "stage3", "--format", "json"])
         .args(args)
         .arg("--out")

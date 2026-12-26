@@ -3,7 +3,7 @@
 This is the detailed node reference. Start with the [Pre-ASAP IR concept](../design_docs/concepts/pre-asap-ir.md) for purpose and the compact catalog.
 
 ASAPPlanner has **one operator IR before and after ASAP optimization**, defined in
-`crates/types/src/ir/`. "Pre-ASAP" is not a separate type: it is this IR as a front end
+`crates/core/planner/asap-types/src/ir/`. "Pre-ASAP" is not a separate type: it is this IR as a front end
 emits it, before any ASAP operator has been introduced. This document covers what every
 plan shares — the node, the schema, scalar expressions, how front ends produce the DAG, and
 the catalog of ordinary (`NonASAPOp`) operators. The ASAP operators, execution timing and
@@ -23,7 +23,7 @@ Only operations that are semantically relevant to answering the query and select
 
 ## The node
 
-A plan is a DAG of `Rc<OperatorNode>` (`crates/types/src/ir/operator/node.rs`). Nodes are immutable
+A plan is a DAG of `Rc<OperatorNode>` (`crates/core/planner/asap-types/src/ir/operator/node.rs`). Nodes are immutable
 and shared through `Rc`: a structurally identical sub-DAG referenced from several parents is
 one node, and that pointer identity is what CSE, target discovery and plan assembly key on.
 
@@ -58,7 +58,7 @@ derived one.
 
 ## Schema
 
-One `Schema` type (`crates/types/src/ir/schema/mod.rs`) describes every edge, whether it
+One `Schema` type (`crates/core/planner/asap-types/src/ir/schema/mod.rs`) describes every edge, whether it
 carries rows or summary state:
 
 ```rust
@@ -88,7 +88,7 @@ that reads row positions without an `ORDER BY` are never shared.
 
 ## Scalar expressions
 
-Value computation lives in `ScalarExpr` (`crates/types/src/ir/scalar/mod.rs`), owned **by value**
+Value computation lives in `ScalarExpr` (`crates/core/planner/asap-types/src/ir/scalar/mod.rs`), owned **by value**
 by an operator field: `Scan.predicates`, `Filter.pred`, `Join.pred`, `Project.cols[i].expr`,
 `Aggregate.having`, `Sort.keys[i].expr`, `SQLWindowFunc.args`/`order_by`, `PromqlRelabel.value`,
 `Values.rows`, and `QueryRoot::Scalar` and `PromqlVectorFromScalar`. A scalar expression never
@@ -124,7 +124,7 @@ Wrapper types: `Predicate(ScalarExpr)`, `ProjectItem { alias, expr }`,
 ## How a front end produces the DAG
 
 A front end never constructs `OperatorNode`s directly. It builds a name-based tree in
-`crates/frontend-common` — `UnresolvedOp` / `UnresolvedScalar`, a mirror of `NonASAPOp` /
+`crates/core/planner/asap-frontend-common` — `UnresolvedOp` / `UnresolvedScalar`, a mirror of `NonASAPOp` /
 `ScalarExpr` in which every column reference is a `ColumnRef` and a PromQL `Scan` has no schema
 yet — and calls `asap_frontend_common::resolve_root`, which does three things in order:
 
@@ -146,7 +146,7 @@ yet — and calls `asap_frontend_common::resolve_root`, which does three things 
 The result is `Rc<OperatorNode>`. `lower_sql` / `lower_sql_dialect` and
 `lower_metricsql` return it; `lower_promql_query_workload` returns a `QueryRoot` per query.
 
-Workload search then runs structural CSE (Stage 0's `memo_of_queries` in `crates/stage0-memo/src/lib.rs`, hash-consing each operator into a `Memo` group through `Memo::find_or_add_group` and `crates/types/src/stages/logical/memo/hash_consing/mod.rs`) once
+Workload search then runs structural CSE (Stage 0's `memo_of_queries` in `crates/core/planner/asap-stage0-memo/src/lib.rs`, hash-consing each operator into a `Memo` group through `Memo::find_or_add_group` and `crates/core/planner/asap-types/src/stages/logical/memo/hash_consing/mod.rs`) once
 across every root: bottom-up hash-consing where the structural hash is only a filter and the
 typed `PartialEq` decides sharing, following scalar references like any other input, and
 gated by `NonASAPOp::is_shareable_when_equal` for non-ASAP producers.

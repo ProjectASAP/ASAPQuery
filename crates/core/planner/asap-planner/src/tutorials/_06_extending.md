@@ -4,7 +4,7 @@
 
 This chapter walks through the two most common contributions: a new sketch
 family and a new reuse rule. It is for contributors, and complements the
-recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPPlanner/blob/main/docs/develop_docs/extend-asap-aware-mapping.md).
+recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/planner/develop_docs/extend-asap-aware-mapping.md).
 
 - Adding a sketch family, one stage at a time:
   - its type and parameters (`SketchAlgorithm`, `SketchParams`,
@@ -12,8 +12,8 @@ recipes in [extend ASAP-aware mapping](https://github.com/ProjectASAP/ASAPPlanne
     (`SketchAlgorithm::capability`, read by `SummaryTypeCapability`);
   - offering it in Pass 1 (`ALGORITHM_PREFERENCE`, `summary_candidates`);
   - its error model (`theoretical_guarantee`), its state bytes
-    (`sketch_state_bytes`, `crates/cost/src/node/state_bytes/mod.rs`) and
-    its per-row and per-merge CPU (`crates/cost/src/node/operations_per_unit.rs`);
+    (`sketch_state_bytes`, `crates/core/planner/asap-cost/src/node/state_bytes/mod.rs`) and
+    its per-row and per-merge CPU (`crates/core/planner/asap-cost/src/node/operations_per_unit.rs`);
   - its executor kernel (`summary_kernels`, `EVALUATED_READOUTS`).
 - Adding a reuse rule: a memo rule under Pass 2's `rules` that adds groups
   (`Memo::find_or_add_group`) or candidates (`Memo::add_candidate`), called

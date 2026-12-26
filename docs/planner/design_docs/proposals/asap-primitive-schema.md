@@ -7,7 +7,7 @@ This document is the single source of truth for the schema, and column design fo
 Unlike existing Database engines, which work on raw data or explicitly defined materialized tables with schema and column names provided by the users, ASAPPlanner is designed for querying and execution over the mix of raw data and ASAP Primitives. ASAP primitives are usually compact summaries over raw data. Therefore, it introduces new requirement when we design the schema and node definitions for LogicalASAPDAG and PhysicalASAPDAG.
 
 Assuming we have the Logical DAG defined for a canonicalized representation for a batch of queries (the `LogicalDAG` produced by the frontends, [planning stages §0](planner-layering.md#0-language-specific-frontends); the stages that follow are in [planner-layering.md](planner-layering.md#stages)).
-The LogicalASAPDAG will share/reuse the NonASAP operator and ScalarExpr nodes in LogicalDAG ([decoupling operators from scalar expressions](decoupling_op_and_expr.md), with the unified operator type in [operator sharing §1.1](operator-sharing.md#11-unified-operator-type)), but replacing some operators in LogicalDAG with the operators operated with ASAP Primitives. The complete list is `ASAPOp` in `crates/types/src/ir/operator/asap.rs`:
+The LogicalASAPDAG will share/reuse the NonASAP operator and ScalarExpr nodes in LogicalDAG ([decoupling operators from scalar expressions](decoupling_op_and_expr.md), with the unified operator type in [operator sharing §1.1](operator-sharing.md#11-unified-operator-type)), but replacing some operators in LogicalDAG with the operators operated with ASAP Primitives. The complete list is `ASAPOp` in `crates/core/planner/asap-types/src/ir/operator/asap.rs`:
 
 | Operator | Input → output | Status |
 |---|---|---|
@@ -49,7 +49,7 @@ This section fixes the words used below. They follow relational databases and Ap
 | **Relation / table** | A set (bag) of rows with the same columns. A base table is stored; a derived relation is the output of a query operator. | Every edge in the DAG carries a relation. A `Scan` reads a base table (SQL table or PromQL metric); every other operator outputs a derived relation. |
 | **Row / tuple** | One element of a relation: one value per column. | One output row of a node. For PromQL, one sample of one series at one time. |
 | **Column** | One position in every row, with a name and a type. Qualified as `table.column` when names can collide (DataFusion `Column { relation, name }`). | `ColumnId` refers to a column of the input schema; its memo group's column lineage, the source column `(source, scan ordinal, column)` its values are copied from or the memo group and column that computed them, identifies it across nodes (§4.2.2). A front end binds `table.column` with its own scope while it lowers. |
-| **Schema** | The ordered list of columns of a relation: name, data type, nullability (Arrow `Schema` of `Field { name, data_type, nullable }`; DataFusion `DFSchema` adds the table qualifier). The schema is *metadata*: it describes rows, it contains none. | `Schema` of `Field { name, dtype, nullable }` in `crates/types/src/ir/schema/mod.rs`, with no table qualifier. Unlike Arrow, `dtype` can be a summary state type (§3). |
+| **Schema** | The ordered list of columns of a relation: name, data type, nullability (Arrow `Schema` of `Field { name, data_type, nullable }`; DataFusion `DFSchema` adds the table qualifier). The schema is *metadata*: it describes rows, it contains none. | `Schema` of `Field { name, dtype, nullable }` in `crates/core/planner/asap-types/src/ir/schema/mod.rs`, with no table qualifier. Unlike Arrow, `dtype` can be a summary state type (§3). |
 | **Data type** | The type of a column's values (`Int64`, `Utf8`, `Timestamp`, …). | `DataType`, wrapped as `FieldDataType::Plain`. |
 | **Aggregate state** | The intermediate value of an aggregate function before its final result, e.g. `(sum, count)` for `AVG` (DataFusion `Accumulator::state`, partial/final aggregation). It is never exposed as a column type to users. | Summary state *is* a column type here (`FieldDataType::Sketch`, `ExactAggregate`, …), so state can flow along edges and be merged, stored and read by later operators. |
 | **View / materialized view** | A view is a named query (its *definition*). A materialized view also stores the query's result rows; a query can then be answered from it when its definition matches (view matching, §4.1). | A built summary state is a materialized aggregation view whose aggregate is a summary family. Its definition and which rows it took are its coverage (§4). |
@@ -65,7 +65,7 @@ Schema represents the **metadata** of information flow along an **edge** between
 
 Schema definition here is shared between LogicalDAG, LogicalASAPDAG, and PhysicalASAPDAG. The schema contain fields, and each field is mapping to a column in the physical data representation. 
 Based on our requirement, each field should contain the following information.
-1. **What type of the ASAP Primitive is.** The field's type is a [`FieldDataType`](#63-schema-and-field-types-cratestypessrcirschemamodrs) (`crates/types/src/ir/schema/mod.rs`). A column is either a raw value or a summary state:
+1. **What type of the ASAP Primitive is.** The field's type is a [`FieldDataType`](#63-schema-and-field-types-cratestypessrcirschemamodrs) (`crates/core/planner/asap-types/src/ir/schema/mod.rs`). A column is either a raw value or a summary state:
 
    - **Raw value**: `Plain(DataType)`, e.g., a number or a string.
    - **Summary state**: described from coarse to fine by these terms:
@@ -83,7 +83,7 @@ Based on our requirement, each field should contain the following information.
 
 2. **What query intent the summarized ASAP Primitive can support.** This is not stored in the field: it follows from the type in item 1. There are two kinds of intent:
 
-   - **Statistical aggregation intents** (`AggIntent`, `crates/types/src/ir/operator/agg_intent.rs`): which aggregate the state can answer, and how it is read out.
+   - **Statistical aggregation intents** (`AggIntent`, `crates/core/planner/asap-types/src/ir/operator/agg_intent.rs`): which aggregate the state can answer, and how it is read out.
 
      | Intent | Candidate types | Evaluation |
      |---|---|---|
@@ -94,7 +94,7 @@ Based on our requirement, each field should contain the following information.
      | `FrequencyL2`, `FrequencyEntropy` | `Sketch`: `UnivMon` | `SummaryEstimate(FrequencyL2 \| FrequencyEntropy)` |
      | `Sum`, `Count`, `Min`, `Max`, `Rate`, `IRate`, `Increase` (exact) | `ExactAggregate(ExactKind, …)` | `FinalizeExactAccumulator` |
 
-     The sketch candidates are `summary_candidates(intent)` in `crates/stage1-pass1-per-computation-candidates/src/summary_realization.rs`; exact accumulators come from Pass 1's `ExactAccumulator` candidates in `computation_targets.rs`; the evaluations are `SketchStatistic` ([§6.5](#65-update-input-and-evaluations-summary_typestatisticrs-iroperatormaintained_populationrs)).
+     The sketch candidates are `summary_candidates(intent)` in `crates/core/planner/asap-stage1-pass1-per-computation-candidates/src/summary_realization.rs`; exact accumulators come from Pass 1's `ExactAccumulator` candidates in `computation_targets.rs`; the evaluations are `SketchStatistic` ([§6.5](#65-update-input-and-evaluations-summary_typestatisticrs-iroperatormaintained_populationrs)).
 
    - **Time window aggregation intents**: whether states built over smaller windows can answer a larger one. This depends on how the family combines states:
      - **Merge** (`SummaryMerge`, §5.6): states over disjoint tumbling windows combine into the state of their union, e.g. two 1-minute KLL states answer a 2-minute quantile. Requires a mergeable family.
@@ -237,7 +237,7 @@ Formally, a state means `family(input(σ(C)))` for each group of `G`, where `C` 
 
 #### 4.2.2 Deriving the definition and the selection
 
-Coverage is a memo-group property, derived like an output schema and never declared; its types and derivation are in `crates/types/src/stages/logical/group/aggregate_coverage.rs`. The memo derives it once, when `Memo::find_or_add_group` creates an aggregate group (a summary state, an exact `Aggregate`, or a `FinalizeExactAccumulator` of an exact `SummaryAgg`): `aggregate_coverage` walks down from the group's `SummaryAgg` or `Aggregate` (for a finalize, the `Aggregate` it finalizes to) through its input groups' `expression`s, and the result, its inputs named by `MemoGroupId`, is stored in the group's `GroupProperties::aggregate_coverage`. Node trees have none. One walk produces both parts: every filter condition either moves into the `selection` or stays in the `definition`. A `SummaryMerge` group reads its input groups' stored coverage; it is a valid group only when their definitions are equal and their selections are disjoint (disjoint in time, for counter states).
+Coverage is a memo-group property, derived like an output schema and never declared; its types and derivation are in `crates/core/planner/asap-types/src/stages/logical/group/aggregate_coverage.rs`. The memo derives it once, when `Memo::find_or_add_group` creates an aggregate group (a summary state, an exact `Aggregate`, or a `FinalizeExactAccumulator` of an exact `SummaryAgg`): `aggregate_coverage` walks down from the group's `SummaryAgg` or `Aggregate` (for a finalize, the `Aggregate` it finalizes to) through its input groups' `expression`s, and the result, its inputs named by `MemoGroupId`, is stored in the group's `GroupProperties::aggregate_coverage`. Node trees have none. One walk produces both parts: every filter condition either moves into the `selection` or stays in the `definition`. A `SummaryMerge` group reads its input groups' stored coverage; it is a valid group only when their definitions are equal and their selections are disjoint (disjoint in time, for counter states).
 
 ```rust
 /// What a summary state computes, with every lifted selection removed,
@@ -321,7 +321,7 @@ Its definition differs from G4's, so G10 cannot merge with G4, even though both 
 - `input`: the group the definition reads, below everything the walk passed (`None` when the walk lifted a predicate out of a `Scan`).
 - `unlifted_operators`: what the state computes over `input`, top down from the `SummaryAgg` or `Aggregate`, each operator with only the conditions that stayed. Each operator's main input is `None`; any other group it reads, such as the group of a scalar subquery in a `Filter`'s condition, is `Some(group)`.
 - `selection`: which output rows of that computation the state took, as a union of boxes.
-- Identity, in two scopes. In the memo, coverages compare by `AggregateDefinition` `==` (it holds `MemoGroupId`s); nothing in the memo needs an id. The plan carries the view's content id, [`ViewCoverage::definition_id`](../../../crates/types/src/plan/physical_asap_dag.rs) (defined there), on the view's plan node (`PhysicalASAPDAGNode::view_coverage`), made by `view_coverage(memo, group)`, which expands the memo's coverage (each input group to its expression, down to the `Scan`s) rather than re-deriving it; it is not a store key on its own (it leaves out θ and the tumbling-window width): a summary store files states under the view's `ViewStateKey` (`MaterializedView::view_state_key`: this id, the view node's window and its θ) together with a concrete selection.
+- Identity, in two scopes. In the memo, coverages compare by `AggregateDefinition` `==` (it holds `MemoGroupId`s); nothing in the memo needs an id. The plan carries the view's content id, [`ViewCoverage::definition_id`](../../../../crates/core/planner/asap-types/src/plan/physical_asap_dag.rs) (defined there), on the view's plan node (`PhysicalASAPDAGNode::view_coverage`), made by `view_coverage(memo, group)`, which expands the memo's coverage (each input group to its expression, down to the `Scan`s) rather than re-deriving it; it is not a store key on its own (it leaves out θ and the tumbling-window width): a summary store files states under the view's `ViewStateKey` (`MaterializedView::view_state_key`: this id, the view node's window and its θ) together with a concrete selection.
 
 ##### The definition
 
@@ -996,7 +996,7 @@ MemoGroup.group_properties.aggregate_coverage: AggregateCoverage   §6.6
 
 **Example: the p99 latency state of §5.1.** The `SummaryAgg` node (§6.1) holds `ASAPOp::SummaryAgg` (§6.2) with `summary_type = Sketch(KLL)` (§6.3, §6.4) and `input = SummaryUpdate::column(latency)` (§6.5); its candidate's θ is `Kll { k: 200 }`. Its `schema` (§6.3) is `(job Utf8, state Sketch(KLL))`: the `state` field has the same type as `summary_type`. A `SummaryEstimate` above it holds `query = Quantile { q: 0.99 }` (§6.5). The memo derives the `SummaryAgg` group's `AggregateCoverage` (§6.6) and stores it in the group's `GroupProperties::aggregate_coverage`.
 
-### 6.1 DAG node (`crates/types/src/ir/operator/node.rs`)
+### 6.1 DAG node (`crates/core/planner/asap-types/src/ir/operator/node.rs`)
 
 Every operator in a DAG is wrapped in an `OperatorNode`. A node stores no coverage: coverage is a memo-group property, derived over the input groups and stored in `GroupProperties::aggregate_coverage` (§6.6).
 
@@ -1013,7 +1013,7 @@ pub struct OperatorNode {
 }
 ```
 
-### 6.2 ASAP operators (`crates/types/src/ir/operator/asap.rs`)
+### 6.2 ASAP operators (`crates/core/planner/asap-types/src/ir/operator/asap.rs`)
 
 `ASAPOp<C>` is generic over how it refers to its inputs: `C` is `Rc<OperatorNode>` by default, and can also be a node id (e.g. in a flat DAG).
 
@@ -1119,7 +1119,7 @@ impl ASAPOp {
 }
 ```
 
-### 6.3 Schema and field types (`crates/types/src/ir/schema/mod.rs`)
+### 6.3 Schema and field types (`crates/core/planner/asap-types/src/ir/schema/mod.rs`)
 
 ```rust
 /// Position of a column in one schema (0-based). Local to that schema:
@@ -1215,7 +1215,7 @@ pub enum DataType {
 }
 ```
 
-### 6.4 Summary algorithms and parameters (`crates/types/src/summary_type/parameters.rs`)
+### 6.4 Summary algorithms and parameters (`crates/core/planner/asap-types/src/summary_type/parameters.rs`)
 
 ```rust
 /// Which exact accumulator. None of them has parameters, so `ExactParams`
@@ -1368,7 +1368,7 @@ pub struct CurrentSeriesInput {
 
 A finalized value's accuracy statement is `AccuracyGuarantee` (`accuracy/guarantee.rs`): a `spec` (`AccuracySpec`) with `accuracy_metric` (which error is measured, e.g. rank error), `error` (the error bound), `failure_probability` (the chance the bound does not hold) and `accuracy_scope` (which output values one statement covers), plus `provenance` (which estimates the bound came from). It describes evaluation and finalized values, and `MaintainPopulation` values (whose population is exact); never sketch or accumulator state. No node type stores it today.
 
-### 6.6 Aggregate coverage (`crates/types/src/stages/logical/group/aggregate_coverage.rs`; selection algebra in `crates/types/src/ir/properties/selection.rs`; `SourceColumn` in `crates/types/src/ir/operator/arguments.rs`; column lineage (`ColumnLineage`, a memo-group property) in `crates/types/src/stages/logical/group/column_properties.rs`; the plan's content id in `crates/types/src/plan/view_coverage.rs`)
+### 6.6 Aggregate coverage (`crates/core/planner/asap-types/src/stages/logical/group/aggregate_coverage.rs`; selection algebra in `crates/core/planner/asap-types/src/ir/properties/selection.rs`; `SourceColumn` in `crates/core/planner/asap-types/src/ir/operator/arguments.rs`; column lineage (`ColumnLineage`, a memo-group property) in `crates/core/planner/asap-types/src/stages/logical/group/column_properties.rs`; the plan's content id in `crates/core/planner/asap-types/src/plan/view_coverage.rs`)
 
 The code for §4. `AggregateDefinition` is shown in §4.2.2.
 

@@ -1,5 +1,5 @@
 //! Cost model 3's `lowest_mean_latency`
-//! (`docs/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
 //! 2.5): the selection MILP's variables and constraints (A)–(F), (R), (X)
 //! and (K), with the cluster's limits as rows and the frequency-weighted
 //! mean query latency as the objective; ties by peak memory, then disk, in

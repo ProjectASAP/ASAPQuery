@@ -156,7 +156,7 @@ ASAPPlanner relies on the assumptions below.
 
 ### ASAPPlanner System Overview: Planning Stages
 
-ASAPPlanner takes a [query workload](https://github.com/ProjectASAP/ASAPPlanner/blob/main/crates/types/src/workload/query.rs), a [data workload](https://github.com/ProjectASAP/ASAPPlanner/blob/main/crates/types/src/workload/data.rs) and the deployment's
+ASAPPlanner takes a [query workload](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-types/src/workload/query.rs), a [data workload](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-types/src/workload/data.rs) and the deployment's
 inputs (TODO: define this data structure, issue [#525](https://github.com/ProjectASAP/ASAPPlanner/issues/525)), and returns one optimal physical plan. It decides what is computed, how it is computed, and which plan is best. The deployment only supplies data and query inputs and
 executes the plan: it provides its empirical cost model, empirical accuracy
 model and capabilities, but never optimize queries.
@@ -280,9 +280,9 @@ lists each stage's input and output types.
 one. It makes no implementation choice, so it is Stage 0's second step,
 after the frontends: Stage 0's output is the memo without candidates.
 `memo_of_queries`
-(`crates/stage0-memo/src/lib.rs`) visits the frontends' roots children first
+(`crates/core/planner/asap-stage0-memo/src/lib.rs`) visits the frontends' roots children first
 and finds or adds each node's group with `Memo::find_or_add_group`, whose
-expression equality is in `crates/types/src/stages/logical/memo/hash_consing/mod.rs`. Two structurally equal nodes
+expression equality is in `crates/core/planner/asap-types/src/stages/logical/memo/hash_consing/mod.rs`. Two structurally equal nodes
 become one group only when sharing them is legal, that is, when every reader
 of the shared node reads the rows it would read alone. Equal nodes are
 interned children first, so they always read one input, and a node is legal
@@ -414,7 +414,7 @@ the accumulators, over exact quantiles: 2 candidate DAGs.
 
 These numbers are the production planner's: `memo_of_queries`, then
 `pass1_memo` and `generate_logical_asap_memo_candidates`, run on
-`tools/dag-viewer/memo-examples/promql/ratio-of-quantiles-5m.json` with the
+`tools/planner/dag-viewer/memo-examples/promql/ratio-of-quantiles-5m.json` with the
 executor's summary families and accuracy guarantees enforced. No test
 asserts them.
 
@@ -508,22 +508,22 @@ full tumbling-window-width domain, with no time limit.
 
 #### Memo code interface
 
-The memo rules are in `crates/stage1-pass2-reuse-candidates/src/` (files
+The memo rules are in `crates/core/planner/asap-stage1-pass2-reuse-candidates/src/` (files
 `rules/`, `readout_requirements.rs`, `dead_candidates.rs`, `edges.rs` and
 `evaluation_grids.rs`, crate-private; the groups each query may read only
 exactly come from `asap_accuracy::ErrorMetricsOfMemo`): the crate
 root's `generate_logical_asap_memo_candidates` runs them); the memo types Stage 1 hands Stage 2 are in
-`crates/types/src/stages/` (`asap_types::stages`); the facade that runs the
-stages is in `crates/planner/src/run.rs`; the search over Stage 2's
-candidates is in `crates/stage3-plan-selection/src/` (`lib.rs`, `selectable.rs`, `cost.rs`, `retention.rs`, `milp/`, `plan.rs`, `report.rs`).
+`crates/core/planner/asap-types/src/stages/` (`asap_types::stages`); the facade that runs the
+stages is in `crates/core/planner/asap-planner/src/run.rs`; the search over Stage 2's
+candidates is in `crates/core/planner/asap-stage3-plan-selection/src/` (`lib.rs`, `selectable.rs`, `cost.rs`, `retention.rs`, `milp/`, `plan.rs`, `report.rs`).
 
 | Step | Entry point | Path |
 |---|---|---|
 | Stage 0 | `memo_of_queries` → `Memo` (without candidates), `MemoGroup`, `MemoGroupId` | `stage0-memo/src/lib.rs` (the types: `asap_types::stages`); hash-consing is `Memo::find_or_add_group` in `types/src/stages/logical/memo/mod.rs`, its expression equality in `memo/hash_consing/mod.rs` |
 | Pass 1 | `pass1_memo` → `Memo`, the one entry: inside it, the computation targets (walking the memo groups, less the summaries the deployment's exclusions rule out outright: an unsupported sketch algorithm, or a readout the measure needs that the deployment does not answer; `ComputationTarget` is Pass 1's private working type), then each target's ways to compute added as candidates of the groups, a summary with one build per configuration of its `parameter_list` | `stage1-pass1-per-computation-candidates/src/lib.rs`; `computation_targets.rs`; `candidates/` (`mod.rs`, `pending.rs`, `measure_output.rs`); `summary_realization.rs` builds the summary inputs (the sketch algorithms that serve an intent, each row's update) |
-| Memo types | `Memo`, `MemoGroup`, `CandidateForMemoGroup`, `OriginOfCandidateForMemoGroup`, `LogicalASAPMemoCandidates`, `root_groups`, `queries_rooted_at` | `crates/types/src/stages/` (`asap_types::stages`) |
+| Memo types | `Memo`, `MemoGroup`, `CandidateForMemoGroup`, `OriginOfCandidateForMemoGroup`, `LogicalASAPMemoCandidates`, `root_groups`, `queries_rooted_at` | `crates/core/planner/asap-types/src/stages/` (`asap_types::stages`) |
 | Pass 2 | `generate_logical_asap_memo_candidates` → `LogicalASAPMemoCandidates`, from Pass 1's output. It calls in this order: 1. rollup from the finest common group; 2. top-k reuse, each free variable semi-join over a scan's time range also below it (`SemiJoinBelowTimeRange`), then key selection and per-binding readouts (`Lift`); 3. reach, caps and readout requirements; 4. dead-candidate elimination; 5. chain groups; 6. the logical edges; then each group's evaluation grid and the groups each query may read only exactly | `stage1-pass2-reuse-candidates/src/` (`lib.rs`, `rules/{candidates.rs,rollup/,topk.rs,semi_join_below_time_range.rs,lift.rs,chains.rs}`, `readout_requirements.rs`, `dead_candidates.rs`, `edges.rs`, `evaluation_grids.rs`; the readout levels: `asap_accuracy::readout_levels`; the groups each query may read only exactly: `asap_accuracy::ErrorMetricsOfMemo::exact_only_groups_of_query`; `LogicalASAPMemoCandidates` itself: `asap_types::stages`) |
-| Production memo build and search | The facade's `run_planning` builds Stage 0's memo (`memo_of_queries`) and runs Pass 1 (`pass1_memo`) once; then `generate_logical_asap_memo_candidates`, `generate_physical_asap_memo_candidates` and Stage 3's `select_plan`, once each; `select_plan` builds the plan. Behind `select_plan`: the executions and edges it may select (`selectable.rs`), their costs (`cost.rs`) and the selection MILP over execution contexts (`milp/`: `model/`, `retention.rs` for $h_v$ and (R), `exact_only.rs` for each query's exact-only reads $a_{q,e}$ and (X), `dominance.rs` for executions their lifetime twin (`None` or `OneEvaluation`) dominates, `equivalent_contexts.rs` for the copies of an equivalent evaluation context, which share the original's variables, `graph.rs`, `upper_bound.rs`) | `crates/planner/src/run.rs`; `crates/stage3-plan-selection/src/lib.rs` |
+| Production memo build and search | The facade's `run_planning` builds Stage 0's memo (`memo_of_queries`) and runs Pass 1 (`pass1_memo`) once; then `generate_logical_asap_memo_candidates`, `generate_physical_asap_memo_candidates` and Stage 3's `select_plan`, once each; `select_plan` builds the plan. Behind `select_plan`: the executions and edges it may select (`selectable.rs`), their costs (`cost.rs`) and the selection MILP over execution contexts (`milp/`: `model/`, `retention.rs` for $h_v$ and (R), `exact_only.rs` for each query's exact-only reads $a_{q,e}$ and (X), `dominance.rs` for executions their lifetime twin (`None` or `OneEvaluation`) dominates, `equivalent_contexts.rs` for the copies of an equivalent evaluation context, which share the original's variables, `graph.rs`, `upper_bound.rs`) | `crates/core/planner/asap-planner/src/run.rs`; `crates/core/planner/asap-stage3-plan-selection/src/lib.rs` |
 
 ## ASAPPlanner Detailed Design: Planning Stages and their decisions/Strategies
 
@@ -1381,7 +1381,7 @@ To see examples in DAG Viewer, following the instructions [here](TODO: write an 
 
 Each example's workload is shown as tables. Field names in code font are the
 fields of
-[`workload.rs`](https://github.com/ProjectASAP/ASAPPlanner/blob/main/crates/types/src/workload/mod.rs),
+[`workload.rs`](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-types/src/workload/mod.rs),
 except `lookback` and `as_of`, which the query text states (its range and
 offset). Each query reads the event-time window [`as_of` − `lookback`, `as_of`].
 `as_of` is the window's end; `lookback` is its length. An

@@ -298,18 +298,18 @@ fn views_differing_only_in_refresh_retention_or_medium_have_equal_view_state_key
 /// planned as its `mvp` snapshot is: raw data not retained, the snapshot's
 /// cost inputs.
 async fn chains_plan() -> InstallablePlan {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
     let workload: PlanningWorkload = serde_json::from_str(&read(
-        "crates/planner-cli/tests/sketch_plan_snapshots/workloads/chains-10m-5m-3m-10s.json",
+        "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/chains-10m-5m-3m-10s.json",
     ))
     .unwrap();
     let capabilities: DeploymentCapabilities = serde_json::from_str(&read(
-        "crates/planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
+        "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
     ))
     .unwrap();
     let cost_inputs: CostInputs = serde_json::from_str(&read(
-        "tools/dag-viewer/cost-inputs/aws-fargate-us-east-1.json",
+        "tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json",
     ))
     .unwrap();
     let models = PlanningModels::builtin()

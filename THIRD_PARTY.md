@@ -35,6 +35,6 @@ upstream. Upstream `GreptimeTeam/promql-parser` 0.10.0 shipped all of these, so
 the fork is no longer needed. The one behavioral difference: upstream 0.10.0
 also dropped the legacy `holt_winters` alias for
 `double_exponential_smoothing` — ASAPPlanner no longer accepts that
-spelling either (see `crates/frontend-promql/src/promql.rs`).
+spelling either (see `crates/core/planner/asap-frontend-promql/src/promql.rs`).
 
 No CI credentials or private git access are required to build.

@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 
-repo = pathlib.Path(__file__).resolve().parents[1]
+repo = pathlib.Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description="Validate the viewer's 30 mixed ASAPQuery workloads with a fixed planner binary.")
 parser.add_argument('output', type=pathlib.Path, help='directory for reports and full plan artifacts')
 parser.add_argument('binary', type=pathlib.Path, help='frozen asap_planner executable')
@@ -30,7 +30,7 @@ with binary.open('rb') as executable:
     for chunk in iter(lambda: executable.read(1024 * 1024), b''):
         digest.update(chunk)
 binary_sha = digest.hexdigest()
-viewer = repo / 'tools/dag-viewer'
+viewer = repo / 'tools/planner/dag-viewer'
 index = json.loads((viewer / 'workloads/index.json').read_text())
 workloads = []
 for workload_set in index['sets']:

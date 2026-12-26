@@ -83,9 +83,9 @@ Planner-owned semantics.
 
 One chain of the current public types, from the queries to an executed
 plan. Each stage is a function of the previous stage's output; the facade
-(`asap_planner::run_planning`, `crates/planner/src/run.rs`) calls them in
+(`asap_planner::run_planning`, `crates/core/planner/asap-planner/src/run.rs`) calls them in
 turn. The stage-boundary types are in `asap_types::stages`
-(`crates/types/src/stages/`).
+(`crates/core/planner/asap-types/src/stages/`).
 
 ```text
 Vec<QueryRoot>                                  frontends (Stage 0, lowering)
