@@ -1,0 +1,66 @@
+pub mod asap_collector_contract
+pub mod asap_collector_contract::exact_state
+pub fn asap_collector_contract::exact_state::frame_exact_state(asap_types::summary_type::parameters::ExactKind, &[u8]) -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn asap_collector_contract::exact_state::unframe_exact_state(asap_types::summary_type::parameters::ExactKind, &[u8]) -> core::result::Result<&[u8], alloc::string::String>
+pub mod asap_collector_contract::metadata
+pub const asap_collector_contract::metadata::COLLECTOR_INSTANCE_ID: &str
+pub const asap_collector_contract::metadata::NODE_ID: &str
+pub const asap_collector_contract::metadata::PLAN_ID: &str
+pub const asap_collector_contract::metadata::STATE_ATTRIBUTE: &str
+pub const asap_collector_contract::metadata::VIEW_NAME_INFIX: &str
+pub const asap_collector_contract::metadata::VIEW_SELECTION: &str
+pub const asap_collector_contract::metadata::VIEW_STATE_KEY: &str
+pub fn asap_collector_contract::metadata::view_metric_name(&str, u64) -> alloc::string::String
+pub mod asap_collector_contract::prometheus_labels
+pub enum asap_collector_contract::prometheus_labels::AttributeValue<'a>
+pub asap_collector_contract::prometheus_labels::AttributeValue::Bool(bool)
+pub asap_collector_contract::prometheus_labels::AttributeValue::Bytes(&'a [u8])
+pub asap_collector_contract::prometheus_labels::AttributeValue::Double(f64)
+pub asap_collector_contract::prometheus_labels::AttributeValue::Int(i64)
+pub asap_collector_contract::prometheus_labels::AttributeValue::Other
+pub asap_collector_contract::prometheus_labels::AttributeValue::String(&'a str)
+impl<'a> asap_collector_contract::prometheus_labels::AttributeValue<'a>
+pub fn asap_collector_contract::prometheus_labels::AttributeValue<'a>::label_text(&self) -> alloc::borrow::Cow<'a, str>
+pub struct asap_collector_contract::prometheus_labels::ResourceLabels
+pub asap_collector_contract::prometheus_labels::ResourceLabels::instance: core::option::Option<alloc::string::String>
+pub asap_collector_contract::prometheus_labels::ResourceLabels::job: core::option::Option<alloc::string::String>
+pub asap_collector_contract::prometheus_labels::ResourceLabels::promoted: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+impl asap_collector_contract::prometheus_labels::ResourceLabels
+pub fn asap_collector_contract::prometheus_labels::ResourceLabels::new<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>, &[alloc::string::String]) -> Self
+pub fn asap_collector_contract::prometheus_labels::ResourceLabels::series_labels<'a>(&self, impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub const asap_collector_contract::prometheus_labels::GOLDEN_OTLP_PROMETHEUS_LABELS: &str
+pub fn asap_collector_contract::prometheus_labels::label_name(&str) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+pub fn asap_collector_contract::prometheus_labels::promoted_resource_attributes(&[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
+pub mod asap_collector_contract::state_sequence
+pub fn asap_collector_contract::state_sequence::frame_sequence(u64, &[u8]) -> alloc::vec::Vec<u8>
+pub fn asap_collector_contract::state_sequence::is_sequence_frame(&[u8]) -> bool
+pub fn asap_collector_contract::state_sequence::unframe_sequence(&[u8]) -> core::result::Result<(u64, &[u8]), alloc::string::String>
+pub mod asap_collector_contract::view_match
+pub struct asap_collector_contract::view_match::SharedMatchKey
+pub asap_collector_contract::view_match::SharedMatchKey::first: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
+pub asap_collector_contract::view_match::SharedMatchKey::second: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
+impl core::error::Error for asap_collector_contract::view_match::SharedMatchKey
+impl core::fmt::Display for asap_collector_contract::view_match::SharedMatchKey
+pub fn asap_collector_contract::view_match::SharedMatchKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct asap_collector_contract::view_match::ViewMatchKey
+pub asap_collector_contract::view_match::ViewMatchKey::selection: alloc::vec::Vec<asap_types::ir::properties::selection::SelectionBox>
+pub asap_collector_contract::view_match::ViewMatchKey::view_state_key: asap_types::plan::materialized_view::view_state_key::ViewStateKey
+impl asap_collector_contract::view_match::ViewMatchKey
+pub fn asap_collector_contract::view_match::ViewMatchKey::from_metadata_texts(&str, &str) -> core::result::Result<Self, alloc::string::String>
+pub fn asap_collector_contract::view_match::ViewMatchKey::matches(&self, &asap_types::plan::materialized_view::view_state_key::ViewStateKey, &[asap_types::ir::properties::selection::SelectionBox]) -> bool
+pub fn asap_collector_contract::view_match::ViewMatchKey::of_view(&asap_types::plan::materialized_view::MaterializedView) -> Self
+pub fn asap_collector_contract::view_match::ViewMatchKey::to_metadata_texts(&self) -> core::result::Result<(alloc::string::String, alloc::string::String), serde_json::error::Error>
+impl core::cmp::PartialEq for asap_collector_contract::view_match::ViewMatchKey
+pub fn asap_collector_contract::view_match::ViewMatchKey::eq(&self, &Self) -> bool
+pub fn asap_collector_contract::view_match::distinct_match_keys(alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>) -> core::result::Result<alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>, asap_collector_contract::view_match::SharedMatchKey>
+pub mod asap_collector_contract::views_file
+pub struct asap_collector_contract::views_file::CollectorViewsFile
+pub asap_collector_contract::views_file::CollectorViewsFile::backend_reads_raw: alloc::collections::btree::map::BTreeMap<alloc::string::String, bool>
+pub asap_collector_contract::views_file::CollectorViewsFile::dag: asap_types::plan::physical_asap_dag::PhysicalASAPDAG
+pub asap_collector_contract::views_file::CollectorViewsFile::installable_plan_wire_version: u32
+pub asap_collector_contract::views_file::CollectorViewsFile::plan_id: alloc::string::String
+pub asap_collector_contract::views_file::CollectorViewsFile::promote_resource_attributes: alloc::vec::Vec<alloc::string::String>
+pub asap_collector_contract::views_file::CollectorViewsFile::window_close_delay_ms: u64
+impl asap_collector_contract::views_file::CollectorViewsFile
+pub fn asap_collector_contract::views_file::CollectorViewsFile::new(&asap_types::plan::installable_plan::InstallablePlan, asap_types::plan::physical_asap_dag::PhysicalASAPDAG, alloc::collections::btree::map::BTreeMap<alloc::string::String, bool>, &asap_types::deployment_capabilities::source::SourceCapabilities, &[alloc::string::String]) -> Self
+pub fn asap_collector_contract::views_file::CollectorViewsFile::views_by_match_key(&self) -> core::result::Result<alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>, alloc::string::String>

@@ -113,10 +113,10 @@ Scope:
 
 | Component | Crate or repository | Role |
 |---|---|---|
-| Capabilities | `asap_collector_contract::capabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
+| Capabilities | `asap_types::deployment_capabilities::source::SourceCapabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
 | Collector view rule | the planner's source phase, `crates/core/planner/asap-source-pushdown` (`assign_to_source`) | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
-| Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. The metadata keys and the label rules are in `asap-collector-otlp`, which has no dependencies and which the contract re-exports |
-| Collector-views file | `CollectorViewsFile` in the contract crate; written by `asapdb-cli plan --emit-collector-views` (`asap_data_plane_server::collector_views_file::new`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
+| Collector contract | `asap-collector-contract`, `crates/core/data-plane/asap-collector-contract` in this repository; the collector repository builds against it by git revision | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. Of the planner it depends on `asap-types` only |
+| Collector-views file | `CollectorViewsFile` in the contract crate; written by `asapdb-cli plan --emit-collector-views` (`CollectorViewsFile::new`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
 | OTLP adapter | `crates/adapters/asap-ingest-otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `asap_ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
@@ -139,12 +139,12 @@ Following the layout rules (an adapter depends on the engine whose boundary it s
 ```text
 crate / repository   depends on
 -------------------  ------------------------------------------------------
-asap-ingest-otlp          + asap-ingest-engine (CollectorViewMetric, SampleBuilder), + asap-collector-otlp (the label rules, the metadata and state key names; no planner types)
+asap-ingest-otlp          + asap-ingest-engine (CollectorViewMetric, SampleBuilder), + asap-collector-contract (the label rules, the metadata and state key names)
 asap-ingest-engine        + decoding ASAPv1 through asap-storage-engine's existing codec (persist.rs decode_sketch)
-planner              + asap-types (the IR the rule reads; asap-planner does not re-export it), + asap-collector-contract (the file, the capabilities)
-asapdb-server        reads CollectorViewsFile from asap-collector-contract, not from planner
-asap-collector-contract  from the collector repository, pinned by git rev in the backend; depends on asap-types at the same ASAPPlanner rev as the backend
-ASAPCollector-public + asap-types (ASAPPlanner's types crate), pinned git rev
+asap-source-pushdown + asap-types (the IR the rule reads, the source capabilities); never asap-collector-contract
+asapdb-server        reads CollectorViewsFile from asap-collector-contract
+asap-collector-contract  in this repository (crates/core/data-plane/); depends on asap-types only
+ASAPCollector-public + asap-types, asap-executor, asap-collector-contract from this repository, pinned at one git rev
 ```
 
 The OTLP adapter does not decode ASAPv1. The ingest engine decodes each state

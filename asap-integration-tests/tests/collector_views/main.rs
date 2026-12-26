@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
-use asap_data_plane_server::collector_views_file::{self, start_then_save, PREVIOUS_FILE_NAME};
+use asap_data_plane_server::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::engine::PrecomputeMode;
 use asap_data_plane_server::planning::plan_workload;
@@ -1066,11 +1066,11 @@ fn collector_capabilities() -> Value {
 
 /// The collector-views file `asapdb-cli plan` writes for `plan` from the
 /// collector's `capabilities` (the planner's source phase, then
-/// `collector_views_file::new`), read back as the data plane reads it.
+/// `CollectorViewsFile::new`), read back as the data plane reads it.
 fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorViewsFile {
     let capabilities = SourceCapabilities::from_json(&capabilities.to_string()).unwrap();
     let assignment = assign_to_source(plan, &capabilities).unwrap();
-    let file = collector_views_file::new(
+    let file = CollectorViewsFile::new(
         plan,
         assignment.dag,
         assignment.backend_reads_raw,

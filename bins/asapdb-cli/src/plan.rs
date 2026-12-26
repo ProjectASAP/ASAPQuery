@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use asap_data_plane_server::collector_views_file;
+use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_data_plane_server::planning::{
     load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
 };
@@ -114,7 +114,7 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
             backend_reads_raw,
             not_assigned,
         } = assign_to_source(&plan, &capabilities)?;
-        let file = collector_views_file::new(
+        let file = CollectorViewsFile::new(
             &plan,
             dag,
             backend_reads_raw,

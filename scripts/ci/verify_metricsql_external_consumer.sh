@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # The planner stays a standalone library: a crate outside this workspace
 # builds `asap-planner`, `asap-types` and `asap-frontend-metricsql` by path,
-# as another repository would by git, and uses each. The consumer is not a
+# as another repository would by git, and uses each. It also builds
+# `asap-collector-contract`, which the collector repository pins by git
+# with `asap-types`, so the contract builds over `asap-types` alone. The consumer is not a
 # workspace member, so it gets none of the workspace's `[patch]` sections or
 # its lock file; the planner crates resolve their own dependencies.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 planner="$repo_root/crates/core/planner"
+data_plane="$repo_root/crates/core/data-plane"
 consumer_dir=$(mktemp -d "${TMPDIR:-/tmp}/asap-planner-consumer.XXXXXX")
 trap 'rm -rf "$consumer_dir"' EXIT
 mkdir -p "$consumer_dir/src"
@@ -22,6 +25,7 @@ edition = "2021"
 asap-planner = { path = "$planner/asap-planner" }
 asap-types = { path = "$planner/asap-types" }
 asap-frontend-metricsql = { path = "$planner/asap-frontend-metricsql" }
+asap-collector-contract = { path = "$data_plane/asap-collector-contract" }
 
 [workspace]
 EOF
@@ -37,6 +41,8 @@ fn main() {
     let plan: Option<asap_planner::InstallablePlan> = None;
     assert!(workload.is_none() && plan.is_none());
     assert!(asap_planner::INSTALLABLE_PLAN_WIRE_VERSION > 0);
+    let views: Option<asap_collector_contract::views_file::CollectorViewsFile> = None;
+    assert!(views.is_none());
 }
 EOF
 
