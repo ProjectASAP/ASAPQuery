@@ -12,7 +12,8 @@ cheapest.
   not a measured time or a cloud bill; read it as a ranking of plans.
 - **Where to see it.** `asapdb-cli plan --report report.json` writes the
   selected plan's predicted cost and resource usage, per node and per
-  query. The [Plan Viewer](../plan-viewer.md) shows the plans it beat.
+  query. The [Plan Viewer](../plan-viewer.md) draws the selected plan with
+  each step's predicted cost.
 - **Changing the prices.** `asapdb-cli plan --cost-inputs <file>` sets the
   cost model and its prices; without it, built-in illustrative prices are
   used. Ready-to-use files are in `tools/planner/dag-viewer/cost-inputs/`

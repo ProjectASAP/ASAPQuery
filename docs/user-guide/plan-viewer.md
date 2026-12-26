@@ -45,36 +45,45 @@ ranking, not as a prediction.
 
 ## Read the page
 
+The page has two halves: what the planner was given, then what it produced.
+
 | Panel | What it shows |
 | --- | --- |
 | Query workload | Each query with its accuracy (`exact`, or `ε=…, δ=…`), latency bound and how often it runs. |
-| Data workload | The facts given about each metric (series count, sample interval, distinct values per label, …) and what the deployment can do. |
-| Plans by cost | The selected plan (`✓ selected`) and the plans it beat: valid but costlier, or `✗ invalid` with the reason. Click a plan to draw it. |
-| The plan drawing | What the plan computes, from the data (bottom) to each query's answer (top), with each step's timing and cost. |
-| Materialized views | What AsapDB would keep for the selected plan, one row per view: how it is refreshed and how long it is kept. |
+| Input | The queries as one drawing, before planning. |
+| Data workload | The facts given about each metric (series count, sample interval, distinct values per label, …). |
+| Deployment and planner settings | What the deployment can do, the cost model, and whether accuracy targets were enforced. |
+| The line under "Planner output" | Whether a plan was selected, or why not, and any warnings. |
+| Selected plan | What the plan computes, from the data (bottom) to each query's answer (top), with each step's timing and cost. |
+| Materialized views | What AsapDB would keep for the selected plan, one row per view: how it is refreshed and how long it is kept. Click a row to select its node. |
+| Details | The node or edge you clicked. |
 
-In the drawing, blue nodes are data sources, grey ones are ordinary query
+In the drawings, blue nodes are data sources, grey ones are ordinary query
 operations and purple ones are summaries (sketches and exact aggregates);
 a thick border marks a query's answer, and `shared ×n` marks a step that
 n queries read. To follow one query, pick it in **highlight query**:
 everything it does not use dims. Click a node to see its details; click
 the background to go back. Drag to pan and scroll to zoom.
 
-The page also has panels that show how the planner searched. They are
+The page also has a panel that shows how the planner searched. It is
 described for developers in [Inspect plans](../library-user-guide/inspect-plans.md#the-plan-viewer).
 
 ## Plan your own workload
 
 Click **Open stage document or workload…** and pick your
 [workload file](../api-reference/formats/workload-file.md); the server
-plans it and shows it. Or click **Workload sets** and pick a row. Each
-query's accuracy target is enforced, as `asapdb-cli plan` enforces it.
+plans it and shows it. Or click **Workload sets** and pick a row.
+
+A workload you open this way is planned with accuracy targets ignored, so
+the plan shown can be cheaper than the one `asapdb-cli plan` selects.
+**Deployment and planner settings** says which applied; the examples and
+the workload sets that say so are planned with accuracy targets enforced.
 
 ## When something goes wrong
 
 | Symptom | What to do |
 | --- | --- |
 | `Could not load the planner output: …` | The document is from an older planner; open the workload file again instead. |
-| `Planning failed` with a network error or `HTTP 501` | The page was opened without the server. Start `server.py` and open the address it prints. |
-| An error naming the workload file or a query | The workload has an error, and the message says which. If it does not, the plan has no answer for some query: the viewer shows the reason in the plans-by-cost panel. See [Writing a workload](workload/writing-a-workload.md). |
+| `Could not plan <file>: …` | The message says why. A network error means the page was opened without the server: start `server.py` and open the address it prints. Otherwise the workload has an error, which the message names; see [Writing a workload](workload/writing-a-workload.md). |
+| `no plan selected: …` under "Planner output" | No plan meets every query's requirements; the reason follows. |
 | The examples don't change after a planner change | Restart the server with `--regenerate`. |

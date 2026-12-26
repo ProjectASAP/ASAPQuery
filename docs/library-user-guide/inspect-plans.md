@@ -190,40 +190,31 @@ the panels that show the planner's stages.
 
 ### Read the page
 
-From top to bottom:
+Besides the panels the user guide describes, two show the planner's stages:
 
 | Panel | What it shows |
 | --- | --- |
-| Query workload | Each query with its accuracy (`exact`, or `ε=…, δ=…`), latency bound and how often it runs. A line under it counts the candidates per stage. |
-| Data workload | The facts given about each source (series count, sample interval, distinct values per label, …) and the deployment capabilities. |
-| Stage 3 · plans by cost | The selected plan (`✓ selected`) and the plans it beat: valid but costlier, or `✗ invalid` with the reason. Click a plan to draw it in the lanes. |
-| Stage 0 lane | The queries as lowered by the frontends. Data flows bottom-up. |
-| Stage 1 and Stage 2 lanes | The logical candidate, and the physical candidate with each node's timing and cost. |
-| Materialized views | What a deployment would install for the selected plan, one row per Stage 2 node. |
-| Memo | The memo after each step, one tab per step (Stage 0, Pass 1 and two Pass 2 tabs). Each box is a memo group, with its candidates inside. A double border with `✚ new` marks candidates that step added. On the last tab, the selected plan's candidates are green. A group with many candidates shows one count per origin; click a count to list them. |
+| Input (eyebrow "the queries as one logical DAG") | Stage 0's output: the queries as lowered by the frontends. Data flows bottom-up. |
+| The counts under "Planner output" | The candidates per stage. |
+| Selected plan (eyebrow "Stage 3") | The physical DAG Stage 3 selected, with each node's timing and cost. |
+| Memo | The memo after each step, one tab per step. Each big box is a memo group, with its candidates inside; a candidate that step added is marked `✚ new`, a pruned one `✗ pruned` (shown with **show pruned candidates**), the selected plan's `✓ selected` and green. **show Stage 2 variants** draws, per candidate, how Stage 2 can run it; **selected plan only** (last tab) keeps the groups the plan uses. |
 
 The Memo panel appears only when the document has a `memo` section.
-
-In the lanes:
-
-- blue nodes are data sources, grey are relational operators and purple are
-  summary operators;
-- a thick border marks a query's result, and `shared ×n` marks a node that n
-  queries read;
-- click a `SummaryTumblingWindowChain` node to unfold its tumbling windows, and click again to fold them.
-
-To follow one query, pick it in **highlight query**: everything it does not
-reach dims, in the lanes and in the Memo. Click a node to see its details;
-click the background to go back. Drag to pan and scroll to zoom.
+**highlight query** dims what the query does not reach, in the lanes and in
+the Memo.
 
 ### When something goes wrong
 
 | Symptom | What to do |
 | --- | --- |
 | `Could not load the planner output: …` | The document is from an older planner; write it again with `asap_planner`. |
-| `Planning failed` with a network error or `HTTP 501` | The page was opened without the server. Start `server.py` and open the address it prints. |
+| `Could not plan <file>: …` | The server could not plan the workload; the message says why (a network error: the page was opened without `server.py`). |
 | The examples don't change after a planner change | Restart the server with `--regenerate`. |
 | No Memo panel | The document has no `memo` section (it was written by an older planner). |
+
+A workload opened in the page is planned with `--ignore-accuracy-guarantees`
+unless its workload set says `"accuracy_guarantees": "enforced"`; run
+`asap_planner` yourself to plan with them enforced.
 
 For the document format and the viewer's code, see
 [`tools/planner/dag-viewer/README.md`](../../tools/planner/dag-viewer/README.md).

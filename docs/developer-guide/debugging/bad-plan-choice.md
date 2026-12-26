@@ -2,9 +2,10 @@
 
 The planner picks a plan that is slower or costlier than another valid one.
 
-1. Plan the workload with `asap_planner --run-until stage3 --format json`
-   and open it in the Plan Viewer: the plans-by-cost panel lists the plans
-   the selected one beat, with their costs
+1. Plan the workload with `asap_planner --run-until stage3` and read
+   Stage 3's output: the selected plan, its cost per node, and the
+   candidates Stage 3 pruned. With `--format json`, the Plan Viewer's Memo
+   panel shows every candidate, pruned ones included
    ([Inspect plans](../../library-user-guide/inspect-plans.md)).
 2. If the better plan is missing, find the stage that dropped it: the
    pruned candidates and their reasons are listed per stage
