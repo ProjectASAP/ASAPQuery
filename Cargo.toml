@@ -27,6 +27,7 @@ members = [
     "crates/core/planner/asap-frontend-promql",
     "crates/core/planner/asap-frontend-sil",
     "crates/core/planner/asap-frontend-sql",
+    "crates/core/planner/asap-parallelism",
     "crates/core/planner/asap-planner",
     "crates/core/planner/asap-planner-cli",
     "crates/core/planner/asap-planner-integration-tests",

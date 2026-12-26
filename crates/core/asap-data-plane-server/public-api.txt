@@ -55,6 +55,12 @@ pub asap_data_plane_server::engine::EngineOptions::view_segment_ms: i64
 pub asap_data_plane_server::engine::EngineOptions::view_sync_interval_ms: u64
 impl core::default::Default for asap_data_plane_server::engine::EngineOptions
 pub fn asap_data_plane_server::engine::EngineOptions::default() -> Self
+pub struct asap_data_plane_server::engine::ServerThreads
+pub asap_data_plane_server::engine::ServerThreads::close_time: u32
+pub asap_data_plane_server::engine::ServerThreads::ingest: u32
+pub asap_data_plane_server::engine::ServerThreads::query: u32
+impl asap_data_plane_server::engine::ServerThreads
+pub fn asap_data_plane_server::engine::ServerThreads::defaults_for_cores(u32) -> Self
 pub mod asap_data_plane_server::server_args
 pub enum asap_data_plane_server::server_args::IngestFileFormat
 pub asap_data_plane_server::server_args::IngestFileFormat::Csv
