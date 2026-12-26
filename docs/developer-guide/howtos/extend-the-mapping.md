@@ -72,7 +72,7 @@ work.
    (`stage1-pass2-reuse-candidates/src/lib.rs`), after the
    existing rules.
 3. Add its row to the Pass 2 rule table of the
-   [design](../../design/planner/proposals/planner-layering.md).
+   [design](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/planner-layering.md).
 
 A rule must keep every Pass 1 candidate, must not add a family or a readout,
 and must keep the composed DAG's meaning. Stage 3 decides whether it pays off.

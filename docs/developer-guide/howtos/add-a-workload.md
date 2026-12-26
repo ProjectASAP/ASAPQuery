@@ -15,10 +15,5 @@ Every workload uses the [workload file format](../../api-reference/formats/workl
 Private workloads, and anything derived from them, never go into the
 repository.
 
-!!! note "Skeleton"
-    The parts below are still to write.
-
-TODO:
-
-- Which tests pick up a new file in `asap-integration-tests/tests/workloads/` automatically.
-- How to add a golden case (`case.toml`) and generate its `expected.json` with `UPDATE_SNAPSHOTS=1`.
+!!! note "Partial page"
+    This page is not complete yet.

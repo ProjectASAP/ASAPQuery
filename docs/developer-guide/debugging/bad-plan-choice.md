@@ -15,12 +15,5 @@ The planner picks a plan that is slower or costlier than another valid one.
    --price-plan <plan.json> --report-file <report.json>` costs a given plan
    for the workload, so the two plans can be compared directly.
 
-!!! note "Skeleton"
-    This page is an outline.
-
-TODO:
-
-- Calibrating the cost model with measured operation costs
-  (`tools/planner/calibration_gate/`).
-- The search-space pruning rules and how to switch one off
-  (`--search-space-pruning`).
+!!! note "Partial page"
+    This page is not complete yet.

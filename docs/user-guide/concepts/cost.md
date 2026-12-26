@@ -19,12 +19,5 @@ cheapest.
   used. Ready-to-use files are in `tools/planner/dag-viewer/cost-inputs/`
   in the repository.
 
-!!! note "Skeleton"
-    This page is short; the parts below are still to write.
-
-TODO:
-
-- The cost models a cost-inputs file can choose, in operator terms (pay per
-  use, provisioned capacity, a fixed cluster), with one example each.
-- How memory and accuracy trade off for one query, measured
-  ([Accuracy and cost](../accuracy-and-cost.md)).
+!!! note "Partial page"
+    This page is not complete yet.

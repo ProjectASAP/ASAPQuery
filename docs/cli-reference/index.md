@@ -578,7 +578,7 @@ command's usage line.
 | `--verbose` | off | Text only: print every candidate, edge and pruned candidate in full |
 | `--out <file>` | standard output | Where to write the output |
 | `--sql-catalog-table <json>` | none | One table a SQL workload reads: `{"name", "columns": [{"name", "type", "nullable"}], "time_index"}`; repeat it per table |
-| `--cost-inputs <file>` | built-in usage-over-time model | Stage 3's `CostInputs` JSON; an omitted field takes its default |
+| `--cost-inputs <file>` | built-in usage-over-time model | Stage 3's `CostInputs` JSON; an omitted field takes its default. Stage 3 implements cost model 1 and cost model 3's `lowest_mean_latency` (with calibrated latency); others end with `UnsupportedCostModel` |
 | `--deployment-capabilities <file>` | the Planner's executor's summaries | A [deployment capabilities](../api-reference/formats/deployment-capabilities.md) file |
 | `--ignore-accuracy-guarantees` | off | Accept every query output regardless of its accuracy guarantee |
 | `--plan-file <file>` | none | Also write the selected plan as a [plan file](../api-reference/formats/plan-file.md); needs `--run-until stage3`. Not written when Stage 3 selects no plan |

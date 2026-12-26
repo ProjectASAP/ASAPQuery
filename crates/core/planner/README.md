@@ -4,11 +4,11 @@ ASAPPlanner turns SQL, PromQL, and MetricsQL query workloads into legal candidat
 
 ## Start here
 
-The planner's documentation is in this repository's docs tree (paths from
-the repository root):
+The planner's documentation is in this repository's `docs/` tree:
 
 - Embedding the planner? Read the [library user guide](../../../docs/library-user-guide/index.md), then [Plan a workload](../../../docs/library-user-guide/plan-a-workload.md).
 - Want to see how a workload is planned, stage by stage? Use [`asap_planner` and the Plan Viewer](../../../docs/library-user-guide/inspect-plans.md).
+- Want to run a query? Follow [Run and inspect a query](../../../docs/developer-guide/planner/run-a-query.md).
 - New to the code? Read the [planner architecture](../../../docs/developer-guide/architecture/planner.md), then the [glossary](../../../docs/user-guide/concepts/glossary.md).
 - Extending the planner? Read the [planning stages design](../../../docs/design/planner/proposals/planner-layering.md), then the [ASAP-aware mapping architecture](../../../docs/developer-guide/planner/asap-aware-mapping-architecture.md), which maps each stage to its code, then [extend ASAP-aware mapping](../../../docs/developer-guide/howtos/extend-the-mapping.md).
 - Evaluating a design? Browse the [planner design docs](../../../docs/design/planner/README.md) and the [planner developer docs](../../../docs/developer-guide/planner/index.md).

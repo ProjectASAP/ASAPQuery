@@ -1,7 +1,7 @@
 # ASAP-Aware Mapping architecture
 
 Audience: developers changing the planner. This document maps the planning
-stages of the [design](../../design/planner/proposals/planner-layering.md) to the
+stages of the [design](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/planner-layering.md) to the
 code. For the public types and their rules, read the
 [contracts](asap-aware-mapping-contracts.md); to add behavior, follow
 [Extend ASAP-aware mapping](../howtos/extend-the-mapping.md).
@@ -67,7 +67,7 @@ pruned_candidates and the selection MILP's size and time
 
 `asap_planner::run_planning` runs all of it over lowered roots: Stage 0's
 hash-consing, Pass 1, Pass 2, Stage 2 and Stage 3, which builds the selected
-plan. The [design overview](../../design/planner/architecture/README.md#key-types-through-the-stages)
+plan. The [design overview](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/README.md#key-types-through-the-stages)
 continues the chain to `installable_plan_of` and the executor.
 It returns every stage's output (`PlanningRun`); `Stage1ToStage3Pass` is the
 same pipeline behind the `OptimizationPass` trait.
@@ -91,7 +91,7 @@ same pipeline behind the `OptimizationPass` trait.
 The current production search organizes these computations in memo result/state
 groups and jointly selects physical candidates and connections; it does not
 traverse the whole-workload Cartesian product described by the historical rule
-APIs below. See [joint planning](../../design/planner/proposals/joint-planning-search.md)
+APIs below. See [joint planning](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/joint-planning-search.md)
 for the current workflow. The unused standalone tumbling-window-sharing selector has been
 removed; tumbling window sharing is selected by the same joint MILP as other computation.
 The unwired maintained-population rule has been removed as well; no Stage 1 pass offers a population candidate.

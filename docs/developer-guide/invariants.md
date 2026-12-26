@@ -9,7 +9,7 @@ failure probability, unless the workload was planned with
 `--ignore-accuracy-guarantees`. Plan selection accepts a plan only when
 each query's accepted accuracy meets its target.
 
-- Design: [end-to-end accuracy guarantees](../design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md);
+- Design: [end-to-end accuracy guarantees](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/asap-aware-mapping/end-to-end-accuracy-guarantees.md);
   implementation: [accuracy implementation companion](planner/end-to-end-accuracy-guarantees.md).
 - Checked by: `asap-accuracy`'s tests (each summary's error bound), and plan
   selection's tests ([Testing](testing.md)).

@@ -16,7 +16,7 @@ the collector contract. Embedding the planner from another project is in the
 - [Invariants](invariants.md): accuracy guarantee, plan versioning, layering.
 - [Contributing](contributing.md): from issue to merged pull request.
 - [Planner](planner/index.md): the planner's contracts, IR references and snapshots.
-- How-tos: [add a summary](howtos/add-a-summary.md), [add a planner rule](howtos/add-a-planner-rule.md), [support a query pattern](howtos/support-a-query-pattern.md), [add a workload](howtos/add-a-workload.md), [add a connector](howtos/add-a-connector.md), [add an ingest adapter](howtos/add-an-ingest-adapter.md), [add a query language](howtos/add-a-query-language.md), [extend the mapping](howtos/extend-the-mapping.md).
+- How-tos: [add a summary](howtos/add-a-summary.md), [support a query pattern](howtos/support-a-query-pattern.md), [add a workload](howtos/add-a-workload.md), [add a connector](howtos/add-a-connector.md), [add an ingest adapter](howtos/add-an-ingest-adapter.md), [add a query language](howtos/add-a-query-language.md), [extend the mapping](howtos/extend-the-mapping.md) (also the guide for adding a planner rule).
 - Debugging: [wrong answers](debugging/wrong-answers.md), [error above target](debugging/error-above-target.md), [bad plan choice](debugging/bad-plan-choice.md).
 - Performance: [profiling](performance/profiling.md), [benchmarks](performance/benchmarks.md).
 - [Design docs](design-docs.md): the design records, including the planner's.

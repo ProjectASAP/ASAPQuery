@@ -30,7 +30,7 @@ each with the statistics it reads from them, e.g.
 when the file leaves it out, the planner uses the summary types the
 Planner's executor builds. To plan for a runtime that builds every summary
 type, pass the ready-to-use
-[`every-summary-family.json`](../../../tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
+[`every-summary-family.json`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
 which lists each one with every statistic it answers.
 
 Besides

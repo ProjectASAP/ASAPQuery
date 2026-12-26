@@ -6,9 +6,9 @@ Planning a whole workload is in the library guide ([Plan a workload](../../libra
 | Public function | Required input | Output |
 | --- | --- | --- |
 | `asap_frontend_promql::lower_promql_query_workload` | PromQL `PlanningWorkload`; a bare instant selector needs its metric's nonzero `sample_interval` in `DataWorkload.sources` | All-or-nothing `Result<Vec<QueryRoot>, PromqlError>` for normalized batch and repeating entries |
-| `asap_frontend_metricsql::lower_metricsql` | Query string, `AccuracyTarget` | `Result<Rc<OperatorNode>, MetricsqlError>` |
-| `asap_frontend_sql::lower_sql` | Query string, `SqlCatalog`, accuracy | Async `Result<Rc<OperatorNode>, SqlError>`; default SQL dialect is DataFusionSQL |
-| `asap_frontend_sql::lower_sql_dialect` | Same inputs plus `SqlDialect` | Async resolved Pre-ASAP query or error |
+| `asap_frontend_metricsql::lower_metricsql` | Query string, the `sample_interval` (`Duration`) of the metrics it reads | `Result<Rc<OperatorNode>, MetricsqlError>` |
+| `asap_frontend_sql::lower_sql` | Query string, `SqlCatalog` | Async `Result<Rc<OperatorNode>, SqlError>`; default SQL dialect is DataFusionSQL |
+| `asap_frontend_sql::lower_sql_dialect` | Query string, `SqlCatalog`, `SqlDialect` | Async resolved Pre-ASAP query or error |
 | `asap_frontend_sql::lower_sql_workload` | SQL `PlanningWorkload`, `SqlCatalog`; the workload's `SqlDialect` (DataFusionSQL when the language is not SQL); each entry's `QueryRequirements::exact_bounds` | Async `Result<Vec<LoweredSqlQuery>, (usize, SqlError)>`, one per entry in `QueryWorkload::entries()` order: its `root` (`QueryRoot`) and its `accuracy_note` (`Option<AccuracyNote>`, `TrailingWindowBoundaryRows` when a trailing window's boundary rows are not covered by the accuracy target); the error is the first failing entry's index and its error |
 
 Lowering resolves the supported source language into the canonical query
@@ -41,7 +41,7 @@ as the PromQL spec reads float samples, unless a metric it reads is declared
 `foo` is keyed by its family name and supplies its series: `foo_bucket`
 (histogram), `foo` (summary), and the counters `foo_sum` and `foo_count`.
 Each entry carries its
-own accuracy requirement, an `AccuracyTarget` with the fields `error` (ε),
+own accuracy requirement, an `AccuracyTarget` with the fields `max_error` (ε),
 `failure_probability` (δ, optional), `accuracy_metric` (optional) and
 `accuracy_scope` (default the whole result). Build it with:
 
@@ -61,30 +61,39 @@ Epsilon does not mean the same error quantity for every statistic. Inspect the
 candidate's guarantee and its error metric; a target is a requirement, not proof
 that a supported candidate exists.
 
-This example is not run in CI (it needs a stage crate, which the examples crate may not depend on):
+This example is `crates/core/planner/asap-devtools/examples/lower_a_query.rs`; CI runs it with
+`cargo run -p asap-devtools --example lower_a_query`.
 
+<!-- include: crates/core/planner/asap-devtools/examples/lower_a_query.rs -->
 ```rust
+//! Lowers one PromQL query into the Pre-ASAP IR with the PromQL frontend and
+//! prints the DAG. The developer guide
+//! (`docs/developer-guide/planner/lower-a-query.md`) quotes this file, and CI
+//! runs it:
+//!
+//! `cargo run -p asap-devtools --example lower_a_query`
+
 use asap_frontend_promql::lower_promql_query_workload;
-use asap_types::workload::{
-    BatchEntry, DataWorkload, DurationMs, Query,
-    PlanningWorkload, QueryLanguage, QueryRequirements, QueryWorkload,
-};
 use asap_types::accuracy::AccuracyTarget;
+use asap_types::workload::{
+    BatchEntry, DataWorkload, DurationMs, PlanningWorkload, Query, QueryLanguage,
+    QueryRequirements, QueryWorkload,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workload = PlanningWorkload {
         query_workload: QueryWorkload {
             language: QueryLanguage::PromQL,
             query_batch: Some(vec![BatchEntry {
-            query: Query("sum(latency)".into()),
-            requirements: QueryRequirements {
-                accuracy: AccuracyTarget::exact(),
-                ..Default::default()
-            },
-            predictability: Default::default(),
-            invocations: 1,
-            execute_at: None,
-            range_evaluation: None,
+                query: Query("sum(latency)".into()),
+                requirements: QueryRequirements {
+                    accuracy: AccuracyTarget::exact(),
+                    ..Default::default()
+                },
+                predictability: Default::default(),
+                invocations: 1,
+                execute_at: None,
+                range_evaluation: None,
             }]),
             repeating_queries: None,
             group_latency_bounds: Vec::new(),
@@ -101,14 +110,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+<!-- end include -->
 
 For SQL, the corresponding signatures are:
 
 ```text
-async lower_sql(query: &str, catalog: &SqlCatalog, accuracy: AccuracyTarget)
+async lower_sql(query: &str, catalog: &SqlCatalog)
     -> Result<Rc<OperatorNode>, SqlError>
 async lower_sql_dialect(query: &str, catalog: &SqlCatalog,
-    dialect: SqlDialect, accuracy: AccuracyTarget) -> Result<Rc<OperatorNode>, SqlError>
+    dialect: SqlDialect) -> Result<Rc<OperatorNode>, SqlError>
 ```
 
 | `SqlDialect` value | Current behavior |
@@ -118,4 +128,4 @@ async lower_sql_dialect(query: &str, catalog: &SqlCatalog,
 | `ElasticSQL` | Returns `UnsupportedDialect` |
 
 The catalog is required and describes your tables. For a complete schema-building
-example, see `lineitem_catalog` in [the planner's end-to-end tests](../../../crates/core/planner/asap-planner/tests/e2e_plan.rs).
+example, see `lineitem_catalog` in [the planner's end-to-end tests](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-planner/tests/e2e_plan.rs).

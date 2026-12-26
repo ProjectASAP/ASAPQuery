@@ -29,16 +29,6 @@ Look at the `x-asap-execution` header of the response:
 
 ## File an issue
 
-If none of this helps, open an issue at
-<https://github.com/ProjectASAP/ASAPQuery/issues> with this repro bundle:
-
-- the workload file and the plan file (`plan.json`), and
-  `asapdb-cli plan --report report.json` for the same workload;
-- the server's full command line (`asapdb-cli check` with the same flags
-  checks it offline);
-- the output of `asapdb-cli status` and a copy of `/metrics`;
-- the query, the time range, and the response with its headers
-  (`curl -sG -i …`);
-- for wrong answers, the answer you expected and where it came from.
+If none of this helps, open an issue with the [repro bundle](index.md#repro-bundle).
 
 For contributors: [Bad plan choice](../../developer-guide/debugging/bad-plan-choice.md) and [Profiling](../../developer-guide/performance/profiling.md).

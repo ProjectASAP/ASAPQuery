@@ -18,13 +18,8 @@ repository ([Repository layout](../repo-layout.md#cratesbenchmarks-versus-eval))
 ## Against other systems
 
 `eval/` compares AsapDB with other systems and runs the live demo
-([eval/README.md](../../../eval/README.md)). Benchmark suites shared across
+([eval/README.md](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md)). Benchmark suites shared across
 projects live in the ASAPBench repository.
 
-!!! note "Skeleton"
-    The parts below are still to write.
-
-TODO:
-
-- A table of the micro benchmarks and what each measures.
-- How to run the planner benchmark (`tools/planner/planner-bench/`).
+!!! note "Partial page"
+    This page is not complete yet.

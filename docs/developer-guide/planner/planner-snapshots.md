@@ -59,7 +59,7 @@ UPDATE_SNAPSHOTS=1 cargo test --release -p asap-planner-cli --test corpus_snapsh
 The test names each changed query and its first differing line (for a
 sketch plan workload, its first differing JSON path). CI uploads
 the regenerated snapshots, with each one's full `asap_planner` document
-(`<id>.document.json`, which [`tools/planner/dag-viewer`](../../../tools/planner/dag-viewer/README.md)
+(`<id>.document.json`, which [`tools/planner/dag-viewer`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/README.md)
 opens), as the `corpus-snapshots` artifact.
 
 If the change is intended, regenerate the snapshots and commit them:
