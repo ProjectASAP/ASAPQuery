@@ -89,8 +89,8 @@ mod cli_docs;
 mod tests {
     use std::path::PathBuf;
 
+    use asap_data_plane_server::engine::PrecomputeMode;
     use clap::error::ErrorKind;
-    use data_plane_server::engine::PrecomputeMode;
 
     use super::*;
 

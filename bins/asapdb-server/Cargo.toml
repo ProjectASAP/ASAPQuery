@@ -4,15 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 # The data plane server's executable: parses `ServerArgs`, runs the startup
-# (`data_plane_server::startup`), then binds and serves.
+# (`asap_data_plane_server::startup`), then binds and serves.
 [[bin]]
 name = "asapdb-server"
 path = "src/main.rs"
 
 [dependencies]
-data-plane-server.workspace = true
-ingest-file.workspace = true
-ingest-otlp.workspace = true
+asap-data-plane-server.workspace = true
+asap-ingest-file.workspace = true
+asap-ingest-otlp.workspace = true
 # The data plane's allocator (main.rs): many small per-request allocations.
 tikv-jemallocator = "0.6"
 anyhow.workspace = true
@@ -25,10 +25,10 @@ axum.workspace = true
 [dev-dependencies]
 # `test-support`: the startup reads `ASAP_TEST_PERSIST_DELAY_MS`, which
 # `tests/graceful_shutdown.rs` sets for the executable it runs.
-data-plane-server = { workspace = true, features = ["test-support"] }
+asap-data-plane-server = { workspace = true, features = ["test-support"] }
 # Plans the shutdown test serves, the requests it sends and their bodies.
-parallelism-planner.workspace = true
-ingest-prometheus-remote-write.workspace = true
+asap-parallelism-planner.workspace = true
+asap-ingest-prometheus-remote-write.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 form_urlencoded = "1"

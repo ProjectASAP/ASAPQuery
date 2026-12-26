@@ -53,7 +53,7 @@ jobs:
 
       - name: Test parallelism viewer script
         working-directory: ASAPQuery
-        run: node crates/core/parallelism-planner/src/parallelism_view/viewer.test.js
+        run: node crates/core/asap-parallelism-planner/src/parallelism_view/viewer.test.js
 
       - name: Test eval harness scripts
         working-directory: ASAPQuery

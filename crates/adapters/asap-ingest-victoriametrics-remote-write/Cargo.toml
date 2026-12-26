@@ -1,0 +1,17 @@
+[package]
+name = "asap-ingest-victoriametrics-remote-write"
+version.workspace = true
+edition.workspace = true
+
+# VictoriaMetrics Remote Write: Prometheus Remote Write v1's protobuf,
+# zstd-compressed. An adapter: it decodes into the ingest engine's
+# `SampleBuilder` with the protobuf decoder of `asap-ingest-prometheus-remote-write`.
+[dependencies]
+asap-ingest-engine.workspace = true
+asap-ingest-prometheus-remote-write.workspace = true
+# `POST /api/v1/import` (`router`).
+axum.workspace = true
+zstd = "0.13"
+# `encode`, for senders and tests.
+prost = "0.13"
+thiserror.workspace = true

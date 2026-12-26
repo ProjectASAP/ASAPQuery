@@ -1,7 +1,0 @@
-pub mod query_clickhouse_http
-pub struct query_clickhouse_http::ClickHouseHttpFallback
-impl query_clickhouse_http::ClickHouseHttpFallback
-pub fn query_clickhouse_http::ClickHouseHttpFallback::new(&str, &str, core::time::Duration) -> Self
-impl query_engine::fallback::FallbackClient for query_clickhouse_http::ClickHouseHttpFallback
-pub fn query_clickhouse_http::ClickHouseHttpFallback::execute<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 query_engine::request::QueryRequest, &'life2 [(alloc::string::String, alloc::string::String)]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<query_engine::fallback::FallbackResponse, query_engine::fallback::FallbackError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
-pub fn query_clickhouse_http::router(alloc::rcs::arc::Arc<query_engine::dispatcher::QueryEngine>, core::option::Option<query_clickhouse_http::ClickHouseHttpFallback>) -> axum::routing::Router

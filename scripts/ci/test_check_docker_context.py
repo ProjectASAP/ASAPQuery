@@ -30,7 +30,7 @@ class DockerignoreMatcherTest(unittest.TestCase):
         """`*` does not cross `/`."""
         rules = parse_dockerignore("crates/*.md\n")
         self.assertTrue(excluded("crates/README.md", rules))
-        self.assertFalse(excluded("crates/common/README.md", rules))
+        self.assertFalse(excluded("crates/asap-common/README.md", rules))
 
     def test_double_star_in_the_middle_matches_any_number_of_folders(self):
         """`a/**/b` matches `a/b`, `a/x/b` and `a/x/y/b`, and what is in them."""
@@ -62,16 +62,16 @@ class NeededFilesTest(unittest.TestCase):
         """A non-member path package (the vendored parser) is needed like a
         member; a registry or git package is not, nor an unrelated file."""
         metadata = {
-            "workspace_members": ["common"],
+            "workspace_members": ["asap-common"],
             "packages": [
-                package("common", "crates/common"),
+                package("asap-common", "crates/asap-common"),
                 package("metricsql_parser", "crates/core/planner/metricsql_parser"),
                 package("serde", "registry/serde", source="registry+https://github.com/rust-lang/crates.io-index"),
             ],
         }
         tracked = [
             "Cargo.toml",
-            "crates/common/src/lib.rs",
+            "crates/asap-common/src/lib.rs",
             "crates/core/planner/metricsql_parser/src/parser/mod.rs",
             "docs/index.md",
         ]
@@ -79,7 +79,7 @@ class NeededFilesTest(unittest.TestCase):
             needed_files(metadata, tracked, Path("/w")),
             [
                 "Cargo.toml",
-                "crates/common/src/lib.rs",
+                "crates/asap-common/src/lib.rs",
                 "crates/core/planner/metricsql_parser/src/parser/mod.rs",
             ],
         )

@@ -55,7 +55,7 @@ The bundled load generator sends 35 s of samples for 20 series of
 `http_requests_total`:
 
 ```sh
-cargo run --release -p examples --example remote_write_load -- \
+cargo run --release -p asap-examples --example remote_write_load -- \
   127.0.0.1:8088 http_requests_total 0 20 1 35 $(($(date +%s) * 1000)) 1
 ```
 

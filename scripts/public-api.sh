@@ -16,18 +16,18 @@ TOOLCHAIN=nightly-2026-12-01
 CARGO_PUBLIC_API_VERSION=0.53.0
 # Package name = folder name, so each folder names its package.
 CRATES=(
-    crates/common
-    crates/core/data-plane-server
-    crates/self-instrumentation
-    crates/core/data-plane/ingest-engine
-    crates/core/data-plane/query-engine
-    crates/core/data-plane/storage-engine
-    crates/adapters/ingest-file
-    crates/adapters/ingest-otlp
-    crates/adapters/ingest-prometheus-remote-write
-    crates/adapters/ingest-victoriametrics-remote-write
-    crates/adapters/query-clickhouse-http
-    crates/adapters/query-prometheus-http
+    crates/asap-common
+    crates/core/asap-data-plane-server
+    crates/asap-self-instrumentation
+    crates/core/data-plane/asap-ingest-engine
+    crates/core/data-plane/asap-query-engine
+    crates/core/data-plane/asap-storage-engine
+    crates/adapters/asap-ingest-file
+    crates/adapters/asap-ingest-otlp
+    crates/adapters/asap-ingest-prometheus-remote-write
+    crates/adapters/asap-ingest-victoriametrics-remote-write
+    crates/adapters/asap-query-clickhouse-http
+    crates/adapters/asap-query-prometheus-http
     crates/core/planner/asap-planner
     crates/core/planner/asap-types
     crates/core/planner/asap-executor

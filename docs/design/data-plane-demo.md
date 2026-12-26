@@ -617,7 +617,7 @@ requests' shape, so the plan delivers every step time.
 A Grafana range panel refreshed every 15 s asks for the same range shifted
 by one step; without a cache every step is computed again. VictoriaMetrics
 keeps a rollup result cache for this; the data plane keeps one too
-(`crates/core/data-plane/query-engine/src/result_cache.rs`).
+(`crates/core/data-plane/asap-query-engine/src/result_cache.rs`).
 
 - Key and value: (planned query root, evaluation time T) → the answer
   vector (`Arc`). An instant query at T and a range step at T share the
