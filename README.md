@@ -70,7 +70,8 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
 | `bins/asapdb-server` | `asapdb-server` executable: runs `data-plane-server`'s startup, binds and serves |
 | `crates/core/data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
-| `crates/core/planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
+| `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/README.md](crates/core/planner/README.md), [docs/planner/](docs/planner/README.md)) |
+| `crates/core/parallelism-planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
 | `crates/core/data-plane/ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
 | `crates/core/data-plane/query-engine` | matches queries to the plan, answers them, result cache, fallback |
 | `crates/core/data-plane/storage-engine` | raw samples and views: memory tier, segments, persistence |
@@ -80,6 +81,7 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `crates/self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
 | `integration-tests` | end-to-end tests and the crate-graph check |
 | `examples` | runnable examples, such as the `remote_write_load` generator |
+| `tools/planner` | the planner's manual developer tools (DAG viewer, calibration gate, planner benchmark) |
 | `crates/benchmarks` | micro benchmarks and profiling scripts (not a crate) |
 | `eval` | comparisons with other systems and the live demo ([eval/README.md](eval/README.md)) |
 
@@ -103,6 +105,6 @@ scripts/public-api.sh --update   # rewrite the snapshots after an API change
 ```
 
 `scripts/public-api.sh --install` installs the pinned nightly toolchain
-and `cargo-public-api` it needs. The Planner revision is pinned in
-`Cargo.toml`, with `asap_sketchlib` and the collector contract at the same
-Planner revision; see [scripts/ci/README.md](scripts/ci/README.md).
+and `cargo-public-api` it needs. The planner is part of this workspace
+(`crates/core/planner/`); the CI checks outside cargo are in
+[scripts/ci/README.md](scripts/ci/README.md).
