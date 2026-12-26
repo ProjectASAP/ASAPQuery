@@ -183,16 +183,13 @@ enum Views {
     EveryReadCold,
 }
 
-/// A fresh directory for the view files of one data plane under test.
-fn fresh_view_dir() -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "asap-parity-views-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+/// A fresh directory for the view files of one data plane under test,
+/// removed when dropped.
+fn fresh_view_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("asap-parity-views-")
+        .tempdir()
+        .unwrap()
 }
 
 /// The most files this test binary keeps open: 1024, the default soft
@@ -218,11 +215,13 @@ fn limit_open_files() {
 }
 
 /// A data plane under test: its routes, its state and its view directory.
-/// Dropped at the end of its case, it leaves no view directory behind.
+/// Dropped at the end of its case, it stops the engine, whose threads
+/// would otherwise keep running with the view files open, and removes the
+/// view directory.
 struct ServedDataPlane {
     app: Router,
     state: Arc<DataPlane>,
-    view_dir: Option<std::path::PathBuf>,
+    view_dir: Option<tempfile::TempDir>,
 }
 
 impl std::ops::Deref for ServedDataPlane {
@@ -234,10 +233,22 @@ impl std::ops::Deref for ServedDataPlane {
 
 impl Drop for ServedDataPlane {
     fn drop(&mut self) {
-        if let Some(dir) = &self.view_dir {
-            if !std::thread::panicking() {
-                assert!(!dir.exists(), "{} left behind", dir.display());
-            }
+        self.state.engine.stop();
+        let stopped = self
+            .state
+            .engine
+            .wait_stopped(std::time::Duration::from_secs(60));
+        let view_dir = self.view_dir.take().map(|dir| {
+            let path = dir.path().to_path_buf();
+            (dir.close(), path)
+        });
+        if std::thread::panicking() {
+            return;
+        }
+        assert!(stopped, "the data plane under test did not stop");
+        if let Some((removed, path)) = view_dir {
+            removed.unwrap();
+            assert!(!path.exists(), "{} left behind", path.display());
         }
     }
 }
@@ -289,7 +300,7 @@ async fn data_plane_over(
     };
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        view_dir: view_dir.clone(),
+        view_dir: view_dir.as_ref().map(|dir| dir.path().to_path_buf()),
         view_cache_max_bytes,
         no_forward: true,
         result_cache,
