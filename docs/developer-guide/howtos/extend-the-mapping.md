@@ -46,8 +46,8 @@ A new sketch that Pass 1 can offer for an intent.
    `CostConstant::operations_per_unit`, so `node_cost_terms` can name it;
    the `cost_terms` tests fail until it has one.
 6. **Executor.** Wrap the `asap_sketchlib` implementation in
-   `crates/core/planner/asap-executor/src/summary_kernels/` and register it in
-   `factory.rs` and `capability.rs`. Gaps in the library are fixed upstream,
+   `crates/core/planner/asap-executor/src/summaries/summary_kernels/` and register it in
+   `summaries/factory/mod.rs` and `summaries/capability/mod.rs`. Gaps in the library are fixed upstream,
    not with a local copy.
 7. **Labels.** Name it in `asap_planner_cli::candidate_labels`.
 
