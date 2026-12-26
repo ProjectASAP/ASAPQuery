@@ -1,0 +1,399 @@
+{
+  "promql_rate": [
+    {
+      "NonASAP": {
+        "Scan": {
+          "predicates": [],
+          "schema": {
+            "closed": false,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "source": {
+            "TimeSeries": {
+              "metric": "http_requests_total"
+            }
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "TimeRange": {
+          "child": 0,
+          "kind": "range",
+          "range": {
+            "nanos": 0,
+            "secs": 300
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 1,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "kind": "rate"
+            }
+          ],
+          "output_names": [
+            ""
+          ],
+          "reduction": "PerEntity"
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 2,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "col": null,
+              "kind": "sum"
+            }
+          ],
+          "output_names": [
+            ""
+          ],
+          "reduction": {
+            "Reduce": [
+              2
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "sql_rollup": [
+    {
+      "NonASAP": {
+        "Scan": {
+          "predicates": [],
+          "schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "user",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "dst",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "bytes",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "latency",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "region",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "service",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "source": {
+            "Table": {
+              "table_ref": "auth"
+            }
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 0,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "kind": "count"
+            }
+          ],
+          "output_names": [
+            "count(Int64(1))"
+          ],
+          "reduction": {
+            "Reduce": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Project": {
+          "child": 1,
+          "cols": [
+            {
+              "alias": null,
+              "expr": {
+                "Column": 0
+              }
+            },
+            {
+              "alias": null,
+              "expr": {
+                "Column": 1
+              }
+            },
+            {
+              "alias": "count(*)",
+              "expr": {
+                "Column": 2
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 0,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "kind": "count"
+            }
+          ],
+          "output_names": [
+            "count(Int64(1))"
+          ],
+          "reduction": {
+            "Reduce": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Project": {
+          "child": 3,
+          "cols": [
+            {
+              "alias": null,
+              "expr": {
+                "Column": 0
+              }
+            },
+            {
+              "alias": "count(*)",
+              "expr": {
+                "Column": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "triage_binder": [
+    {
+      "NonASAP": {
+        "Scan": {
+          "predicates": [],
+          "schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "user",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "dst",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "bytes",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "latency",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "region",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "service",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": []
+          },
+          "source": {
+            "Table": {
+              "table_ref": "flows"
+            }
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "TimeRange": {
+          "child": 0,
+          "kind": "range",
+          "range": {
+            "nanos": 0,
+            "secs": 3600
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 1,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "kind": "count"
+            }
+          ],
+          "output_names": [
+            "count(Int64(1))"
+          ],
+          "reduction": {
+            "Reduce": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "NonASAP": {
+        "Aggregate": {
+          "child": 2,
+          "filters": [],
+          "having": null,
+          "measures": [
+            {
+              "k": 3,
+              "kind": "top_k"
+            }
+          ],
+          "output_names": [
+            ""
+          ],
+          "reduction": {
+            "Reduce": []
+          }
+        }
+      }
+    }
+  ]
+}

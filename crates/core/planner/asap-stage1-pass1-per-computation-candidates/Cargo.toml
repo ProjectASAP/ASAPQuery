@@ -1,0 +1,15 @@
+[package]
+name = "asap-stage1-pass1-per-computation-candidates"
+version = "0.1.0"
+edition = "2021"
+
+# Stage 1, Pass 1: the initial candidates of each memo group (exact,
+# exact accumulator, summaries, fused builds). Reads Stage 0's memo through
+# `asap_types::stages`; depends on no other stage crate and on no
+# query-language frontend.
+[dependencies]
+asap-types = { path = "../types" }
+thiserror = "2"
+
+[dev-dependencies]
+asap-types = { path = "../types", features = ["test-support"] }

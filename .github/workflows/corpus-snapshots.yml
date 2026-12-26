@@ -1,0 +1,63 @@
+# Planner snapshots (#941). Nightly rather than per PR: planning the corpus
+# takes minutes on top of a release build.
+name: Corpus snapshots
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # A release build: the corpus queries take minutes in debug. A failure means
+  # a plan changed; the regenerated snapshots are uploaded so an intended
+  # change can be committed without a local rerun.
+  corpus-snapshots:
+    runs-on: ubuntu-latest
+    # Planning takes a few minutes plus the release build; planning has no
+    # time limit.
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: stable
+
+    # Caches the registry and compiled dependencies, keyed per job.
+    - uses: Swatinem/rust-cache@v2
+
+    # For tracing a strict failure that main did not cause to the runner's
+    # hardware or toolchain.
+    - name: Show runner CPU and toolchain
+      run: |
+        lscpu | grep 'Model name' || true
+        rustc --version
+
+    # Strict: a plan that changes at the committed plan's cost fails too
+    # (#1541), so the PR that moves a tie updates the snapshot.
+    - name: Check planner snapshots
+      run: cargo test --release --locked -p asap-planner-cli --test corpus_snapshots -- --include-ignored
+      env:
+        STRICT_SNAPSHOTS: 1
+
+    - name: Upload regenerated snapshots
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: corpus-snapshots
+        path: target/tmp/corpus_snapshots/
+        if-no-files-found: ignore
+
+    - name: Notify Slack
+      if: failure()
+      run: |
+        curl -sf -X POST -H "Content-type: application/json" \
+          -d "{\"text\":\"${SLACK_MENTIONS} ❌ ${GITHUB_REPOSITORY} ${GITHUB_WORKFLOW} failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+          "$SLACK_WEBHOOK_URL"
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        SLACK_MENTIONS: ${{ secrets.SLACK_MENTIONS }}

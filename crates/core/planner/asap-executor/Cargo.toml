@@ -1,0 +1,61 @@
+[package]
+name = "asap-executor"
+version = "0.1.0"
+edition = "2021"
+autotests = false
+
+[dependencies]
+arrow.workspace = true
+ahash.workspace = true
+chrono = { version = "0.4.39", default-features = false, features = ["std"] }
+futures = "0.3"
+planner-types = { package = "asap-types", path = "../types" }
+asap_sketchlib = { workspace = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2"
+regex = "1"
+# PromQL `limit_ratio` samples series by Prometheus' label hash.
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+
+
+[features]
+# Executor internals the Planner's own tests use (the PromQL row encoding,
+# the timing frontier, binding views in a compiled DAG); a deployment
+# runtime does not need them. The view binding reads `asap-types`' test-only
+# DAG accessors.
+test-support = ["planner-types/test-support"]
+
+[dev-dependencies]
+asap-executor = { path = ".", features = ["test-support"] }
+rmp-serde = "1"
+# The planning stages through the facade (a dev-dependency cycle, for
+# integration tests only).
+asap-planner = { path = "../planner" }
+asap-frontend-promql = { path = "../frontend-promql" }
+
+[[test]]
+name = "executor"
+path = "tests/main.rs"
+
+# Each installs a counting #[global_allocator] and asserts peak memory, so it
+# needs a process of its own.
+[[test]]
+name = "aggregate_memory_limit"
+path = "tests/aggregate_memory_limit.rs"
+
+[[test]]
+name = "cheap_measures_memory_limit"
+path = "tests/cheap_measures_memory_limit.rs"
+
+[[test]]
+name = "grouped_limit_memory_limit"
+path = "tests/grouped_limit_memory_limit.rs"
+
+[[test]]
+name = "series_window_memory_limit"
+path = "tests/series_window_memory_limit.rs"
+
+[[test]]
+name = "summary_build_memory_limit"
+path = "tests/summary_build_memory_limit.rs"

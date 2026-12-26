@@ -1,0 +1,49 @@
+[
+ {
+  "name": "flows",
+  "time_index": 0,
+  "columns": [
+   {
+    "name": "ts",
+    "type": "timestamp",
+    "nullable": false
+   },
+   {
+    "name": "host",
+    "type": "utf8",
+    "nullable": false
+   },
+   {
+    "name": "value",
+    "type": "float64",
+    "nullable": false
+   }
+  ]
+ },
+ {
+  "name": "auth",
+  "time_index": 0,
+  "columns": [
+   {
+    "name": "ts",
+    "type": "timestamp",
+    "nullable": false
+   },
+   {
+    "name": "host",
+    "type": "utf8",
+    "nullable": false
+   },
+   {
+    "name": "user",
+    "type": "utf8",
+    "nullable": false
+   },
+   {
+    "name": "value",
+    "type": "float64",
+    "nullable": false
+   }
+  ]
+ }
+]

@@ -1,0 +1,279 @@
+{
+  "deployments": {
+    "raw_retained": [
+      "--deployment-capabilities",
+      "crates/planner-cli/tests/sketch_plan_snapshots/deployments/raw-retained.capabilities.json",
+      "--cost-inputs",
+      "tools/dag-viewer/cost-inputs/aws-fargate-us-east-1.json"
+    ],
+    "mvp": [
+      "--deployment-capabilities",
+      "crates/planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
+      "--cost-inputs",
+      "tools/dag-viewer/cost-inputs/aws-fargate-us-east-1.json"
+    ]
+  },
+  "workloads": [
+    {
+      "id": "shared-quantiles-1h-mvp",
+      "covers": "two queries share one DDSketch pane chain (q0.5 and q0.9 over 1 h)",
+      "workload": "tools/dag-viewer/memo-examples/promql/rangeheavy-t5-q05-q09-1h.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "nested-windows-15m-1h-mvp",
+      "covers": "15 min and 1 h windows share one DDSketch pane chain",
+      "workload": "tools/dag-viewer/memo-examples/promql/rangeheavy-t5-q09-15m-1h.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "ratio-of-quantiles-1h-mvp",
+      "covers": "binary composition q0.9 / q0.5 over 1 h: one DDSketch pane chain, sized for the ratio, answers both quantiles",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/ratio-of-quantiles-1h.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "quantile-single-mvp",
+      "covers": "single quantile with an accuracy target selects a KLL pane chain",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-single.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "quantile-grouped-mvp",
+      "covers": "grouped quantile (avg by region) selects a DDSketch pane chain",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-grouped.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "topk-rate-guarantees-ignored-mvp",
+      "covers": "topk of a rate with guarantees ignored: the exact top-k costs less than a query-time CMS heap",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate.json",
+      "deployment": "mvp",
+      "accuracy_guarantees": "ignored"
+    },
+    {
+      "id": "fuzz-issue903-raw-retained",
+      "covers": "planner_fuzz seed 903: two queries, KLL",
+      "workload": "crates/devtools/tests/planner_fuzz_seeds/issue903.workload.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "random-mixed-seed-862-w02-q2-q7-mvp",
+      "covers": "random-mixed seed-862 workload-02, queries 2 and 7: DDSketch quantile next to a topk increase",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/random-mixed-seed-862-w02-q2-q7.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "random-mixed-seed-862-w01-q3-q8-mvp",
+      "covers": "random-mixed seed-862 workload-01, queries 3 and 8: DDSketch quantile next to a topk rate",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/random-mixed-seed-862-w01-q3-q8.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "random-mixed-seed-862-long-w01-q3-mvp",
+      "covers": "random-mixed seed-862-long workload-01, query 3: DDSketch pane chain",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/random-mixed-seed-862-long-w01-q3.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "quantile-over-time-phase-0-raw-retained",
+      "covers": "two quantiles over the same [5m] window at phase 0: sharing one state between quantiles",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-over-time-phase-0.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "mixed-quantiles-raw-retained",
+      "covers": "five quantiles over [5m], [10m] and instant vectors, by job and by job, host, at 15 s, 60 s and 120 s: mixed windows, groupings and intervals",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/mixed-quantiles.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "chains-10m-5m-3m-3m-raw-retained",
+      "covers": "quantiles over [10m] and [5m] every 5m and [3m] every 3m: chain widths across windows and intervals",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/chains-10m-5m-3m-3m.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "chains-10m-5m-3m-10s-raw-retained",
+      "covers": "as chains-10m-5m-3m-3m with [3m] every 10 s: a fine chain next to coarse ones",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/chains-10m-5m-3m-10s.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "chains-10m-5m-3m-10s-mvp",
+      "covers": "chains-10m-5m-3m-10s with raw data not retained: chains built at ingestion time",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/chains-10m-5m-3m-10s.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "rollup-quantile-nested-labels-raw-retained",
+      "covers": "quantile by (job) and by (job, host): rollup of quantiles across nested labels",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/rollup-quantile-nested-labels.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "rollup-quantile-disjoint-labels-raw-retained",
+      "covers": "quantile by (job) and by (host): rollup of quantiles across disjoint labels",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/rollup-quantile-disjoint-labels.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "rollup-sum-chain-raw-retained",
+      "covers": "sum by (job, host), by (job) and sum: rollups for sums",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/rollup-sum-chain.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "stddev-nested-labels-raw-retained",
+      "covers": "stddev by (job) and by (job, host): rollup for stddev",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/stddev-nested-labels.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "avg-nested-labels-raw-retained",
+      "covers": "avg by (job, host), by (job) and avg: rollups of one sum-and-count (Avg) state",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/avg-nested-labels.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "sql-rollup-quantile-same-window-raw-retained",
+      "covers": "SQL quantile GROUP BY job and job, host over the same 5 min: rollup of quantiles in SQL",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sql-rollup-quantile-same-window.json",
+      "deployment": "raw_retained",
+      "tables": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sql-table-data.tables.json"
+    },
+    {
+      "id": "sql-rollup-quantile-different-windows-raw-retained",
+      "covers": "SQL quantile GROUP BY job over 5 min and job, host over 10 min: rollup across windows (#1282)",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sql-rollup-quantile-different-windows.json",
+      "deployment": "raw_retained",
+      "tables": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sql-table-data.tables.json"
+    },
+    {
+      "id": "sum-avg-over-time-5m-raw-retained",
+      "covers": "sum_over_time and avg_over_time over [5m]: sharing Sum between sum and avg",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sum-avg-over-time-5m.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "sum-5m-avg-10m-over-time-raw-retained",
+      "covers": "sum_over_time [5m] and avg_over_time [10m]: sharing Sum across windows",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sum-5m-avg-10m-over-time.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-5-and-10-raw-retained",
+      "covers": "topk(5) and topk(10) of a selector: top-k reuse",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-5-and-10.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-by-job-and-global-raw-retained",
+      "covers": "topk by (job) and global topk: top-k reuse across groupings",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-by-job-and-global.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-5-and-10-accuracy-raw-retained",
+      "covers": "topk-5-and-10 with an accuracy target: sketches for top-k of a selector",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-5-and-10-accuracy.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-rate-counter-raw-retained",
+      "covers": "topk(5) and topk(10) of a counter rate: top-k reuse over a function",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate-counter.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-sum-count-over-time-raw-retained",
+      "covers": "topk of sum_over_time and of count_over_time: top-k over shared Sum and Count",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-sum-count-over-time.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "topk-sum-count-over-time-accuracy-raw-retained",
+      "covers": "topk-sum-count-over-time with an accuracy target: heavy-hitter sketches for top-k",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-sum-count-over-time-accuracy.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "sum-over-time-two-intervals-raw-retained",
+      "covers": "sum_over_time [10m] every 5m and [5m] every 1m: exact chains across windows and intervals",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sum-over-time-two-intervals.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "distinct-over-time-1pct-raw-retained",
+      "covers": "distinct_over_time [10m] and [5m] at 1 %: distinct-count sketches at a tight target",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/distinct-over-time-1pct.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "distinct-over-time-5pct-raw-retained",
+      "covers": "distinct_over_time [10m] and [5m] at 5 %: distinct-count sketches shared across windows",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/distinct-over-time-5pct.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "entropy-over-time-raw-retained",
+      "covers": "entropy_over_time with an accuracy target: entropy sketches",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/entropy-over-time.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "quantile-phase-0-and-30s-raw-retained",
+      "covers": "quantiles every 1m at phase 0 and 30 s: chains across evaluation phases",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-phase-0-and-30s.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "quantile-7m-every-5m-raw-retained",
+      "covers": "quantile_over_time [7m] every 5m: a window that is not a multiple of the interval",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-7m-every-5m.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "quantile-two-targets-raw-retained",
+      "covers": "one quantile at 1 % and 5 %: one query with two accuracy targets",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-two-targets.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "distinct-two-forms-raw-retained",
+      "covers": "distinct_over_time and count(count_values): two forms of a distinct count",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/distinct-two-forms.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "entropy-and-distinct-raw-retained",
+      "covers": "entropy_over_time and distinct_over_time: one sketch for both",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/entropy-and-distinct.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "quantile-exact-raw-retained",
+      "covers": "quantile_over_time without an accuracy target",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/quantile-exact.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "sign-unknown-raw-retained",
+      "covers": "quantile and topk of sum_over_time at 5 %, value sign unknown",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sign-unknown.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "sign-non-negative-raw-retained",
+      "covers": "as sign-unknown with the value declared non-negative: sketches that need a value sign",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/sign-non-negative.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "avg-of-avg-over-time-1h-mvp",
+      "covers": "avg by (job) of avg_over_time over [1h], no raw samples: each mean reads one sum-and-count state",
+      "workload": "crates/planner-cli/tests/sketch_plan_snapshots/workloads/avg-of-avg-over-time-1h.json",
+      "deployment": "mvp"
+    }
+  ]
+}

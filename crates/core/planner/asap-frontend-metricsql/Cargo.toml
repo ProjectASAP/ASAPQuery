@@ -1,0 +1,29 @@
+[package]
+name = "asap-frontend-metricsql"
+autotests = false
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+asap-types = { path = "../types" }
+asap-frontend-common = { path = "../frontend-common" }
+metricsql_parser = { path = "../metricsql-parser-vendored" }
+thiserror = "2"
+
+[features]
+# Exposes `test_support` (parsing, printing and single-query lowering) to
+# tests; production lowers whole workloads.
+test-support = []
+
+[[test]]
+name = "metricsql"
+path = "tests/main.rs"
+
+# Reads a corpus kept outside this repository (`$ASAP_EXTERNAL_CORPUS_DIR`).
+[[test]]
+name = "external_corpus"
+path = "tests/lowering_corpora/external_corpus/external_corpus.rs"
+
+[dev-dependencies]
+asap-types = { path = "../types", features = ["test-support"] }
+asap-frontend-metricsql = { path = ".", features = ["test-support"] }

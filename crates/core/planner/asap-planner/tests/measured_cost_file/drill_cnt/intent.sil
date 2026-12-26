@@ -1,0 +1,6 @@
+INTENT drill_cnt EVERY 10s;
+q1: ($Y, _) := SELECT host, count(*) AS c FROM flows WHERE ts > $now - INTERVAL '1 hour' GROUP BY host ORDER BY c DESC LIMIT 10
+    REQUIRE ERROR rel <= 0.05 DELTA 0.05, LATENCY <= 1000ms;
+q2: SELECT user, count(*) AS c FROM auth WHERE host IN $Y AND ts > $now - INTERVAL '10 minutes' GROUP BY user
+    REQUIRE ERROR rel <= 0.05 DELTA 0.05, LATENCY <= 1000ms;
+GROUP (q1, q2) LATENCY <= 2000ms;
