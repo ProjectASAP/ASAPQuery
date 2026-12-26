@@ -340,7 +340,8 @@ impl CollectorViews {
                     .snapshot_accumulator();
             // An order-sensitive state (a counter's, an instant rate's) is
             // not merged from collector partials.
-            if asap_common::holds_order_sensitive_state(&node.output_schema) {
+            if asap_executor::planner::ir::schema::holds_order_sensitive_state(&node.output_schema)
+            {
                 return Err(fail(format!(
                     "its {summary_type:?} state depends on sample order"
                 )));
@@ -704,7 +705,7 @@ pub(crate) mod tests {
     fn tasks_of(
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
         collector: &CollectorViewOptions,
-    ) -> Vec<asap_common::IngestTask> {
+    ) -> Vec<asap_executor::planner::plan::parallelism_plan::IngestTask> {
         let inputs = asap_parallelism_planner::ParallelismInputs {
             collector_views: collector.views.clone(),
             ..Default::default()

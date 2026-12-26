@@ -11,27 +11,30 @@
 //! server's flags, and no rule reads a cost. Where ASAPPlanner's operator
 //! mergeability ([`mergeability`]) gives the same answer as those rules, the
 //! rule asks it; the other operators keep the rule they had (listed at
-//! [`asap_common::computes_each_series_alone`],
-//! [`asap_common::carries_state_across_windows`] and
+//! [`computes_each_series_alone`],
+//! [`carries_state_across_windows`] and
 //! [`holds_order_sensitive_state`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use asap_common::{
-    carries_state_across_windows, computes_each_series_alone, shareable_at_query_time, BuildTiming,
-    DagInputs, DataParallelism, IngestParallelism, IngestTask, ParallelismPlan, QueryParallelism,
-    QueryRun, QueryTask,
-};
 use asap_planner::InstallablePlan;
 use asap_types::ir::operator::arguments::Source;
+use asap_types::ir::operator::parallel_execution::{
+    carries_state_across_windows, computes_each_series_alone,
+};
 use asap_types::ir::operator::{mergeability, Mergeability, NotMergeableReason, PartitionKey};
 use asap_types::ir::schema::Schema;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView,
 };
+use asap_types::plan::parallelism_plan::{
+    BuildTiming, DataParallelism, IngestParallelism, IngestTask, ParallelismPlan, QueryParallelism,
+    QueryTask,
+};
 use asap_types::plan::physical_asap_dag::{
-    PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
+    shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
+    QueryRun,
 };
 use asap_types::plan::time_window::{windows_computed_from, TimeWindow};
 
@@ -321,7 +324,7 @@ fn task(
     };
     let (built, data_parallelism, reason) = if from_collector {
         (
-            BuildTiming::ByCollector,
+            BuildTiming::BySource,
             DataParallelism::None,
             "built by the collector".to_string(),
         )
@@ -395,7 +398,7 @@ fn scans_exactly_its_window(index: &DagIndex, group: &IngestionRefreshGroup) -> 
 /// computed again from raw samples when late ones come. For a summary
 /// state's build or wider window, ASAPPlanner's mergeability by time
 /// (`NotMergeable { OrderSensitive }`: a counter or instant-rate state).
-/// For every other operator, [`asap_common::holds_order_sensitive_state`] of its
+/// For every other operator, [`asap_types::ir::schema::holds_order_sensitive_state`] of its
 /// output schema, as before, where mergeability differs: it calls a
 /// `Filter`, `TimeRange` or `TimeShift` over such states, or a rollup
 /// `SummaryMerge` of them, not order-sensitive, and a plain per-series
@@ -412,7 +415,7 @@ fn holds_order_sensitive_state(operator: &Operator<PhysicalASAPNodeId>, schema: 
                 reason: NotMergeableReason::OrderSensitive
             }
         ),
-        _ => asap_common::holds_order_sensitive_state(schema),
+        _ => asap_types::ir::schema::holds_order_sensitive_state(schema),
     }
 }
 
@@ -890,7 +893,7 @@ mod tests {
         };
         let tasks = plan_parallelism(&plan, &inputs).unwrap().ingest.tasks;
         assert_eq!(tasks[0].views, [view]);
-        assert_eq!(tasks[0].built, BuildTiming::ByCollector);
+        assert_eq!(tasks[0].built, BuildTiming::BySource);
         assert_eq!(tasks[0].data_parallelism, DataParallelism::None);
 
         let inputs = ParallelismInputs {

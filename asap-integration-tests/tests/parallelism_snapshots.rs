@@ -42,13 +42,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asap_data_plane_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
-use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
-// The `common` crate, not this test's `mod common`.
-use ::asap_common::{BuildTiming, DataParallelism, IngestParallelism};
+use asap_executor::planner::plan::parallelism_plan::{
+    BuildTiming, DataParallelism, IngestParallelism,
+};
 use asap_ingest_engine::CollectorViewOptions;
 use asap_parallelism_planner::{
     plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs,
 };
+use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
 use serde_json::{json, Value};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -666,7 +667,7 @@ fn planned_ingest(
             DataParallelism::BySeries { .. } | DataParallelism::None => "no data parallelism".into(),
         };
         let built = match task.built {
-            BuildTiming::ByCollector => "by the collector".to_string(),
+            BuildTiming::BySource => "by the collector".to_string(),
             BuildTiming::AsSamplesArrive => "as samples arrive".to_string(),
             BuildTiming::WhenWindowCloses if config.build_as_samples_arrive => {
                 format!("when the window closes ({})", task.reason)

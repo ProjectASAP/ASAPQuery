@@ -58,3 +58,24 @@ fn schema_serde_roundtrip() {
 fn schema_without_fields_is_rejected() {
     assert!(serde_json::from_str::<Schema>(r#"{"closed":true}"#).is_err());
 }
+
+#[test]
+fn counter_and_irate_states_are_order_sensitive_and_no_other_is() {
+    let holds =
+        |dtype| holds_order_sensitive_state(&Schema::new(vec![Field::new("state", dtype, false)]));
+    let exact = |kind, params| FieldDataType::ExactAggregate(kind, params);
+    assert!(holds(exact(ExactKind::Counter, ExactParams::Counter)));
+    assert!(holds(exact(ExactKind::IRate, ExactParams::IRate)));
+    for (kind, params) in [
+        (ExactKind::Sum, ExactParams::Sum),
+        (ExactKind::Count, ExactParams::Count),
+        (ExactKind::Min, ExactParams::Min),
+        (ExactKind::Max, ExactParams::Max),
+        (ExactKind::Last, ExactParams::Last),
+        (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
+        (ExactKind::Avg, ExactParams::Avg),
+    ] {
+        assert!(!holds(exact(kind, params)), "{kind:?}");
+    }
+    assert!(!holds(FieldDataType::Sketch(SketchAlgorithm::KLL)));
+}

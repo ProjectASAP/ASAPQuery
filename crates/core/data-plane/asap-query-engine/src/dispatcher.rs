@@ -11,8 +11,8 @@
 
 use std::sync::OnceLock;
 
-use asap_common::{InstallError, InstalledPlan, PlanId};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_storage_engine::Snapshots;
 
 use crate::sql_window::WindowedSql;

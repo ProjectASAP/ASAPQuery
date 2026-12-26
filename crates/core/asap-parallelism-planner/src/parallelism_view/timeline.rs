@@ -36,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
+use asap_types::plan::parallelism_plan::BuildTiming;
 use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
 use serde::{Deserialize, Serialize};
 
@@ -102,7 +103,10 @@ pub struct WindowMark {
 #[serde(rename_all = "snake_case")]
 pub enum ThreadPool {
     IngestShards,
-    Collector,
+    /// The source that builds views before ingest (the collector). JSON
+    /// `collector` (the view format's name).
+    #[serde(rename = "collector")]
+    Source,
     CloseTimeWorkers,
     QueryWorkers,
 }
@@ -136,8 +140,10 @@ pub enum BarKind {
     /// on the same thread (drawn right after; the window itself closes
     /// later).
     NextWindowRun,
-    /// The collector building a task's window.
-    ByCollector,
+    /// The source (the collector) building a task's window. JSON
+    /// `by_collector` (the view format's name).
+    #[serde(rename = "by_collector")]
+    BySource,
     /// A query's run at one evaluation time.
     QueryRun,
     /// A shared task, computed once by the first run reading it.
@@ -156,7 +162,7 @@ impl BarKind {
         BarKind::AsSamplesArrive,
         BarKind::WhenWindowCloses,
         BarKind::NextWindowRun,
-        BarKind::ByCollector,
+        BarKind::BySource,
         BarKind::QueryRun,
         BarKind::SharedRun,
         BarKind::Waiting,
@@ -168,12 +174,10 @@ impl BarKind {
     /// A range step keeps its query task's border.
     pub fn legend(self) -> LegendKey {
         match self {
-            BarKind::AsSamplesArrive => LegendKey::Built(asap_common::BuildTiming::AsSamplesArrive),
-            BarKind::WhenWindowCloses => {
-                LegendKey::Built(asap_common::BuildTiming::WhenWindowCloses)
-            }
+            BarKind::AsSamplesArrive => LegendKey::Built(BuildTiming::AsSamplesArrive),
+            BarKind::WhenWindowCloses => LegendKey::Built(BuildTiming::WhenWindowCloses),
             BarKind::NextWindowRun => LegendKey::NextWindowRun,
-            BarKind::ByCollector => LegendKey::Built(asap_common::BuildTiming::ByCollector),
+            BarKind::BySource => LegendKey::Built(BuildTiming::BySource),
             BarKind::QueryRun | BarKind::RangeSteps => LegendKey::QueryRun,
             BarKind::SharedRun => LegendKey::SharedRun,
             BarKind::Waiting => LegendKey::Waiting,
@@ -619,7 +623,7 @@ pub(super) fn timeline(
 
     // ── Built as samples arrive, and by the collector: whole windows ────
     let mut shard_tracks = 0;
-    let mut collector_tracks = 0;
+    let mut source_tracks = 0;
     for task in &ingest.tasks {
         let (pool, kind, track) = match task.built {
             Some(BuiltView::AsSamplesArrive) => {
@@ -630,13 +634,9 @@ pub(super) fn timeline(
                     shard_tracks - 1,
                 )
             }
-            Some(BuiltView::ByCollector) => {
-                collector_tracks += 1;
-                (
-                    ThreadPool::Collector,
-                    BarKind::ByCollector,
-                    collector_tracks - 1,
-                )
+            Some(BuiltView::BySource) => {
+                source_tracks += 1;
+                (ThreadPool::Source, BarKind::BySource, source_tracks - 1)
             }
             _ => continue,
         };
@@ -663,7 +663,7 @@ pub(super) fn timeline(
                 bar.track = track;
                 bar.window = Some(window.clone());
                 let what = match kind {
-                    BarKind::ByCollector => "built by the collector",
+                    BarKind::BySource => "built by the collector",
                     _ => "append + update",
                 };
                 if copies > 1 {
@@ -1322,8 +1322,8 @@ pub(super) fn timeline(
         }
     }
     let mut pools = vec![(ThreadPool::IngestShards, ingest.shards.max(1), shard_tracks)];
-    if collector_tracks > 0 {
-        pools.push((ThreadPool::Collector, 1, collector_tracks));
+    if source_tracks > 0 {
+        pools.push((ThreadPool::Source, 1, source_tracks));
     }
     pools.push((ThreadPool::CloseTimeWorkers, workers, 1));
     pools.push((ThreadPool::QueryWorkers, query_workers, 1));
@@ -1521,12 +1521,12 @@ pub(super) fn timeline(
 fn thread_label(pool: ThreadPool, first: u32, last: u32) -> String {
     let (one, many) = match pool {
         ThreadPool::IngestShards => ("shard", "shards"),
-        ThreadPool::Collector => ("collector", "collector"),
+        ThreadPool::Source => ("collector", "collector"),
         ThreadPool::CloseTimeWorkers => ("close-time worker", "close-time workers"),
         ThreadPool::QueryWorkers => ("query worker", "query workers"),
     };
     match (pool, first == last) {
-        (ThreadPool::Collector, _) => "collector (outside)".to_string(),
+        (ThreadPool::Source, _) => "collector (outside)".to_string(),
         (_, true) => format!("{one} {first}"),
         _ => format!("{many} {first}–{last} (×{})", last - first + 1),
     }

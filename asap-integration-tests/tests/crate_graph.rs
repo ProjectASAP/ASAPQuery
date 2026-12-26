@@ -37,7 +37,8 @@
 //! and `asap-types` from outside the workspace).
 //!
 //! **Data plane → planner** ([`data_plane_to_planner_rule_violated`]): every
-//! data-plane crate may depend on `asap-types` and `asap-executor`; only
+//! data-plane crate may depend on `asap-types` and `asap-executor`
+//! (`asap-installed-plan` on `asap-types` only); only
 //! `asap-data-plane-server`, the binaries, the integration tests and the examples
 //! on the facade, and the engines and the storage engine in tests only; no
 //! data-plane crate on any other planner crate.
@@ -45,31 +46,33 @@
 //! **Inside the data plane** ([`data_plane_rule_violated`], unchanged from
 //! ASAPQuery-backend):
 //!
-//! - **leaves**: `asap-common` (the types with no single owner) and
-//!   `asap-self-instrumentation` (the data plane's measurements of itself) depend
-//!   on no data-plane crate;
+//! - **leaves**: `asap-installed-plan` (the plan the engines install: the
+//!   planner's plan, its id and its parallelism plan; it depends only on
+//!   `asap-types`) and `asap-self-instrumentation` (the data plane's
+//!   measurements of itself) depend on no data-plane crate;
 //! - **ingestion adapters** (role `ingestion_adapter`, `crates/adapters/asap-ingest-*`)
-//!   depend on `asap-common`, on `asap-ingest-engine` (the ingest boundary, and the
+//!   depend on `asap-ingest-engine` (the ingest boundary, and the
 //!   installed engine their routes hand requests to), on
 //!   `asap-self-instrumentation` (their decode time) and on
 //!   `asap-ingest-prometheus-remote-write` (the shared protobuf wire decoding and
 //!   Remote Write replies);
 //! - **query adapters** (role `query_adapter`, `crates/adapters/asap-query-*`)
-//!   depend on `asap-common` and on `asap-query-engine` (the query boundary, and the
-//!   engine their routes answer through);
-//! - the **storage engine** (`asap-storage-engine`) depends on `asap-common` and
+//!   depend on `asap-query-engine` (the query boundary, and the engine their
+//!   routes answer through);
+//! - the **storage engine** (`asap-storage-engine`) depends on
 //!   `asap-self-instrumentation`;
 //! - the **engines** (the ingest engine `asap-ingest-engine` and the query
-//!   engine `asap-query-engine`) depend on `asap-common`, `asap-self-instrumentation` and
-//!   `asap-storage-engine`, never on each other or on an adapter. Each depends on
+//!   engine `asap-query-engine`) depend on `asap-installed-plan`,
+//!   `asap-self-instrumentation` and `asap-storage-engine`, never on each
+//!   other or on an adapter. Each depends on
 //!   `asap-self-instrumentation` directly, not through `asap-storage-engine`; an edge
 //!   to `asap-storage-engine` comes from real store reads or writes;
 //! - the **parallelism planner** (`asap-parallelism-planner`, until it moves into
-//!   the planner) depends on `asap-common`;
+//!   the planner) depends on no data-plane crate;
 //! - the **data plane server** (`asap-data-plane-server`: the server's flags,
 //!   startup, install and routes, short of binding its ports) depends on
-//!   every library crate: `asap-common`, `asap-self-instrumentation`, the engines, the
-//!   adapters and `asap-parallelism-planner`;
+//!   every library crate: `asap-installed-plan`, `asap-self-instrumentation`, the
+//!   engines, the adapters and `asap-parallelism-planner`;
 //! - the **binaries** (`bins/*`: `asapdb-server`, which binds and serves,
 //!   and `asapdb-cli`, the data plane's command line), the **integration
 //!   tests** (`asap-integration-tests`) and the **examples** (`asap-examples`) may
@@ -119,8 +122,8 @@ enum Role {
     PlannerUnrestricted,
 
     // The data plane.
-    /// `asap-common`, a leaf: the types with no single owner.
-    Common,
+    /// `asap-installed-plan`, a leaf over `asap-types`: the plan the engines install.
+    InstalledPlan,
     /// `asap-self-instrumentation`, a leaf: the data plane's measurements of itself.
     SelfInstrumentation,
     /// `ingestion_adapter`: a protocol in `crates/adapters/asap-ingest-*`.
@@ -185,7 +188,7 @@ fn role_of(name: &str) -> Option<Role> {
         "asap-executor" => Role::PlannerRuntime,
         "asap-planner-cli" => Role::PlannerCli,
         "asap-devtools" | "asap-planner-integration-tests" => Role::PlannerUnrestricted,
-        "asap-common" => Role::Common,
+        "asap-installed-plan" => Role::InstalledPlan,
         "asap-self-instrumentation" => Role::SelfInstrumentation,
         "asap-ingest-prometheus-remote-write"
         | "asap-ingest-victoriametrics-remote-write"
@@ -257,6 +260,8 @@ fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str
 fn data_plane_to_planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str> {
     use Role::*;
     match (from, to) {
+        (InstalledPlan, PlannerTypes) => None,
+        (InstalledPlan, _) => Some("asap-installed-plan depends only on asap-types"),
         (_, PlannerTypes | PlannerRuntime) => None,
         (DataPlaneServer | Bin | IntegrationTests | Examples, PlannerFacade) => None,
         (Engine | StorageEngine, PlannerFacade) if dev => None,
@@ -298,34 +303,29 @@ fn data_plane_rule_violated(
             "only the binaries, asap-data-plane-server and the tests of the engines use \
              asap-parallelism-planner",
         ),
-        (Common | SelfInstrumentation, _) => {
-            Some("asap-common and asap-self-instrumentation are leaves: no data-plane dependency")
-        }
-        (IngestionAdapter, Common | SelfInstrumentation) => None,
+        (InstalledPlan | SelfInstrumentation, _) => Some(
+            "asap-installed-plan and asap-self-instrumentation are leaves: \
+             no data-plane dependency",
+        ),
+        (IngestionAdapter, SelfInstrumentation) => None,
         (IngestionAdapter, Engine) if to.0 == "asap-ingest-engine" => None,
         (IngestionAdapter, IngestionAdapter) if to.0 == REMOTE_WRITE_ADAPTER => None,
         (IngestionAdapter, _) => Some(
-            "an ingestion adapter depends only on asap-common, asap-ingest-engine, \
+            "an ingestion adapter depends only on asap-ingest-engine, \
              asap-self-instrumentation and asap-ingest-prometheus-remote-write (its wire \
              decoding and replies)",
         ),
-        (QueryAdapter, Common) => None,
         (QueryAdapter, Engine) if to.0 == "asap-query-engine" => None,
-        (QueryAdapter, _) => {
-            Some("a query adapter depends only on asap-common and asap-query-engine")
-        }
-        (StorageEngine, Common | SelfInstrumentation) => None,
-        (StorageEngine, _) => {
-            Some("asap-storage-engine depends only on asap-common and asap-self-instrumentation")
-        }
+        (QueryAdapter, _) => Some("a query adapter depends only on asap-query-engine"),
+        (StorageEngine, SelfInstrumentation) => None,
+        (StorageEngine, _) => Some("asap-storage-engine depends only on asap-self-instrumentation"),
         (Engine, Engine) => Some("the two engines never depend on each other"),
-        (Engine, Common | SelfInstrumentation | StorageEngine) => None,
+        (Engine, InstalledPlan | SelfInstrumentation | StorageEngine) => None,
         (Engine, _) => Some(
-            "an engine depends only on asap-common, asap-self-instrumentation and \
-                 asap-storage-engine",
+            "an engine depends only on asap-installed-plan, asap-self-instrumentation and \
+             asap-storage-engine",
         ),
-        (ParallelismPlanner, Common) => None,
-        (ParallelismPlanner, _) => Some("asap-parallelism-planner depends only on asap-common"),
+        (ParallelismPlanner, _) => Some("asap-parallelism-planner depends on no data-plane crate"),
         _ => unreachable!("data_plane_rule_violated is called for data-plane crates only"),
     }
 }
@@ -345,7 +345,7 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
         // The executor's kernels and the planner's sketch models; the
         // collector contract is the data plane's, never the planner's.
         role if role.is_planner() => &["asap_sketchlib"],
-        Role::Common | Role::SelfInstrumentation | Role::QueryAdapter => &[],
+        Role::InstalledPlan | Role::SelfInstrumentation | Role::QueryAdapter => &[],
         // The OTLP adapter labels points by the rules it shares with the
         // collector and finds view metrics by the shared key names; those
         // carry no planner types.
@@ -605,14 +605,16 @@ fn checker_rejects_a_planner_crate_outside_the_planner_folder() {
         {"name": "asap-types", "manifest_path": "/w/crates/core/planner/asap-types/Cargo.toml"},
         // Forbidden: a planner crate outside the folder, a data-plane crate in it.
         {"name": "asap-cost", "manifest_path": "/w/crates/asap-cost/Cargo.toml"},
-        {"name": "asap-common", "manifest_path": "/w/crates/core/planner/asap-common/Cargo.toml"},
+        {"name": "asap-installed-plan",
+         "manifest_path": "/w/crates/core/planner/asap-installed-plan/Cargo.toml"},
     ]});
     assert_eq!(
         planner_folder_violations(&metadata),
         vec![
             "package `asap-cost` has a planner role but is not under crates/core/planner"
                 .to_string(),
-            "package `asap-common` is under crates/core/planner without a planner role".to_string(),
+            "package `asap-installed-plan` is under crates/core/planner without a planner role"
+                .to_string(),
         ]
     );
 }
@@ -708,8 +710,8 @@ fn package(name: &str, deps: &[&str], dev_deps: &[&str]) -> Value {
 #[test]
 fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
     let metadata = serde_json::json!({"packages": [
-        package("asap-common", &[], &[]),
-        package("asap-storage-engine", &["asap-common"], &[]),
+        package("asap-installed-plan", &[], &[]),
+        package("asap-storage-engine", &[], &[]),
         package("asap-query-engine", &["asap-storage-engine"], &[]),
         // Forbidden: the ingest engine on the query engine.
         package("asap-ingest-engine", &["asap-storage-engine", "asap-query-engine"], &[]),
@@ -717,7 +719,7 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
         // asap-storage-engine.
         package(
             "asap-query-prometheus-http",
-            &["asap-common", "asap-query-engine", "asap-storage-engine"],
+            &["asap-query-engine", "asap-storage-engine"],
             &[],
         ),
     ]});
@@ -728,7 +730,7 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
              the two engines never depend on each other"
                 .to_string(),
             "forbidden [dependencies] edge asap-query-prometheus-http -> asap-storage-engine: \
-             a query adapter depends only on asap-common and asap-query-engine"
+             a query adapter depends only on asap-query-engine"
                 .to_string(),
         ]
     );
@@ -737,9 +739,9 @@ fn checker_rejects_an_engine_on_the_other_engine_and_an_adapter_on_storage() {
 #[test]
 fn checker_allows_ingestion_adapters_their_engine_and_the_shared_decoding() {
     let metadata = serde_json::json!({"packages": [
-        package("asap-common", &[], &[]),
-        package("asap-ingest-engine", &["asap-common"], &[]),
-        package("asap-query-engine", &["asap-common"], &[]),
+        package("asap-installed-plan", &[], &[]),
+        package("asap-ingest-engine", &["asap-installed-plan"], &[]),
+        package("asap-query-engine", &["asap-installed-plan"], &[]),
         package("asap-ingest-prometheus-remote-write", &["asap-ingest-engine"], &[]),
         package(
             "asap-ingest-victoriametrics-remote-write",
@@ -759,12 +761,12 @@ fn checker_allows_ingestion_adapters_their_engine_and_the_shared_decoding() {
         vec![
             "forbidden [dependencies] edge asap-ingest-file -> \
              asap-ingest-victoriametrics-remote-write: \
-             an ingestion adapter depends only on asap-common, asap-ingest-engine, \
+             an ingestion adapter depends only on asap-ingest-engine, \
              asap-self-instrumentation and asap-ingest-prometheus-remote-write (its wire \
              decoding and replies)"
                 .to_string(),
             "forbidden [dependencies] edge asap-ingest-file -> asap-query-engine: \
-             an ingestion adapter depends only on asap-common, asap-ingest-engine, \
+             an ingestion adapter depends only on asap-ingest-engine, \
              asap-self-instrumentation and asap-ingest-prometheus-remote-write (its wire \
              decoding and replies)"
                 .to_string(),
@@ -779,23 +781,27 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
         package("asap-executor", &["asap-types"], &[]),
         package("asap-stage0-memo", &["asap-types"], &[]),
         package("asap-planner", &["asap-types", "asap-executor", "asap-stage0-memo"], &[]),
-        // Allowed: asap-common on asap-types; external crates are not checked.
-        package("asap-common", &["asap-types", "serde"], &[]),
-        package("asap-parallelism-planner", &["asap-common"], &[]),
+        // Allowed: asap-installed-plan on asap-types; external crates are not checked.
+        package("asap-installed-plan", &["asap-types", "serde"], &[]),
+        package("asap-parallelism-planner", &[], &[]),
         // Allowed: engine tests plan through the facade and
         // asap-parallelism-planner and use any pinned crate; the server library
         // uses the facade.
         package(
             "asap-query-engine",
-            &["asap-common", "asap-executor"],
+            &["asap-installed-plan", "asap-executor"],
             &["asap-planner", "asap-parallelism-planner", "asap_sketchlib"],
         ),
-        package("asap-data-plane-server", &["asap-common", "asap-executor", "asap-planner"], &[]),
+        package(
+            "asap-data-plane-server",
+            &["asap-installed-plan", "asap-executor", "asap-planner"],
+            &[],
+        ),
         // Forbidden: a query adapter on the facade, on a stage crate, and its
         // tests on asap-parallelism-planner.
         package(
             "asap-query-clickhouse-http",
-            &["asap-common", "asap-planner", "asap-stage0-memo"],
+            &["asap-planner", "asap-stage0-memo"],
             &["asap-parallelism-planner"],
         ),
     ]});
@@ -823,24 +829,28 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
 #[test]
 fn checker_keeps_the_planner_a_standalone_library() {
     let metadata = serde_json::json!({"packages": [
-        package("asap-common", &[], &[]),
+        package("asap-installed-plan", &[], &[]),
         package("asap-types", &[], &[]),
         // Forbidden: a planner crate on a data-plane crate, in tests too, and
         // on the collector contract.
-        package("asap-executor", &["asap-types", "asap-common", "asap-collector-contract"], &[]),
-        package("asap-devtools", &["asap-types", "asap_sketchlib"], &["asap-common"]),
+        package(
+            "asap-executor",
+            &["asap-types", "asap-installed-plan", "asap-collector-contract"],
+            &[],
+        ),
+        package("asap-devtools", &["asap-types", "asap_sketchlib"], &["asap-installed-plan"]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge asap-executor -> asap-common: \
+            "forbidden [dependencies] edge asap-executor -> asap-installed-plan: \
              the planner stays a standalone library: no crate under crates/core/planner \
              depends on a crate outside it"
                 .to_string(),
             "forbidden [dependencies] edge asap-executor -> asap-collector-contract: \
              only the crates that need a pinned external crate use it"
                 .to_string(),
-            "forbidden [dev-dependencies] edge asap-devtools -> asap-common: \
+            "forbidden [dev-dependencies] edge asap-devtools -> asap-installed-plan: \
              the planner stays a standalone library: no crate under crates/core/planner \
              depends on a crate outside it"
                 .to_string(),
@@ -946,11 +956,11 @@ fn checker_rejects_shared_model_edges_and_the_cli_under_the_facade() {
 #[test]
 fn checker_rejects_an_unclassified_crate_and_a_stale_exception() {
     let metadata = serde_json::json!({"packages": [
-        package("asap-common", &["asap_sketchlib"], &[]),
+        package("asap-installed-plan", &["asap_sketchlib"], &[]),
         package("new-crate", &[], &[]),
     ]});
     let exceptions = [
-        ("asap-common", "asap_sketchlib"),
+        ("asap-installed-plan", "asap_sketchlib"),
         ("asap-storage-engine", "asap_sketchlib"),
     ];
     assert_eq!(
@@ -969,16 +979,16 @@ fn checker_rejects_an_unclassified_crate_and_a_stale_exception() {
 #[test]
 fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_library() {
     let metadata = serde_json::json!({"packages": [
-        package("asap-common", &[], &[]),
-        package("asap-query-engine", &["asap-common"], &[]),
-        package("asap-query-prometheus-http", &["asap-common", "asap-query-engine"], &[]),
-        package("asap-parallelism-planner", &["asap-common"], &[]),
+        package("asap-installed-plan", &[], &[]),
+        package("asap-query-engine", &["asap-installed-plan"], &[]),
+        package("asap-query-prometheus-http", &["asap-query-engine"], &[]),
+        package("asap-parallelism-planner", &[], &[]),
         // Allowed: the server library on every library crate; the binaries,
         // the integration tests and the examples on it.
         package(
             "asap-data-plane-server",
             &[
-                "asap-common",
+                "asap-installed-plan",
                 "asap-query-engine",
                 "asap-query-prometheus-http",
                 "asap-parallelism-planner",
@@ -1003,7 +1013,7 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
                 "asap-parallelism-planner",
             ],
         ),
-        package("asap-examples", &["asap-common", "asap-data-plane-server"], &[]),
+        package("asap-examples", &["asap-installed-plan", "asap-data-plane-server"], &[]),
         // Forbidden: an adapter on a binary, on the server library and on
         // the examples.
         package(
@@ -1029,6 +1039,34 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
                 .to_string(),
             "forbidden [dependencies] edge asap-query-clickhouse-http -> asap-examples: \
              no crate depends on asap-examples"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn checker_keeps_asap_installed_plan_on_asap_types_only() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        package("asap-executor", &["asap-types"], &[]),
+        package("asap-self-instrumentation", &[], &[]),
+        // Allowed: asap-types. Forbidden: the executor (which every other
+        // data-plane crate may use) and a data-plane crate.
+        package(
+            "asap-installed-plan",
+            &["asap-types", "asap-executor", "asap-self-instrumentation"],
+            &[],
+        ),
+    ]});
+    assert_eq!(
+        crate_graph_violations(&metadata, &[]),
+        vec![
+            "forbidden [dependencies] edge asap-installed-plan -> asap-executor: \
+             asap-installed-plan depends only on asap-types"
+                .to_string(),
+            "forbidden [dependencies] edge asap-installed-plan -> asap-self-instrumentation: \
+             asap-installed-plan and asap-self-instrumentation are leaves: \
+             no data-plane dependency"
                 .to_string(),
         ]
     );
