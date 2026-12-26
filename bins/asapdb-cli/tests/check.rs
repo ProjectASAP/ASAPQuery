@@ -3,7 +3,9 @@
 //! hand-edited plan, a hand-edited collector-views file the parallelism
 //! plan or the ingest engine refuses, the dry run, the view directory,
 //! `--no-forward`) exit non-zero with the server's message, compared with
-//! the server's own for the startup steps.
+//! the server's own for the startup steps. And the collector-views file
+//! `asapdb-cli plan --emit-collector-views` writes is the golden one
+//! ([`collector_views_file_matches_the_golden_file`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -16,6 +18,10 @@ use serde_json::Value;
 /// DDSketch view the collector can build), and another workload.
 const WORKLOAD: &str = "asap-integration-tests/tests/workloads/sketch-plan-quantile-single.json";
 const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
+/// The parallelism viewer's example workload: two PromQL queries over a
+/// gauge and a counter, the golden collector-views file's workload.
+const PARALLELISM_EXAMPLE: &str =
+    "crates/core/asap-parallelism-planner/tests/data/parallelism-example.json";
 /// Today's collector's capabilities.
 const COLLECTOR_CAPABILITIES: &str =
     "crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json";
@@ -48,11 +54,17 @@ fn text(bytes: &[u8]) -> String {
 
 /// `dir/plan.json`, planned from [`WORKLOAD`] by `asapdb-cli plan`.
 fn plan_file(dir: &Path) -> PathBuf {
+    plan_file_of(dir, WORKLOAD)
+}
+
+/// `dir/plan.json`, planned from the workload at `workload` (a repository
+/// path) by `asapdb-cli plan`.
+fn plan_file_of(dir: &Path, workload: &str) -> PathBuf {
     let plan = dir.join("plan.json");
     let output = cli(&[
         "plan",
         "--workload",
-        repo(WORKLOAD).to_str().unwrap(),
+        repo(workload).to_str().unwrap(),
         "--out",
         plan.to_str().unwrap(),
     ]);
@@ -63,16 +75,23 @@ fn plan_file(dir: &Path) -> PathBuf {
 /// `dir/collector-views.json`, written for `plan` from
 /// [`COLLECTOR_CAPABILITIES`] by `asapdb-cli plan --plan`.
 fn collector_views_file(dir: &Path, plan: &Path) -> PathBuf {
+    collector_views_file_with(dir, plan, &[])
+}
+
+/// [`collector_views_file`] with `more` arguments to `asapdb-cli plan`.
+fn collector_views_file_with(dir: &Path, plan: &Path, more: &[&str]) -> PathBuf {
     let views = dir.join("collector-views.json");
-    let output = cli(&[
+    let capabilities = repo(COLLECTOR_CAPABILITIES);
+    let args = [
         "plan",
         "--plan",
         plan.to_str().unwrap(),
         "--collector-capabilities",
-        repo(COLLECTOR_CAPABILITIES).to_str().unwrap(),
+        capabilities.to_str().unwrap(),
         "--emit-collector-views",
         views.to_str().unwrap(),
-    ]);
+    ];
+    let output = cli(&[&args[..], more].concat());
     assert!(output.status.success(), "{}", text(&output.stderr));
     views
 }
@@ -466,4 +485,67 @@ fn check_and_the_server_refuse_a_command_line_alike() {
         std::fs::create_dir_all(&views_dir).unwrap();
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Removes its directory when dropped, so a test's scratch files go even
+/// when an assertion fails first.
+struct RemovedOnDrop(PathBuf);
+
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `asapdb-cli plan --emit-collector-views` writes the same
+/// `collector-views.json`, byte for byte, as the golden file
+/// `tests/data/collector-views.json`: [`PARALLELISM_EXAMPLE`] planned with
+/// this backend's default deployment inputs, then its collector views for
+/// [`COLLECTOR_CAPABILITIES`] with one promoted resource attribute. The file
+/// carries the collector's sub-DAG with every node's operator, schema and
+/// parameters and the plan id (a hash of the whole selected DAG), so it pins
+/// the planner's whole selected plan for this workload, not only the
+/// collector-view rule: a planner change that selects another plan fails it
+/// too. `UPDATE_COLLECTOR_VIEWS_GOLDEN=1` rewrites the golden file instead of
+/// comparing.
+#[test]
+fn collector_views_file_matches_the_golden_file() {
+    let dir = scratch("collector-views-golden");
+    let _removed = RemovedOnDrop(dir.clone());
+    let plan = plan_file_of(&dir, PARALLELISM_EXAMPLE);
+    let views = collector_views_file_with(
+        &dir,
+        &plan,
+        &[
+            "--otlp-promote-resource-attributes",
+            "deployment.environment",
+        ],
+    );
+    let written = std::fs::read(&views).unwrap();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-views.json");
+    if std::env::var("UPDATE_COLLECTOR_VIEWS_GOLDEN").as_deref() == Ok("1") {
+        std::fs::write(&golden, &written).unwrap();
+        return;
+    }
+    let expected = std::fs::read(&golden).unwrap();
+    if written != expected {
+        let (written, expected) = (text(&written), text(&expected));
+        let lines = written.lines().count().max(expected.lines().count());
+        let end = std::iter::repeat("<end of file>");
+        // Files that differ only in line endings have no differing line.
+        let (line, (got, want)) = written
+            .lines()
+            .chain(end.clone())
+            .zip(expected.lines().chain(end))
+            .take(lines)
+            .enumerate()
+            .find(|(_, (got, want))| got != want)
+            .unwrap_or((lines, ("<line endings>", "<line endings>")));
+        panic!(
+            "the collector-views file differs from {} at line {}:\n  written: {got}\n  golden:  {want}\n\
+             rerun with UPDATE_COLLECTOR_VIEWS_GOLDEN=1 if the change is intended",
+            golden.display(),
+            line + 1
+        );
+    }
 }
