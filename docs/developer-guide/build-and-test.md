@@ -47,6 +47,13 @@ bash scripts/ci/verify_planner_external_consumer.sh   # a crate outside the work
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 ```
 
+The Docker image's build context must keep every workspace source file
+(CI's data-plane job checks it):
+
+```sh
+python3 scripts/ci/check_docker_context.py
+```
+
 The planner's plan snapshots (`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/`)
 record the plan selected for each query. A PR that changes them says under
 **Verification** which queries changed and why, and a person confirms the why.
