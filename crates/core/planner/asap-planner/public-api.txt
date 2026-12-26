@@ -30,6 +30,7 @@ pub use asap_planner::MaterializedViewInputs
 pub use asap_planner::MaterializedViewRefresh
 pub use asap_planner::MeasuredOperationCosts
 pub use asap_planner::NodeCostSource
+pub use asap_planner::NotAssigned
 pub use asap_planner::OperatorCost
 pub use asap_planner::OperatorKind
 pub use asap_planner::PhysicalASAPDAG
@@ -49,6 +50,9 @@ pub use asap_planner::SketchAlgorithm
 pub use asap_planner::SketchParameterRange
 pub use asap_planner::SketchParams
 pub use asap_planner::SketchReadout
+pub use asap_planner::SourceAssignment
+pub use asap_planner::SourceCapabilities
+pub use asap_planner::SourceCapabilitiesError
 pub use asap_planner::SqlCatalog
 pub use asap_planner::StatisticKind
 pub use asap_planner::SummaryFamily
@@ -56,6 +60,7 @@ pub use asap_planner::SupportedSummary
 pub use asap_planner::TimeWindow
 pub use asap_planner::ViewCoverage
 pub use asap_planner::ViewRetention
+pub use asap_planner::assign_to_source
 pub mod asap_planner::intent
 #[non_exhaustive] pub enum asap_planner::intent::IntentError
 pub asap_planner::intent::IntentError::BindingColumnNotFound

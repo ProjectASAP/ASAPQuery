@@ -1,0 +1,14 @@
+[package]
+name = "asap-source-pushdown"
+version = "0.1.0"
+edition = "2021"
+
+# The source phase, after Stage 3: which nodes of a selected plan a source
+# (such as a collector) computes before ingest, from the capabilities it
+# declares. Depends only on asap-types; no other stage crate depends on it,
+# and its rules are tested through the facade in
+# asap-planner-integration-tests.
+[dependencies]
+asap-types = { path = "../asap-types" }
+# A sketch's size parameters by name, through their serde form.
+serde_json = "1"

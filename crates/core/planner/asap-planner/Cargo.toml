@@ -31,6 +31,9 @@ asap-accuracy = { path = "../asap-accuracy" }
 # The Planner's own executor: `plan_installable` offers only the summary
 # families it runs when the caller leaves them unrestricted.
 asap-executor = { path = "../asap-executor" }
+# The source phase after Stage 3, re-exported: callers run it on a selected
+# plan (`assign_to_source`); `plan_installable` does not.
+asap-source-pushdown = { path = "../asap-source-pushdown" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

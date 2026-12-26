@@ -15,7 +15,8 @@
 //! ASAPPlanner):
 //!
 //! - **stage crates** (the frontends, Stage 0's memo, Stage 1's Pass 1 and
-//!   Pass 2, Stage 2's physical optimization, Stage 3's plan selection)
+//!   Pass 2, Stage 2's physical optimization, Stage 3's plan selection, and
+//!   the source phase after it, `asap-source-pushdown`)
 //!   never depend on each other, and their tests never call another stage
 //!   crate or the facade; they may depend on the shared crates;
 //! - **asap-accuracy** and **asap-cost** depend only on asap-types;
@@ -109,7 +110,8 @@ enum Role {
     /// Helper crates of the frontends that are no stage themselves.
     PlannerFrontendHelper,
     /// A stage crate: a frontend, Stage 0 (memo), Stage 1 (Pass 1 or Pass 2),
-    /// Stage 2 (physical optimization) or Stage 3 (plan selection).
+    /// Stage 2 (physical optimization), Stage 3 (plan selection) or a phase
+    /// after it (the source phase).
     PlannerStage,
     /// `asap-planner`: the facade; orchestrates the stages and owns the
     /// public API.
@@ -183,7 +185,8 @@ fn role_of(name: &str) -> Option<Role> {
         | "asap-stage1-pass1-per-computation-candidates"
         | "asap-stage1-pass2-reuse-candidates"
         | "asap-stage2-physical-optimization"
-        | "asap-stage3-plan-selection" => Role::PlannerStage,
+        | "asap-stage3-plan-selection"
+        | "asap-source-pushdown" => Role::PlannerStage,
         "asap-planner" => Role::PlannerFacade,
         "asap-executor" => Role::PlannerRuntime,
         "asap-planner-cli" => Role::PlannerCli,
@@ -355,8 +358,7 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
         // The ingest engine also ingests the collector's view states.
         Role::Engine if name == "asap-ingest-engine" => &["asap-collector-contract"],
         Role::Engine => &[],
-        // Writes the collector's views file.
-        Role::ParallelismPlanner => &["asap-collector-contract"],
+        Role::ParallelismPlanner => &[],
         // The collector-views file.
         Role::DataPlaneServer => &["asap-collector-contract"],
         Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
@@ -635,6 +637,7 @@ fn planning_crates_read_no_environment_variables() {
         "asap-stage1-pass2-reuse-candidates",
         "asap-stage2-physical-optimization",
         "asap-stage3-plan-selection",
+        "asap-source-pushdown",
         "asap-planner",
     ]
     .iter()
