@@ -13,6 +13,7 @@ members = [
     "crates/adapters/asap-query-prometheus-http",
     "crates/asap-self-instrumentation",
     "crates/core/asap-data-plane-server",
+    "crates/core/data-plane/asap-collector-contract",
     "crates/core/data-plane/asap-ingest-engine",
     "crates/core/data-plane/asap-installed-plan",
     "crates/core/data-plane/asap-query-engine",
@@ -57,15 +58,11 @@ version = "0.1.0"
 asap-planner = { path = "crates/core/planner/asap-planner" }
 asap-executor = { path = "crates/core/planner/asap-executor" }
 asap-types = { path = "crates/core/planner/asap-types" }
-# The collector <-> backend wire contract (sequence frame, view metadata keys,
-# collector-views.json, capabilities, exact-state header, OTLP -> Prometheus
-# labels), from the collector repo; its `asap-types` dependency is patched to
-# this workspace's (the `[patch]` at the end).
-asap-collector-contract = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "b49cacb019c86fe83837a5592c354295e9ae6a37", package = "asap-collector-contract" }
-# The part of that contract with no planner types: the OTLP -> Prometheus
-# label rules and the view metadata and state keys, which the OTLP adapter
-# reads. Same revision as the contract, which re-exports it.
-asap-collector-otlp = { git = "https://github.com/ProjectASAP/ASAPCollector", rev = "b49cacb019c86fe83837a5592c354295e9ae6a37", package = "asap-collector-otlp" }
+# The collector <-> data plane wire contract (sequence frame, view metadata
+# keys, collector-views.json, exact-state header, view match keys, OTLP ->
+# Prometheus labels). This repository owns it; the collector repository
+# builds against it by git revision.
+asap-collector-contract = { path = "crates/core/data-plane/asap-collector-contract" }
 # The sketch library, one revision for the planner and the data plane: the
 # executor's kernels and the byte encodings of the sketch states the data
 # plane persists. main at c5f7866 (through #272): sketch analytics (#262),
@@ -107,17 +104,6 @@ asap-ingest-prometheus-remote-write = { path = "crates/adapters/asap-ingest-prom
 asap-query-engine = { path = "crates/core/data-plane/asap-query-engine" }
 asap-storage-engine = { path = "crates/core/data-plane/asap-storage-engine" }
 asap-ingest-victoriametrics-remote-write = { path = "crates/adapters/asap-ingest-victoriametrics-remote-write" }
-
-# ASAPCollector's contract crates (above) still depend on `asap-types` from
-# the ASAPPlanner repository. Without this patch cargo builds that copy as
-# well, and its types are not this workspace's `asap_types` (the data plane
-# passes them between the two). The patch builds the collector's planner
-# dependencies from this workspace instead, so the lock resolves nothing
-# from the ASAPPlanner repository. It goes away when the contract moves here
-# (#955).
-[patch."https://github.com/ProjectASAP/ASAPPlanner"]
-asap-types = { path = "crates/core/planner/asap-types" }
-asap-executor = { path = "crates/core/planner/asap-executor" }
 
 [profile.dev]
 # Backtraces and profilers keep file:line; full variable info is opt-in via

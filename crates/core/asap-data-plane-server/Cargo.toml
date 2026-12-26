@@ -21,11 +21,9 @@ test-support = ["asap-ingest-engine/test-support", "asap-storage-engine/test-sup
 [dependencies]
 # The plan file, and the workload `--workload` reads.
 asap-executor.workspace = true
-# The collector-views file `--collector-views` reads, and the one
-# `collector_views_file::new` builds from the source phase's result.
+# The collector-views file `--collector-views` reads.
 asap-collector-contract.workspace = true
-# The planner: `planning::plan_workload` plans through it; the source
-# phase's capabilities the collector-views file is built from; the
+# The planner: `planning::plan_workload` plans through it; the
 # parallelism phase the installer runs.
 asap-planner.workspace = true
 # `planning::plan_workload` waits for the planner's async call.

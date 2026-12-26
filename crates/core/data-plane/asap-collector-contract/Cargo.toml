@@ -1,0 +1,13 @@
+[package]
+name = "asap-collector-contract"
+version.workspace = true
+edition.workspace = true
+description = "The wire contract between the ASAP collector and the data plane that ingests its view states."
+
+# The collector <-> data plane wire contract, which this repository owns and
+# the collector repository builds against. Over the planner's `asap-types`
+# only (the crate_graph test checks it).
+[dependencies]
+asap-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true

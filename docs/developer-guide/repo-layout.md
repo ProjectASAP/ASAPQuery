@@ -24,6 +24,7 @@ ASAPQuery/
 │   │   ├── planner/              # the planner library: one crate per folder (below), and calibration/
 │   │   ├── asap-data-plane-server/   # the server's flags, startup, planning, install and routes
 │   │   └── data-plane/
+│   │       ├── asap-collector-contract/  # the collector <-> data plane wire contract
 │   │       ├── asap-ingest-engine/
 │   │       ├── asap-installed-plan/
 │   │       ├── asap-query-engine/
@@ -53,6 +54,7 @@ ASAPQuery/
 | `crates/core/data-plane/asap-query-engine/` | `QueryEngine`: matches a query to the plan, runs it on the query workers, says whether to forward; SQL window matching, result cache; the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
 | `crates/core/data-plane/asap-storage-engine/` | Raw samples and views: memory tier, window cache, segments, persistence, persist threads |
 | `crates/core/data-plane/asap-installed-plan/` | The plan both engines install: `InstalledPlan` (the plan, its `PlanId` and its `ParallelismPlan`), `InstallError` |
+| `crates/core/data-plane/asap-collector-contract/` | The collector ↔ data plane wire contract, which the collector repository builds against: `collector-views.json` (`CollectorViewsFile`, built by `CollectorViewsFile::new`), the state-sequence frame, the view metadata and state keys, the exact-state header, `ViewMatchKey`, and the OTLP → Prometheus label rules with their golden table |
 | `crates/asap-self-instrumentation/` | The backend's measurements of itself and their `/metrics` text |
 | `crates/adapters/asap-ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, raw-store tee; its protobuf reader, series cache and replies serve the other ingest adapters |
 | `crates/adapters/asap-ingest-victoriametrics-remote-write/` | VictoriaMetrics Remote Write (zstd), `POST /api/v1/import` |
@@ -107,11 +109,13 @@ external crate.
 **The planner stays a standalone library**: no crate under
 `crates/core/planner/` depends on a crate outside it, in tests either.
 `scripts/ci/verify_metricsql_external_consumer.sh` builds `asap-planner`
-and `asap-types` from outside the workspace.
+and `asap-types` from outside the workspace, and `asap-collector-contract`
+with them (the collector repository pins all three by git).
 
 ### Data plane to planner
 
-Every data-plane crate may depend on `asap-types` and `asap-executor`. Only
+Every data-plane crate may depend on `asap-types` and `asap-executor`
+(`asap-collector-contract` on `asap-types` only). Only
 `asap-data-plane-server`, the binaries, `asap-integration-tests` and `asap-examples` depend
 on the facade `asap-planner`; the engines and the storage engine use it in
 tests only. No data-plane crate depends on any other planner crate.
@@ -120,17 +124,19 @@ tests only. No data-plane crate depends on any other planner crate.
 
 | Role | Crates | May depend on (workspace) | Pinned external crates |
 |---|---|---|---|
-| Leaves | `asap-installed-plan`, `asap-self-instrumentation` | no data-plane crate | none |
-| Ingestion adapters | `asap-ingest-*` | `asap-installed-plan`, `asap-ingest-engine`, `asap-self-instrumentation`, `asap-ingest-prometheus-remote-write` | `asap-ingest-otlp`: `asap-collector-otlp`; others none |
+| Leaves | `asap-installed-plan`, `asap-self-instrumentation`, `asap-collector-contract` | no data-plane crate (`asap-collector-contract`: of the planner, `asap-types` only) | none |
+| Ingestion adapters | `asap-ingest-*` | `asap-installed-plan`, `asap-ingest-engine`, `asap-self-instrumentation`, `asap-ingest-prometheus-remote-write`; `asap-ingest-otlp` also `asap-collector-contract` | none |
 | Query adapters | `asap-query-*` | `asap-installed-plan`, `asap-query-engine` | none |
 | Storage engine | `asap-storage-engine` | `asap-installed-plan`, `asap-self-instrumentation` | none |
-| Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-installed-plan`, `asap-self-instrumentation`, `asap-storage-engine`; never each other, never an adapter | `asap-ingest-engine`: `asap-collector-contract` |
-| Data plane server | `asap-data-plane-server` | every library crate | `asap-collector-contract` |
+| Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-installed-plan`, `asap-self-instrumentation`, `asap-storage-engine`; `asap-ingest-engine` also `asap-collector-contract`; never each other, never an adapter | none |
+| Data plane server | `asap-data-plane-server` | every library crate | none |
 | Binaries | `asapdb-server`, `asapdb-cli` | every library crate; never a binary | any |
 | Integration tests | `asap-integration-tests` | every library crate; never a binary | any |
 | Examples | `asap-examples` | everything but the binaries | any |
 
-In `[dev-dependencies]`, any crate may use any pinned crate. Nothing depends on a binary; only the binaries,
+In `[dev-dependencies]`, any crate may use any pinned crate. Only the
+crates above that list it use `asap-collector-contract`, the binaries,
+the integration tests and the examples aside. Nothing depends on a binary; only the binaries,
 the integration tests and the examples depend on `asap-data-plane-server`; and
 none depends on `asap-integration-tests` or `asap-examples`.
 

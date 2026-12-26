@@ -5,49 +5,19 @@
 //! previous views' match keys; those keys mark the windows such states were
 //! for incomplete
 //! ([`asap_ingest_engine::CollectorViewOptions::previous_plan_match_keys`]).
-//! [`new`] builds the file from the planner's source phase, as
-//! `asapdb-cli plan` writes it.
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::Context;
-use asap_collector_contract::prometheus_labels::promoted_resource_attributes;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
-use asap_planner::{
-    InstallablePlan, PhysicalASAPDAG, SourceCapabilities, INSTALLABLE_PLAN_WIRE_VERSION,
-};
 
 /// The name of the installed collector-views file in the view directory.
 const INSTALLED_FILE_NAME: &str = "collector-views.json";
 
 /// The name of the previous collector-views file in the view directory.
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
-
-/// The collector-views file of the selected `plan` for the source phase's
-/// result, as `asapdb-cli plan` writes it: the source's sub-DAG `dag` and
-/// its raw reads `backend_reads_raw` (`SourceAssignment`'s), the plan's
-/// wire version and id, the collector's declared close delay, and the
-/// resource attributes promoted to labels, normalized as the OTLP label
-/// rules name them.
-pub fn new(
-    plan: &InstallablePlan,
-    dag: PhysicalASAPDAG,
-    backend_reads_raw: BTreeMap<String, bool>,
-    capabilities: &SourceCapabilities,
-    promote_resource_attributes: &[String],
-) -> CollectorViewsFile {
-    CollectorViewsFile {
-        installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
-        plan_id: plan.dag.plan_id(),
-        backend_reads_raw,
-        window_close_delay_ms: capabilities.window_close_delay_ms,
-        promote_resource_attributes: promoted_resource_attributes(promote_resource_attributes),
-        dag,
-    }
-}
 
 /// The collector-views file at `path`.
 pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {

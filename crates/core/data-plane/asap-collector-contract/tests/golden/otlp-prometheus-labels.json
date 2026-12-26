@@ -1,0 +1,159 @@
+{
+  "about": "OTLP (resource attributes, point attributes) -> label set: the same text as the receiver's OTLP ingest of raw samples. Name escaping, job and instance follow the defaults of Prometheus' OTLP receiver; no test compares this table with Prometheus. asap-collector-contract's prometheus_labels is tested against it, and exports it as GOLDEN_OTLP_PROMETHEUS_LABELS for a dependent's own OTLP path. labels: sorted by name, without __name__. An attribute value is a JSON string (a string value) or a typed value: {\"int\": 200}, {\"double\": 1.5} (or \"NaN\", \"inf\", \"-inf\"), {\"bool\": true}, {\"bytes\": [1, 2]}, {\"array\": [...]}, {\"kvlist\": {...}} or {\"empty\": null} (no value); its label text is prometheus_labels::AttributeValue::label_text.",
+  "cases": [
+    {
+      "name": "plain point attributes are labels",
+      "resource": [],
+      "attributes": [["region", "us"], ["service", "api"]],
+      "labels": [["region", "us"], ["service", "api"]]
+    },
+    {
+      "name": "service.name gives job",
+      "resource": [["service.name", "checkout"]],
+      "attributes": [["region", "us"]],
+      "labels": [["job", "checkout"], ["region", "us"]]
+    },
+    {
+      "name": "service.namespace prefixes job",
+      "resource": [["service.namespace", "shop"], ["service.name", "checkout"]],
+      "attributes": [],
+      "labels": [["job", "shop/checkout"]]
+    },
+    {
+      "name": "service.namespace without service.name gives no job",
+      "resource": [["service.namespace", "shop"]],
+      "attributes": [],
+      "labels": []
+    },
+    {
+      "name": "service.instance.id gives instance",
+      "resource": [["service.name", "checkout"], ["service.instance.id", "pod-7"]],
+      "attributes": [],
+      "labels": [["instance", "pod-7"], ["job", "checkout"]]
+    },
+    {
+      "name": "resource job wins over a point attribute job",
+      "resource": [["service.name", "checkout"]],
+      "attributes": [["job", "other"]],
+      "labels": [["job", "checkout"]]
+    },
+    {
+      "name": "empty service.name gives no job",
+      "resource": [["service.name", ""]],
+      "attributes": [["job", "kept"]],
+      "labels": [["job", "kept"]]
+    },
+    {
+      "name": "non-promoted resource attributes are not labels",
+      "resource": [["host.name", "h1"]],
+      "attributes": [["region", "us"]],
+      "labels": [["region", "us"]]
+    },
+    {
+      "name": "dots become underscores",
+      "resource": [],
+      "attributes": [["http.method", "GET"], ["http.status_code", "200"]],
+      "labels": [["http_method", "GET"], ["http_status_code", "200"]]
+    },
+    {
+      "name": "an empty value is no label",
+      "resource": [],
+      "attributes": [["a", ""], ["b", "x"]],
+      "labels": [["b", "x"]]
+    },
+    {
+      "name": "names escaping to one label join values with ; in name order",
+      "resource": [],
+      "attributes": [["a_b", "y"], ["a.b", "x"]],
+      "labels": [["a_b", "x;y"]]
+    },
+    {
+      "name": "a joined empty value still adds its separator",
+      "resource": [],
+      "attributes": [["a.b", "x"], ["a_b", ""]],
+      "labels": [["a_b", "x;"]]
+    },
+    {
+      "name": "an empty first value leaves the label to the next name",
+      "resource": [],
+      "attributes": [["a.b", ""], ["a_b", "y"]],
+      "labels": [["a_b", "y"]]
+    },
+    {
+      "name": "a leading digit gets key_, a single leading underscore key",
+      "resource": [],
+      "attributes": [["0abc", "d"], ["_foo", "u"], ["__bar", "w"]],
+      "labels": [["__bar", "w"], ["key_0abc", "d"], ["key_foo", "u"]]
+    },
+    {
+      "name": "names that are empty or only underscores once escaped are dropped",
+      "resource": [],
+      "attributes": [["", "e"], ["___", "u"], ["...", "d"], ["a", "kept"]],
+      "labels": [["a", "kept"]]
+    },
+    {
+      "name": "non-ASCII characters become underscores",
+      "resource": [],
+      "attributes": [["aü", "x"]],
+      "labels": [["a_", "x"]]
+    },
+    {
+      "name": "promoted resource attributes are labels",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", "prod"], ["host.name", "h1"]],
+      "attributes": [["region", "us"]],
+      "labels": [["deployment_environment", "prod"], ["region", "us"]]
+    },
+    {
+      "name": "a point attribute wins over a promoted resource attribute",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", "prod"]],
+      "attributes": [["deployment_environment", "dev"]],
+      "labels": [["deployment_environment", "dev"]]
+    },
+    {
+      "name": "an empty promoted resource attribute is no label",
+      "promote_resource_attributes": ["deployment.environment"],
+      "resource": [["deployment.environment", ""]],
+      "attributes": [],
+      "labels": []
+    },
+    {
+      "name": "int, double, bool and bytes point attributes are labels by their text",
+      "resource": [],
+      "attributes": [["code", {"int": 200}], ["ratio", {"double": 1.5}], ["ok", {"bool": true}], ["raw", {"bytes": [1, 2]}], ["delta", {"int": -3}]],
+      "labels": [["code", "200"], ["delta", "-3"], ["ok", "true"], ["ratio", "1.5"], ["raw", "[1, 2]"]]
+    },
+    {
+      "name": "a whole double prints without a fraction, NaN and infinities by name",
+      "resource": [],
+      "attributes": [["d", {"double": 2.0}], ["n", {"double": "NaN"}], ["i", {"double": "-inf"}], ["e", {"bytes": []}]],
+      "labels": [["d", "2"], ["e", "[]"], ["i", "-inf"], ["n", "NaN"]]
+    },
+    {
+      "name": "infinities, negative zero and very large or small doubles print in full decimal without an exponent",
+      "resource": [],
+      "attributes": [["pinf", {"double": "inf"}], ["ninf", {"double": "-inf"}], ["nan", {"double": "NaN"}], ["nzero", {"double": -0.0}], ["big", {"double": 1e21}], ["small", {"double": 1e-7}], ["max", {"double": 1.7976931348623157e308}], ["tiny", {"double": 5e-324}]],
+      "labels": [["big", "1000000000000000000000"], ["max", "179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"], ["nan", "NaN"], ["ninf", "-inf"], ["nzero", "-0"], ["pinf", "inf"], ["small", "0.0000001"], ["tiny", "0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005"]]
+    },
+    {
+      "name": "arrays, key-value lists and no value are no label",
+      "resource": [],
+      "attributes": [["arr", {"array": ["a"]}], ["kv", {"kvlist": {"a": "b"}}], ["none", {"empty": null}], ["a", "kept"]],
+      "labels": [["a", "kept"]]
+    },
+    {
+      "name": "an array is an empty part of a joined label",
+      "resource": [],
+      "attributes": [["a.b", "x"], ["a_b", {"array": []}]],
+      "labels": [["a_b", "x;"]]
+    },
+    {
+      "name": "typed resource attributes give job, instance and promoted labels by their text",
+      "promote_resource_attributes": ["tier"],
+      "resource": [["service.name", {"int": 7}], ["service.instance.id", {"bool": false}], ["tier", {"double": 0.5}]],
+      "attributes": [],
+      "labels": [["instance", "false"], ["job", "7"], ["tier", "0.5"]]
+    }
+  ]
+}

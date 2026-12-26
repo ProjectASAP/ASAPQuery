@@ -38,7 +38,8 @@
 //! and `asap-types` from outside the workspace).
 //!
 //! **Data plane → planner** ([`data_plane_to_planner_rule_violated`]): every
-//! data-plane crate may depend on `asap-types` and `asap-executor`; only
+//! data-plane crate may depend on `asap-types` and `asap-executor` (the
+//! collector contract on `asap-types` only); only
 //! `asap-data-plane-server`, the binaries, the integration tests and the examples
 //! on the facade, and the engines and the storage engine in tests only; no
 //! data-plane crate on any other planner crate.
@@ -50,6 +51,13 @@
 //!   planner's plan, its id and its parallelism plan) and
 //!   `asap-self-instrumentation` (the data plane's measurements of itself)
 //!   depend on no data-plane crate;
+//! - the **collector contract** (`asap-collector-contract`: the collector ↔
+//!   data plane wire format, which the collector repository builds against)
+//!   is a leaf too, and of the planner depends on `asap-types` only, so the
+//!   collector builds it with no other crate of this repository (outside
+//!   the workspace it uses only [`COLLECTOR_CONTRACT_EXTERNAL_CRATES`]); only
+//!   `asap-ingest-otlp`, `asap-ingest-engine`, the data plane server, the
+//!   binaries, the integration tests and the examples depend on it;
 //! - **ingestion adapters** (role `ingestion_adapter`, `crates/adapters/asap-ingest-*`)
 //!   depend on `asap-installed-plan`, on `asap-ingest-engine` (the ingest boundary, and the
 //!   installed engine their routes hand requests to), on
@@ -123,6 +131,9 @@ enum Role {
     InstalledPlan,
     /// `asap-self-instrumentation`, a leaf: the data plane's measurements of itself.
     SelfInstrumentation,
+    /// `asap-collector-contract`, a leaf: the collector <-> data plane wire
+    /// format, over asap-types only.
+    CollectorContract,
     /// `ingestion_adapter`: a protocol in `crates/adapters/asap-ingest-*`.
     IngestionAdapter,
     /// `query_adapter`: a protocol in `crates/adapters/asap-query-*`.
@@ -186,6 +197,7 @@ fn role_of(name: &str) -> Option<Role> {
         "asap-devtools" | "asap-planner-integration-tests" => Role::PlannerUnrestricted,
         "asap-installed-plan" => Role::InstalledPlan,
         "asap-self-instrumentation" => Role::SelfInstrumentation,
+        "asap-collector-contract" => Role::CollectorContract,
         "asap-ingest-prometheus-remote-write"
         | "asap-ingest-victoriametrics-remote-write"
         | "asap-ingest-otlp"
@@ -255,6 +267,11 @@ fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str
 fn data_plane_to_planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str> {
     use Role::*;
     match (from, to) {
+        (CollectorContract, PlannerTypes) => None,
+        (CollectorContract, _) => Some(
+            "asap-collector-contract depends only on asap-types, so the collector builds it \
+             without the rest of the planner",
+        ),
         (_, PlannerTypes | PlannerRuntime) => None,
         (DataPlaneServer | Bin | IntegrationTests | Examples, PlannerFacade) => None,
         (Engine | StorageEngine, PlannerFacade) if dev => None,
@@ -283,9 +300,19 @@ fn data_plane_rule_violated(from: (&str, Role), to: (&str, Role)) -> Option<&'st
             "only the binaries, the integration tests and the examples use asap-data-plane-server",
         ),
         (DataPlaneServer, _) => None,
-        (InstalledPlan | SelfInstrumentation, _) => {
-            Some("asap-installed-plan and asap-self-instrumentation are leaves: no data-plane dependency")
-        }
+        (InstalledPlan | SelfInstrumentation | CollectorContract, _) => Some(
+            "asap-installed-plan, asap-self-instrumentation and asap-collector-contract are \
+             leaves: no data-plane dependency",
+        ),
+        // The OTLP adapter labels points by the rules it shares with the
+        // collector and finds view metrics by the shared key names; the
+        // ingest engine ingests the collector's view states.
+        (IngestionAdapter, CollectorContract) if from.0 == "asap-ingest-otlp" => None,
+        (Engine, CollectorContract) if from.0 == "asap-ingest-engine" => None,
+        (_, CollectorContract) => Some(
+            "only asap-ingest-otlp, asap-ingest-engine, asap-data-plane-server, the binaries, \
+             the integration tests and the examples use asap-collector-contract",
+        ),
         (IngestionAdapter, InstalledPlan | SelfInstrumentation) => None,
         (IngestionAdapter, Engine) if to.0 == "asap-ingest-engine" => None,
         (IngestionAdapter, IngestionAdapter) if to.0 == "asap-ingest-prometheus-remote-write" => None,
@@ -310,34 +337,17 @@ fn data_plane_rule_violated(from: (&str, Role), to: (&str, Role)) -> Option<&'st
 }
 
 /// The external crates the workspace pins by git revision: the sketch
-/// library and the collector repository's contract crates.
-const PINNED_CRATES: &[&str] = &[
-    "asap_sketchlib",
-    "asap-collector-contract",
-    "asap-collector-otlp",
-];
+/// library.
+const PINNED_CRATES: &[&str] = &["asap_sketchlib"];
 
-/// The pinned crates workspace crate `name` (of `role`) may use in
+/// The pinned crates a workspace crate of `role` may use in
 /// `[dependencies]`; tests may use any.
-fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
+fn pinned_crates_allowed(role: Role) -> &'static [&'static str] {
     match role {
-        // The executor's kernels and the planner's sketch models; the
-        // collector contract is the data plane's, never the planner's.
+        // The executor's kernels and the planner's sketch models.
         role if role.is_planner() => &["asap_sketchlib"],
-        Role::InstalledPlan | Role::SelfInstrumentation | Role::QueryAdapter => &[],
-        // The OTLP adapter labels points by the rules it shares with the
-        // collector and finds view metrics by the shared key names; those
-        // carry no planner types.
-        Role::IngestionAdapter if name == "asap-ingest-otlp" => &["asap-collector-otlp"],
-        Role::IngestionAdapter => &[],
-        Role::StorageEngine => &[],
-        // The ingest engine also ingests the collector's view states.
-        Role::Engine if name == "asap-ingest-engine" => &["asap-collector-contract"],
-        Role::Engine => &[],
-        // The collector-views file.
-        Role::DataPlaneServer => &["asap-collector-contract"],
         Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
-        _ => unreachable!("every role is matched above"),
+        _ => &[],
     }
 }
 
@@ -395,7 +405,7 @@ fn crate_graph_violations(metadata: &Value, exceptions: &[Exception]) -> Vec<Str
                 };
                 rule_violated((from, from_role), (to, to_role), dev)
             } else if PINNED_CRATES.contains(&to) && !dev {
-                (!pinned_crates_allowed(from, from_role).contains(&to))
+                (!pinned_crates_allowed(from_role).contains(&to))
                     .then_some("only the crates that need a pinned external crate use it")
             } else {
                 continue;
@@ -455,6 +465,62 @@ fn workspace_metadata() -> Value {
 fn workspace_crate_graph_follows_the_dependency_rules() {
     let violations = crate_graph_violations(&workspace_metadata(), EXCEPTIONS);
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The external crates `asap-collector-contract` may use in
+/// `[dependencies]`: the collector repository builds it by git, so each one
+/// is a dependency the collector takes on.
+const COLLECTOR_CONTRACT_EXTERNAL_CRATES: &[&str] = &["serde", "serde_json"];
+
+/// One message per `[dependencies]` edge of `asap-collector-contract` in
+/// `metadata` to a crate outside the workspace that is not in
+/// [`COLLECTOR_CONTRACT_EXTERNAL_CRATES`].
+fn collector_contract_external_violations(metadata: &Value) -> Vec<String> {
+    let packages = metadata["packages"]
+        .as_array()
+        .expect("cargo metadata lists `packages`");
+    let names: Vec<&str> = packages
+        .iter()
+        .map(|p| p["name"].as_str().expect("package `name`"))
+        .collect();
+    packages
+        .iter()
+        .filter(|p| p["name"] == "asap-collector-contract")
+        .flat_map(|p| p["dependencies"].as_array().into_iter().flatten())
+        .filter(|d| d["kind"].is_null())
+        .filter_map(|d| d["name"].as_str())
+        .filter(|to| !names.contains(to) && !COLLECTOR_CONTRACT_EXTERNAL_CRATES.contains(to))
+        .map(|to| {
+            format!(
+                "forbidden [dependencies] edge asap-collector-contract -> {to}: \
+                 the contract uses only serde and serde_json outside the workspace"
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_collector_contract_uses_only_its_allowed_external_crates() {
+    let violations = collector_contract_external_violations(&workspace_metadata());
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn checker_rejects_an_external_crate_of_the_collector_contract() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        // Allowed: asap-types, serde, serde_json, and anything in tests.
+        // Forbidden: another external crate.
+        package("asap-collector-contract", &["asap-types", "serde", "serde_json", "anyhow"], &["tempfile"]),
+    ]});
+    assert_eq!(
+        collector_contract_external_violations(&metadata),
+        vec![
+            "forbidden [dependencies] edge asap-collector-contract -> anyhow: \
+             the contract uses only serde and serde_json outside the workspace"
+                .to_string()
+        ]
+    );
 }
 
 /// One message per package of `metadata` whose name is not exactly its
@@ -780,10 +846,50 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
 }
 
 #[test]
+fn checker_keeps_the_collector_contract_on_asap_types_only() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        package("asap-executor", &["asap-types"], &[]),
+        package("asap-installed-plan", &["asap-types"], &[]),
+        // Forbidden: the contract on the executor and on a data-plane crate.
+        package("asap-collector-contract", &["asap-types", "asap-executor", "asap-installed-plan"], &[]),
+        // Allowed: the OTLP adapter, the ingest engine and the server.
+        package("asap-ingest-otlp", &["asap-collector-contract"], &[]),
+        package("asap-ingest-engine", &["asap-collector-contract"], &[]),
+        package("asap-data-plane-server", &["asap-collector-contract"], &[]),
+        // Forbidden: another adapter and the query engine, in tests too.
+        package("asap-ingest-file", &["asap-collector-contract"], &[]),
+        package("asap-query-engine", &[], &["asap-collector-contract"]),
+    ]});
+    assert_eq!(
+        crate_graph_violations(&metadata, &[]),
+        vec![
+            "forbidden [dependencies] edge asap-collector-contract -> asap-executor: \
+             asap-collector-contract depends only on asap-types, so the collector builds it \
+             without the rest of the planner"
+                .to_string(),
+            "forbidden [dependencies] edge asap-collector-contract -> asap-installed-plan: \
+             asap-installed-plan, asap-self-instrumentation and asap-collector-contract are \
+             leaves: no data-plane dependency"
+                .to_string(),
+            "forbidden [dependencies] edge asap-ingest-file -> asap-collector-contract: \
+             only asap-ingest-otlp, asap-ingest-engine, asap-data-plane-server, the binaries, \
+             the integration tests and the examples use asap-collector-contract"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-query-engine -> asap-collector-contract: \
+             only asap-ingest-otlp, asap-ingest-engine, asap-data-plane-server, the binaries, \
+             the integration tests and the examples use asap-collector-contract"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
 fn checker_keeps_the_planner_a_standalone_library() {
     let metadata = serde_json::json!({"packages": [
         package("asap-installed-plan", &[], &[]),
         package("asap-types", &[], &[]),
+        package("asap-collector-contract", &["asap-types"], &[]),
         // Forbidden: a planner crate on a data-plane crate, in tests too, and
         // on the collector contract.
         package("asap-executor", &["asap-types", "asap-installed-plan", "asap-collector-contract"], &[]),
@@ -797,7 +903,8 @@ fn checker_keeps_the_planner_a_standalone_library() {
              depends on a crate outside it"
                 .to_string(),
             "forbidden [dependencies] edge asap-executor -> asap-collector-contract: \
-             only the crates that need a pinned external crate use it"
+             the planner stays a standalone library: no crate under crates/core/planner \
+             depends on a crate outside it"
                 .to_string(),
             "forbidden [dev-dependencies] edge asap-devtools -> asap-installed-plan: \
              the planner stays a standalone library: no crate under crates/core/planner \

@@ -17,6 +17,7 @@ CARGO_PUBLIC_API_VERSION=0.53.0
 # Package name = folder name, so each folder names its package.
 CRATES=(
     crates/core/data-plane/asap-installed-plan
+    crates/core/data-plane/asap-collector-contract
     crates/core/asap-data-plane-server
     crates/asap-self-instrumentation
     crates/core/data-plane/asap-ingest-engine
