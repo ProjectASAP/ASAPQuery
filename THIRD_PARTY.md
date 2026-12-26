@@ -38,3 +38,24 @@ also dropped the legacy `holt_winters` alias for
 spelling either (see `crates/core/planner/asap-frontend-promql/src/promql.rs`).
 
 No CI credentials or private git access are required to build.
+
+## Vendored JavaScript (Plan Viewer)
+
+The Plan Viewer (`tools/planner/dag-viewer/`) serves three graph-layout
+libraries from its own folder, so the page works offline. Each is an
+unchanged upstream release file; the two that shipped without a license
+header have one prepended.
+
+| File | Library | Version | License | Copyright |
+|---|---|---|---|---|
+| `cytoscape.min.js` | [Cytoscape.js](https://github.com/cytoscape/cytoscape.js) (`dist/cytoscape.min.js`) | 3.34.0 | MIT (header in the file) | The Cytoscape Consortium |
+| `dagre.min.js` | [dagre](https://github.com/dagrejs/dagre) (`dist/dagre.min.js`) | 0.8.5 | MIT (header prepended) | Chris Pettitt |
+| `cytoscape-dagre.js` | [cytoscape-dagre](https://github.com/cytoscape/cytoscape.js-dagre) | 2.5.0 | MIT (header prepended) | The Cytoscape Consortium |
+
+`dagre.min.js` bundles [graphlib](https://github.com/dagrejs/graphlib) 2.1.8
+(MIT, Copyright (c) 2012-2014 Chris Pettitt) and
+[lodash](https://github.com/lodash/lodash) modules (MIT, Copyright OpenJS
+Foundation and other contributors). All three files match the npm packages
+`cytoscape@3.34.0`, `dagre@0.8.5` and `cytoscape-dagre@2.5.0` byte for byte,
+apart from the prepended headers. MIT permits redistribution provided the
+copyright and permission notice travel with the copy, which the headers do.
