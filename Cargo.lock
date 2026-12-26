@@ -671,6 +671,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "snap",
+ "tempfile",
  "tokio",
  "tonic",
  "tower 0.5.3",
