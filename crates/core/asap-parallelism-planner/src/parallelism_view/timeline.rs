@@ -36,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
+use asap_types::plan::parallelism_plan::BuildTiming;
 use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
 use serde::{Deserialize, Serialize};
 
@@ -168,12 +169,10 @@ impl BarKind {
     /// A range step keeps its query task's border.
     pub fn legend(self) -> LegendKey {
         match self {
-            BarKind::AsSamplesArrive => LegendKey::Built(asap_common::BuildTiming::AsSamplesArrive),
-            BarKind::WhenWindowCloses => {
-                LegendKey::Built(asap_common::BuildTiming::WhenWindowCloses)
-            }
+            BarKind::AsSamplesArrive => LegendKey::Built(BuildTiming::AsSamplesArrive),
+            BarKind::WhenWindowCloses => LegendKey::Built(BuildTiming::WhenWindowCloses),
             BarKind::NextWindowRun => LegendKey::NextWindowRun,
-            BarKind::ByCollector => LegendKey::Built(asap_common::BuildTiming::ByCollector),
+            BarKind::ByCollector => LegendKey::Built(BuildTiming::BySource),
             BarKind::QueryRun | BarKind::RangeSteps => LegendKey::QueryRun,
             BarKind::SharedRun => LegendKey::SharedRun,
             BarKind::Waiting => LegendKey::Waiting,

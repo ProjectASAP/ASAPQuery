@@ -21,7 +21,7 @@ asap-collector-contract.workspace = true
 asap-executor.workspace = true
 # Forward mode: the Remote Write bodies queued for the raw store.
 bytes = "1"
-asap-common.workspace = true
+asap-installed-plan.workspace = true
 asap-self-instrumentation.workspace = true
 asap-storage-engine.workspace = true
 anyhow.workspace = true

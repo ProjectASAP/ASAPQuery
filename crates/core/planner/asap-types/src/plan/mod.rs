@@ -1,10 +1,12 @@
 //! Stage 3's output: the plan, one physical ASAP DAG
 //! ([`physical_asap_dag`]), and the materialized views it installs
 //! ([`materialized_view`]); the time windows its nodes read
-//! ([`time_window`]); the plan a runtime installs ([`installable_plan`]).
+//! ([`time_window`]); the plan a runtime installs ([`installable_plan`]);
+//! how the engines parallelize it ([`parallelism_plan`]).
 mod content_id;
 pub mod installable_plan;
 pub mod materialized_view;
+pub mod parallelism_plan;
 pub mod physical_asap_dag;
 pub mod time_window;
 mod view_coverage;

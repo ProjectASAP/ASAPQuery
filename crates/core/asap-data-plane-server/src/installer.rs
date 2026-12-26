@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use asap_common::{InstallError, InstalledPlan, PlanId};
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_ingest_engine::IngestEngine;
+use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_parallelism_planner::{plan_parallelism, ParallelismInputs};
 use asap_query_engine::QueryEngine;
 

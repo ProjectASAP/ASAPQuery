@@ -1,6 +1,13 @@
+//! The installed plan both engines install ([`InstalledPlan`]): a validated
+//! plan, the id it was installed under and the parallelism plan the
+//! planner decided for it; and why an engine refuses a plan
+//! ([`InstallError`]).
+
+#![warn(unreachable_pub)]
+
 use asap_types::plan::installable_plan::InstallablePlan;
 
-use crate::parallelism::ParallelismPlan;
+use asap_types::plan::parallelism_plan::ParallelismPlan;
 
 /// The installed plan's version for the workload. v1 installs one plan,
 /// as `PlanId(1)`.
@@ -14,8 +21,8 @@ pub struct PlanId(pub u64);
 pub struct InstalledPlan {
     pub id: PlanId,
     pub plan: InstallablePlan,
-    /// Decided by the planner for this deployment's threads; the engines
-    /// execute it and decide none of it.
+    /// Decided by the planner's parallelism phase for this deployment's
+    /// threads; the engines execute it and decide none of it.
     pub parallelism: ParallelismPlan,
 }
 

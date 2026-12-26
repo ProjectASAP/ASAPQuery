@@ -49,12 +49,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-use asap_common::{BuildTiming, DataParallelism, IngestTask};
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
+use asap_executor::planner::ir::operator::parallel_execution::{
+    carries_state_across_windows, computes_each_series_alone,
+};
+use asap_executor::planner::ir::schema::holds_order_sensitive_state;
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
     ViewRetention,
 };
+use asap_executor::planner::plan::parallelism_plan::{BuildTiming, DataParallelism, IngestTask};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, SchemaRef};
@@ -218,7 +222,7 @@ struct RefreshGroupRun {
     /// For each of its views, the groups that read it.
     readers: Vec<Vec<usize>>,
     /// Its windows are computed again, not merged, when late samples come
-    /// ([`asap_common::holds_order_sensitive_state`]).
+    /// ([`holds_order_sensitive_state`]).
     recomputes: bool,
     /// Its runs scan raw samples, not only other groups' views.
     scans_raw: bool,
@@ -338,7 +342,7 @@ impl Ingestion {
         }
         let by_collector: BTreeSet<PhysicalASAPNodeId> = tasks
             .iter()
-            .filter(|task| task.built == BuildTiming::ByCollector)
+            .filter(|task| task.built == BuildTiming::BySource)
             .flat_map(|task| task.views.iter().copied())
             .collect();
         if by_collector != collector.views {
@@ -358,7 +362,7 @@ impl Ingestion {
         let mut clocks = Vec::new();
         let mut graph = RefreshTaskGraph::default();
         for (group, task) in groups.into_iter().zip(tasks) {
-            let from_collector = task.built == BuildTiming::ByCollector;
+            let from_collector = task.built == BuildTiming::BySource;
             let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
             // A plan is refused with this message prefix and `why`.
             let refused = |why: String| {
@@ -422,7 +426,7 @@ impl Ingestion {
             }
             let carries_state = nodes
                 .iter()
-                .any(|id| asap_common::carries_state_across_windows(&index.nodes[id].payload));
+                .any(|id| carries_state_across_windows(&index.nodes[id].payload));
             if carries_state && !task.one_window_at_a_time {
                 return Err(refused(
                     "has a node that carries state across windows, but runs its windows in parallel"
@@ -481,7 +485,7 @@ impl Ingestion {
             let recomputes = ids.iter().any(|&id| {
                 compiled
                     .output_schema(id as u64)
-                    .is_ok_and(|schema| asap_common::holds_order_sensitive_state(&schema))
+                    .is_ok_and(|schema| holds_order_sensitive_state(&schema))
             });
             // What the planner checked before building a task as samples
             // arrive, or splitting it by series, checked again on the
@@ -505,7 +509,7 @@ impl Ingestion {
                 }
                 if let Some(node) = nodes.iter().find(|&&id| {
                     let node = index.nodes[&id];
-                    !asap_common::computes_each_series_alone(&node.payload, &node.output_schema)
+                    !computes_each_series_alone(&node.payload, &node.output_schema)
                 }) {
                     return Err(refused(format!(
                         "is split by series, but node {node} combines series"
@@ -1823,7 +1827,7 @@ impl Precompute {
     ///   the window's: the window ends as if the samples had come on time
     ///   when every state's merge is a fold of its samples;
     /// - **computed again**: for a group whose states depend on the order
-    ///   of their samples ([`asap_common::holds_order_sensitive_state`]), and every group reading a
+    ///   of their samples ([`holds_order_sensitive_state`]), and every group reading a
     ///   window computed again, its run over the views as they now stand
     ///   and `raw_data`, which is then the raw data whole (late samples
     ///   included), replacing the window ([`ViewStore::replace_window`]).

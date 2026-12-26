@@ -31,13 +31,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use asap_common::{BuildTiming, DagInputs, DataParallelism, ParallelismPlan};
 use asap_planner::InstallablePlan;
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
 use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::IngestionRefresh;
-use asap_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPNodeId};
+use asap_types::plan::parallelism_plan::{BuildTiming, DataParallelism, ParallelismPlan};
+use asap_types::plan::physical_asap_dag::{DagInputs, PhysicalASAPDAGNode, PhysicalASAPNodeId};
 use serde::{Deserialize, Serialize};
 
 pub mod timeline;
@@ -292,7 +292,7 @@ impl LegendKey {
             LegendKey::DataOnCollector => "data_on_collector",
             LegendKey::Built(BuildTiming::AsSamplesArrive) => "built_as_samples_arrive",
             LegendKey::Built(BuildTiming::WhenWindowCloses) => "built_when_window_closes",
-            LegendKey::Built(BuildTiming::ByCollector) => "built_by_collector",
+            LegendKey::Built(BuildTiming::BySource) => "built_by_collector",
             LegendKey::Edge(EdgeKind::Within) => "edge_within",
             LegendKey::Edge(EdgeKind::Waits) => "edge_waits",
             LegendKey::Edge(EdgeKind::ViaStore) => "edge_via_store",
@@ -363,7 +363,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
     let mut ingest_tasks = Vec::with_capacity(ingest.tasks.len());
     for (index, task) in ingest.tasks.iter().enumerate() {
         let data = match (task.built, task.data_parallelism) {
-            (BuildTiming::ByCollector, _) => DataParallelismView::OnCollector,
+            (BuildTiming::BySource, _) => DataParallelismView::OnCollector,
             (_, DataParallelism::BySeries { copies }) if copies > 1 => {
                 DataParallelismView::BySeries { copies }
             }
@@ -374,7 +374,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
         let built = match task.built {
             BuildTiming::AsSamplesArrive => BuiltView::AsSamplesArrive,
             BuildTiming::WhenWindowCloses => BuiltView::WhenWindowCloses,
-            BuildTiming::ByCollector => BuiltView::ByCollector,
+            BuildTiming::BySource => BuiltView::ByCollector,
         };
         let member: BTreeSet<PhysicalASAPNodeId> = task.nodes.iter().copied().collect();
         let placements = layered(&task.nodes, &member, &inputs)
@@ -983,7 +983,7 @@ mod tests {
             LegendKey::DataOnCollector,
             LegendKey::Built(BuildTiming::AsSamplesArrive),
             LegendKey::Built(BuildTiming::WhenWindowCloses),
-            LegendKey::Built(BuildTiming::ByCollector),
+            LegendKey::Built(BuildTiming::BySource),
             LegendKey::Edge(EdgeKind::Within),
             LegendKey::Edge(EdgeKind::Waits),
             LegendKey::Edge(EdgeKind::ViaStore),

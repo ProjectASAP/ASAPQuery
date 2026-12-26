@@ -393,14 +393,6 @@ version = "0.1.0"
 source = "git+https://github.com/ProjectASAP/ASAPCollector?rev=b49cacb019c86fe83837a5592c354295e9ae6a37#b49cacb019c86fe83837a5592c354295e9ae6a37"
 
 [[package]]
-name = "asap-common"
-version = "0.1.0"
-dependencies = [
- "asap-types",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "asap-cost"
 version = "0.1.0"
 dependencies = [
@@ -418,7 +410,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asap-collector-contract",
- "asap-common",
  "asap-data-plane-server",
  "asap-executor",
  "asap-ingest-engine",
@@ -426,6 +417,7 @@ dependencies = [
  "asap-ingest-otlp",
  "asap-ingest-prometheus-remote-write",
  "asap-ingest-victoriametrics-remote-write",
+ "asap-installed-plan",
  "asap-parallelism-planner",
  "asap-planner",
  "asap-query-clickhouse-http",
@@ -563,8 +555,8 @@ dependencies = [
  "ahash",
  "anyhow",
  "asap-collector-contract",
- "asap-common",
  "asap-executor",
+ "asap-installed-plan",
  "asap-parallelism-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",
@@ -642,13 +634,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-installed-plan"
+version = "0.1.0"
+dependencies = [
+ "asap-types",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "asap-integration-tests"
 version = "0.1.0"
 dependencies = [
  "ahash",
  "anyhow",
  "asap-collector-contract",
- "asap-common",
  "asap-data-plane-server",
  "asap-executor",
  "asap-ingest-engine",
@@ -687,7 +686,6 @@ name = "asap-parallelism-planner"
 version = "0.1.0"
 dependencies = [
  "asap-collector-contract",
- "asap-common",
  "asap-planner",
  "asap-types",
  "futures",
@@ -785,8 +783,8 @@ name = "asap-query-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "asap-common",
  "asap-executor",
+ "asap-installed-plan",
  "asap-parallelism-planner",
  "asap-self-instrumentation",
  "asap-storage-engine",

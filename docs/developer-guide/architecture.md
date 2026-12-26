@@ -68,7 +68,7 @@ Rules:
 | `asap-ingest-*` adapters | Decoding one protocol into the ingest engine's samples, its route |
 | `asap-query-*` adapters | Parsing one protocol into a query, writing the response, its routes, the fallback client that forwards |
 | `asap-self-instrumentation` | The backend's measurements of itself and their `/metrics` text |
-| `asap-common` | Types no single crate owns: `InstalledPlan`, `PlanId`, `InstallError`, `ParallelismPlan` |
+| `asap-installed-plan` (`crates/core/data-plane/`) | The plan both engines install: `InstalledPlan` (the plan, its `PlanId` and its `ParallelismPlan`), `InstallError` |
 
 ## Install
 
@@ -96,8 +96,8 @@ plan: a second is refused.
 
 ## Parallelism
 
-`ParallelismPlan { ingest, query }` (in `asap-common`) is decided by the planner
-integration and executed by the engines, which decide none of it. Two kinds
+`ParallelismPlan { ingest, query }` (in `asap-types`, `plan::parallelism_plan`) is decided by
+the planner's parallelism phase and executed by the engines, which decide none of it. Two kinds
 of parallelism, and their mix:
 
 - **Node parallelism.** The DAG is cut into tasks that run on different
@@ -254,8 +254,10 @@ pub trait FallbackClient {   // PrometheusHttpFallback, ClickHouseHttpFallback
         -> Result<FallbackResponse, FallbackError>;
 }
 
-// asap-common
+// asap-installed-plan
 pub struct InstalledPlan { id: PlanId, plan: InstallablePlan, parallelism: ParallelismPlan }
+
+// asap-types (plan::parallelism_plan, ir::schema)
 pub struct ParallelismPlan { ingest: IngestParallelism, query: QueryParallelism }
 pub struct IngestParallelism { shards: u32, close_time_workers: u32, tasks: Vec<IngestTask> }
 pub struct QueryParallelism { workers: u32, range_steps_in_flight: u32, tasks: Vec<QueryTask> }
@@ -278,10 +280,12 @@ benchmarks reach the view files through the `test-support` feature.
 
 Each type lives in the crate that owns its contract, and its users depend
 on that crate: the query boundary in `asap_query_engine`, the ingest boundary
-in `asap_ingest_engine`, series ids and times in `asap_storage_engine`. `asap-common`
-keeps only the types with no single owner (the installed plan, its
-parallelism plan, `InstallError`, and the operator properties both the
-planner and the ingest engine apply). The engines and stores are concrete
+in `asap_ingest_engine`, series ids and times in `asap_storage_engine`, the
+installed plan and `InstallError` in `asap_installed_plan`. The parallelism
+plan and the plan rules both the planner and an engine apply
+(`holds_order_sensitive_state`, `computes_each_series_alone`,
+`carries_state_across_windows`, `DagInputs::query_run`,
+`shareable_at_query_time`) are planner types, in `asap-types`. The engines and stores are concrete
 types; the only trait across a boundary is `FallbackClient`, which has two
 implementations.
 
@@ -383,7 +387,7 @@ crates cannot reach is `pub(crate)` or private. `scripts/public-api.sh`
 compares each crate's `cargo public-api` output with the `public-api.txt`
 next to its `Cargo.toml`; the Public API workflow runs it on every
 non-draft pull request, and `scripts/public-api.sh --update` rewrites the
-snapshots after a deliberate change. `asap-common`, `asap-self-instrumentation`, the
+snapshots after a deliberate change. `asap-installed-plan`, `asap-self-instrumentation`, the
 three engines and the six adapters follow this; `asap-parallelism-planner` and the server's
 library are outside it. The planner's `asap-planner`, `asap-types` and
 `asap-executor` have snapshots too.
@@ -411,7 +415,8 @@ Elasticsearch's Query DSL is outside v1.
 ## Decisions
 
 1. **Boundary types live in this repository**, each in the crate that owns
-   its contract, with `asap-common` for the few no crate owns.
+   its contract; the plan types both the planner and the engines read are
+   the planner's (`asap-types`).
 2. **A trait is added with its second implementation.** `FallbackClient`
    has two; the engines and stores have one each, so they are concrete
    types.

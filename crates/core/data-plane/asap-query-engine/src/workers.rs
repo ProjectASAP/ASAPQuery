@@ -8,8 +8,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use crate::AnswerSource;
-use asap_common::{PlanId, QueryParallelism};
+use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_installed_plan::PlanId;
 use asap_self_instrumentation::Timer;
 use asap_storage_engine::Snapshots;
 use tokio::sync::oneshot;

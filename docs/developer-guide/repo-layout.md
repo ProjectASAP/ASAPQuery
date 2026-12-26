@@ -26,9 +26,9 @@ ASAPQuery/
 │   │   ├── asap-data-plane-server/   # the server's flags, startup, install and routes
 │   │   └── data-plane/
 │   │       ├── asap-ingest-engine/
+│   │       ├── asap-installed-plan/
 │   │       ├── asap-query-engine/
 │   │       └── asap-storage-engine/
-│   ├── asap-common/
 │   ├── asap-self-instrumentation/
 │   └── benchmarks/               # not a crate: micro/ and scripts/
 ├── asap-integration-tests/
@@ -54,7 +54,7 @@ ASAPQuery/
 | `crates/core/data-plane/asap-ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, raw-store forwarding; the ingest boundary (`SampleBuilder`) |
 | `crates/core/data-plane/asap-query-engine/` | `QueryEngine`: matches a query to the plan, runs it on the query workers, says whether to forward; SQL window matching, result cache; the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
 | `crates/core/data-plane/asap-storage-engine/` | Raw samples and views: memory tier, window cache, segments, persistence, persist threads |
-| `crates/asap-common/` | Types no single crate owns: `InstalledPlan`, `PlanId`, `InstallError`, `ParallelismPlan` |
+| `crates/core/data-plane/asap-installed-plan/` | The plan both engines install: `InstalledPlan` (the plan, its `PlanId` and its `ParallelismPlan`), `InstallError` |
 | `crates/asap-self-instrumentation/` | The backend's measurements of itself and their `/metrics` text |
 | `crates/adapters/asap-ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, raw-store tee; its protobuf reader, series cache and replies serve the other ingest adapters |
 | `crates/adapters/asap-ingest-victoriametrics-remote-write/` | VictoriaMetrics Remote Write (zstd), `POST /api/v1/import` |
@@ -122,12 +122,12 @@ tests only. No data-plane crate depends on any other planner crate.
 
 | Role | Crates | May depend on (workspace) | Pinned external crates |
 |---|---|---|---|
-| Leaves | `asap-common`, `asap-self-instrumentation` | no data-plane crate | none |
-| Ingestion adapters | `asap-ingest-*` | `asap-common`, `asap-ingest-engine`, `asap-self-instrumentation`, `asap-ingest-prometheus-remote-write` | `asap-ingest-otlp`: `asap-collector-otlp`; others none |
-| Query adapters | `asap-query-*` | `asap-common`, `asap-query-engine` | none |
-| Storage engine | `asap-storage-engine` | `asap-common`, `asap-self-instrumentation` | none |
-| Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-common`, `asap-self-instrumentation`, `asap-storage-engine`; never each other, never an adapter | `asap-ingest-engine`: `asap-collector-contract` |
-| Parallelism planner | `asap-parallelism-planner` | `asap-common` | `asap-collector-contract` |
+| Leaves | `asap-installed-plan`, `asap-self-instrumentation` | no data-plane crate | none |
+| Ingestion adapters | `asap-ingest-*` | `asap-installed-plan`, `asap-ingest-engine`, `asap-self-instrumentation`, `asap-ingest-prometheus-remote-write` | `asap-ingest-otlp`: `asap-collector-otlp`; others none |
+| Query adapters | `asap-query-*` | `asap-installed-plan`, `asap-query-engine` | none |
+| Storage engine | `asap-storage-engine` | `asap-installed-plan`, `asap-self-instrumentation` | none |
+| Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-installed-plan`, `asap-self-instrumentation`, `asap-storage-engine`; never each other, never an adapter | `asap-ingest-engine`: `asap-collector-contract` |
+| Parallelism planner | `asap-parallelism-planner` | no data-plane crate | `asap-collector-contract` |
 | Data plane server | `asap-data-plane-server` | every library crate | `asap-collector-contract` |
 | Binaries | `asapdb-server`, `asapdb-cli` | every library crate; never a binary | any |
 | Integration tests | `asap-integration-tests` | every library crate; never a binary | any |
@@ -140,7 +140,7 @@ none depends on `asap-integration-tests` or `asap-examples`.
 
 `asap-data-plane-server` is named owner first (the data plane, as a server) and
 sits in `crates/core/` beside `asap-parallelism-planner`, not in `crates/core/data-plane/`,
-which groups the three engines only: it depends on the adapters, which an
+which groups the three engines and the plan they install: it depends on the adapters, which an
 engine may not.
 
 The test's `EXCEPTIONS` list holds the forbidden edges the workspace still

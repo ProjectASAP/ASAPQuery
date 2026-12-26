@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use asap_common::DataParallelism;
 use asap_parallelism_planner::parallelism_view::timeline::{
     ArrowKind, BarKind, CommitTick, ThreadPool, TimelineArrow, TimelineBar,
 };
@@ -21,6 +20,7 @@ use asap_parallelism_planner::{
 };
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
+use asap_types::plan::parallelism_plan::DataParallelism;
 
 fn data(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

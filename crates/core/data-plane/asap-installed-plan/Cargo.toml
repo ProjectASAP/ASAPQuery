@@ -1,0 +1,11 @@
+[package]
+name = "asap-installed-plan"
+version.workspace = true
+edition.workspace = true
+
+# The plan both engines install: the planner's plan, the id it was installed
+# under and its parallelism plan; and why an engine refuses one. Over the
+# planner's `asap-types` only.
+[dependencies]
+asap-types.workspace = true
+thiserror.workspace = true
