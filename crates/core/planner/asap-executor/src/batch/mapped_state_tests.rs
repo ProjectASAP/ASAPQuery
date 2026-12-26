@@ -180,24 +180,7 @@ fn window_states(
 fn window_batch(family: &FieldDataType, states: Vec<Arc<dyn AggregateCore>>, views: bool) -> Batch {
     use arrow::array::DictionaryArray;
     use arrow::datatypes::UInt32Type;
-    use planner_types::ir::schema::DataType;
-    let schema = Arc::new(Schema {
-        fields: vec![
-            Field {
-                name: "series".into(),
-                dtype: FieldDataType::Plain(DataType::Utf8),
-                nullable: false,
-            },
-            Field {
-                name: "state".into(),
-                dtype: family.clone(),
-                nullable: false,
-            },
-        ],
-        time_index: None,
-        unique_keys: vec![],
-        closed: false,
-    });
+    let schema = super::sealing_tests::series_state_schema(family);
     let names: Vec<String> = (0..states.len()).map(|s| format!("s{s}")).collect();
     let names: DictionaryArray<UInt32Type> = names.iter().map(String::as_str).collect();
     let indices = UInt32Array::from_iter_values(0..states.len() as u32);

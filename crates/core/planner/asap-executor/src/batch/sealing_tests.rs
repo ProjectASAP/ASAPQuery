@@ -72,7 +72,8 @@ fn families() -> Vec<(FieldDataType, SketchParams)> {
     ]
 }
 
-fn schema(family: &FieldDataType) -> Arc<Schema> {
+/// The schema of (series name, state of `family`) rows.
+pub(super) fn series_state_schema(family: &FieldDataType) -> Arc<Schema> {
     Arc::new(Schema {
         fields: vec![
             Field {
@@ -122,7 +123,7 @@ fn window(family: &FieldDataType, params: &SketchParams, window: u32, samples: u
     let names: Vec<String> = (0..SERIES).map(|s| format!("s{s}")).collect();
     let names: DictionaryArray<UInt32Type> = names.iter().map(String::as_str).collect();
     Batch::try_from_columns(
-        schema(family),
+        series_state_schema(family),
         vec![
             BatchColumn::Plain(Arc::new(names)),
             BatchColumn::States {
@@ -159,7 +160,7 @@ fn count_min_window(params: &SketchParams, window: u32, samples: u32) -> Batch {
             ]
         })
         .collect();
-    Batch::try_new(schema(&family), rows).unwrap()
+    Batch::try_new(series_state_schema(&family), rows).unwrap()
 }
 
 fn windows(family: &FieldDataType, params: &SketchParams, samples: u32) -> Vec<Batch> {
