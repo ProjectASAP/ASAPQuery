@@ -1,5 +1,5 @@
 //! Ingest throughput of the data plane, in process: plans a mixed workload
-//! (`integration-tests/tests/workloads/random-mixed-seed-862-01.json`) for `SERIES` series of
+//! (`asap-integration-tests/tests/workloads/random-mixed-seed-862-01.json`) for `SERIES` series of
 //! its `data` metric, scraped every second, then sends `SECONDS` seconds of
 //! samples by Remote Write (`REQUESTS` requests per scrape, each with a
 //! slice of the series; 1 by default) as fast as the data
@@ -30,7 +30,7 @@
 //! `PACED=1` it also samples the newest window's commit lag every second
 //! and prints its median and max (B2).
 //!
-//! `cargo run --release -p data-plane-server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
+//! `cargo run --release -p asap-data-plane-server --example ingest_bench -- SERIES SECONDS [PLAN] [REQUESTS] [PERSIST]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -39,15 +39,15 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::engine::PrecomputeMode;
+use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::IngestionOptions;
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_parallelism_planner::{plan_workload, DeploymentInputs};
+use asap_self_instrumentation::thread_cpu_seconds;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use data_plane_server::engine::EngineOptions;
-use data_plane_server::engine::PrecomputeMode;
-use data_plane_server::{router, DataPlane};
-use ingest_engine::IngestionOptions;
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use parallelism_planner::{plan_workload, DeploymentInputs};
-use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
 #[tokio::main(flavor = "multi_thread")]
@@ -65,7 +65,7 @@ async fn main() {
 
     let default_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../integration-tests/tests/workloads/random-mixed-seed-862-01.json"
+        "/../../asap-integration-tests/tests/workloads/random-mixed-seed-862-01.json"
     );
     let custom = std::env::var("WORKLOAD").ok();
     let path = custom.clone().unwrap_or_else(|| default_path.to_string());
@@ -126,15 +126,15 @@ async fn main() {
             .map_or(EngineOptions::default().ingest_threads, |n| {
                 n.parse().unwrap()
             }),
-        push_batching: ingest_engine::MorselBatching {
-            max_samples: std::env::var("PUSH_BATCH_SAMPLES")
-                .map_or(ingest_engine::MorselBatching::default().max_samples, |n| {
-                    n.parse().unwrap()
-                }),
-            max_age_ms: std::env::var("PUSH_BATCH_MAX_MS")
-                .map_or(ingest_engine::MorselBatching::default().max_age_ms, |n| {
-                    n.parse().unwrap()
-                }),
+        push_batching: asap_ingest_engine::MorselBatching {
+            max_samples: std::env::var("PUSH_BATCH_SAMPLES").map_or(
+                asap_ingest_engine::MorselBatching::default().max_samples,
+                |n| n.parse().unwrap(),
+            ),
+            max_age_ms: std::env::var("PUSH_BATCH_MAX_MS").map_or(
+                asap_ingest_engine::MorselBatching::default().max_age_ms,
+                |n| n.parse().unwrap(),
+            ),
         },
         precompute_mode: std::env::var("PRECOMPUTE_MODE").map_or(PrecomputeMode::Window, |mode| {
             <PrecomputeMode as clap::ValueEnum>::from_str(&mode, false)

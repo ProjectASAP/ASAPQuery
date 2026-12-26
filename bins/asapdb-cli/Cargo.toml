@@ -13,21 +13,21 @@ name = "asapdb-cli"
 path = "src/main.rs"
 
 [dependencies]
-parallelism-planner.workspace = true
+asap-parallelism-planner.workspace = true
 asap-planner.workspace = true
 # The collector's capabilities (`--collector-capabilities`).
 asap-collector-contract.workspace = true
 # `check` runs the server's own startup with the server's own flags
 # (`ServerArgs`, `startup::check`), so it refuses exactly what the server
 # refuses.
-data-plane-server.workspace = true
+asap-data-plane-server.workspace = true
 # The client subcommands: HTTP to a running server.
 reqwest.workspace = true
 tokio.workspace = true
 # `import`: the file read with the server's own parsing, sent as Remote
 # Write requests.
-ingest-file.workspace = true
-ingest-prometheus-remote-write.workspace = true
+asap-ingest-file.workspace = true
+asap-ingest-prometheus-remote-write.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
@@ -37,5 +37,5 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 # tests/client.rs: a data plane served in the test, for the client
 # subcommands to talk to.
-ingest-engine.workspace = true
+asap-ingest-engine.workspace = true
 axum.workspace = true

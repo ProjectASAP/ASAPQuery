@@ -1,0 +1,120 @@
+pub mod asap_query_engine
+pub use asap_query_engine::MAX_TIME_MS
+pub use asap_query_engine::QueryLanguage
+pub use asap_query_engine::SqlDialect
+pub use asap_query_engine::wall_clock_ms
+pub enum asap_query_engine::Fallback
+pub asap_query_engine::Fallback::Forward
+pub asap_query_engine::Fallback::Forward::reason: core::option::Option<alloc::string::String>
+pub asap_query_engine::Fallback::Refuse
+pub asap_query_engine::Fallback::Refuse::reason: alloc::string::String
+pub enum asap_query_engine::NotAnswered
+pub asap_query_engine::NotAnswered::EngineError(asap_query_engine::QueryEngineError)
+pub asap_query_engine::NotAnswered::NotReady(alloc::string::String)
+pub asap_query_engine::NotAnswered::Unmatched
+impl asap_query_engine::NotAnswered
+pub fn asap_query_engine::NotAnswered::new(asap_query_engine::QueryRunError) -> Self
+pub enum asap_query_engine::QueryEval
+pub asap_query_engine::QueryEval::Instant
+pub asap_query_engine::QueryEval::Instant::time_ms: i64
+pub asap_query_engine::QueryEval::Range
+pub asap_query_engine::QueryEval::Range::end_ms: i64
+pub asap_query_engine::QueryEval::Range::start_ms: i64
+pub asap_query_engine::QueryEval::Range::step_ms: i64
+pub enum asap_query_engine::QueryResult
+pub asap_query_engine::QueryResult::Matrix(asap_query_engine::RangeVector)
+pub asap_query_engine::QueryResult::Scalar(asap_query_engine::Sample)
+pub asap_query_engine::QueryResult::Table(asap_query_engine::Table)
+pub asap_query_engine::QueryResult::Vector(asap_query_engine::InstantVector)
+pub enum asap_query_engine::QueryRunError
+pub asap_query_engine::QueryRunError::Execution(alloc::string::String)
+pub asap_query_engine::QueryRunError::MissingRows(alloc::string::String)
+pub asap_query_engine::QueryRunError::PlanChanged
+pub asap_query_engine::QueryRunError::Unsupported(alloc::string::String)
+pub enum asap_query_engine::TableValue
+pub asap_query_engine::TableValue::Float(f64)
+pub asap_query_engine::TableValue::String(alloc::string::String)
+pub struct asap_query_engine::CompiledQueries
+impl asap_query_engine::CompiledQueries
+pub fn asap_query_engine::CompiledQueries::metrics(&self) -> &[(alloc::string::String, asap_self_instrumentation::QueryMetrics)]
+pub fn asap_query_engine::CompiledQueries::query_time_results(&self) -> &asap_query_engine::QueryTimeResults<asap_query_engine::QueryRunError>
+pub fn asap_query_engine::CompiledQueries::result_cache(&self) -> core::option::Option<&asap_query_engine::ResultCache>
+pub struct asap_query_engine::FallbackError
+pub asap_query_engine::FallbackError::message: alloc::string::String
+impl asap_query_engine::FallbackError
+pub fn asap_query_engine::FallbackError::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct asap_query_engine::FallbackResponse
+pub asap_query_engine::FallbackResponse::body: alloc::vec::Vec<u8>
+pub asap_query_engine::FallbackResponse::content_type: alloc::string::String
+pub asap_query_engine::FallbackResponse::status_code: u16
+pub struct asap_query_engine::InstalledQueries
+impl asap_query_engine::InstalledQueries
+pub fn asap_query_engine::InstalledQueries::compiled(&self) -> &asap_query_engine::CompiledQueries
+pub struct asap_query_engine::InstantVector
+pub asap_query_engine::InstantVector::series: alloc::vec::Vec<asap_query_engine::InstantVectorElement>
+pub asap_query_engine::InstantVector::timestamp_ms: i64
+pub struct asap_query_engine::InstantVectorElement
+pub asap_query_engine::InstantVectorElement::labels: asap_query_engine::LabelSet
+pub asap_query_engine::InstantVectorElement::value: f64
+pub struct asap_query_engine::QueryEngine
+impl asap_query_engine::QueryEngine
+pub async fn asap_query_engine::QueryEngine::answer(&self, &asap_query_engine::QueryRequest) -> core::result::Result<asap_query_engine::QueryResult, asap_query_engine::NotAnswered>
+pub fn asap_query_engine::QueryEngine::check(&self, &asap_common::plan::InstalledPlan) -> core::result::Result<(), asap_common::plan::InstallError>
+pub fn asap_query_engine::QueryEngine::fallback(&self, asap_query_engine::NotAnswered, &str, bool) -> asap_query_engine::Fallback
+pub fn asap_query_engine::QueryEngine::fallback_because(&self, alloc::string::String, bool) -> asap_query_engine::Fallback
+pub fn asap_query_engine::QueryEngine::install(&self, &asap_common::plan::InstalledPlan) -> core::result::Result<(), asap_common::plan::InstallError>
+pub fn asap_query_engine::QueryEngine::installed(&self) -> core::option::Option<&asap_query_engine::InstalledQueries>
+pub async fn asap_query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<asap_query_engine::Answer, asap_query_engine::NotAnswered>
+pub fn asap_query_engine::QueryEngine::new(asap_query_engine::QueryOptions, asap_storage_engine::open::Snapshots) -> Self
+pub fn asap_query_engine::QueryEngine::no_forward(&self) -> bool
+pub async fn asap_query_engine::QueryEngine::range(&self, &str, impl core::iter::traits::iterator::Iterator<Item = i64>) -> core::result::Result<alloc::vec::Vec<(i64, asap_query_engine::Answer)>, asap_query_engine::NotAnswered>
+pub struct asap_query_engine::QueryEngineError
+pub struct asap_query_engine::QueryOptions
+pub asap_query_engine::QueryOptions::no_forward: bool
+pub asap_query_engine::QueryOptions::query_time_results_max_bytes: usize
+pub asap_query_engine::QueryOptions::query_time_results_retention_ms: u64
+pub asap_query_engine::QueryOptions::result_cache: bool
+pub asap_query_engine::QueryOptions::result_cache_max_bytes: usize
+pub asap_query_engine::QueryOptions::run_memory_limit_bytes: usize
+pub asap_query_engine::QueryOptions::view_retention_margin_ms: u64
+pub struct asap_query_engine::QueryRequest
+pub asap_query_engine::QueryRequest::eval: asap_query_engine::QueryEval
+pub asap_query_engine::QueryRequest::language: asap_types::workload::query::QueryLanguage
+pub asap_query_engine::QueryRequest::query: alloc::string::String
+pub struct asap_query_engine::QueryTimeResults<E>
+impl<E: core::clone::Clone> asap_query_engine::QueryTimeResults<E>
+pub fn asap_query_engine::QueryTimeResults<E>::bytes(&self) -> u64
+pub fn asap_query_engine::QueryTimeResults<E>::computes(&self) -> u64
+pub fn asap_query_engine::QueryTimeResults<E>::hits(&self) -> u64
+pub fn asap_query_engine::QueryTimeResults<E>::is_empty(&self) -> bool
+pub fn asap_query_engine::QueryTimeResults<E>::len(&self) -> usize
+pub struct asap_query_engine::RangeVector
+pub asap_query_engine::RangeVector::series: alloc::vec::Vec<asap_query_engine::RangeVectorElement>
+pub struct asap_query_engine::RangeVectorElement
+pub asap_query_engine::RangeVectorElement::labels: asap_query_engine::LabelSet
+pub asap_query_engine::RangeVectorElement::samples: alloc::vec::Vec<asap_query_engine::Sample>
+pub struct asap_query_engine::ResultCache
+impl asap_query_engine::ResultCache
+pub fn asap_query_engine::ResultCache::bytes(&self) -> usize
+pub fn asap_query_engine::ResultCache::evictions(&self) -> u64
+pub fn asap_query_engine::ResultCache::hits(&self) -> u64
+pub fn asap_query_engine::ResultCache::is_empty(&self) -> bool
+pub fn asap_query_engine::ResultCache::len(&self) -> usize
+pub fn asap_query_engine::ResultCache::misses(&self) -> u64
+pub struct asap_query_engine::ResultSample
+pub asap_query_engine::ResultSample::labels: alloc::rcs::arc::Arc<asap_query_engine::LabelSet>
+pub asap_query_engine::ResultSample::value: f64
+pub struct asap_query_engine::Sample
+pub asap_query_engine::Sample::timestamp_ms: i64
+pub asap_query_engine::Sample::value: f64
+pub struct asap_query_engine::Table
+pub asap_query_engine::Table::columns: alloc::vec::Vec<alloc::string::String>
+pub asap_query_engine::Table::rows: alloc::vec::Vec<alloc::vec::Vec<asap_query_engine::TableValue>>
+pub const asap_query_engine::EXECUTION_HEADER: &str
+pub const asap_query_engine::FORWARD_REASON_HEADER: &str
+pub const asap_query_engine::MAX_RANGE_STEPS: i64
+pub trait asap_query_engine::FallbackClient: core::marker::Send + core::marker::Sync
+pub fn asap_query_engine::FallbackClient::execute<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 asap_query_engine::QueryRequest, &'life2 [(alloc::string::String, alloc::string::String)]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<asap_query_engine::FallbackResponse, asap_query_engine::FallbackError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn asap_query_engine::forward_reason_header_text(&str) -> alloc::string::String
+pub type asap_query_engine::Answer = alloc::rcs::arc::Arc<alloc::vec::Vec<asap_query_engine::ResultSample>>
+pub type asap_query_engine::LabelSet = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>

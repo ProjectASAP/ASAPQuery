@@ -15,7 +15,7 @@
 //! levels, so the long window merges each 1-minute window one by one.
 //! `ONLY=text` requests only the queries containing `text`.
 //!
-//! `cargo run --release -p data-plane-server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
+//! `cargo run --release -p asap-data-plane-server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
 
 /// The data plane's allocator, as `main.rs` sets it.
 #[global_allocator]
@@ -24,17 +24,17 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::{IngestionOptions, WallClock};
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_parallelism_planner::{plan_workload, DeploymentInputs};
+use asap_query_engine::EXECUTION_HEADER;
+use asap_self_instrumentation::thread_cpu_seconds;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use data_plane_server::engine::EngineOptions;
-use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
-use ingest_engine::{IngestionOptions, WallClock};
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use parallelism_planner::{plan_workload, DeploymentInputs};
-use query_engine::EXECUTION_HEADER;
-use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 
 const WINDOW_MS: i64 = 60_000;

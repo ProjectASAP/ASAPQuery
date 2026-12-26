@@ -17,9 +17,9 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[export_name = "_rjem_malloc_conf"]
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
-use data_plane_server::router;
-use data_plane_server::server_args::ServerArgs;
-use data_plane_server::startup::{serve, Startup};
+use asap_data_plane_server::router;
+use asap_data_plane_server::server_args::ServerArgs;
+use asap_data_plane_server::startup::{serve, Startup};
 
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(Parser)]
@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let grpc = async {
         match grpc_listener {
-            Some(listener) => ingest_otlp::serve_grpc(
+            Some(listener) => asap_ingest_otlp::serve_grpc(
                 state.engine.ingest().clone(),
                 state.otlp_limits(),
                 state.otlp_label_options.clone(),
@@ -87,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
             () = stopped(file_stopped) => {
                 tracing::info!(path = %path.display(), "shutdown: file ingest stopped");
             }
-            read = ingest_file::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
+            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
                 tracing::info!(path = %path.display(), rows = read?.rows, "file ingested");
             }
         }

@@ -21,7 +21,7 @@ cargo test --workspace --locked
 ```
 
 Run one crate's tests with `-p <package>`, for example
-`cargo test -p storage-engine`. The executables' tests also check that the
+`cargo test -p asap-storage-engine`. The executables' tests also check that the
 [CLI reference](../cli-reference/index.md) matches their flags;
 `UPDATE_CLI_REFERENCE=1 cargo test -p asapdb-server -p asapdb-cli --bins cli_reference`
 rewrites its option tables.
@@ -49,7 +49,7 @@ python3 scripts/ci/verify_metricsql_vendored_baseline.py
 
 ## Correctness against exact answers
 
-`integration-tests/` plans workloads with the planner, installs them into
+`asap-integration-tests/` plans workloads with the planner, installs them into
 a server built from its router, drives it over its protocols, and compares
 its answers with the Planner's executor run over every raw sample
 (`planner_executor_parity`, among others). The crate-graph test
@@ -64,10 +64,10 @@ planner's own tests cover.
 ## Benchmarks before and after a change
 
 `crates/benchmarks/micro/` holds micro benchmarks, built as examples of
-`data-plane-server`:
+`asap-data-plane-server`:
 
 ```sh
-cargo run --release -p data-plane-server --example ingest_bench -- 10000 300
+cargo run --release -p asap-data-plane-server --example ingest_bench -- 10000 300
 ```
 
 `crates/benchmarks/scripts/profile.sh` records a flamegraph of a running

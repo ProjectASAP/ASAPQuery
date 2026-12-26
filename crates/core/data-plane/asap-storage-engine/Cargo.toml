@@ -1,0 +1,28 @@
+[package]
+name = "asap-storage-engine"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# `test-support`: the view files below the handles,
+# for this crate's tests and the micro benchmarks; never in production.
+test-support = []
+
+[dependencies]
+asap-self-instrumentation.workspace = true
+asap-executor.workspace = true
+asap_sketchlib.workspace = true
+serde_bytes = "0.11"
+# Each view fragment is compressed (segment.rs).
+zstd = "0.13"
+ahash = "0.8"
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+rmp-serde = "1"
+futures = "0.3"
+
+[dev-dependencies]
+# The view files and window cache keys the tests write and read directly.
+asap-storage-engine = { path = ".", features = ["test-support"] }

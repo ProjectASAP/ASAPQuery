@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use serde_json::{json, Value};
 
 const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";
@@ -74,10 +74,10 @@ fn one_query_plan_json(query: &str, series: usize, extra: Value) -> String {
             "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
     }))
     .unwrap();
-    let mut inputs = parallelism_planner::DeploymentInputs::default();
+    let mut inputs = asap_parallelism_planner::DeploymentInputs::default();
     inputs.deployment_capabilities.raw_data_retained = false;
     serde_json::to_string(
-        &parallelism_planner::plan_workload(&workload, &inputs)
+        &asap_parallelism_planner::plan_workload(&workload, &inputs)
             .unwrap()
             .0,
     )

@@ -68,19 +68,19 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | Crate | Role |
 |---|---|
 | `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
-| `bins/asapdb-server` | `asapdb-server` executable: runs `data-plane-server`'s startup, binds and serves |
-| `crates/core/data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
+| `bins/asapdb-server` | `asapdb-server` executable: runs `asap-data-plane-server`'s startup, binds and serves |
+| `crates/core/asap-data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
 | `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/README.md](crates/core/planner/README.md), [docs/planner/](docs/planner/README.md)) |
-| `crates/core/parallelism-planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
-| `crates/core/data-plane/ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
-| `crates/core/data-plane/query-engine` | matches queries to the plan, answers them, result cache, fallback |
-| `crates/core/data-plane/storage-engine` | raw samples and views: memory tier, segments, persistence |
-| `crates/common` | types no single crate owns, such as the installed plan |
-| `crates/adapters/ingest-*` | Prometheus and VictoriaMetrics Remote Write, OTLP (HTTP and gRPC), CSV/JSON files |
-| `crates/adapters/query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
-| `crates/self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
-| `integration-tests` | end-to-end tests and the crate-graph check |
-| `examples` | runnable examples, such as the `remote_write_load` generator |
+| `crates/core/asap-parallelism-planner` | calls `asap-planner` on a workload and decides how the engines parallelize a plan |
+| `crates/core/data-plane/asap-ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
+| `crates/core/data-plane/asap-query-engine` | matches queries to the plan, answers them, result cache, fallback |
+| `crates/core/data-plane/asap-storage-engine` | raw samples and views: memory tier, segments, persistence |
+| `crates/asap-common` | types no single crate owns, such as the installed plan |
+| `crates/adapters/asap-ingest-*` | Prometheus and VictoriaMetrics Remote Write, OTLP (HTTP and gRPC), CSV/JSON files |
+| `crates/adapters/asap-query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
+| `crates/asap-self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
+| `asap-integration-tests` | end-to-end tests and the crate-graph check |
+| `asap-examples` | runnable examples, such as the `remote_write_load` generator |
 | `tools/planner` | the planner's manual developer tools (DAG viewer, calibration gate, planner benchmark) |
 | `crates/benchmarks` | micro benchmarks and profiling scripts (not a crate) |
 | `eval` | comparisons with other systems and the live demo ([eval/README.md](eval/README.md)) |
