@@ -13,7 +13,37 @@ concurrency:
   group: mvp-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The planner library (crates/core/planner/) and the data plane are tested in
+# separate jobs: one job building and testing both fills the hosted runner's
+# disk. The data-plane job still builds the planner crates it depends on, but
+# not their tests.
+env:
+  CARGO_TERM_COLOR: always
+  PLANNER_PACKAGES: >-
+    -p asap-types -p asap-executor -p asap-accuracy -p asap-cost
+    -p asap-frontend-common -p asap-frontend-promql -p asap-frontend-metricsql
+    -p asap-frontend-sql -p asap-frontend-sil -p asap-sql-function-catalog
+    -p metricsql_common -p asap-stage0-memo
+    -p asap-stage1-pass1-per-computation-candidates
+    -p asap-stage1-pass2-reuse-candidates -p asap-stage2-physical-optimization
+    -p asap-stage3-plan-selection -p asap-planner -p asap-planner-cli
+    -p asap-devtools -p asap-planner-integration-tests
+  PLANNER_EXCLUDES: >-
+    --exclude asap-types --exclude asap-executor --exclude asap-accuracy
+    --exclude asap-cost --exclude asap-frontend-common --exclude asap-frontend-promql
+    --exclude asap-frontend-metricsql --exclude asap-frontend-sql
+    --exclude asap-frontend-sil --exclude asap-sql-function-catalog
+    --exclude metricsql_common --exclude asap-stage0-memo
+    --exclude asap-stage1-pass1-per-computation-candidates
+    --exclude asap-stage1-pass2-reuse-candidates
+    --exclude asap-stage2-physical-optimization --exclude asap-stage3-plan-selection
+    --exclude asap-planner --exclude asap-planner-cli --exclude asap-devtools
+    --exclude asap-planner-integration-tests
+
 jobs:
+  # The data plane: formatting and the workspace check for everything, then
+  # Clippy and tests for the crates outside crates/core/planner/ (the
+  # crate_graph test among them).
   backend:
     name: MVP backend
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -40,15 +70,9 @@ jobs:
           # post-step can package `target`; registry/git inputs are sufficient.
           cache-targets: false
 
-      - name: Test Planner dependency updater
-        working-directory: ASAPQuery
-        run: |
-          python3 -m unittest discover -s scripts/ci -p 'test_*.py'
-          node scripts/ci/test_planner_merge.js
-
       - name: Test parallelism viewer script
         working-directory: ASAPQuery
-        run: node crates/core/planner/src/parallelism_view/viewer.test.js
+        run: node crates/core/parallelism-planner/src/parallelism_view/viewer.test.js
 
       - name: Test eval harness scripts
         working-directory: ASAPQuery
@@ -64,14 +88,145 @@ jobs:
         working-directory: ASAPQuery
         run: cargo check --workspace --locked
 
-      - name: Lint workspace
+      - name: Lint data plane
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         working-directory: ASAPQuery
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          # shellcheck disable=SC2086 # the excludes are separate words
+          cargo clippy --workspace $PLANNER_EXCLUDES --all-targets --locked -- -D warnings
 
-      - name: Test workspace
+      - name: Test data plane
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         working-directory: ASAPQuery
-        run: cargo test --workspace --locked
+        run: |
+          # shellcheck disable=SC2086 # the excludes are separate words
+          cargo test --workspace $PLANNER_EXCLUDES --locked
+
+  # The planner library: what ASAPPlanner's own CI ran.
+  planner:
+    name: Planner
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        # The planner's tests link dozens of arrow/datafusion-heavy test
+        # binaries; without the preinstalled SDKs we don't need there isn't
+        # enough headroom and linking dies with
+        # "ld terminated with signal 7 [Bus error]" once it fills up.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Install Rust components
+        run: rustup component add rustfmt clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+
+      - name: Lint planner
+        run: |
+          # shellcheck disable=SC2086 # the packages are separate words
+          cargo clippy $PLANNER_PACKAGES --all-targets --all-features --locked -- -D warnings
+
+      # A deployment runtime uses only the facade's and the executor's public
+      # APIs. asap-planner's tests check that, but only when the executor links
+      # without its `test-support` feature, which a workspace build turns on.
+      - name: Check the runtime tests against the public APIs alone
+        run: cargo check -p asap-planner --tests --locked
+
+      - name: Test planner
+        run: |
+          # shellcheck disable=SC2086 # the packages are separate words
+          cargo test $PLANNER_PACKAGES --locked
+
+      # The viewer's Python tests run its JavaScript in V8 through py_mini_racer;
+      # they and the Node tests plan their documents with target/debug/asap_planner,
+      # which the planner test build above already linked for devtools' tests.
+      # A pinned Python and Node: the runner's system Python refuses a global
+      # pip install (PEP 668).
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run the DAG viewer's Python tests
+        working-directory: tools/planner/dag-viewer
+        run: |
+          python3 -m pip install py-mini-racer==0.6.0
+          python3 -m unittest -v test_viewer test_server
+
+      - name: Run the calibration gate's tests
+        working-directory: tools/planner/calibration_gate
+        run: python3 -m unittest -v test_calibration_gate
+
+      - name: Run the DAG viewer's Node tests
+        run: node --test tools/planner/dag-viewer/stages.test.mjs tools/planner/dag-viewer/memo.test.mjs
+
+      # The test build above is no longer needed; the two checks below build
+      # their own crates.
+      - name: Free the test build
+        run: rm -rf target
+
+      - name: Verify the planner as a standalone external dependency
+        run: bash scripts/ci/verify_metricsql_external_consumer.sh
+
+      - name: Verify vendored MetricsQL parser baseline
+        run: python3 scripts/ci/verify_metricsql_vendored_baseline.py
+
+  # Strict: a PR that changes a selected sketch plan, even at equal cost,
+  # updates the snapshot in the same PR. A release build: planning the
+  # sketch workloads takes seconds there. The corpus snapshots stay nightly
+  # (corpus-snapshots.yml).
+  sketch-plan-snapshots:
+    name: Sketch plan snapshots
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # A cold release build takes about 15 minutes, planning seconds.
+    timeout-minutes: 45
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      # Also checks that the search-space pruning keeps every optimum. A
+      # renamed test would match no filter and pass with 0 tests run, so the
+      # count is checked.
+      - name: Check sketch plan snapshots
+        shell: bash
+        run: |
+          cargo test --release --locked -p asap-planner-cli --test corpus_snapshots -- --ignored --exact \
+            sketch_plan_snapshots::sketch_plans_match_snapshots \
+            sketch_plan_snapshots::pruning_keeps_every_snapshot_optimum 2>&1 | tee "$RUNNER_TEMP/sketch-plan-snapshots.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/sketch-plan-snapshots.log"
+        env:
+          STRICT_SNAPSHOTS: 1
+
+      # The runner's own snapshots, to commit when the change is intended.
+      - name: Upload regenerated snapshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sketch-plan-snapshots
+          path: target/tmp/corpus_snapshots/sketch_plans/
+          if-no-files-found: ignore

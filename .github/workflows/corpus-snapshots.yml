@@ -1,4 +1,4 @@
-# Planner snapshots (#941). Nightly rather than per PR: planning the corpus
+# Planner snapshots (ProjectASAP/ASAPPlanner#941). Nightly rather than per PR: planning the corpus
 # takes minutes on top of a release build.
 name: Corpus snapshots
 
@@ -38,7 +38,7 @@ jobs:
         rustc --version
 
     # Strict: a plan that changes at the committed plan's cost fails too
-    # (#1541), so the PR that moves a tie updates the snapshot.
+    # (ProjectASAP/ASAPPlanner#1541), so the PR that moves a tie updates the snapshot.
     - name: Check planner snapshots
       run: cargo test --release --locked -p asap-planner-cli --test corpus_snapshots -- --include-ignored
       env:
@@ -52,9 +52,14 @@ jobs:
         path: target/tmp/corpus_snapshots/
         if-no-files-found: ignore
 
+    # Skipped where the repository has no Slack webhook secret.
     - name: Notify Slack
       if: failure()
       run: |
+        if [ -z "$SLACK_WEBHOOK_URL" ]; then
+          echo "SLACK_WEBHOOK_URL is not set; skipping the Slack notification"
+          exit 0
+        fi
         curl -sf -X POST -H "Content-type: application/json" \
           -d "{\"text\":\"${SLACK_MENTIONS} ❌ ${GITHUB_REPOSITORY} ${GITHUB_WORKFLOW} failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
           "$SLACK_WEBHOOK_URL"
