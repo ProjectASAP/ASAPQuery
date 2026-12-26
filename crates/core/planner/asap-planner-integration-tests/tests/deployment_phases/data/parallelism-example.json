@@ -1,0 +1,26 @@
+{
+  "query_workload": {
+    "language": "promql",
+    "repeating_queries": [
+      {
+        "query": "quantile_over_time(0.99, latency_seconds[1h])",
+        "demand": {"fixed_interval_at": {"interval": 60000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.01, "accuracy_scope": "whole_result"}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "max by (job) (quantile_over_time(0.99, latency_seconds[1h])) and on(job) (sum by (job) (rate(requests_total[5m])) > 10)",
+        "demand": {"fixed_interval_at": {"interval": 60000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.01, "accuracy_scope": "whole_result"}},
+        "predictability": {"predictable": {"known_at": null}}
+      }
+    ]
+  },
+  "data_workload": {
+    "arrival": {"ingesting": {"rows_per_second": 32.0}},
+    "sources": {
+      "latency_seconds": {"series_count": 16, "sample_interval": 1000, "metric_type": "gauge", "column_signs": {"value": "non_negative"}},
+      "requests_total": {"series_count": 16, "sample_interval": 1000, "metric_type": "counter", "column_signs": {"value": "non_negative"}}
+    }
+  }
+}

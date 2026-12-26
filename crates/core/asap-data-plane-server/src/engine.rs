@@ -14,7 +14,7 @@ use asap_ingest_engine::{
     IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
 };
 use asap_ingest_engine::{IngestionOptions, IngestionStats, WallClock};
-use asap_parallelism_planner::ParallelismInputs;
+use asap_planner::ParallelismInputs;
 use asap_query_engine::{
     InstalledQueries, QueryEngine, QueryOptions, QueryRunError, QueryTimeResults,
 };
@@ -46,6 +46,32 @@ pub enum PrecomputeMode {
     /// run; at close the copies are joined and committed. The other tasks
     /// are built when their window closes.
     Push,
+}
+
+/// The server's default thread pools on a host with `cores` cores, used
+/// when no thread flag is given (and by `asapdb-cli parallelism`): a quarter
+/// of the cores (at least 1) for ingest shards, a quarter (1 to 4) for
+/// close-time workers, one query worker per core. 16 cores: 4, 4 and 16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerThreads {
+    /// Ingest shard threads (`--ingest-threads`).
+    pub ingest: u32,
+    /// Threads building tasks when their window closes (`--precompute-threads`).
+    pub close_time: u32,
+    /// Query worker threads (`--query-threads`).
+    pub query: u32,
+}
+
+impl ServerThreads {
+    /// The defaults on `cores` cores (0 is taken as 1).
+    pub fn defaults_for_cores(cores: u32) -> Self {
+        let cores = cores.max(1);
+        Self {
+            ingest: (cores / 4).max(1),
+            close_time: (cores / 4).clamp(1, 4),
+            query: cores,
+        }
+    }
 }
 
 /// How the engine ingests samples and runs queries.
@@ -210,15 +236,15 @@ impl Default for EngineOptions {
     fn default() -> Self {
         // The pool sizes `asapdb-cli parallelism` assumes without thread flags.
         let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
-        let pools = ParallelismInputs::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
+        let pools = ServerThreads::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
         Self {
             ingestion: IngestionOptions::default(),
             // Two Remote Write requests of the default sample limit.
             max_queued_samples: 2_000_000,
             max_precompute_backlog: 256,
-            ingest_threads: pools.ingest_shards as usize,
+            ingest_threads: pools.ingest as usize,
             shard_delay_ms: 0,
-            precompute_threads: pools.close_time_workers as usize,
+            precompute_threads: pools.close_time as usize,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             persist_threads: std::thread::available_parallelism()
@@ -227,7 +253,7 @@ impl Default for EngineOptions {
             persist_delay_ms: 0,
             no_forward: false,
             run_memory_limit_bytes: 4 << 30,
-            query_threads: pools.query_workers as usize,
+            query_threads: pools.query as usize,
             share_one_evaluation_results: true,
             query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 30,
@@ -540,16 +566,17 @@ impl EngineOptions {
         }
     }
 
-    /// What the planner decides the parallelism plan for: the thread
-    /// counts, whether tasks may be built as samples arrive, the views the
-    /// collector builds, and whether query-time nodes are shared.
+    /// What the planner's parallelism phase decides the parallelism plan
+    /// for, from the flags and the collector-views file: the thread counts,
+    /// whether tasks may be built as samples arrive, the views the collector
+    /// builds (the source's views), and whether query-time nodes are shared.
     pub(crate) fn parallelism_inputs(&self) -> ParallelismInputs {
         let threads = |threads: usize| u32::try_from(threads.max(1)).unwrap_or(u32::MAX);
         ParallelismInputs {
             ingest_shards: threads(self.ingest_threads),
             close_time_workers: threads(self.precompute_threads),
             build_as_samples_arrive: self.precompute_mode == PrecomputeMode::Push,
-            collector_views: self.collector.views.clone(),
+            source_views: self.collector.views.clone(),
             query_workers: threads(self.query_threads),
             share_one_evaluation_results: self.share_one_evaluation_results,
         }
@@ -599,6 +626,32 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
         options.view_read,
         std::time::Duration::from_millis(options.cold_decode_delay_ms),
     )
+}
+
+#[cfg(test)]
+mod server_threads_tests {
+    use super::ServerThreads;
+
+    /// The server's default pools on 1, 2, 4, 16 and 64 cores: (shards,
+    /// close-time workers, query workers). The only source of the
+    /// server's defaults, so pinned here.
+    #[test]
+    fn defaults_for_cores_are_the_servers_pool_sizes() {
+        for (cores, pools) in [
+            (1, (1, 1, 1)),
+            (2, (1, 1, 2)),
+            (4, (1, 1, 4)),
+            (16, (4, 4, 16)),
+            (64, (16, 4, 64)),
+        ] {
+            let threads = ServerThreads::defaults_for_cores(cores);
+            assert_eq!(
+                (threads.ingest, threads.close_time, threads.query),
+                pools,
+                "{cores} cores"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
