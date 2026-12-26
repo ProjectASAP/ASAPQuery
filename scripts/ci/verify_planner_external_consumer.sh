@@ -9,8 +9,8 @@
 #
 # HEAD (committed files only) is copied into a temporary repository and
 # tagged there, so the check needs no push and works in a shallow clone.
-# The consumer is not a workspace member: none of the workspace's `[patch]`
-# sections apply, so the planner crates resolve their own dependencies. Its
+# The consumer is not a workspace member: none of the workspace's settings
+# apply, so these crates resolve their own dependencies. Its
 # lock starts from the workspace's Cargo.lock, so it builds the versions the
 # workspace pins.
 set -euo pipefail
