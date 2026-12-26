@@ -10,9 +10,16 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   parser's own tests (`crates/core/planner/metricsql_parser`, not a workspace
   member) and fails when its known-failure baseline drifts.
 
+- `check_docs.py`: the docs check. Every relative link in `docs/`,
+  `README.md` and `crates/**/README.md` resolves (anchors included), every
+  code block marked `<!-- include: <file> -->` equals that file, and the
+  `asap_planner` section of the CLI reference names exactly the command's
+  flags.
+
 Run them from the repository root:
 
 ```sh
+python3 scripts/ci/check_docs.py
 bash scripts/ci/verify_metricsql_external_consumer.sh
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 ```
