@@ -1817,23 +1817,21 @@ fn bind_operation(
                 );
             }
             let state = summary_column(input)?;
-            let evaluation = Operator::evaluation(
+            // The evaluation's value replaces the state column in place, so
+            // the Planner's type for it is at the state's index.
+            Operator::evaluation(
                 input.clone(),
                 state,
                 SummaryEvaluation::Sketch(query.clone()),
-            )?;
-            // A distinct count is Int64 where the Planner types it so (SQL
-            // `COUNT(DISTINCT)`), Float64 as a PromQL sample value. The
-            // evaluation's value replaces the state column in place, so the
-            // declared value is at the state's index.
-            let declared_whole = node.output_schema.fields.get(state).map(|f| &f.dtype)
-                == Some(&FieldDataType::Plain(DataType::Int64));
-            match query {
-                SketchStatistic::Cardinality if declared_whole => {
-                    evaluation.with_whole_distinct_count()
-                }
-                _ => Ok(evaluation),
-            }
+            )?
+            .with_planner_readout_type(
+                &node
+                    .output_schema
+                    .fields
+                    .get(state)
+                    .ok_or_else(|| invalid("estimate output lacks its value column"))?
+                    .dtype,
+            )
         }
         _ => Err(invalid(
             "physical operation has no native binding; the deployment runtime must execute it",

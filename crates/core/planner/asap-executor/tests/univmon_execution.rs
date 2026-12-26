@@ -49,7 +49,9 @@ fn context() -> RunContext {
 fn value(row: &[Value]) -> f64 {
     match row {
         [Value::Float64(value)] => *value,
-        other => panic!("expected one floating point result, got {other:?}"),
+        // A distinct count, a whole number (`SketchStatistic::output_type`).
+        [Value::Int64(value)] => *value as f64,
+        other => panic!("expected one numeric result, got {other:?}"),
     }
 }
 

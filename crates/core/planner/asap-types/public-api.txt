@@ -2645,6 +2645,7 @@ impl asap_types::summary_type::SketchStatistic
 pub fn asap_types::summary_type::SketchStatistic::for_intent(&asap_types::ir::operator::agg_intent::AggIntent) -> core::option::Option<Self>
 impl asap_types::summary_type::SketchStatistic
 pub fn asap_types::summary_type::SketchStatistic::kind(&self) -> asap_sketchlib::capability::StatisticKind
+pub fn asap_types::summary_type::SketchStatistic::output_type(&self, bool) -> asap_types::ir::schema::DataType
 pub enum asap_types::summary_type::StatModelKind
 pub asap_types::summary_type::StatModelKind::Parametric
 pub enum asap_types::summary_type::StatModelParams

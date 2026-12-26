@@ -26,7 +26,7 @@ use super::{
 use std::collections::BTreeSet;
 
 use crate::accuracy::AccuracyMetric;
-use crate::ir::schema::FieldDataType;
+use crate::ir::schema::{DataType, FieldDataType};
 use crate::ir::FreeVariableId;
 pub use asap_sketchlib::{MergedError, StatisticKind};
 
@@ -357,6 +357,36 @@ impl SketchStatistic {
             Self::Membership { .. } => StatisticKind::Membership,
             Self::PartialKeySum { .. } => StatisticKind::PartialKeySum,
             Self::Sample => StatisticKind::Sample,
+        }
+    }
+
+    /// The type of the value a `SummaryEstimate` of this statistic reads
+    /// from a state: the one definition, which the IR's output schema and
+    /// the executor's evaluation both use. It depends on the statistic, not
+    /// on the summary type that answers it: a `Total` is a count whether a
+    /// Count-Min, a UnivMon or a KLL answers it.
+    ///
+    /// `over_per_entity_build`: the state is a per-entity build
+    /// (`Reduction::PerEntity`), read as a PromQL sample value, which is
+    /// always Float64. Example: `PointCount` (a `Total`) is Int64 for
+    /// `SELECT COUNT(*) FROM t` and Float64 per series.
+    pub fn output_type(&self, over_per_entity_build: bool) -> DataType {
+        let output_type = match self {
+            Self::Quantile { .. } => DataType::Float64,
+            Self::Cardinality => DataType::Int64,
+            Self::PointCount { .. } => DataType::Int64,
+            Self::FrequencyL2 => DataType::Float64,
+            Self::FrequencyEntropy => DataType::Float64,
+            Self::TopK { .. } => DataType::Utf8,
+            Self::Rank { .. } => DataType::Float64,
+            Self::GSum => DataType::Float64,
+            Self::Membership { .. } => DataType::Bool,
+            Self::PartialKeySum { .. } => DataType::Int64,
+            Self::Sample => DataType::Float64,
+        };
+        match output_type {
+            DataType::Int64 if over_per_entity_build => DataType::Float64,
+            output_type => output_type,
         }
     }
 }

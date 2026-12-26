@@ -312,7 +312,14 @@ impl TryFrom<UncheckedOperator> for Operator {
                     merge
                 }
             }
-            Kind::Evaluation { state, query } => Operator::evaluation(input(0)?, state, query)?,
+            Kind::Evaluation { state, query } => {
+                let sketch = matches!(query, SummaryEvaluation::Sketch(_));
+                let evaluation = Operator::evaluation(input(0)?, state, query)?;
+                match output.fields.get(state) {
+                    Some(field) if sketch => evaluation.with_planner_readout_type(&field.dtype)?,
+                    _ => evaluation,
+                }
+            }
             Kind::SummaryJoin {
                 state,
                 partition_keys,

@@ -377,7 +377,7 @@ pub fn asap_executor::operators::Operator::summary_join(asap_executor::values::S
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::vector_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, asap_executor::expressions::binary::BinaryOperator, bool) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
-pub fn asap_executor::operators::Operator::with_whole_distinct_count(self) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::with_planner_readout_type(self, &asap_types::ir::schema::FieldDataType) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::with_whole_exact_value(self) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator

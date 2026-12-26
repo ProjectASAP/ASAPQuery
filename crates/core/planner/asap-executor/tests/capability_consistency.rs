@@ -343,14 +343,9 @@ fn compiled_readout(
 
 /// Declared readouts whose compiled plan does not bind today, each with
 /// the reason; [`declared_readouts_that_do_not_bind_yet`] checks them.
-const BINDING_GAPS: &[(SketchAlgorithm, StatisticKind, &str)] = &[(
-    SketchAlgorithm::UnivMon,
-    StatisticKind::Total,
-    "the IR types a total (`PointCount` without a value) of a grouped build as \
-     Int64, while the executor's evaluation returns Int64 only for Count-Min \
-     (`integral_count`) and Float64 for UnivMon, so binding fails with \
-     \"native output type differs from Planner output\" (#979)",
-)];
+/// Empty: UnivMon's `Total` (#979) binds since each readout's output type
+/// is defined once (`SketchStatistic::output_type`).
+const BINDING_GAPS: &[(SketchAlgorithm, StatisticKind, &str)] = &[];
 
 /// [`compiled_readout`] of `readout` with every checked θ, its value
 /// checked with the last.
@@ -396,10 +391,9 @@ fn every_declared_readout_binds_and_runs_as_a_compiled_plan() {
 }
 
 // The declared readouts listed in `BINDING_GAPS` bind and run as compiled
-// plans. Ignored until the executor's estimate type agrees with the IR's.
+// plans. While the list holds a gap, this test is ignored with its issue;
+// the list is empty now.
 #[test]
-#[ignore = "UnivMon's declared Total does not bind over a grouped build: the IR types the \
-            total Int64, the executor returns Float64; see #979"]
 fn declared_readouts_that_do_not_bind_yet() {
     for (algorithm, readout, _) in BINDING_GAPS {
         check_compiled(*algorithm, *readout);

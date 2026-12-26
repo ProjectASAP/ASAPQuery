@@ -356,14 +356,23 @@ impl Operator {
             }
         }
         let mut fields = input.fields.clone();
-        let result_type = if matches!(
-            fields[state].dtype,
-            SummaryFamilyType::ExactAggregate(planner_types::summary_type::ExactKind::Count, _)
-        ) || integral_count(family, &query)
-        {
-            DataType::Int64
-        } else {
-            DataType::Float64
+        // A sketch readout's type is its one definition in `asap-types`,
+        // over a state that is not a per-entity build
+        // ([`Self::with_planner_readout_type`] takes the per-entity one).
+        let result_type = match &query {
+            SummaryEvaluation::Sketch(statistic) => statistic.output_type(false),
+            SummaryEvaluation::Exact(_)
+                if matches!(
+                    fields[state].dtype,
+                    SummaryFamilyType::ExactAggregate(
+                        planner_types::summary_type::ExactKind::Count,
+                        _
+                    )
+                ) =>
+            {
+                DataType::Int64
+            }
+            SummaryEvaluation::Exact(_) => DataType::Float64,
         };
         // A state-only row represents the global population. Its extrema may
         // be empty, just like an ordinary ungrouped MIN/MAX aggregate.
@@ -411,24 +420,37 @@ fn accepts_update_type(family: &SummaryFamilyType, dtype: &DataType) -> bool {
 }
 
 impl Operator {
-    /// This distinct-count evaluation ([`Self::evaluation`] of
-    /// `Cardinality`) with an Int64 value, its estimate rounded to the
-    /// nearest whole number: SQL `COUNT(DISTINCT)` is Int64, while a PromQL
-    /// sample value stays Float64.
-    pub fn with_whole_distinct_count(mut self) -> Result<Self, Error> {
+    /// This sketch evaluation ([`Self::evaluation`]) with its value typed
+    /// `planner_type`, which must be one of the two types the statistic's
+    /// one definition gives
+    /// ([`output_type`](planner_types::summary_type::SketchStatistic::output_type)):
+    /// over a per-entity build (a PromQL sample value, Float64) or over any
+    /// other build (Int64 for a count or a distinct count). Any other type
+    /// is refused, so a kernel never returns a type the Planner does not
+    /// expect.
+    pub fn with_planner_readout_type(
+        mut self,
+        planner_type: &SummaryFamilyType,
+    ) -> Result<Self, Error> {
         let Kind::Evaluation {
             state,
-            query:
-                SummaryEvaluation::Sketch(planner_types::summary_type::SketchStatistic::Cardinality),
+            query: SummaryEvaluation::Sketch(statistic),
         } = &self.kind
         else {
-            return Err(invalid(
-                "a whole distinct count requires a cardinality evaluation",
-            ));
+            return Err(invalid("a readout type requires a sketch evaluation"));
         };
+        let dtype = [false, true]
+            .into_iter()
+            .map(|over_per_entity_build| statistic.output_type(over_per_entity_build))
+            .find(|dtype| *planner_type == SummaryFamilyType::Plain(dtype.clone()))
+            .ok_or_else(|| {
+                invalid(&format!(
+                    "the Planner types {statistic:?} as {planner_type:?}, not its output type"
+                ))
+            })?;
         let mut fields = self.output.fields.clone();
         let nullable = fields[*state].nullable;
-        fields[*state] = result_field("value", DataType::Int64, nullable);
+        fields[*state] = result_field("value", dtype, nullable);
         self.output = schema(fields);
         Ok(self)
     }
@@ -463,20 +485,6 @@ impl Operator {
     }
 }
 
-/// The Planner reads a Count-Min bare count only for count intents, whose
-/// output is Int64 and whose updates have unit weight; execution rejects a
-/// non-integral total rather than rounding it.
-fn integral_count(family: &SummaryFamilyType, query: &SummaryEvaluation) -> bool {
-    matches!(family, SummaryFamilyType::Sketch(kind)
-        if kind == &planner_types::summary_type::SketchAlgorithm::CountMinSketch)
-        && matches!(
-            query,
-            SummaryEvaluation::Sketch(planner_types::summary_type::SketchStatistic::PointCount {
-                value: None,
-                ..
-            })
-        )
-}
 pub(super) fn execute<'a>(
     operator: &'a Operator,
     mut inputs: Vec<Input<'a, Batch>>,
@@ -1628,12 +1636,15 @@ fn evaluate_states(
                         }
                         Some(Value::Int64(rounded as i64))
                     } else if integral {
-                        // Below 2^53 an f64 sum of unit updates is exact.
+                        // A count (a `Total` or an item's frequency) of unit
+                        // updates: below 2^53 its f64 sum is exact, and a
+                        // non-integral one is refused rather than rounded.
                         if value.fract() != 0.0 || !(0.0..9.007_199_254_740_992e15).contains(&value)
                         {
-                            return Err(Error::Operator(
-                                "Count-Min count is not an exact integer".into(),
-                            ));
+                            return Err(Error::Operator(format!(
+                                "{:?} count {value} is not an exact integer",
+                                states.family()
+                            )));
                         }
                         Some(Value::Int64(value as i64))
                     } else {
