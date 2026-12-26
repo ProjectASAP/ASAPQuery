@@ -5,12 +5,17 @@ Checks MVP CI runs that are not a cargo command over the workspace:
 - `verify_planner_external_consumer.sh`: the planner stays a standalone
   library. HEAD is tagged in a temporary repository, and a crate outside
   the workspace depends on `asap-planner`, `asap-types` and
-  `asap-frontend-metricsql` by `git` + `tag` and runs.
+  `asap-frontend-metricsql` by `git` + `tag` and plans a workload through
+  the facade.
 - `verify_metricsql_vendored_baseline.py`: runs the vendored MetricsQL
   parser's own tests (`crates/core/planner/metricsql_parser`, not a workspace
   member) and fails when its known-failure baseline drifts.
+- `planner_packages.py`: prints the planner's workspace packages (the
+  members under `crates/core/planner/`, from `cargo metadata`) as `-p` or
+  `--exclude` arguments, for the CI jobs' package lists.
 - `check_docker_context.py`: `deployment/Dockerfile.dockerignore` keeps
-  every workspace source file in the image's build context
+  every path package's source files (members, and path dependencies such
+  as the vendored parser) in the image's build context
   (`test_check_docker_context.py` tests its matcher).
 
 Run them from the repository root:

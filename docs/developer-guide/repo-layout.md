@@ -106,13 +106,14 @@ naming rules above. A new crate fails the test until it has a role.
 
 A stage crate's tests (`[dev-dependencies]`) never use another stage crate
 or the facade, and no crate's tests use `asap-devtools` or
-`asap-planner-integration-tests` (but each other's). Planner crates may use `asap_sketchlib`, no other pinned
-external crate.
+`asap-planner-integration-tests` (but each other's). Planner crates may use
+`asap_sketchlib`, no other pinned external crate.
 
 **The planner stays a standalone library**: no crate under
 `crates/core/planner/` depends on a crate outside it, in tests either.
 `scripts/ci/verify_planner_external_consumer.sh` uses `asap-planner` and
-`asap-types` by git tag from a crate outside the workspace.
+`asap-types` by git tag from a crate outside the workspace, and plans a
+workload through the facade.
 
 ### Data plane to planner
 
