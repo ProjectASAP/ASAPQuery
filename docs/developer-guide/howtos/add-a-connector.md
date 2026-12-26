@@ -12,7 +12,7 @@ and `ClickHouseHttpFallback`, which forwards what the plan does not answer.
 
 - A new crate `crates/adapters/asap-query-<name>/` (package `asap-query-<name>`),
   depending only on `asap-installed-plan` and `asap-query-engine`
-  ([dependency rules](../repo-layout.md#dependency-rules)).
+  ([dependency rules](../architecture/crate-graph.md)).
 - Its `router(...)`: parse a request into a `QueryRequest`, call
   `QueryEngine::answer`, write the response with `x-asap-execution`.
 - Its fallback client: implement `asap_query_engine::FallbackClient` (status,

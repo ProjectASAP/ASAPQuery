@@ -1,53 +1,42 @@
 # Glossary
 
-## Query language
+The terms used in these docs, from the planner and the data plane.
 
-A source syntax such as SQL, PromQL, or MetricsQL.
+**User-facing** terms appear in the user guide. **Internal** terms appear
+only in the library and developer guides; you do not need them to run
+AsapDB.
 
-## Query intent
-
-The semantics of what a query requests, independent of the source language. Different query strings can express the same intent.
-
-## Query workload
-
-A set of queries considered together. It can describe a batch of queries or queries that recur while data arrives.
-
-## Pre-ASAP IR
-
-The common, exact representation of query intent. It contains no ASAP primitive or summary choice.
-
-## Post-ASAP IR
-
-A logical plan representation that can contain ASAP primitives, alongside relational and time-series operations.
-
-## Candidate
-
-One legal Post-ASAP alternative for answering an intent. Planner preserves alternatives for downstream selection rather than committing to one.
-
-## Memo
-
-The memo groups (the distinct logical sub-expressions of the workload), each query's root over them, and each group's candidate implementations. Stage 0 builds it without candidates (the frontends' roots hash-consed), Stage 1 adds the candidates and Stage 2 implements them. Code: `Memo`, `MemoGroup`, `CandidateForMemoGroup` (`asap_types::stages`).
-
-## Summary
-
-Maintained state, exact or approximate, that can answer some query intent more efficiently than raw data. A sketch is one kind of approximate summary.
-
-## Summary family
-
-A summary state's kind without its parameters: a sketch algorithm (KLL) or an exact accumulator kind (`Sum`). Code: `SummaryFamily` (`asap_types::summary_type`), which deployment exclusions match on. Not `StateFamily` (`asap_cost`), which keeps the sketch's parameters (KLL with k = 200) to pick a node's measured cost entry.
-
-## Physical plan
-
-A concrete execution and deployment choice: runtime topology of data lifecycle stages, placement of computation, transmission, storage. Physical plans are owned by downstream systems.
-
-## Materialized view
-
-A node of the physical DAG whose output is materialized across evaluations (lifetime `AcrossEvaluations`, at ingestion time or at query time), with how long it is materialized (`retention_ms` on the node). A node materialized for `OneEvaluation` is not a view: its output is discarded after one evaluation. Code: `MaterializedView`, `PhysicalASAPDAG::materialized_views`.
-
-## Raw data sample
-
-One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. Code names them with `raw_data_sample`, e.g. `RawDataSample`.
-
-## Summary sample
-
-The subset of input rows a sampling summary family, such as a reservoir, keeps as its state. Code names it `SummarySample` / `summary_sample`, e.g. `FieldDataType::SummarySample(SamplingKind, SamplingParams)`. A summary sample is not a raw data sample, and the rows it is drawn from need not be raw data samples.
+| Term | Audience | Meaning |
+|---|---|---|
+| Accuracy target | user-facing | How wrong a query's answer may be: an error bound `max_error`, a failure probability, and optionally the error metric and which values it covers ([Accuracy targets](accuracy-targets.md)). |
+| Allowed lateness | user-facing | How long after a later sample passes a window's end the window stays open for late samples (`--allowed-lateness-ms`). |
+| Candidate | internal | One legal Post-ASAP alternative for answering an intent. Planner preserves alternatives for downstream selection rather than committing to one. |
+| Collector | user-facing | The ASAP collector, which can build some of the plan's views before ingest and send their states over OTLP. |
+| Collector-views file | user-facing | The views a collector builds for a plan, written by `asapdb-cli plan --emit-collector-views` and loaded by the collector and `asapdb-server --collector-views`. |
+| Cost | user-facing | The planner's prediction of what a plan uses per second under a cost model, not a measured time or a bill ([Cost](cost.md)). |
+| Deployment capabilities | user-facing | What the deployment can run and keep, which the planner plans for ([format](../../api-reference/formats/deployment-capabilities.md)). |
+| Drop-in | user-facing | AsapDB in front of the database you have: it answers the workload and forwards every other query ([Two ways to run](../two-ways-to-run.md)). |
+| Forwarded query | user-facing | A query the plan does not answer, sent on to `--prometheus-url`, `--clickhouse-url` or the raw store; its response carries `x-asap-execution: forwarded`. |
+| Ingest shard | internal | One of the ingest engine's threads; each owns a share of the series and precomputes their views as samples arrive. |
+| Materialized view | user-facing | A node of the physical DAG whose output is materialized across evaluations (lifetime `AcrossEvaluations`, at ingestion time or at query time), with how long it is materialized (`retention_ms` on the node). A node materialized for `OneEvaluation` is not a view: its output is discarded after one evaluation. Code: `MaterializedView`, `PhysicalASAPDAG::materialized_views`. |
+| Memo | internal | The memo groups (the distinct logical sub-expressions of the workload), each query's root over them, and each group's candidate implementations. Stage 0 builds it without candidates (the frontends' roots hash-consed), Stage 1 adds the candidates and Stage 2 implements them. Code: `Memo`, `MemoGroup`, `CandidateForMemoGroup` (`asap_types::stages`). |
+| Physical plan | internal | A concrete execution and deployment choice: runtime topology of data lifecycle stages, placement of computation, transmission, storage. Physical plans are owned by downstream systems. |
+| Plan | user-facing | Which summaries and exact aggregates to keep for each window, how long to keep each one, which raw samples to keep, and how each query is answered from them ([Plan and summaries](plan-and-summaries.md)). |
+| Plan file | user-facing | A plan as JSON (`InstallablePlan`), written by `asapdb-cli plan --out` and installed by `asapdb-server --plan` ([format](../../api-reference/formats/plan-file.md)). |
+| Post-ASAP IR | internal | A logical plan representation that can contain ASAP primitives, alongside relational and time-series operations. |
+| Pre-ASAP IR | internal | The common, exact representation of query intent. It contains no ASAP primitive or summary choice. |
+| Query intent | internal | The semantics of what a query requests, independent of the source language. Different query strings can express the same intent. |
+| Query language | user-facing | A source syntax such as SQL, PromQL, or MetricsQL. |
+| Query workload | user-facing | A set of queries considered together. It can describe a batch of queries or queries that recur while data arrives. |
+| Raw data sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. Code names them with `raw_data_sample`, e.g. `RawDataSample`. |
+| Refresh group | internal | The views refreshed at ingestion that one ingestion run per window refreshes together (`ingestion_refresh_groups`). |
+| Sketch | user-facing | An approximate summary of fixed size with a known error, such as KLL, DDSketch, Count-Min or HyperLogLog. |
+| Source facts | user-facing | What the workload says about each metric or table: series count, sample interval, metric type, signs, distinct values per label. The planner uses them as written. |
+| Stage 0–3 | internal | The planner's stages: frontends and memo (0), logical candidates (1), physical candidates (2), plan selection (3) ([Planner architecture](../../developer-guide/architecture/planner.md)). |
+| Standalone | user-facing | AsapDB as your only database: queries the plan does not cover are refused (`--no-forward`) or answered by a raw store in forward mode ([Two ways to run](../two-ways-to-run.md)). |
+| Summary | user-facing | Maintained state, exact or approximate, that can answer some query intent more efficiently than raw data. A sketch is one kind of approximate summary. |
+| Summary family | internal | A summary state's kind without its parameters: a sketch algorithm (KLL) or an exact accumulator kind (`Sum`). Code: `SummaryFamily` (`asap_types::summary_type`), which deployment exclusions match on. Not `StateFamily` (`asap_cost`), which keeps the sketch's parameters (KLL with k = 200) to pick a node's measured cost entry. |
+| Summary sample | internal | The subset of input rows a sampling summary family, such as a reservoir, keeps as its state. Code names it `SummarySample` / `summary_sample`, e.g. `FieldDataType::SummarySample(SamplingKind, SamplingParams)`. A summary sample is not a raw data sample, and the rows it is drawn from need not be raw data samples. |
+| Watermark | user-facing | The event time up to which windows are closed; `asapdb-cli status` shows it. |
+| Workload | user-facing | The queries you tell AsapDB about up front, each fully written out, with how often each is asked, how accurate each answer must be, and what is known about the data. Planned once into a plan file ([Workload](workload.md)). |
+| Workload file | user-facing | The JSON file holding a workload (`PlanningWorkload`) ([format](../../api-reference/formats/workload-file.md)). |

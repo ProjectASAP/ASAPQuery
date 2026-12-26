@@ -1,11 +1,12 @@
-# The plan interface
+# Plan file
 
-The contract between planner and data plane: what a plan contains.
+The JSON file a plan is written to and installed from: what it contains and how it is versioned.
 
 ## Plan format
 
 A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
-`asapdb-cli plan --out` and read by `asapdb-server --plan`:
+`asapdb-cli plan --out` (or `asap_planner --plan-file`) and read by
+`asapdb-server --plan` (or `InstallablePlan::from_json`):
 
 | Field | Holds |
 |---|---|

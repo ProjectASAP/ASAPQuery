@@ -1,4 +1,4 @@
-# Add an ingest path
+# Add an ingest adapter
 
 A new way to send data into AsapDB.
 
@@ -14,7 +14,7 @@ snappy) with `asap-ingest-prometheus-remote-write`'s decoder.
 - A new crate `crates/adapters/asap-ingest-<name>/` (package `asap-ingest-<name>`),
   depending only on `asap-installed-plan`, `asap-ingest-engine`, `asap-self-instrumentation` and
   `asap-ingest-prometheus-remote-write`
-  ([dependency rules](../repo-layout.md#dependency-rules)).
+  ([dependency rules](../architecture/crate-graph.md)).
 - Its decoder, building samples through the ingest engine's
   `SampleBuilder` (the route uses `InterningSampleBuilder`, so no label is
   copied per sample).
