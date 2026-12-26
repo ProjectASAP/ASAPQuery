@@ -787,145 +787,24 @@ fn checker_rejects_a_non_crate_in_a_grouping_folder_and_a_stale_exception() {
     );
 }
 
-/// The repository the root `Cargo.toml` patches: ASAPCollector's contract
-/// crates ask for planner crates from it.
-const ASAPPLANNER_REPOSITORY: &str = "https://github.com/ProjectASAP/ASAPPlanner";
-
-/// The crate names under `[patch."<repository>"]` in `manifest` (the text of
-/// a `Cargo.toml`).
-fn patched_crates<'a>(manifest: &'a str, repository: &str) -> Vec<&'a str> {
-    let header = format!("[patch.\"{repository}\"]");
-    manifest
-        .lines()
-        .skip_while(|line| line.trim() != header)
-        .skip(1)
-        .take_while(|line| !line.trim_start().starts_with('['))
-        .filter_map(|line| {
-            let line = line.trim();
-            (!line.is_empty() && !line.starts_with('#'))
-                .then(|| line.split('=').next().unwrap_or("").trim())
-        })
-        .collect()
-}
-
-/// One message per crate of `patched` that no package of `metadata` (the
-/// full `cargo metadata`, dependencies included) asks for from
-/// `repository`. Cargo does not report such a patch as unused when it
-/// points at a workspace member, so the check reads who asks for it.
-fn unrequested_patch_violations(
-    patched: &[&str],
-    repository: &str,
-    metadata: &Value,
-) -> Vec<String> {
-    let requested = |name: &str| {
-        metadata["packages"]
-            .as_array()
-            .expect("cargo metadata lists `packages`")
-            .iter()
-            .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
-            .any(|dependency| {
-                dependency["name"].as_str() == Some(name)
-                    && dependency["source"]
-                        .as_str()
-                        .is_some_and(|source| source.contains(repository))
-            })
-    };
-    patched
-        .iter()
-        .filter(|name| !requested(name))
-        .map(|name| {
-            format!(
-                "[patch.\"{repository}\"] {name}: no package asks for it from that \
-                 repository; delete it"
-            )
-        })
-        .collect()
-}
-
-/// Cargo.lock resolves nothing from the ASAPPlanner repository (the planner
-/// is built from this workspace).
+/// Cargo.lock resolves nothing from the ASAPPlanner or the ASAPCollector
+/// repository: the planner and the collector contract are built from this
+/// workspace, so there is one `asap-types`.
 #[test]
-fn lock_has_no_asapplanner_source() {
+fn lock_resolves_nothing_from_the_planner_or_collector_repositories() {
     let lock =
         std::fs::read_to_string(repository_root().join("Cargo.lock")).expect("reads Cargo.lock");
-    let asapplanner: Vec<&str> = lock
+    let other_repositories: Vec<&str> = lock
         .lines()
-        .filter(|line| line.starts_with("source = ") && line.contains("ProjectASAP/ASAPPlanner"))
+        .filter(|line| {
+            line.starts_with("source = ")
+                && (line.contains("ProjectASAP/ASAPPlanner")
+                    || line.contains("ProjectASAP/ASAPCollector"))
+        })
         .collect();
     assert!(
-        asapplanner.is_empty(),
-        "Cargo.lock resolves from ASAPPlanner: {asapplanner:?}"
-    );
-}
-
-/// Every crate the root `Cargo.toml` patches for the ASAPPlanner repository
-/// is asked for from it by some package (today: the collector's contract
-/// crates ask for `asap-types`).
-#[test]
-fn every_asapplanner_patch_is_requested() {
-    let manifest =
-        std::fs::read_to_string(repository_root().join("Cargo.toml")).expect("reads Cargo.toml");
-    let patched = patched_crates(&manifest, ASAPPLANNER_REPOSITORY);
-    assert!(
-        !patched.is_empty(),
-        "Cargo.toml patches no ASAPPlanner crate"
-    );
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let output = std::process::Command::new(cargo)
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--locked",
-            "--manifest-path",
-        ])
-        .arg(repository_root().join("Cargo.toml"))
-        .output()
-        .expect("cargo metadata runs");
-    assert!(
-        output.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: Value = serde_json::from_slice(&output.stdout).expect("cargo metadata is JSON");
-    let violations = unrequested_patch_violations(&patched, ASAPPLANNER_REPOSITORY, &metadata);
-    assert!(violations.is_empty(), "{}", violations.join("\n"));
-}
-
-/// The checker reads the patched crates and reports one that no package asks
-/// for from the repository, even when another source asks for that name.
-#[test]
-fn checker_rejects_an_unrequested_patch_entry() {
-    let manifest = r#"
-[workspace]
-members = []
-
-[patch."https://github.com/ProjectASAP/ASAPPlanner"]
-asap-types = { path = "crates/core/planner/asap-types" }
-# The executor:
-asap-executor = { path = "crates/core/planner/asap-executor" }
-
-[profile.dev]
-debug = 0
-"#;
-    let patched = patched_crates(manifest, ASAPPLANNER_REPOSITORY);
-    assert_eq!(patched, ["asap-types", "asap-executor"]);
-    let metadata = serde_json::json!({"packages": [
-        {"name": "asap-collector-contract", "dependencies": [
-            {"name": "asap-types",
-             "source": "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a"},
-        ]},
-        {"name": "asap-storage-engine", "dependencies": [
-            {"name": "asap-executor", "source": null},
-        ]},
-    ]});
-    assert_eq!(
-        unrequested_patch_violations(&patched, ASAPPLANNER_REPOSITORY, &metadata),
-        vec![
-            "[patch.\"https://github.com/ProjectASAP/ASAPPlanner\"] asap-executor: no package \
-             asks for it from that repository; delete it"
-                .to_string()
-        ]
+        other_repositories.is_empty(),
+        "Cargo.lock resolves from another ASAP repository: {other_repositories:?}"
     );
 }
 
@@ -1463,8 +1342,8 @@ fn checker_keeps_asap_installed_plan_on_asap_types_only() {
              asap-installed-plan depends only on asap-types"
                 .to_string(),
             "forbidden [dependencies] edge asap-installed-plan -> asap-self-instrumentation: \
-             asap-installed-plan and asap-self-instrumentation are leaves: \
-             no data-plane dependency"
+             asap-installed-plan, asap-self-instrumentation and asap-collector-contract are \
+             leaves: no data-plane dependency"
                 .to_string(),
         ]
     );
