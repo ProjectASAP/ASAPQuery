@@ -36,7 +36,10 @@ python3 tools/planner/metrics_observability/extract_promql.py \
 
 The output is deterministic, so the diff of the fixtures shows what changed.
 
-`summarize_misses.py` groups `POST_ASAP_MISS` lines by coarse root shape.
-It read the output of the corpus test `metrics_observability.rs`, which was
-deleted when each planning stage became its own crate; no current test
-prints those lines.
+## Who reads the fixtures
+
+`crates/core/planner/asap-frontend-promql/tests/metrics_observability_corpus.rs`
+lowers every query in them through the PromQL frontend. No query may panic,
+and the number that lower may not drop below today's (3004 of 5132; most of
+the rest are Grafana variable entries or PromQL the parser refuses).
+Regenerating the fixtures changes the corpus size the test checks.
