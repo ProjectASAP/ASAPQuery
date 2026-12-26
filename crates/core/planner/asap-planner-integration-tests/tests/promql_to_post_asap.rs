@@ -9,9 +9,9 @@
 use asap_types::ir::Slot;
 use std::rc::Rc;
 
-use asap_integration_tests::fixtures::lower_promql;
-use asap_integration_tests::physical_export::physical_asap_dag;
-use asap_integration_tests::planning::{
+use asap_planner_integration_tests::fixtures::lower_promql;
+use asap_planner_integration_tests::physical_export::physical_asap_dag;
+use asap_planner_integration_tests::planning::{
     logical_candidates, logical_candidates_ignoring_guarantees,
     logical_candidates_with_summary_cpu_free,
 };

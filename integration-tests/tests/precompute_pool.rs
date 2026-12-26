@@ -26,7 +26,7 @@ use data_plane_server::{router, DataPlane};
 use ingest_engine::SlowRefresh;
 use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use planner::plan_workload;
+use parallelism_planner::plan_workload;
 use tower::ServiceExt;
 
 /// Series per metric.

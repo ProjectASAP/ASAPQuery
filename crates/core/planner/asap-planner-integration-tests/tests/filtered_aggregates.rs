@@ -12,7 +12,7 @@ use asap_executor::{
     values::{Batch, Value},
 };
 use asap_frontend_sql::{lower_sql, SqlCatalog};
-use asap_integration_tests::planning::{
+use asap_planner_integration_tests::planning::{
     logical_candidates_ignoring_guarantees, logical_candidates_ignoring_guarantees_on, selected_dag,
 };
 use asap_types::accuracy::AccuracyTarget;

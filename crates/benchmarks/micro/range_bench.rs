@@ -28,7 +28,7 @@ use data_plane_server::{router, DataPlane};
 use http_body_util::BodyExt;
 use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use planner::{plan_workload, DeploymentInputs};
+use parallelism_planner::{plan_workload, DeploymentInputs};
 use query_engine::EXECUTION_HEADER;
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;

@@ -11,11 +11,13 @@ use std::path::{Path, PathBuf};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
 use common::DataParallelism;
-use planner::parallelism_view::timeline::{
+use parallelism_planner::parallelism_view::timeline::{
     ArrowKind, BarKind, CommitTick, ThreadPool, TimelineArrow, TimelineBar,
 };
-use planner::parallelism_view::{BuiltView, DataParallelismView, EdgeKind, TaskView, SCHEMA};
-use planner::{
+use parallelism_planner::parallelism_view::{
+    BuiltView, DataParallelismView, EdgeKind, TaskView, SCHEMA,
+};
+use parallelism_planner::{
     parallelism_view, plan_parallelism, plan_workload, DeploymentInputs, ParallelismInputs,
     ParallelismView,
 };

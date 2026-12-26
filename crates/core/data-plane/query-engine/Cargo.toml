@@ -29,4 +29,4 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-planner = { workspace = true, features = ["test-support"] }
+parallelism-planner = { workspace = true, features = ["test-support"] }

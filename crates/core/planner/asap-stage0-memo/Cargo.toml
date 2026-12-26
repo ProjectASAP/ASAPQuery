@@ -7,4 +7,4 @@ edition = "2021"
 # (`asap_types::stages::Memo`, without candidates) that Stage 1 fills. Depends
 # only on asap-types; no other stage crate depends on it.
 [dependencies]
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }

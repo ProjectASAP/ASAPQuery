@@ -8,8 +8,8 @@ edition = "2021"
 # (asap-frontend-common) → the unified IR. Pulls the PromQL parser only —
 # never DataFusion.
 [dependencies]
-asap-types = { path = "../types" }
-asap-frontend-common = { path = "../frontend-common" }
+asap-types = { path = "../asap-types" }
+asap-frontend-common = { path = "../asap-frontend-common" }
 
 # Shared ProjectASAP parser contract. Keep this immutable revision aligned
 # with the runtimes' parsing and treat newly parsed functions as unsupported until
@@ -17,7 +17,7 @@ asap-frontend-common = { path = "../frontend-common" }
 promql-parser = { git = "https://github.com/ProjectASAP/promql-parser", rev = "1d1562e91bbfd59eaceade219a9b98ebb07abdfe" }
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }
 
 # The lowering corpora live in `tests/lowering_corpora/<source>/`; declared
 # explicitly since Cargo only auto-discovers `.rs` files directly in `tests/`.

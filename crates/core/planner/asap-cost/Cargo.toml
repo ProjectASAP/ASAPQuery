@@ -9,7 +9,7 @@ edition = "2021"
 # `asap-types`, never on a stage crate, so every stage can use it.
 [dependencies]
 asap_sketchlib = { workspace = true }
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -18,4 +18,4 @@ serde_json = "1"
 # The executor's charge for each summary state, checked against the bytes
 # the state byte models give for it plus the accumulator's own fields, and
 # against priced bytes on seeded workload data (#947).
-asap-executor = { path = "../executor" }
+asap-executor = { path = "../asap-executor" }

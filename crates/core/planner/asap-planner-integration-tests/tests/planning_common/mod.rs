@@ -57,8 +57,9 @@ pub fn cost_with(w: &FuzzWorkload, settings: &CostInputs) -> f64 {
     let plan = selected_plan(w, settings);
     let planning = w.planning_workload();
     let entries: Vec<_> = planning.query_workload.entries().collect();
-    let value =
-        asap_integration_tests::planning::plan_cost_per_second(&plan, &entries, &w.data, settings);
+    let value = asap_planner_integration_tests::planning::plan_cost_per_second(
+        &plan, &entries, &w.data, settings,
+    );
     println!("cost={value}");
     value
 }

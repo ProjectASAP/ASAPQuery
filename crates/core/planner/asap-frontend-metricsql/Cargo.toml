@@ -5,9 +5,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-asap-types = { path = "../types" }
-asap-frontend-common = { path = "../frontend-common" }
-metricsql_parser = { path = "../metricsql-parser-vendored" }
+asap-types = { path = "../asap-types" }
+asap-frontend-common = { path = "../asap-frontend-common" }
+metricsql_parser = { path = "../metricsql_parser" }
 thiserror = "2"
 
 [features]
@@ -25,5 +25,5 @@ name = "external_corpus"
 path = "tests/lowering_corpora/external_corpus/external_corpus.rs"
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }
 asap-frontend-metricsql = { path = ".", features = ["test-support"] }

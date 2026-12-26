@@ -2802,8 +2802,8 @@ impl WindowTasks {
 #[cfg(test)]
 mod tests {
     use asap_executor::planner::plan::installable_plan::InstallablePlan;
-    use planner::test_support::one_query_plan;
-    use planner::{plan_parallelism, ParallelismInputs};
+    use parallelism_planner::test_support::one_query_plan;
+    use parallelism_planner::{plan_parallelism, ParallelismInputs};
     use storage_engine::StorageConfig;
 
     use super::*;
@@ -3121,9 +3121,11 @@ mod tests {
                   "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = planner::DeploymentInputs::default();
+        let mut inputs = parallelism_planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
-        let plan = planner::plan_workload(&workload, &inputs).unwrap().0;
+        let plan = parallelism_planner::plan_workload(&workload, &inputs)
+            .unwrap()
+            .0;
         let options = IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -3500,9 +3502,11 @@ mod tests {
               "sources": sources},
         }))
         .unwrap();
-        let mut inputs = planner::DeploymentInputs::default();
+        let mut inputs = parallelism_planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
-        planner::plan_workload(&workload, &inputs).unwrap().0
+        parallelism_planner::plan_workload(&workload, &inputs)
+            .unwrap()
+            .0
     }
 
     /// A sparse history, most of whose windows have no sample on a shard:
@@ -3572,16 +3576,18 @@ mod tests {
                 "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = planner::DeploymentInputs::default();
+        let mut inputs = parallelism_planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
         if sql {
-            inputs.sql_tables = vec![planner::SqlTable {
+            inputs.sql_tables = vec![parallelism_planner::SqlTable {
                 name: "data".into(),
                 time_column: "time".into(),
                 label_columns: vec!["job".into()],
             }];
         }
-        planner::plan_workload(&workload, &inputs).unwrap().0
+        parallelism_planner::plan_workload(&workload, &inputs)
+            .unwrap()
+            .0
     }
 
     /// The ingest engine executes the parallelism plan but checks it at

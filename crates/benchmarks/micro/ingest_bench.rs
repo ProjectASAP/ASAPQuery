@@ -46,7 +46,7 @@ use data_plane_server::engine::PrecomputeMode;
 use data_plane_server::{router, DataPlane};
 use ingest_engine::IngestionOptions;
 use ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use planner::{plan_workload, DeploymentInputs};
+use parallelism_planner::{plan_workload, DeploymentInputs};
 use self_instrumentation::thread_cpu_seconds;
 use tower::ServiceExt;
 

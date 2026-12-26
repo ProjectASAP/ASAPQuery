@@ -13,7 +13,7 @@ name = "asapdb-cli"
 path = "src/main.rs"
 
 [dependencies]
-planner.workspace = true
+parallelism-planner.workspace = true
 asap-planner.workspace = true
 # The collector's capabilities (`--collector-capabilities`).
 asap-collector-contract.workspace = true

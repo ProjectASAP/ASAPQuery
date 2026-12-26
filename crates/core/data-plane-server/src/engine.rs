@@ -12,7 +12,7 @@ use asap_executor::planner::workload::DataWorkload;
 use ingest_engine::CollectorViewOptions;
 use ingest_engine::{IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh};
 use ingest_engine::{IngestionOptions, IngestionStats, WallClock};
-use planner::ParallelismInputs;
+use parallelism_planner::ParallelismInputs;
 use query_engine::{InstalledQueries, QueryEngine, QueryOptions, QueryRunError, QueryTimeResults};
 use self_instrumentation::{
     Gauges, IngestionCounts, QueryMetrics, QueryTimeResultCounts, ResultCacheCounts, ViewTierGauges,
@@ -605,7 +605,7 @@ mod query_engine_tests {
 
     use super::EngineHandle;
     use crate::test_support;
-    use planner::test_support::one_query_plan;
+    use parallelism_planner::test_support::one_query_plan;
 
     const QUERY: &str = "sum_over_time(data[10s])";
 

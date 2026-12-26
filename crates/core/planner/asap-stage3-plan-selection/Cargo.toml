@@ -8,9 +8,9 @@ edition = "2021"
 # Reads only Stage 2's output (`asap_types::stages`) and builds the plan
 # itself: no dependency on Stages 1 or 2, nor on the executor.
 [dependencies]
-asap-types = { path = "../types" }
-asap-accuracy = { path = "../accuracy" }
-asap-cost = { path = "../cost" }
+asap-types = { path = "../asap-types" }
+asap-accuracy = { path = "../asap-accuracy" }
+asap-cost = { path = "../asap-cost" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,4 +26,4 @@ highs = "=2.4.0"
 test-support = []
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }

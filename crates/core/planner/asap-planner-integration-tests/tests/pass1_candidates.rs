@@ -382,7 +382,9 @@ async fn avg_as_sum_and_count(
     catalog: &SqlCatalog,
     query: &str,
 ) -> (Rc<OperatorNode>, Rc<OperatorNode>) {
-    use asap_integration_tests::planning::{declared_data, run_all_stages, single_query_entry};
+    use asap_planner_integration_tests::planning::{
+        declared_data, run_all_stages, single_query_entry,
+    };
     let exact = lower_sql(query, catalog).await.unwrap();
     let run = run_all_stages(Rc::clone(&exact), accuracy());
     let physical = run

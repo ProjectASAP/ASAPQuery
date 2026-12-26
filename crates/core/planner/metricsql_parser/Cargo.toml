@@ -11,7 +11,7 @@ chrono = { version = "0.4", features = ["serde"] }
 enquote = "1.1"
 logos = "0.14"
 logos-derive = "0.14"
-metricsql_common = { path = "../metricsql-common-parser-support" }
+metricsql_common = { path = "../metricsql_common" }
 num-traits = "0.2"
 phf = { version = "0.11", features = ["macros"] }
 regex = "1.10"

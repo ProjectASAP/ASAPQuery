@@ -1,7 +1,7 @@
 // The page's color mapping (viewer.js) against the legend table
 // (legend.json) and the example view the Rust tests pin
 // (tests/data/parallelism-example.view.json):
-//   node crates/core/planner/src/parallelism_view/viewer.test.js
+//   node crates/core/parallelism-planner/src/parallelism_view/viewer.test.js
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -203,7 +203,7 @@ pub fn run_selected_root(
     ),
     String,
 > {
-    let dag = asap_integration_tests::physical_export::physical_asap_dag(root);
+    let dag = asap_planner_integration_tests::physical_export::physical_asap_dag(root);
     let store = raw_data_store(&dag, rows);
     let roots = [dag.roots[0] as u64];
     let plan = asap_executor::physical_planner::compile(&dag, &[], &roots)

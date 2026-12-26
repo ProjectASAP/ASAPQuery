@@ -8,8 +8,8 @@ edition = "2021"
 # `asap_types::stages`; depends on no other stage crate and on no
 # query-language frontend.
 [dependencies]
-asap-types = { path = "../types" }
+asap-types = { path = "../asap-types" }
 thiserror = "2"
 
 [dev-dependencies]
-asap-types = { path = "../types", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }

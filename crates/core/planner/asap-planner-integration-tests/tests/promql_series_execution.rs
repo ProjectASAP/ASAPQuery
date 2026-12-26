@@ -5,8 +5,8 @@
 use crate::physical_common::run_selected_root as run;
 use asap_executor::physical_planner::promql_rows;
 use asap_executor::values::Value;
-use asap_integration_tests::fixtures::lower_promql;
-use asap_integration_tests::planning::selected_dag;
+use asap_planner_integration_tests::fixtures::lower_promql;
+use asap_planner_integration_tests::planning::selected_dag;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::Source;
 use asap_types::ir::schema::PROMQL_SERIES_IDENTITY;

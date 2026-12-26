@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use asap_cost::{CostInputs, CostModel, ResourceUnitCost};
 use asap_frontend_sql::{lower_sql, SqlCatalog};
-use asap_integration_tests::fixtures::lower_promql;
 use asap_planner::{run_planning, PlanSearchSettings, PlanningModels, PlanningRun};
+use asap_planner_integration_tests::fixtures::lower_promql;
 use asap_types::accuracy::{AccuracyMetric, AccuracyScope, AccuracyTarget};
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{ASAPOp, OperatorNode, QueryRoot};

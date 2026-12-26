@@ -1,5 +1,5 @@
 [package]
-name = "planner"
+name = "parallelism-planner"
 version.workspace = true
 edition.workspace = true
 
