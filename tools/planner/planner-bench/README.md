@@ -7,7 +7,8 @@ Each job plans one workload with the `planner_bench` binary
 prints one JSON line per run.
 
 Past results are in ASAPBench, under
-[`results/planner-bench/`](https://github.com/ProjectASAP/ASAPBench/tree/main/results/planner-bench).
+[`docs/figures/planner-bench/`](https://github.com/ProjectASAP/ASAPBench/tree/main/docs/figures/planner-bench)
+(added by ProjectASAP/ASAPBench#336; the link resolves once it merges).
 
 | Script | Does |
 |---|---|
@@ -75,13 +76,19 @@ results; `<remote>` is a folder on each host.
    tools/planner/planner-bench/cluster.sh stop --hosts h0,...,h7 --remote-dir <remote>
    ```
 
-6. Analyze. `analyze.py` reads every `node<i>_results.jsonl` (single-digit
-   `i`) as one run and writes `<bench>/analysis/`; for a run with pruning on
-   and off, `compare_pruning.py` writes `<bench>/analysis/pruning.csv` and
-   `pruning.md`.
+6. Analyze. `analyze.py` reads the `node<i>_results.jsonl` files
+   (single-digit `i`) and writes a CSV, plots and `summary.md`. Without
+   `--pruning` it reads every node as one run into `<bench>/analysis/`, so
+   use that only when every node ran with the same setting. For a run with
+   pruning on and off, analyze each setting apart (into
+   `<bench>/analysis/pruning_on/` and `pruning_off/`, reading only that
+   setting's nodes) and compare them with `compare_pruning.py`, which writes
+   `<bench>/analysis/pruning.csv` and `pruning.md`.
 
    ```sh
-   python3 tools/planner/planner-bench/analyze.py <bench>
+   python3 tools/planner/planner-bench/analyze.py <bench>                  # one setting
+   python3 tools/planner/planner-bench/analyze.py <bench> --pruning on     # on and off
+   python3 tools/planner/planner-bench/analyze.py <bench> --pruning off
    python3 tools/planner/planner-bench/compare_pruning.py <bench>
    ```
 
