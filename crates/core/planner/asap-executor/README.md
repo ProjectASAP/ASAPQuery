@@ -120,9 +120,11 @@ crates they will be split into will (checked by `tests/layering.rs`):
 1. `values` (`src/values/`): the data that flows at run time: `Value`,
    errors, and the `AggregateCore` interface a summary value holds.
 2. `summaries` (`src/summaries/`, re-exported at the crate root):
-   - `summary_kernels`: in-memory summary state over `asap_sketchlib` and exact Planner state: merge, typed evaluation and update adapters, with the factory and the state-column updater.
+   - `summary_kernels`: in-memory summary state over `asap_sketchlib` and exact Planner state: merge, typed evaluation and update adapters.
+   - `factory` and `StateColumnUpdater`: build a kernel for a summary type, and a column of states sample by sample.
    - `StateColumn`: the summary states of one batch column.
    - `capability`: explicit kernel, native-batch and typed evaluation validation.
+   - `evaluation`: evaluations over merged exact summary states.
    - `supported_summary_families`: the summaries this executor declares.
 3. execution:
    - `Batch` (`src/batch/`): equal-length Arrow columns, in the layout of
@@ -133,7 +135,6 @@ crates they will be split into will (checked by `tests/layering.rs`):
    - `operators`: projection, filter, joins, aggregate/window, sort, limit and summary implementations.
    - `sources`: the `DataStore` data interface, `Scan` and the in-memory store.
    - `physical_planner`: native operator lowering, typed input slots and checked instantiation.
-   - `evaluation`: evaluations over merged exact summary states.
 
 The `factory`, `traits` and `arithmetic` paths are re-exports. They contain no alternative
 execution implementations.

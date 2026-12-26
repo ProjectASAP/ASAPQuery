@@ -1,7 +1,7 @@
 //! SQL analytic window functions (`f(…) OVER (PARTITION BY … ORDER BY …
 //! frame)`): each row gets its function's value over its partition, as
 //! DataFusion computes it.
-use super::aggregate::running::{extremum_replaces, integer_sum_value};
+use super::aggregate::sum_and_extremum::{extremum_replaces, integer_sum_value};
 use super::*;
 use crate::summaries::float_reductions::{compensated_sum_value, kahan_inc, RunningAvg};
 use planner_types::ir::operator::{
@@ -419,7 +419,7 @@ fn evaluate_partition(
 /// partition's frames take O(n) steps in all while their starts and ends
 /// only grow (every `ROWS` frame, and `RANGE` frames over the numbered
 /// order keys); a frame that moves back is rebuilt. The values follow the
-/// `Aggregate`'s rules ([`super::aggregate::running`]): over the frame
+/// `Aggregate`'s rules ([`super::aggregate::sum_and_extremum`]): over the frame
 /// {1, NaN}, MAX is 1, as `SELECT max(v)` over those rows is.
 ///
 /// `ROWS 2 PRECEDING` over 1, 2, 3, 4 holds {1}, {1, 2}, {1, 2, 3}, then 1

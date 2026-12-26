@@ -2,7 +2,7 @@
 //! numbers each row's group, and each measure keeps one running state per
 //! group, updated in row order. The result equals reducing each group's
 //! rows in input order (the row-at-a-time operator).
-use super::running::{extremum_replaces, float_extremum_replaces, integer_sum_value};
+use super::sum_and_extremum::{extremum_replaces, float_extremum_replaces, integer_sum_value};
 use super::{percentile_cont, Reduction};
 use crate::arrow_columns::float64_array;
 use crate::arrow_columns::{self, ColumnDepth};

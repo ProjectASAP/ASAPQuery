@@ -10,8 +10,8 @@ pub mod values;
 
 mod summaries;
 pub use summaries::{
-    capability, factory, family_has_view_layout, summary_kernels, supported_summary_families,
-    StateColumn, StateColumnUpdater,
+    capability, evaluation, factory, family_has_view_layout, summary_kernels,
+    supported_summary_families, StateColumn, StateColumnUpdater,
 };
 pub use summary_kernels::traits;
 pub use traits::{AggregateCore, KernelError};
@@ -29,7 +29,6 @@ pub use planner_types as planner;
 /// columns ([`Batch::try_from_columns`], [`Batch::column`]).
 pub use arrow;
 
-pub mod evaluation;
 pub mod expressions;
 pub mod operators;
 pub mod physical_planner;

@@ -1,6 +1,6 @@
 //! Evaluations over merged exact summary states.
-use crate::summary_kernels::exact::ExactAccumulator;
-use crate::AggregateCore;
+use crate::summaries::summary_kernels::exact::ExactAccumulator;
+use crate::values::AggregateCore;
 use planner_types::summary_type::{CounterReadout, ExactKind};
 use std::sync::Arc;
 

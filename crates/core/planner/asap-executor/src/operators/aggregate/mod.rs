@@ -363,7 +363,7 @@ pub(super) fn execute<'a>(
 }
 
 mod columnar;
-pub(crate) mod running;
+pub(crate) mod sum_and_extremum;
 /// SQL `percentile_cont` of a group's non-NULL `values` at `q` in [0, 1]:
 /// NaN ordered after every number (DataFusion's order), `None` when empty.
 pub(super) fn percentile_cont(q: f64, mut values: Vec<f64>) -> Option<f64> {
