@@ -31,13 +31,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use asap_common::{BuildTiming, DagInputs, DataParallelism, ParallelismPlan};
 use asap_planner::InstallablePlan;
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::operator::{mergeability, Mergeability, PartitionKey};
 use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::IngestionRefresh;
-use asap_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPNodeId};
+use asap_types::plan::parallelism_plan::{BuildTiming, DataParallelism, ParallelismPlan};
+use asap_types::plan::physical_asap_dag::{DagInputs, PhysicalASAPDAGNode, PhysicalASAPNodeId};
 use serde::{Deserialize, Serialize};
 
 pub mod timeline;
@@ -160,8 +160,10 @@ pub enum DataParallelismView {
     /// A range request's steps on different workers, at most
     /// `steps_in_flight` at once (range queries only).
     ByTime { steps_in_flight: u32 },
-    /// Built on the collector: no copy runs in this engine.
-    OnCollector,
+    /// Built by the source before ingest (the collector): no copy runs in
+    /// this engine. JSON `on_collector` (the view format's name).
+    #[serde(rename = "on_collector")]
+    OnSource,
 }
 
 /// When an ingest task's states are built.
@@ -170,7 +172,10 @@ pub enum DataParallelismView {
 pub enum BuiltView {
     AsSamplesArrive,
     WhenWindowCloses,
-    ByCollector,
+    /// Built by the source before ingest. JSON `by_collector` (the view
+    /// format's name).
+    #[serde(rename = "by_collector")]
+    BySource,
 }
 
 /// One node in one task, with its marks.
@@ -254,7 +259,7 @@ pub enum EdgeKind {
 pub enum LegendKey {
     Data(DataParallelism),
     DataByTime,
-    DataOnCollector,
+    DataOnSource,
     Built(BuildTiming),
     Edge(EdgeKind),
     MergePoint,
@@ -289,10 +294,10 @@ impl LegendKey {
             LegendKey::Data(DataParallelism::None) => "data_none",
             LegendKey::Data(DataParallelism::BySeries { .. }) => "data_by_series",
             LegendKey::DataByTime => "data_by_time",
-            LegendKey::DataOnCollector => "data_on_collector",
+            LegendKey::DataOnSource => "data_on_collector",
             LegendKey::Built(BuildTiming::AsSamplesArrive) => "built_as_samples_arrive",
             LegendKey::Built(BuildTiming::WhenWindowCloses) => "built_when_window_closes",
-            LegendKey::Built(BuildTiming::ByCollector) => "built_by_collector",
+            LegendKey::Built(BuildTiming::BySource) => "built_by_collector",
             LegendKey::Edge(EdgeKind::Within) => "edge_within",
             LegendKey::Edge(EdgeKind::Waits) => "edge_waits",
             LegendKey::Edge(EdgeKind::ViaStore) => "edge_via_store",
@@ -363,7 +368,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
     let mut ingest_tasks = Vec::with_capacity(ingest.tasks.len());
     for (index, task) in ingest.tasks.iter().enumerate() {
         let data = match (task.built, task.data_parallelism) {
-            (BuildTiming::ByCollector, _) => DataParallelismView::OnCollector,
+            (BuildTiming::BySource, _) => DataParallelismView::OnSource,
             (_, DataParallelism::BySeries { copies }) if copies > 1 => {
                 DataParallelismView::BySeries { copies }
             }
@@ -374,7 +379,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
         let built = match task.built {
             BuildTiming::AsSamplesArrive => BuiltView::AsSamplesArrive,
             BuildTiming::WhenWindowCloses => BuiltView::WhenWindowCloses,
-            BuildTiming::ByCollector => BuiltView::ByCollector,
+            BuildTiming::BySource => BuiltView::BySource,
         };
         let member: BTreeSet<PhysicalASAPNodeId> = task.nodes.iter().copied().collect();
         let placements = layered(&task.nodes, &member, &inputs)
@@ -736,7 +741,7 @@ fn data_label(data: DataParallelismView) -> String {
         DataParallelismView::ByTime { steps_in_flight } => {
             format!("range queries only: up to {steps_in_flight} steps in flight")
         }
-        DataParallelismView::OnCollector => "on the collector".to_string(),
+        DataParallelismView::OnSource => "on the collector".to_string(),
     }
 }
 
@@ -744,7 +749,7 @@ fn built_label(built: BuiltView) -> &'static str {
     match built {
         BuiltView::AsSamplesArrive => "as samples arrive",
         BuiltView::WhenWindowCloses => "when the window closes",
-        BuiltView::ByCollector => "by the collector",
+        BuiltView::BySource => "by the collector",
     }
 }
 
@@ -943,7 +948,7 @@ fn write_task_body(
             DataParallelismView::ByTime { steps_in_flight } => {
                 write!(line, "  [by time x{steps_in_flight}]").unwrap()
             }
-            DataParallelismView::OnCollector => line.push_str("  [on the collector]"),
+            DataParallelismView::OnSource => line.push_str("  [on the collector]"),
         }
         if let Some(copies) = placement.reads_all {
             write!(line, " [reads all x{copies}]").unwrap();
@@ -980,10 +985,10 @@ mod tests {
             LegendKey::Data(DataParallelism::None),
             LegendKey::Data(DataParallelism::BySeries { copies: 2 }),
             LegendKey::DataByTime,
-            LegendKey::DataOnCollector,
+            LegendKey::DataOnSource,
             LegendKey::Built(BuildTiming::AsSamplesArrive),
             LegendKey::Built(BuildTiming::WhenWindowCloses),
-            LegendKey::Built(BuildTiming::ByCollector),
+            LegendKey::Built(BuildTiming::BySource),
             LegendKey::Edge(EdgeKind::Within),
             LegendKey::Edge(EdgeKind::Waits),
             LegendKey::Edge(EdgeKind::ViaStore),
@@ -1043,7 +1048,7 @@ mod tests {
                 LegendKey::Data(DataParallelism::None),
                 LegendKey::Data(DataParallelism::BySeries { copies: 2 }),
                 LegendKey::DataByTime,
-                LegendKey::DataOnCollector,
+                LegendKey::DataOnSource,
                 LegendKey::ReadsAll,
             ]);
         for key in keys {

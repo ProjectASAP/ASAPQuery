@@ -87,7 +87,7 @@ pub fn collector_sub_dag(
     let mut reasons: BTreeMap<PhysicalASAPNodeId, NotOnCollector> = BTreeMap::new();
     for &id in &index.bottom_up {
         let node = index.nodes[&id];
-        let reason = asap_common::holds_order_sensitive_state(&node.output_schema)
+        let reason = asap_types::ir::schema::holds_order_sensitive_state(&node.output_schema)
             .then_some(NotOnCollector::OrderSensitive)
             .or_else(|| {
                 within_capabilities(node, &index, capabilities)

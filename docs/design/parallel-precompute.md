@@ -330,7 +330,7 @@ guessed.
   passes its probe (`push::probe`, a dry run reading exactly its window's
   samples); a task split by series reads no other task's views and each
   of its nodes computes every series alone
-  (`asap_common::computes_each_series_alone`, the planner's rule); a collector
+  (`asap_types::ir::operator::parallel_execution::computes_each_series_alone`, the planner's rule); a collector
   task is one of the collector's views, on windows ending at multiples of
   their width. The rule table above is checked by the push tests only.
 - **Empty windows.** Every shard opens every window and seals it even

@@ -435,3 +435,107 @@ fn the_plan_id_changes_with_the_plan_and_only_with_it() {
         plan_id
     );
 }
+
+/// Two table scans (0, 1), a query-time `OneEvaluation` concat of scan 0
+/// (2), and two roots: 3 = concat(2, 1), 4 = concat(2).
+fn shared_node_dag() -> PhysicalASAPDAG {
+    use asap_types::ir::properties::ExecutionDataState;
+    use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
+    use asap_types::stages::StorageMedium;
+    let schema = Schema::new(vec![Field::plain("value", DataType::Float64, false)]);
+    let node = |id, payload, lifetime| PhysicalASAPDAGNode {
+        id,
+        payload,
+        output_state: ExecutionDataState::QUERY_ROWS,
+        lifetime,
+        parameters: None,
+        output_schema: schema.clone(),
+        retention_ms: None,
+        selected_physical_candidate: None,
+        view_coverage: None,
+    };
+    let scan = |id: usize| {
+        let payload = Operator::NonASAP(NonASAPOp::Scan {
+            source: Source::Table {
+                table_ref: format!("t{id}"),
+            },
+            predicates: vec![],
+            schema: schema.clone(),
+        });
+        node(id, payload, Lifetime::None)
+    };
+    let concat = |id, children: Vec<usize>, lifetime| {
+        node(
+            id,
+            Operator::NonASAP(NonASAPOp::Concat { children }),
+            lifetime,
+        )
+    };
+    let nodes = vec![
+        scan(0),
+        scan(1),
+        concat(2, vec![0], Lifetime::OneEvaluation(StorageMedium::Memory)),
+        concat(3, vec![2, 1], Lifetime::None),
+        concat(4, vec![2], Lifetime::None),
+    ];
+    PhysicalASAPDAG::new(nodes, vec![3, 4], vec![]).unwrap()
+}
+
+/// A query run computes the nodes below its output and reads, without
+/// walking below them, the views and the other tasks' shared outputs; its
+/// own output is computed even when it is a slot, but read when it is a
+/// view.
+#[test]
+fn a_query_run_stops_at_views_and_other_tasks_slots() {
+    use asap_types::plan::physical_asap_dag::{DagInputs, QueryRun};
+    use std::collections::BTreeSet;
+    let dag = shared_node_dag();
+    let inputs = DagInputs::new(&dag);
+    assert_eq!(inputs.of(3), [2, 1]);
+    assert!(inputs.of(0).is_empty());
+    let set = |ids: &[usize]| ids.iter().copied().collect::<BTreeSet<_>>();
+    let none = BTreeSet::new();
+    assert_eq!(
+        inputs.query_run(3, &none, &none),
+        QueryRun {
+            nodes: set(&[0, 1, 2, 3]),
+            reads: set(&[])
+        }
+    );
+    assert_eq!(
+        inputs.query_run(3, &none, &set(&[2])),
+        QueryRun {
+            nodes: set(&[1, 3]),
+            reads: set(&[2])
+        }
+    );
+    assert_eq!(
+        inputs.query_run(2, &none, &set(&[2])),
+        QueryRun {
+            nodes: set(&[0, 2]),
+            reads: set(&[])
+        }
+    );
+    assert_eq!(
+        inputs.query_run(4, &set(&[4]), &none),
+        QueryRun {
+            nodes: set(&[]),
+            reads: set(&[4])
+        }
+    );
+}
+
+/// Only a query-time `OneEvaluation` node may be a shared query task's
+/// output: not one discarded after its consumer, nor one at ingestion.
+#[test]
+fn only_a_query_time_one_evaluation_node_is_shareable() {
+    use asap_types::ir::properties::ExecutionDataState;
+    use asap_types::plan::physical_asap_dag::shareable_at_query_time;
+    let dag = shared_node_dag();
+    let node = |id: usize| dag.nodes.iter().find(|node| node.id == id).unwrap();
+    assert!(shareable_at_query_time(node(2)));
+    assert!(!shareable_at_query_time(node(3)));
+    let mut at_ingestion = node(2).clone();
+    at_ingestion.output_state = ExecutionDataState::INGESTION_ROWS;
+    assert!(!shareable_at_query_time(&at_ingestion));
+}
