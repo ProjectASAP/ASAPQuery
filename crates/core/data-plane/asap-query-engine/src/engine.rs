@@ -10,8 +10,8 @@ use crate::{
     QueryEngineError, QueryEval, QueryRequest, QueryResult, RangeVector, RangeVectorElement,
     Sample, MAX_RANGE_STEPS,
 };
-use asap_common::{InstallError, InstalledPlan};
 use asap_executor::runtime::Limits;
+use asap_installed_plan::{InstallError, InstalledPlan};
 use asap_storage_engine::Snapshots;
 
 use crate::QueryTimeResults;
@@ -22,7 +22,7 @@ use crate::CompiledQueries;
 
 /// How the query engine compiles and runs the plan's queries. How many
 /// workers run them and which runs are shared is the installed plan's
-/// parallelism plan ([`asap_common::QueryParallelism`]).
+/// parallelism plan ([`QueryParallelism`](asap_executor::planner::plan::parallelism_plan::QueryParallelism)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryOptions {
     /// The most bytes one query run may hold.
@@ -256,7 +256,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::QueryLanguage;
-    use asap_common::PlanId;
+    use asap_installed_plan::PlanId;
     use asap_parallelism_planner::test_support::one_query_plan;
 
     use super::*;

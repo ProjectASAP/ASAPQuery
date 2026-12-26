@@ -8,8 +8,6 @@ edition.workspace = true
 [dev-dependencies]
 asap-data-plane-server = { workspace = true, features = ["test-support"] }
 asap-query-clickhouse-http.workspace = true
-# The parallelism plan's types (tests/parallelism_snapshots.rs).
-asap-common.workspace = true
 asap-ingest-file.workspace = true
 asap-ingest-engine.workspace = true
 asap-ingest-otlp.workspace = true

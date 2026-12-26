@@ -16,7 +16,6 @@ asap-types.workspace = true
 # The collector's capabilities, as the collector and the control plane
 # both read them.
 asap-collector-contract.workspace = true
-asap-common.workspace = true
 futures = "0.3"
 serde.workspace = true
 serde_json.workspace = true

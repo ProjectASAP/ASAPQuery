@@ -36,11 +36,14 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Instant;
 
-use asap_common::{BuildTiming, DataParallelism, IngestParallelism, InstallError, InstalledPlan};
+use asap_executor::planner::plan::parallelism_plan::{
+    BuildTiming, DataParallelism, IngestParallelism,
+};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use asap_executor::runtime::Limits;
 use asap_executor::values::Batch;
+use asap_installed_plan::{InstallError, InstalledPlan};
 use asap_self_instrumentation::{Metrics, PushMetrics, Timer};
 use asap_storage_engine::{
     CompressedPanes, PanesToCompress, PersistBacklog, PersistPool, RawData, RawSample, RawShards,
@@ -3185,7 +3188,7 @@ mod tests {
             ..ParallelismInputs::default()
         };
         InstalledPlan {
-            id: asap_common::PlanId(id),
+            id: asap_installed_plan::PlanId(id),
             parallelism: plan_parallelism(&plan, &inputs).unwrap(),
             plan,
         }
@@ -3417,7 +3420,7 @@ mod tests {
             ..ParallelismInputs::default()
         };
         let installed = InstalledPlan {
-            id: asap_common::PlanId(1),
+            id: asap_installed_plan::PlanId(1),
             parallelism: plan_parallelism(&plan, &inputs).unwrap(),
             plan,
         };
@@ -3606,11 +3609,14 @@ mod tests {
                 true,
             )
         };
-        fn as_samples_arrive(task: &mut asap_common::IngestTask) {
+        fn as_samples_arrive(
+            task: &mut asap_executor::planner::plan::parallelism_plan::IngestTask,
+        ) {
             task.built = BuildTiming::AsSamplesArrive;
-            task.data_parallelism = asap_common::DataParallelism::BySeries { copies: 2 };
+            task.data_parallelism = DataParallelism::BySeries { copies: 2 };
         }
-        type Change = Box<dyn Fn(&mut Vec<asap_common::IngestTask>)>;
+        type Change =
+            Box<dyn Fn(&mut Vec<asap_executor::planner::plan::parallelism_plan::IngestTask>)>;
         let cases: Vec<(&str, InstalledPlan, Change, &str)> = vec![
             (
                 "a task reading another task's views built as samples arrive",
@@ -3720,7 +3726,7 @@ mod tests {
                 "the collector building views the collector does not",
                 chain(),
                 Box::new(|tasks| {
-                    tasks[0].built = BuildTiming::ByCollector;
+                    tasks[0].built = BuildTiming::BySource;
                     tasks[0].data_parallelism = DataParallelism::None;
                 }),
                 "collector build views",
