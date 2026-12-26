@@ -11,8 +11,9 @@
 //! A file of a lower layer, its tests included, names no module of a
 //! higher one: `crate::` paths in a `values` file start with
 //! `crate::values`, those in a `summaries` file with `crate::values` or
-//! `crate::summaries`, and no `super::` climbs out of the layer's
-//! directory. Comments are not read, so a doc may still mention a higher
+//! `crate::summaries`, no `super::` (or `self::super::`) climbs out of
+//! the layer's directory, and the crate is never aliased (`use crate as
+//! root`). Comments are not read, so a doc may still mention a higher
 //! layer in prose. `lib.rs` declares the layers and re-exports public
 //! paths, so it belongs to none.
 
@@ -167,6 +168,29 @@ fn crate_path_heads(code: &str) -> Vec<String> {
     heads
 }
 
+/// How many times `code` names the crate other than as the start of a
+/// `crate::` path or in a `pub(crate)` visibility: `use crate as root;`
+/// would let `root::batch::Batch` reach any layer unseen.
+fn bare_crate_uses(code: &str) -> usize {
+    let mut count = 0;
+    let mut rest = code;
+    while let Some(found) = rest.find("crate") {
+        let before = rest[..found].chars().next_back();
+        rest = &rest[found + "crate".len()..];
+        let word_start = !before.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let word_end = !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        let after = rest.trim_start();
+        if !word_start || !word_end || after.starts_with("::") {
+            continue;
+        }
+        if before == Some('(') && after.starts_with(')') {
+            continue;
+        }
+        count += 1;
+    }
+    count
+}
+
 /// The first identifier of `path`.
 fn path_head(path: &str) -> Option<String> {
     let head: String = path
@@ -177,10 +201,12 @@ fn path_head(path: &str) -> Option<String> {
     (!head.is_empty()).then_some(head)
 }
 
-/// The most `super::` segments any path in `code` starts with.
+/// The most `super::` segments any path in `code` starts with, a leading
+/// `self::` included (`self::super::super::x` climbs two).
 fn deepest_super(code: &str) -> usize {
+    let code = code.replace("self::super::", "super::");
     let mut deepest = 0;
-    let mut rest = code;
+    let mut rest = code.as_str();
     while let Some(found) = rest.find("super::") {
         let before = rest[..found].chars().next_back();
         rest = &rest[found..];
@@ -229,6 +255,13 @@ fn lower_layers_never_name_a_higher_layer() {
                     ));
                 }
             }
+            if bare_crate_uses(&code) > 0 {
+                violations.push(format!(
+                    "src/{layer}/{}: names the crate other than by a `crate::` path \
+                     (`use crate as …`), which this check cannot follow",
+                    relative.display()
+                ));
+            }
             let depth = deepest_super(&code);
             if depth > allowed_super_depth(relative) {
                 violations.push(format!(
@@ -246,8 +279,9 @@ fn lower_layers_never_name_a_higher_layer() {
 }
 
 /// The checks above read what they are meant to: paths in code, `use`
-/// groups and `$crate` included, and `super::` depth, but no path inside a
-/// comment, a string, a raw string or a char literal.
+/// groups and `$crate` included, `super::` depth after a `self::` too, and
+/// a crate alias, but no path inside a comment, a string, a raw string or a
+/// char literal.
 #[test]
 fn the_layer_check_reads_paths_not_prose() {
     let code = code_of(
@@ -265,6 +299,17 @@ fn the_layer_check_reads_paths_not_prose() {
         ["values", "summaries", "values", "operators"]
     );
     assert_eq!(deepest_super("use super::super::x; a::super::b;"), 2);
+    assert_eq!(
+        deepest_super("use self::super::super::super::operators::Operator;"),
+        3
+    );
+    assert_eq!(bare_crate_uses("use crate as root; root::batch::Batch;"), 1);
+    // `crate::{self as root}` is a path whose head, `self`, no layer allows.
+    assert_eq!(crate_path_heads("use crate::{self as root};"), ["self"]);
+    assert_eq!(
+        bare_crate_uses("pub(crate) fn f() {} pub(in crate::values) struct S; $crate::x;"),
+        0
+    );
     assert_eq!(allowed_super_depth(Path::new("mod.rs")), 0);
     assert_eq!(allowed_super_depth(Path::new("error.rs")), 1);
     assert_eq!(allowed_super_depth(Path::new("summary_kernels/mod.rs")), 1);
