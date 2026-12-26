@@ -5,9 +5,11 @@ deployment/Dockerfile copies the repository root, filtered by
 deployment/Dockerfile.dockerignore, and runs `cargo build`. A pattern that
 drops a source file (such as `**/target`, which also drops asap-types'
 `src/accuracy/target/` module) breaks the image build only when someone
-builds it. This check fails instead: every git-tracked file in a workspace
-member's folder, every target source cargo names, and the root manifest,
-lock and `.cargo/` must stay in the context.
+builds it. This check fails instead: every git-tracked file in the folder of
+a path package (a workspace member, or a path dependency that is not one,
+such as the vendored `metricsql_parser`), every target source cargo names
+for them, and the root manifest, lock and `.cargo/` must stay in the
+context.
 
 The matcher follows Docker's rules: patterns are relative to the context
 root (a leading `/` is dropped), `*` and `?` stay within one path element,
@@ -81,20 +83,19 @@ def excluded(path: str, rules: list[tuple[bool, re.Pattern[str]]]) -> bool:
     return dropped
 
 
-def needed_files() -> list[str]:
-    """The git-tracked files `cargo build` in the image may read."""
-    metadata = json.loads(
-        subprocess.check_output(
-            ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT
-        )
-    )
+def needed_files(metadata: dict, tracked: list[str], root: Path) -> list[str]:
+    """The files of `tracked` (repository-relative) that `cargo build` in the
+    image may read, given the full `cargo metadata` of the workspace rooted
+    at `root`: those of every path package (`source` is null), members or
+    not, and the root files."""
     folders = []
     sources = set()
     for package in metadata["packages"]:
-        folders.append(Path(package["manifest_path"]).parent.relative_to(ROOT).as_posix() + "/")
+        if package["source"] is not None:
+            continue
+        folders.append(Path(package["manifest_path"]).parent.relative_to(root).as_posix() + "/")
         for target in package["targets"]:
-            sources.add(Path(target["src_path"]).relative_to(ROOT).as_posix())
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+            sources.add(Path(target["src_path"]).relative_to(root).as_posix())
     return [
         f
         for f in tracked
@@ -107,9 +108,21 @@ def needed_files() -> list[str]:
     ]
 
 
+def workspace_files() -> list[str]:
+    """`needed_files` of this repository: its full `cargo metadata` (path
+    dependencies included, not only members) and its git-tracked files."""
+    metadata = json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT
+        )
+    )
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+    return needed_files(metadata, tracked, ROOT)
+
+
 def main() -> int:
     rules = parse_dockerignore(DOCKERIGNORE.read_text())
-    files = needed_files()
+    files = workspace_files()
     dropped = [f for f in files if excluded(f, rules)]
     if dropped:
         print(

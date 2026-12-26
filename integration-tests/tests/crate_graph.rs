@@ -11,8 +11,10 @@
 //! [`pinned_crates_allowed`]. Build-dependencies are not checked. Each
 //! workspace crate has a role ([`role_of`]).
 //!
-//! **Inside the planner** ([`planner_rule_violated`], unchanged from
-//! ASAPPlanner):
+//! **Inside the planner** ([`planner_rule_violated`], ASAPPlanner's rules,
+//! with the facade now allowed every planner crate but the CLI, devtools and
+//! the integration tests, and dev-dependencies on devtools and the
+//! integration tests checked too):
 //!
 //! - **stage crates** (the frontends, Stage 0's memo, Stage 1's Pass 1 and
 //!   Pass 2, Stage 2's physical optimization, Stage 3's plan selection)
@@ -222,7 +224,8 @@ fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'st
 }
 
 /// The rule an edge between two planner crates breaks. Of the
-/// `[dev-dependencies]` edges, only those from a stage crate are checked.
+/// `[dev-dependencies]` edges, those from a stage crate and those to
+/// asap-devtools or asap-planner-integration-tests are checked.
 fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str> {
     use Role::*;
     if dev {
@@ -527,33 +530,35 @@ const GROUPING_FOLDER_EXCEPTIONS: &[&str] = &[
     "crates/core/planner/calibration",
 ];
 
-/// One message per entry directly in a grouping folder under `root` that is
-/// neither a folder holding a `Cargo.toml` (a crate, a workspace member or
-/// not), nor a grouping folder, nor in `exceptions`; then one per exception
-/// that is no longer such an entry. Dot entries (editor and OS files) are
-/// skipped.
-fn grouping_folder_entry_violations(root: &std::path::Path, exceptions: &[&str]) -> Vec<String> {
+/// One message per entry directly in a grouping folder that is neither a
+/// folder holding a `Cargo.toml` (a crate, a workspace member or not), nor
+/// a grouping folder, nor in `exceptions`; then one per exception that is no
+/// longer such an entry. `tracked` lists the repository's git-tracked files
+/// (relative paths), so files a checkout does not track do not count.
+fn grouping_folder_entry_violations(tracked: &[&str], exceptions: &[&str]) -> Vec<String> {
     let mut violations = Vec::new();
     let mut exception_used = vec![false; exceptions.len()];
     for grouping in GROUPING_FOLDERS {
-        let Ok(entries) = std::fs::read_dir(root.join(grouping)) else {
-            continue;
-        };
-        let mut names: Vec<(String, std::path::PathBuf)> = entries
-            .map(|entry| entry.expect("reads a folder entry"))
-            .map(|entry| {
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    entry.path(),
-                )
-            })
-            .filter(|(name, _)| !name.starts_with('.'))
-            .collect();
-        names.sort();
-        for (name, path) in names {
+        let prefix = format!("{grouping}/");
+        // Each entry directly in the folder, and whether it is a folder.
+        let mut entries = std::collections::BTreeMap::<&str, bool>::new();
+        for path in tracked {
+            if let Some(rest) = path.strip_prefix(&prefix) {
+                match rest.split_once('/') {
+                    Some((name, _)) => {
+                        entries.insert(name, true);
+                    }
+                    None => {
+                        entries.entry(rest).or_insert(false);
+                    }
+                }
+            }
+        }
+        for (name, is_folder) in entries {
             let relative = format!("{grouping}/{name}");
-            if path.is_dir()
-                && (path.join("Cargo.toml").is_file()
+            let manifest = format!("{relative}/Cargo.toml");
+            if is_folder
+                && (tracked.contains(&manifest.as_str())
                     || GROUPING_FOLDERS.contains(&relative.as_str()))
             {
                 continue;
@@ -668,12 +673,29 @@ fn repository_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
+/// The repository's git-tracked files, relative to its root.
+fn tracked_files() -> Vec<String> {
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(repository_root())
+        .output()
+        .expect("git ls-files runs");
+    assert!(output.status.success(), "git ls-files failed");
+    String::from_utf8(output.stdout)
+        .expect("paths are UTF-8")
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The grouping folders hold only crates and grouping folders, apart from
 /// the listed exceptions.
 #[test]
 fn grouping_folders_hold_only_crates() {
-    let violations =
-        grouping_folder_entry_violations(&repository_root(), GROUPING_FOLDER_EXCEPTIONS);
+    let tracked = tracked_files();
+    let tracked: Vec<&str> = tracked.iter().map(String::as_str).collect();
+    let violations = grouping_folder_entry_violations(&tracked, GROUPING_FOLDER_EXCEPTIONS);
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
@@ -681,21 +703,16 @@ fn grouping_folders_hold_only_crates() {
 /// and an exception that is no longer needed.
 #[test]
 fn checker_rejects_a_non_crate_in_a_grouping_folder_and_a_stale_exception() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("grouping_folder_entries");
-    let _ = std::fs::remove_dir_all(&root);
-    for folder in [
-        "crates/core/planner/asap-types",
-        "crates/core/planner/notes",
-        "crates/benchmarks",
-    ] {
-        std::fs::create_dir_all(root.join(folder)).unwrap();
-    }
-    std::fs::write(root.join("crates/core/planner/asap-types/Cargo.toml"), "").unwrap();
-    std::fs::write(root.join("crates/core/planner/README.md"), "").unwrap();
-    std::fs::write(root.join("crates/core/planner/.DS_Store"), "").unwrap();
+    let tracked = [
+        "crates/core/planner/asap-types/Cargo.toml",
+        "crates/core/planner/asap-types/src/lib.rs",
+        "crates/core/planner/notes/plan.md",
+        "crates/core/planner/README.md",
+        "crates/benchmarks/micro/ingest_bench.rs",
+    ];
     assert_eq!(
         grouping_folder_entry_violations(
-            &root,
+            &tracked,
             &["crates/benchmarks", "crates/core/planner/calibration"]
         ),
         vec![
@@ -712,11 +729,65 @@ fn checker_rejects_a_non_crate_in_a_grouping_folder_and_a_stale_exception() {
     );
 }
 
+/// The repository the root `Cargo.toml` patches: ASAPCollector's contract
+/// crates ask for planner crates from it.
+const ASAPPLANNER_REPOSITORY: &str = "https://github.com/ProjectASAP/ASAPPlanner";
+
+/// The crate names under `[patch."<repository>"]` in `manifest` (the text of
+/// a `Cargo.toml`).
+fn patched_crates<'a>(manifest: &'a str, repository: &str) -> Vec<&'a str> {
+    let header = format!("[patch.\"{repository}\"]");
+    manifest
+        .lines()
+        .skip_while(|line| line.trim() != header)
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| {
+            let line = line.trim();
+            (!line.is_empty() && !line.starts_with('#'))
+                .then(|| line.split('=').next().unwrap_or("").trim())
+        })
+        .collect()
+}
+
+/// One message per crate of `patched` that no package of `metadata` (the
+/// full `cargo metadata`, dependencies included) asks for from
+/// `repository`. Cargo does not report such a patch as unused when it
+/// points at a workspace member, so the check reads who asks for it.
+fn unrequested_patch_violations(
+    patched: &[&str],
+    repository: &str,
+    metadata: &Value,
+) -> Vec<String> {
+    let requested = |name: &str| {
+        metadata["packages"]
+            .as_array()
+            .expect("cargo metadata lists `packages`")
+            .iter()
+            .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
+            .any(|dependency| {
+                dependency["name"].as_str() == Some(name)
+                    && dependency["source"]
+                        .as_str()
+                        .is_some_and(|source| source.contains(repository))
+            })
+    };
+    patched
+        .iter()
+        .filter(|name| !requested(name))
+        .map(|name| {
+            format!(
+                "[patch.\"{repository}\"] {name}: no package asks for it from that \
+                 repository; delete it"
+            )
+        })
+        .collect()
+}
+
 /// Cargo.lock resolves nothing from the ASAPPlanner repository (the planner
-/// is built from this workspace), and every `[patch]` entry of the root
-/// `Cargo.toml` is used: cargo lists an unused one as `[[patch.unused]]`.
+/// is built from this workspace).
 #[test]
-fn lock_has_no_asapplanner_source_and_every_patch_is_used() {
+fn lock_has_no_asapplanner_source() {
     let lock =
         std::fs::read_to_string(repository_root().join("Cargo.lock")).expect("reads Cargo.lock");
     let asapplanner: Vec<&str> = lock
@@ -727,10 +798,76 @@ fn lock_has_no_asapplanner_source_and_every_patch_is_used() {
         asapplanner.is_empty(),
         "Cargo.lock resolves from ASAPPlanner: {asapplanner:?}"
     );
+}
+
+/// Every crate the root `Cargo.toml` patches for the ASAPPlanner repository
+/// is asked for from it by some package (today: the collector's contract
+/// crates ask for `asap-types`).
+#[test]
+fn every_asapplanner_patch_is_requested() {
+    let manifest =
+        std::fs::read_to_string(repository_root().join("Cargo.toml")).expect("reads Cargo.toml");
+    let patched = patched_crates(&manifest, ASAPPLANNER_REPOSITORY);
     assert!(
-        !lock.contains("[[patch.unused]]"),
-        "a [patch] entry of Cargo.toml is unused (Cargo.lock lists it under [[patch.unused]]): \
-         delete it"
+        !patched.is_empty(),
+        "Cargo.toml patches no ASAPPlanner crate"
+    );
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let output = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--manifest-path",
+        ])
+        .arg(repository_root().join("Cargo.toml"))
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: Value = serde_json::from_slice(&output.stdout).expect("cargo metadata is JSON");
+    let violations = unrequested_patch_violations(&patched, ASAPPLANNER_REPOSITORY, &metadata);
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The checker reads the patched crates and reports one that no package asks
+/// for from the repository, even when another source asks for that name.
+#[test]
+fn checker_rejects_an_unrequested_patch_entry() {
+    let manifest = r#"
+[workspace]
+members = []
+
+[patch."https://github.com/ProjectASAP/ASAPPlanner"]
+asap-types = { path = "crates/core/planner/asap-types" }
+# The executor:
+asap-executor = { path = "crates/core/planner/asap-executor" }
+
+[profile.dev]
+debug = 0
+"#;
+    let patched = patched_crates(manifest, ASAPPLANNER_REPOSITORY);
+    assert_eq!(patched, ["asap-types", "asap-executor"]);
+    let metadata = serde_json::json!({"packages": [
+        {"name": "asap-collector-contract", "dependencies": [
+            {"name": "asap-types",
+             "source": "git+https://github.com/ProjectASAP/ASAPPlanner?rev=d0f9bb1a"},
+        ]},
+        {"name": "storage-engine", "dependencies": [
+            {"name": "asap-executor", "source": null},
+        ]},
+    ]});
+    assert_eq!(
+        unrequested_patch_violations(&patched, ASAPPLANNER_REPOSITORY, &metadata),
+        vec![
+            "[patch.\"https://github.com/ProjectASAP/ASAPPlanner\"] asap-executor: no package \
+             asks for it from that repository; delete it"
+                .to_string()
+        ]
     );
 }
 
@@ -1045,6 +1182,18 @@ fn checker_rejects_a_dev_dependency_between_stage_crates_on_the_facade_or_on_dev
                 .to_string(),
         ]
     );
+}
+
+/// asap-devtools and asap-planner-integration-tests may use each other in
+/// tests, though no other crate may use either.
+#[test]
+fn checker_lets_devtools_and_the_planner_integration_tests_use_each_other_in_tests() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        package("asap-devtools", &["asap-types"], &["asap-planner-integration-tests"]),
+        package("asap-planner-integration-tests", &["asap-types"], &["asap-devtools"]),
+    ]});
+    assert!(crate_graph_violations(&metadata, &[]).is_empty());
 }
 
 #[test]
