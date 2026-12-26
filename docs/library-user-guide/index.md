@@ -32,9 +32,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
-Replace `vX.Y.Z` with a release tag that contains `crates/core/planner/`
-(see [Releases](../developer-guide/releases.md)); until one exists, pin a
-`rev` of `main` instead. `asap-planner` re-exports the types a runtime
+Replace `vX.Y.Z` with a release tag that contains `crates/core/planner/`;
+until one exists, pin a `rev` of `main` instead. `asap-planner` re-exports the types a runtime
 needs (`PlanningWorkload`, `DeploymentCapabilities`, `CostInputs`,
 `InstallablePlan`, `PhysicalASAPDAG`, …), so most programs need no other
 planner crate. A runtime that executes the plan also depends on

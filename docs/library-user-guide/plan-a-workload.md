@@ -4,10 +4,11 @@ Audience: developers embedding ASAPPlanner or supplying deployment models. This 
 a compact reference for the public workflow APIs, not an
 exhaustive symbol reference. [Inspect plans](inspect-plans.md) covers command-line inspection; the [design overview](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/README.md) defines ownership.
 
-ASAPPlanner's output is the plan selected by its planning stages, one
-`PhysicalASAPDAG`. Downstream owns physical binding and commitment. The
-planner does not deploy a plan, and a serializable DAG is not evidence of
-runtime readiness.
+ASAPPlanner's output is the plan selected by its planning [stages](../user-guide/concepts/glossary.md), one
+`PhysicalASAPDAG`: the planner makes the choice. The runtime installs the
+plan as given and binds it to its own stores and threads; the planner does
+not deploy a plan, and a serializable DAG is not evidence that a given
+runtime can run it.
 
 ## Choose a library workflow
 
@@ -15,8 +16,8 @@ runtime readiness.
 | --- | --- |
 | The selected plan, ready to install, and its predicted cost | `asap_planner::plan_installable` ([example below](#plan-a-workload-file)) |
 | The selected plan alone (`PlanOutput`) | `asap_planner::e2e_plan` |
-| Every stage's candidates for already lowered roots | `asap_planner::run_planning` |
-| The stages up to a chosen one (Stage 0, Pass 1, Pass 2, Stage 2 or Stage 3) | `asap_planner::run_planning_until` with a `RunUntil` |
+| Every stage's [candidates](../user-guide/concepts/glossary.md) for already lowered roots | `asap_planner::run_planning` |
+| The stages up to a chosen one (Stage 0, [Pass 1](../user-guide/concepts/glossary.md), Pass 2, Stage 2 or Stage 3) | `asap_planner::run_planning_until` with a `RunUntil` |
 
 Each recipe ends at a different artifact. Use only the stages needed for that
 artifact, while preserving the checks required by its intended consumer.
@@ -106,7 +107,7 @@ plan file and its report in [Outputs](outputs.md).
 ## Plan a workload through the stages
 
 `asap_planner::e2e_plan` runs the whole planner: Stage 0 (the query-language
-frontends, then hash-consing into the memo), then the default optimization pass `Stage1ToStage3Pass`, which runs
+frontends, then hash-consing into the [memo](../user-guide/concepts/glossary.md)), then the default optimization pass `Stage1ToStage3Pass`, which runs
 logical ASAP-aware optimization (Stage 1), physical ASAP-aware optimization
 (Stage 2) and plan selection (Stage 3), each once, with no time limit.
 `plan_installable` runs the same stages and returns the selected plan as an

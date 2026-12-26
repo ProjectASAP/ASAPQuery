@@ -57,7 +57,7 @@ Times are in milliseconds.
 
 | Field | Required | Holds |
 |---|---|---|
-| `language` | yes | `"promql"`, `"metricsql"`, SQL with its dialect (`{"sql": "datafusion_sql"}` or `{"sql": "clickhouse_sql"}`), or `"datafusion"` |
+| `language` | yes | `"promql"`, `"metricsql"`, or SQL: `{"sql": "datafusion_sql"}`, `{"sql": "clickhouse_sql"}` or `"datafusion"` (read as `{"sql": "datafusion_sql"}`) |
 | `repeating_queries` | no | Queries asked again and again, such as dashboard panels ([entry](#a-repeating-query)) |
 | `query_batch` | no | Queries asked a fixed number of times, such as reports ([entry](#a-batch-query)) |
 | `group_latency_bounds` | no | Latency bounds over several queries together: `{"query_indices": [0, 1], "max_latency_ms": 200.0}` |
@@ -112,6 +112,33 @@ Each source's facts are optional; an unknown fact is never taken as zero.
 | `distinct_values_per_label_set` | Distinct combinations of dependent labels, e.g. `[{"labels": ["service", "endpoint"], "distinct_values": 625}]` |
 | `rows_held` | Rows the source holds at rest |
 | `stream_norms`, `max_distinct_per_evaluation`, `zipf_exponent_per_label`, `distinct_series_in_window` | Further statistics some summaries' error bounds read |
+
+### How the planner uses the facts
+
+- **Groups of a `by (...)` or `GROUP BY`.** A grouping's group count is the
+  product of its keys' `distinct_values_per_label` counts (a key's counts
+  add over the sources it reads), at most the `series_count` of its sources
+  (their product over several sources) and at most the rows it reads per
+  evaluation. A key with no declared count assumes nothing: the grouping
+  is then counted at the smaller of the other two.
+- **Dependent labels.** Over one source, with keys that are its rows'
+  unchanged labels, `distinct_values_per_label_set` counts apply: the group
+  count is the smallest product of declared set and label counts whose
+  labels cover the keys, so `by (service, endpoint)` with
+  `[{"labels": ["service", "endpoint"], "distinct_values": 625}]` is 625
+  groups rather than 25 × 625.
+- **DDSketch size.** A DDSketch over a column with `column_magnitudes` is
+  costed at the buckets its rows are expected to span within the declared
+  range; the range caps that span and floors it. Without a range, nine
+  decades are assumed. The range is read per series name, so a histogram
+  family's range does not apply to its `_sum`, `_count` or `_bucket` series.
+- **Values per answer.** The number of values one evaluation returns is at
+  most the `series_count` of the sources it reads (and, when every grouping
+  key declares a count, at most their product); a whole-result accuracy
+  target splits its failure probability over them.
+
+Counts must be upper bounds, counting a missing label (or NULL) as one
+more value; a count that is too small makes the planner under-charge.
 
 The planner prices a scan from the source's arrival rate (`series_count`
 with `sample_interval`, or the workload's `rows_per_second`) or from

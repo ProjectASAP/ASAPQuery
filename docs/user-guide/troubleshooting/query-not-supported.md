@@ -7,8 +7,7 @@ A query is refused, always forwarded, or the workload does not plan.
 - **`asapdb-cli plan` fails on the workload.** The error names the query
   and why: a function or pattern AsapDB does not plan yet, a missing source
   fact (for example a sample interval), or an accuracy target no plan can
-  meet. See [Supported queries](../workload/supported-queries.md) and
-  [Limits in v1](../workload/v1-limits.md).
+  meet. See [Limits in v1](../workload/v1-limits.md).
 - **A query gets `x-asap-execution: forwarded` without
   `x-asap-forward-reason`.** Its text is not one of the workload's
   queries. The text must match exactly; dashboard variables change it.
@@ -29,4 +28,4 @@ A query is refused, always forwarded, or the workload does not plan.
 
 If none of this helps, open an issue with the [repro bundle](index.md#repro-bundle).
 
-For contributors: [Support a query pattern](../../developer-guide/howtos/support-a-query-pattern.md).
+For contributors: [Extend ASAP-aware mapping](../../developer-guide/howtos/extend-the-mapping.md).

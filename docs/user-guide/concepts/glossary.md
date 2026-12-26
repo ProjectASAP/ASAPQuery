@@ -3,14 +3,14 @@
 The terms used in these docs, from the planner and the data plane.
 
 **User-facing** terms appear in the user guide. **Internal** terms appear
-only in the library and developer guides; you do not need them to run
-AsapDB.
+in the library user guide only as API names, and otherwise in the
+developer guide; you do not need them to run AsapDB.
 
 | Term | Audience | Meaning |
 |---|---|---|
 | Accuracy target | user-facing | How wrong a query's answer may be: an error bound `max_error`, a failure probability, and optionally the error metric and which values it covers ([Accuracy targets](accuracy-targets.md)). |
 | Allowed lateness | user-facing | How long after a later sample passes a window's end the window stays open for late samples (`--allowed-lateness-ms`). |
-| Candidate | internal | One legal Post-ASAP alternative for answering an intent. Planner preserves alternatives for downstream selection rather than committing to one. |
+| Candidate | internal | One possible algorithm for a sub-computation (a memo group); the planner selects one per group in Stage 3. |
 | Collector | user-facing | The ASAP collector, which can build some of the plan's views before ingest and send their states over OTLP. |
 | Collector-views file | user-facing | The views a collector builds for a plan, written by `asapdb-cli plan --emit-collector-views` and loaded by the collector and `asapdb-server --collector-views`. |
 | Cost | user-facing | The planner's prediction of what a plan uses per second under a cost model, not a measured time or a bill ([Cost](cost.md)). |
@@ -20,7 +20,8 @@ AsapDB.
 | Ingest shard | internal | One of the ingest engine's threads; each owns a share of the series and precomputes their views as samples arrive. |
 | Materialized view | user-facing | A node of the physical DAG whose output is materialized across evaluations (lifetime `AcrossEvaluations`, at ingestion time or at query time), with how long it is materialized (`retention_ms` on the node). A node materialized for `OneEvaluation` is not a view: its output is discarded after one evaluation. *Internal:* code `MaterializedView`, `PhysicalASAPDAG::materialized_views`. |
 | Memo | internal | The memo groups (the distinct logical sub-expressions of the workload), each query's root over them, and each group's candidate implementations. Stage 0 builds it without candidates (the frontends' roots hash-consed), Stage 1 adds the candidates and Stage 2 implements them. Code: `Memo`, `MemoGroup`, `CandidateForMemoGroup` (`asap_types::stages`). |
-| Physical plan | internal | A concrete execution and deployment choice: runtime topology of data lifecycle stages, placement of computation, transmission, storage. Physical plans are owned by downstream systems. |
+| Pass 1, Pass 2 | internal | The two passes of Stage 1: Pass 1 offers each computation's candidates; Pass 2 adds candidates that reuse other groups' results (sharing, roll-up, tumbling-window chains) ([Planner architecture](../../developer-guide/architecture/planner.md)). |
+| Physical plan | internal | The `PhysicalASAPDAG` the planner outputs after selection. |
 | Plan | user-facing | Which summaries and exact aggregates to keep for each window, how long to keep each one, which raw samples to keep, and how each query is answered from them ([Plan and summaries](plan-and-summaries.md)). |
 | Plan file | user-facing | A plan as JSON, written by `asapdb-cli plan --out` and installed by `asapdb-server --plan` ([format](../../api-reference/formats/plan-file.md)). *Internal:* type `InstallablePlan`. |
 | Post-ASAP IR | internal | A logical plan representation that can contain ASAP primitives, alongside relational and time-series operations. |

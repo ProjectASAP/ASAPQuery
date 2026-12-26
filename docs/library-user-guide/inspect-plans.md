@@ -1,8 +1,8 @@
 # Inspect plans
 
-`asap_planner` runs the planner's stages on a workload, up to the stage you
+`asap_planner` runs the planner's [stages](../user-guide/concepts/glossary.md) on a workload, up to the stage you
 choose, and prints what each stage produced: as text, or as a JSON document
-for the [Plan Viewer](#the-plan-viewer). It reports candidates, selection,
+for the [Plan Viewer](#the-plan-viewer). It reports [candidates](../user-guide/concepts/glossary.md), selection,
 modeled costs and accuracy checks; it does not deploy or execute the plan.
 
 ## Build and run
@@ -46,7 +46,7 @@ calibration and for measuring the search; every flag is in the
 
 Two flags need more words than the reference gives them:
 
-- `--verbose` (text only) prints every candidate, edge and pruned candidate in full. By default each stage starts with a legend; memo groups show the groups that read them, the queries that reach them and (from Pass 2) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause.
+- `--verbose` (text only) prints every candidate, edge and pruned candidate in full. By default each stage starts with a legend; [memo groups](../user-guide/concepts/glossary.md) show the groups that read them, the queries that reach them and (from [Pass 2](../user-guide/concepts/glossary.md)) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause.
 - `--cost-inputs <file>` takes the cost model and its costs (`CostInputs` JSON; ready-to-use files are in `tools/planner/dag-viewer/cost-inputs/`). Stage 3 implements cost model 1 (usage over time, the default) and cost model 3's `lowest_mean_latency` once latency is calibrated (`cluster-lowest-mean-latency.json` is one); cost model 2 and cost model 3's other objectives end Stage 3 with an `UnsupportedCostModel` error ([Inputs](inputs.md#models-accuracy-cost-and-the-deployment)).
 
 Any other option, or a missing required one, is a usage error (exit
@@ -182,7 +182,7 @@ the panels that show the planner's stages.
 
 ### Read the page
 
-Besides the panels the user guide describes, two show the planner's stages:
+Four parts of the page show the planner's stages. Input and Selected plan are also in the user guide, described there without stage names; the counts and the Memo panel are described only here:
 
 | Panel | What it shows |
 | --- | --- |

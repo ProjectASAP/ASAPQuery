@@ -1,10 +1,10 @@
 # Plan Viewer
 
-See which plan AsapDB picks for a workload, what it keeps, and the plans it turned down.
+See which plan AsapDB picks for a workload, what it keeps, and what it costs.
 
 The Plan Viewer is a web page that plans a workload and draws the result:
-the plan AsapDB would install, what each part of it keeps, its predicted
-cost, and the costlier or invalid plans it was compared with. It plans
+the plan AsapDB would install, what each part of it keeps, and its
+predicted cost. It plans
 only; it does not run the plan or read your data.
 
 ## Start it
