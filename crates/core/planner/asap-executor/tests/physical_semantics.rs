@@ -1117,12 +1117,11 @@ fn kll_partial_merge_and_multiple_evaluations_preserve_population() {
             dag.add(
                 id,
                 vec![build],
-                Operator::evaluation(
+                Operator::sketch_evaluation(
                     state.clone(),
                     0,
-                    asap_executor::operators::SummaryEvaluation::Sketch(
-                        planner_types::summary_type::SketchStatistic::Quantile { q },
-                    ),
+                    planner_types::summary_type::SketchStatistic::Quantile { q },
+                    planner_types::summary_type::ReadoutValue::Column,
                 )
                 .unwrap(),
                 Lifetime::None,
@@ -1237,12 +1236,11 @@ fn compacted_kll_tumbling_windows_merge_within_the_calibrated_rank_error() {
         dag.add(
             id,
             vec![union + 1],
-            Operator::evaluation(
+            Operator::sketch_evaluation(
                 state.clone(),
                 0,
-                asap_executor::operators::SummaryEvaluation::Sketch(SketchStatistic::Quantile {
-                    q,
-                }),
+                SketchStatistic::Quantile { q },
+                planner_types::summary_type::ReadoutValue::Column,
             )
             .unwrap(),
             Lifetime::None,
@@ -1396,18 +1394,16 @@ fn empty_exact_summary_extrema_agree_with_ordinary_aggregation() {
         dag.add(
             2,
             vec![1],
-            Operator::evaluation(
+            Operator::exact_evaluation(
                 state,
                 0,
-                asap_executor::operators::SummaryEvaluation::Exact(
-                    asap_executor::summary_kernels::exact::ExactEvaluation {
-                        statistic: kind,
-                        counter_readout: None,
-                        lookback_ms: None,
-                        offset_ms: 0,
-                        anchored_at_ms: None,
-                    },
-                ),
+                asap_executor::summary_kernels::exact::ExactEvaluation {
+                    statistic: kind,
+                    counter_readout: None,
+                    lookback_ms: None,
+                    offset_ms: 0,
+                    anchored_at_ms: None,
+                },
             )
             .unwrap(),
             Lifetime::None,
@@ -1620,7 +1616,17 @@ fn filtered_summary_build_keeps_empty_groups() {
                 ("value", FieldDataType::Plain(result), nullable),
             ],
         );
-        let read = compile_node(&read, &[build.schema()], true).unwrap();
+        let read = match &read.payload {
+            PhysicalASAPOperatorPayload::ASAP(ASAPOp::SummaryEstimate { .. }) => {
+                asap_executor::physical_planner::compile_estimate(
+                    &read,
+                    &[build.schema()],
+                    planner_types::summary_type::ReadoutValue::Column,
+                )
+            }
+            _ => compile_node(&read, &[build.schema()], true),
+        }
+        .unwrap();
         let mut dag = PhysicalDAG::default();
         dag.add(
             0,
@@ -2286,6 +2292,88 @@ fn float_text_matches_go_format_float() {
         assert!(
             matches!(&row[0], Value::Utf8(got) if got.as_ref() == text),
             "{row:?} vs {text}"
+        );
+    }
+}
+
+/// A sketch readout's value is typed by its statistic's `output_type` for
+/// the build it reads. A SQL distinct count (a column) is Int64 and a
+/// per-series one Float64, and both survive serialization. A type the
+/// definition does not give for that build is refused: a column's count
+/// as Float64, a quantile as Int64, a count as Utf8.
+#[test]
+fn a_sketch_readout_takes_its_type_from_its_statistic() {
+    use asap_executor::physical_planner::compile_estimate;
+    use planner_types::ir::scalar::ColumnRef;
+    use planner_types::ir::ASAPOp;
+    use planner_types::summary_type::{ReadoutValue, SketchAlgorithm, SketchStatistic};
+    let compiled = |algorithm: SketchAlgorithm,
+                    query: SketchStatistic,
+                    dtype: DataType,
+                    value: ReadoutValue| {
+        let state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
+            Field::plain("g", DataType::Utf8, false),
+            Field::new("state", FieldDataType::Sketch(algorithm), false),
+        ]));
+        let read = planner_node(
+            PhysicalASAPOperatorPayload::ASAP(ASAPOp::SummaryEstimate {
+                summary_input: 0,
+                query,
+            }),
+            &[
+                ("g", FieldDataType::Plain(DataType::Utf8), false),
+                ("value", FieldDataType::Plain(dtype), false),
+            ],
+        );
+        compile_estimate(&read, &[state], value)
+    };
+    let total = SketchStatistic::PointCount {
+        key: ColumnRef::SampleValue,
+        value: None,
+    };
+    for (dtype, value) in [
+        (DataType::Int64, ReadoutValue::Column),
+        (DataType::Float64, ReadoutValue::SeriesSample),
+    ] {
+        let operator = compiled(
+            SketchAlgorithm::HLL,
+            SketchStatistic::Cardinality,
+            dtype.clone(),
+            value,
+        )
+        .unwrap_or_else(|error| panic!("{value:?}: {error}"));
+        let operator = round_trip(operator);
+        assert_eq!(
+            operator.schema().fields[1].dtype,
+            FieldDataType::Plain(dtype)
+        );
+    }
+    for (algorithm, query, dtype, value) in [
+        (
+            SketchAlgorithm::HLL,
+            SketchStatistic::Cardinality,
+            DataType::Float64,
+            ReadoutValue::Column,
+        ),
+        (
+            SketchAlgorithm::KLL,
+            SketchStatistic::Quantile { q: 0.5 },
+            DataType::Int64,
+            ReadoutValue::Column,
+        ),
+        (
+            SketchAlgorithm::CountMinSketch,
+            total.clone(),
+            DataType::Utf8,
+            ReadoutValue::Column,
+        ),
+    ] {
+        let error = compiled(algorithm, query.clone(), dtype.clone(), value)
+            .err()
+            .unwrap_or_else(|| panic!("{query:?} as {dtype:?} accepted"));
+        assert!(
+            error.to_string().contains("native output type differs"),
+            "{query:?} as {dtype:?}: {error}"
         );
     }
 }

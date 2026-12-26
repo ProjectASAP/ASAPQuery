@@ -8,7 +8,7 @@
 use super::*;
 use crate::summaries::state_column_updater::item_text;
 use planner_types::ir::scalar::ColumnRef;
-use planner_types::summary_type::{SketchStatistic, StatisticKind};
+use planner_types::summary_type::{ReadoutValue, SketchStatistic, StatisticKind};
 
 impl Operator {
     /// The per-binding readout of `inner`'s states (one per value of its
@@ -18,7 +18,9 @@ impl Operator {
     /// read at the outer row's `parameter` column: `ItemFrequency` the
     /// count of the row's item, `Rank` the count of values above the row's
     /// threshold (the state's count minus its rank there). The output is
-    /// the outer row, then the estimate.
+    /// the outer row, then the estimate: a count read into a column
+    /// ([`ReadoutValue::count_type`]), rounded like a sketch evaluation's
+    /// ([`whole_estimate`]).
     pub fn summary_join(
         inner: SchemaRef,
         outer: SchemaRef,
@@ -47,15 +49,11 @@ impl Operator {
         plain(&outer, parameter)?;
         if output.fields.len() != outer.fields.len() + 1
             || output.fields[..outer.fields.len()] != outer.fields[..]
-            || !matches!(
-                output.fields.last().map(|field| &field.dtype),
-                Some(SummaryFamilyType::Plain(
-                    DataType::Float64 | DataType::Int64
-                ))
-            )
+            || output.fields.last().map(|field| &field.dtype)
+                != Some(&SummaryFamilyType::Plain(ReadoutValue::Column.count_type()))
         {
             return Err(invalid(
-                "a per-binding readout outputs its outer row and one number",
+                "a per-binding readout outputs its outer row and one count",
             ));
         }
         Ok(Self {
@@ -143,10 +141,6 @@ pub(in crate::operators) fn execute<'a>(
             }
         }
         let outer_keys = keys(outer, &mut partition_keys.iter().map(|&(o, _)| o))?;
-        let integral = matches!(
-            operator.output.fields.last().map(|field| &field.dtype),
-            Some(SummaryFamilyType::Plain(DataType::Int64))
-        );
         let mut rows = outer.to_rows();
         for (values, key) in rows.iter_mut().zip(outer_keys) {
             let parameter = values[*parameter].clone();
@@ -194,10 +188,7 @@ pub(in crate::operators) fn execute<'a>(
                     }
                 }
             };
-            values.push(match integral {
-                true => Value::Int64(estimate.round() as i64),
-                false => Value::Float64(estimate),
-            });
+            values.push(Value::Int64(whole_estimate(estimate, states.family())?));
         }
         let batch = Batch::try_new(operator.output.clone(), rows)?;
         let _reservation = context.reserve(batch.memory_bytes())?;
@@ -263,7 +254,7 @@ mod tests {
         let inner = states.schema().clone();
         let outer = bound.schema().clone();
         let mut fields = outer.fields.clone();
-        fields.push(SummaryField::plain("n", DataType::Float64, false));
+        fields.push(SummaryField::plain("n", DataType::Int64, false));
         let operator = Operator::summary_join(
             inner.clone(),
             outer.clone(),
@@ -297,8 +288,8 @@ mod tests {
             let mut counts = Vec::new();
             while let Some(batch) = outputs[0].next().await {
                 counts.extend(batch?.to_rows().into_iter().map(|row| match row.last() {
-                    Some(Value::Float64(count)) => *count,
-                    other => panic!("a Float64 count, got {other:?}"),
+                    Some(Value::Int64(count)) => *count as f64,
+                    other => panic!("an Int64 count, got {other:?}"),
                 }));
             }
             Ok(counts)

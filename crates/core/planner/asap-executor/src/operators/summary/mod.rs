@@ -340,54 +340,67 @@ impl Operator {
             output: schema(fields),
         })
     }
-    pub fn evaluation(
+    /// Read `statistic` from each state in column `state` of `input`, as
+    /// `value`: the value replaces the state column, typed by the
+    /// statistic's one definition
+    /// ([`SketchStatistic::output_type`](planner_types::summary_type::SketchStatistic::output_type)).
+    /// A count read into a column (Int64) is the estimate rounded to the
+    /// nearest whole number ([`whole_estimate`]).
+    pub fn sketch_evaluation(
         input: SchemaRef,
         state: usize,
-        query: SummaryEvaluation,
+        statistic: planner_types::summary_type::SketchStatistic,
+        value: planner_types::summary_type::ReadoutValue,
     ) -> Result<Self, Error> {
         let family = &field(&input, state)?.dtype;
         crate::capability::validate_native_family(family)?;
-        match &query {
-            SummaryEvaluation::Sketch(query) => {
-                crate::capability::validate_sketch_evaluation(family, query)?
-            }
-            SummaryEvaluation::Exact(evaluation) => {
-                crate::capability::validate_exact_evaluation(family, evaluation)?
-            }
+        crate::capability::validate_sketch_evaluation(family, &statistic)?;
+        let result_type = statistic.output_type(value);
+        if !matches!(result_type, DataType::Float64 | DataType::Int64) {
+            return Err(invalid("a sketch evaluation reads a number"));
         }
         let mut fields = input.fields.clone();
-        // A sketch readout's type is its one definition in `asap-types`,
-        // over a state that is not a per-entity build
-        // ([`Self::with_planner_readout_type`] takes the per-entity one).
-        let result_type = match &query {
-            SummaryEvaluation::Sketch(statistic) => statistic.output_type(false),
-            SummaryEvaluation::Exact(_)
-                if matches!(
-                    fields[state].dtype,
-                    SummaryFamilyType::ExactAggregate(
-                        planner_types::summary_type::ExactKind::Count,
-                        _
-                    )
-                ) =>
-            {
-                DataType::Int64
-            }
-            SummaryEvaluation::Exact(_) => DataType::Float64,
+        fields[state] = result_field("value", result_type, false);
+        Ok(Self {
+            kind: Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Sketch(statistic),
+            },
+            inputs: vec![input],
+            output: schema(fields),
+        })
+    }
+
+    /// Read `evaluation` from each exact state in column `state` of
+    /// `input`: a count is Int64, any other value Float64
+    /// ([`Self::with_whole_exact_value`] types a sum, min or max Int64).
+    pub fn exact_evaluation(
+        input: SchemaRef,
+        state: usize,
+        evaluation: crate::summary_kernels::exact::ExactEvaluation,
+    ) -> Result<Self, Error> {
+        use planner_types::summary_type::ExactKind;
+        let family = &field(&input, state)?.dtype;
+        crate::capability::validate_native_family(family)?;
+        crate::capability::validate_exact_evaluation(family, &evaluation)?;
+        let mut fields = input.fields.clone();
+        let result_type = match fields[state].dtype {
+            SummaryFamilyType::ExactAggregate(ExactKind::Count, _) => DataType::Int64,
+            _ => DataType::Float64,
         };
         // A state-only row represents the global population. Its extrema may
         // be empty, just like an ordinary ungrouped MIN/MAX aggregate.
         let nullable = fields.len() == 1
             && matches!(
                 fields[state].dtype,
-                SummaryFamilyType::ExactAggregate(
-                    planner_types::summary_type::ExactKind::Min
-                        | planner_types::summary_type::ExactKind::Max,
-                    _
-                )
+                SummaryFamilyType::ExactAggregate(ExactKind::Min | ExactKind::Max, _)
             );
         fields[state] = result_field("value", result_type, nullable);
         Ok(Self {
-            kind: Kind::Evaluation { state, query },
+            kind: Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Exact(evaluation),
+            },
             inputs: vec![input],
             output: schema(fields),
         })
@@ -420,44 +433,7 @@ fn accepts_update_type(family: &SummaryFamilyType, dtype: &DataType) -> bool {
 }
 
 impl Operator {
-    /// This sketch evaluation ([`Self::evaluation`]) with its value typed
-    /// `planner_type`, which must be one of the two types the statistic's
-    /// one definition gives
-    /// ([`output_type`](planner_types::summary_type::SketchStatistic::output_type)):
-    /// over a per-entity build (a PromQL sample value, Float64) or over any
-    /// other build (Int64 for a count or a distinct count). Any other type
-    /// is refused, so a kernel never returns a type the Planner does not
-    /// expect.
-    pub fn with_planner_readout_type(
-        mut self,
-        planner_type: &SummaryFamilyType,
-    ) -> Result<Self, Error> {
-        let Kind::Evaluation {
-            state,
-            query: SummaryEvaluation::Sketch(statistic),
-        } = &self.kind
-        else {
-            return Err(invalid("a readout type requires a sketch evaluation"));
-        };
-        let dtype = [false, true]
-            .into_iter()
-            .map(|over_per_entity_build| statistic.output_type(over_per_entity_build))
-            .find(|dtype| *planner_type == SummaryFamilyType::Plain(dtype.clone()))
-            .ok_or_else(|| {
-                invalid(&format!(
-                    "the Planner types {statistic:?} as {planner_type:?}, not its output type"
-                ))
-            })?;
-        let mut fields = self.output.fields.clone();
-        let nullable = fields[*state].nullable;
-        fields[*state] = result_field("value", dtype, nullable);
-        self.output = schema(fields);
-        Ok(self)
-    }
-}
-
-impl Operator {
-    /// This exact SUM, MIN or MAX evaluation ([`Self::evaluation`] of an
+    /// This exact SUM, MIN or MAX evaluation ([`Self::exact_evaluation`] of an
     /// exact family) with an Int64 value, as SQL types the aggregate of an
     /// Int64 column. Execution refuses a sum outside Int64, and a min or max
     /// that is not a whole number within ±2^53 (beyond it the state's
@@ -483,6 +459,22 @@ impl Operator {
         self.output = schema(fields);
         Ok(self)
     }
+}
+
+/// A count estimate read into an Int64 column: rounded to the nearest whole
+/// number. A Count-Min's point or total is a minimum over integer counters,
+/// already whole. A distinct count, and HydraCms's point (the median of its
+/// rows' Count-Min estimates, which averages the two middle ones when the
+/// rows are even in number), are not; their error bounds already exceed
+/// the ±0.5 rounding adds. A rounded value outside 0..2^53 is refused.
+pub(super) fn whole_estimate(value: f64, family: &SummaryFamilyType) -> Result<i64, Error> {
+    let rounded = value.round();
+    if !(0.0..9.007_199_254_740_992e15).contains(&rounded) {
+        return Err(Error::Operator(format!(
+            "{family:?} count estimate {value} is not a whole number below 2^53"
+        )));
+    }
+    Ok(rounded as i64)
 }
 
 pub(super) fn execute<'a>(
@@ -1623,30 +1615,8 @@ fn evaluate_states(
                 };
                 // A filtered or NULL-only group's quantile is SQL NULL.
                 if let Some(value) = value {
-                    if integral
-                        && *query == planner_types::summary_type::SketchStatistic::Cardinality
-                    {
-                        // A distinct count is a whole number: the estimate
-                        // rounded to the nearest one.
-                        let rounded = value.round();
-                        if !(0.0..9.223_372_036_854_775e18).contains(&rounded) {
-                            return Err(Error::Operator(format!(
-                                "distinct count estimate {value} is not an Int64"
-                            )));
-                        }
-                        Some(Value::Int64(rounded as i64))
-                    } else if integral {
-                        // A count (a `Total` or an item's frequency) of unit
-                        // updates: below 2^53 its f64 sum is exact, and a
-                        // non-integral one is refused rather than rounded.
-                        if value.fract() != 0.0 || !(0.0..9.007_199_254_740_992e15).contains(&value)
-                        {
-                            return Err(Error::Operator(format!(
-                                "{:?} count {value} is not an exact integer",
-                                states.family()
-                            )));
-                        }
-                        Some(Value::Int64(value as i64))
+                    if integral {
+                        Some(Value::Int64(whole_estimate(value, states.family())?))
                     } else {
                         Some(Value::Float64(value))
                     }

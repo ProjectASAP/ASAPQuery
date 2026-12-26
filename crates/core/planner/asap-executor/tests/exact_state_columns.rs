@@ -1,7 +1,7 @@
 //! Exact accumulators built by the columnar `SummaryAgg` are numeric
 //! records; merging and evaluating them gives what the same states give as
 //! kernel objects (states read back from rows).
-use asap_executor::operators::{Operator, SummaryEvaluation};
+use asap_executor::operators::Operator;
 use asap_executor::plan::PhysicalDAG;
 use asap_executor::planner::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_executor::planner::summary_type::{CounterReadout, ExactKind, ExactParams};
@@ -127,16 +127,16 @@ fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
                 Operator::summary_merge(state_schema.clone(), 1, vec![0]).unwrap(),
                 inputs,
             );
-            let evaluation = Operator::evaluation(
+            let evaluation = Operator::exact_evaluation(
                 merged[0].schema().clone(),
                 1,
-                SummaryEvaluation::Exact(ExactEvaluation {
+                ExactEvaluation {
                     statistic: kind,
                     counter_readout,
                     lookback_ms: None,
                     offset_ms: 0,
                     anchored_at_ms: None,
-                }),
+                },
             )
             .unwrap();
             let rows = run(evaluation, merged)[0].to_rows().to_vec();
@@ -188,16 +188,16 @@ fn exact_states_take_int64_values() {
             Operator::per_group_summary_build(schema.clone(), family, None, 1, None, vec![0])
                 .unwrap_or_else(|e| panic!("{kind:?} over Int64: {e}"));
         let states = run(build, vec![batch.clone()]);
-        let evaluation = Operator::evaluation(
+        let evaluation = Operator::exact_evaluation(
             states[0].schema().clone(),
             1,
-            SummaryEvaluation::Exact(ExactEvaluation {
+            ExactEvaluation {
                 statistic: kind,
                 counter_readout: None,
                 lookback_ms: None,
                 offset_ms: 0,
                 anchored_at_ms: None,
-            }),
+            },
         )
         .unwrap();
         let mut values: Vec<(String, f64)> = run(evaluation, states)
@@ -282,16 +282,16 @@ fn int64_sum(windows: &[&[i64]], as_objects: bool) -> Result<Value, String> {
         Operator::summary_merge(states[0].schema().clone(), 1, vec![0]).unwrap(),
         states,
     )?;
-    let evaluation = Operator::evaluation(
+    let evaluation = Operator::exact_evaluation(
         merged[0].schema().clone(),
         1,
-        SummaryEvaluation::Exact(ExactEvaluation {
+        ExactEvaluation {
             statistic: ExactKind::Sum,
             counter_readout: None,
             lookback_ms: None,
             offset_ms: 0,
             anchored_at_ms: None,
-        }),
+        },
     )
     .unwrap()
     .with_whole_exact_value()

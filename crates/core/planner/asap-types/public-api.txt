@@ -565,6 +565,8 @@ pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::input: a
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
+impl<C> asap_types::ir::operator::asap::ASAPOp<C>
+pub fn asap_types::ir::operator::asap::ASAPOp<C>::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub const asap_types::ir::operator::asap::UNIMPLEMENTED_ASAP_OP: &str
@@ -1616,6 +1618,8 @@ pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::input: asap_types::summa
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
+impl<C> asap_types::ir::operator::asap::ASAPOp<C>
+pub fn asap_types::ir::operator::asap::ASAPOp<C>::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub enum asap_types::ir::ExprSemantics
@@ -2571,6 +2575,11 @@ pub fn asap_types::summary_type::MergeInputRule::from(asap_sketchlib::capability
 pub enum asap_types::summary_type::Readout
 pub asap_types::summary_type::Readout::FinalizedValue
 pub asap_types::summary_type::Readout::Statistic(asap_sketchlib::capability::StatisticKind)
+pub enum asap_types::summary_type::ReadoutValue
+pub asap_types::summary_type::ReadoutValue::Column
+pub asap_types::summary_type::ReadoutValue::SeriesSample
+impl asap_types::summary_type::ReadoutValue
+pub fn asap_types::summary_type::ReadoutValue::count_type(self) -> asap_types::ir::schema::DataType
 pub enum asap_types::summary_type::SamplingKind
 pub asap_types::summary_type::SamplingKind::Reservoir
 pub enum asap_types::summary_type::SamplingParams
@@ -2645,7 +2654,7 @@ impl asap_types::summary_type::SketchStatistic
 pub fn asap_types::summary_type::SketchStatistic::for_intent(&asap_types::ir::operator::agg_intent::AggIntent) -> core::option::Option<Self>
 impl asap_types::summary_type::SketchStatistic
 pub fn asap_types::summary_type::SketchStatistic::kind(&self) -> asap_sketchlib::capability::StatisticKind
-pub fn asap_types::summary_type::SketchStatistic::output_type(&self, bool) -> asap_types::ir::schema::DataType
+pub fn asap_types::summary_type::SketchStatistic::output_type(&self, asap_types::summary_type::ReadoutValue) -> asap_types::ir::schema::DataType
 pub enum asap_types::summary_type::StatModelKind
 pub asap_types::summary_type::StatModelKind::Parametric
 pub enum asap_types::summary_type::StatModelParams

@@ -34,11 +34,13 @@ use planner_types::ir::operator::{Reduction, Source};
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot};
+use planner_types::ir::{Slot, TimeRangeKind};
 use planner_types::summary_type::{
-    parameter_list, SketchAlgorithm, SketchParams, SketchStatistic, StatisticKind,
+    parameter_list, ReadoutValue, SketchAlgorithm, SketchParams, SketchStatistic, StatisticKind,
     SummaryInputExpr, SummaryTypeCapability, SummaryUpdate,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A statistic of kind `readout`, as the planner asks for it.
 fn statistic(readout: StatisticKind) -> SketchStatistic {
@@ -255,21 +257,82 @@ fn every_declared_readout_builds_updates_and_evaluates_through_the_factory() {
     }
 }
 
-/// The table `t` of [`rows`]: `item` (Utf8) and `value` (Float64).
-fn table_schema() -> Schema {
-    Schema::new(vec![
-        Field::plain("item", DataType::Utf8, false),
-        Field::plain("value", DataType::Float64, false),
-    ])
+/// The build a compiled readout reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape {
+    /// `SELECT readout(…) FROM t`: one state over every row.
+    Global,
+    /// `… GROUP BY g`, every row in the one group `x`.
+    Grouped,
+    /// A per-series build (PromQL `…_over_time`) of the one series `s`,
+    /// over its samples' values: the readout is a series sample.
+    PerEntity,
 }
 
-/// `SELECT readout(summary(update)) FROM t`, compiled and run over [`rows`]
-/// with θ `parameters`: the one output row.
+impl Shape {
+    /// What the readout's value becomes, which types it.
+    fn readout_value(self) -> ReadoutValue {
+        match self {
+            Shape::Global | Shape::Grouped => ReadoutValue::Column,
+            Shape::PerEntity => ReadoutValue::SeriesSample,
+        }
+    }
+}
+
+/// The table `t` of [`rows`]: `item` (Utf8), `value` (Float64) and the
+/// group `g` (Utf8, always `x`); or, per entity, the series `s` of the
+/// samples `series` (Utf8), `ts` (Timestamp), `value` (Float64), whose
+/// values are the rows' items as numbers (`a` 1, `b` 2, `c` 3).
+fn table_schema(shape: Shape) -> Schema {
+    match shape {
+        Shape::Global | Shape::Grouped => Schema::new(vec![
+            Field::plain("item", DataType::Utf8, false),
+            Field::plain("value", DataType::Float64, false),
+            Field::plain("g", DataType::Utf8, false),
+        ]),
+        Shape::PerEntity => Schema {
+            closed: true,
+            ..Schema::with_time_index(
+                vec![
+                    Field::plain("series", DataType::Utf8, false),
+                    Field::plain("ts", DataType::Timestamp, false),
+                    Field::plain("value", DataType::Float64, false),
+                ],
+                1,
+                vec![],
+            )
+        },
+    }
+}
+
+/// [`rows`] as rows of [`table_schema`].
+fn table_rows(shape: Shape) -> Vec<Vec<Value>> {
+    rows()
+        .into_iter()
+        .enumerate()
+        .map(|(t, (item, value))| match shape {
+            Shape::Global | Shape::Grouped => vec![
+                Value::Utf8(item.into()),
+                Value::Float64(value),
+                Value::Utf8("x".into()),
+            ],
+            Shape::PerEntity => vec![
+                Value::Utf8("s".into()),
+                Value::Timestamp((t as i64 + 1) * 1_000),
+                Value::Float64(f64::from(item.as_bytes()[0] - b'a' + 1)),
+            ],
+        })
+        .collect()
+}
+
+/// `readout(summary(update))` over [`rows`] as `shape`, compiled with θ
+/// `parameters` and run: the value column's type and the one output row.
 fn compiled_readout(
     algorithm: SketchAlgorithm,
     parameters: &SketchParams,
     readout: StatisticKind,
-) -> Result<Vec<Value>, String> {
+    shape: Shape,
+) -> Result<(DataType, Vec<Value>), String> {
     let table = Source::Table {
         table_ref: "t".into(),
     };
@@ -277,13 +340,26 @@ fn compiled_readout(
     let scan = node(Operator::NonASAP(NonASAPOp::Scan {
         source: table.clone(),
         predicates: vec![],
-        schema: table_schema(),
+        schema: table_schema(shape),
     }))?;
+    let (child, update, reduction) = match shape {
+        Shape::Global => (scan, update_of(algorithm), Reduction::by(vec![])),
+        Shape::Grouped => (scan, update_of(algorithm), Reduction::by(vec![2])),
+        Shape::PerEntity => (
+            node(Operator::NonASAP(NonASAPOp::TimeRange {
+                range: Slot::Value(Duration::from_millis(10_000)),
+                kind: TimeRangeKind::Range,
+                child: scan,
+            }))?,
+            SummaryUpdate::column(ColumnRef::Named("value".into())),
+            Reduction::PerEntity,
+        ),
+    };
     let state = node(Operator::ASAP(ASAPOp::SummaryAgg {
-        child: scan,
+        child,
         summary_type: FieldDataType::Sketch(algorithm),
-        input: update_of(algorithm),
-        reduction: Reduction::by(vec![]),
+        input: update,
+        reduction,
         filter: None,
     }))?;
     let estimate = node(Operator::ASAP(ASAPOp::SummaryEstimate {
@@ -304,15 +380,12 @@ fn compiled_readout(
         .position(|n| std::rc::Rc::ptr_eq(n, &estimate))
         .expect("the root is exported") as u64;
     let compiled = compile(&dag, &[], &[root]).map_err(|e| e.to_string())?;
-    let schema = Arc::new(table_schema());
-    let batch = Batch::try_new(
-        schema.clone(),
-        rows()
-            .into_iter()
-            .map(|(item, value)| vec![Value::Utf8(item.into()), Value::Float64(value)])
-            .collect(),
-    )
-    .map_err(|e| e.to_string())?;
+    let value_type = match estimate.schema.fields.last().map(|f| &f.dtype) {
+        Some(FieldDataType::Plain(dtype)) => dtype.clone(),
+        other => return Err(format!("estimate value column {other:?}")),
+    };
+    let schema = Arc::new(table_schema(shape));
+    let batch = Batch::try_new(schema.clone(), table_rows(shape)).map_err(|e| e.to_string())?;
     let store = InMemoryDataStore::default()
         .with_raw_data(table, schema, vec![batch])
         .map_err(|e| e.to_string())?;
@@ -321,7 +394,7 @@ fn compiled_readout(
         .map_err(|e| e.to_string())?;
     let context = RunContext::new(
         Scope::Query {
-            evaluation_time_ms: 0,
+            evaluation_time_ms: 10_000,
         },
         Limits::default(),
     )
@@ -336,9 +409,11 @@ fn compiled_readout(
     })
     .map_err(|e| e.to_string())?;
     // Top-k answers one row per kept item, the best first.
-    rows.into_iter()
+    let row = rows
+        .into_iter()
         .next()
-        .ok_or_else(|| "no output row".to_string())
+        .ok_or_else(|| "no output row".to_string())?;
+    Ok((value_type, row))
 }
 
 /// Declared readouts whose compiled plan does not bind today, each with
@@ -347,33 +422,54 @@ fn compiled_readout(
 /// is defined once (`SketchStatistic::output_type`).
 const BINDING_GAPS: &[(SketchAlgorithm, StatisticKind, &str)] = &[];
 
-/// [`compiled_readout`] of `readout` with every checked θ, its value
-/// checked with the last.
-fn check_compiled(algorithm: SketchAlgorithm, readout: StatisticKind) {
+/// [`compiled_readout`] of `readout` as `shape` with every checked θ: the
+/// Planner's type of its value is the statistic's `output_type`, and the
+/// value it runs to is of that type; for a global or grouped build, the
+/// value with the last θ is near the exact one.
+fn check_compiled(algorithm: SketchAlgorithm, readout: StatisticKind, shape: Shape) {
+    // A top-k is a keyed evaluation: its rows' types are the IR's top-k
+    // schema, which the executor takes as given.
+    let expected_type = match readout {
+        StatisticKind::TopK => DataType::Float64,
+        _ => statistic(readout).output_type(shape.readout_value()),
+    };
     let mut found = f64::NAN;
     for parameters in checked_parameters(algorithm) {
-        let row = compiled_readout(algorithm, parameters, readout)
-            .unwrap_or_else(|error| panic!("{algorithm:?} {parameters:?} {readout:?}: {error}"));
-        found = match row.last() {
-            Some(Value::Float64(found)) => *found,
-            // A count, or a SQL distinct count.
-            Some(Value::Int64(found)) => *found as f64,
-            _ => panic!("{algorithm:?} {readout:?}: {row:?}"),
+        let (value_type, row) = compiled_readout(algorithm, parameters, readout, shape)
+            .unwrap_or_else(|error| {
+                panic!("{algorithm:?} {parameters:?} {readout:?} {shape:?}: {error}")
+            });
+        assert_eq!(
+            value_type, expected_type,
+            "{algorithm:?} {readout:?} {shape:?}"
+        );
+        found = match (row.last(), &expected_type) {
+            (Some(Value::Float64(found)), DataType::Float64) => *found,
+            (Some(Value::Int64(found)), DataType::Int64) => *found as f64,
+            _ => panic!("{algorithm:?} {readout:?} {shape:?}: {row:?} is not {expected_type:?}"),
         };
+    }
+    if shape == Shape::PerEntity {
+        // Six samples per series; the other readouts read the values.
+        if readout == StatisticKind::Total {
+            assert_eq!(found, 6.0, "{algorithm:?} per-entity total");
+        }
+        return;
     }
     let (exact, slack) = expected(readout);
     assert!(
         (found - exact).abs() <= slack,
-        "{algorithm:?} {readout:?}: {found}, expected {exact} ± {slack}"
+        "{algorithm:?} {readout:?} {shape:?}: {found}, expected {exact} ± {slack}"
     );
 }
 
 // Test 2b: declaration ⊆ implementation, through a compiled plan. For every
 // declared summary and readout, the plan the planner would hand over
-// (`SummaryAgg` then `SummaryEstimate`) binds, runs over six rows, and
-// answers near the exact value: the operators and the bind-time checks
-// accept what the declaration claims. The pairs in [`BINDING_GAPS`] are
-// checked by the ignored test below.
+// (`SummaryAgg` then `SummaryEstimate`) binds over a global and a grouped
+// build, and over a per-series build for a readout of values; it runs
+// over six rows, its value is of the type the statistic's `output_type`
+// gives for that build, and a global or grouped one is near the exact
+// value. The pairs in [`BINDING_GAPS`] are checked by the test below.
 #[test]
 fn every_declared_readout_binds_and_runs_as_a_compiled_plan() {
     for supported in supported_summary_families() {
@@ -385,8 +481,23 @@ fn every_declared_readout_binds_and_runs_as_a_compiled_plan() {
             {
                 continue;
             }
-            check_compiled(algorithm, *readout);
+            for shape in shapes(algorithm, *readout) {
+                check_compiled(algorithm, *readout, shape);
+            }
         }
+    }
+}
+
+/// The builds a readout of `algorithm` is checked over. A per-series build
+/// updates its state with the samples' values; a Count-Min (and a top-k's
+/// heap) counts items, which it does not have. UnivMon's `Total` is the
+/// per-series count.
+fn shapes(algorithm: SketchAlgorithm, readout: StatisticKind) -> Vec<Shape> {
+    match (algorithm, readout) {
+        (SketchAlgorithm::CountMinSketch, _) | (_, StatisticKind::TopK) => {
+            vec![Shape::Global, Shape::Grouped]
+        }
+        _ => vec![Shape::Global, Shape::Grouped, Shape::PerEntity],
     }
 }
 
@@ -396,6 +507,42 @@ fn every_declared_readout_binds_and_runs_as_a_compiled_plan() {
 #[test]
 fn declared_readouts_that_do_not_bind_yet() {
     for (algorithm, readout, _) in BINDING_GAPS {
-        check_compiled(*algorithm, *readout);
+        for shape in shapes(*algorithm, *readout) {
+            check_compiled(*algorithm, *readout, shape);
+        }
+    }
+}
+
+// An evaluation reads each declared readout as the type its statistic's
+// `output_type` gives, as a column and as a series sample: the operator
+// takes the type from the one definition, not from the summary type.
+#[test]
+fn every_declared_readout_evaluates_to_its_output_type() {
+    for supported in supported_summary_families() {
+        let family = FieldDataType::Sketch(supported.summary_type);
+        let state = Arc::new(Schema::new(vec![Field::new(
+            "state",
+            family.clone(),
+            false,
+        )]));
+        for readout in &supported.readouts {
+            if *readout == StatisticKind::TopK {
+                continue; // a keyed evaluation, typed by the IR's top-k schema
+            }
+            for value in [ReadoutValue::Column, ReadoutValue::SeriesSample] {
+                let evaluation = asap_executor::operators::Operator::sketch_evaluation(
+                    state.clone(),
+                    0,
+                    statistic(*readout),
+                    value,
+                )
+                .unwrap_or_else(|error| panic!("{family:?} {readout:?} {value:?}: {error}"));
+                assert_eq!(
+                    evaluation.schema().fields[0].dtype,
+                    FieldDataType::Plain(statistic(*readout).output_type(value)),
+                    "{family:?} {readout:?} {value:?}"
+                );
+            }
+        }
     }
 }

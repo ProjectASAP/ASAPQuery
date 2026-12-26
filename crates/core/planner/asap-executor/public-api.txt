@@ -323,10 +323,11 @@ impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::aligned_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, alloc::vec::Vec<(usize, usize)>, (usize, usize), asap_executor::expressions::binary::BinaryOperator) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::all_groups_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, usize, asap_executor::operators::RowWeight, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::operators::Operator::evaluation(asap_executor::values::SchemaRef, usize, asap_executor::operators::SummaryEvaluation) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::exact_evaluation(asap_executor::values::SchemaRef, usize, asap_executor::summary_kernels::exact::ExactEvaluation) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::keyed_evaluation(asap_executor::values::SchemaRef, usize, usize, asap_executor::values::SchemaRef) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::per_group_keyed_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, alloc::vec::Vec<usize>, asap_executor::operators::RowWeight, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::per_group_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, usize, core::option::Option<usize>, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::sketch_evaluation(asap_executor::values::SchemaRef, usize, asap_types::summary_type::statistic::SketchStatistic, asap_types::summary_type::capability::ReadoutValue) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::summary_merge(asap_executor::values::SchemaRef, usize, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::with_nan_ranked_last(self, bool) -> Self
 pub fn asap_executor::operators::Operator::with_row_filter(self, asap_executor::expressions::Expression) -> core::result::Result<Self, asap_executor::Error>
@@ -377,8 +378,6 @@ pub fn asap_executor::operators::Operator::summary_join(asap_executor::values::S
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::vector_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, asap_executor::expressions::binary::BinaryOperator, bool) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
-pub fn asap_executor::operators::Operator::with_planner_readout_type(self, &asap_types::ir::schema::FieldDataType) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::with_whole_exact_value(self) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
@@ -418,6 +417,7 @@ pub fn asap_executor::physical_planner::CompiledPhysicalDAG::roots(&self) -> &[a
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::row_source(&self, asap_executor::plan::NodeId) -> core::option::Option<asap_executor::plan::NodeId>
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::validate(&self) -> core::result::Result<(), asap_executor::Error>
 pub fn asap_executor::physical_planner::compile(&asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::plan::materialized_view::MaterializedView], &[asap_executor::plan::NodeId]) -> core::result::Result<asap_executor::physical_planner::CompiledPhysicalDAG, asap_executor::Error>
+pub fn asap_executor::physical_planner::compile_estimate(&asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode, &[asap_executor::values::SchemaRef], asap_types::summary_type::capability::ReadoutValue) -> core::result::Result<asap_executor::operators::Operator, asap_executor::Error>
 pub fn asap_executor::physical_planner::compile_node(&asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode, &[asap_executor::values::SchemaRef], bool) -> core::result::Result<asap_executor::operators::Operator, asap_executor::Error>
 pub fn asap_executor::physical_planner::equijoin_keys(&asap_types::ir::scalar::Predicate, &asap_types::ir::schema::Schema, &asap_types::ir::schema::Schema) -> core::result::Result<alloc::vec::Vec<(usize, usize)>, asap_executor::Error>
 pub mod asap_executor::plan

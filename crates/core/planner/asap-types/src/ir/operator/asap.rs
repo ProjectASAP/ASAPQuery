@@ -20,7 +20,7 @@ use crate::ir::SchemaDerivationError;
 use crate::summary_type::{
     CounterReadout, SketchStatistic, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
-use crate::summary_type::{Readout, SummaryTypeCapability};
+use crate::summary_type::{Readout, ReadoutValue, SummaryTypeCapability};
 
 /// Why an ASAP operator cannot be used yet.
 pub const UNIMPLEMENTED_ASAP_OP: &str =
@@ -165,6 +165,24 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
 }
 
 impl<C> ASAPOp<C> {
+    /// What a readout of this build's states becomes
+    /// ([`SketchStatistic::output_type`]): a series sample for a per-entity
+    /// build (`Reduction::PerEntity`, a PromQL per-series build), a column
+    /// value for any other build. Read it from [`summary_build`] of a state.
+    pub fn readout_value(&self) -> ReadoutValue {
+        match self {
+            ASAPOp::SummaryAgg {
+                reduction: Reduction::PerEntity,
+                ..
+            }
+            | ASAPOp::SummaryTumblingWindowChain {
+                reduction: Reduction::PerEntity,
+                ..
+            } => ReadoutValue::SeriesSample,
+            _ => ReadoutValue::Column,
+        }
+    }
+
     pub(crate) fn children(&self) -> Vec<&C> {
         use ASAPOp::*;
         match self {
@@ -378,21 +396,11 @@ impl<I: OperatorInput> ASAPOp<I> {
                     SketchStatistic::PartialKeySum { .. } => "count",
                     SketchStatistic::Sample => "sample",
                 };
-                let over_per_entity_build = matches!(
-                    summary_build(summary_input),
-                    Some(
-                        SummaryAgg {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        } | SummaryTumblingWindowChain {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        }
-                    )
-                );
                 // The one definition of the value's type, which the
                 // executor's evaluation also uses.
-                let dtype = query.output_type(over_per_entity_build);
+                let value = summary_build(summary_input)
+                    .map_or(ReadoutValue::Column, |build| build.readout_value());
+                let dtype = query.output_type(value);
                 if let SketchStatistic::TopK { .. } = query {
                     if let Some(schema) = topk_estimate_schema(summary_input) {
                         return Ok(schema);
@@ -514,11 +522,14 @@ impl<I: OperatorInput> ASAPOp<I> {
             }
             SummaryJoin { outer, .. } => {
                 self.validate_inputs()?;
-                // A count of an item, or of values above a threshold.
+                // A count of an item, or of values above a threshold, read
+                // into a column.
                 let mut schema = outer.schema().clone();
-                schema
-                    .fields
-                    .push(Field::plain("count", DataType::Int64, false));
+                schema.fields.push(Field::plain(
+                    "count",
+                    ReadoutValue::Column.count_type(),
+                    false,
+                ));
                 schema.unique_keys.clear();
                 schema
             }

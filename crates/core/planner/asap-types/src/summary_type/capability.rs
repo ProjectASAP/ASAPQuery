@@ -361,32 +361,52 @@ impl SketchStatistic {
     }
 
     /// The type of the value a `SummaryEstimate` of this statistic reads
-    /// from a state: the one definition, which the IR's output schema and
-    /// the executor's evaluation both use. It depends on the statistic, not
-    /// on the summary type that answers it: a `Total` is a count whether a
-    /// Count-Min, a UnivMon or a KLL answers it.
+    /// from a state, as `value`: the one definition, which the IR's output
+    /// schema and the executor's evaluation both use. It depends on the
+    /// statistic, not on the summary type that answers it: a `Total` is a
+    /// count whether a Count-Min, a UnivMon or a KLL answers it.
     ///
-    /// `over_per_entity_build`: the state is a per-entity build
-    /// (`Reduction::PerEntity`), read as a PromQL sample value, which is
-    /// always Float64. Example: `PointCount` (a `Total`) is Int64 for
-    /// `SELECT COUNT(*) FROM t` and Float64 per series.
-    pub fn output_type(&self, over_per_entity_build: bool) -> DataType {
-        let output_type = match self {
-            Self::Quantile { .. } => DataType::Float64,
-            Self::Cardinality => DataType::Int64,
-            Self::PointCount { .. } => DataType::Int64,
-            Self::FrequencyL2 => DataType::Float64,
-            Self::FrequencyEntropy => DataType::Float64,
+    /// Example: `PointCount` (a `Total`) is Int64 for `SELECT COUNT(*) FROM
+    /// t` ([`ReadoutValue::Column`]) and Float64 per series
+    /// ([`ReadoutValue::SeriesSample`]).
+    pub fn output_type(&self, value: ReadoutValue) -> DataType {
+        match self {
+            Self::Cardinality | Self::PointCount { .. } | Self::PartialKeySum { .. } => {
+                value.count_type()
+            }
+            Self::Quantile { .. }
+            | Self::FrequencyL2
+            | Self::FrequencyEntropy
+            | Self::Rank { .. }
+            | Self::GSum
+            | Self::Sample => DataType::Float64,
             Self::TopK { .. } => DataType::Utf8,
-            Self::Rank { .. } => DataType::Float64,
-            Self::GSum => DataType::Float64,
             Self::Membership { .. } => DataType::Bool,
-            Self::PartialKeySum { .. } => DataType::Int64,
-            Self::Sample => DataType::Float64,
-        };
-        match output_type {
-            DataType::Int64 if over_per_entity_build => DataType::Float64,
-            output_type => output_type,
+        }
+    }
+}
+
+/// What a summary readout's value becomes, which decides its type
+/// ([`SketchStatistic::output_type`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadoutValue {
+    /// A PromQL sample of one series: the readout of a per-entity build
+    /// (`Reduction::PerEntity`). PromQL has one number type, so a count is
+    /// Float64.
+    SeriesSample,
+    /// A column value: the readout of any other build (a SQL aggregate, or
+    /// a PromQL aggregation over series). A count is Int64.
+    Column,
+}
+
+impl ReadoutValue {
+    /// The type of a count (a `Total`, an item's frequency, a distinct
+    /// count, the values above a threshold) read as this value. A
+    /// `SummaryJoin`'s per-binding count is a `Column`'s.
+    pub fn count_type(self) -> DataType {
+        match self {
+            Self::SeriesSample => DataType::Float64,
+            Self::Column => DataType::Int64,
         }
     }
 }
@@ -721,6 +741,35 @@ mod tests {
     use super::*;
     use crate::ir::scalar::expr_ir::ColumnRef;
     use crate::summary_type::ExactParams;
+
+    // A count is Int64 in a column and Float64 as a series sample; every
+    // other statistic has one type either way.
+    #[test]
+    fn output_type_is_a_count_type_only_for_counts() {
+        use ReadoutValue::{Column, SeriesSample};
+        for count in [total(), item(), SketchStatistic::Cardinality] {
+            assert_eq!(count.output_type(Column), DataType::Int64, "{count:?}");
+            assert_eq!(count.output_type(SeriesSample), DataType::Float64);
+        }
+        let partial = SketchStatistic::PartialKeySum { keys: vec![] };
+        assert_eq!(partial.output_type(Column), DataType::Int64);
+        for (statistic, dtype) in [
+            (SketchStatistic::Quantile { q: 0.5 }, DataType::Float64),
+            (SketchStatistic::Rank { value: 1.0 }, DataType::Float64),
+            (SketchStatistic::FrequencyL2, DataType::Float64),
+            (SketchStatistic::FrequencyEntropy, DataType::Float64),
+            (SketchStatistic::GSum, DataType::Float64),
+            (SketchStatistic::Sample, DataType::Float64),
+            (SketchStatistic::TopK { k: 3 }, DataType::Utf8),
+            (
+                SketchStatistic::Membership { item: "a".into() },
+                DataType::Bool,
+            ),
+        ] {
+            assert_eq!(statistic.output_type(Column), dtype, "{statistic:?}");
+            assert_eq!(statistic.output_type(SeriesSample), dtype, "{statistic:?}");
+        }
+    }
 
     fn total() -> SketchStatistic {
         SketchStatistic::PointCount {
