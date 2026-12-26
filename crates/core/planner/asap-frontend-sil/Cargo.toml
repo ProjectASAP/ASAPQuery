@@ -1,0 +1,13 @@
+[package]
+name = "asap-frontend-sil"
+version = "0.1.0"
+edition = "2021"
+
+# SIL (Structured Intent Language) frontend: parses an intent (a set of
+# SQL queries whose free variables are bound by upstream query outputs) and checks
+# it. It produces SQL texts for the SQL frontend; the planner facade
+# orchestrates the lowering, which needs the SQL frontend and Stage 0.
+[dependencies]
+asap-types = { path = "../types" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

@@ -1,0 +1,40 @@
+{
+ "arrival": {
+  "ingesting": {
+   "rows_per_second": 22000,
+   "max_out_of_order_ms": 2000
+  }
+ },
+ "sources": {
+  "requests": {
+   "series_count": 10000,
+   "sample_interval": 500,
+   "distinct_values_per_label": {
+    "service": 500,
+    "node": 10000
+   },
+   "rows_held": 6000000,
+   "column_signs": {
+    "value": "non_negative"
+   },
+   "column_magnitudes": {
+    "value": {
+     "min_abs": 1.0,
+     "max_abs": 100000.0
+    }
+   }
+  },
+  "errors": {
+   "series_count": 10000,
+   "sample_interval": 5000,
+   "distinct_values_per_label": {
+    "service": 500,
+    "node": 10000
+   },
+   "rows_held": 600000,
+   "column_signs": {
+    "value": "non_negative"
+   }
+  }
+ }
+}
