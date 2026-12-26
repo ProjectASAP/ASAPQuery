@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use asap_data_plane_server::engine::ServerThreads;
-use asap_parallelism_planner::{load_plan, plan_workload, DeploymentInputs};
+use asap_data_plane_server::planning::{load_plan, plan_workload, DeploymentInputs};
 use asap_planner::{parallelism_view, plan_parallelism, ParallelismInputs};
 use clap::ValueEnum;
 

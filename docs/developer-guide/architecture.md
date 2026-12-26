@@ -35,14 +35,14 @@ samples and query requests, and never changes it.
 | Concern | ASAPPlanner | Backend |
 |---|---|---|
 | Plan search | Stages 1–3 select one `PhysicalASAPDAG` against the cost and accuracy targets | None |
-| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`, with `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` | `asap-parallelism-planner` writes it; `PlanInstaller` validates and installs it ([plan-interface.md](plan-interface.md)) |
+| Plan contract | `InstallablePlan { wire_version, dag, query_texts }`, with `materialized_views()`, `ingestion_refresh_groups()` and `raw_data_retention()` | `asap_data_plane_server::planning` writes it; `PlanInstaller` validates and installs it ([plan-interface.md](plan-interface.md)) |
 | Operators | `asap-executor`: `compile`, `instantiate`, and the `DataStore` trait a run reads through | The ingest engine runs a refresh group's ingestion run per window; the query engine runs a root per evaluation; `asap_storage_engine::Snapshot` implements `DataStore` |
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention and view state key | The storage engine: memory tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how far a query-time `Scan` looks back | The storage engine keeps them by pane while a window still to close or a query-time `Scan` needs them |
 | Ingestion, watermark, window close, late data | None | The ingest engine (Ingestion rules, below) |
 | Threads and parallelism | None | The planner's parallelism phase (`asap_planner::plan_parallelism`, crate `asap-parallelism`) decides the `ParallelismPlan` for the server's threads (`ServerThreads` defaults, thread flags); the engines execute it |
 | Queries the plan does not answer | None | `QueryEngine::fallback` decides forward or refuse; the query adapter's route forwards |
-| Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `asap-parallelism-planner` supplies them (`backend_capabilities()`) |
+| Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `asap_data_plane_server::planning` supplies them (`DeploymentInputs`, with `asap_installed_plan::backend_capabilities()`) |
 
 Rules:
 
@@ -60,8 +60,7 @@ Rules:
 |---|---|
 | `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: flags (`ServerArgs`), the startup they drive, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
 | `asapdb-server` (`bins/`) | Runs `asap-data-plane-server`'s startup, binds and serves |
-| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap-parallelism-planner`: plan file; the planner's source phase `assign_to_source` and `collector_views_file::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
-| `asap-parallelism-planner` | Workload and deployment inputs, `plan_workload` (over ASAPPlanner's `plan_installable`) |
+| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and `collector_views_file::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
 | `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
 | `asap-storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
 | `asap-query-engine` | Matching a request to the plan's query texts, query workers (`query-N`), shared query-time results, the result cache, why a query was not answered |
@@ -267,7 +266,7 @@ pub fn holds_order_sensitive_state(schema: &Schema) -> bool;   // applied by the
 // asap-planner (the parallelism phase, crate asap-parallelism)
 pub fn plan_parallelism(plan: &InstallablePlan, inputs: &ParallelismInputs) -> Result<ParallelismPlan, ParallelismError>;
 
-// asap-parallelism-planner
+// asap-installed-plan
 pub fn backend_capabilities() -> DeploymentCapabilities;
 
 // asap-data-plane-server (crate-private)
@@ -391,8 +390,7 @@ compares each crate's `cargo public-api` output with the `public-api.txt`
 next to its `Cargo.toml`; the Public API workflow runs it on every
 non-draft pull request, and `scripts/public-api.sh --update` rewrites the
 snapshots after a deliberate change. `asap-installed-plan`, `asap-self-instrumentation`, the
-three engines and the six adapters follow this; `asap-parallelism-planner` and the server's
-library are outside it. The planner's `asap-planner`, `asap-types` and
+three engines and the six adapters follow this, and so does the server's library. The planner's `asap-planner`, `asap-types` and
 `asap-executor` have snapshots too.
 
 A snapshot names a type of another crate by the module that defines it

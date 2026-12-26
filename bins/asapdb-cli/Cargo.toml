@@ -13,7 +13,6 @@ name = "asapdb-cli"
 path = "src/main.rs"
 
 [dependencies]
-asap-parallelism-planner.workspace = true
 asap-planner.workspace = true
 # `check` runs the server's own startup with the server's own flags
 # (`ServerArgs`, `startup::check`), so it refuses exactly what the server

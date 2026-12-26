@@ -521,31 +521,131 @@ fn collector_views_file_matches_the_golden_file() {
             "deployment.environment",
         ],
     );
-    let written = std::fs::read(&views).unwrap();
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-views.json");
+    assert_matches_golden(&std::fs::read(&views).unwrap(), &golden);
+}
+
+/// Asserts that `written` is the file at `golden`, byte for byte, printing
+/// the first differing line; with `UPDATE_COLLECTOR_VIEWS_GOLDEN=1`, writes
+/// `written` there instead.
+fn assert_matches_golden(written: &[u8], golden: &Path) {
     if std::env::var("UPDATE_COLLECTOR_VIEWS_GOLDEN").as_deref() == Ok("1") {
-        std::fs::write(&golden, &written).unwrap();
+        std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
+        std::fs::write(golden, written).unwrap();
         return;
     }
-    let expected = std::fs::read(&golden).unwrap();
-    if written != expected {
-        let (written, expected) = (text(&written), text(&expected));
-        let lines = written.lines().count().max(expected.lines().count());
-        let end = std::iter::repeat("<end of file>");
-        // Files that differ only in line endings have no differing line.
-        let (line, (got, want)) = written
-            .lines()
-            .chain(end.clone())
-            .zip(expected.lines().chain(end))
-            .take(lines)
-            .enumerate()
-            .find(|(_, (got, want))| got != want)
-            .unwrap_or((lines, ("<line endings>", "<line endings>")));
+    let expected = std::fs::read(golden).unwrap_or_else(|e| {
         panic!(
-            "the collector-views file differs from {} at line {}:\n  written: {got}\n  golden:  {want}\n\
-             rerun with UPDATE_COLLECTOR_VIEWS_GOLDEN=1 if the change is intended",
-            golden.display(),
-            line + 1
-        );
+            "{}: {e} (UPDATE_COLLECTOR_VIEWS_GOLDEN=1 writes it)",
+            golden.display()
+        )
+    });
+    if written == expected {
+        return;
     }
+    let (written, expected) = (text(written), text(&expected));
+    let lines = written.lines().count().max(expected.lines().count());
+    let end = std::iter::repeat("<end of file>");
+    // Files that differ only in line endings have no differing line.
+    let (line, (got, want)) = written
+        .lines()
+        .chain(end.clone())
+        .zip(expected.lines().chain(end))
+        .take(lines)
+        .enumerate()
+        .find(|(_, (got, want))| got != want)
+        .unwrap_or((lines, ("<line endings>", "<line endings>")));
+    panic!(
+        "the collector-views file differs from {} at line {}:\n  written: {got}\n  golden:  {want}\n\
+         rerun with UPDATE_COLLECTOR_VIEWS_GOLDEN=1 if the change is intended",
+        golden.display(),
+        line + 1
+    );
+}
+
+/// The corpus: every workload in `docs/examples` and in
+/// `asap-integration-tests/tests/workloads`.
+fn corpus_workloads() -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = ["docs/examples", "asap-integration-tests/tests/workloads"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(repo(dir)).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// For every corpus workload, planned by `asapdb-cli plan` for this backend
+/// keeping raw data and not, the collector-views file `--emit-collector-views`
+/// writes is the golden one in `tests/data/collector-views-corpus/`
+/// (`<workload>-raw-<true|false>.json`). A case with no golden file must not
+/// produce a file: the cases that do not plan, or whose collector views are
+/// refused, are left out (listed in the stack's pull requests), so a planner
+/// change that makes one of them succeed, or makes a pinned one fail, shows
+/// here. `UPDATE_COLLECTOR_VIEWS_GOLDEN=1` rewrites the golden files.
+#[test]
+fn corpus_collector_views_files_match_their_golden_files() {
+    let dir = scratch("collector-views-corpus");
+    let _removed = RemovedOnDrop(dir.clone());
+    let golden_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-views-corpus");
+    let without_raw_data = dir.join("without-raw-data.json");
+    std::fs::write(&without_raw_data, r#"{"raw_data_retained": false}"#).unwrap();
+    let update = std::env::var("UPDATE_COLLECTOR_VIEWS_GOLDEN").as_deref() == Ok("1");
+    let (mut pinned, mut left_out) = (0, Vec::new());
+    for workload in corpus_workloads() {
+        for raw_data_retained in [true, false] {
+            let stem = workload.file_stem().unwrap().to_str().unwrap();
+            let case = format!("{stem}-raw-{raw_data_retained}");
+            let plan = dir.join(format!("{case}.plan.json"));
+            let views = dir.join(format!("{case}.views.json"));
+            let mut plan_args = vec![
+                "plan",
+                "--workload",
+                workload.to_str().unwrap(),
+                "--out",
+                plan.to_str().unwrap(),
+            ];
+            if !raw_data_retained {
+                plan_args.extend([
+                    "--deployment-capabilities",
+                    without_raw_data.to_str().unwrap(),
+                ]);
+            }
+            let capabilities = repo(COLLECTOR_CAPABILITIES);
+            let output = cli(&plan_args);
+            let output = if output.status.success() {
+                cli(&[
+                    "plan",
+                    "--plan",
+                    plan.to_str().unwrap(),
+                    "--collector-capabilities",
+                    capabilities.to_str().unwrap(),
+                    "--emit-collector-views",
+                    views.to_str().unwrap(),
+                ])
+            } else {
+                output
+            };
+            let golden = golden_dir.join(format!("{case}.json"));
+            if output.status.success() {
+                assert!(
+                    update || golden.exists(),
+                    "{case}: written, but no golden file"
+                );
+                assert_matches_golden(&std::fs::read(&views).unwrap(), &golden);
+                pinned += 1;
+            } else {
+                let why = text(&output.stderr);
+                assert!(!golden.exists(), "{case}: pinned, but refused now: {why}");
+                left_out.push(format!(
+                    "{case}: {}",
+                    why.lines().last().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    eprintln!("{pinned} pinned; left out:\n{}", left_out.join("\n"));
+    assert!(pinned > 0);
 }

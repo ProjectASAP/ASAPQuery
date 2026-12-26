@@ -255,9 +255,9 @@ fn range_vector(steps: &[(i64, Answer)]) -> RangeVector {
 mod tests {
     use std::sync::Arc;
 
+    use crate::test_planning::one_query_plan;
     use crate::QueryLanguage;
     use asap_installed_plan::PlanId;
-    use asap_parallelism_planner::test_support::one_query_plan;
 
     use super::*;
 
@@ -379,11 +379,11 @@ mod tests {
             "/../../../../docs/examples/planner-layering-example1.json"
         );
         let workload = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let mut deployment = asap_parallelism_planner::DeploymentInputs::default();
-        deployment.deployment_capabilities.raw_data_retained = true;
-        let plan = asap_parallelism_planner::plan_workload(&workload, &deployment)
-            .unwrap()
-            .0;
+        let plan = crate::test_planning::plan(
+            &workload,
+            asap_planner::FrontendInput::Promql,
+            |capabilities| capabilities.raw_data_retained = true,
+        );
         InstalledPlan {
             id: PlanId(1),
             parallelism: asap_planner::plan_parallelism(&plan, inputs).unwrap(),

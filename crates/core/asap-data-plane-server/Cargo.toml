@@ -13,7 +13,8 @@ edition.workspace = true
 
 [features]
 # `test-support`: the ingest engine's test waits and view state reader and
-# the storage engine's view files (the micro benchmarks), for this crate's tests, examples and
+# the storage engine's view files (the micro benchmarks), and a one-query
+# plan (`planning::test_support`), for this crate's tests, examples and
 # the integration tests (enabled by their dev-dependency on this crate).
 test-support = ["asap-ingest-engine/test-support", "asap-storage-engine/test-support"]
 
@@ -23,9 +24,15 @@ asap-executor.workspace = true
 # The collector-views file `--collector-views` reads, and the one
 # `collector_views_file::new` builds from the source phase's result.
 asap-collector-contract.workspace = true
-# The source phase's capabilities and plan types the collector-views file
-# is built from.
+# The planner: `planning::plan_workload` plans through it; the source
+# phase's capabilities the collector-views file is built from; the
+# parallelism phase the installer runs.
 asap-planner.workspace = true
+# `planning::plan_workload` waits for the planner's async call.
+futures = "0.3"
+# The `--sql-tables` file (`planning::SqlTable`).
+serde.workspace = true
+thiserror.workspace = true
 asap-query-clickhouse-http.workspace = true
 asap-installed-plan.workspace = true
 asap-ingest-file.workspace = true
@@ -35,7 +42,6 @@ asap-query-prometheus-http.workspace = true
 asap-ingest-prometheus-remote-write.workspace = true
 asap-ingest-victoriametrics-remote-write.workspace = true
 asap-ingest-otlp.workspace = true
-asap-parallelism-planner.workspace = true
 asap-query-engine.workspace = true
 asap-storage-engine.workspace = true
 serde_json.workspace = true
@@ -51,7 +57,6 @@ libc = "0.2"
 
 [dev-dependencies]
 asap-data-plane-server = { path = ".", features = ["test-support"] }
-asap-parallelism-planner = { workspace = true, features = ["test-support"] }
 asap_sketchlib.workspace = true
 # HTTP requests to the router and its bodies (helpers and benchmarks).
 tower = { version = "0.5", features = ["util"] }

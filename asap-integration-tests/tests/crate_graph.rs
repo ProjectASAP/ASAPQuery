@@ -68,18 +68,15 @@
 //!   other or on an adapter. Each depends on
 //!   `asap-self-instrumentation` directly, not through `asap-storage-engine`; an edge
 //!   to `asap-storage-engine` comes from real store reads or writes;
-//! - the **parallelism planner** (`asap-parallelism-planner`, until it moves into
-//!   the planner) depends on no data-plane crate;
 //! - the **data plane server** (`asap-data-plane-server`: the server's flags,
 //!   startup, install and routes, short of binding its ports) depends on
 //!   every library crate: `asap-installed-plan`, `asap-self-instrumentation`, the
-//!   engines, the adapters and `asap-parallelism-planner`;
+//!   engines and the adapters;
 //! - the **binaries** (`bins/*`: `asapdb-server`, which binds and serves,
 //!   and `asapdb-cli`, the data plane's command line), the **integration
 //!   tests** (`asap-integration-tests`) and the **examples** (`asap-examples`) may
 //!   depend on every library crate, `asap-data-plane-server` included;
-//! - in tests, the engines may also depend on `asap-parallelism-planner` to plan
-//!   their workloads, and any crate on any pinned external crate; nothing
+//! - in tests, any crate may depend on any pinned external crate; nothing
 //!   depends on a binary, no crate on `asap-integration-tests` or `asap-examples`,
 //!   only the binaries, the integration tests and the examples on
 //!   `asap-data-plane-server`, and no other crate on an adapter (an ingestion
@@ -136,9 +133,6 @@ enum Role {
     StorageEngine,
     /// The ingest engine and the query engine, over the store.
     Engine,
-    /// `asap-parallelism-planner`: asks the planner for the plan and decides its
-    /// parallelism (moves into the planner in a later step).
-    ParallelismPlanner,
     /// `asap-data-plane-server`: the server's flags, startup, install and
     /// routes, which both binaries build on.
     DataPlaneServer,
@@ -201,7 +195,6 @@ fn role_of(name: &str) -> Option<Role> {
         "asap-query-prometheus-http" | "asap-query-clickhouse-http" => Role::QueryAdapter,
         "asap-storage-engine" => Role::StorageEngine,
         "asap-ingest-engine" | "asap-query-engine" => Role::Engine,
-        "asap-parallelism-planner" => Role::ParallelismPlanner,
         "asap-data-plane-server" => Role::DataPlaneServer,
         "asapdb-server" | "asapdb-cli" => Role::Bin,
         "asap-integration-tests" => Role::IntegrationTests,
@@ -221,7 +214,7 @@ fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'st
              depends on a crate outside it",
         ),
         (false, true) => data_plane_to_planner_rule_violated(from.1, to.1, dev),
-        (false, false) => data_plane_rule_violated(from, to, dev),
+        (false, false) => data_plane_rule_violated(from, to),
     }
 }
 
@@ -286,11 +279,7 @@ fn data_plane_to_planner_rule_violated(from: Role, to: Role, dev: bool) -> Optio
 const REMOTE_WRITE_ADAPTER: &str = "asap-ingest-prometheus-remote-write";
 
 /// The rule an edge between two data-plane crates breaks.
-fn data_plane_rule_violated(
-    from: (&str, Role),
-    to: (&str, Role),
-    dev: bool,
-) -> Option<&'static str> {
+fn data_plane_rule_violated(from: (&str, Role), to: (&str, Role)) -> Option<&'static str> {
     use Role::*;
     match (from.1, to.1) {
         (_, Bin) => Some("nothing depends on a binary crate (bins/)"),
@@ -302,11 +291,6 @@ fn data_plane_rule_violated(
             "only the binaries, the integration tests and the examples use asap-data-plane-server",
         ),
         (DataPlaneServer, _) => None,
-        (Engine, ParallelismPlanner) if dev => None,
-        (_, ParallelismPlanner) => Some(
-            "only the binaries, asap-data-plane-server and the tests of the engines use \
-             asap-parallelism-planner",
-        ),
         (InstalledPlan | SelfInstrumentation, _) => Some(
             "asap-installed-plan and asap-self-instrumentation are leaves: \
              no data-plane dependency",
@@ -329,7 +313,6 @@ fn data_plane_rule_violated(
             "an engine depends only on asap-installed-plan, asap-self-instrumentation and \
              asap-storage-engine",
         ),
-        (ParallelismPlanner, _) => Some("asap-parallelism-planner depends on no data-plane crate"),
         _ => unreachable!("data_plane_rule_violated is called for data-plane crates only"),
     }
 }
@@ -359,7 +342,6 @@ fn pinned_crates_allowed(name: &str, role: Role) -> &'static [&'static str] {
         // The ingest engine also ingests the collector's view states.
         Role::Engine if name == "asap-ingest-engine" => &["asap-collector-contract"],
         Role::Engine => &[],
-        Role::ParallelismPlanner => &[],
         // The collector-views file.
         Role::DataPlaneServer => &["asap-collector-contract"],
         Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
@@ -378,10 +360,6 @@ const EXCEPTIONS: &[Exception] = &[
     // sketch types. Removed by A6: the planner encodes and decodes each
     // state type, and the store keeps bytes.
     ("asap-storage-engine", "asap_sketchlib"),
-    // The data plane's parallelism and collector-view planning calls the
-    // facade to plan a workload. Removed by #954, which moves it into the
-    // planner.
-    ("asap-parallelism-planner", "asap-planner"),
 ];
 
 /// One message per edge of `metadata` (the JSON of
@@ -788,14 +766,12 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
         package("asap-planner", &["asap-types", "asap-executor", "asap-stage0-memo"], &[]),
         // Allowed: asap-installed-plan on asap-types; external crates are not checked.
         package("asap-installed-plan", &["asap-types", "serde"], &[]),
-        package("asap-parallelism-planner", &[], &[]),
-        // Allowed: engine tests plan through the facade and
-        // asap-parallelism-planner and use any pinned crate; the server library
-        // uses the facade.
+        // Allowed: engine tests plan through the facade and use any pinned
+        // crate; the server library uses the facade.
         package(
             "asap-query-engine",
             &["asap-installed-plan", "asap-executor"],
-            &["asap-planner", "asap-parallelism-planner", "asap_sketchlib"],
+            &["asap-planner", "asap_sketchlib"],
         ),
         package(
             "asap-data-plane-server",
@@ -803,11 +779,11 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
             &[],
         ),
         // Forbidden: a query adapter on the facade, on a stage crate, and its
-        // tests on asap-parallelism-planner.
+        // tests on a stage crate.
         package(
             "asap-query-clickhouse-http",
             &["asap-planner", "asap-stage0-memo"],
-            &["asap-parallelism-planner"],
+            &["asap-stage0-memo"],
         ),
     ]});
     assert_eq!(
@@ -822,10 +798,9 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
              a data-plane crate reaches the planner only through asap-types, asap-executor \
              and the facade (asap-planner), never a stage or another planner crate"
                 .to_string(),
-            "forbidden [dev-dependencies] edge asap-query-clickhouse-http -> \
-             asap-parallelism-planner: \
-             only the binaries, asap-data-plane-server and the tests of the engines use \
-             asap-parallelism-planner"
+            "forbidden [dev-dependencies] edge asap-query-clickhouse-http -> asap-stage0-memo: \
+             a data-plane crate reaches the planner only through asap-types, asap-executor \
+             and the facade (asap-planner), never a stage or another planner crate"
                 .to_string(),
         ]
     );
@@ -987,7 +962,6 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
         package("asap-installed-plan", &[], &[]),
         package("asap-query-engine", &["asap-installed-plan"], &[]),
         package("asap-query-prometheus-http", &["asap-query-engine"], &[]),
-        package("asap-parallelism-planner", &[], &[]),
         // Allowed: the server library on every library crate; the binaries,
         // the integration tests and the examples on it.
         package(
@@ -996,7 +970,6 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
                 "asap-installed-plan",
                 "asap-query-engine",
                 "asap-query-prometheus-http",
-                "asap-parallelism-planner",
             ],
             &[],
         ),
@@ -1004,7 +977,7 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
         // Forbidden: one binary on the other.
         package(
             "asapdb-cli",
-            &["asap-parallelism-planner", "asap-data-plane-server", "asapdb-server"],
+            &["asap-data-plane-server", "asapdb-server"],
             &[],
         ),
         // Forbidden: the integration tests on a binary.
@@ -1015,7 +988,6 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
                 "asap-data-plane-server",
                 "asapdb-server",
                 "asap-query-prometheus-http",
-                "asap-parallelism-planner",
             ],
         ),
         package("asap-examples", &["asap-installed-plan", "asap-data-plane-server"], &[]),

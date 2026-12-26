@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::engine::PrecomputeMode;
+use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::DataPlane;
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::WallClock;
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_parallelism_planner::plan_workload;
 use asap_planner::InstallablePlan;
 use axum::http::StatusCode;
 use axum::Router;

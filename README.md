@@ -71,7 +71,6 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `bins/asapdb-server` | `asapdb-server` executable: runs `asap-data-plane-server`'s startup, binds and serves |
 | `crates/core/asap-data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
 | `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/README.md](crates/core/planner/README.md), [docs/planner/](docs/planner/README.md)) |
-| `crates/core/asap-parallelism-planner` | calls `asap-planner` on a workload with this backend's deployment inputs |
 | `crates/core/data-plane/asap-ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
 | `crates/core/data-plane/asap-query-engine` | matches queries to the plan, answers them, result cache, fallback |
 | `crates/core/data-plane/asap-storage-engine` | raw samples and views: memory tier, segments, persistence |

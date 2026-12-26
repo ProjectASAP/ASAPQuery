@@ -13,10 +13,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_engine::IngestionOptions;
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use asap_parallelism_planner::plan_workload;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;

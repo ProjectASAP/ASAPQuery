@@ -42,11 +42,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asap_data_plane_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
+use asap_data_plane_server::planning::{plan_workload, DeploymentInputs};
 use asap_executor::planner::plan::parallelism_plan::{
     BuildTiming, DataParallelism, IngestParallelism,
 };
 use asap_ingest_engine::CollectorViewOptions;
-use asap_parallelism_planner::{plan_workload, DeploymentInputs};
 use asap_planner::{
     plan_parallelism, IngestionRefresh, InstallablePlan, ParallelismInputs, PlanningWorkload,
 };
@@ -712,7 +712,7 @@ fn planned_lines(installation: &str) -> String {
 }
 
 /// For every case and configuration, the planner's parallelism plan
-/// ([`asap_parallelism_planner::plan_parallelism`]) printed as the engine's decisions are
+/// ([`asap_data_plane_server::planning::plan_parallelism`]) printed as the engine's decisions are
 /// equals the case's snapshot (its ingest and query lines): the planner
 /// decides what the engines decided.
 #[test]
