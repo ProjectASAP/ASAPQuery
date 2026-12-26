@@ -81,7 +81,9 @@ jobs:
       # code or another script; data files by a test, an index or a README.
       - name: Check tool callers
         working-directory: ASAPQuery
-        run: python3 scripts/ci/check_tool_callers.py
+        run: |
+          python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+          python3 scripts/ci/check_tool_callers.py
 
       - name: Check workspace formatting
         working-directory: ASAPQuery

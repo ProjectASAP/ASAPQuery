@@ -30,18 +30,22 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   product "ASAPQuery-backend" outside links to that old repository
   (`test_check_docs.py` tests this rule).
 - `check_tool_callers.py`: every file under `tools/` and `scripts/` has a
-  caller. A tool folder is named by a file outside it; an entry point
-  (`*.py`, `*.sh`, `*.js`, `*.mjs`, `*.html`, a shebang) by its path in a
-  workflow, a doc, code or another script, or by its name in its own tool
-  folder; a data file (workload, fixture, cost input) by its name or a
-  relative path anywhere, or by a convention the script lists. A Markdown
-  file marked historical in its first lines does not count as a caller.
+  caller. Files outside those folders (workflows, docs, code) are live; a
+  tool file is live once a live file names it, so files that only name each
+  other fail. A tool folder is named by its path outside it; a file by its
+  repository path, its path relative to the naming file's folder or from
+  its tool folder, or (a Python module) by an import next to it; a data
+  file also by a path of two or more parts ending at it, never by its bare
+  name elsewhere. A workflow step also calls what it runs relative to its
+  `working-directory` and what `unittest discover` or `node --test <dir>`
+  finds. A Markdown file with a historical banner is not live.
+  `test_check_tool_callers.py` tests it on small throwaway repositories.
 
 Run them from the repository root:
 
 ```sh
 python3 scripts/ci/check_docs.py
-(cd scripts/ci && python3 -m unittest test_check_docs)
+python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 python3 scripts/ci/check_tool_callers.py
 bash scripts/ci/verify_planner_external_consumer.sh
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
