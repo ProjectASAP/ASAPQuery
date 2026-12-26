@@ -2315,8 +2315,8 @@ impl WallClock {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_planning::one_query_plan;
     use asap_executor::planner::ir::{NonASAPOp, Operator};
-    use asap_parallelism_planner::test_support::one_query_plan;
 
     use super::*;
 

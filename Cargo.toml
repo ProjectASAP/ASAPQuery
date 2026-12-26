@@ -13,7 +13,6 @@ members = [
     "crates/adapters/asap-query-prometheus-http",
     "crates/asap-self-instrumentation",
     "crates/core/asap-data-plane-server",
-    "crates/core/asap-parallelism-planner",
     "crates/core/data-plane/asap-ingest-engine",
     "crates/core/data-plane/asap-installed-plan",
     "crates/core/data-plane/asap-query-engine",
@@ -97,7 +96,6 @@ tokio = { version = "1.0", features = ["full"] }
 axum = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 asap-query-clickhouse-http = { path = "crates/adapters/asap-query-clickhouse-http" }
-asap-parallelism-planner = { path = "crates/core/asap-parallelism-planner" }
 asap-data-plane-server = { path = "crates/core/asap-data-plane-server" }
 asap-installed-plan = { path = "crates/core/data-plane/asap-installed-plan" }
 asap-ingest-file = { path = "crates/adapters/asap-ingest-file" }

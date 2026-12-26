@@ -4,13 +4,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::planning::{plan_workload, DeploymentInputs};
 use asap_data_plane_server::DataPlane;
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, RefreshWindow,
 };
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{encode, TimeSeries, WriteRequest};
-use asap_parallelism_planner::{plan_workload, DeploymentInputs};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
 use axum::body::Body;

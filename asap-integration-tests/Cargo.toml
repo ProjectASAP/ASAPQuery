@@ -22,7 +22,6 @@ asap-planner.workspace = true
 asap-executor.workspace = true
 asap-collector-contract.workspace = true
 asap_sketchlib.workspace = true
-asap-parallelism-planner = { workspace = true, features = ["test-support"] }
 axum.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

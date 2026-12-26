@@ -29,6 +29,6 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-asap-parallelism-planner = { workspace = true, features = ["test-support"] }
-# The parallelism phase the tests decide each plan's parallelism with.
+# The tests plan their workloads through the facade (`test_planning`)
+# and decide each plan's parallelism with it.
 asap-planner.workspace = true

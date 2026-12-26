@@ -58,6 +58,8 @@ mod request;
 mod result;
 mod result_cache;
 mod sql_window;
+#[cfg(test)]
+mod test_planning;
 mod workers;
 
 pub(crate) use answer::{AnswerSource, EngineQueryResult};
