@@ -20,8 +20,12 @@ test-support = ["asap-ingest-engine/test-support", "asap-storage-engine/test-sup
 [dependencies]
 # The plan file, and the workload `--workload` reads.
 asap-executor.workspace = true
-# The collector-views file `--collector-views` reads.
+# The collector-views file `--collector-views` reads, and the one
+# `collector_views_file::new` builds from the source phase's result.
 asap-collector-contract.workspace = true
+# The source phase's capabilities and plan types the collector-views file
+# is built from.
+asap-planner.workspace = true
 asap-query-clickhouse-http.workspace = true
 asap-installed-plan.workspace = true
 asap-ingest-file.workspace = true
@@ -47,9 +51,6 @@ libc = "0.2"
 
 [dev-dependencies]
 asap-data-plane-server = { path = ".", features = ["test-support"] }
-# Plans and IR the unit tests and the micro benchmarks build (`offset_bench`
-# through the integration tests' helpers, which name `asap-planner`'s types).
-asap-planner.workspace = true
 asap-parallelism-planner = { workspace = true, features = ["test-support"] }
 asap_sketchlib.workspace = true
 # HTTP requests to the router and its bodies (helpers and benchmarks).

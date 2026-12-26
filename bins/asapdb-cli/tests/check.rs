@@ -22,9 +22,10 @@ const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
 /// gauge and a counter, the golden collector-views file's workload.
 const PARALLELISM_EXAMPLE: &str =
     "crates/core/asap-parallelism-planner/tests/data/parallelism-example.json";
-/// Today's collector's capabilities.
+/// Today's collector's capabilities: the data plane's copy, shared with the
+/// integration tests (the planner's tests keep their own).
 const COLLECTOR_CAPABILITIES: &str =
-    "crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json";
+    "asap-integration-tests/tests/data/collector-capabilities.json";
 
 /// `relative`, a path in the repository.
 fn repo(relative: &str) -> PathBuf {

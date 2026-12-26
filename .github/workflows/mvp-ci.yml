@@ -26,7 +26,8 @@ env:
     -p metricsql_common -p asap-stage0-memo
     -p asap-stage1-pass1-per-computation-candidates
     -p asap-stage1-pass2-reuse-candidates -p asap-stage2-physical-optimization
-    -p asap-stage3-plan-selection -p asap-planner -p asap-planner-cli
+    -p asap-stage3-plan-selection -p asap-source-pushdown -p asap-planner
+    -p asap-planner-cli
     -p asap-devtools -p asap-planner-integration-tests
   PLANNER_EXCLUDES: >-
     --exclude asap-types --exclude asap-executor --exclude asap-accuracy
@@ -37,6 +38,7 @@ env:
     --exclude asap-stage1-pass1-per-computation-candidates
     --exclude asap-stage1-pass2-reuse-candidates
     --exclude asap-stage2-physical-optimization --exclude asap-stage3-plan-selection
+    --exclude asap-source-pushdown
     --exclude asap-planner --exclude asap-planner-cli --exclude asap-devtools
     --exclude asap-planner-integration-tests
 

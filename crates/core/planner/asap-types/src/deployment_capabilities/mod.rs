@@ -58,6 +58,10 @@
 //! and keeps no query-time result across evaluations, which is the
 //! planner's behavior without deployment inputs: its only exclusion is the
 //! one for query-time results kept across evaluations.
+//!
+//! [`source`] says what a source that computes plan nodes before ingest
+//! (such as a collector) can run: the input of the source phase after plan
+//! selection, not of Stages 1–3.
 
 // The executor lists the summary types it builds as `SupportedSummary`s, so the
 // type lives with the readout vocabulary in `asap-types`.
@@ -73,6 +77,7 @@ use std::fmt;
 use thiserror::Error;
 
 mod exclusion;
+pub mod source;
 #[cfg(test)]
 mod tests;
 

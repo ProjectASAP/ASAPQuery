@@ -26,10 +26,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use asap_collector_contract::capabilities::CollectorCapabilities;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
-use asap_data_plane_server::collector_views_file::{start_then_save, PREVIOUS_FILE_NAME};
+use asap_data_plane_server::collector_views_file::{self, start_then_save, PREVIOUS_FILE_NAME};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::engine::PrecomputeMode;
 use asap_data_plane_server::{router, DataPlane};
@@ -39,9 +38,8 @@ use asap_ingest_otlp::proto::collector::metrics::v1::ExportMetricsServiceRequest
 use asap_ingest_otlp::proto::common::v1::{any_value, AnyValue};
 use asap_ingest_otlp::proto::metrics::v1::Metric;
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_parallelism_planner::collector_views::collector_sub_dag;
 use asap_parallelism_planner::plan_workload;
-use asap_planner::InstallablePlan;
+use asap_planner::{assign_to_source, InstallablePlan, PhysicalASAPNodeId, SourceCapabilities};
 use asap_sketchlib::DdSketch;
 use axum::http::StatusCode;
 use axum::Router;
@@ -1056,15 +1054,34 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The collector-views file the control plane writes for `plan` from
+/// Today's collector's capabilities, as `asap-collector --print-capabilities`
+/// prints them.
+fn collector_capabilities() -> Value {
+    // The data plane's copy, shared with asapdb-cli's tests.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-capabilities.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The collector-views file `asapdb-cli plan` writes for `plan` from the
+/// collector's `capabilities` (the planner's source phase, then
+/// `collector_views_file::new`), read back as the data plane reads it.
+fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorViewsFile {
+    let capabilities = SourceCapabilities::from_json(&capabilities.to_string()).unwrap();
+    let assignment = assign_to_source(plan, &capabilities).unwrap();
+    let file = collector_views_file::new(
+        plan,
+        assignment.dag,
+        assignment.backend_reads_raw,
+        &capabilities,
+        &[],
+    );
+    serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap()
+}
+
+/// The collector-views file `asapdb-cli plan` writes for `plan` from
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json");
-    let capabilities =
-        CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let (file, _) = collector_sub_dag(plan, &capabilities).unwrap();
-    serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap()
+    views_file_for(plan, &collector_capabilities())
 }
 
 /// `file` as plan `plan_id` writes it, whose DDSketch views have α `alpha`:
@@ -1241,6 +1258,75 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(state.engine.stats().samples_unrouted, 1);
+}
+
+/// The collector-views file reads back equal, and its sub-DAG is valid on
+/// its own: its materialized views have the installed plan's view state
+/// keys. It carries the plan's id and the collector's declared window close
+/// delay.
+#[test]
+fn the_file_reads_back_and_its_views_keep_their_keys() {
+    let (plan, _, _, _) = plan();
+    let mut capabilities = collector_capabilities();
+    capabilities["window_close_delay_ms"] = 2_500.into();
+    let file = views_file_for(&plan, &capabilities);
+    let text = serde_json::to_string(&file).unwrap();
+    let read: CollectorViewsFile = serde_json::from_str(&text).unwrap();
+    assert_eq!(read.window_close_delay_ms, 2_500);
+    assert_eq!(read.plan_id, plan.dag.plan_id());
+    // Equal as written (the nodes' in-memory provenance is not in the file).
+    assert_eq!(serde_json::to_string(&read).unwrap(), text);
+    let installed = plan.materialized_views().unwrap();
+    for view in read.dag.materialized_views().unwrap() {
+        let same = installed
+            .iter()
+            .find(|v| v.node_id == view.node_id)
+            .unwrap();
+        assert_eq!(view.view_state_key(), same.view_state_key());
+    }
+}
+
+/// A collector-views file with two views of one match key is refused
+/// before `asapdb-cli plan` writes it, naming both nodes: the data plane
+/// could not tell their states apart. The second view is the plan's
+/// DDSketch chain and its `Scan` again under new node ids.
+#[test]
+fn two_collector_views_of_one_match_key_are_not_written() {
+    let (plan, chain, _, _) = plan();
+    let mut file = collector_views_file(&plan);
+    assert!(file.views_by_match_key().is_ok());
+    let next_id = plan.dag.nodes.iter().map(|node| node.id).max().unwrap() + 1;
+    let (scan_copy, chain_copy) = (next_id, next_id + 1);
+    let mut dag = serde_json::to_value(&file.dag).unwrap();
+    let node = |id: PhysicalASAPNodeId| -> Value {
+        dag["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == serde_json::json!(id))
+            .unwrap()
+            .clone()
+    };
+    let edge = dag["edges"][0].clone();
+    let mut scan = node(edge["producer"].as_u64().unwrap() as PhysicalASAPNodeId);
+    scan["id"] = scan_copy.into();
+    let mut copy = node(chain);
+    copy["id"] = chain_copy.into();
+    copy["payload"]["ASAP"]["SummaryTumblingWindowChain"]["child"] = scan_copy.into();
+    let mut copy_edge = edge;
+    copy_edge["producer"] = scan_copy.into();
+    copy_edge["consumer"] = chain_copy.into();
+    let nodes = dag["nodes"].as_array_mut().unwrap();
+    nodes.push(scan);
+    nodes.push(copy);
+    dag["edges"].as_array_mut().unwrap().push(copy_edge);
+    dag["roots"] = serde_json::json!([chain, chain_copy]);
+    file.dag = serde_json::from_value(dag).unwrap();
+    let err = file.views_by_match_key().unwrap_err();
+    assert!(
+        err.contains(&format!("collector views {chain} and {chain_copy}")),
+        "{err}"
+    );
 }
 
 /// A collector-views file of another plan is refused at install.
@@ -1488,15 +1574,9 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
 #[tokio::test(flavor = "multi_thread")]
 async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
     let (plan, node, width_ms, alpha) = plan();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json");
-    let mut capabilities: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut capabilities = collector_capabilities();
     capabilities["window_close_delay_ms"] = 1_000.into();
-    let capabilities = CollectorCapabilities::from_json(&capabilities.to_string()).unwrap();
-    let (file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
-    let file: CollectorViewsFile =
-        serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    let file = views_file_for(&plan, &capabilities);
     assert_eq!(file.window_close_delay_ms, 1_000);
 
     let stopped_at = query_time_ms() - 30_000;
@@ -1827,15 +1907,11 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 #[test]
 fn the_promote_flag_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crates/core/asap-parallelism-planner/tests/data/collector-capabilities.json");
-    let capabilities =
-        CollectorCapabilities::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let promoted = [
         "deployment.environment".to_string(),
         "host.name".to_string(),
     ];
-    let (mut file, _) = collector_sub_dag(&plan, &capabilities).unwrap();
+    let mut file = collector_views_file(&plan);
     file.promote_resource_attributes = promoted.to_vec();
     let promotes = |flag: &[&str]| {
         let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();

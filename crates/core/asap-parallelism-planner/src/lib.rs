@@ -10,7 +10,6 @@
 
 use std::path::Path;
 
-pub mod collector_views;
 pub mod parallelism;
 pub mod parallelism_view;
 #[cfg(feature = "test-support")]
