@@ -208,7 +208,7 @@ fn default_corpus() -> Vec<Case> {
 fn dag_viewer_corpus() -> Vec<Case> {
     let root = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/dag-viewer/workloads"
+        "/../../../../tools/planner/dag-viewer/workloads"
     );
     let mut cases = Vec::new();
     for set in std::fs::read_dir(root).unwrap().flatten() {

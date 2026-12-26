@@ -49,7 +49,7 @@
 //     executor's summary families are supported, as `plan_installable`
 //     defaults it. To plan for a runtime that builds every summary family,
 //     pass a file listing them all, e.g.
-//     `tools/dag-viewer/deployment-capabilities/every-summary-family.json`.
+//     `tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json`.
 //   - `--ignore-accuracy-guarantees`: Stage 3 accepts every query output
 //     regardless of its accuracy guarantee
 //     (`PlanningModels::ignore_accuracy_guarantees`), comparing candidates
@@ -58,7 +58,7 @@
 //   - `--report-file <file>`: besides the stage output, writes the selected
 //     plan's `SelectedPlanReport` JSON (its predicted usage, per node by
 //     phase, per query latency, recommended threads), as `plan_installable`
-//     returns it; the calibration gate (`tools/calibration_gate`) reads it.
+//     returns it; the calibration gate (`tools/planner/calibration_gate`) reads it.
 //     Without a costed plan, no file is written and the run exits 1.
 //   - `--price-plan <file>` (needs `--report-file`): instead of planning,
 //     cost the `InstallablePlan` in `<file>` (a plan that ran) for the

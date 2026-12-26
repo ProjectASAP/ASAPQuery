@@ -1,7 +1,7 @@
 //! Entry points only tests use, exposed under the `test-support` feature:
 //! parsing and printing a query. `lower_metricsql` and `lower_metricsql_query`
 //! are public API (a stable external dependency, checked by
-//! `tools/verify_metricsql_external_consumer.sh`) and re-exported here for
+//! `scripts/ci/verify_metricsql_external_consumer.sh`) and re-exported here for
 //! existing test paths.
 use crate::{MetricsqlError, MetricsqlExpr};
 

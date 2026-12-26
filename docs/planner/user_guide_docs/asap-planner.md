@@ -22,7 +22,7 @@ Run it through Cargo; a checkout does not put `asap_planner` on your `PATH`:
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-  --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
   --run-until stage3
 ```
 
@@ -47,7 +47,7 @@ asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2
 | `--verbose` | Text only: print every candidate, edge and pruned candidate in full. By default each stage starts with a legend; memo groups show the groups that read them, the queries that reach them and (from Pass 2) their evaluation grid, without their column properties; candidates that differ only in θ are folded into one line; each input lists its producers' ids by whether they meet its requirement, without the reasons; Stage 2 lists each logical candidate once with its physical candidates under it (`★` marks the selected plan's); and the pruned lists are counts per cause. |
 | `--out <file>` | Write to this file instead of standard output. |
 | `--sql-catalog-table <json>` | One SQL table a SQL workload reads, as `{"name", "columns": [{"name", "type", "nullable"}], "time_index"}`. Repeat it per table. |
-| `--cost-inputs <file>` | The cost model and its costs (`CostInputs` JSON). The files in `tools/dag-viewer/cost-inputs/` are ready to use. Without it, the built-in usage-over-time model is used. Stage 3 costs only usage-over-time models (`aws-fargate-us-east-1.json` is one); a provisioned- or cluster-capacity model ends Stage 3 with an `UnsupportedCostModel` error. |
+| `--cost-inputs <file>` | The cost model and its costs (`CostInputs` JSON). The files in `tools/planner/dag-viewer/cost-inputs/` are ready to use. Without it, the built-in usage-over-time model is used. Stage 3 costs only usage-over-time models (`aws-fargate-us-east-1.json` is one); a provisioned- or cluster-capacity model ends Stage 3 with an `UnsupportedCostModel` error. |
 | `--deployment-capabilities <file>` | What the deployment can do, e.g. `{"raw_data_retained": true, "query_time_results_retained": false}`. Set it to match your deployment; see [Deployment capabilities](#deployment-capabilities). |
 | `--ignore-accuracy-guarantees` | Accept candidates without an accuracy guarantee. By default each query's accuracy requirement is enforced. |
 | `--plan-file <file>` | Also write the plan Stage 3 selects to this file, as `InstallablePlan` JSON; needs `--run-until stage3`. See [Write a plan file](#write-a-plan-file). |
@@ -81,7 +81,7 @@ each with the statistics it reads from them, e.g.
 when the file leaves it out, the planner uses the summary types the
 Planner's executor builds. To plan for a runtime that builds every summary
 type, pass the ready-to-use
-[`every-summary-family.json`](../../tools/dag-viewer/deployment-capabilities/every-summary-family.json),
+[`every-summary-family.json`](../../../tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
 which lists each one with every statistic it answers.
 
 Besides
@@ -143,15 +143,15 @@ plan is the best over all of them.
 ## Plan a workload file
 
 The example below plans the checked-in
-[range-heavy workload](../../tools/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
+[range-heavy workload](../../../tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
 with raw data retained and AWS Fargate costs:
 
 ```sh
 echo '{"raw_data_retained": true, "query_time_results_retained": false}' > capabilities.json
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-  --workload tools/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json \
+  --workload tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json \
   --deployment-capabilities capabilities.json \
-  --cost-inputs tools/dag-viewer/cost-inputs/aws-fargate-us-east-1.json \
+  --cost-inputs tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json \
   --run-until stage3
 ```
 
@@ -159,8 +159,8 @@ A SQL workload also needs its tables:
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-  --workload tools/dag-viewer/memo-examples/sql/rollupheavy-t11-service-endpoint-5m.json \
-  $(python3 -c 'import json; [print("--sql-catalog-table", json.dumps(t, separators=(",", ":"))) for t in json.load(open("tools/dag-viewer/memo-examples/sql/tables.json"))]') \
+  --workload tools/planner/dag-viewer/memo-examples/sql/rollupheavy-t11-service-endpoint-5m.json \
+  $(python3 -c 'import json; [print("--sql-catalog-table", json.dumps(t, separators=(",", ":"))) for t in json.load(open("tools/planner/dag-viewer/memo-examples/sql/tables.json"))]') \
   --run-until stage3
 ```
 
@@ -177,7 +177,7 @@ another runtime may run it.
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-  --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
   --run-until stage3 --plan-file plan.json
 ```
 
@@ -197,7 +197,7 @@ With `--format json`, open the document in the
 
 ```sh
 cargo run --release -p asap-planner-cli --bin asap_planner -- \
-  --workload tools/dag-viewer/workloads/planner-layering/example1.json \
+  --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
   --run-until stage3 --format json --out plan.json
 python3 -c 'import json; print(json.dumps(json.load(open("plan.json"))["stage3_plan_selection"]["cost"], indent=2))'
 ```

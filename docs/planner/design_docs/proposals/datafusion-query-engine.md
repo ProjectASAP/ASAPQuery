@@ -4,11 +4,11 @@
 
 **Audience:** Planner and data-plane designers and implementers.
 
-ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus query texts. We will execute the query-time part of that DAG on Apache DataFusion, in a new crate in this repository. The new engine replaces `crates/executor` and the query engine inside ASAPQuery's `asap-query-engine`. It does not replace ASAPQuery's precompute engine: that engine is changed separately to build the plan's ingestion-time views, and this engine assumes the views get built.
+ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus query texts. We will execute the query-time part of that DAG on Apache DataFusion, in a new crate in this repository. The new engine replaces `crates/core/planner/asap-executor` and the query engine inside ASAPQuery's `asap-query-engine`. It does not replace ASAPQuery's precompute engine: that engine is changed separately to build the plan's ingestion-time views, and this engine assumes the views get built.
 
 ## Context
 
-- **`crates/executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues #1336, #1311, #1345, #1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
+- **`crates/core/planner/asap-executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues #1336, #1311, #1345, #1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
 - **DataFusion plans are trees.** The ASAP plan is a DAG: a node can have several consumers, both within a query and across queries.
 - **The plan already says where nodes are shared.** At query time, a node with several consumers is one of:
   - a leaf: a raw `Scan` or a read of a materialized view;
@@ -24,7 +24,7 @@ ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus 
 
 **Principle:** build the simplest correct version first. Performance work, such as dictionary encoding, interned ids, a fan-out operator and sliding pane merges, comes later and is driven by measurements.
 
-### D1. A new crate next to `crates/executor`
+### D1. A new crate next to `crates/core/planner/asap-executor`
 
 The crate is `crates/query-time-batch-engine`, package `asap-query-time-batch-engine`.
 
@@ -78,7 +78,7 @@ At query time, these are the only computed nodes that can have more than one con
 
 ### D5. Sketch states as handles; exact states as plain columns
 
-- **Sketches:** the executor's `AggregateCore` kernels (`crates/executor/src/summary_kernels/`) move into their own crate as the `Sketch` trait, before either engine needs them. The executor, ASAPQuery's ingest engine and this engine all use that crate, so states built at ingestion are read with no conversion, and deleting the executor does not affect ingestion. `merge_with` returns a new object, so shared sketches are never changed in place.
+- **Sketches:** the executor's `AggregateCore` kernels (`crates/core/planner/asap-executor/src/summary_kernels/`) move into their own crate as the `Sketch` trait, before either engine needs them. The executor, ASAPQuery's ingest engine and this engine all use that crate, so states built at ingestion are read with no conversion, and deleting the executor does not affect ingestion. `merge_with` returns a new object, so shared sketches are never changed in place.
 - **Inside a batch:** a sketch column is a `UInt64` column of ids into a per-batch, append-only registry of `Arc<dyn Sketch>`.
   - The column's Arrow field metadata records the sketch family and parameters.
   - The compiler checks that merge and estimate inputs have the same family and parameters.
@@ -138,7 +138,7 @@ At query time, these are the only computed nodes that can have more than one con
 
 ### D11. Labels are plain string columns
 
-The planner's schemas already fix the logical shape: one column per label the query uses, plus `$promql_series_identity`, which holds the series' complete label set as canonical JSON (`crates/types/src/ir/schema/mod.rs:278`). Both are plain Arrow string columns.
+The planner's schemas already fix the logical shape: one column per label the query uses, plus `$promql_series_identity`, which holds the series' complete label set as canonical JSON (`crates/core/planner/asap-types/src/ir/schema/mod.rs:278`). Both are plain Arrow string columns.
 
 - **Computing an identity is a function over strings:** parse the JSON, change the labels, and serialize again. `without` grouping, relabeling and binary operations that drop `__name__` use it.
 - **Later optimizations:** dictionary encoding, sharing bytes between repeated `Utf8View` values, or interned `u64` series ids.
@@ -197,13 +197,13 @@ Each step is a short stack of PRs; each PR compiles and passes tests. Progress i
 | S5. Sketches | `Sketch` trait and handle registry (D5); sketch functions; view-read leaf; the test switch that treats every view as `OnFirstRead`; saving `OnFirstRead` views (D9) | sketch plans from the corpus |
 | S6. Views from precompute | ASAPQuery's `ViewStore` over the precompute engine's output | depends on the precompute work |
 | S7. SQL | joins, set operations, window functions, SQL matching | SQL corpus plans |
-| S8. Switch-over | `check_plan_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery query engine are deleted | — |
+| S8. Switch-over | `check_plan_compiles` moves to the new crate; `crates/core/planner/asap-executor` and the old ASAPQuery query engine are deleted | — |
 
 **Why S4 comes before sketches:** a plan with no views should match Prometheus exactly, apart from D13's known differences. So the existing differential suites strictly check S1–S3's time handling and PromQL semantics, where the executor's bugs were, before sketch error makes every comparison approximate.
 
 ### D15. DataFusion version, patches and features
 
-- **The same DataFusion as `crates/frontend-sql`:** 54, which resolves to 54.1.0, with Arrow 58.4. It is pinned exactly in the workspace `Cargo.toml`, and both crates upgrade together.
+- **The same DataFusion as `crates/core/planner/asap-frontend-sql`:** 54, which resolves to 54.1.0, with Arrow 58.4. It is pinned exactly in the workspace `Cargo.toml`, and both crates upgrade together.
 - **Sidra's patches are not taken up front.** Sidra patches memory accounting for sliced batches in joins and sorts, and the cross join that emits one batch per left row (`sidra/patches/`). A patch is applied through `[patch]` only when a test or benchmark hits its problem. The cross join is the most likely, through `TimeRange` (D13).
 - **Features:** default features minus file formats we don't read, such as parquet, avro and compression.
 

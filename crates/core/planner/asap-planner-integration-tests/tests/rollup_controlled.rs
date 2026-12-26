@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 fn fixture() -> (PlanningWorkload, Vec<QueryRoot>) {
     let workload: PlanningWorkload = serde_json::from_str(include_str!(
-        "../../../tools/dag-viewer/memo-examples/sql/rollupheavy-t11-service-endpoint-5m.json"
+        "../../../../../tools/planner/dag-viewer/memo-examples/sql/rollupheavy-t11-service-endpoint-5m.json"
     ))
     .unwrap();
     let mut schema = Schema::new(vec![

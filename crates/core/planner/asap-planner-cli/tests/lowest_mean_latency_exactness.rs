@@ -1,5 +1,5 @@
 //! The speed-ups of cost model 3's `lowest_mean_latency` keep its optimum
-//! (`docs/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
 //! 2.5): with the pre-solve exclusions (θ dominance, the feasible-plan
 //! bound), the flow-formulated reads and the lazy tie-break solves, the
 //! selected plan's mean latency is the one the full MILP finds without
@@ -18,7 +18,7 @@ use serde_json::Value;
 
 /// The repository root.
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..")
 }
 
 /// What a selection under cost model 3 gives: the MILP's mean latency and
@@ -51,7 +51,7 @@ fn selected_with(
         .args(["--workload", workload, "--run-until", "stage3"])
         .args([
             "--deployment-capabilities",
-            &format!("crates/planner-cli/tests/sketch_plan_snapshots/deployments/{deployment}.capabilities.json"),
+            &format!("crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/{deployment}.capabilities.json"),
         ])
         .args(["--cost-inputs", cost_inputs_of(workload)])
         .args(["--format", "json"]);
@@ -139,7 +139,7 @@ fn assert_same_optimum(workload: &str, deployment: &str, ignore_accuracy: bool) 
 /// slower without the speed-ups, is in the ignored test.
 #[test]
 fn the_speed_ups_keep_the_optimum() {
-    let workloads = "crates/planner-cli/tests/sketch_plan_snapshots/workloads";
+    let workloads = "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads";
     for (workload, deployment, ignore_accuracy) in [
         ("topk-rate.json", "mvp", true),
         ("mixed-quantiles.json", "raw-retained", false),
@@ -163,9 +163,9 @@ fn the_speed_ups_keep_the_optimum() {
 fn the_speed_ups_keep_every_snapshot_workloads_optimum() {
     let root = root();
     let manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root.join("crates/planner-cli/tests/sketch_plan_snapshots/manifest.json"),
-        )
+        &std::fs::read_to_string(root.join(
+            "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/manifest.json",
+        ))
         .unwrap(),
     )
     .unwrap();
@@ -194,7 +194,7 @@ fn the_speed_ups_keep_every_snapshot_workloads_optimum() {
 /// moves the optimum fails here.
 #[test]
 fn the_measured_workloads_keep_their_optimum_in_a_bounded_model() {
-    let snapshots = "crates/planner-cli/tests/sketch_plan_snapshots/workloads";
+    let snapshots = "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads";
     for (workload, deployment, ignore_accuracy, mean_latency_ms, variables, rows) in [
         (
             format!("{snapshots}/topk-rate.json"),
@@ -221,7 +221,7 @@ fn the_measured_workloads_keep_their_optimum_in_a_bounded_model() {
             DISTINCT_ROWS,
         ),
         (
-            "tools/dag-viewer/workloads/random-mixed-seed-862/workload-01.json".to_string(),
+            "tools/planner/dag-viewer/workloads/random-mixed-seed-862/workload-01.json".to_string(),
             "mvp",
             false,
             709.822774704,
@@ -262,7 +262,8 @@ fn the_measured_workloads_keep_their_optimum_in_a_bounded_model() {
 /// too, off in both), at the same optimum.
 #[test]
 fn dominated_theta_families_are_left_out() {
-    let workload = "crates/planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate.json";
+    let workload =
+        "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate.json";
     let run = |theta_dominance: &str| -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_asap_planner"))
             .current_dir(root())
@@ -272,9 +273,9 @@ fn dominated_theta_families_are_left_out() {
             .args(["--workload", workload, "--run-until", "stage3"])
             .args([
                 "--deployment-capabilities",
-                "crates/planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
+                "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
                 "--cost-inputs",
-                "tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json",
+                "tools/planner/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json",
                 "--ignore-accuracy-guarantees",
                 // Every listed θ, so θ-family dominance has families to
                 // leave out.
@@ -301,14 +302,15 @@ fn dominated_theta_families_are_left_out() {
 }
 
 /// The dashboard workload at 10,000 series and its measured cost inputs.
-const TYPICAL_DASHBOARD: &str = "tools/dag-viewer/workloads/typical-dashboard-10k/workload.json";
+const TYPICAL_DASHBOARD: &str =
+    "tools/planner/dag-viewer/workloads/typical-dashboard-10k/workload.json";
 
 /// The cost inputs a workload is planned with: the viewer's cluster
 /// inputs, or the measured ones for the dashboard at 10,000 series.
 fn cost_inputs_of(workload: &str) -> &'static str {
     match workload == TYPICAL_DASHBOARD {
-        true => "tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency-measured.json",
-        false => "tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json",
+        true => "tools/planner/dag-viewer/cost-inputs/cluster-lowest-mean-latency-measured.json",
+        false => "tools/planner/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json",
     }
 }
 
@@ -326,7 +328,7 @@ const SEED_ROWS: u64 = 2763;
 /// with the default stop rule, on the five measured workloads.
 #[test]
 fn the_milp_latencies_are_the_plan_costs() {
-    let snapshots = "crates/planner-cli/tests/sketch_plan_snapshots/workloads";
+    let snapshots = "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads";
     for (workload, deployment, ignore_accuracy) in [
         (format!("{snapshots}/topk-rate.json"), "mvp", true),
         (
@@ -340,7 +342,7 @@ fn the_milp_latencies_are_the_plan_costs() {
             false,
         ),
         (
-            "tools/dag-viewer/workloads/random-mixed-seed-862/workload-01.json".to_string(),
+            "tools/planner/dag-viewer/workloads/random-mixed-seed-862/workload-01.json".to_string(),
             "mvp",
             false,
         ),
@@ -367,9 +369,9 @@ fn the_milp_latencies_are_the_plan_costs_on_every_snapshot_workload() {
 /// accuracy guarantees ignored).
 fn promql_snapshot_workloads() -> Vec<(String, String, bool)> {
     let manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            root().join("crates/planner-cli/tests/sketch_plan_snapshots/manifest.json"),
-        )
+        &std::fs::read_to_string(root().join(
+            "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/manifest.json",
+        ))
         .unwrap(),
     )
     .unwrap();
@@ -418,7 +420,7 @@ fn assert_milp_latencies_are_plan_costs(
             .args(["--workload", workload, "--run-until", "stage3"])
             .args([
                 "--deployment-capabilities",
-                &format!("crates/planner-cli/tests/sketch_plan_snapshots/deployments/{deployment}.capabilities.json"),
+                &format!("crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/{deployment}.capabilities.json"),
             ])
             .args(["--cost-inputs", cost_inputs_of(workload)])
             .args(extra);
@@ -504,8 +506,8 @@ fn assert_milp_latencies_are_plan_costs(
 fn a_solve_without_a_plan_in_its_node_limit_retries_from_cost_model_1_s_plan() {
     let root = root();
     let workload =
-        "crates/planner-cli/tests/sketch_plan_snapshots/workloads/distinct-two-forms.json";
-    let cluster = "tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json";
+        "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/distinct-two-forms.json";
+    let cluster = "tools/planner/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json";
     let mut small_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join(cluster)).unwrap()).unwrap();
     small_disk["cost_model"]["cluster_capacity"]["disk_bytes"] = 1_000_000.into();
@@ -519,7 +521,7 @@ fn a_solve_without_a_plan_in_its_node_limit_retries_from_cost_model_1_s_plan() {
             .args(["--workload", workload, "--run-until", "stage3"])
             .args([
                 "--deployment-capabilities",
-                "crates/planner-cli/tests/sketch_plan_snapshots/deployments/raw-retained.capabilities.json",
+                "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/raw-retained.capabilities.json",
             ])
             .args(["--cost-inputs", cost_inputs, "--out", "/dev/stdout"]);
         if let Some(nodes) = node_limit {

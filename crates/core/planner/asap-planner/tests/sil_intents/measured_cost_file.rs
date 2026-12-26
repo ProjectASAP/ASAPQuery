@@ -1,4 +1,4 @@
-//! Planning with a deployment's measured cost file (`calibration/
+//! Planning with a deployment's measured cost file (`crates/core/planner/calibration/
 //! measured-cost-files/`): a `CostInputs` file holding the deployment's
 //! measured time per unit of each operator (`measured_operation_costs`,
 //! per row and per series for a scan), its view window cache, where it
@@ -27,7 +27,7 @@ use super::MODES;
 
 /// The repository's measured cost files.
 fn cost_file_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../calibration/measured-cost-files")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../calibration/measured-cost-files")
 }
 
 /// The machine the intents were measured on (two 14-core Xeon E5-2683 v3,

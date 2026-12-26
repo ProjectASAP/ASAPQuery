@@ -1,4 +1,4 @@
-//! `tools/dag-viewer` ↔ IR contract: the viewer's `KIND_CATEGORY_JSON` must
+//! `tools/planner/dag-viewer` ↔ IR contract: the viewer's `KIND_CATEGORY_JSON` must
 //! categorize exactly the `Operator::kind_name()` strings of every
 //! `NonASAPOp` and `ASAPOp` variant — no more (a stale kind the IR no longer
 //! has) and no less (a kind the viewer would render uncategorized).
@@ -268,7 +268,7 @@ fn viewer_kind_categories() -> BTreeMap<String, String> {
     const START: &str = "const KIND_CATEGORY_JSON = `";
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/dag-viewer/node-style.js"
+        "/../../../../tools/planner/dag-viewer/node-style.js"
     ));
     let json = source
         .split_once(START)
@@ -305,7 +305,7 @@ fn viewer_categorizes_exactly_the_exported_node_kinds() {
 fn stages_js_strings(declaration: &str) -> BTreeSet<String> {
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/dag-viewer/stages.js"
+        "/../../../../tools/planner/dag-viewer/stages.js"
     ));
     let body = source
         .split_once(declaration)

@@ -44,7 +44,7 @@ These are settled while implementing; each has one owner and changes in one plac
 | Decide | **A0.** Update the engine-boundaries doc with the three settled resolutions | — | Done: ProjectASAP/ASAPQuery#941 |
 | Spike | **E0a.** Check that a compiled DataFusion `ExecutionPlan` can be run again per batch (D6) | — | Throwaway code; write-up only |
 | Spike | **E0b.** Check how the `TimeRange` cross join batches its output (D13 risk) | — | Throwaway code; write-up only |
-| Kernels | **E2.** Move `crates/executor/src/summary_kernels/` into a shared crate as the `Sketch` trait (D5); the executor depends on it | — | Also unblocks the engine-boundaries doc's step 8 |
+| Kernels | **E2.** Move `crates/core/planner/asap-executor/src/summary_kernels/` into a shared crate as the `Sketch` trait (D5); the executor depends on it | — | Also unblocks the engine-boundaries doc's step 8 |
 | Engine | **E1 (S1).** Crate skeleton: cutting and scheduler (D3), batch API (D2), read/write interfaces with in-memory implementations (D4), `Filter`, `Project`, `Values`, `Concat`, `Sort`, `Limit` | E0a | Sets the one-file-per-operator layout later issues follow |
 | Engine | **E7.** Corpus coverage report: compile every planner corpus plan and list the failures | E1 | Progress measure for later issues |
 | Engine | **E3 (S2).** `eval_time`, the `TimeRange` join, `TimeShift`, range functions (D7) | E1, E0b | |
@@ -59,7 +59,7 @@ These are settled while implementing; each has one owner and changes in one plac
 | ASAPQuery | **W1 (S4).** `QueryEngine` implementation wrapping the new crate, raw-data plans only | E4a–c, engine-boundaries steps 5–7, raw data available | The integration point |
 | ASAPQuery | **W2.** A `promql-compliance` harness mode that plans with ASAPPlanner and runs the new engine (D12) | W1 | |
 | ASAPQuery | **W3 (S6).** Views from the ingest engine | engine-boundaries step 8, E5a | The precompute track |
-| Finish | **S8.** `check_plan_compiles` moves to the new crate; `crates/executor` and the old ASAPQuery engines are deleted (engine-boundaries step 14) | all | |
+| Finish | **S8.** `check_plan_compiles` moves to the new crate; `crates/core/planner/asap-executor` and the old ASAPQuery engines are deleted (engine-boundaries step 14) | all | |
 
 ## What runs in parallel
 
@@ -87,7 +87,7 @@ The critical path is E0a → E1 → E3 → E4a/b/c → W1 → W2. E2 is the only
   - PRs of about 400 lines or fewer, each compiling and passing tests.
 - **Avoiding conflicts between parallel agents:**
   - E1 creates `lower/<operator>.rs` modules and one registration list, so later agents mostly add files.
-  - Changes to the plan types (`crates/types`) or to the engine's read/write interfaces go back to the coordinator.
+  - Changes to the plan types (`crates/core/planner/asap-types`) or to the engine's read/write interfaces go back to the coordinator.
 - **People decide:** A0, the acceptance tests for E1, E3 and W1, and every merge. Agents never merge.
 
 ## Context each agent gets
@@ -97,7 +97,7 @@ Each brief follows one template:
 1. **Goal and scope:** the issue text, its acceptance criteria, and what is out of scope. It states the simplest-first rule: no performance work.
 2. **Decisions:** the relevant D-numbers in [datafusion-query-engine.md](datafusion-query-engine.md), and for ASAPQuery work the engine-boundaries decisions. These are linked, not pasted.
 3. **Code to read:**
-   - Plan types: `crates/types/src/plan/physical_asap_dag.rs` and `crates/types/src/ir/operator/{asap,non_asap}.rs`.
+   - Plan types: `crates/core/planner/asap-types/src/plan/physical_asap_dag.rs` and `crates/core/planner/asap-types/src/ir/operator/{asap,non_asap}.rs`.
    - The operator's D13 row.
    - The executor file to port, if any (`vector_binary.rs`, `range_function.rs`, `summary_kernels/`). These are read only: the executor's behavior is not trusted.
    - For kept outputs, sidra's notes (`sidra/doc_dev/observation/1012_duckdb_datafusion_performance_gap.md`).

@@ -2,7 +2,7 @@
 
 `extract_functions.py` is a **dev-only, manual discovery tool**. It compares
 ClickHouse's own aggregate-function list (`system.functions`) against
-[`asap_sql_function_catalog::CLICKHOUSE_BUILTINS`](../../crates/sql-function-catalog/src/lib.rs)
+[`asap_sql_function_catalog::CLICKHOUSE_BUILTINS`](../../../crates/core/planner/asap-sql-function-catalog/src/lib.rs)
 and reports:
 
 - **candidates** -- ClickHouse aggregate names not yet in `CLICKHOUSE_BUILTINS`
@@ -16,7 +16,7 @@ and reports:
   its own `system.functions` row -- reported separately so it isn't
   misreported as stale.
 
-It **only reports**. It never edits `crates/sql-function-catalog/src/lib.rs` --
+It **only reports**. It never edits `crates/core/planner/asap-sql-function-catalog/src/lib.rs` --
 existence (+ arity) is all issue #225 asks the catalog to track, and deciding
 each new entry's `RewriteKind` / canonical semantic is a human judgment call,
 not something this script attempts.
@@ -38,12 +38,12 @@ embedded as an in-process Python library. There's no server to start:
 
 ```sh
 pip install chdb
-python3 tools/clickhouse/extract_functions.py
+python3 tools/planner/clickhouse/extract_functions.py
 ```
 
 Optional flags:
 
-- `--repo-root PATH` -- repo root containing `crates/sql-function-catalog`
+- `--repo-root PATH` -- repo root containing `crates/core/planner/asap-sql-function-catalog`
   (default: inferred from this script's own location).
 - `--output PATH` -- write the report to a file instead of stdout.
 
@@ -58,5 +58,5 @@ The catalog-parsing and diff logic (everything except the actual `chdb`
 query) has plain `unittest` coverage that needs no ClickHouse at all:
 
 ```sh
-cd tools/clickhouse && python3 -m unittest test_extract_functions -v
+cd tools/planner/clickhouse && python3 -m unittest test_extract_functions -v
 ```

@@ -11,7 +11,7 @@
 // canonical ones: G0 is the query's root, G1 its range, G2 the scan, G3
 // the readout, G4 the KLL states, G5 the chain's range and G6 the chain.
 // The elements load into the vendored cytoscape (headless).
-// Run from the repository root: `node --test tools/dag-viewer/memo.test.mjs`.
+// Run from the repository root: `node --test tools/planner/dag-viewer/memo.test.mjs`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

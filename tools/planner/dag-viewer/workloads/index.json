@@ -661,7 +661,7 @@
       "id": "typical-dashboard-10k",
       "name": "Typical dashboard · 10,000 series",
       "description": "Eleven dashboard queries (sums and top-k of rates and increases, averages, maxima and quantiles over 5 min to 1 h, every 10 to 30 s) over a gauge and a counter of 10,000 series each, sampled every second, on a fixed cluster: the plan with the lowest frequency-weighted mean query latency under measured cost inputs (cost-inputs/cluster-lowest-mean-latency-measured.json).",
-      "source": "The dashboard workload of the lowest-mean-latency exactness test (crates/planner-cli/tests/lowest_mean_latency_exactness.rs), which plans it with these cost inputs. Planned as the MVP deployment: raw data not retained.",
+      "source": "The dashboard workload of the lowest-mean-latency exactness test (crates/core/planner/asap-planner-cli/tests/lowest_mean_latency_exactness.rs), which plans it with these cost inputs. Planned as the MVP deployment: raw data not retained.",
       "deployment_capabilities": {
         "raw_data_retained": false,
         "query_time_results_retained": false

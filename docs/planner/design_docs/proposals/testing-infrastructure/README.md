@@ -37,7 +37,7 @@ detectors.
 ### Input sources
 
 - Hand-written workloads (curated goldens, per-rule cases).
-- Real corpora (`crates/planner-cli/tests/corpus_snapshots/`, frontend-sql corpora).
+- Real corpora (`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/`, frontend-sql corpora).
 - Deterministic generators (seeded).
 - Fuzzer (`planner_fuzz`), with shrinking.
 
@@ -58,10 +58,10 @@ rule-firing coverage (which rules no test exercises) and mutation testing
 - **Decided: PromQL ≡ SQL means same memo root group under a declared
   source mapping.** The test declares that table `T(ts, value, labels…)` is
   the same data as metric `M`, rewrites the `Scan` leaf
-  (`Source::Table` ↔ `Source::TimeSeries`, `crates/types/src/ir/operator/arguments.rs`),
+  (`Source::Table` ↔ `Source::TimeSeries`, `crates/core/planner/asap-types/src/ir/operator/arguments.rs`),
   and asserts both queries hash-cons to the same root group. The mapping must
   pin row meaning (one row per sample). Replaces the "same shape above the
-  leaf" comparison in `crates/devtools/tests/cross_language.rs`.
+  leaf" comparison in `crates/core/planner/asap-devtools/tests/cross_language.rs`.
 - **Decided: `asap_planner` may gain rule-selection flags**
   (e.g. `--only-rules`, `--disable-rule`) for per-rule tests.
 - **Decided: goldens store `asap_planner --format json` stage output.**
@@ -267,7 +267,7 @@ Logic: everything above plus `asap-stage3-plan-selection::select_plan`
   - Blocked by: the golden runner.
 - **T23 Corpus snapshots**
   - Tests: real-corpus plans do not change unless explained.
-  - Input → output: `crates/planner-cli/tests/corpus_snapshots/` corpora →
+  - Input → output: `crates/core/planner/asap-planner-cli/tests/corpus_snapshots/` corpora →
     selected plan per query.
   - Oracle: stability snapshot.
   - Today: Stage 3 only; nightly; failing since #1207 stubbed the later
@@ -325,7 +325,7 @@ proposed fate. Its lists, re-checked against main when the work starts:
 - `corpus_snapshots`, `sketch_plan_snapshots` (planner-cli): committed Stage 3
   snapshots, nightly in release, `UPDATE_SNAPSHOTS=1` to regenerate.
 - `planner_fuzz`: metamorphic relations with witnesses and shrinking; seeds
-  in `crates/devtools/tests/planner_fuzz_seeds/`.
+  in `crates/core/planner/asap-devtools/tests/planner_fuzz_seeds/`.
 - `cross_language.rs`: PromQL/SQL shape equivalence (pre-memo; to replace).
 - `integration-tests`: ~30 hand-written end-to-end files; slow (the
   slowest take minutes each in debug).

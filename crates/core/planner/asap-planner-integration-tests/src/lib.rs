@@ -4,7 +4,7 @@
 //! output for each input **PromQL** query workload (it depends on the PromQL
 //! front end only). The *cross-language* equivalence tests — semantically
 //! equivalent SQL and PromQL mapping to the same canonical pre-ASAP IR —
-//! live in `crates/devtools/tests/cross_language.rs`, where both front ends
+//! live in `crates/core/planner/asap-devtools/tests/cross_language.rs`, where both front ends
 //! are in scope.
 //!
 //! `fixtures` provides column/schema constructors used across test files.

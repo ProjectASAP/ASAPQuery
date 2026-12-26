@@ -6,11 +6,11 @@ Audience: planner designers and the implementer of Pass 2's
 window-composition rule.
 Source: [planner-layering.md](planner-layering.md), "Example 3: Aggregation over
 windows" and the Pass 2 section. Tests:
-`crates/integration-tests/tests/planner_layering_example3.rs` (helpers in
+`crates/core/planner/asap-planner-integration-tests/tests/planner_layering_example3.rs` (helpers in
 `tests/planner_layering_common/`; the Example 3/4 workloads and the stage
 pipeline in `asap_devtools::{planner_layering_examples, planning_stages}`).
 Devtool: `asap_planner --workload
-tools/dag-viewer/workloads/planner-layering/example3a.json --run-until stage3`
+tools/planner/dag-viewer/workloads/planner-layering/example3a.json --run-until stage3`
 and the same with `example3b.json` (with `--ignore-accuracy-guarantees`,
 DDSketch is not rejected). Both run every candidate (2,187 physical for 3a:
 243 from Pass 1, each with 3 Pass 2 shared-input candidates, 972 logical,

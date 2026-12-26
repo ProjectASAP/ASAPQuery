@@ -1,5 +1,5 @@
 //! The plan Stage 3 builds from the MILP's optimum as its last step
-//! (`docs/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
 //! section 3, "Plan output"): one `PhysicalASAPDAG` node per selected
 //! execution ([`candidate_node`], which costing builds too), its inputs
 //! from the selected edges, each node's `selected_physical_candidate` set

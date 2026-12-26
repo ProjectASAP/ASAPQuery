@@ -97,7 +97,7 @@ fn refused(args: &[&str]) -> String {
 /// `example3a`, `example3b`).
 fn example(example: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/dag-viewer/workloads/planner-layering")
+        .join("../../../../tools/planner/dag-viewer/workloads/planner-layering")
         .join(format!("{example}.json"))
         .to_str()
         .unwrap()
@@ -303,7 +303,7 @@ fn example3a_selects_a_valid_plan() {
 fn example2_lowers_its_three_sql_queries() {
     let tables = catalog_tables(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/dag-viewer/workloads/planner-layering/tables.json"),
+            .join("../../../../tools/planner/dag-viewer/workloads/planner-layering/tables.json"),
     );
     let document = example_document(
         "example2",
@@ -320,7 +320,7 @@ fn example2_lowers_its_three_sql_queries() {
 fn example2_plans_the_sql_workload() {
     let tables = catalog_tables(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/dag-viewer/workloads/planner-layering/tables.json"),
+            .join("../../../../tools/planner/dag-viewer/workloads/planner-layering/tables.json"),
     );
     let document = example_document(
         "example2",
@@ -442,7 +442,7 @@ const NO_RAW: &str = r#"{"raw_data_retained": false, "query_time_results_retaine
 
 /// ASAPQuery's random workload (seed 862, workload-01): nine PromQL queries.
 const NINE_QUERY_WORKLOAD: &str =
-    "../../tools/dag-viewer/workloads/random-mixed-seed-862/workload-01.json";
+    "../../../../tools/planner/dag-viewer/workloads/random-mixed-seed-862/workload-01.json";
 
 /// The nine-query workload's document up to `run_until`, planned as a
 /// deployment that keeps no raw data at AWS Fargate costs.
@@ -914,13 +914,14 @@ fn accuracy_guarantees_are_enforced_by_default_and_ignored_on_request() {
     assert!(stderr.contains("ignore_accuracy_guarantees"), "{stderr}");
 }
 
-/// The workload sets the viewer lists (`tools/dag-viewer/workloads`): every
+/// The workload sets the viewer lists (`tools/planner/dag-viewer/workloads`): every
 /// file the index names parses as a `PlanningWorkload` and validates, every
 /// set has a name, description and source, and a workload's precomputed
 /// document, when it names one, exists.
 #[test]
 fn workload_set_index_and_files_validate() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/dag-viewer");
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tools/planner/dag-viewer");
     let index: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("workloads/index.json")).unwrap())
             .unwrap();
@@ -975,7 +976,8 @@ fn workload_set_index_and_files_validate() {
 /// them, each map to a node of the selected Stage 2 candidate.
 #[test]
 fn workload_examples_select_valid_plans_with_linked_materialized_views() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/dag-viewer");
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tools/planner/dag-viewer");
     let examples: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("examples.json")).unwrap())
             .unwrap();
@@ -1709,7 +1711,7 @@ fn a_classic_histogram_quantile_gets_a_selected_plan() {
 /// The issue's example workload (#1003): one ratio of per-series quantiles,
 /// every minute, ε = 0.01, δ = 0.001.
 const MEMO_RATIO_OF_QUANTILES: &str =
-    "../../tools/dag-viewer/memo-examples/promql/ratio-of-quantiles-5m.json";
+    "../../../../tools/planner/dag-viewer/memo-examples/promql/ratio-of-quantiles-5m.json";
 
 /// The `memo` section: the memo after each step, each candidate with its
 /// operator over its input groups, θ and one required accuracy per input,
@@ -1999,10 +2001,10 @@ fn text_output_shows_the_selected_plans_cost() {
     assert!(text.contains("\ncost_per_second: "), "{text}");
 }
 
-/// A memo example under `tools/dag-viewer/memo-examples`.
+/// A memo example under `tools/planner/dag-viewer/memo-examples`.
 fn memo_example(path: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/dag-viewer/memo-examples")
+        .join("../../../../tools/planner/dag-viewer/memo-examples")
         .join(path)
         .to_str()
         .unwrap()
@@ -2014,7 +2016,7 @@ fn memo_example(path: &str) -> String {
 /// temporary deployment capabilities file they name.
 fn milp_args(capabilities: &TempFile) -> Vec<String> {
     let aws = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/dag-viewer/cost-inputs/aws-fargate-us-east-1.json");
+        .join("../../../../tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json");
     vec![
         "--run-until".into(),
         "stage3".into(),
@@ -2116,12 +2118,13 @@ fn milp_search_selects_a_checked_ddsketch_plan_for_a_ratio_and_its_operands() {
 }
 
 /// The viewer's cost-input files carry the costs of the presets they are
-/// named after, so a change to `crates/cost`'s constants fails here instead
+/// named after, so a change to `crates/core/planner/asap-cost`'s constants fails here instead
 /// of leaving the viewer and the snapshots on the old numbers.
 #[test]
 fn cost_input_files_match_their_presets() {
     use asap_cost::{CostInputs, CostModel, ResourceUnitCost};
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/dag-viewer/cost-inputs");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../tools/planner/dag-viewer/cost-inputs");
     let presets = [
         ("usage-over-time.json", ResourceUnitCost::illustrative()),
         (
@@ -2440,7 +2443,7 @@ const EXECUTOR_CANNOT_RUN_NOTE: &str = "note: the Planner's executor cannot run 
 /// with every readout it answers.
 fn every_summary_family_file() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/dag-viewer/deployment-capabilities/every-summary-family.json")
+        .join("../../../../tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json")
         .to_str()
         .unwrap()
         .to_owned()
@@ -2630,7 +2633,7 @@ fn summary_families_come_from_the_deployment_capabilities() {
     );
 }
 
-/// `tools/dag-viewer/deployment-capabilities/every-summary-family.json`
+/// `tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json`
 /// lists every sketch algorithm with every readout its capability table
 /// row answers, so its `supported_summaries` rule out no summary type and
 /// no readout; its other fields keep their defaults.

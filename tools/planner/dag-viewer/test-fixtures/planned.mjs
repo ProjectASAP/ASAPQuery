@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repo = fileURLToPath(new URL('../../../', import.meta.url));
+const repo = fileURLToPath(new URL('../../../../', import.meta.url));
 const binary = join(process.env.CARGO_TARGET_DIR || join(repo, 'target'), 'debug', 'asap_planner');
 export const planner = existsSync(binary) ? binary : null;
 
 // The document for the PlanningWorkload file `workload` (relative to
-// tools/dag-viewer), under `capabilities` (null: the defaults).
+// tools/planner/dag-viewer), under `capabilities` (null: the defaults).
 export function planned(workload, capabilities = null) {
   const dir = mkdtempSync(join(tmpdir(), 'asap-viewer-'));
   try {

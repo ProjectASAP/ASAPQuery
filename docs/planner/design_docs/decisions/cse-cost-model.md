@@ -17,7 +17,7 @@ shared logical node records an opportunity for reuse; selecting maintained
 state or independent execution is a separate planning decision.
 
 `share_common_sub_dags` (now Stage 0's
-[`memo_of_queries`](../../../crates/stage0-memo/src/lib.rs), hash-consing through
+[`memo_of_queries`](../../../../crates/core/planner/asap-stage0-memo/src/lib.rs), hash-consing through
 `Memo::find_or_add_group`)
 (issue #223 stages 1-2, PR #235) already *detects* every structurally-identical,
 legally-shareable (`Schema::unique_keys`-gated) sub-DAG and shares it

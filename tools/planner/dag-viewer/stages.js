@@ -33,7 +33,7 @@ function stageOperatorParts(operator) {
 
 // Node ids a logical operator reads: its inputs, then the operators its
 // scalar expressions read. These are the operator fields of the IR's
-// `NonASAPOp` and `ASAPOp` that hold an input (crates/types/src/ir).
+// `NonASAPOp` and `ASAPOp` that hold an input (crates/core/planner/asap-types/src/ir).
 const STAGE_CHILD_FIELDS = ['child', 'children', 'left', 'right', 'lhs', 'rhs', 'summary_input', 'outer', 'inner'];
 
 // Operator node ids a scalar expression reads: `scalar(v)`, scalar

@@ -1234,7 +1234,7 @@ impl<'a> SqlLowerer<'a> {
             .collect::<Result<Vec<_>, LoweringError>>()?;
 
         // `Concat` claims no unique key; see
-        // `docs/design_docs/decisions/concat-unique-keys.md`.
+        // `docs/planner/design_docs/decisions/concat-unique-keys.md`.
         Ok(Unresolved::concat(branches))
     }
 
@@ -2961,7 +2961,7 @@ fn lower_window_frame(
 // same way `build_context` does and walks it directly — no live database,
 // no new CI infra, just `cargo test`. (ClickHouse's `system.functions` is
 // the other source; it needs a live ClickHouse instance, which is handled
-// separately by the dev-only `tools/clickhouse/extract_functions.py` script,
+// separately by the dev-only `tools/planner/clickhouse/extract_functions.py` script,
 // deliberately not wired into this test or into CI.)
 /// DataFusion 54 compares unsigned with signed integers (`ROW_NUMBER() <= 5`)
 /// by casting both sides to `Decimal128(20, 0)`. Canonical integers are all
@@ -3032,7 +3032,7 @@ mod catalog_drift {
         assert!(
             uncovered.is_empty(),
             "DataFusion resolves these aggregate names but the catalog doesn't know about them \
-             (crates/sql-function-catalog/src/lib.rs): {uncovered:?}\n\
+             (crates/core/planner/asap-sql-function-catalog/src/lib.rs): {uncovered:?}\n\
              Either add a `NativeFunction` entry mapping each to its `AggSemantic`, or -- if it's \
              a deliberate non-goal (no `AggIntent` shape for it, or it's rejected elsewhere) -- \
              add it to `KNOWN_UNMAPPED_NATIVE_FUNCTIONS` with a reason. This usually means a \

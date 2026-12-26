@@ -6,7 +6,7 @@
 // #509 Example 3a (five p99 queries sharing one tumbling-window chain). The
 // elements load into the vendored cytoscape (headless), which refuses
 // duplicate ids and edges to missing nodes. Run from the repository root:
-// `node --test tools/dag-viewer/stages.test.mjs`.
+// `node --test tools/planner/dag-viewer/stages.test.mjs`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -12,7 +12,7 @@
 //! a logical edge ([`ErrorMetricsOfMemo::edge_meets_logical_requirements`],
 //! in `logical_edge`, with a bound's comparison to a limit
 //! [`within_limit`]).
-//! See `docs/design_docs/concepts/accuracy-models.md` for the design.
+//! See `docs/planner/design_docs/concepts/accuracy-models.md` for the design.
 //!
 //! It depends only on `asap-types`, never on a stage crate, so every stage
 //! can use it.

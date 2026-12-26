@@ -4,9 +4,9 @@
 
 Audience: planner designers and the implementers of the planning stages.
 Source: [planner-layering.md](planner-layering.md), "Example 1: Aggregation over
-dimensions". Tests: `crates/integration-tests/tests/planner_layering_example1.rs`
+dimensions". Tests: `crates/core/planner/asap-planner-integration-tests/tests/planner_layering_example1.rs`
 (helpers in `tests/planner_layering_common/`). Viewer fixture:
-`tools/dag-viewer/examples/planner-layering-example1.json`, written by the
+`tools/planner/dag-viewer/examples/planner-layering-example1.json`, written by the
 former `stage_pipeline --example planner-layering-1 --exhaustive
 --enforce-accuracy-guarantees --max-displayed 100` (a historical record;
 `stage_pipeline` ignored accuracy guarantees without the flag).

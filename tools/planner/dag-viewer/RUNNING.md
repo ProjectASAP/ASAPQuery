@@ -2,7 +2,7 @@
 
 ```bash
 cd ASAPPlanner
-python3 tools/dag-viewer/server.py
+python3 tools/planner/dag-viewer/server.py
 ```
 
 The server builds `asap_planner` (`--skip-build` reuses a built one), plans

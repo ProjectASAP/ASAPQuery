@@ -1,5 +1,5 @@
 //! Exact-only reads per query
-//! (`docs/design_docs/concepts/accuracy-models.md`, "the groups it may read
+//! (`docs/planner/design_docs/concepts/accuracy-models.md`, "the groups it may read
 //! only exactly"): a query reads the groups Pass 2 lists as exact-only for
 //! it (`LogicalASAPMemoCandidates::exact_only_groups_of_query`) through
 //! exact candidates only, in its own selection context, while another query

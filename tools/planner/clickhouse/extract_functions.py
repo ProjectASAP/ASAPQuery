@@ -3,7 +3,7 @@
 
 Compares ClickHouse's own aggregate-function surface (`system.functions`)
 against `asap_sql_function_catalog::CLICKHOUSE_BUILTINS`
-(`crates/sql-function-catalog/src/lib.rs`) and reports the diff:
+(`crates/core/planner/asap-sql-function-catalog/src/lib.rs`) and reports the diff:
 
   * candidates -- ClickHouse aggregate names not yet in `CLICKHOUSE_BUILTINS`
     (things a maintainer might want to add support for)
@@ -11,12 +11,12 @@ against `asap_sql_function_catalog::CLICKHOUSE_BUILTINS`
     ClickHouse's own list (e.g. renamed or removed upstream)
 
 This is a *reporting* tool for a human to act on, not a code generator: it
-never touches `crates/sql-function-catalog/src/lib.rs`. Existence (+ arity,
+never touches `crates/core/planner/asap-sql-function-catalog/src/lib.rs`. Existence (+ arity,
 which ClickHouse's `system.functions` doesn't usefully expose per-overload)
 is all the issue's own scope asks for -- deciding each new entry's
 `RewriteKind`/semantic is still a judgment call for whoever reads the report.
 
-Not wired into CI (see `tools/clickhouse/README.md`): this repo has no
+Not wired into CI (see `tools/planner/clickhouse/README.md`): this repo has no
 ClickHouse service anywhere in its CI, and the project decided to keep it
 that way. Run it locally instead.
 
@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 
 # Relative to the repo root; matches the crate PR #227 introduced.
-CATALOG_SRC_PATH = "crates/sql-function-catalog/src/lib.rs"
+CATALOG_SRC_PATH = "crates/core/planner/asap-sql-function-catalog/src/lib.rs"
 
 # ClickHouse's aggregate-combinator suffixes (-If, -Array, -Distinct, ...):
 # https://clickhouse.com/docs/en/sql-reference/aggregate-functions/combinators
@@ -189,8 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repo-root",
         type=Path,
-        default=Path(__file__).resolve().parents[2],
-        help="repo root containing crates/sql-function-catalog (default: inferred from this file's location)",
+        default=Path(__file__).resolve().parents[3],
+        help="repo root containing crates/core/planner/asap-sql-function-catalog (default: inferred from this file's location)",
     )
     parser.add_argument(
         "--output",
@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         print(
             "error: chdb is not installed -- run `pip install chdb` first "
-            "(see tools/clickhouse/README.md)",
+            "(see tools/planner/clickhouse/README.md)",
             file=sys.stderr,
         )
         return 1

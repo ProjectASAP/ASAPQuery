@@ -472,7 +472,7 @@ async fn lowest_mean_latency_reads_wider_levels_for_a_seven_day_range() {
     )
     .unwrap();
     let cost_inputs: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tools/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json"
+        "../../../../../tools/planner/dag-viewer/cost-inputs/cluster-lowest-mean-latency.json"
     ))
     .unwrap();
     let with_levels = asap_planner::DeploymentCapabilities::default();

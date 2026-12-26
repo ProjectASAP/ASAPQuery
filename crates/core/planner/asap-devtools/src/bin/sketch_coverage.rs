@@ -134,23 +134,23 @@ async fn main() {
         (
             "promql/docs",
             include_str!(
-                "../../../frontend-promql/tests/lowering_corpora/promql_corpus/data/promql_corpus_docs.txt"
+                "../../../asap-frontend-promql/tests/lowering_corpora/promql_corpus/data/promql_corpus_docs.txt"
             ),
         ),
         (
             "promql/testdata",
             include_str!(
-                "../../../frontend-promql/tests/lowering_corpora/promql_corpus/data/promql_corpus_testdata.txt"
+                "../../../asap-frontend-promql/tests/lowering_corpora/promql_corpus/data/promql_corpus_testdata.txt"
             ),
         ),
         (
             "promql/o11y_bench",
-            include_str!("../../../frontend-promql/tests/lowering_corpora/o11y_bench/data/o11y_bench_promql.txt"),
+            include_str!("../../../asap-frontend-promql/tests/lowering_corpora/o11y_bench/data/o11y_bench_promql.txt"),
         ),
         (
             "promql/awesome_alerts",
             include_str!(
-                "../../../frontend-promql/tests/lowering_corpora/awesome_prometheus_alerts/data/awesome_prometheus_alerts.txt"
+                "../../../asap-frontend-promql/tests/lowering_corpora/awesome_prometheus_alerts/data/awesome_prometheus_alerts.txt"
             ),
         ),
     ];
@@ -171,19 +171,19 @@ async fn main() {
     let sql_corpora: &[(&str, &str, fn() -> SqlCatalog, SqlDialect)] = &[
         (
             "sql/dqc_packet_trace",
-            include_str!("../../../frontend-sql/tests/lowering_corpora/packet_trace/data/synthetic_packet_trace_queries.sql"),
+            include_str!("../../../asap-frontend-sql/tests/lowering_corpora/packet_trace/data/synthetic_packet_trace_queries.sql"),
             dqc_catalog,
             SqlDialect::DataFusionSQL,
         ),
         (
             "sql/netflow",
-            include_str!("../../../frontend-sql/tests/lowering_corpora/netflow/data/netflow.sql"),
+            include_str!("../../../asap-frontend-sql/tests/lowering_corpora/netflow/data/netflow.sql"),
             netflow_catalog,
             SqlDialect::DataFusionSQL,
         ),
         (
             "sql/bgp_analytics",
-            include_str!("../../../frontend-sql/tests/lowering_corpora/bgp_analytics/data/bgp_analytics.sql"),
+            include_str!("../../../asap-frontend-sql/tests/lowering_corpora/bgp_analytics/data/bgp_analytics.sql"),
             bgp_catalog,
             SqlDialect::ClickhouseSQL,
         ),

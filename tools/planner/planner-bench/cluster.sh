@@ -77,7 +77,7 @@ if [[ -n $shards ]]; then
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../.." && pwd)
+repo=$(cd "$here/../../.." && pwd)
 bin=${PLANNER_BENCH_BIN:-$repo/target/release/planner_bench}
 host() { echo "${hosts[$1]}"; }
 pruning() { if (( $1 < shards )); then echo on; else echo off; fi; }

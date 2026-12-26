@@ -1,5 +1,7 @@
 # ASAPPlanner documentation
 
+> Moved verbatim from the ASAPPlanner repository's `docs/`; it is reorganized into this repository's docs tree in #956.
+
 Choose the path that matches what you need to do.
 
 ## New to ASAPPlanner

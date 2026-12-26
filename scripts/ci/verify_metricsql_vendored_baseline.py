@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "crates/metricsql-parser-vendored/Cargo.toml"
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / "crates/core/planner/metricsql_parser/Cargo.toml"
 
 EXPECTED_LIB_FAILURES = {
     'label::label_filter::tests::test_find_matchers': '7e37e854b833a77bab92ba276c493cc006341b0e9af3efca54c9335b9861676a',

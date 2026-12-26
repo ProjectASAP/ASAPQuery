@@ -6,7 +6,7 @@ Audience: planner designers and the implementers of the summary-capability
 rule, UnivMon sizing and accuracy, and SQL `Entropy`/`L2` recognition.
 Source: [planner-layering.md](planner-layering.md), "Example 2: One summary for
 several computations". Tests:
-`crates/integration-tests/tests/planner_layering_example2.rs` (helpers in
+`crates/core/planner/asap-planner-integration-tests/tests/planner_layering_example2.rs` (helpers in
 `tests/planner_layering_common/`).
 
 This spec was written by a test designer who does not implement the stages.
@@ -40,12 +40,12 @@ structure, three statistics of one input over the same 1-min window:
 `distinct_over_time(flows_src_ip[1m])`,
 `entropy_over_time(flows_src_ip[1m])` and `l2_over_time(flows_src_ip[1m])`,
 with Q1–Q3's targets and a 15-s `sample_interval` on `flows_src_ip`. The
-`asap_planner --workload tools/dag-viewer/workloads/planner-layering/example2.json --sql-catalog-table <flows> --run-until stage3` document plans the SQL
+`asap_planner --workload tools/planner/dag-viewer/workloads/planner-layering/example2.json --sql-catalog-table <flows> --run-until stage3` document plans the SQL
 workload itself.
 
 ## Expected candidates per stage
 
-| Stage | Doc | Planner (SQL workload, `asap_planner --workload tools/dag-viewer/workloads/planner-layering/example2.json --sql-catalog-table <flows> --run-until stage3`) |
+| Stage | Doc | Planner (SQL workload, `asap_planner --workload tools/planner/dag-viewer/workloads/planner-layering/example2.json --sql-catalog-table <flows> --run-until stage3`) |
 |---|---|---|
 | Query-language frontends | One summary-free DAG: `Distinct`, `Entropy`, `L2` over `flows.src_ip`, last 1 m | Same. Q1 is a distinct count; Q2 is `Entropy` and Q3 is `L2` over the per-source counts, each with an exact population count for the empty-input NULL. |
 | Logical ASAP-aware optimization, Pass 1 | Each computation: exact, a specialized summary, UnivMon. 3 × 3 × 3 = **27** | Q1: exact, HLL, KMV, UnivMon (no Theta: `asap_sketchlib` has no Theta sketch). Q2, Q3: exact, UnivMon (no specialized entropy or norm summary). 4 × 2 × 2 = **16** |
@@ -84,7 +84,7 @@ workload itself.
 
 The tests in this table no longer exist. Pass 1 is tested over memo groups instead: the
 Pass 1 crate's `tests.rs`, and `pass1_candidates.rs` and `pass1_candidates_sql.rs` in
-`crates/integration-tests/tests/`.
+`crates/core/planner/asap-planner-integration-tests/tests/`.
 
 ### Physical ASAP-aware optimization
 
@@ -160,9 +160,9 @@ strictest size.
 
 ## Devtool
 
-`asap_planner --workload tools/dag-viewer/workloads/planner-layering/example2.json
+`asap_planner --workload tools/planner/dag-viewer/workloads/planner-layering/example2.json
 --sql-catalog-table <flows> --run-until stage3 --format json`, where `<flows>`
-is the `flows` table of `tools/dag-viewer/workloads/planner-layering/tables.json`,
+is the `flows` table of `tools/planner/dag-viewer/workloads/planner-layering/tables.json`,
 plans the SQL workload with the `flows(ts, src_ip)` catalog (with
 `--ignore-accuracy-guarantees`, none of the plans below is rejected for its
 guarantee). The plan viewer has no tab for it; open the

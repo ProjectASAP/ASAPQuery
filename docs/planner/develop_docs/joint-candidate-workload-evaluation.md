@@ -20,7 +20,7 @@ The report separates local candidate generation, memo expansion, inventory/model
 
 The separate nine-example viewer suite also passed, including SQL rollup and the composed DDS range query (174.52 s total, concurrency two). Zero-budget and refinement-budget reports passed their focused checks. These examples supplement the thirty random mixed workloads.
 
-To reproduce the thirty-workload collection, build `asap_planner` (which replaced `stage_pipeline`), freeze that executable, then run `python3 tools/validate_joint_workloads.py OUTPUT_DIRECTORY FROZEN_EXECUTABLE`. The runner uses the unchanged viewer manifests, enforced guarantees, Fargate prices, and a 90-second external deadline. Full regression and exact-head CI are separate release gates; successful workload coverage alone does not establish release readiness.
+To reproduce the thirty-workload collection, build `asap_planner` (which replaced `stage_pipeline`), freeze that executable, then run `python3 tools/planner/validate_joint_workloads.py OUTPUT_DIRECTORY FROZEN_EXECUTABLE`. The runner uses the unchanged viewer manifests, enforced guarantees, Fargate prices, and a 90-second external deadline. Full regression and exact-head CI are separate release gates; successful workload coverage alone does not establish release readiness.
 
 ## Regression coverage
 
@@ -45,7 +45,7 @@ The oversized shared exact-Sum chain was correctly priced by the final evaluator
 
 ## Workloads and settings
 
-The exact viewer manifests are `tools/dag-viewer/workloads/random-mixed-seed-862/workload-01.json`, `random-mixed-seed-862-x5/workload-01.json`, and `random-mixed-seed-862-long/workload-01.json`. Each contains nine original PromQL queries. The x5 manifest increases metric cardinality from 10,000 to 50,000 series and total ingestion from 200,000 to 1,000,000 rows/s. The long manifest retains the original cardinality and triples window lengths. These are three representative manifests from the viewer's thirty-workload ASAPQuery collection.
+The exact viewer manifests are `tools/planner/dag-viewer/workloads/random-mixed-seed-862/workload-01.json`, `random-mixed-seed-862-x5/workload-01.json`, and `random-mixed-seed-862-long/workload-01.json`. Each contains nine original PromQL queries. The x5 manifest increases metric cardinality from 10,000 to 50,000 series and total ingestion from 200,000 to 1,000,000 rows/s. The long manifest retains the original cardinality and triples window lengths. These are three representative manifests from the viewer's thirty-workload ASAPQuery collection.
 
 All runs retain the viewer's settings: raw data and query-time results are not retained, AWS Fargate us-east-1 prices, and accuracy guarantees enforced (error target 0.05, failure probability 0.3). No query was rewritten. The separately labeled three-query subset contains original workload-01 queries q03, q04, and q05, including their outer `avg` operators, with unchanged requirements and data facts.
 
@@ -139,7 +139,7 @@ CARGO_BUILD_JOBS=4 cargo build -p asap-devtools --bin stage_pipeline
 
 /usr/bin/time -v -o run.time.txt timeout 120s \
   /mydata/target-joint-candidate-connections/debug/stage_pipeline \
-  --workload tools/dag-viewer/workloads/random-mixed-seed-862/workload-01.json \
+  --workload tools/planner/dag-viewer/workloads/random-mixed-seed-862/workload-01.json \
   --search candidate-connections \
   --cost-model aws-fargate-us-east-1 --enforce-accuracy-guarantees \
   --deployment-capabilities '{"raw_data_retained":false,"query_time_results_retained":false}' \

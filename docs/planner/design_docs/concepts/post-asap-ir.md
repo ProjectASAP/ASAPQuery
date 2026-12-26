@@ -6,7 +6,7 @@ exact query operators that no summary replaces, and supporting operations over
 summary evaluations.
 
 ASAPPlanner has one operator IR before and after ASAP optimization
-([`crates/types/src/ir/`](../../../crates/types/src/ir/)). A post-ASAP plan is
+([`crates/core/planner/asap-types/src/ir/`](../../../../crates/core/planner/asap-types/src/ir/)). A post-ASAP plan is
 the same `Rc<OperatorNode>` DAG a front end produced, in which some nodes now
 carry `Operator::ASAP(ASAPOp)` instead of `Operator::NonASAP(NonASAPOp)`. There
 is no wrapper around retained exact work: an unreplaced `Filter`, `Join` or
@@ -22,7 +22,7 @@ model or downstream runtime supports it.
 
 ## ASAP operators
 
-Every variant of [`ASAPOp`](../../../crates/types/src/ir/operator/asap.rs) operates
+Every variant of [`ASAPOp`](../../../../crates/core/planner/asap-types/src/ir/operator/asap.rs) operates
 over summary state rather than raw data. The summary family, kind/algorithm and
 parameters are committed in the node; the state itself is typed by the
 `FieldDataType` of the output field that carries it (`ExactAggregate`,
@@ -145,7 +145,7 @@ Operator nodes carry no physical properties: the logical DAG has no timing
 or lifetime.
 Materialization ([#509 §Materialization](../proposals/planner-layering.md#materialization))
 decides, for each sub-DAG, whether its output is materialized, and if so with which
-[`PhysicalProperties`](../../../crates/types/src/stages/physical/properties/mod.rs): a
+[`PhysicalProperties`](../../../../crates/core/planner/asap-types/src/stages/physical/properties/mod.rs): a
 timing and a `Lifetime` (#1200). The lifetime is `None` (discarded after its
 reader), `OneEvaluation(medium)` (materialized until every reader of one evaluation
 finishes) or `AcrossEvaluations(medium)` (materialized for later evaluations), with
@@ -154,7 +154,7 @@ for `OneEvaluation`.
 
 > **Note.** The code no longer has `PhysicalPropertiesAssignment`,
 > `apply_physical_properties` or the test helpers named below: each Stage 2
-> [`PhysicalCandidate`](../../../crates/types/src/stages/physical/candidate.rs)
+> [`PhysicalCandidate`](../../../../crates/core/planner/asap-types/src/stages/physical/candidate.rs)
 > carries its own `PhysicalProperties`, and
 > `producer_satisfies_physical_requirements` (same file) checks timing and
 > lifetime on each physical edge. The rest of this section describes the
@@ -208,7 +208,7 @@ like an unfiltered one.
 The pre-ASAP DAG and the post-ASAP DAG are both logical: they describe what is
 computed, not which physical operators execute it. Planning builds and shares
 `OperatorNode` trees;
-[`asap_types::plan::physical_asap_dag::compile_physical_asap_dag`](../../../crates/types/src/plan/physical_asap_dag.rs)
+[`asap_types::plan::physical_asap_dag::compile_physical_asap_dag`](../../../../crates/core/planner/asap-types/src/plan/physical_asap_dag.rs)
 converts a selected, timed tree into a `PhysicalASAPDAG` with stable node IDs
 and typed edges (`compile_physical_asap_workload` does the same for a batch,
 with one root per query). The plan file a runtime installs,

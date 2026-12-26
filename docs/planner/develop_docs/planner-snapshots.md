@@ -10,7 +10,7 @@ the committed plan's cost (see [Strict and local runs](#strict-and-local-runs)).
 
 ## Layout
 
-`crates/planner-cli/tests/corpus_snapshots/<corpus>/`:
+`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/<corpus>/`:
 
 - `corpus.json`: the inputs shared by the corpus's queries (`asap_planner_args`,
   the repeating-query entry and the `data_workload`), and the queries, each
@@ -38,7 +38,7 @@ describes how the plan was found, not the plan.
 ## Sketch plan snapshots
 
 The corpus queries carry no accuracy target, so their plans are exact.
-`crates/planner-cli/tests/sketch_plan_snapshots/` pins the plans of workloads
+`crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/` pins the plans of workloads
 that select sketches: `manifest.json` lists each workload (a workload file, its deployment
 capabilities and cost inputs files, and whether accuracy guarantees are
 enforced), and `<id>.json` is its snapshot, holding the same fields as a
@@ -59,7 +59,7 @@ UPDATE_SNAPSHOTS=1 cargo test --release -p asap-planner-cli --test corpus_snapsh
 The test names each changed query and its first differing line (for a
 sketch plan workload, its first differing JSON path). CI uploads
 the regenerated snapshots, with each one's full `asap_planner` document
-(`<id>.document.json`, which [`tools/dag-viewer`](../../tools/dag-viewer/README.md)
+(`<id>.document.json`, which [`tools/planner/dag-viewer`](../../../tools/planner/dag-viewer/README.md)
 opens), as the `corpus-snapshots` artifact.
 
 If the change is intended, regenerate the snapshots and commit them:

@@ -635,7 +635,7 @@ time, together with that position's schema, which is the DAG node's
 The compiled DAG keeps each Planner node's `Lifetime` in one map, and the
 runtime runs every node, slots included, by it: how a slot is read at
 query time (by each consumer, or once and held) is the read rule in
-[the executor README](../../crates/executor/README.md).
+[the executor README](../../../crates/core/planner/asap-executor/README.md).
 
 ```rust
 pub fn compile(dag: &PhysicalASAPDAG, views: &[MaterializedView], roots: &[NodeId])
@@ -834,7 +834,7 @@ selection ([Identifying a materialized view](#identifying-a-materialized-view)).
 The memo compares coverages by `AggregateDefinition` `==` (its definitions
 hold memo group ids) and needs no id; the plan carries the view's content
 id on its node (`PhysicalASAPDAGNode::view_coverage`), defined at
-[`ViewCoverage::definition_id`](../../crates/types/src/plan/physical_asap_dag.rs).
+[`ViewCoverage::definition_id`](../../../crates/core/planner/asap-types/src/plan/physical_asap_dag.rs).
 At execution time it checks their actual
 coverage, revisions and readiness. A compiled plan cannot establish future
 readiness. The deployment does not replace `NativeKllMerge`, choose another

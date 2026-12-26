@@ -256,7 +256,7 @@ empirical calibration is different from an arbitrary benchmark's maximum
 observed error; both its confidence and applicability must remain explicit.
 
 The θ lists are each algorithm's predefined parameter list, `parameter_list`
-(`crates/types/src/summary_type/parameter_lists.rs`), weakest first. Pass 1
+(`crates/core/planner/asap-types/src/summary_type/parameter_lists.rs`), weakest first. Pass 1
 and Pass 2 add one build per listed θ, and the logical-edge check keeps an
 edge only when the guarantee of the producer's θ, at the readout's required
 failure probability, is within the required error. Where an error bound grows
@@ -893,6 +893,6 @@ not require a new selection rule for every sketch. A deployment's measured
 guarantees (`AccuracyEvidence`) carry the same obligation to justify
 metrics, assumptions and propagation.
 
-For implementation details, see the [accuracy crate](../../../crates/accuracy/src/lib.rs),
-[guarantee representation](../../../crates/types/src/accuracy/guarantee.rs), and
+For implementation details, see the [accuracy crate](../../../../crates/core/planner/asap-accuracy/src/lib.rs),
+[guarantee representation](../../../../crates/core/planner/asap-types/src/accuracy/guarantee.rs), and
 [accuracy propagation companion](../../develop_docs/end-to-end-accuracy-guarantees.md).

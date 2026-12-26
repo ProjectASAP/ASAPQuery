@@ -34,7 +34,7 @@ accuracy (`AccuracyEvidence`), and `asap-types`, or on `asap-planner`, which wra
 the planning stages. External users can use Git dependencies pinned to a
 compatible revision; use the same revision across these crates, and pick a
 revision at least as new as the APIs you call. Replace `REV` below with a
-`main` revision that has the stage crates (`crates/stage3-plan-selection`).
+`main` revision that has the stage crates (`crates/core/planner/asap-stage3-plan-selection`).
 For the examples below:
 
 ```toml
@@ -161,7 +161,7 @@ async lower_sql_dialect(query: &str, catalog: &SqlCatalog,
 | `ElasticSQL` | Returns `UnsupportedDialect` |
 
 The catalog is required and describes your tables. For a complete schema-building
-example, see `lineitem_catalog` in [the planner's end-to-end tests](../../crates/planner/tests/e2e_plan.rs).
+example, see `lineitem_catalog` in [the planner's end-to-end tests](../../../crates/core/planner/asap-planner/tests/e2e_plan.rs).
 
 ## Plan a workload through the stages
 
@@ -391,8 +391,8 @@ cargo doc -p asap-stage0-memo -p asap-stage1-pass1-per-computation-candidates \
 
 ## Source references
 
-- [Frontend PromQL](../../crates/frontend-promql/src/lib.rs), [SQL](../../crates/frontend-sql/src/lib.rs), [MetricsQL](../../crates/frontend-metricsql/src/lib.rs)
-- [Planner facade](../../crates/planner/src/lib.rs), [planning stages](../../crates/planner/src/run.rs), [plan selection and cost models 1–3](../../crates/stage3-plan-selection/src/lib.rs)
-- [Deployment capabilities](../../crates/types/src/deployment_capabilities/mod.rs)
-- [Workload types](../../crates/types/src/workload/mod.rs)
+- [Frontend PromQL](../../../crates/core/planner/asap-frontend-promql/src/lib.rs), [SQL](../../../crates/core/planner/asap-frontend-sql/src/lib.rs), [MetricsQL](../../../crates/core/planner/asap-frontend-metricsql/src/lib.rs)
+- [Planner facade](../../../crates/core/planner/asap-planner/src/lib.rs), [planning stages](../../../crates/core/planner/asap-planner/src/run.rs), [plan selection and cost models 1–3](../../../crates/core/planner/asap-stage3-plan-selection/src/lib.rs)
+- [Deployment capabilities](../../../crates/core/planner/asap-types/src/deployment_capabilities/mod.rs)
+- [Workload types](../../../crates/core/planner/asap-types/src/workload/mod.rs)
 - [Planner-runtime contract](../design_docs/architecture/planner-runtime-contract.md)

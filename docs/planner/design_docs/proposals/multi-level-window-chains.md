@@ -226,7 +226,7 @@ snapshot workloads is in the PR body (before and after the caps).
 ## 4. Code interface
 
 ```diff
- // crates/types/src/ir/operator/asap.rs
+ // crates/core/planner/asap-types/src/ir/operator/asap.rs
  pub enum ASAPOp<C> {
      SummaryTumblingWindowChain { child: C, summary_type: FieldDataType, input: SummaryUpdate,
          reduction: Reduction, filter: Option<Predicate<C>>, tumbling_window_width_ms: u64 },
@@ -236,7 +236,7 @@ snapshot workloads is in the PR body (before and after the caps).
 +    SummaryMergeWindows { child: C, tumbling_window_width_ms: u64 },
  }
 
- // crates/types/src/ir/operator/non_asap.rs
+ // crates/core/planner/asap-types/src/ir/operator/non_asap.rs
  pub enum NonASAPOp<C> {
      TimeShift { shift: TimeShift, child: C },
 +    /// The windows of `levels` (chains, widest first, each width a multiple of
@@ -245,7 +245,7 @@ snapshot workloads is in the PR body (before and after the caps).
 +    TimeRangeCover { range: Duration, offset_ms: u64, levels: Vec<C> },
  }
 
- // crates/types/src/ir/operator/node.rs
+ // crates/core/planner/asap-types/src/ir/operator/node.rs
  impl<C> Operator<C> {
 +    /// Whether it reads input `input` off its own evaluation grid on purpose: a
 +    /// `SummaryMergeWindows`'s narrower chain, a cover's wider levels. Pass 2's grid
@@ -254,20 +254,20 @@ snapshot workloads is in the PR body (before and after the caps).
 +    pub fn reads_input_off_the_grid(&self, input: usize) -> bool;
  }
 
- // crates/types/src/ir/operator/kind.rs
+ // crates/core/planner/asap-types/src/ir/operator/kind.rs
  pub enum OperatorKind {
 +    TimeRangeCover,
 +    SummaryMergeWindows,
  }
 
- // crates/types/src/stages/logical/candidate/mod.rs
+ // crates/core/planner/asap-types/src/stages/logical/candidate/mod.rs
  pub enum OriginOfCandidateForMemoGroup {
      TumblingWindows,
 +    /// A wider chain level, a cover over levels, or a merge over a cover.
 +    MultiLevelWindows,
  }
 
- // crates/types/src/ir/operator/tumbling_window_chain.rs
+ // crates/core/planner/asap-types/src/ir/operator/tumbling_window_chain.rs
 +/// One level of a cover: the cover's range and offset, its levels' widths and this level's index.
 +pub struct CoverLevel { pub range_ms: u64, pub offset_ms: u64, pub level_widths_ms: Vec<u64>, pub level: usize }
 +/// An interval off the narrowest level's grid: no exact cover.
@@ -281,7 +281,7 @@ snapshot workloads is in the PR body (before and after the caps).
 +/// Mean windows taken per level at the evaluation times of `grid` (closed form).
 +pub fn mean_cover_windows_per_level(range_ms: u64, grid: EvaluationGrid, level_widths_ms: &[u64]) -> Vec<f64>;
 
- // crates/cost/src/node/usage/mod.rs
+ // crates/core/planner/asap-cost/src/node/usage/mod.rs
 -pub fn node_resource_usage_and_cost<'a>(node: &'a PhysicalASAPDAGNode, producers: &[ProducerOutput<'a>], rate: (u64, f64), window_ms: Option<u64>, data: &DataWorkload, settings: &'a CostInputs) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError>;
 +/// `evaluation_grid`: the grid the node runs at (its readers'); a cover is charged its mean windows there.
 +pub fn node_resource_usage_and_cost<'a>(node: &'a PhysicalASAPDAGNode, producers: &[ProducerOutput<'a>], rate: (u64, f64), window_ms: Option<u64>, evaluation_grid: Option<EvaluationGrid>, data: &DataWorkload, settings: &'a CostInputs) -> Result<NodeResourceUsageAndCost<'a>, AnalyticalCostError>;
@@ -291,7 +291,7 @@ snapshot workloads is in the PR body (before and after the caps).
 +    pub tumbling_windows: f64,
  }
 
- // crates/executor/src/operators (time_range.rs)
+ // crates/core/planner/asap-executor/src/operators (time_range.rs)
  impl Operator {
 +    /// Keep only the windows a cover over `level_widths_ms` takes from level `level`.
 +    pub fn with_cover_level(self, level_widths_ms: Vec<u64>, level: usize) -> Result<Self, Error>;
