@@ -8,10 +8,10 @@ crate may depend on which. Why the backend is split this way is in
 
 ```text
 ASAPQuery/
-├── Cargo.toml                    # workspace
-├── bins/                         # binary crates; nothing depends on them
-│   ├── asapdb-server/            # the server: runs asap-data-plane-server's startup, binds and serves
-│   └── asapdb-cli/               # the command line: plan, parallelism, check; query, import, status
+├── Cargo.toml                         # workspace
+├── bins/                              # binary crates; nothing depends on them
+│   ├── asapdb-server/                 # the server: runs asap-data-plane-server's startup, binds and serves
+│   └── asapdb-cli/                    # the command line: plan, parallelism, check; query, import, status
 ├── crates/
 │   ├── adapters/
 │   │   ├── asap-ingest-file/
@@ -21,24 +21,24 @@ ASAPQuery/
 │   │   ├── asap-query-clickhouse-http/
 │   │   └── asap-query-prometheus-http/
 │   ├── core/
-│   │   ├── planner/              # the planner library: one crate per folder (below), and calibration/
-│   │   ├── asap-parallelism-planner/ # the data plane's parallelism and collector-view planning
-│   │   ├── asap-data-plane-server/   # the server's flags, startup, install and routes
+│   │   ├── planner/                   # the planner library: one crate per folder (below), and calibration/
+│   │   ├── asap-parallelism-planner/  # the data plane's parallelism and collector-view planning
+│   │   ├── asap-data-plane-server/    # the server's flags, startup, install and routes
 │   │   └── data-plane/
 │   │       ├── asap-ingest-engine/
 │   │       ├── asap-query-engine/
 │   │       └── asap-storage-engine/
 │   ├── asap-common/
 │   ├── asap-self-instrumentation/
-│   └── benchmarks/               # not a crate: micro/ and scripts/
+│   └── benchmarks/                    # not a crate: micro/ and scripts/
 ├── asap-integration-tests/
 ├── asap-examples/
 ├── eval/
 ├── deployment/
 ├── tools/
-│   └── planner/                  # the planner's manual developer tools (DAG viewer, calibration gate, …)
+│   └── planner/                       # the planner's manual developer tools (DAG viewer, calibration gate, …)
 ├── scripts/
-│   └── ci/                       # CI check scripts
+│   └── ci/                            # CI check scripts
 └── docs/
 ```
 
