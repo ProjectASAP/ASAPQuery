@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Offline checks of the Markdown docs. Run from the repository root.
 
-1. Every relative link in docs/**/*.md, README.md and crates/**/README.md
+1. Every relative link (Markdown or `<a href>`) in every tracked *.md file
    resolves to a file or folder in the repository, and a `#anchor` into a
-   Markdown file names one of its headings (GitHub's heading slugs).
+   Markdown file names one of its headings (GitHub's heading slugs). A page
+   the docs site publishes (PUBLISHED) links relatively only into published
+   folders; anything else in the repository gets an absolute GitHub URL, or
+   the link would break on the site.
 2. Every flag in `asap_planner`'s usage line
    (crates/core/planner/asap-planner-cli/src/bin/asap_planner.rs) appears in
    the `asap_planner` section of docs/cli-reference/index.md, and that
@@ -12,6 +15,10 @@
 3. A code block in the docs marked `<!-- include: <path> -->` (path from
    the repository root) and closed by `<!-- end include -->` holds exactly
    that file, so a quoted example that CI runs cannot drift from its page.
+   The pages in REQUIRED_INCLUDES must have one.
+4. Every docs/**.md path named in a source file (code comments, scripts,
+   workflows) exists.
+5. Every `"wire_version": N` in the docs is INSTALLABLE_PLAN_WIRE_VERSION.
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -21,17 +28,40 @@ import os
 import re
 import sys
 
+import subprocess
+
+# The folders the docs site publishes.
+PUBLISHED = (
+    "docs/user-guide/",
+    "docs/library-user-guide/",
+    "docs/developer-guide/",
+    "docs/cli-reference/",
+    "docs/api-reference/",
+)
+# Pages that quote an example CI runs.
+REQUIRED_INCLUDES = (
+    "docs/library-user-guide/plan-a-workload.md",
+    "docs/developer-guide/planner/lower-a-query.md",
+)
+HREF = re.compile(r"<a\s[^>]*href=\"([^\"]+)\"")
+
 LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFERENCE = re.compile(r"^\s*\[(?!\^)[^\]]+\]:\s*(\S+)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
+def tracked(*patterns):
+    out = subprocess.run(["git", "ls-files", "--", *patterns], capture_output=True, text=True, check=True)
+    return sorted(f for f in out.stdout.split("\n") if f and os.path.isfile(f))
+
+
 def markdown_files():
-    files = set(glob.glob("docs/**/*.md", recursive=True))
-    files.add("README.md")
-    files.update(glob.glob("crates/**/README.md", recursive=True))
-    return sorted(f for f in files if os.path.isfile(f) and "/target/" not in f)
+    return tracked("*.md")
+
+
+def published(path):
+    return path.startswith(PUBLISHED)
 
 
 def lines_outside_code(text):
@@ -98,7 +128,7 @@ def check_links():
         with open(path, encoding="utf-8") as f:
             text = f.read()
         for number, line in lines_outside_code(text):
-            targets = LINK.findall(line)
+            targets = LINK.findall(line) + HREF.findall(line)
             ref = REFERENCE.match(line)
             if ref:
                 targets.append(ref.group(1))
@@ -116,6 +146,12 @@ def check_links():
                 )
                 if not os.path.exists(resolved):
                     problems.append(f"{path}:{number}: {target} does not exist")
+                    continue
+                if published(path) and not published(resolved + ("/" if os.path.isdir(resolved) else "")):
+                    problems.append(
+                        f"{path}:{number}: {target} leaves the published docs; use "
+                        f"https://github.com/ProjectASAP/ASAPQuery/blob/main/{resolved}"
+                    )
                     continue
                 if anchor and resolved.endswith(".md") and os.path.isfile(resolved):
                     if anchor not in anchors_of(resolved):
@@ -158,6 +194,8 @@ def check_includes():
             text = f.read()
         markers = re.findall(r"^<!-- include:", text, re.M)
         if not markers:
+            if path in REQUIRED_INCLUDES:
+                problems.append(f"{path}: no <!-- include: ... --> example")
             continue
         found = INCLUDE.findall(text)
         if len(found) != len(markers):
@@ -172,8 +210,60 @@ def check_includes():
     return problems
 
 
+# docs/ paths source files may name although they are not in this
+# repository, each with why.
+DOC_PATHS_ELSEWHERE = {
+    # Other repositories' files, named with their repository.
+    "docs/api/api_univmon.md": "asap_sketchlib's docs",
+    "docs/query-catalog.md": "ProjectASAP/ASAPWorkloads",
+    # The planner concepts doc the Stage 3 and asap-types comments cite was
+    # never added to either repository; the comments are listed for a
+    # follow-up that writes it or repoints them.
+    "docs/design/planner/concepts/memo-groups-properties-requirements.md": "missing (follow-up)",
+}
+
+DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
+
+
+def check_doc_paths_in_sources():
+    problems = []
+    for path in tracked("*.rs", "*.py", "*.sh", "*.toml", "*.yml", "*.yaml", "*.js", "*.mjs"):
+        if path.startswith("docs/"):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for number, line in enumerate(f, 1):
+                for doc in DOC_PATH.findall(line):
+                    if not os.path.isfile(doc) and doc not in DOC_PATHS_ELSEWHERE:
+                        problems.append(f"{path}:{number}: names {doc}, which does not exist")
+    return problems
+
+
+def check_wire_version():
+    source = "crates/core/planner/asap-types/src/plan/mod.rs"
+    with open(source, encoding="utf-8") as f:
+        m = re.search(r"INSTALLABLE_PLAN_WIRE_VERSION: u32 = (\d+);", f.read())
+    if not m:
+        return [f"{source}: no INSTALLABLE_PLAN_WIRE_VERSION"]
+    problems = []
+    for path in markdown_files():
+        if not path.startswith("docs/") or path.startswith("docs/design/"):
+            continue
+        with open(path, encoding="utf-8") as f:
+            for number, line in enumerate(f, 1):
+                for found in re.findall(r'"wire_version":\s*(\d+)', line):
+                    if found != m.group(1):
+                        problems.append(f"{path}:{number}: wire_version {found}, but {source} says {m.group(1)}")
+    return problems
+
+
 def main():
-    problems = check_links() + check_asap_planner_flags() + check_includes()
+    problems = (
+        check_links()
+        + check_asap_planner_flags()
+        + check_includes()
+        + check_doc_paths_in_sources()
+        + check_wire_version()
+    )
     for problem in problems:
         print(problem)
     if problems:

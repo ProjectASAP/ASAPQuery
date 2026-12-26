@@ -8,7 +8,7 @@
 
 use asap_planner::{
     plan_installable, DeploymentCapabilities, FrontendInput, InstallablePlan, PlanningModels,
-    PlanningWorkload, UserInput,
+    PlanningWorkload, UserInput, INSTALLABLE_PLAN_WIRE_VERSION,
 };
 
 #[tokio::main]
@@ -33,6 +33,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (plan, report) =
         plan_installable(UserInput::new(&workload, FrontendInput::Promql, models)).await?;
 
+    // The plan file version is the planner's; a runtime built from another
+    // planner version refuses the file.
+    assert_eq!(plan.wire_version, INSTALLABLE_PLAN_WIRE_VERSION);
     println!("plan file version {}", plan.wire_version);
     println!(
         "{} plan nodes, {} materialized views",
