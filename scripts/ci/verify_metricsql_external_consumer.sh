@@ -3,9 +3,9 @@
 # builds `asap-planner`, `asap-types` and `asap-frontend-metricsql` by path,
 # as another repository would by git, and uses each. It also builds
 # `asap-collector-contract`, which the collector repository pins by git
-# with `asap-types`, so the contract builds over `asap-types` alone. The consumer is not a
-# workspace member, so it gets none of the workspace's `[patch]` sections or
-# its lock file; the planner crates resolve their own dependencies.
+# with `asap-types`, so the contract builds over `asap-types` alone. The
+# consumer is not a workspace member, so it gets neither the workspace's lock
+# file nor its settings; these crates resolve their own dependencies.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

@@ -1144,7 +1144,7 @@ branch.
 `asap_source_pushdown::assign_to_source`, with `NotAssigned`, and the
 capabilities are `asap_types::deployment_capabilities::source::SourceCapabilities`.)
 
-`CollectorCapabilities` (with `ExecutorCapabilities`, `CollectorSummary`, `OperatorCapability`, `Placement`) is from `asap_collector_contract::capabilities`. What stays backend code is the rule: `NotOnCollector` and `collector_sub_dag`.
+`SourceCapabilities` (with `ExecutorCapabilities`, `SourceSummary`, `OperatorCapability`, `Placement`) is from `asap_types::deployment_capabilities::source`. What stays backend code is the rule: `NotOnCollector` and `collector_sub_dag`.
 
 ```rust
 /// Why a node is not on the collector, for the command's report.

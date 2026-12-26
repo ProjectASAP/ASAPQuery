@@ -54,7 +54,8 @@
 //! - the **collector contract** (`asap-collector-contract`: the collector ↔
 //!   data plane wire format, which the collector repository builds against)
 //!   is a leaf too, and of the planner depends on `asap-types` only, so the
-//!   collector builds it with no other crate of this repository; only
+//!   collector builds it with no other crate of this repository (outside
+//!   the workspace it uses only [`COLLECTOR_CONTRACT_EXTERNAL_CRATES`]); only
 //!   `asap-ingest-otlp`, `asap-ingest-engine`, the data plane server, the
 //!   binaries, the integration tests and the examples depend on it;
 //! - **ingestion adapters** (role `ingestion_adapter`, `crates/adapters/asap-ingest-*`)
@@ -345,16 +346,8 @@ fn pinned_crates_allowed(role: Role) -> &'static [&'static str] {
     match role {
         // The executor's kernels and the planner's sketch models.
         role if role.is_planner() => &["asap_sketchlib"],
-        Role::InstalledPlan
-        | Role::SelfInstrumentation
-        | Role::CollectorContract
-        | Role::QueryAdapter
-        | Role::IngestionAdapter
-        | Role::StorageEngine
-        | Role::Engine
-        | Role::DataPlaneServer => &[],
         Role::Bin | Role::IntegrationTests | Role::Examples => PINNED_CRATES,
-        _ => unreachable!("every role is matched above"),
+        _ => &[],
     }
 }
 
@@ -472,6 +465,62 @@ fn workspace_metadata() -> Value {
 fn workspace_crate_graph_follows_the_dependency_rules() {
     let violations = crate_graph_violations(&workspace_metadata(), EXCEPTIONS);
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The external crates `asap-collector-contract` may use in
+/// `[dependencies]`: the collector repository builds it by git, so each one
+/// is a dependency the collector takes on.
+const COLLECTOR_CONTRACT_EXTERNAL_CRATES: &[&str] = &["serde", "serde_json"];
+
+/// One message per `[dependencies]` edge of `asap-collector-contract` in
+/// `metadata` to a crate outside the workspace that is not in
+/// [`COLLECTOR_CONTRACT_EXTERNAL_CRATES`].
+fn collector_contract_external_violations(metadata: &Value) -> Vec<String> {
+    let packages = metadata["packages"]
+        .as_array()
+        .expect("cargo metadata lists `packages`");
+    let names: Vec<&str> = packages
+        .iter()
+        .map(|p| p["name"].as_str().expect("package `name`"))
+        .collect();
+    packages
+        .iter()
+        .filter(|p| p["name"] == "asap-collector-contract")
+        .flat_map(|p| p["dependencies"].as_array().into_iter().flatten())
+        .filter(|d| d["kind"].is_null())
+        .filter_map(|d| d["name"].as_str())
+        .filter(|to| !names.contains(to) && !COLLECTOR_CONTRACT_EXTERNAL_CRATES.contains(to))
+        .map(|to| {
+            format!(
+                "forbidden [dependencies] edge asap-collector-contract -> {to}: \
+                 the contract uses only serde and serde_json outside the workspace"
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_collector_contract_uses_only_its_allowed_external_crates() {
+    let violations = collector_contract_external_violations(&workspace_metadata());
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn checker_rejects_an_external_crate_of_the_collector_contract() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        // Allowed: asap-types, serde, serde_json, and anything in tests.
+        // Forbidden: another external crate.
+        package("asap-collector-contract", &["asap-types", "serde", "serde_json", "anyhow"], &["tempfile"]),
+    ]});
+    assert_eq!(
+        collector_contract_external_violations(&metadata),
+        vec![
+            "forbidden [dependencies] edge asap-collector-contract -> anyhow: \
+             the contract uses only serde and serde_json outside the workspace"
+                .to_string()
+        ]
+    );
 }
 
 /// One message per package of `metadata` whose name is not exactly its

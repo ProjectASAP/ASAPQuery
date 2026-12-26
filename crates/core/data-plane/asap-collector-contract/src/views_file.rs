@@ -85,3 +85,97 @@ impl CollectorViewsFile {
         .map_err(|shared| shared.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The collector-views file `asapdb-cli plan` writes for the
+    /// parallelism viewer's example (its golden file).
+    const GOLDEN_FILE: &str =
+        include_str!("../../../../../bins/asapdb-cli/tests/data/collector-views.json");
+    /// The collector capabilities the tests use.
+    const SOURCE_CAPABILITIES: &str = include_str!(
+        "../../../../../crates/core/planner/asap-planner-integration-tests/tests/deployment_phases/data/source-capabilities.json"
+    );
+
+    /// A plan whose DAG is `dag` (the plan id `new` copies is its DAG's).
+    fn plan_of(dag: &PhysicalASAPDAG) -> InstallablePlan {
+        InstallablePlan {
+            wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
+            dag: dag.clone(),
+            query_texts: Vec::new(),
+            free_variables: Vec::new(),
+        }
+    }
+
+    /// `new` fills in the wire version and the plan's id, carries the
+    /// source's close delay over, keeps the sub-DAG and raw reads as given,
+    /// and normalizes the promote list as a flag is read: each name
+    /// trimmed, empty names left out, repeated names kept.
+    #[test]
+    fn new_fills_in_the_plan_fields_and_normalizes_the_promote_list() {
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let mut capabilities = SourceCapabilities::from_json(SOURCE_CAPABILITIES).unwrap();
+        capabilities.window_close_delay_ms = 1234;
+        let plan = plan_of(&golden.dag);
+        let promote = [" a ", "", "b", "a"].map(String::from);
+        let file = CollectorViewsFile::new(
+            &plan,
+            golden.dag.clone(),
+            golden.backend_reads_raw.clone(),
+            &capabilities,
+            &promote,
+        );
+        assert_eq!(
+            file,
+            CollectorViewsFile {
+                installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
+                plan_id: plan.dag.plan_id(),
+                backend_reads_raw: golden.backend_reads_raw.clone(),
+                window_close_delay_ms: 1234,
+                promote_resource_attributes: ["a", "b", "a"].map(String::from).to_vec(),
+                dag: golden.dag.clone(),
+            }
+        );
+        assert!(file.views_by_match_key().is_ok());
+    }
+
+    /// A file whose sub-DAG has its view twice (a second node of the same
+    /// definition) has two views of one match key: `views_by_match_key`
+    /// refuses it, naming both nodes.
+    #[test]
+    fn views_by_match_key_refuses_two_views_of_one_key() {
+        let mut text: serde_json::Value = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let dag = &mut text["dag"];
+        let root = dag["roots"][0].clone();
+        let node = |dag: &serde_json::Value| {
+            dag["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["id"] == root)
+                .unwrap()
+                .clone()
+        };
+        let mut copy = node(dag);
+        copy["id"] = 999_999.into();
+        dag["nodes"].as_array_mut().unwrap().push(copy);
+        let mut edge = dag["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["consumer"] == root)
+            .unwrap()
+            .clone();
+        edge["consumer"] = 999_999.into();
+        dag["edges"].as_array_mut().unwrap().push(edge);
+        dag["roots"].as_array_mut().unwrap().push(999_999.into());
+        let file: CollectorViewsFile = serde_json::from_value(text).unwrap();
+        let err = file.views_by_match_key().unwrap_err();
+        assert!(
+            err.contains("999999") && err.contains("could not be told apart"),
+            "{err}"
+        );
+    }
+}
