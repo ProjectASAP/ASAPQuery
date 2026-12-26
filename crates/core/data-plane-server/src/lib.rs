@@ -163,9 +163,15 @@ impl DataPlane {
 }
 
 impl Drop for DataPlane {
-    /// Stops the engine. Its threads never exit on their own, as each holds
-    /// a sender of another's channel, so without this they would outlive
-    /// the data plane with its view files open.
+    /// Stops the engine ([`EngineHandle::stop`]); its threads never exit
+    /// on their own, as each holds a sender of another's channel. Nothing
+    /// waits: the threads exit after the drop returns, once precompute has
+    /// committed the windows queued, the persist threads have written and
+    /// synced them, and the view-cache monitor has seen the engine stop
+    /// (within about a second), so the view files stay open until then. A
+    /// caller that needs them closed (to remove the view directory, say)
+    /// calls [`EngineHandle::stop`] and [`EngineHandle::wait_stopped`]
+    /// before dropping the data plane.
     fn drop(&mut self) {
         self.engine.stop();
     }

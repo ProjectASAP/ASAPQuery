@@ -1078,6 +1078,7 @@ dependencies = [
  "serde_json",
  "snap",
  "storage-engine",
+ "tempfile",
  "tikv-jemallocator",
  "tokio",
  "tower 0.5.3",
