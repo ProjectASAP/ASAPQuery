@@ -6,7 +6,7 @@ use std::sync::Arc;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use common::{InstallError, InstalledPlan, PlanId};
 use ingest_engine::IngestEngine;
-use planner::{plan_parallelism, ParallelismInputs};
+use parallelism_planner::{plan_parallelism, ParallelismInputs};
 use query_engine::QueryEngine;
 
 /// Installs plans. v1 installs one: the plan file at startup.
@@ -32,7 +32,7 @@ impl PlanInstaller {
     }
 
     /// Validates `plan`, decides its parallelism plan
-    /// ([`planner::plan_parallelism`]) and checks that the query engine
+    /// ([`parallelism_planner::plan_parallelism`]) and checks that the query engine
     /// takes it, then
     /// installs it into the ingest engine and then the query engine,
     /// stopping at the first failure. The check comes first because the
@@ -74,7 +74,7 @@ mod tests {
 
     use super::*;
     use crate::test_support;
-    use planner::test_support::one_query_plan;
+    use parallelism_planner::test_support::one_query_plan;
 
     const QUERY: &str = "sum_over_time(data[10s])";
 

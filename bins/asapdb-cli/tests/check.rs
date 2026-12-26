@@ -17,7 +17,8 @@ use serde_json::Value;
 const WORKLOAD: &str = "integration-tests/tests/workloads/sketch-plan-quantile-single.json";
 const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
 /// Today's collector's capabilities.
-const COLLECTOR_CAPABILITIES: &str = "crates/core/planner/tests/data/collector-capabilities.json";
+const COLLECTOR_CAPABILITIES: &str =
+    "crates/core/parallelism-planner/tests/data/collector-capabilities.json";
 
 /// `relative`, a path in the repository.
 fn repo(relative: &str) -> PathBuf {

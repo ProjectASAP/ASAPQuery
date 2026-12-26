@@ -50,7 +50,7 @@ use futures::{executor::block_on, StreamExt};
 use http_body_util::BodyExt;
 use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use planner::{plan_workload, DeploymentInputs, SqlTable};
+use parallelism_planner::{plan_workload, DeploymentInputs, SqlTable};
 use query_engine::EXECUTION_HEADER;
 use serde_json::Value as Json;
 use storage_engine::stored_metric;

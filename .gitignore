@@ -1,3 +1,6 @@
-target/
+/target/
 __pycache__/
 .claude/
+*.pyc
+# Generated planner corpus IR dumps and anomaly reports
+/artifacts/

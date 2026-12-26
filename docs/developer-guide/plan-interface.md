@@ -55,10 +55,10 @@ cost per node and per query.
 
 ## How the interface is versioned
 
-The plan types live in ASAPPlanner (`asap-types`), pinned by revision in
-the workspace `Cargo.toml`; `asapdb-cli` and `asapdb-server` are always
-built against the same revision. `wire_version` is ASAPPlanner's
+The plan types live in the planner's `asap-types`
+(`crates/core/planner/asap-types`), a workspace crate; `asapdb-cli` and
+`asapdb-server` are always built against the same planner. `wire_version` is ASAPPlanner's
 `INSTALLABLE_PLAN_WIRE_VERSION`: a plan file of another version is refused
-when it is read, so a plan must be written again after a Planner update
+when it is read, so a plan must be written again after a planner change
 that changes the format. View files on disk carry the executor's state
 format version the same way, and files of another version are set aside.

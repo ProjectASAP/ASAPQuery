@@ -5,7 +5,7 @@ Build from source, run the tests CI runs, and check correctness and speed.
 ## Toolchain and build
 
 Rust stable, plus a C/C++ toolchain with `cmake` and `libclang`. The
-ASAPPlanner crates are git dependencies pinned in `Cargo.toml`.
+planner library is part of the workspace, in `crates/core/planner/`.
 
 ```sh
 cargo build --workspace --locked
@@ -34,6 +34,30 @@ scripts/public-api.sh             # check every snapshot
 scripts/public-api.sh --update    # rewrite them after an API change
 ```
 
+The planner's own checks, which CI runs in a job of their own (the
+`asap_planner` binary must be built first, for example by the planner's
+tests):
+
+```sh
+python3 -m pip install py-mini-racer==0.6.0
+(cd tools/planner/dag-viewer && python3 -m unittest test_viewer test_server)
+(cd tools/planner/calibration_gate && python3 -m unittest test_calibration_gate)
+node --test tools/planner/dag-viewer/stages.test.mjs tools/planner/dag-viewer/memo.test.mjs
+bash scripts/ci/verify_planner_external_consumer.sh   # a crate outside the workspace uses the planner by git tag
+python3 scripts/ci/verify_metricsql_vendored_baseline.py
+```
+
+The Docker image's build context must keep every workspace source file
+(CI's data-plane job checks it):
+
+```sh
+python3 scripts/ci/check_docker_context.py
+```
+
+The planner's plan snapshots (`crates/core/planner/asap-planner-cli/tests/corpus_snapshots/`)
+record the plan selected for each query. A PR that changes them says under
+**Verification** which queries changed and why, and a person confirms the why.
+
 ## Correctness against exact answers
 
 `integration-tests/` plans workloads with the planner, installs them into
@@ -45,7 +69,8 @@ its answers with the Planner's executor run over every raw sample
 ## PromQL compliance
 
 There is no PromQL compliance suite in this repository yet. PromQL
-semantics come from ASAPPlanner's executor, which ASAPPlanner tests.
+semantics come from the planner's executor (`asap-executor`), which the
+planner's own tests cover.
 
 ## Benchmarks before and after a change
 

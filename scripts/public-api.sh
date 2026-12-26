@@ -28,6 +28,9 @@ CRATES=(
     crates/adapters/ingest-victoriametrics-remote-write
     crates/adapters/query-clickhouse-http
     crates/adapters/query-prometheus-http
+    crates/core/planner/asap-planner
+    crates/core/planner/asap-types
+    crates/core/planner/asap-executor
 )
 
 case "${1:-}" in

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ASAPPlanner Plan Viewer</title>
+<style>
+:root {
+  --bg: #f3f4f7;
+  --panel: #ffffff;
+  --panel-2: #eceef3;
+  --line: #d5d9e2;
+  --fg: #161b26;
+  --muted: #5b6375;
+  --accent: #2b4fb8;
+  --accent-soft: #e3e9fb;
+  --ok: #1f7a4d;
+  --ok-soft: #e1f2e9;
+  --bad: #b3261e;
+  --bad-soft: #fbe5e3;
+  --warn: #8a5a00;
+  --warn-soft: #f7ecd6;
+  --cat-source: #dfe7f5;
+  --cat-source-line: #6f86b4;
+  --cat-rel: #f0f1f4;
+  --cat-rel-line: #8a91a3;
+  --cat-summary: #ece4f8;
+  --cat-summary-line: #7a5ab5;
+  --cat-scalar: #f6f4ef;
+  --cat-scalar-line: #8a7f6a;
+  --time-ingest: #d5efe1;
+  --time-query: #fbe3c8;
+  --edge: #9aa1b2;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11141b; --panel: #181c25; --panel-2: #1f2430; --line: #2e3443; --fg: #e6e9f0; --muted: #9aa2b4;
+    --accent: #8ea8ff; --accent-soft: #232c49; --ok: #6fd3a0; --ok-soft: #173326; --bad: #ff8f86; --bad-soft: #3a1d1b;
+    --warn: #e8bd6a; --warn-soft: #3a2e14; --cat-source: #1f2a40; --cat-source-line: #6f8cc8; --cat-rel: #232833;
+    --cat-rel-line: #7c849a; --cat-summary: #2c2340; --cat-summary-line: #a88be0; --cat-scalar: #26241f; --cat-scalar-line: #b3a88f; --edge: #5f6780; --time-ingest: #15342a; --time-query: #42301a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11141b; --panel: #181c25; --panel-2: #1f2430; --line: #2e3443; --fg: #e6e9f0; --muted: #9aa2b4;
+  --accent: #8ea8ff; --accent-soft: #232c49; --ok: #6fd3a0; --ok-soft: #173326; --bad: #ff8f86; --bad-soft: #3a1d1b;
+  --warn: #e8bd6a; --warn-soft: #3a2e14; --cat-source: #1f2a40; --cat-source-line: #6f8cc8; --cat-rel: #232833;
+  --cat-rel-line: #7c849a; --cat-summary: #2c2340; --cat-summary-line: #a88be0; --cat-scalar: #26241f; --cat-scalar-line: #b3a88f; --edge: #5f6780; --time-ingest: #15342a; --time-query: #42301a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; line-height: 1.45; }
+.wrap { padding-inline: 16px; padding-block: 18px 32px; max-width: 1920px; margin-inline: auto; display: grid; gap: 16px; }
+header { display: grid; gap: 10px; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: 26px; letter-spacing: 0.01em; margin: 0; text-wrap: balance; }
+.lede { margin: 0; color: var(--muted); max-width: 78ch; }
+.queries { display: flex; flex-wrap: wrap; gap: 8px; }
+.query { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.query code { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.qid { font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; color: var(--accent); }
+.req { color: var(--muted); font-size: 12px; }
+.accepted { color: var(--muted); font-size: 12px; }
+.stages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12.5px; }
+.stages b { color: var(--fg); font-family: var(--font-mono); font-weight: 500; }
+.io { display: grid; gap: 12px; min-width: 0; border-left: 4px solid var(--line); padding-left: 14px; }
+.io.inputs { border-left-color: var(--accent); }
+.io.outputs { border-left-color: var(--ok); }
+.io-title { font-family: var(--font-display); font-weight: 600; font-size: 19px; margin: 0; }
+.io-title small { font-family: var(--font-body); font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 8px; }
+.settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; padding: 10px 12px; margin: 0; font-size: 13px; }
+.settings dt { color: var(--muted); }
+.settings dd { margin: 0; overflow-wrap: anywhere; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.eyebrow { font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; font-size: 12px; color: var(--muted); }
+.panel-head h2 { font-family: var(--font-display); font-weight: 600; font-size: 16px; margin: 0; }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.chip.selected { color: var(--ok); background: var(--ok-soft); }
+.chip.invalid { color: var(--bad); background: var(--bad-soft); }
+/* Stage 0 and the plan stack top to bottom, each as wide as the page allows. */
+.lanes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.lane .panel-head { align-items: center; }
+#queryPick { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; min-width: 0; }
+.lane-meta { padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 30px; overflow-wrap: anywhere; }
+.lane-meta b { color: var(--fg); font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+.cy { height: 560px; width: 100%; }
+.how-to ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.how-to b { font-family: var(--font-body); font-weight: 600; }
+.zoom { position: relative; height: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 4px; padding-right: 8px; }
+.zoom .btn { margin-top: 8px; width: 30px; height: 28px; padding: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); padding: 2px 2px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1.5px solid; }
+.details { padding: 12px; display: grid; gap: 10px; }
+.details h3 { margin: 0; font-family: var(--font-display); font-size: 15px; font-weight: 600; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.schema { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; }
+td { font-family: var(--font-mono); }
+details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+pre { font-family: var(--font-mono); font-size: 12px; background: var(--panel-2); border-radius: 8px; padding: 10px; overflow-x: auto; margin: 8px 0 0; }
+.hint { color: var(--muted); margin: 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.story { margin: 0; max-width: 100ch; }
+.status { color: var(--muted); }
+.error { color: var(--bad); }
+footer { color: var(--muted); font-size: 12px; max-width: 100ch; }
+@media (max-width: 820px) { .cy { height: 460px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.physical-grid { border-collapse: collapse; margin: 4px 0 8px; font-size: 12px; }
+.physical-grid th, .physical-grid td { border: 1px solid var(--line); padding: 2px 6px; text-align: left; font-weight: 500; }
+.physical-grid td.ingestion_time { background: var(--time-ingest); }
+.physical-grid td.query_time { background: var(--time-query); }
+.physical-grid td.selected { outline: 2px solid var(--ok); outline-offset: -2px; }
+.title-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+.btn:hover { background: var(--panel-2); }
+.btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.drop-active { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.hint-inline { color: var(--muted); font-size: 12px; }
+.table-wrap { overflow-x: auto; padding: 6px 12px 10px; }
+td.wrap, th.wrap { display: table-cell; max-width: none; margin: 0; padding: 4px 12px 4px 0; white-space: normal; overflow-wrap: anywhere; min-width: 12ch; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--panel-2); }
+tr.clickable:focus-visible td { outline: 2px solid var(--accent); outline-offset: -2px; }
+.set-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.memo-own { margin: 4px 0 0; padding-left: 20px; font-size: 12.5px; display: grid; gap: 2px; }
+.set-head select { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-row"><h1>ASAPPlanner Plan Viewer</h1>
+      <button class="btn" id="themeToggle" type="button" aria-pressed="false">Dark theme</button></div>
+    <p class="lede">The planner's stages for one workload: the query-language frontends lower the queries into one logical DAG (Stage 0), Pass 1 and Pass 2 propose logical ASAP candidates in a memo and Pass 2 prunes those no consumer can use (Stage 1), each remaining candidate becomes physical candidates (Stage 2), and Stage 3 selects the cheapest plan from them.</p>
+    <nav class="tabs" id="tabs" aria-label="Example"></nav>
+    <div class="toolbar">
+      <button class="btn" id="openFile" type="button" title="A stage document is shown; a PlanningWorkload JSON is planned by the local server">Open stage document or workload…</button>
+      <input id="fileInput" type="file" accept="application/json" hidden />
+      <button class="btn" id="setsToggle" type="button" aria-pressed="false" hidden>Workload sets</button>
+      <span class="status" id="docName"></span>
+    </div>
+    <section class="panel" id="workloadSets" aria-labelledby="sets-title" hidden>
+      <div class="panel-head"><div class="set-head"><h2 id="sets-title">Workload sets</h2>
+        <label><span class="eyebrow">set</span> <select id="setPick" aria-label="Workload set"></select></label></div>
+        <span class="eyebrow" id="setsServer"></span></div>
+      <div class="lane-meta" id="setMeta"></div>
+      <div class="table-wrap" id="setTable"></div>
+    </section>
+    <p class="story" id="story"></p>
+  </header>
+
+  <section class="io inputs" aria-labelledby="inputs-title">
+    <h2 class="io-title" id="inputs-title">Planner inputs<small>what the planner was given</small></h2>
+    <div style="display:grid; gap:6px; min-width:0">
+      <div class="eyebrow">Query workload</div>
+      <div class="queries" id="queries"><span class="status">Pick an example or a workload set, or open a stage document or a workload.</span></div>
+    </div>
+    <section class="panel lane" aria-labelledby="lane0-title">
+      <div class="panel-head"><div><div class="eyebrow">the queries as one logical DAG</div><h2 id="lane0-title">Input</h2></div></div>
+      <div class="lane-meta" id="lane0-meta"></div>
+      <div class="zoom" data-for="cy0"><button type="button" class="btn" data-zoom="in" aria-label="Zoom in">+</button><button type="button" class="btn" data-zoom="out" aria-label="Zoom out">−</button><button type="button" class="btn" data-zoom="fit" aria-label="Fit the whole graph">⌂</button></div>
+      <div class="cy" id="cy0"></div>
+    </section>
+    <section class="panel" aria-labelledby="data-title">
+      <div class="panel-head"><h2 id="data-title">Data workload</h2><span class="eyebrow" id="dataArrival"></span></div>
+      <div class="table-wrap" id="dataSources"><span class="status">The document declares no data workload.</span></div>
+    </section>
+    <section class="panel" aria-labelledby="deployment-title">
+      <div class="panel-head"><h2 id="deployment-title">Deployment and planner settings</h2></div>
+      <dl class="settings" id="deployment"></dl>
+    </section>
+  </section>
+
+  <section class="io outputs" aria-labelledby="outputs-title">
+    <h2 class="io-title" id="outputs-title">Planner output<small>what the planner produced from those inputs</small></h2>
+    <div class="stages" id="counts"></div>
+    <div class="stages" id="outcome"></div>
+      <div class="toolbar"><label><span class="eyebrow">highlight query</span> <select id="queryPick" aria-label="Highlight one query's path"></select></label>
+        <span class="hint-inline">Dims what the query's root does not reach. Click a node to highlight what it reads and what reads it, the background to clear.</span></div>
+      <div class="lanes">
+        <section class="panel lane" aria-labelledby="lane1-title">
+          <div class="panel-head"><div><div class="eyebrow">Stage 3 · physical DAG with its costs</div><h2 id="lane1-title">Selected plan</h2></div></div>
+          <div class="lane-meta" id="lane1-meta"></div>
+          <div class="zoom" data-for="cy1"><button type="button" class="btn" data-zoom="in" aria-label="Zoom in">+</button><button type="button" class="btn" data-zoom="out" aria-label="Zoom out">−</button><button type="button" class="btn" data-zoom="fit" aria-label="Fit the whole graph">⌂</button></div>
+          <div class="cy" id="cy1"></div>
+        </section>
+        <section class="panel" aria-labelledby="views-title">
+          <div class="panel-head"><div><div class="eyebrow">Selected plan · what a runtime installs</div><h2 id="views-title">Materialized views</h2></div><span class="eyebrow">click a row to select its plan node</span></div>
+          <div class="lane-meta" id="views-meta"></div>
+          <div class="table-wrap" id="materializedViews"></div>
+        </section>
+        <section class="panel lane" id="memoView" aria-labelledby="memoView-title" hidden>
+          <div class="panel-head"><div><div class="eyebrow">Stage 0 and Stage 1 · memo after each step, with the edges and pruned candidates of each stage</div><h2 id="memoView-title">Memo</h2></div>
+            <div class="toolbar"><nav class="tabs" id="memoTabs" aria-label="Memo step"></nav>
+              <label class="status"><input type="checkbox" id="memoShowPruned" /> show pruned candidates</label>
+              <label class="status"><input type="checkbox" id="memoShowPhysical" checked /> show Stage 2 variants</label>
+              <label class="status" title="Last tab only: the groups and candidates the selected plan uses"><input type="checkbox" id="memoPlanOnly" /> selected plan only</label></div></div>
+          <div class="lane-meta" id="memoView-meta"></div>
+          <div class="lane-meta how-to">
+            <b>How to read it</b>
+            <ul>
+              <li><b>Big box</b> (a group): one intermediate result, e.g. "the p50 of the last 10 minutes".</li>
+              <li><b>Small boxes inside</b> (candidates): different ways to compute that same result. Border colour shows which rule added it.</li>
+              <li><b>Arrow</b>: the candidate reads its input from the group it points to.</li>
+              <li><b>Green</b>: the selected plan uses it. <b>Red dashed</b>: pruned (shown only with "show pruned candidates").</li>
+              <li><b>Small grid</b> (Pass 2 tab): how Stage 2 can run the candidate. Rows: computed at ingest or at query time. Columns: result not kept, kept for one query run, kept across runs. Filled = possible, crossed = ruled out, dark outline = used by the plan.</li>
+            </ul>
+          </div>
+          <div class="zoom" data-for="cyMemo"><button type="button" class="btn" data-zoom="in" aria-label="Zoom in">+</button><button type="button" class="btn" data-zoom="out" aria-label="Zoom out">−</button><button type="button" class="btn" data-zoom="fit" aria-label="Fit the whole graph">⌂</button></div>
+          <div class="cy" id="cyMemo"></div>
+        </section>
+      </div>
+      <div class="legend" aria-label="Legend">
+        <span><span class="swatch" style="background:var(--cat-source); border-color:var(--cat-source-line)"></span>data source</span>
+        <span><span class="swatch" style="background:var(--cat-rel); border-color:var(--cat-rel-line)"></span>relational operator</span>
+        <span><span class="swatch" style="background:var(--cat-summary); border-color:var(--cat-summary-line)"></span>summary operator (build, merge, estimate, finalize)</span>
+        <span><span class="swatch" style="background:var(--cat-scalar); border-color:var(--cat-scalar-line); border-style:dashed"></span>standalone scalar query</span>
+        <span><span class="swatch" style="background:transparent; border-color:var(--accent); border-width:3px"></span>query root</span>
+        <span><span class="swatch" style="background:var(--time-ingest); border-color:var(--muted)"></span>plan fill: ingestion time (⏱ in the label)</span>
+        <span><span class="swatch" style="background:var(--time-query); border-color:var(--muted)"></span>plan fill: query time</span>
+      </div>
+      <section class="panel" aria-labelledby="details-title">
+        <div class="panel-head"><h2 id="details-title">Details</h2><span class="eyebrow">click a node or edge</span></div>
+        <div class="details" id="details"></div>
+      </section>
+  </section>
+
+  <footer>Documents are written by the <code>asap_planner</code> devtool (<code>asap-stage-pipeline/v2</code>). Statistics in the examples are illustrative, so only the relative costs within an example are meaningful.</footer>
+</div>
+
+<script src="cytoscape.min.js"></script>
+<script src="dagre.min.js"></script>
+<script src="cytoscape-dagre.js"></script>
+<script src="node-style.js"></script>
+<script src="stages.js"></script>
+<script src="memo.js"></script>
+<script src="app.js"></script>
+<script src="workload-sets.js"></script>
+</body>
+</html>

@@ -27,7 +27,7 @@ axum.workspace = true
 # `tests/graceful_shutdown.rs` sets for the executable it runs.
 data-plane-server = { workspace = true, features = ["test-support"] }
 # Plans the shutdown test serves, the requests it sends and their bodies.
-planner.workspace = true
+parallelism-planner.workspace = true
 ingest-prometheus-remote-write.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

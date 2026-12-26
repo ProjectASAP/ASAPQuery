@@ -20,7 +20,7 @@ use data_plane_server::DataPlane;
 use ingest_engine::CollectorViewOptions;
 use ingest_engine::WallClock;
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use planner::plan_workload;
+use parallelism_planner::plan_workload;
 use serde_json::{json, Value};
 
 use super::{

@@ -114,9 +114,9 @@ Scope:
 | Component | Crate or repository | Role |
 |---|---|---|
 | Capabilities | `asap_collector_contract::capabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
-| Collector view rule | `crates/core/planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
+| Collector view rule | `crates/core/parallelism-planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
 | Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. The metadata keys and the label rules are in `asap-collector-otlp`, which has no dependencies and which the contract re-exports |
-| Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/core/planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
+| Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/core/parallelism-planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
 | OTLP adapter | `crates/adapters/ingest-otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
@@ -1138,7 +1138,7 @@ resource-attribute convention of §4. The raw decoder's skip list of sketch
 payload attributes learns `asap.state`, which now selects the Record
 branch.
 
-### `crates/core/planner`
+### `crates/core/parallelism-planner`
 
 `CollectorCapabilities` (with `ExecutorCapabilities`, `CollectorSummary`, `OperatorCapability`, `Placement`) is from `asap_collector_contract::capabilities`. What stays backend code is the rule: `NotOnCollector` and `collector_sub_dag`.
 

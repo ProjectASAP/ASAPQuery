@@ -13,7 +13,7 @@ use axum::Router;
 use data_plane_server::engine::EngineOptions;
 use data_plane_server::{router, DataPlane};
 use ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use planner::plan_workload;
+use parallelism_planner::plan_workload;
 use serde_json::{json, Value};
 
 const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";
