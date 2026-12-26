@@ -18,10 +18,16 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   every path package's source files (members, and path dependencies such
   as the vendored parser) in the image's build context
   (`test_check_docker_context.py` tests its matcher).
+- `check_docs.py`: the docs check. Every relative link in `docs/`,
+  `README.md` and `crates/**/README.md` resolves (anchors included), every
+  code block marked `<!-- include: <file> -->` equals that file, and the
+  `asap_planner` section of the CLI reference names exactly the command's
+  flags.
 
 Run them from the repository root:
 
 ```sh
+python3 scripts/ci/check_docs.py
 bash scripts/ci/verify_planner_external_consumer.sh
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 python3 scripts/ci/check_docker_context.py
