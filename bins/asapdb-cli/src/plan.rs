@@ -4,12 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use asap_collector_contract::capabilities::CollectorCapabilities;
-use asap_parallelism_planner::collector_views::collector_sub_dag;
+use asap_data_plane_server::collector_views_file;
 use asap_parallelism_planner::{
     load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
 };
-use asap_planner::{InstallablePlan, PlanningWorkload};
+use asap_planner::{
+    assign_to_source, InstallablePlan, PlanningWorkload, SourceAssignment, SourceCapabilities,
+};
 
 use crate::read_json;
 
@@ -103,19 +104,29 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
     {
         let text = std::fs::read_to_string(capabilities)
             .with_context(|| format!("reading {}", capabilities.display()))?;
-        let capabilities = CollectorCapabilities::from_json(&text)
+        // The collector's capabilities, read as the planner's source
+        // capabilities (the same JSON).
+        let capabilities = SourceCapabilities::from_json(&text)
             .with_context(|| format!("parsing {}", capabilities.display()))?;
-        let (mut file, not_on_collector) = collector_sub_dag(&plan, &capabilities)?;
-        file.promote_resource_attributes =
-            asap_collector_contract::prometheus_labels::promoted_resource_attributes(
-                &args.otlp_promote_resource_attributes,
-            );
+        // The planner's source phase on the selected plan.
+        let SourceAssignment {
+            dag,
+            backend_reads_raw,
+            not_assigned,
+        } = assign_to_source(&plan, &capabilities)?;
+        let file = collector_views_file::new(
+            &plan,
+            dag,
+            backend_reads_raw,
+            &capabilities,
+            &args.otlp_promote_resource_attributes,
+        );
         // The data plane refuses views it cannot tell apart: check before
         // the collector gets the file.
         file.views_by_match_key().map_err(anyhow::Error::msg)?;
         let text = serde_json::to_string_pretty(&file)?;
         std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
-        for (node, reason) in &not_on_collector {
+        for (node, reason) in &not_assigned {
             println!("not on the collector: node {node}: {reason:?}");
         }
         println!(

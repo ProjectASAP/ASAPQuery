@@ -15,11 +15,10 @@ path = "src/main.rs"
 [dependencies]
 asap-parallelism-planner.workspace = true
 asap-planner.workspace = true
-# The collector's capabilities (`--collector-capabilities`).
-asap-collector-contract.workspace = true
 # `check` runs the server's own startup with the server's own flags
 # (`ServerArgs`, `startup::check`), so it refuses exactly what the server
-# refuses.
+# refuses; `plan` writes the collector-views file the server reads
+# (`collector_views_file::new`).
 asap-data-plane-server.workspace = true
 # The client subcommands: HTTP to a running server.
 reqwest.workspace = true

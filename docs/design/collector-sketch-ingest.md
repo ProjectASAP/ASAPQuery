@@ -113,10 +113,10 @@ Scope:
 
 | Component | Crate or repository | Role |
 |---|---|---|
-| Capabilities | `asap_collector_contract::capabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
-| Collector view rule | `crates/core/asap-parallelism-planner` | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
+| Capabilities | `asap_types::deployment_capabilities::source::SourceCapabilities` (the planner's type; the contract's `CollectorCapabilities` reads the same JSON); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
+| Collector view rule | the planner's source phase, `crates/core/planner/asap-source-pushdown` (`assign_to_source`) | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
 | Collector contract | `asap-collector-contract`, a crate of the collector repository | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, `CollectorCapabilities`/`ExecutorCapabilities`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. The metadata keys and the label rules are in `asap-collector-otlp`, which has no dependencies and which the contract re-exports |
-| Collector-views file | `CollectorViewsFile` in the contract crate; written by `crates/core/asap-parallelism-planner` (`--emit-collector-views`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
+| Collector-views file | `CollectorViewsFile` in the contract crate; written by `asapdb-cli plan --emit-collector-views` (`asap_data_plane_server::collector_views_file::new`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
 | OTLP adapter | `crates/adapters/asap-ingest-otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `asap_ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
@@ -1138,33 +1138,40 @@ resource-attribute convention of §4. The raw decoder's skip list of sketch
 payload attributes learns `asap.state`, which now selects the Record
 branch.
 
-### `crates/core/asap-parallelism-planner`
+### The collector view rule: the planner's source phase
 
-`CollectorCapabilities` (with `ExecutorCapabilities`, `CollectorSummary`, `OperatorCapability`, `Placement`) is from `asap_collector_contract::capabilities`. What stays backend code is the rule: `NotOnCollector` and `collector_sub_dag`.
+The rule is the planner's source phase after plan selection,
+`asap_source_pushdown::assign_to_source` (re-exported by `asap-planner`): it
+reads the capabilities as `asap_types::deployment_capabilities::source::SourceCapabilities`
+(the same JSON the contract's `CollectorCapabilities` reads) and returns the
+source's sub-DAG, the metrics still read raw and why each other node is not
+assigned (`NotAssigned`). The data plane writes the file from it
+(`asap_data_plane_server::collector_views_file::new`).
 
 ```rust
-/// Why a node is not on the collector, for the command's report.
-#[derive(Debug, Clone, PartialEq)]
-pub enum NotOnCollector {
+pub fn assign_to_source(
+    plan: &InstallablePlan,
+    capabilities: &SourceCapabilities,
+) -> Result<SourceAssignment, InstallablePlanError>;
+
+pub struct SourceAssignment {
+    pub dag: PhysicalASAPDAG,
+    pub backend_reads_raw: BTreeMap<String, bool>,
+    pub not_assigned: Vec<(PhysicalASAPNodeId, NotAssigned)>,
+}
+
+pub enum NotAssigned {
     NotInCapabilities(String),
-    InputNotOnCollector,
+    InputNotAssigned,
     NotAtIngestion,
     NotLocalToPartition,
-    /// v1: a node whose output leaves the collector that is not a
+    /// v1: a node whose output leaves the source that is not a
     /// materialized view, or a node above one.
     RootNotAView,
     /// Its states depend on the order of their samples (a counter's, an
-    /// instant rate's); the backend computes it from raw samples.
+    /// instant rate's); the data plane computes it from raw samples.
     OrderSensitive,
 }
-
-/// The installed plan's collector sub-DAG and why each other node is not on
-/// it. An error when the plan's views do not derive or the cut does not
-/// stand as a DAG.
-pub fn collector_sub_dag(
-    plan: &InstallablePlan,
-    capabilities: &CollectorCapabilities,
-) -> Result<(CollectorViewsFile, Vec<(PhysicalASAPNodeId, NotOnCollector)>), InstallablePlanError>;
 ```
 
 CLI:
