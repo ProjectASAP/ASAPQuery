@@ -8,3 +8,4 @@ pub asap_installed_plan::InstalledPlan::id: asap_installed_plan::PlanId
 pub asap_installed_plan::InstalledPlan::parallelism: asap_types::plan::parallelism_plan::ParallelismPlan
 pub asap_installed_plan::InstalledPlan::plan: asap_types::plan::installable_plan::InstallablePlan
 pub struct asap_installed_plan::PlanId(pub u64)
+pub fn asap_installed_plan::backend_capabilities() -> asap_types::deployment_capabilities::DeploymentCapabilities

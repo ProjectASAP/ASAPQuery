@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use asap_parallelism_planner::{load_plan, plan_workload, save_plan, DeploymentInputs, PlanError};
+use asap_data_plane_server::planning::{
+    load_plan, plan_workload, save_plan, DeploymentInputs, PlanError,
+};
 use asap_planner::{InstallablePlan, MaterializedViewRefresh, ViewRetention};
 use asap_planner::{InstallablePlanError, PlanningWorkload};
 

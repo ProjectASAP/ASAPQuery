@@ -2804,9 +2804,10 @@ impl WindowTasks {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_planning::one_query_plan;
+    use asap_executor::planner::ir::schema::{DataType, Field, Schema};
     use asap_executor::planner::plan::installable_plan::InstallablePlan;
-    use asap_parallelism_planner::test_support::one_query_plan;
-    use asap_planner::{plan_parallelism, ParallelismInputs};
+    use asap_planner::{plan_parallelism, FrontendInput, ParallelismInputs, SqlCatalog};
     use asap_storage_engine::StorageConfig;
 
     use super::*;
@@ -3124,11 +3125,9 @@ mod tests {
                   "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = asap_parallelism_planner::DeploymentInputs::default();
-        inputs.deployment_capabilities.raw_data_retained = false;
-        let plan = asap_parallelism_planner::plan_workload(&workload, &inputs)
-            .unwrap()
-            .0;
+        let plan = crate::test_planning::plan(&workload, FrontendInput::Promql, |capabilities| {
+            capabilities.raw_data_retained = false
+        });
         let options = IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -3506,11 +3505,9 @@ mod tests {
               "sources": sources},
         }))
         .unwrap();
-        let mut inputs = asap_parallelism_planner::DeploymentInputs::default();
-        inputs.deployment_capabilities.raw_data_retained = false;
-        asap_parallelism_planner::plan_workload(&workload, &inputs)
-            .unwrap()
-            .0
+        crate::test_planning::plan(&workload, FrontendInput::Promql, |capabilities| {
+            capabilities.raw_data_retained = false
+        })
     }
 
     /// A sparse history, most of whose windows have no sample on a shard:
@@ -3580,18 +3577,27 @@ mod tests {
                 "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = asap_parallelism_planner::DeploymentInputs::default();
-        inputs.deployment_capabilities.raw_data_retained = false;
-        if sql {
-            inputs.sql_tables = vec![asap_parallelism_planner::SqlTable {
-                name: "data".into(),
-                time_column: "time".into(),
-                label_columns: vec!["job".into()],
-            }];
-        }
-        asap_parallelism_planner::plan_workload(&workload, &inputs)
-            .unwrap()
-            .0
+        // The table `data`: its time, `value` and the label `job`.
+        let catalog = SqlCatalog::new().with_table(
+            "data",
+            Schema::with_time_index(
+                vec![
+                    Field::plain("time", DataType::Timestamp, false),
+                    Field::plain("value", DataType::Float64, false),
+                    Field::plain("job", DataType::Utf8, false),
+                ],
+                0,
+                vec![],
+            ),
+        );
+        let frontend = if sql {
+            FrontendInput::Sql { catalog: &catalog }
+        } else {
+            FrontendInput::Promql
+        };
+        crate::test_planning::plan(&workload, frontend, |capabilities| {
+            capabilities.raw_data_retained = false
+        })
     }
 
     /// The ingest engine executes the parallelism plan but checks it at

@@ -290,11 +290,11 @@ async fn an_unplanned_sql_query_is_forwarded() {
     let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
     let workload: asap_planner::PlanningWorkload =
         serde_json::from_str(&read("absolute-bound.json")).unwrap();
-    let inputs = asap_parallelism_planner::DeploymentInputs {
+    let inputs = asap_data_plane_server::planning::DeploymentInputs {
         sql_tables: serde_json::from_str(&read("tables.json")).unwrap(),
-        ..asap_parallelism_planner::DeploymentInputs::default()
+        ..asap_data_plane_server::planning::DeploymentInputs::default()
     };
-    let (plan, _) = asap_parallelism_planner::plan_workload(&workload, &inputs).unwrap();
+    let (plan, _) = asap_data_plane_server::planning::plan_workload(&workload, &inputs).unwrap();
     let received = Received::default();
     let url = upstream(received.clone()).await;
     let timeout = Duration::from_secs(5);

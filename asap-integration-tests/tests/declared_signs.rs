@@ -12,6 +12,7 @@ mod common;
 
 use std::sync::Arc;
 
+use asap_data_plane_server::planning::{plan_workload, DeploymentInputs};
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_file::ingest_file;
 use asap_ingest_otlp::proto::collector::metrics::v1::{
@@ -21,7 +22,6 @@ use asap_ingest_otlp::proto::metrics::v1::{
     metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
 };
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries, WriteRequest};
-use asap_parallelism_planner::{plan_workload, DeploymentInputs};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};

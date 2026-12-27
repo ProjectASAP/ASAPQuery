@@ -61,6 +61,30 @@ pub asap_data_plane_server::engine::ServerThreads::ingest: u32
 pub asap_data_plane_server::engine::ServerThreads::query: u32
 impl asap_data_plane_server::engine::ServerThreads
 pub fn asap_data_plane_server::engine::ServerThreads::defaults_for_cores(u32) -> Self
+pub mod asap_data_plane_server::planning
+pub use asap_data_plane_server::planning::backend_capabilities
+pub enum asap_data_plane_server::planning::PlanError
+pub asap_data_plane_server::planning::PlanError::File
+pub asap_data_plane_server::planning::PlanError::File::message: alloc::string::String
+pub asap_data_plane_server::planning::PlanError::File::path: alloc::string::String
+pub asap_data_plane_server::planning::PlanError::InvalidPlan(asap_types::plan::installable_plan::InstallablePlanError)
+pub asap_data_plane_server::planning::PlanError::NotExecutable(alloc::string::String)
+pub asap_data_plane_server::planning::PlanError::Planning(asap_planner::PlanError)
+pub struct asap_data_plane_server::planning::DeploymentInputs
+pub asap_data_plane_server::planning::DeploymentInputs::cost_inputs: asap_cost::model::CostInputs
+pub asap_data_plane_server::planning::DeploymentInputs::deployment_capabilities: asap_types::deployment_capabilities::DeploymentCapabilities
+pub asap_data_plane_server::planning::DeploymentInputs::ignore_accuracy_guarantees: bool
+pub asap_data_plane_server::planning::DeploymentInputs::sql_tables: alloc::vec::Vec<asap_data_plane_server::planning::SqlTable>
+impl core::default::Default for asap_data_plane_server::planning::DeploymentInputs
+pub fn asap_data_plane_server::planning::DeploymentInputs::default() -> Self
+pub struct asap_data_plane_server::planning::SqlTable
+pub asap_data_plane_server::planning::SqlTable::label_columns: alloc::vec::Vec<alloc::string::String>
+pub asap_data_plane_server::planning::SqlTable::name: alloc::string::String
+pub asap_data_plane_server::planning::SqlTable::time_column: alloc::string::String
+pub fn asap_data_plane_server::planning::load_plan(&std::path::Path) -> core::result::Result<asap_types::plan::installable_plan::InstallablePlan, asap_data_plane_server::planning::PlanError>
+pub fn asap_data_plane_server::planning::plan_workload(&asap_types::workload::planning::PlanningWorkload, &asap_data_plane_server::planning::DeploymentInputs) -> core::result::Result<(asap_types::plan::installable_plan::InstallablePlan, asap_planner::installable::SelectedPlanReport), asap_data_plane_server::planning::PlanError>
+pub fn asap_data_plane_server::planning::save_plan(&asap_types::plan::installable_plan::InstallablePlan, &std::path::Path) -> core::result::Result<(), asap_data_plane_server::planning::PlanError>
+pub fn asap_data_plane_server::planning::save_report(&asap_planner::installable::SelectedPlanReport, &std::path::Path) -> core::result::Result<(), asap_data_plane_server::planning::PlanError>
 pub mod asap_data_plane_server::server_args
 pub enum asap_data_plane_server::server_args::IngestFileFormat
 pub asap_data_plane_server::server_args::IngestFileFormat::Csv
