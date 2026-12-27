@@ -26,7 +26,7 @@ use crate::ir::schema::ColumnId;
 #[serde(deny_unknown_fields)]
 pub struct SelectionBox {
     #[serde(with = "columns_as_list")]
-    pub columns: BTreeMap<SourceColumn, Constraint>,
+    pub(crate) columns: BTreeMap<SourceColumn, Constraint>,
 }
 
 /// `SelectionBox::columns` as a list of `{column, constraint}`.
@@ -444,7 +444,8 @@ impl Constraint {
 }
 
 impl SelectionBox {
-    #[cfg(any(test, feature = "test-support"))]
+    /// The box of the per-column constraints `columns`; the memo builds
+    /// coverage selections with it.
     pub fn new(columns: BTreeMap<SourceColumn, Constraint>) -> Self {
         Self { columns }
     }

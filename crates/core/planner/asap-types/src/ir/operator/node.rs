@@ -360,16 +360,6 @@ impl<I: OperatorInput> Operator<I> {
             Operator::ASAP(op) => op.validate_inputs(),
         }
     }
-
-    /// Whether two equal copies of this operator over the same inputs return
-    /// the same rows, so they may be one group: an ASAP operator, or a
-    /// non-ASAP one [`NonASAPOp::is_shareable_when_equal`].
-    pub fn is_shareable_when_equal(&self) -> bool {
-        match self {
-            Operator::NonASAP(op) => op.is_shareable_when_equal(),
-            Operator::ASAP(_) => true,
-        }
-    }
 }
 
 /// A node of the logical DAG. Nodes are immutable and shared through `Rc`;
@@ -566,6 +556,8 @@ impl OperatorNode {
 /// `Slot` holds, or the rows of a free variable relation of `schema`. A free variable's
 /// declared domain must be of this kind (`MemoGroupError::FreeVariableKindMismatch`).
 #[derive(Debug, Clone, Copy, PartialEq)]
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub enum FreeVariableUse<'a> {
     WindowRange,
     Reduction,
@@ -592,6 +584,8 @@ impl<C> Operator<C> {
     }
 
     /// Each free variable this operator's own arguments read, with what it fills.
+    // Public only for the planner's memo (asap-memo); not part of the contract.
+    #[doc(hidden)]
     pub fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
         use NonASAPOp::*;
         let Operator::NonASAP(op) = self else {

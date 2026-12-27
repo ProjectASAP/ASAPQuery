@@ -22,6 +22,8 @@ use crate::ir::SchemaDerivationError;
 /// `[InputColumn(job), Measure { index: 0, input_column: Some(value) }]`. The one layout the output schema
 /// ([`aggregate_output_schema`]) and the group properties read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub enum OutputColumnSource {
     InputColumn(ColumnId),
     Measure {
@@ -106,6 +108,8 @@ pub fn aggregate_output_schema(
 
 /// [`aggregate_output_schema`] and where each of its columns comes from
 /// ([`OutputColumnSource`]), in one pass.
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub fn aggregate_output(
     in_schema: &Schema,
     reduction: &Reduction,

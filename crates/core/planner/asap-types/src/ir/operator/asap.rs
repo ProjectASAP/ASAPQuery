@@ -914,6 +914,8 @@ fn rolled_up_build<I: OperatorInput>(
 /// of its columns comes from: the reduction's output columns, its one
 /// measure's value column replaced by the state
 /// (`OutputColumnSource::Measure`).
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub fn summary_agg_layout(
     child: &Schema,
     summary_type: &FieldDataType,
@@ -983,6 +985,8 @@ fn chain_schema(
 /// `CounterReadout::Rate` computes `Aggregate(Rate)` over `m[5m]`.
 ///
 /// [`ExactKind::measure`]: crate::summary_type::ExactKind::measure
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub fn finalized_aggregate<J: OperatorInput>(
     build: &ASAPOp<J>,
     counter_readout: Option<CounterReadout>,

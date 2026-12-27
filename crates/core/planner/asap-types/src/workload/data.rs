@@ -306,6 +306,8 @@ impl SourceFacts {
     /// either alone when the other is unknown; `None` when neither is
     /// declared. Example: 6 groups of rows sampled every minute hold at
     /// most 6 × 16 = 96 rows in 15 minutes.
+    // Public only for the planner's memo (asap-memo); not part of the contract.
+    #[doc(hidden)]
     pub fn max_rows_in_window(&self, window_ms: u64) -> Option<u64> {
         let by_rate = self
             .series_count

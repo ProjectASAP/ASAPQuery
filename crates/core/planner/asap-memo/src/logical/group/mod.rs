@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod aggregate_coverage;
 mod column_properties;
+mod shareable;
 
 pub use aggregate_coverage::{AggregateCoverage, AggregateDefinition, CoverageError};
 pub use column_properties::ColumnLineage;
 
 use aggregate_coverage::aggregate_coverage;
 use column_properties::column_lineage_and_signs;
+use shareable::shareable_when_equal;
 
 use crate::{CandidateForMemoGroup, Memo};
 use asap_types::ir::operator::arguments::{AtModifier, Source, TimeShift};
@@ -267,7 +269,7 @@ pub(super) fn derive_group_properties(
         schema,
         result_kind: operator.output_kind(),
         aggregate_coverage,
-        shareable_when_equal: operator.is_shareable_when_equal(),
+        shareable_when_equal: shareable_when_equal(&operator),
         scanned_sources: operator.scanned_sources(),
         reads_free_variables,
         binding_time,

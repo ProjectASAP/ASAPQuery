@@ -23,7 +23,9 @@
 //!   facade; they may depend on the shared crates, asap-memo included;
 //! - **asap-memo** (the memo and the types one stage hands the next, the
 //!   planner's internal working state; Stage 0 is its `Memo::from_queries`)
-//!   depends only on asap-types;
+//!   depends only on asap-types, and its tests never call a stage crate, the
+//!   shared models or the facade; the frontends never depend on it, in tests
+//!   either (they lower queries before the memo exists);
 //! - **asap-accuracy** and **asap-cost** depend only on asap-types and
 //!   asap-memo;
 //! - **asap-types** depends on no workspace crate;
@@ -235,6 +237,10 @@ fn role_of(name: &str) -> Option<Role> {
 /// `[dev-dependencies]` edge.
 fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'static str> {
     match (from.1.is_planner(), to.1.is_planner()) {
+        (true, true) if from.0.starts_with("asap-frontend-") && to.1 == Role::PlannerMemo => Some(
+            "the frontends never use asap-memo, in tests either: they lower queries before \
+             the memo exists",
+        ),
         (true, true) => planner_rule_violated(from.1, to.1, dev),
         (true, false) => Some(
             "the planner stays a standalone library: no crate under crates/core/planner \
@@ -265,6 +271,9 @@ fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str
                 "asap-executor never uses asap-memo, the planner's working state, in tests \
                  either",
             ),
+            (PlannerMemo, PlannerStage | PlannerSharedModel | PlannerFacade) => {
+                Some("asap-memo's tests never call a stage crate, the shared models or the facade")
+            }
             _ => None,
         };
     }
@@ -1187,8 +1196,9 @@ fn checker_ignores_external_crates_and_non_stage_planner_dev_dependencies() {
     assert!(crate_graph_violations(&metadata, &[]).is_empty());
 }
 
-/// The memo is shared by the stage crates and the models, depends only on
-/// asap-types, and the executor never uses it, in tests either.
+/// The memo is shared by the stage crates (not the frontends) and the
+/// models and depends only on asap-types, in tests too; the executor never
+/// uses it, in tests either.
 #[test]
 fn checker_keeps_the_memo_inside_planning() {
     let metadata = serde_json::json!({"packages": [
@@ -1198,10 +1208,16 @@ fn checker_keeps_the_memo_inside_planning() {
         package("asap-stage3-plan-selection", &["asap-types", "asap-memo"], &["asap-memo"]),
         package("asap-cost", &["asap-types", "asap-memo"], &[]),
         package("asap-planner", &["asap-memo", "asap-stage3-plan-selection"], &[]),
-        // Forbidden: the memo on a stage crate; the executor on the memo,
-        // in tests too.
-        package("asap-memo", &["asap-types", "asap-stage3-plan-selection"], &[]),
+        // Forbidden: the memo on a stage crate, its tests on a stage crate,
+        // a model and the facade; the executor on the memo, in tests too; a
+        // frontend on the memo, in tests too.
+        package(
+            "asap-memo",
+            &["asap-types", "asap-stage3-plan-selection"],
+            &["asap-stage3-plan-selection", "asap-cost", "asap-planner"],
+        ),
         package("asap-executor", &["asap-types", "asap-memo"], &["asap-memo"]),
+        package("asap-frontend-promql", &["asap-types", "asap-memo"], &["asap-memo"]),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
@@ -1209,11 +1225,26 @@ fn checker_keeps_the_memo_inside_planning() {
             "forbidden [dependencies] edge asap-memo -> asap-stage3-plan-selection: \
              asap-memo depends only on asap-types"
                 .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-stage3-plan-selection: \
+             asap-memo's tests never call a stage crate, the shared models or the facade"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-cost: asap-memo's tests \
+             never call a stage crate, the shared models or the facade"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-planner: asap-memo's tests \
+             never call a stage crate, the shared models or the facade"
+                .to_string(),
             "forbidden [dependencies] edge asap-executor -> asap-memo: asap-executor depends \
              only on asap-types"
                 .to_string(),
             "forbidden [dev-dependencies] edge asap-executor -> asap-memo: asap-executor never \
              uses asap-memo, the planner's working state, in tests either"
+                .to_string(),
+            "forbidden [dependencies] edge asap-frontend-promql -> asap-memo: the frontends \
+             never use asap-memo, in tests either: they lower queries before the memo exists"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-frontend-promql -> asap-memo: the frontends \
+             never use asap-memo, in tests either: they lower queries before the memo exists"
                 .to_string(),
         ]
     );

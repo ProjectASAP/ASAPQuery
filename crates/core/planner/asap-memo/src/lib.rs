@@ -19,7 +19,9 @@
 //! The plan-level properties a candidate carries and the plan keeps
 //! (`Lifetime`, `StorageMedium`, `PhysicalProperties`, `LogicalProperties`,
 //! `EvaluationGrid`, `ValueSign`, `PhysicalCandidateId`) are in
-//! [`asap_types::plan`]: the executor and the data plane read them too.
+//! [`asap_types::plan`], because other components read them too: the
+//! executor reads `Lifetime`, `StorageMedium` and `PhysicalProperties`, and
+//! the data plane reads `Lifetime` and `ValueSign`.
 
 mod free_variable_serving;
 mod logical;

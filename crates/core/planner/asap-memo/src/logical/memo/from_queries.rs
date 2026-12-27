@@ -17,8 +17,9 @@ use asap_types::workload::{DataWorkload, FreeVariable};
 impl Memo {
     /// Stage 0, the copy-in: the memo groups of the workload's query
     /// roots, query `i` being `roots[i]` with accuracy target
-    /// `accuracy_targets[i]` (`None`: none), every group without candidates. Each query is added with its
-    /// $n_q$, the number of values one evaluation returns, which `data` bounds
+    /// `accuracy_targets[i]` (`None`: none), every group without
+    /// candidates. Each query is added with its $n_q$, the number of values
+    /// one evaluation returns, which `data` bounds
     /// ([`values_per_result`], from the memo's bound on the root group's
     /// values, `Memo::max_values_per_evaluation`); a `Scan`'s column signs are
     /// the ones `data` declares, which the memo holds (`Memo::new`). Fails

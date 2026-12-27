@@ -575,9 +575,7 @@ pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core:
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::validate_inputs(&self) -> core::result::Result<(), asap_types::ir::schema::error::SchemaDerivationError>
 pub const asap_types::ir::operator::asap::UNIMPLEMENTED_ASAP_OP: &str
 pub fn asap_types::ir::operator::asap::evaluated_rows_kind<I: asap_types::ir::operator::input::OperatorInput>(&I) -> asap_types::ir::operator::node::OperatorResultKind
-pub fn asap_types::ir::operator::asap::finalized_aggregate<J: asap_types::ir::operator::input::OperatorInput>(&asap_types::ir::operator::asap::ASAPOp<J>, core::option::Option<asap_types::summary_type::CounterReadout>) -> core::result::Result<core::option::Option<asap_types::ir::operator::non_asap::NonASAPOp<J>>, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::asap::selected_from<I: asap_types::ir::operator::input::OperatorInput>(&I) -> core::option::Option<I>
-pub fn asap_types::ir::operator::asap::summary_agg_layout(&asap_types::ir::schema::Schema, &asap_types::ir::schema::FieldDataType, &asap_types::ir::operator::arguments::Reduction) -> core::result::Result<(asap_types::ir::schema::Schema, alloc::vec::Vec<asap_types::ir::schema::aggregate_schema::OutputColumnSource>), asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::asap::summary_build<I: asap_types::ir::operator::input::OperatorInput>(&I) -> core::option::Option<asap_types::ir::operator::asap::ASAPOp<I>>
 pub fn asap_types::ir::operator::asap::summary_type_of_operator<I>(&asap_types::ir::operator::node::Operator<I>) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub mod asap_types::ir::operator::free_variable_join
@@ -589,18 +587,6 @@ pub asap_types::ir::operator::free_variable_join::FreeVariableJoin::right: &'a C
 pub fn asap_types::ir::operator::free_variable_join::free_variable_join_commutes_with_window<C>(&asap_types::ir::scalar::ScalarExpr<C>, &asap_types::ir::schema::Schema, asap_types::ir::operator::non_asap::TimeRangeKind) -> bool
 pub fn asap_types::ir::operator::free_variable_join::free_variable_key_columns<C>(&asap_types::ir::scalar::ScalarExpr<C>, usize) -> alloc::vec::Vec<(asap_types::ir::schema::ColumnId, asap_types::ir::schema::ColumnId)>
 pub mod asap_types::ir::operator::input
-pub enum asap_types::ir::operator::input::InputOrTemporaryBuild<I>
-pub asap_types::ir::operator::input::InputOrTemporaryBuild::Input(I)
-pub asap_types::ir::operator::input::InputOrTemporaryBuild::TemporaryBuild(alloc::rcs::rc::Rc<asap_types::ir::operator::input::TemporaryBuild<I>>)
-impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::input::InputOrTemporaryBuild<I>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::build(asap_types::ir::operator::non_asap::NonASAPOp<asap_types::ir::operator::input::InputOrTemporaryBuild<I>>) -> core::result::Result<Self, asap_types::ir::schema::error::SchemaDerivationError>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::with_schema(asap_types::ir::operator::node::Operator<asap_types::ir::operator::input::InputOrTemporaryBuild<I>>, asap_types::ir::schema::Schema) -> Self
-impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::input::OperatorInput for asap_types::ir::operator::input::InputOrTemporaryBuild<I>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::operator(&self) -> asap_types::ir::operator::node::Operator<Self>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::result_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::schema(&self) -> &asap_types::ir::schema::Schema
-pub struct asap_types::ir::operator::input::TemporaryBuild<I>
 pub trait asap_types::ir::operator::input::OperatorInput: core::marker::Sized + core::clone::Clone
 pub fn asap_types::ir::operator::input::OperatorInput::operator(&self) -> asap_types::ir::operator::node::Operator<Self>
 pub fn asap_types::ir::operator::input::OperatorInput::readout_value(&self) -> asap_types::summary_type::ReadoutValue
@@ -613,11 +599,6 @@ pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::readout
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::result_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::schema(&self) -> &asap_types::ir::schema::Schema
-impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::input::OperatorInput for asap_types::ir::operator::input::InputOrTemporaryBuild<I>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::operator(&self) -> asap_types::ir::operator::node::Operator<Self>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::result_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
-pub fn asap_types::ir::operator::input::InputOrTemporaryBuild<I>::schema(&self) -> &asap_types::ir::schema::Schema
 pub mod asap_types::ir::operator::kind
 pub enum asap_types::ir::operator::kind::OperatorKind
 pub asap_types::ir::operator::kind::OperatorKind::Aggregate
@@ -732,13 +713,6 @@ pub asap_types::ir::operator::mergeability::PartitionKey::BySeries
 pub asap_types::ir::operator::mergeability::PartitionKey::ByTime
 pub fn asap_types::ir::operator::mergeability::mergeability<C>(&asap_types::ir::operator::node::Operator<C>, &asap_types::ir::schema::Schema, asap_types::ir::operator::mergeability::PartitionKey) -> asap_types::ir::operator::mergeability::Mergeability
 pub mod asap_types::ir::operator::node
-pub enum asap_types::ir::operator::node::FreeVariableUse<'a>
-pub asap_types::ir::operator::node::FreeVariableUse::Measure
-pub asap_types::ir::operator::node::FreeVariableUse::QuantileLevel
-pub asap_types::ir::operator::node::FreeVariableUse::Reduction
-pub asap_types::ir::operator::node::FreeVariableUse::Relation(&'a asap_types::ir::schema::Schema)
-pub asap_types::ir::operator::node::FreeVariableUse::RowCount
-pub asap_types::ir::operator::node::FreeVariableUse::WindowRange
 pub enum asap_types::ir::operator::node::Operator<C>
 pub asap_types::ir::operator::node::Operator::ASAP(asap_types::ir::operator::asap::ASAPOp<C>)
 pub asap_types::ir::operator::node::Operator::NonASAP(asap_types::ir::operator::non_asap::NonASAPOp<C>)
@@ -752,12 +726,10 @@ pub fn asap_types::ir::operator::node::Operator<C>::map_children<D>(&self, impl 
 pub fn asap_types::ir::operator::node::Operator<C>::reads_input_off_the_grid(&self, usize) -> bool
 pub fn asap_types::ir::operator::node::Operator<C>::request_anchor(&self) -> core::option::Option<asap_types::ir::operator::arguments::TimeShift>
 impl<C> asap_types::ir::operator::node::Operator<C>
-pub fn asap_types::ir::operator::node::Operator<C>::free_variable_uses(&self) -> alloc::vec::Vec<(&asap_types::ir::free_variable::FreeVariableId, asap_types::ir::operator::node::FreeVariableUse<'_>)>
-pub fn asap_types::ir::operator::node::Operator<C>::own_free_variables(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::free_variable::FreeVariableId>
-impl<C> asap_types::ir::operator::node::Operator<C>
 pub fn asap_types::ir::operator::node::Operator<C>::is_free_variable_relation(&self) -> bool
+impl<C> asap_types::ir::operator::node::Operator<C>
+pub fn asap_types::ir::operator::node::Operator<C>::own_free_variables(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::free_variable::FreeVariableId>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::node::Operator<I>
-pub fn asap_types::ir::operator::node::Operator<I>::is_shareable_when_equal(&self) -> bool
 pub fn asap_types::ir::operator::node::Operator<I>::output_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn asap_types::ir::operator::node::Operator<I>::output_schema(&self) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::node::Operator<I>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
@@ -883,7 +855,6 @@ impl<C> asap_types::ir::operator::non_asap::NonASAPOp<C>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<C>::map_children<D>(&self, impl core::ops::function::FnMut(&C) -> D) -> asap_types::ir::operator::non_asap::NonASAPOp<D>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<C>::scalar_exprs(&self) -> alloc::vec::Vec<&asap_types::ir::scalar::ScalarExpr<C>>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::non_asap::NonASAPOp<I>
-pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::is_shareable_when_equal(&self) -> bool
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::output_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::output_schema(&self) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::validate_inputs(&self) -> core::result::Result<(), asap_types::ir::schema::error::SchemaDerivationError>
@@ -896,7 +867,6 @@ pub asap_types::ir::operator::non_asap::BinaryOperator::checked_relative_divisio
 pub asap_types::ir::operator::non_asap::BinaryOperator::kind: asap_types::ir::operator::arguments::BinaryOpKind
 pub asap_types::ir::operator::non_asap::BinaryOperator::vector_match: core::option::Option<asap_types::ir::operator::arguments::VectorMatch>
 pub fn asap_types::ir::operator::non_asap::any_measure_filtered<C>(&[core::option::Option<asap_types::ir::scalar::Predicate<C>>]) -> bool
-pub fn asap_types::ir::operator::non_asap::measure_values(&[asap_types::ir::free_variable::Slot<asap_types::ir::operator::agg_intent::AggIntent>]) -> core::result::Result<alloc::vec::Vec<asap_types::ir::operator::agg_intent::AggIntent>, &asap_types::ir::free_variable::FreeVariableId>
 pub mod asap_types::ir::operator::parallel_execution
 pub fn asap_types::ir::operator::parallel_execution::carries_state_across_windows<C>(&asap_types::ir::operator::node::Operator<C>) -> bool
 pub fn asap_types::ir::operator::parallel_execution::computes_each_series_alone<C>(&asap_types::ir::operator::node::Operator<C>, &asap_types::ir::schema::Schema) -> bool
@@ -1310,10 +1280,10 @@ pub enum asap_types::ir::properties::selection::IntervalConstraintLimit
 pub asap_types::ir::properties::selection::IntervalConstraintLimit::EvaluationTimePlusMs(i64)
 pub asap_types::ir::properties::selection::IntervalConstraintLimit::FixedValue(asap_types::ir::scalar::expr_ir::ScalarValue)
 pub struct asap_types::ir::properties::selection::SelectionBox
-pub asap_types::ir::properties::selection::SelectionBox::columns: alloc::collections::btree::map::BTreeMap<asap_types::ir::operator::arguments::SourceColumn, asap_types::ir::properties::selection::Constraint>
 impl asap_types::ir::properties::selection::SelectionBox
 pub fn asap_types::ir::properties::selection::SelectionBox::columns(&self) -> &alloc::collections::btree::map::BTreeMap<asap_types::ir::operator::arguments::SourceColumn, asap_types::ir::properties::selection::Constraint>
 pub fn asap_types::ir::properties::selection::SelectionBox::disjoint(&self, &Self) -> bool
+pub fn asap_types::ir::properties::selection::SelectionBox::new(alloc::collections::btree::map::BTreeMap<asap_types::ir::operator::arguments::SourceColumn, asap_types::ir::properties::selection::Constraint>) -> Self
 pub fn asap_types::ir::properties::selection::constraint_of<C>(&asap_types::ir::scalar::ScalarExpr<C>) -> core::option::Option<(asap_types::ir::schema::ColumnId, asap_types::ir::properties::selection::Constraint)>
 pub fn asap_types::ir::properties::selection::union(alloc::vec::Vec<asap_types::ir::properties::selection::SelectionBox>) -> alloc::vec::Vec<asap_types::ir::properties::selection::SelectionBox>
 pub enum asap_types::ir::properties::DataPrimitive
@@ -1536,13 +1506,6 @@ pub fn asap_types::ir::scalar::resolve_column_ref(&asap_types::ir::scalar::expr_
 pub fn asap_types::ir::scalar::struct_field_type<C: asap_types::ir::operator::input::OperatorInput>(&[asap_types::ir::scalar::ScalarExpr<C>], &asap_types::ir::schema::Schema) -> core::result::Result<(asap_types::ir::schema::DataType, bool), alloc::string::String>
 pub mod asap_types::ir::schema
 pub mod asap_types::ir::schema::aggregate_schema
-pub enum asap_types::ir::schema::aggregate_schema::OutputColumnSource
-pub asap_types::ir::schema::aggregate_schema::OutputColumnSource::ComputedLabel
-pub asap_types::ir::schema::aggregate_schema::OutputColumnSource::InputColumn(asap_types::ir::schema::ColumnId)
-pub asap_types::ir::schema::aggregate_schema::OutputColumnSource::Measure
-pub asap_types::ir::schema::aggregate_schema::OutputColumnSource::Measure::index: usize
-pub asap_types::ir::schema::aggregate_schema::OutputColumnSource::Measure::input_column: core::option::Option<asap_types::ir::schema::ColumnId>
-pub fn asap_types::ir::schema::aggregate_schema::aggregate_output(&asap_types::ir::schema::Schema, &asap_types::ir::operator::arguments::Reduction, &[asap_types::ir::operator::agg_intent::AggIntent], &[alloc::string::String]) -> core::result::Result<(asap_types::ir::schema::Schema, alloc::vec::Vec<asap_types::ir::schema::aggregate_schema::OutputColumnSource>), asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::schema::aggregate_schema::aggregate_output_schema(&asap_types::ir::schema::Schema, &asap_types::ir::operator::arguments::Reduction, &[asap_types::ir::operator::agg_intent::AggIntent], &[alloc::string::String]) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::schema::aggregate_schema::without_kept_columns(&asap_types::ir::schema::Schema, &[asap_types::ir::schema::ColumnId]) -> alloc::vec::Vec<asap_types::ir::schema::ColumnId>
 pub mod asap_types::ir::schema::error
@@ -1564,7 +1527,6 @@ pub mod asap_types::ir::schema::topk
 pub fn asap_types::ir::schema::topk::ranked_column<I: asap_types::ir::operator::input::OperatorInput>(&I) -> core::result::Result<asap_types::ir::schema::ColumnId, asap_types::ir::scalar::column_resolution::ResolveError>
 pub fn asap_types::ir::schema::topk::ranked_row_projection<I: asap_types::ir::operator::input::OperatorInput>(&I, &asap_types::ir::operator::arguments::Reduction, &str) -> core::result::Result<alloc::vec::Vec<asap_types::ir::scalar::ProjectItem<I>>, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::schema::topk::series_identity_item(&asap_types::ir::schema::Schema, &[asap_types::ir::schema::ColumnId]) -> asap_types::summary_type::SummaryInputExpr
-pub fn asap_types::ir::schema::topk::topk_output_name(&asap_types::ir::free_variable::Slot<usize>, &[alloc::string::String]) -> alloc::string::String
 pub enum asap_types::ir::schema::DataType
 pub asap_types::ir::schema::DataType::Bool
 pub asap_types::ir::schema::DataType::Date
@@ -1785,7 +1747,6 @@ impl<C> asap_types::ir::operator::non_asap::NonASAPOp<C>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<C>::map_children<D>(&self, impl core::ops::function::FnMut(&C) -> D) -> asap_types::ir::operator::non_asap::NonASAPOp<D>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<C>::scalar_exprs(&self) -> alloc::vec::Vec<&asap_types::ir::scalar::ScalarExpr<C>>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::non_asap::NonASAPOp<I>
-pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::is_shareable_when_equal(&self) -> bool
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::output_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::output_schema(&self) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::non_asap::NonASAPOp<I>::validate_inputs(&self) -> core::result::Result<(), asap_types::ir::schema::error::SchemaDerivationError>
@@ -1802,12 +1763,10 @@ pub fn asap_types::ir::operator::node::Operator<C>::map_children<D>(&self, impl 
 pub fn asap_types::ir::operator::node::Operator<C>::reads_input_off_the_grid(&self, usize) -> bool
 pub fn asap_types::ir::operator::node::Operator<C>::request_anchor(&self) -> core::option::Option<asap_types::ir::operator::arguments::TimeShift>
 impl<C> asap_types::ir::operator::node::Operator<C>
-pub fn asap_types::ir::operator::node::Operator<C>::free_variable_uses(&self) -> alloc::vec::Vec<(&asap_types::ir::free_variable::FreeVariableId, asap_types::ir::operator::node::FreeVariableUse<'_>)>
-pub fn asap_types::ir::operator::node::Operator<C>::own_free_variables(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::free_variable::FreeVariableId>
-impl<C> asap_types::ir::operator::node::Operator<C>
 pub fn asap_types::ir::operator::node::Operator<C>::is_free_variable_relation(&self) -> bool
+impl<C> asap_types::ir::operator::node::Operator<C>
+pub fn asap_types::ir::operator::node::Operator<C>::own_free_variables(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::free_variable::FreeVariableId>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::node::Operator<I>
-pub fn asap_types::ir::operator::node::Operator<I>::is_shareable_when_equal(&self) -> bool
 pub fn asap_types::ir::operator::node::Operator<I>::output_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn asap_types::ir::operator::node::Operator<I>::output_schema(&self) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::operator::node::Operator<I>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
@@ -2195,7 +2154,7 @@ pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::output_state: asap
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::parameters: core::option::Option<asap_types::summary_type::SketchParams>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::payload: asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::retention_ms: core::option::Option<u64>
-pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
+pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::plan::PhysicalCandidateId>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::view_coverage: core::option::Option<asap_types::plan::physical_asap_dag::ViewCoverage>
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::is_view(&self) -> bool
@@ -2203,7 +2162,6 @@ pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::keeps_raw_rows_
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::retains_rows(&self) -> bool
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::producers(&self) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
-pub struct asap_types::plan::physical_asap_dag::PhysicalCandidateId(pub usize)
 pub struct asap_types::plan::physical_asap_dag::QueryRun
 pub asap_types::plan::physical_asap_dag::QueryRun::nodes: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
 pub asap_types::plan::physical_asap_dag::QueryRun::reads: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
@@ -2535,9 +2493,7 @@ pub mod asap_types::workload::bounds
 pub struct asap_types::workload::bounds::KeptValues
 pub asap_types::workload::bounds::KeptValues::distinct_value_count: u64
 pub asap_types::workload::bounds::KeptValues::row_share: f64
-pub fn asap_types::workload::bounds::declared_column_sign(core::option::Option<(&asap_types::workload::SourceFacts, core::option::Option<asap_types::workload::PrometheusMetricType>)>, &str) -> asap_types::plan::ValueSign
 pub fn asap_types::workload::bounds::declared_distinct_values(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload, &str) -> core::option::Option<u64>
-pub fn asap_types::workload::bounds::declared_max_distinct_per_evaluation<'a>(&alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::workload::SourceFacts>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> core::option::Option<u64>
 pub fn asap_types::workload::bounds::declared_non_negative(&asap_types::workload::DataWorkload, &str, &str) -> bool
 pub fn asap_types::workload::bounds::declared_series(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload) -> core::option::Option<u64>
 pub fn asap_types::workload::bounds::declared_sign(&asap_types::workload::DataWorkload, &str, &str) -> asap_types::plan::ValueSign
@@ -2547,7 +2503,6 @@ pub fn asap_types::workload::bounds::kept_series_share(&alloc::collections::btre
 pub fn asap_types::workload::bounds::samples_each_series_periodically(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload) -> bool
 pub fn asap_types::workload::bounds::scaled_at_least_one(u64, f64) -> u64
 pub fn asap_types::workload::bounds::series_read(&asap_types::ir::operator::query::QueryRoot, &asap_types::workload::DataWorkload) -> core::option::Option<u64>
-pub fn asap_types::workload::bounds::smaller_known(core::option::Option<u64>, core::option::Option<u64>) -> core::option::Option<u64>
 pub fn asap_types::workload::bounds::source_name(&asap_types::ir::operator::arguments::Source) -> &str
 pub fn asap_types::workload::bounds::source_rows_per_ms(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload) -> core::option::Option<f64>
 pub fn asap_types::workload::bounds::unchanged_source_columns<'a>(&'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode, &[(&'a asap_types::ir::schema::Schema, &alloc::collections::btree::set::BTreeSet<&'a str>)]) -> alloc::collections::btree::set::BTreeSet<&'a str>
@@ -2836,7 +2791,6 @@ pub asap_types::workload::SourceFacts::stream_norms: core::option::Option<asap_t
 pub asap_types::workload::SourceFacts::zipf_exponent_per_label: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
 impl asap_types::workload::SourceFacts
 pub fn asap_types::workload::SourceFacts::declared_distinct_combinations(&self, &[&str]) -> core::option::Option<u64>
-pub fn asap_types::workload::SourceFacts::max_rows_in_window(&self, u64) -> core::option::Option<u64>
 pub struct asap_types::workload::StreamNorms
 pub asap_types::workload::StreamNorms::l1: core::option::Option<f64>
 pub asap_types::workload::StreamNorms::l2: core::option::Option<f64>
@@ -2853,4 +2807,3 @@ pub const asap_types::workload::ONE_SECOND_MS: u64
 pub fn asap_types::workload::exclusive_choice_fraction(&[(core::option::Option<usize>, f64)]) -> f64
 pub fn asap_types::workload::greatest_common_divisor(u64, u64) -> u64
 pub fn asap_types::workload::least_common_multiple(u64, u64) -> u64
-pub fn asap_types::workload::series_facts<'a>(&'a alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::workload::SourceFacts>, &str) -> core::option::Option<(&'a asap_types::workload::SourceFacts, core::option::Option<asap_types::workload::PrometheusMetricType>)>

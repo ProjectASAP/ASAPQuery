@@ -71,6 +71,8 @@ impl OperatorInput for Rc<OperatorNode> {
 /// An input of a rule: a real input `I`, or a build the rule constructs
 /// only while it derives.
 #[derive(Clone)]
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub enum InputOrTemporaryBuild<I> {
     Input(I),
     TemporaryBuild(Rc<TemporaryBuild<I>>),
@@ -81,6 +83,8 @@ pub enum InputOrTemporaryBuild<I> {
 /// states stands for): an operator over `I`s with its derived schema and
 /// kind. Never stored in the memo. A rule never builds one over another
 /// rule's temporary build, so the type does not nest.
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
 pub struct TemporaryBuild<I> {
     operator: Operator<InputOrTemporaryBuild<I>>,
     schema: Schema,

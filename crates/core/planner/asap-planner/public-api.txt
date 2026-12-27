@@ -18,6 +18,7 @@ pub use asap_planner::ExceededLatencyTarget
 pub use asap_planner::ExclusionSource
 pub use asap_planner::ExecutionTiming
 pub use asap_planner::FinalResultsCache
+pub use asap_planner::FreeVariableServing
 pub use asap_planner::INSTALLABLE_PLAN_WIRE_VERSION
 pub use asap_planner::IngestParallelism
 pub use asap_planner::IngestTask
@@ -54,6 +55,7 @@ pub use asap_planner::RejectionCause
 pub use asap_planner::ResourceSpeed
 pub use asap_planner::ResourceUnitCost
 pub use asap_planner::RoleThreads
+pub use asap_planner::SearchSpacePruning
 pub use asap_planner::Selection
 pub use asap_planner::SelectionBox
 pub use asap_planner::SketchAlgorithm

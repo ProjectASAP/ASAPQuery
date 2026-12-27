@@ -390,9 +390,11 @@ fn narrowed_by<C>(
         let (column, constraint) = constraint_of(conjunct).ok_or(CoverageError::NoCoverage)?;
         let column = source_column(&lineage, column).ok_or(CoverageError::NoCoverage)?;
         for selection in &mut coverage.selection {
-            let combined = combined_with(selection.columns.get(&column), constraint.clone())
+            let combined = combined_with(selection.columns().get(&column), constraint.clone())
                 .ok_or(CoverageError::NoCoverage)?;
-            selection.columns.insert(column.clone(), combined);
+            let mut columns = selection.columns().clone();
+            columns.insert(column.clone(), combined);
+            *selection = SelectionBox::new(columns);
         }
     }
     Ok(coverage)
@@ -491,7 +493,7 @@ fn of_merge(
         // Consecutive windows of one series: disjoint on the timestamp column.
         MergeInputRule::DisjointInTime => time_column.is_some_and(|column| {
             matches!(
-                (a.columns.get(column), b.columns.get(column)),
+                (a.columns().get(column), b.columns().get(column)),
                 (Some(a), Some(b)) if a.disjoint(b)
             )
         }),
@@ -779,12 +781,12 @@ fn of_aggregate<'m>(
         None => Some(base_input.group_id),
     };
 
-    let selection = SelectionBox {
-        columns: lifted
+    let selection = SelectionBox::new(
+        lifted
             .into_iter()
             .filter_map(|(column, constraint)| Some((source_column(top, column)?, constraint)))
             .collect(),
-    };
+    );
     Ok(AggregateCoverage {
         definition: AggregateDefinition {
             input,
@@ -995,10 +997,10 @@ fn of_window_selection(
         .selection
         .iter()
         .map(|selection_box| {
-            let mut columns = selection_box.columns.clone();
+            let mut columns = selection_box.columns().clone();
             let combined = combined_with(columns.get(&time_column), constraint.clone())?;
             columns.insert(time_column.clone(), combined);
-            Some(SelectionBox { columns })
+            Some(SelectionBox::new(columns))
         })
         .collect();
     if let Some(selection) = selection {

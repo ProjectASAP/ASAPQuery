@@ -26,9 +26,7 @@ use asap_types::ir::schema::{ColumnId, DataType, FieldDataType, Schema};
 use asap_types::ir::QueryRoot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::summary_type::SketchStatistic;
-use asap_types::workload::bounds::{
-    declared_max_distinct_per_evaluation, smaller_known, source_name,
-};
+use asap_types::workload::bounds::source_name;
 use asap_types::workload::{
     series_facts, DataArrival, DataWorkload, FreeVariable, FreeVariableDomain, SourceFacts,
 };
@@ -505,7 +503,7 @@ impl Memo {
     /// rows counts in one evaluation: the sum of the bounds the data
     /// workload declares for the sources scanned below it
     /// (`GroupProperties::scanned_sources`,
-    /// [`declared_max_distinct_per_evaluation`]); `None` when one of them
+    /// `declared_max_distinct_per_evaluation`); `None` when one of them
     /// declares none.
     ///
     /// Example: `count(distinct user_id)` over `Scan events` with `events`
@@ -1003,6 +1001,35 @@ impl KeysOfValues {
             Self::PerSeries | Self::SourceColumns(_) => Self::PerSeries,
             Self::ComputedOrTime => Self::ComputedOrTime,
         }
+    }
+}
+
+/// The most distinct items one distinct-count summary over the sources
+/// `scanned` counts per evaluation: the sum of the bound each declares
+/// (`SourceFacts::max_distinct_per_evaluation`), each looked up as a
+/// PromQL selector reads it (`series_facts`: a histogram
+/// family `foo`'s bound covers `foo_bucket`, `foo_sum` and `foo_count`, as
+/// its `series_count` does). Unlike `declared_value_magnitude_range`,
+/// whose ranges differ between a family's series, a bound on the distinct
+/// items counted holds for each series of the family. `None` when one of
+/// them declares none, or the sum overflows. E.g. `events` bounded at
+/// 9,636 and `clicks` at 1,000 give 10,636.
+fn declared_max_distinct_per_evaluation<'a>(
+    sources: &BTreeMap<String, SourceFacts>,
+    scanned: impl IntoIterator<Item = &'a str>,
+) -> Option<u64> {
+    scanned.into_iter().try_fold(0u64, |total, source| {
+        let (facts, _) = series_facts(sources, source)?;
+        total.checked_add(facts.max_distinct_per_evaluation?)
+    })
+}
+
+/// The smaller of two upper bounds, either alone when the other is
+/// unknown: `(Some(300), Some(96))` gives 96, `(None, Some(96))` 96.
+fn smaller_known(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
     }
 }
 

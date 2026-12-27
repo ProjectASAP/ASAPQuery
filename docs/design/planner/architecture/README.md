@@ -34,7 +34,8 @@ flowchart TD
 frontend lowers it into one logical root, and hash-consing
 (`Memo::from_queries`) merges the roots' equal sub-expressions into memo groups.
 Its output is the `Memo` with no candidates (`PlanningRun::stage0_memo`,
-`RunUntil::Stage0`). The frontend crates and `stage0-memo` are its two steps.
+`RunUntil::Stage0`). The frontend crates and `Memo::from_queries` (in
+`asap-memo`) are its two steps.
 
 Stages 1 and 2 enumerate candidates without comparing them. Stage 3 rejects
 the candidates that miss a query's accuracy target or latency bound, whose
@@ -48,11 +49,11 @@ target.
 
 | Area | Main crate or module | Responsibility |
 |---|---|---|
-| Shared IR | `asap-types` | The unified operator IR (`ir`: one `OperatorNode` before and after ASAP optimization), schemas, workloads, guarantees, the types one stage hands the next (`stages`) and exported plan data (`plan`) |
+| Shared IR | `asap-types` | The unified operator IR (`ir`: one `OperatorNode` before and after ASAP optimization), schemas, workloads, guarantees and exported plan data (`plan`): the contract the executor and the data plane read too |
+| Planner memo | `asap-memo` | The memo and the types one stage hands the next (planner-internal; only planner crates depend on it); Stage 0 hash-consing is its `Memo::from_queries` |
 | Front-end common | `frontend-common` | Name-based `UnresolvedOp` tree shared by the front ends, and `resolve_root` into the operator IR |
 | Query frontends | `frontend-sql`, `frontend-promql`, `frontend-metricsql` | Stage 0, lowering: parse source languages and produce canonical Pre-ASAP queries |
 | Intent frontend | `frontend-sil` | Parse and check SIL intents (queries whose results bind the free variables of later queries, run in rounds); the planner facade (`asap_planner::intent`) lowers them to a SQL workload and plans it |
-| Stage 0 hash-consing | `stage0-memo` | Stage 0, hash-consing: the memo groups of the workload's query roots |
 | Logical ASAP-aware optimization | `stage1-pass1-per-computation-candidates`, `stage1-pass2-reuse-candidates` | Stage 1: per-computation candidates (Pass 1), ASAP-aware CSE (Pass 2) |
 | Physical ASAP-aware optimization | `stage2-physical-optimization` | Stage 2: each logical candidate's timing and lifetime, the physical edges and the pruned alternatives |
 | Plan selection | `stage3-plan-selection` | Stage 3: accuracy and latency checks, costing and selection; builds the selected `PhysicalASAPDAG` |
@@ -89,7 +90,7 @@ turn. The stage-boundary types are in `asap_memo`
 
 ```text
 Vec<QueryRoot>                                  frontends (Stage 0, lowering)
-  │ asap_memo::Memo::from_queries(roots, accuracy_targets, data)
+  │ asap_memo::Memo::from_queries(roots, accuracy_targets, data, free_variables)
   ▼
 Memo (MemoGroups, no candidates)                Stage 0, hash-consing
   │ asap_stage1_pass1_per_computation_candidates::pass1_memo(memo, exclusions)
