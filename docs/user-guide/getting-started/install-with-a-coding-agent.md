@@ -129,7 +129,9 @@ It asks two things first:
   it answers, and forwards those queries to it
   ([Two ways to run AsapDB](../two-ways-to-run.md)). With Docker, a
   Prometheus at `localhost` is reached from the container as
-  `host.docker.internal`, so it must listen on more than `127.0.0.1`.
+  `host.docker.internal` (only the hosts `localhost`, `127.0.0.1` and
+  `[::1]` are rewritten), so it must listen on more than `127.0.0.1`. If
+  the forwarded query fails, the script says so instead of finishing.
 
 Then it copies the quickstart's example workload, plans it with
 `asapdb-cli plan`, starts `asapdb-server`, sends synthetic samples and runs
@@ -141,22 +143,29 @@ minute of the first sample.
 
 What it does and does not do:
 
-- Asks before each step (`[Y/n]`); `--yes` accepts every default, for CI.
+- Asks before each step (`[Y/n]`); `--yes` takes every default, for CI,
+  and so never says yes to a question whose default is no.
   `--dry-run` prints the steps and commands without running them.
 - Never runs `sudo`. If Docker works only with `sudo`, it stops and says
   how to fix the permissions, or to use `--build source`.
 - Sends no telemetry. It does use the network: the build downloads crates
-  and git dependencies (source), or the Rust and Debian base images, their
-  apt packages and the crates (Docker); drop-in mode queries your
-  Prometheus. Nothing else leaves the machine.
+  and git dependencies (source), or the Rust and Debian base images, the
+  Dockerfile frontend, apt packages and the crates (Docker); drop-in mode
+  queries your Prometheus. Nothing else leaves the machine.
+- Checks first: free disk (3 GB for a source build; 8 GB where Docker
+  keeps its data), `cmake`, a C++ compiler, `make` and libclang, or
+  Docker without `sudo` and its buildx plugin, and that the port is free.
 - Writes only in a new directory, `.asapdb-quickstart/` in the repository
   root, and stops if it already exists, so it never overwrites a file (the
   plan, the server's views, the source build's `target/` unless
   `CARGO_TARGET_DIR` is set, and logs in `.asapdb-quickstart/logs/`), plus
   the server it starts. On failure it prints the last 40 lines of the
   failing step's log.
-- With Docker, if an image named `asapdb` exists, asks (defaulting to no)
-  whether to rebuild it; otherwise it uses that image.
+- With Docker, if an image named `asapdb` exists (for example one you
+  built following [Installation](installation.md)), asks, defaulting to
+  no, whether to rebuild it; otherwise it uses that image and leaves it in
+  place. With rootless Docker, it runs the containers as their default
+  user; otherwise as you, so the files they write are yours.
 - Leaves the server running on `127.0.0.1:8088` when it finishes. Pick
   another port with `--port`; use `--listen-host 0.0.0.0` when a
   Prometheus on another host sends it samples.
@@ -175,9 +184,17 @@ scripts/quickstart.sh --mode drop-in --prometheus-url http://localhost:9090
 scripts/quickstart.sh --uninstall
 ```
 
-It stops the server the script started and removes `.asapdb-quickstart/`.
-It then asks, defaulting to no, whether to remove the `asapdb` image too.
-Docker's build cache is left for `docker builder prune`.
+It stops only the server the script started (the recorded process, if it
+still serves this checkout's plan, or the container carrying this
+checkout's label) and removes `.asapdb-quickstart/`, with the source build
+in it. It removes the `asapdb` image only if the script built it; one it
+rebuilt in place of yours only if you say so; one it found and used, never.
+Without `.asapdb-quickstart/` it removes nothing.
+
+Left in place, as `--uninstall` prints: the crates the build downloaded
+into `~/.cargo` (about 0.75 GB), a `CARGO_TARGET_DIR` you set, and after a
+Docker build the Rust and Debian base images and the Dockerfile frontend
+(about 1 GB) in Docker's build cache, which `docker builder prune` removes.
 
 ## Next steps
 

@@ -5,6 +5,8 @@
 # scripts/ci/check_docker_context.py checks that the context keeps every
 # workspace source file.
 /target
+# scripts/quickstart.sh's state, with its source build's target/.
+/.asapdb-quickstart
 .git
 .worktrees
 eval

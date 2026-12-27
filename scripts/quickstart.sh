@@ -6,11 +6,14 @@
 #
 # Each step asks first. It never runs sudo and sends no telemetry. Network:
 # the build downloads crates and git dependencies (cargo), or the Rust and
-# Debian base images and their apt packages (docker build); drop-in mode
-# queries your Prometheus. Nothing else leaves the machine. It writes only
-# in a new directory, ./.asapdb-quickstart/ (repository root), and stops if
-# that exists, so it never overwrites a file; plus the server it starts.
-# --uninstall removes both.
+# Debian base images, the Dockerfile frontend and apt packages (docker
+# build); drop-in mode queries your Prometheus. Nothing else leaves the
+# machine. It writes only in a new directory, ./.asapdb-quickstart/
+# (repository root), and stops if that exists, so it never overwrites a
+# file; plus the server it starts and, with Docker, the asapdb image.
+# --uninstall removes those. It leaves the build's downloads: crates in
+# ~/.cargo (about 0.75 GB), and with Docker the base images and frontend
+# (about 1 GB) and the build cache (`docker builder prune` removes them).
 #
 # Portable to bash 3.2 (macOS): no associative arrays, no ${x,,}, no mapfile,
 # no `timeout`, and no empty-array expansions under `set -u`.
@@ -24,7 +27,8 @@ Builds AsapDB, plans the quickstart's example workload, serves it, sends
 synthetic samples and runs a query. Each step asks first. It writes only in
 a new ./.asapdb-quickstart/ and stops if that exists. Network: the build's
 downloads (crates, git dependencies, Docker base images) and, in drop-in
-mode, your Prometheus.
+mode, your Prometheus. --uninstall leaves those downloads: ~/.cargo, and
+Docker's base images and build cache.
 
 Options:
   --build docker|source   How to build AsapDB: a local Docker image named
@@ -38,24 +42,31 @@ Options:
   --port N                Port asapdb-server listens on (default 8088)
   --listen-host ADDR      Address it listens on (default 127.0.0.1; 0.0.0.0
                           lets a Prometheus on another host remote_write to it)
-  --yes                   Answer yes to every question (including rebuilding
-                          an existing asapdb image and, with --uninstall,
-                          removing it), with the defaults above for anything
-                          not given (for CI)
+  --yes                   Take the default answer of every question (yes,
+                          except never rebuilding or removing an asapdb image
+                          this script did not build), with the defaults above
+                          for anything not given (for CI)
   --dry-run               Print the steps and commands; run nothing
   --uninstall             Stop the server this script started and remove
-                          ./.asapdb-quickstart/ (and the asapdb image, after
-                          asking)
+                          ./.asapdb-quickstart/ and the asapdb image if this
+                          script built it
   -h, --help              Print this help
 EOF
 }
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [ ! -f "$ROOT/Cargo.toml" ] || [ ! -f "$ROOT/deployment/Dockerfile" ]; then
+  printf 'error: %s is not an ASAPQuery checkout\n' "$ROOT" >&2
+  exit 1
+fi
 STATE="$ROOT/.asapdb-quickstart"
 LOGS="$STATE/logs"
 STARTED="$STATE/started"
 IMAGE=asapdb
 CONTAINER=asapdb-quickstart
+# Set on the container, so --uninstall removes only one this checkout's
+# script started.
+LABEL="asapdb-quickstart.state=$STATE"
 WORKLOAD_SRC="$ROOT/docs/examples/planner-layering-example1.json"
 # A query of the example workload, which the plan answers once its first
 # windows close, and one outside it.
@@ -74,6 +85,8 @@ YES=0
 DRY_RUN=0
 UNINSTALL=0
 STEP_NO=0
+# Docker: run the containers as you (cleared for rootless Docker).
+USER_FLAG="--user=$(id -u):$(id -g)"
 
 die() {
   printf 'error: %s\n' "$*" >&2
@@ -115,13 +128,15 @@ CLIENT_HOST=$LISTEN_HOST
 [ "$LISTEN_HOST" = 0.0.0.0 ] && CLIENT_HOST=127.0.0.1
 BASE_URL="http://$CLIENT_HOST:$PORT"
 
-# ask QUESTION DEFAULT(Y|N): returns 0 for yes. --yes and --dry-run answer yes.
+# ask QUESTION DEFAULT(Y|N): returns 0 for yes. --yes and --dry-run take the
+# default, so they never say yes to a question whose default is no.
 ask() {
   local answer hint="[Y/n]"
   [ "$2" = N ] && hint="[y/N]"
   if [ "$YES" = 1 ] || [ "$DRY_RUN" = 1 ]; then
-    printf '%s %s yes\n' "$1" "$hint"
-    return 0
+    if [ "$2" = Y ]; then printf '%s %s yes\n' "$1" "$hint"; return 0; fi
+    printf '%s %s no\n' "$1" "$hint"
+    return 1
   fi
   printf '%s %s ' "$1" "$hint"
   read -r answer || die "no answer (stdin closed); rerun with --yes to accept the defaults"
@@ -232,6 +247,31 @@ EOF
   return 1
 }
 
+# need_free_gb DIR GB WHAT: stops unless DIR's file system has GB free.
+need_free_gb() {
+  local free_kb
+  free_kb=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }')
+  case "$free_kb" in ''|*[!0-9]*) printf 'note: could not read the free space of %s\n' "$1"; return 0 ;; esac
+  if [ "$free_kb" -lt $(($2 * 1024 * 1024)) ]; then
+    die "$((free_kb / 1024 / 1024)) GB free in $1, but $3 needs about $2 GB"
+  fi
+}
+
+# 0 when libclang is installed where clang-sys looks for it by default.
+libclang_found() {
+  local f
+  [ -n "${LIBCLANG_PATH:-}" ] && return 0
+  if [ "$(uname -s)" = Darwin ]; then
+    xcode-select -p >/dev/null 2>&1
+    return
+  fi
+  command -v llvm-config >/dev/null 2>&1 && return 0
+  for f in /usr/lib/libclang* /usr/lib64/libclang* /usr/lib/*/libclang* /usr/lib/llvm-*/lib/libclang*; do
+    [ -e "$f" ] && return 0
+  done
+  return 1
+}
+
 # 0 when nothing listens on $CLIENT_HOST:$PORT (curl: 7 = connection refused).
 port_free() {
   local rc=0
@@ -251,44 +291,62 @@ server_running() {
   return 1
 }
 
+LEFTOVERS='Left in place: crates downloaded to ~/.cargo (about 0.75 GB) and, after a
+Docker build, the rust and debian base images and the Dockerfile frontend
+(about 1 GB) in Docker'"'"'s build cache (docker builder prune removes them).'
+
+# 0 when PID is the asapdb-server this checkout's script started.
+our_server_pid() {
+  case "$(ps -p "$1" -o comm= 2>/dev/null)" in *asapdb-server*) ;; *) return 1 ;; esac
+  case "$(ps -p "$1" -o args= 2>/dev/null)" in *"$STATE/plan.json"*) return 0 ;; esac
+  return 1
+}
+
 uninstall() {
-  local pid container target i
-  printf 'Uninstall: stops the server this script started and removes %s\n' "${STATE#"$ROOT"/}/"
-  if [ ! -d "$STATE" ] && ! { command -v docker >/dev/null 2>&1 && docker inspect "$CONTAINER" >/dev/null 2>&1; }; then
-    printf 'Nothing to stop or remove: %s does not exist.\n' "${STATE#"$ROOT"/}/"
-  elif ask "Stop the server and remove ${STATE#"$ROOT"/}/?" Y; then
-    pid=$(recorded pid)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      case "$(ps -p "$pid" -o comm= 2>/dev/null)" in
-        *asapdb-server*)
-          print_cmd kill "$pid"
-          if [ "$DRY_RUN" = 0 ]; then
-            kill "$pid"
-            # asapdb-server syncs its views for up to --shutdown-timeout-seconds (20).
-            i=0
-            while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
-            if kill -0 "$pid" 2>/dev/null; then print_cmd kill -9 "$pid"; kill -9 "$pid"; fi
-          fi ;;
-        *) printf 'Process %s is no longer asapdb-server; left alone.\n' "$pid" ;;
-      esac
-    fi
-    container=$(recorded container)
-    [ -n "$container" ] || container=$CONTAINER
-    if command -v docker >/dev/null 2>&1 && docker inspect "$container" >/dev/null 2>&1; then
-      print_cmd docker rm -f "$container"
-      [ "$DRY_RUN" = 1 ] || docker rm -f "$container" >/dev/null
-    fi
-    target=$(recorded user_target_dir)
-    [ -z "$target" ] || printf 'Kept your CARGO_TARGET_DIR %s.\n' "$target"
-    print_cmd rm -rf "$STATE"
-    [ "$DRY_RUN" = 1 ] || rm -rf "$STATE"
+  local pid container image target i
+  if [ ! -d "$STATE" ]; then
+    printf 'Nothing to remove: %s does not exist, so this script started nothing here.\n' "${STATE#"$ROOT"/}/"
+    return 0
   fi
-  if command -v docker >/dev/null 2>&1 && docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    if ask "Also remove the local Docker image '$IMAGE'?" N; then
+  printf 'Uninstall: stops the server this script started and removes %s\n' "${STATE#"$ROOT"/}/"
+  ask "Stop the server and remove ${STATE#"$ROOT"/}/?" Y || return 0
+  # Read what was started before removing the record.
+  pid=$(recorded pid)
+  container=$(recorded container)
+  image=$(recorded image)
+  target=$(recorded user_target_dir)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    if our_server_pid "$pid"; then
+      print_cmd kill "$pid"
+      if [ "$DRY_RUN" = 0 ]; then
+        kill "$pid"
+        # asapdb-server syncs its views for up to --shutdown-timeout-seconds (20).
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+        if kill -0 "$pid" 2>/dev/null; then print_cmd kill -9 "$pid"; kill -9 "$pid"; fi
+      fi
+    else
+      printf 'Process %s is not the asapdb-server this script started; left alone.\n' "$pid"
+    fi
+  fi
+  if [ -n "$container" ] && command -v docker >/dev/null 2>&1 &&
+    [ "$(docker inspect -f '{{index .Config.Labels "asapdb-quickstart.state"}}' "$container" 2>/dev/null || true)" = "$STATE" ]; then
+    print_cmd docker rm -f "$container"
+    [ "$DRY_RUN" = 1 ] || docker rm -f "$container" >/dev/null
+  fi
+  print_cmd rm -rf "$STATE"
+  [ "$DRY_RUN" = 1 ] || rm -rf "$STATE"
+  [ -z "$target" ] || printf 'Kept your CARGO_TARGET_DIR %s.\n' "$target"
+  if [ -n "$image" ] && command -v docker >/dev/null 2>&1 && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    # An image this script built is removed by default; one it rebuilt in
+    # place of yours only when you say so.
+    if [ "$image" = built ] && ask "Remove the Docker image '$IMAGE' this script built?" Y ||
+      { [ "$image" = replaced ] && ask "Remove the Docker image '$IMAGE' (rebuilt by this script in place of yours)?" N; }; then
       print_cmd docker image rm "$IMAGE"
       [ "$DRY_RUN" = 1 ] || docker image rm "$IMAGE" >/dev/null
     fi
   fi
+  printf '%s\n' "$LEFTOVERS"
   printf 'Uninstall done.\n'
 }
 
@@ -332,13 +390,28 @@ if [ "$DRY_RUN" = 0 ]; then
     docker buildx version >/dev/null 2>&1 ||
       die "Docker's buildx plugin is missing, and deployment/Dockerfile needs BuildKit. Install it (https://docs.docker.com/go/buildx/), or build from source: scripts/quickstart.sh --build source"
     if docker inspect "$CONTAINER" >/dev/null 2>&1; then
-      die "a container named $CONTAINER exists; run scripts/quickstart.sh --uninstall first"
+      die "a container named $CONTAINER exists, which this script did not start from this checkout's state; remove it (docker rm -f $CONTAINER) or rename it"
+    fi
+    # Rootless Docker maps the container's root to you; elsewhere run as you
+    # so the files written in the mounted directory are yours.
+    case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+      *rootless*) USER_FLAG="" ;;
+      *) USER_FLAG="--user=$(id -u):$(id -g)" ;;
+    esac
+    docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+    if [ -n "$docker_root" ] && [ -d "$docker_root" ]; then
+      need_free_gb "$docker_root" 8 "the Docker build (base images, build cache, image)"
+    else
+      printf "note: Docker's data directory is not on this host's file system (Docker Desktop's VM?); its free space was not checked (the build needs about 8 GB)\n"
     fi
   else
     command -v cargo >/dev/null 2>&1 || die "cargo is not installed (https://rustup.rs), or use --build docker"
     command -v cmake >/dev/null 2>&1 || die "cmake is needed to build from source (see docs/user-guide/getting-started/installation.md)"
     command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1 ||
       die "a C++ compiler is needed to build from source (see docs/user-guide/getting-started/installation.md)"
+    command -v make >/dev/null 2>&1 || die "make is needed to build from source (see docs/user-guide/getting-started/installation.md)"
+    libclang_found || printf 'warning: libclang was not found (the build needs it for its HiGHS bindings; set LIBCLANG_PATH if it is installed elsewhere)\n'
+    need_free_gb "$ROOT" 3 "the release build"
   fi
   port_free || die "port $PORT on $CLIENT_HOST is in use; pick another with --port"
   if [ "$MODE" = drop-in ]; then
@@ -351,6 +424,27 @@ if [ "$DRY_RUN" = 0 ]; then
   fi
   mkdir "$STATE" "$LOGS"
 fi
+
+# container_url URL: URL as the container reaches it. A loopback host
+# (localhost, 127.0.0.1 or [::1], exactly) is this host, which the container
+# reaches as host.docker.internal; any other host is kept as given.
+container_url() {
+  local scheme rest hostport path host port
+  case "$1" in *://*) ;; *) printf '%s\n' "$1"; return ;; esac
+  scheme=${1%%://*}
+  rest=${1#*://}
+  hostport=${rest%%/*}
+  path=${rest#"$hostport"}
+  case "$hostport" in
+    \[*\]*) host="${hostport%%]*}]"; port=${hostport#"$host"} ;;
+    *:*) host=${hostport%%:*}; port=":${hostport#*:}" ;;
+    *) host=$hostport; port="" ;;
+  esac
+  case "$host" in
+    localhost|127.0.0.1|"[::1]") host=host.docker.internal ;;
+  esac
+  printf '%s://%s%s%s\n' "$scheme" "$host" "$port" "$path"
+}
 
 # Server flags for the mode (the two ways to run in two-ways-to-run.md).
 forward_flag() {
@@ -365,13 +459,17 @@ forward_flag() {
 
 if [ "$BUILD" = docker ]; then
   step "Build the Docker image '$IMAGE' from deployment/Dockerfile (a release build; takes minutes; downloads base images and crates)"
-  if [ "$DRY_RUN" = 0 ] && docker image inspect "$IMAGE" >/dev/null 2>&1 &&
+  image_record=built
+  if [ "$DRY_RUN" = 0 ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    image_record=replaced
+  fi
+  if [ "$image_record" = replaced ] &&
     ! ask "An image named '$IMAGE' exists. Rebuild it from this checkout, replacing it? (no: use it as is)" N; then
-    printf '  using the existing image %s\n' "$IMAGE"
+    printf '  using the existing image %s, which --uninstall keeps\n' "$IMAGE"
   else
     # BuildKit: the Dockerfile uses cache mounts.
     run_live build env DOCKER_BUILDKIT=1 docker build -f "$ROOT/deployment/Dockerfile" -t "$IMAGE" "$ROOT"
-    record image=built
+    record "image=$image_record"
   fi
 else
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -395,7 +493,7 @@ print_cmd cp "$WORKLOAD_SRC" "$STATE/workload.json"
 [ "$DRY_RUN" = 1 ] || cp "$WORKLOAD_SRC" "$STATE/workload.json"
 if [ "$BUILD" = docker ]; then
   # Run as this user so the files it writes in the mounted directory are yours.
-  run_logged plan docker run --rm --user "$(id -u):$(id -g)" -v "$STATE:/work" "$IMAGE" \
+  run_logged plan docker run --rm ${USER_FLAG:+"$USER_FLAG"} -v "$STATE:/work" "$IMAGE" \
     asapdb-cli plan --workload /work/workload.json --out /work/plan.json
 else
   run_logged plan "$BIN/asapdb-cli" plan --workload "$STATE/workload.json" --out "$STATE/plan.json"
@@ -405,13 +503,8 @@ fi
 
 step "Start asapdb-server on $LISTEN_HOST:$PORT ($MODE)"
 if [ "$BUILD" = docker ]; then
-  # A Prometheus on this host is host.docker.internal inside the container.
-  container_prometheus=$PROMETHEUS_URL
-  case "$PROMETHEUS_URL" in
-    http://localhost*) container_prometheus="http://host.docker.internal${PROMETHEUS_URL#http://localhost}" ;;
-    http://127.0.0.1*) container_prometheus="http://host.docker.internal${PROMETHEUS_URL#http://127.0.0.1}" ;;
-  esac
-  run_logged server-start docker run -d --name "$CONTAINER" --user "$(id -u):$(id -g)" \
+  container_prometheus=$(container_url "$PROMETHEUS_URL")
+  run_logged server-start docker run -d --name "$CONTAINER" --label "$LABEL" ${USER_FLAG:+"$USER_FLAG"} \
     -p "$LISTEN_HOST:$PORT:8088" --add-host=host.docker.internal:host-gateway \
     -v "$STATE:/work" "$IMAGE" \
     asapdb-server --plan /work/plan.json --workload /work/workload.json \
@@ -435,6 +528,16 @@ server_log() {
   fi
   printf '%s\n' "$LOGS/server.log"
 }
+
+# From here a server runs: if the script stops early, say how to stop it.
+DONE=0
+on_exit() {
+  if [ "$DONE" = 0 ] && [ "$DRY_RUN" = 0 ]; then
+    printf '\nThe quickstart stopped early; its server may still run. Stop it and remove its files: scripts/quickstart.sh --uninstall\n' >&2
+  fi
+}
+trap on_exit EXIT
+trap 'exit 130' INT
 
 if [ "$DRY_RUN" = 0 ]; then
   printf '  waiting for %s/api/v1/status/asap' "$BASE_URL"
@@ -484,6 +587,8 @@ BODY="$STATE/last-query.json"
 # query EXPR: runs an instant query; sets EXECUTION and REASON from the
 # x-asap-execution and x-asap-forward-reason headers.
 query() {
+  : >"$HEADERS"
+  : >"$BODY"
   curl -sG -D "$HEADERS" -o "$BODY" --max-time 30 "$BASE_URL/api/v1/query" \
     --data-urlencode "query=$1" || true
   EXECUTION=$(sed -n 's/^[Xx]-[Aa]sap-[Ee]xecution: *//p' "$HEADERS" | tr -d '\r')
@@ -527,6 +632,11 @@ if [ "$DRY_RUN" = 0 ]; then
   show_answer "$PLAN_QUERY"
   query "$OTHER_QUERY"
   show_answer "$OTHER_QUERY"
+  if [ "$MODE" = drop-in ] && { [ "$EXECUTION" != forwarded ] || ! grep -q '"status":"success"' "$BODY"; }; then
+    hint=""
+    [ "$BUILD" = docker ] && hint=" The container reaches it as $(container_url "$PROMETHEUS_URL"): a Prometheus that listens only on 127.0.0.1 cannot be reached from a container; make it listen on 0.0.0.0 (--web.listen-address) or pass a --prometheus-url the container can reach."
+    fail_with_log "$(server_log)" "Prometheus did not answer the forwarded query '$OTHER_QUERY'.$hint"
+  fi
 fi
 
 # --- Done ------------------------------------------------------------------
@@ -536,6 +646,7 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
+DONE=1
 printf '==> Done. AsapDB is serving the example plan on %s.\n' "$BASE_URL"
 printf "  Query it:     curl -sG -i %s/api/v1/query --data-urlencode 'query=%s'\n" "$BASE_URL" "$PLAN_QUERY"
 printf '  Grafana:      add %s as a Prometheus data source\n' "$BASE_URL"
