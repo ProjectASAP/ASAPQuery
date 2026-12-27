@@ -295,10 +295,20 @@ fn try_promote_additive_top_ranking(
     // Outer heavy-hitter `TopK`, grouped by the ranking's partition (empty for
     // a global `ORDER BY … LIMIT k`; the `by` labels for a partitioned `topk
     // by`), over the unchanged inner additive aggregate.
-    let partition_keys = partition.len();
+    let reduction = Reduction::by(partition);
+    // The `TopK`'s columns, in order: what each reads of the inner
+    // aggregate (`ranked_row_projection`, the one rule its schema follows).
+    let top_k_columns: Vec<Option<usize>> =
+        asap_types::ir::schema::topk::ranked_row_projection(agg_node, &reduction, "")?
+            .into_iter()
+            .map(|item| match item.expr {
+                ScalarExpr::Column(column) => Some(column),
+                _ => None,
+            })
+            .collect();
     let top_k =
         OperatorNode::new_shared(asap_types::ir::Operator::NonASAP(NonASAPOp::Aggregate {
-            reduction: Slot::Value(Reduction::by(partition)),
+            reduction: Slot::Value(reduction),
             measures: vec![Slot::Value(AggIntent::TopK { k: k.clone() })],
             // One empty name per measure keeps the default `topk_{k}`.
             output_names: vec![String::new()],
@@ -315,17 +325,9 @@ fn try_promote_additive_top_ranking(
     // The `TopK`'s columns are its ranked rows' (partition keys, ranked
     // value, item identity), not the `Limit`'s; a `Project` restores the
     // `Limit`'s, so the rewrite keeps the node's columns.
-    let top_k_column = |column: usize| match column == ranked_col {
-        true => Some(partition_keys),
-        false => {
-            let name = &agg_node.schema.fields.get(column)?.name;
-            top_k
-                .schema
-                .fields
-                .iter()
-                .position(|field| &field.name == name)
-        }
-    };
+    // An inner aggregate's column is the `TopK`'s column that reads it, by
+    // position.
+    let top_k_column = |column: usize| top_k_columns.iter().position(|&read| read == Some(column));
     let selected: Vec<ScalarExpr> = match sort_child.non_asap() {
         Some(NonASAPOp::Project { cols, .. }) => {
             cols.iter().map(|item| item.expr.clone()).collect()
