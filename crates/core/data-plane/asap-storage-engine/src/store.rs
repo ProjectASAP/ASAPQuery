@@ -825,19 +825,23 @@ impl RawData {
         reads: Option<&RawReads>,
         partition: Option<&PartitionReads>,
     ) -> Result<Vec<Batch>, Error> {
+        let selection = SelectedSeries::of(request, reads);
         Ok(self
-            .read_counted(metric, request, reads, partition)?
+            .read_counted(metric, request, reads, partition, selection.as_ref())?
             .batches)
     }
 
-    /// [`Self::read`], with the rows of the read's series in its time range
-    /// before the label predicates selected some.
+    /// [`Self::read`] with `selection`, the series the request's label
+    /// predicates select ([`SelectedSeries::of`]; `None`: every series),
+    /// and the rows of the read's series in its time range before it
+    /// selected some.
     fn read_counted(
         &self,
         metric: &str,
         request: &RawDataRequest,
         reads: Option<&RawReads>,
         partition: Option<&PartitionReads>,
+        selection: Option<&SelectedSeries>,
     ) -> Result<RawRead, Error> {
         let columns = column_kinds(metric, request)?;
         let Some(metric_data) = self.by_metric.get(metric) else {
@@ -882,14 +886,6 @@ impl RawData {
             }
         }
         chunks.extend(decoded.into_iter().map(|chunk| (chunk, false)));
-        // The series the `Scan`'s label predicates select, each judged once
-        // per read; `None`: every series. With shared conversions, the
-        // selection's id in `reads`, found once per read.
-        let selection =
-            LabelSelection::from_predicates(request.schema, request.predicates).map(|selection| {
-                let id = reads.map(|reads| reads.selection_id(&selection));
-                (SeriesVerdicts::new(selection), id)
-            });
         let convert = |chunk: &Chunk| -> Result<Batch, Error> {
             #[cfg(test)]
             if let Some(reads) = reads {
@@ -934,14 +930,18 @@ impl RawData {
             // A stored chunk read whole is converted (or cut) once per
             // `reads`.
             let shared = reads.filter(|_| cached && Arc::ptr_eq(stored, &chunk));
-            let batch = match (&selection, shared) {
+            let batch = match (selection, shared) {
                 (None, _) => Some(whole(&chunk, shared)?),
-                (Some((verdicts, Some(id))), Some(reads)) => {
-                    reads.get_or_select(stored, request.schema, *id, || {
-                        select(stored, verdicts, shared)
-                    })?
-                }
-                (Some((verdicts, _)), _) => select(&chunk, verdicts, None)?,
+                (
+                    Some(SelectedSeries {
+                        verdicts,
+                        id: Some(id),
+                    }),
+                    Some(reads),
+                ) => reads.get_or_select(stored, request.schema, *id, || {
+                    select(stored, verdicts, shared)
+                })?,
+                (Some(SelectedSeries { verdicts, .. }), _) => select(&chunk, verdicts, None)?,
             };
             batches.extend(batch);
         }
@@ -952,8 +952,29 @@ impl RawData {
     }
 }
 
+/// The series one raw read's label predicates select, built once per read
+/// (for every shard it reads): their verdicts, and the selection's id in the
+/// read's shared conversions.
+struct SelectedSeries {
+    verdicts: SeriesVerdicts,
+    /// The selection's id in the `RawReads` the read shares; `None` without.
+    id: Option<u32>,
+}
+
+impl SelectedSeries {
+    /// The series `request`'s label predicates select; `None` when no
+    /// predicate is pushed down (every series is read).
+    fn of(request: &RawDataRequest, reads: Option<&RawReads>) -> Option<Self> {
+        let selection = LabelSelection::from_predicates(request.schema, request.predicates)?;
+        Some(Self {
+            id: reads.map(|reads| reads.selection_id(&selection)),
+            verdicts: SeriesVerdicts::new(selection),
+        })
+    }
+}
+
 /// Each series' verdict under one label selection: a series is judged once
-/// per read, however many chunks hold it. Holds only the series the read
+/// per read, however many chunks (and shards) hold it. Holds only the series the read
 /// meets, so its size follows the read, not the series ever interned.
 struct SeriesVerdicts {
     selection: LabelSelection,
@@ -1148,7 +1169,7 @@ pub enum ColumnKind {
 /// series identity, or a label (any other `Utf8` column); `None` for any
 /// other column (a summary state, for example).
 pub fn column_kind(schema: &Schema, index: usize) -> Option<ColumnKind> {
-    let field = &schema.fields[index];
+    let field = schema.fields.get(index)?;
     if Some(index) == schema.time_index {
         Some(ColumnKind::Time)
     } else if field.name == PROMQL_SERIES_IDENTITY {
@@ -1280,6 +1301,12 @@ impl Snapshot {
         }
     }
 
+    /// For tests: the raw samples each ingest shard holds.
+    #[doc(hidden)]
+    pub fn raw_samples_per_shard(&self) -> Vec<usize> {
+        self.raw_data.iter().map(|shard| shard.len()).collect()
+    }
+
     /// The views as of this snapshot.
     pub fn views(&self) -> &Arc<ViewStore> {
         &self.views
@@ -1326,6 +1353,8 @@ impl DataStore for Snapshot {
         } else {
             &unselected
         };
+        // The selected series, found once for every shard.
+        let selection = SelectedSeries::of(request, self.raw_reads.as_deref());
         let mut batches = Vec::new();
         let mut rows_in_time_range = 0;
         for shard in self.raw_data.iter() {
@@ -1335,6 +1364,7 @@ impl DataStore for Snapshot {
                     request,
                     self.raw_reads.as_deref(),
                     self.partition.as_ref(),
+                    selection.as_ref(),
                 )
                 .inspect_err(|error| self.record_missing(error))?;
             rows_in_time_range += read.rows_in_time_range;
@@ -3479,7 +3509,13 @@ mod tests {
             predicates,
         };
         let read = raw
-            .read_counted(metric, &request, reads, partition)
+            .read_counted(
+                metric,
+                &request,
+                reads,
+                partition,
+                SelectedSeries::of(&request, reads).as_ref(),
+            )
             .unwrap();
         let rows = read.batches.iter().flat_map(Batch::to_rows).collect();
         (rows, read.batches.len(), read.rows_in_time_range)

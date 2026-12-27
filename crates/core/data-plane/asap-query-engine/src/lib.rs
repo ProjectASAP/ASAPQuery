@@ -500,6 +500,13 @@ impl Snapshot {
     pub fn view_rows(&self) -> asap_storage_engine::ViewRowsByView {
         self.storage_snapshot.views().rows()
     }
+
+    /// The raw samples each ingest shard holds (for tests that check a
+    /// store spread over several shards).
+    #[doc(hidden)]
+    pub fn raw_samples_per_shard(&self) -> Vec<usize> {
+        self.storage_snapshot.raw_samples_per_shard()
+    }
 }
 
 /// Whether `node`'s run, and every shared node's run it reads, compiled.

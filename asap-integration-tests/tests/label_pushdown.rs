@@ -160,6 +160,14 @@ fn sorted_result(body: &Value) -> Vec<String> {
     series
 }
 
+/// Asserts that more than one ingest shard holds raw samples, so a read
+/// takes the union of several shards' data.
+fn assert_spread_over_shards(state: &DataPlane, what: &str) {
+    let per_shard = state.engine.snapshot().raw_samples_per_shard();
+    let holding = per_shard.iter().filter(|&&samples| samples > 0).count();
+    assert!(holding > 1, "{what}: raw samples per shard {per_shard:?}");
+}
+
 /// Checks one data plane's raw read counters against what its query selects.
 fn check_rows(state: &DataPlane, label_pushdown: bool, selects: Selects, what: &str) {
     let (in_range, returned) = raw_read_rows(state);
@@ -194,6 +202,9 @@ async fn raw_reads_return_the_selected_series_with_the_same_answers() {
                 let (status, _, body) = common::get(&app, &common::instant_uri(query, 120)).await;
                 assert_eq!(status, StatusCode::OK, "{what}: {body}");
                 check_rows(&state, label_pushdown, selects, &what);
+                if raw_data_retained {
+                    assert_spread_over_shards(&state, &what);
+                }
                 state.engine.stop();
                 answers.push(sorted_result(&body));
             }
@@ -255,6 +266,7 @@ async fn a_sql_where_on_a_label_column_reads_the_selected_series() {
         let body = String::from_utf8_lossy(&body).into_owned();
         assert_eq!(status, StatusCode::OK, "{what}: {body}");
         check_rows(&state, label_pushdown, Selects::OneGroup, &what);
+        assert_spread_over_shards(&state, &what);
         state.engine.stop();
         let mut rows: Vec<&str> = body.lines().collect();
         rows.sort();

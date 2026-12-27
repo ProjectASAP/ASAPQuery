@@ -70,9 +70,6 @@ fn label_values(schema: &Schema, conjunct: &ScalarExpr<()>) -> Option<(String, B
     let (column, Constraint::In(values)) = constraint_of(conjunct)? else {
         return None;
     };
-    if column >= schema.fields.len() {
-        return None;
-    }
     let Some(ColumnKind::Label(label)) = column_kind(schema, column) else {
         return None;
     };
