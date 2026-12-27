@@ -7,8 +7,8 @@
 
 use serde::Serialize;
 
-use super::content_id::content_id;
 use crate::ir::Operator;
+use crate::plan::content_id::content_id;
 use crate::plan::physical_asap_dag::ViewCoverage;
 use crate::stages::{Memo, MemoGroupId};
 

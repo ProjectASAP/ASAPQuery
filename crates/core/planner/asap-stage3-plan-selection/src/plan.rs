@@ -13,8 +13,9 @@ use asap_types::ir::QueryRoot;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPDAGValidationError, PhysicalASAPNodeId,
 };
-use asap_types::plan::view_coverage;
-use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId};
+use asap_types::plan::PhysicalCandidateId;
+use asap_types::stages::view_coverage;
+use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates};
 
 use crate::milp::model::{SelectedEdge, SolvedSelection};
 use crate::selectable::{Execution, QueryId};

@@ -15,9 +15,8 @@ use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
 };
-use asap_types::stages::{
-    CandidateForMemoGroupId, Lifetime, Memo, PhysicalProperties, PruneReason, StorageMedium,
-};
+use asap_types::plan::{Lifetime, PhysicalProperties, StorageMedium};
+use asap_types::stages::{CandidateForMemoGroupId, Memo, PruneReason};
 use asap_types::workload::bounds::source_name;
 use asap_types::workload::{AssumedDataFact, DataFactAssumption, DataWorkload};
 

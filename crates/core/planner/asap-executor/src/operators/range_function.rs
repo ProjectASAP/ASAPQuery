@@ -433,8 +433,8 @@ mod tests {
         Batch,
     };
     use futures::StreamExt;
+    use planner_types::plan::Lifetime;
     use planner_types::plan::TimeWindow;
-    use planner_types::stages::Lifetime;
 
     use planner_types::ir::schema::{
         DataType, Field as SummaryField, FieldDataType as SummaryFamilyType, Schema,

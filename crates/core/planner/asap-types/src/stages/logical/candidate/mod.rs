@@ -4,6 +4,7 @@
 use crate::ir::operator::asap::summary_type_of_operator;
 use crate::ir::schema::FieldDataType;
 use crate::ir::Operator;
+use crate::plan::LogicalProperties;
 use crate::stages::{
     GroupProperties, LogicalRequirements, MemoGroupError, MemoGroupId, RequiredAccuracy,
 };
@@ -150,34 +151,6 @@ pub enum CandidateError {
     /// it).
     #[error("the candidate's parameters do not fit its group's output: {0}")]
     LogicalProperties(LogicalPropertiesError),
-}
-
-/// $p^{\log}_v = \boldsymbol\theta_v$. The summary type is the operator's
-/// argument, not a property, and a tumbling-window chain's width is the
-/// chain operator's argument. A candidate passing states on without building
-/// them (`SummaryMerge`, and a `Filter`, `TimeRange` or `TimeShift` over
-/// states) carries the θ of the states it reads.
-/// [`Memo::add_candidate`](crate::stages::Memo::add_candidate) checks θ
-/// against the candidate's group's output ([`parameters_fit`]).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LogicalProperties {
-    /// $\boldsymbol\theta_v$, from the algorithm's predefined list; `None` for
-    /// an exact operator.
-    pub(super) parameters: Option<SketchParams>,
-}
-
-impl LogicalProperties {
-    /// The logical properties with θ `parameters`, as a plan node carries
-    /// them (`PhysicalASAPDAGNode::parameters`).
-    pub(crate) fn of_parameters(parameters: Option<SketchParams>) -> Self {
-        Self { parameters }
-    }
-
-    /// $\boldsymbol\theta_v$.
-    pub fn parameters(&self) -> Option<&SketchParams> {
-        self.parameters.as_ref()
-    }
 }
 
 /// Whether θ `parameters` fit an output of sketch `algorithm` (`None`: no

@@ -154,7 +154,7 @@ fn a_node_two_runs_compute_that_the_plan_does_not_share_is_refused() {
         .tasks[0]
         .output;
     let node = plan.dag.nodes.iter_mut().find(|n| n.id == shared).unwrap();
-    node.lifetime = asap_types::stages::Lifetime::None;
+    node.lifetime = asap_types::plan::Lifetime::None;
     let error = plan_parallelism(&plan, &four_threads()).unwrap_err();
     assert!(
         error

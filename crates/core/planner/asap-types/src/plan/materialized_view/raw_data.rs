@@ -12,7 +12,7 @@ use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
 use crate::ir::schema::Schema;
 use crate::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId};
-use crate::stages::Lifetime;
+use crate::plan::Lifetime;
 
 impl PhysicalASAPDAG {
     /// For each raw-data source some raw-data `Scan` (at query time, or

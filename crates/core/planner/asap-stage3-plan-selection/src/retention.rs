@@ -12,9 +12,8 @@ use asap_types::ir::Operator;
 use asap_types::plan::time_window::{
     windows_readers_need, InputTimeAccess, TimeIndexedPlan, TimeWindow,
 };
-use asap_types::stages::{
-    MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdge, PhysicalEdgeId,
-};
+use asap_types::plan::PhysicalCandidateId;
+use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates, PhysicalEdge, PhysicalEdgeId};
 
 use crate::cost::ExecutionCosts;
 use crate::selectable::{Reader, SelectableExecutions};

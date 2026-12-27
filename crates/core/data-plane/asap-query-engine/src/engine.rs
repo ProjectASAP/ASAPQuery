@@ -482,7 +482,7 @@ mod tests {
                         .iter_mut()
                         .find(|n| n.id == shared)
                         .unwrap();
-                    node.lifetime = asap_executor::planner::stages::Lifetime::None;
+                    node.lifetime = asap_executor::planner::plan::Lifetime::None;
                 }),
                 "but only query-time OneEvaluation nodes are shared",
             ),

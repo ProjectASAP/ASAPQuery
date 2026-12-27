@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::stages::ValueSign;
+use crate::plan::ValueSign;
 use serde::{Deserialize, Serialize};
 
 use super::{DurationMs, WorkloadError};

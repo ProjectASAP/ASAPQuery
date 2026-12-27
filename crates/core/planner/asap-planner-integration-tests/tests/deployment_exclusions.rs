@@ -22,7 +22,8 @@ use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode};
-use asap_types::stages::{PhysicalProperties, PruneReason, SearchSpacePruning};
+use asap_types::plan::PhysicalProperties;
+use asap_types::stages::{PruneReason, SearchSpacePruning};
 use asap_types::summary_type::ExactKind;
 use asap_types::workload::PlanningWorkload;
 

@@ -20,9 +20,9 @@ use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, Predicate, QueryRoot, ScalarExpr};
 use asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload;
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::stages::{
-    Memo, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalCandidateId,
-    PhysicalEdge,
+    Memo, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalEdge,
 };
 use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 use asap_types::workload::{

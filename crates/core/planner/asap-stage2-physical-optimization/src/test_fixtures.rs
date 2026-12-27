@@ -12,9 +12,9 @@ use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, QueryRoot};
+use asap_types::plan::{EvaluationGrid, Lifetime, StorageMedium};
 use asap_types::stages::{
-    CandidateForMemoGroupId, EvaluationGrid, Lifetime, LogicalASAPMemoCandidates, LogicalEdge,
-    Memo, MemoGroupId, MemoQuery, StorageMedium,
+    CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalEdge, Memo, MemoGroupId, MemoQuery,
 };
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use asap_types::test_support::memo_builders::{candidate, group, scan_group};

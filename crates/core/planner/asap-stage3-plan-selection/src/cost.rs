@@ -69,9 +69,10 @@ use asap_types::plan::materialized_view;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
+use asap_types::plan::{EvaluationGrid, Lifetime, PhysicalCandidateId, StorageMedium};
 use asap_types::stages::{
-    queries_of_context, EvaluationGrid, ExecutionContext, Lifetime, Memo, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId, StorageMedium,
+    queries_of_context, ExecutionContext, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalEdgeId,
 };
 use asap_types::workload::bounds::source_name;
 use asap_types::workload::{DataWorkload, FreeVariable, QueryWorkloadEntry};

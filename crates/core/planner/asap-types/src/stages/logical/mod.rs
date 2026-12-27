@@ -17,14 +17,13 @@ mod requirements;
 
 pub use candidate::{
     listed_build_parameters, CandidateError, CandidateExpression, CandidateForMemoGroup,
-    CandidateForMemoGroupId, LogicalProperties, LogicalPropertiesError,
-    OriginOfCandidateForMemoGroup,
+    CandidateForMemoGroupId, LogicalPropertiesError, OriginOfCandidateForMemoGroup,
 };
 pub use edge::LogicalEdge;
 pub use group::{
     ranked_column_of_group, AggregateCoverage, AggregateDefinition, BindingTime, ColumnLineage,
-    CoverageError, GroupProperties, MemoGroup, MemoGroupError, MemoGroupId, ValueSign,
+    CoverageError, GroupProperties, MemoGroup, MemoGroupError, MemoGroupId,
 };
 pub use memo::{Memo, MemoQuery};
-pub use memo_candidates::{EvaluationGrid, LogicalASAPMemoCandidates};
+pub use memo_candidates::LogicalASAPMemoCandidates;
 pub use requirements::{LogicalRequirements, RequiredAccuracy};

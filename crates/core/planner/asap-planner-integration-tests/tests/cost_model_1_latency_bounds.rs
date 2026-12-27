@@ -37,9 +37,8 @@ use asap_stage3_plan_selection::test_support::every_plan;
 use asap_stage3_plan_selection::Selection;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_types::stages::{
-    FreeVariableServing, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId,
-};
+use asap_types::plan::PhysicalCandidateId;
+use asap_types::stages::{FreeVariableServing, MemoGroupId, PhysicalASAPMemoCandidates};
 use asap_types::workload::{
     DataWorkload, FreeVariable, GroupLatencyBound, QueryRecurrence, QueryWorkloadEntry,
     RepeatedDemand,

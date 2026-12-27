@@ -19,7 +19,7 @@ use asap_types::ir::{ASAPOp, NonASAPOp, OperatorNode, QueryRoot, TimeRangeKind};
 use asap_types::plan::materialized_view::{MaterializedView, ViewStateKey};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::plan::physical_asap_dag::ViewCoverage;
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use futures::{executor::block_on, StreamExt};
 use std::{

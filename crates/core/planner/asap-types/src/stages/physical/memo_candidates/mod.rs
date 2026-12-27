@@ -10,9 +10,10 @@ use crate::ir::properties::ExecutionTiming;
 use crate::ir::{NonASAPOp, Operator};
 use crate::plan::materialized_view::{IngestionRefresh, RefreshWindow};
 use crate::plan::time_window::{InputTimeAccess, TimeIndexedPlan};
+use crate::plan::{EvaluationGrid, Lifetime, PhysicalCandidateId};
 use crate::stages::{
-    EvaluationGrid, ExecutionContext, Lifetime, LogicalASAPMemoCandidates, MemoGroupId,
-    PhysicalCandidate, PhysicalCandidateId, PhysicalEdge, PhysicalEdgeId, PrunedCandidate,
+    ExecutionContext, LogicalASAPMemoCandidates, MemoGroupId, PhysicalCandidate, PhysicalEdge,
+    PhysicalEdgeId, PrunedCandidate,
 };
 use crate::workload::DataArrival;
 

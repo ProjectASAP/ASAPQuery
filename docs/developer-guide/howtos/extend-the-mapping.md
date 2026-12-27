@@ -85,7 +85,7 @@ contains the candidate and that Stage 3 prices it.
 ## 3. Add a Stage 2 physical properties option
 
 1. Add the `Lifetime` variant or the valid (timing, lifetime) pair
-   (`crates/core/planner/asap-types/src/stages/physical/properties/mod.rs`, `PhysicalProperties::new` and
+   (`crates/core/planner/asap-types/src/plan/physical_properties/mod.rs`, `PhysicalProperties::new` and
    `readable_at`) and its placement in
    `crates/core/planner/asap-types/src/ir/properties/timing.rs`, with its data-state edge rules.
 2. Offer it in `crates/core/planner/asap-stage2-physical-optimization/src/candidate.rs`

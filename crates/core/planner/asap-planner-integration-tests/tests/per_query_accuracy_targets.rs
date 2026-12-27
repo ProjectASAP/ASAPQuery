@@ -22,7 +22,7 @@ use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_types::stages::ValueSign;
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::SketchParams;
 
 /// The plan the production stages select for `queries` over one series

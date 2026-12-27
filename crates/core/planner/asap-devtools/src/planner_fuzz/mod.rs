@@ -58,7 +58,7 @@ use asap_types::ir::{NonASAPOp, OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
 };
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::SketchAlgorithm;
 use asap_types::workload::{
     DataArrival, DataWorkload, PlanningWorkload, QueryLanguage, QueryWorkload, RepeatingEntry,

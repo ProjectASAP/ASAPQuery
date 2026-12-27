@@ -7,7 +7,8 @@ use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{CompareOpKind, ScalarValue};
 use asap_types::ir::Slot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate};
-use asap_types::stages::{MemoQuery, RootPruneReason, ValueSign};
+use asap_types::plan::ValueSign;
+use asap_types::stages::{MemoQuery, RootPruneReason};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
 use asap_types::test_support::memo_builders::{
     estimate, group, own_candidate, quantile_over_time, quantile_over_time_readouts, query,

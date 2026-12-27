@@ -18,7 +18,7 @@ use planner_types::ir::Predicate;
 use planner_types::ir::ScalarExpr;
 use planner_types::ir::Slot;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload};
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use std::sync::Arc;
 
 fn schema(fields: &[(&str, DataType, bool)]) -> SchemaRef {

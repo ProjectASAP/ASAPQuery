@@ -7,7 +7,7 @@ mod aggregate_coverage;
 mod column_properties;
 
 pub use aggregate_coverage::{AggregateCoverage, AggregateDefinition, CoverageError};
-pub use column_properties::{ColumnLineage, ValueSign};
+pub use column_properties::ColumnLineage;
 
 use aggregate_coverage::aggregate_coverage;
 use column_properties::column_lineage_and_signs;
@@ -22,6 +22,7 @@ use crate::ir::ASAPOp;
 use crate::ir::SchemaDerivationError;
 use crate::ir::{FreeVariableId, Operator, OperatorResultKind};
 use crate::ir::{NonASAPOp, ScalarExpr};
+use crate::plan::ValueSign;
 use crate::stages::{CandidateForMemoGroup, Memo};
 use crate::summary_type::SketchAlgorithm;
 use crate::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource, FreeVariableValue};

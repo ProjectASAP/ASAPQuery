@@ -9,7 +9,7 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::Error;
 use asap_executor::{Batch, BatchColumn};
 use futures::{executor::block_on, StreamExt};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 /// Run `measures` over `batch`, grouped by `groups`, under `max_bytes`;

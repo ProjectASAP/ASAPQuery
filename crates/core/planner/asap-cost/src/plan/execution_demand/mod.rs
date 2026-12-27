@@ -16,7 +16,8 @@ use asap_types::ir::Operator;
 use asap_types::plan::materialized_view::IngestionRefresh;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::plan::time_window::TimeIndexedPlan;
-use asap_types::stages::{queries_of_context, query_reads, Lifetime};
+use asap_types::plan::Lifetime;
+use asap_types::stages::{queries_of_context, query_reads};
 use asap_types::workload::{
     exclusive_choice_fraction, greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry,
     RangeEvaluation, RepeatedDemand,

@@ -11,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use asap_types::ir::properties::ExecutionTiming;
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchParams};
 
 use super::accuracy::AccuracyRules;

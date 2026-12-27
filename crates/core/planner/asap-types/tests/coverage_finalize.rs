@@ -60,8 +60,8 @@ fn a_finalized_rate_covers_what_the_rate_covers() {
     assert_eq!(coverage(&memo, finalized), coverage(&memo, rate));
     // So a view of either form has one view coverage, and one view state key.
     assert_eq!(
-        asap_types::plan::view_coverage(&memo, finalized),
-        asap_types::plan::view_coverage(&memo, rate)
+        asap_types::stages::view_coverage(&memo, finalized),
+        asap_types::stages::view_coverage(&memo, rate)
     );
 }
 

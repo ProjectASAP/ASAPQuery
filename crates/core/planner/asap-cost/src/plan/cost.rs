@@ -40,7 +40,8 @@ use asap_types::plan::physical_asap_dag::{
     PhysicalASAPOperatorPayload as Payload,
 };
 use asap_types::plan::time_window::{read_back_ms, windows_readers_need, TimeIndexedPlan};
-use asap_types::stages::{anchor_is_evaluation_time, Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
+use asap_types::stages::anchor_is_evaluation_time;
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
     greatest_common_divisor, AssumedDataFact, DataWorkload, FreeVariable, QueryWorkloadEntry,
@@ -281,7 +282,7 @@ pub fn plan_cost(
         grid_of
             .get(&id)
             .filter(|&&period_ms| period_ms > 0)
-            .map(|&period_ms| asap_types::stages::EvaluationGrid {
+            .map(|&period_ms| asap_types::plan::EvaluationGrid {
                 period_ms,
                 phase_ms: 0,
             })

@@ -33,7 +33,8 @@ fn a_very_large_peak_memory_is_warned_about_only_without_a_declared_capacity() {
 /// same (query-time, None) candidate: only their reasons are read.
 fn pruned_as(reasons: &[PruneReason]) -> Vec<PrunedCandidate<PhysicalCandidate>> {
     use asap_types::ir::properties::ExecutionTiming;
-    use asap_types::stages::{CandidateForMemoGroupId, Lifetime, MemoGroupId, PhysicalProperties};
+    use asap_types::plan::{Lifetime, PhysicalProperties};
+    use asap_types::stages::{CandidateForMemoGroupId, MemoGroupId};
     reasons
         .iter()
         .map(|&reason| PrunedCandidate {

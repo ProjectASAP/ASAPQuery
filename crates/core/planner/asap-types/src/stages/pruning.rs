@@ -12,7 +12,8 @@
 
 use crate::accuracy::AccuracyMetric;
 use crate::deployment_capabilities::ExclusionSource;
-use crate::stages::{CandidateForMemoGroupId, PhysicalCandidateId, RequiredAccuracy};
+use crate::plan::PhysicalCandidateId;
+use crate::stages::{CandidateForMemoGroupId, RequiredAccuracy};
 
 /// A candidate eliminated by Pass 2.
 #[derive(Debug, Clone)]

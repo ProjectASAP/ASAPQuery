@@ -1,7 +1,7 @@
 //! Edge scope: the physical edges $\mathcal E$ with $\alpha^{\log}$ and
 //! $\alpha^{\mathrm{phys}}$.
 
-use crate::stages::PhysicalCandidateId;
+use crate::plan::PhysicalCandidateId;
 
 /// Index into [`PhysicalASAPMemoCandidates::edges`](crate::stages::PhysicalASAPMemoCandidates::edges).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

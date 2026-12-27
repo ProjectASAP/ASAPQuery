@@ -19,7 +19,7 @@ use planner_types::plan::physical_asap_dag::{
     EdgeRole, GroupingEdgeCompatibility, PhysicalASAPDAG, PhysicalASAPDAGEdge, PhysicalASAPDAGNode,
     PhysicalASAPOperatorPayload, WindowEdgeCompatibility,
 };
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use planner_types::summary_type::{ExactKind, ExactParams};
 use std::sync::Arc;
 fn schema(fields: &[(&str, DataType, bool)]) -> SchemaRef {

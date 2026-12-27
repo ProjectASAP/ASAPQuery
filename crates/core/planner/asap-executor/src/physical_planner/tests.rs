@@ -28,7 +28,7 @@ fn a_stored_time_shift_over_a_chain_reads_the_chain_unbounded() {
     use planner_types::ir::operator::Reduction as IrReduction;
     use planner_types::ir::properties::ExecutionDataState;
     use planner_types::ir::schema::Schema;
-    use planner_types::stages::{Lifetime, StorageMedium};
+    use planner_types::plan::{Lifetime, StorageMedium};
     use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     let stored = |id: PhysicalASAPNodeId, payload: Payload| PhysicalASAPDAGNode {
         id,

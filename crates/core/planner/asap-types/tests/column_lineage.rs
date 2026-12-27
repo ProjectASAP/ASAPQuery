@@ -19,9 +19,9 @@ use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::{
     ASAPOp, BinaryOperator, ExprSemantics, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr,
 };
+use asap_types::plan::ValueSign;
 use asap_types::stages::{
     CandidateForMemoGroup, ColumnLineage, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
-    ValueSign,
 };
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use asap_types::test_support::memo_fixtures::{

@@ -18,7 +18,8 @@ use asap_types::ir::operator::tumbling_window_chain::CoverLevel;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::RefreshWindow;
-use asap_types::stages::{ExecutionContext, PhysicalASAPMemoCandidates, PhysicalCandidateId};
+use asap_types::plan::PhysicalCandidateId;
+use asap_types::stages::{ExecutionContext, PhysicalASAPMemoCandidates};
 use asap_types::workload::QueryWorkloadEntry;
 
 use crate::cost::ExecutionCosts;

@@ -11,9 +11,9 @@
 //! in query order. The text output keeps the planner's own ids, which
 //! logs and error messages use.
 
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::stages::{
     CandidateForMemoGroup, CandidateForMemoGroupId, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
-    PhysicalCandidateId,
 };
 use serde_json::{json, Value};
 

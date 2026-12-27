@@ -52,8 +52,8 @@ pub(super) fn same_value<T: PartialEq + serde::Serialize>(left: &T, right: &T) -
 /// them apart without writing the operator's canonical form.
 pub(super) fn same_candidate(left: &CandidateForMemoGroup, right: &CandidateForMemoGroup) -> bool {
     let (left_parameters, right_parameters) = (
-        &left.logical_properties.parameters,
-        &right.logical_properties.parameters,
+        left.logical_properties.parameters(),
+        right.logical_properties.parameters(),
     );
     left.input_requirements == right.input_requirements
         && left.expression.operator == right.expression.operator
@@ -63,7 +63,7 @@ pub(super) fn same_candidate(left: &CandidateForMemoGroup, right: &CandidateForM
             &right.expression.operator,
             FloatBits::SignedZeros,
         )
-        && same_canonical_form(left_parameters, right_parameters, FloatBits::SignedZeros)
+        && same_canonical_form(&left_parameters, &right_parameters, FloatBits::SignedZeros)
 }
 
 #[cfg(test)]

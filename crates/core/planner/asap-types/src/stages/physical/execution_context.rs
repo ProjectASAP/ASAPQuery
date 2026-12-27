@@ -3,10 +3,10 @@
 //! it; [`super::PhysicalASAPMemoCandidates::delivers_on`] reads it, so it lives with
 //! the physical candidates.
 
-use super::candidate::PhysicalCandidateId;
 use crate::ir::operator::{AtModifier, TimeShift};
 use crate::plan::materialized_view::RefreshWindow;
-use crate::stages::EvaluationGrid;
+use crate::plan::EvaluationGrid;
+use crate::plan::PhysicalCandidateId;
 use crate::workload::{QueryWorkloadEntry, ONE_SECOND_MS};
 use std::collections::{BTreeSet, HashMap, HashSet};
 

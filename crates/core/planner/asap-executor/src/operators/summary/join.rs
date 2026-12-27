@@ -213,7 +213,7 @@ mod tests {
     use crate::runtime::{Limits, Scope};
     use crate::summary_kernels::DatasketchesKLLAccumulator;
     use futures::executor::block_on;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
     use planner_types::summary_type::SketchAlgorithm;
     use std::sync::Arc;
 

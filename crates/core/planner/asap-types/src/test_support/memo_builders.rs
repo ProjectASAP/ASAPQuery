@@ -120,7 +120,7 @@ pub fn with_non_negative_values(metric: &str) -> DataWorkload {
         sources: [(
             metric.to_string(),
             SourceFacts {
-                column_signs: [("value".to_string(), crate::stages::ValueSign::NonNegative)].into(),
+                column_signs: [("value".to_string(), crate::plan::ValueSign::NonNegative)].into(),
                 ..SourceFacts::default()
             },
         )]

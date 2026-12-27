@@ -44,42 +44,13 @@ use crate::ir::schema::aggregate_schema::{aggregate_output, OutputColumnSource};
 use crate::ir::schema::topk::{ranked_row_projection, topk_output_name};
 use crate::ir::schema::{ColumnId, FieldDataType, Schema};
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
+use crate::plan::ValueSign;
 use crate::summary_type::{
     SamplingKind, SamplingParams, SketchStatistic, StatModelKind, StatModelParams,
     SummaryInputExpr, SummaryTypeCapability, SummaryUpdate, WaveletKind, WaveletParams,
 };
 use crate::workload::bounds::{declared_column_sign, source_name};
 use crate::workload::{series_facts, SourceFacts};
-
-/// The sign of one column's values, a group property derived from the
-/// input groups like lineage (concepts doc, section 3, "Value sign"); a
-/// `Scan`'s are declared per column in the data workload's source facts.
-/// Error contracts that hold only for values of one sign read it.
-///
-/// A sign is the IEEE 754 sign bit, so `-0.0` is `NonPositive` and `+0.0`
-/// `NonNegative`; with it the rules are exact: a product or quotient has
-/// the XOR of its operands' sign bits, a sum of two values with one sign
-/// bit keeps it, a negation flips it and `abs` clears it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ValueSign {
-    /// Every non-NaN value has its sign bit clear (`+0.0`, positive,
-    /// `+inf`).
-    NonNegative,
-    /// Every non-NaN value has its sign bit set (`-0.0`, negative, `-inf`).
-    NonPositive,
-    /// Neither is known.
-    Unknown,
-}
-
-impl ValueSign {
-    /// Whether every value has one sign (`NonNegative` or `NonPositive`):
-    /// then a relative error ε on each value is at most ε on their sum, and
-    /// DDSketch's relative bound on a quantile holds.
-    pub fn is_one_sign(self) -> bool {
-        matches!(self, Self::NonNegative | Self::NonPositive)
-    }
-}
 
 /// Where an output column's values come from, a group property derived
 /// from the input groups (concepts doc, section 3, "Column lineage"). It

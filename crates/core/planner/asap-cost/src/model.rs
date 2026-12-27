@@ -5,7 +5,7 @@
 
 use crate::node::analytical::AnalyticalCostError;
 use crate::MeasuredOperationCosts;
-use asap_types::stages::StorageMedium;
+use asap_types::plan::StorageMedium;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// [`PlanCost::source`](crate::PlanCost::source) when every node is priced from the formulas.

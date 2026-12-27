@@ -2,12 +2,8 @@
 //! valid $p^{\mathrm{phys}} = (\tau, \ell)$.
 
 use crate::ir::properties::ExecutionTiming;
+use crate::plan::{Lifetime, PhysicalProperties};
 use crate::stages::CandidateForMemoGroupId;
-use crate::stages::{Lifetime, PhysicalProperties};
-
-/// Index into [`PhysicalASAPMemoCandidates::physical_candidates`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
-pub struct PhysicalCandidateId(pub usize);
 
 /// One physical alternative of a logical candidate: what Stage 3 selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

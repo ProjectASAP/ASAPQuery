@@ -16,7 +16,8 @@
 //!
 //! There is no stored physical requirement: $r^{\mathrm{phys}}_{c,i}$ is a
 //! function of the consumer's own properties
-//! ([`crate::stages::producer_satisfies_physical_requirements`]).
+//! (`producer_satisfies_physical_requirements`, next to the physical
+//! candidates).
 
 use crate::ir::properties::ExecutionTiming;
 

@@ -1,7 +1,7 @@
 //! Dispatch committed estimator parameters to their accuracy models.
 use asap_types::accuracy::{AccuracyGuarantee, AccuracyMetric, BoundExpr, ProbabilityExpr};
 use asap_types::ir::schema::FieldDataType;
-use asap_types::stages::ValueSign;
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{Readout, SketchParams, SketchStatistic, StatisticKind};
 
 use asap_types::summary_type::SummaryTypeCapability;

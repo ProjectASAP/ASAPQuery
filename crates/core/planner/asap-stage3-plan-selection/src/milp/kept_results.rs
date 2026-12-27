@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
 use asap_cost::plan::kept_results::{answers_kept, held_by_bounded_cache, kept_per_grid};
-use asap_types::stages::PhysicalCandidateId;
+use asap_types::plan::PhysicalCandidateId;
 
 use super::model::SelectionInputs;
 use super::retention::RetentionShare;

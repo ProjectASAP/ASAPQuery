@@ -26,8 +26,7 @@ use crate::ir::scalar::ScalarExpr;
 use crate::ir::properties::execution_data_state::{ExecutionDataState, ExecutionTiming};
 use crate::ir::properties::selection::SelectionBox;
 use crate::ir::schema::Schema;
-use crate::stages::PhysicalCandidateId;
-use crate::stages::{Lifetime, PhysicalPropertiesError};
+use crate::plan::{Lifetime, PhysicalPropertiesError};
 use crate::summary_type::SketchParams;
 
 /// A node's operator, with each child replaced by its node id.
@@ -61,6 +60,12 @@ pub enum WindowEdgeCompatibility {
 }
 
 pub type PhysicalASAPNodeId = NodeId;
+
+/// A physical candidate, by index in Stage 2's physical candidates
+/// (`PhysicalASAPMemoCandidates::physical_candidates`): the one a plan node
+/// was selected from ([`PhysicalASAPDAGNode::selected_physical_candidate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+pub struct PhysicalCandidateId(pub usize);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,7 +140,7 @@ pub struct ViewCoverage {
     /// coverage's `AggregateDefinition` with every input group expanded
     /// recursively to its expression, down to the `Scan`s, holding no
     /// memo group or plan node ids, canonically serialized and hashed
-    /// (`plan::view_coverage`).
+    /// (`stages::view_coverage`).
     /// Equal across plans and processes that compute the same thing,
     /// whatever the selection, and different when they do not (a rollup to
     /// a coarser grouping computes something else and has its own). Inside
@@ -772,7 +777,7 @@ pub(crate) fn physical_asap_dag_at_query_time_with_node_ids(
     }
     for node in &mut dag.nodes {
         if consumers[node.id] > 1 {
-            node.lifetime = Lifetime::OneEvaluation(crate::stages::StorageMedium::Memory);
+            node.lifetime = Lifetime::OneEvaluation(crate::plan::StorageMedium::Memory);
         }
     }
     Ok((dag, nodes_by_id))

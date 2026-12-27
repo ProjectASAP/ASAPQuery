@@ -10,7 +10,7 @@ use asap_executor::summary_kernels::exact::ExactEvaluation;
 use asap_executor::values::{SchemaRef, Value};
 use asap_executor::Batch;
 use futures::{executor::block_on, StreamExt};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 fn field(name: &str, dtype: DataType) -> Field {

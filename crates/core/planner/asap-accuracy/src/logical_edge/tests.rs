@@ -4,9 +4,9 @@ use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
+use asap_types::plan::ValueSign;
 use asap_types::stages::{
     CandidateForMemoGroup, LogicalRequirements, OriginOfCandidateForMemoGroup, RequiredAccuracy,
-    ValueSign,
 };
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SummaryUpdate};
 use asap_types::test_support::memo_builders::query;

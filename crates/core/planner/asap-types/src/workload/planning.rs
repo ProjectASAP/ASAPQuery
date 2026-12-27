@@ -237,7 +237,7 @@ mod tests {
 
     use super::*;
     use crate::accuracy::AccuracyTarget;
-    use crate::stages::ValueSign;
+    use crate::plan::ValueSign;
     use crate::workload::*;
 
     #[test]

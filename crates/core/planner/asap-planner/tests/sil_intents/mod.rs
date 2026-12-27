@@ -27,7 +27,7 @@ use asap_types::plan::physical_asap_dag::{
 };
 
 use super::sil_free_variables::{free_variable_relation_nodes, plan_in_mode, MODES};
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::workload::{
     DataWorkload, FreeVariableDomain, FreeVariableSource, QueryRecurrence, RepeatedDemand,
     RepetitionInterval,

@@ -20,11 +20,14 @@
 //!   ([`workload::parsed_workload`]).
 //! - [`stages`] — the types one planning stage hands the next: the Stage 1
 //!   → Stage 2 memo of groups and implementation candidates
-//!   ([`stages::LogicalASAPMemoCandidates`]), the Stage 2 → Stage 3
-//!   physical candidates ([`stages::PhysicalASAPMemoCandidates`]) and their
-//!   physical properties ([`stages::PhysicalProperties`]: timing and lifetime).
+//!   ([`stages::LogicalASAPMemoCandidates`]) and the Stage 2 → Stage 3
+//!   physical candidates ([`stages::PhysicalASAPMemoCandidates`]). Only
+//!   planner crates use it.
 //! - [`plan`] — Stage 3's output: the physical ASAP DAG
-//!   ([`plan::physical_asap_dag`]) and the materialized views it installs.
+//!   ([`plan::physical_asap_dag`]) and the materialized views it installs,
+//!   and the plan-level properties its nodes carry, which the executor and
+//!   the data plane read too ([`plan::PhysicalProperties`]: timing and
+//!   [`plan::Lifetime`]; [`plan::ValueSign`]).
 //!
 //! No execution logic lives in this crate.
 pub mod accuracy;
