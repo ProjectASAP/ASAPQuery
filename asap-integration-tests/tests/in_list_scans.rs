@@ -379,6 +379,56 @@ async fn answer_rows(app: &Router, query: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// An alias and an expression in the `SELECT` list answer under their
+/// names' positions: `SELECT user AS u, COUNT(value) * 2 AS doubled`
+/// answers each user, then twice its count.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_alias_and_an_expression_answer_in_select_order() {
+    let query = format!(
+        "SELECT user AS u, COUNT(value) * 2 AS doubled FROM {TABLE} \
+         WHERE time BETWEEN DATEADD(s, -100, NOW()) AND NOW() GROUP BY user"
+    );
+    let plan = planned(std::slice::from_ref(&query));
+    let app = data_plane(&plan).await;
+    let mut expected: Vec<Vec<String>> = exact(|_, _| true)
+        .into_iter()
+        .map(|(user, count)| vec![user, (2.0 * count).to_string()])
+        .collect();
+    let mut served = answer_rows(&app, &query).await;
+    served.sort();
+    expected.sort();
+    assert_eq!(served, expected);
+}
+
+/// A query whose `SELECT` list has a column that is neither text nor its
+/// one value (`SELECT user, COUNT(value), SUM(value)`: the `Float64` sum is
+/// the value, the `Int64` count is neither) is not answered from the plan,
+/// which would drop that column: under `--no-forward` it is refused with
+/// why (with a ClickHouse server, forwarded to it).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_column_the_answer_rows_do_not_carry_is_not_answered_from_the_plan() {
+    let query = format!(
+        "SELECT user, COUNT(value), SUM(value) FROM {TABLE} \
+         WHERE time BETWEEN DATEADD(s, -100, NOW()) AND NOW() GROUP BY user"
+    );
+    let plan = planned(std::slice::from_ref(&query));
+    let app = data_plane(&plan).await;
+    let request = Request::post("/clickhouse/query")
+        .body(Body::from(at_evaluation(&query)))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let execution = response
+        .headers()
+        .get(EXECUTION_HEADER)
+        .map(|value| value.to_str().unwrap().to_string());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(execution.as_deref(), Some("refused"), "{status}: {text}");
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
+    assert!(text.contains("neither text nor the value column"), "{text}");
+}
+
 /// Plans one query per filter ([`query`]) together, answers each, and
 /// fails listing every filter whose answer is not [`exact`].
 async fn assert_exactly_kept(filters: &[(String, Keep)]) {
