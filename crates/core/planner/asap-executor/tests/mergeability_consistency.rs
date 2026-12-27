@@ -333,6 +333,13 @@ pub(super) fn increase_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     }))
 }
 
+pub(super) fn rate_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
+    self::node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
+        child: node,
+        counter_readout: Some(CounterReadout::Rate),
+    }))
+}
+
 /// The classification of `case`'s operator under `key`.
 fn classify(case: &Case, key: PartitionKey) -> Mergeability {
     let operator = (case.build)(scan(case.input, None));
@@ -817,6 +824,19 @@ fn exact_cases() -> Vec<Case> {
             },
             readout: increase_readout,
         },
+        Case {
+            name: "counter state per series, read as a rate",
+            input: Input::Series,
+            build: |child| {
+                summary(
+                    range(child),
+                    exact(ExactKind::Counter, ExactParams::Counter),
+                    value_update(),
+                    Reduction::PerEntity,
+                )
+            },
+            readout: rate_readout,
+        },
     ]
 }
 
@@ -889,14 +909,20 @@ fn mergeable_exact_operators_equal_one_copy_when_split() {
     // The counter state keeps what a merge of consecutive time ranges
     // needs (#978): its copies' states, merged, give the single copy's
     // increase, resets on the copy boundaries included.
-    assert_eq!(expect("counter state per series", BySeries), Concatenate);
-    assert_eq!(
-        expect("counter state per series", ByTime),
-        Merge {
-            class: MergeClass::Algebraic,
-            final_step: FinalStep::SummaryMerge,
-        }
-    );
+    for name in [
+        "counter state per series",
+        "counter state per series, read as a rate",
+    ] {
+        assert_eq!(expect(name, BySeries), Concatenate, "{name}");
+        assert_eq!(
+            expect(name, ByTime),
+            Merge {
+                class: MergeClass::Algebraic,
+                final_step: FinalStep::SummaryMerge,
+            },
+            "{name}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -126,7 +126,12 @@ they are not interchangeable:
   half-open time range `[start, end)` of every series (its rustdoc lists
   the splits that are not `ByTime` partitions). A counter state merges
   across such a partition: its merge joins consecutive time ranges in time
-  order, adding the reset between neighbours.
+  order, adding the reset between neighbours. A grouped counter build (one
+  state over several series) is not classified mergeable by time: it needs
+  the group's rows in strictly increasing time, so whether a single copy
+  answers at all depends on the order the series' rows arrive in. Merging
+  grouped counter states that are already built is classified mergeable:
+  the row-order problem is in the build only.
 - **Order sensitivity** (`ir::schema::needs_consecutive_samples`, from
   `SummaryTypeCapability::needs_inputs_consecutive_in_time`): whether a
   view holds a counter or instant-rate state. Such a view is never built

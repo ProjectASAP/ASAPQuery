@@ -32,14 +32,15 @@
 //! probed at the end of the file; its outcome depends on the row order.
 
 use super::mergeability_consistency::{
-    exact, increase_readout, node, printed, range, summary, try_run_with_lateness, value_update,
-    Rng, EVALUATION_MS, STEP_MS,
+    exact, increase_readout, node, printed, range, rate_readout, summary, try_run_with_lateness,
+    value_update, Rng, EVALUATION_MS, STEP_MS,
 };
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::Value;
 use asap_executor::Batch;
 use planner_types::ir::operator::{
-    mergeability, FinalStep, MergeClass, Mergeability, PartitionKey, Reduction, Source,
+    mergeability, FinalStep, MergeClass, Mergeability, NotMergeableReason, PartitionKey, Reduction,
+    Source,
 };
 use planner_types::ir::schema::{DataType, Field, Schema};
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode};
@@ -198,12 +199,13 @@ enum Outcome {
 /// copy's, in the order the copies are passed to `SummaryMerge`. Rows are
 /// in the order a table holds them (the order a copy received them). The
 /// state is built by `reduction`, with the rows declared at most
-/// `max_out_of_order_ms` late when given.
+/// `max_out_of_order_ms` late when given, and read by `readout`.
 struct Split {
     all: Vec<Sample>,
     copies: Vec<Vec<Sample>>,
     reduction: Reduction,
     max_out_of_order_ms: Option<u64>,
+    readout: fn(Rc<OperatorNode>) -> Rc<OperatorNode>,
 }
 
 impl Split {
@@ -215,6 +217,15 @@ impl Split {
             copies,
             reduction: Reduction::PerEntity,
             max_out_of_order_ms: None,
+            readout: increase_readout,
+        }
+    }
+
+    /// The same split, read as a `rate` instead of an `increase`.
+    fn read_as_rate(self) -> Self {
+        Self {
+            readout: rate_readout,
+            ..self
         }
     }
 
@@ -263,11 +274,11 @@ impl Split {
         Arc::new(store)
     }
 
-    /// The `increase` read from `state`, as printed rows, or why the run
-    /// failed.
-    fn increase(&self, state: Rc<OperatorNode>) -> Result<Vec<String>, String> {
+    /// The `increase` (or `rate`) read from `state`, as printed rows, or
+    /// why the run failed.
+    fn read(&self, state: Rc<OperatorNode>) -> Result<Vec<String>, String> {
         try_run_with_lateness(
-            &increase_readout(state),
+            &(self.readout)(state),
             None,
             &self.store(),
             self.max_out_of_order_ms,
@@ -277,12 +288,12 @@ impl Split {
 
     /// The single copy's `increase`.
     fn single(&self) -> Result<Vec<String>, String> {
-        self.increase(counter_state("all", self.reduction.clone()))
+        self.read(counter_state("all", self.reduction.clone()))
     }
 
     /// The `increase` of the `SummaryMerge` of the copies' states.
     fn merged(&self) -> Result<Vec<String>, String> {
-        self.increase(node(Operator::ASAP(ASAPOp::SummaryMerge {
+        self.read(node(Operator::ASAP(ASAPOp::SummaryMerge {
             children: (0..self.copies.len())
                 .map(|i| counter_state(&format!("copy{i}"), self.reduction.clone()))
                 .collect(),
@@ -330,6 +341,20 @@ fn a_per_series_counter_state_is_classified_mergeable_by_time() {
         Mergeability::Merge {
             class: MergeClass::Algebraic,
             final_step: FinalStep::SummaryMerge,
+        }
+    );
+}
+
+// A grouped counter build (`by (job)`) is refused under a by-time split:
+// whether its single copy answers at all depends on the order its series'
+// rows arrive in (see the grouped tests at the end of the file).
+#[test]
+fn a_grouped_counter_build_is_classified_order_sensitive_by_time() {
+    let state = counter_state("all", Reduction::by(vec![JOB_COLUMN]));
+    assert_eq!(
+        mergeability(&state.operator, &state.schema, PartitionKey::ByTime),
+        Mergeability::NotMergeable {
+            reason: NotMergeableReason::OrderSensitive
         }
     );
 }
@@ -498,6 +523,79 @@ fn contiguous_copies_with_stale_markers_across_the_split_merge_exactly() {
         Split::of(&series, contiguous(&series))
     });
     assert_eq!(equal, [true; SEEDS.len()]);
+}
+
+/// A series' sample times, in ms: the first at `first_ms`, then every 10 s
+/// up to half the range, then every 90 s up to the range's end (exclusive),
+/// so the copies of the first half average 10 s between samples and those
+/// of the second half 90 s.
+fn dense_then_sparse(first_ms: i64) -> Vec<i64> {
+    let half = EVALUATION_MS / 2;
+    let mut times = vec![first_ms];
+    while let Some(&last) = times.last() {
+        let next = last + if last < half { 10_000 } else { 90_000 };
+        if next >= EVALUATION_MS {
+            break;
+        }
+        times.push(next);
+    }
+    times
+}
+
+/// The average time between `times`' samples, in ms.
+fn average_interval_ms(times: &[i64]) -> f64 {
+    (times[times.len() - 1] - times[0]) as f64 / (times.len() - 1) as f64
+}
+
+// Prometheus extrapolates a side of the range to its bound only when the
+// nearest sample lies within 1.1 average sample intervals of it, else by
+// half an interval; the average is over the whole range's samples, so it
+// depends on the sample count. Series s00's first sample, and series s01's
+// last (s00 mirrored), lie 1 % inside or 1 % outside that threshold of the
+// whole series, while the copies' own average intervals (10 s at the start,
+// 90 s at the end) would decide the other way for one of the two targets.
+// The merged state keeps the first and last samples and sums the counts, so
+// it extrapolates as the single copy does, for `increase` and `rate`.
+#[test]
+fn extrapolation_near_the_threshold_merges_exactly() {
+    for target in [0.99, 1.01] {
+        // The first sample time whose distance from the range start is
+        // closest to `target` x 1.1 average intervals.
+        let first_ms = (1..=60_000)
+            .min_by_key(|&first_ms: &i64| {
+                let ratio =
+                    first_ms as f64 / (1.1 * average_interval_ms(&dense_then_sparse(first_ms)));
+                ((ratio - target).abs() * 1e9) as i64
+            })
+            .unwrap();
+        let times = dense_then_sparse(first_ms);
+        let threshold_ms = 1.1 * average_interval_ms(&times);
+        assert_eq!(first_ms as f64 > threshold_ms, target > 1.0, "{first_ms}");
+        // Copy 0's own threshold (about 11 s) lies far below.
+        assert!(first_ms as f64 > 1.5 * 1.1 * 10_000.0, "{first_ms}");
+        let mirrored: Vec<i64> = times.iter().rev().map(|t| EVALUATION_MS - t).collect();
+        let series: Vec<Vec<Sample>> = [times, mirrored]
+            .into_iter()
+            .enumerate()
+            .map(|(series, times)| {
+                times
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, ts_ms)| Sample {
+                        series,
+                        ts_ms,
+                        value: 10_000.0 + 3.0 * i as f64,
+                    })
+                    .collect()
+            })
+            .collect();
+        let split = || Split::of(&series, contiguous(&series));
+        assert!(split().merges_exactly(), "increase, target {target}");
+        assert!(
+            split().read_as_rate().merges_exactly(),
+            "rate, target {target}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -418,10 +418,10 @@ impl SummaryTypeCapability {
     /// ([`ExactKind::tracks_counter_increase`]).
     ///
     /// Such a state's inputs must not interleave in time: a counter state
-    /// merges across a by-time partition, and an instant rate, which has no
-    /// merge, is
-    /// [`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)
-    /// there.
+    /// merges across a by-time partition (a grouped counter build does not,
+    /// see
+    /// [`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)),
+    /// and an instant rate, which has no merge, is `OrderSensitive` there.
     /// [`PartitionKey::ByTime`](crate::ir::operator::mergeability::PartitionKey::ByTime)
     /// says what such a partition holds and how late samples are guarded.
     pub fn needs_inputs_consecutive_in_time(summary_type: &FieldDataType) -> bool {
