@@ -1,0 +1,4605 @@
+{
+  "accuracy_guarantees": "enforced",
+  "deployment_capabilities": {
+    "counter_semantics": {
+      "extrapolation": true,
+      "reset_handling": true
+    },
+    "excluded_candidates": [],
+    "query_time_results_retained": false,
+    "raw_data_retained": false,
+    "state_not_mergeable_across_windows": [],
+    "supported_summaries": [
+      {
+        "readouts": [
+          "Quantile"
+        ],
+        "summary_type": "KLL"
+      }
+    ]
+  },
+  "format": "asap-stage-pipeline/v2",
+  "memo": {
+    "selected_candidates": {
+      "0": [
+        1
+      ],
+      "2": [
+        0
+      ],
+      "3": [
+        0
+      ],
+      "4": [
+        7
+      ],
+      "5": [
+        0
+      ],
+      "6": [
+        0
+      ]
+    },
+    "steps": [
+      {
+        "groups": [
+          {
+            "aggregate_coverage": "covers G2 through [Aggregate quantile(q=0.9)] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 0,
+            "candidate_count_by_origin": {},
+            "candidates": [],
+            "children": [
+              1
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G0.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 0,
+            "label": "Aggregate quantile(q=0.9)",
+            "operator": {
+              "NonASAP": {
+                "Aggregate": {
+                  "child": 1,
+                  "filters": [],
+                  "having": null,
+                  "measures": [
+                    {
+                      "col": null,
+                      "kind": "quantile",
+                      "q": 0.9
+                    }
+                  ],
+                  "output_names": [
+                    ""
+                  ],
+                  "reduction": "PerEntity"
+                }
+              }
+            },
+            "parents": [],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [
+              0
+            ],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 0,
+            "candidate_count_by_origin": {},
+            "candidates": [],
+            "children": [
+              2
+            ],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 1,
+            "label": "TimeRange 300s",
+            "operator": {
+              "NonASAP": {
+                "TimeRange": {
+                  "child": 2,
+                  "kind": "range",
+                  "range": {
+                    "nanos": 0,
+                    "secs": 300
+                  }
+                }
+              }
+            },
+            "parents": [
+              0
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "range_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 0,
+            "candidate_count_by_origin": {},
+            "candidates": [],
+            "children": [],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": false,
+            "evaluation_grid": null,
+            "id": 2,
+            "label": "Scan",
+            "operator": {
+              "NonASAP": {
+                "Scan": {
+                  "predicates": [],
+                  "schema": {
+                    "closed": true,
+                    "fields": [
+                      {
+                        "dtype": {
+                          "Plain": "timestamp"
+                        },
+                        "name": "ts",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "float64"
+                        },
+                        "name": "value",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "utf8"
+                        },
+                        "name": "$promql_series_identity",
+                        "nullable": false
+                      }
+                    ],
+                    "time_index": 0,
+                    "unique_keys": [
+                      [
+                        2,
+                        0
+                      ]
+                    ]
+                  },
+                  "source": {
+                    "TimeSeries": {
+                      "metric": "data"
+                    }
+                  }
+                }
+              }
+            },
+            "parents": [
+              1
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          }
+        ],
+        "step": "stage0",
+        "title": "Stage 0, the frontends' DAG hash-consed"
+      },
+      {
+        "groups": [
+          {
+            "aggregate_coverage": "covers G2 through [Aggregate quantile(q=0.9)] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 2,
+            "candidate_count_by_origin": {
+              "pass1": 2
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "label": "Aggregate quantile(q=0.9)",
+                "operator": {
+                  "NonASAP": {
+                    "Aggregate": {
+                      "child": 1,
+                      "filters": [],
+                      "having": null,
+                      "measures": [
+                        {
+                          "col": null,
+                          "kind": "quantile",
+                          "q": 0.9
+                        }
+                      ],
+                      "output_names": [
+                        ""
+                      ],
+                      "reduction": "PerEntity"
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  3
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "label": "Project",
+                "operator": {
+                  "NonASAP": {
+                    "Project": {
+                      "child": 3,
+                      "cols": [
+                        {
+                          "alias": "ts",
+                          "expr": {
+                            "Column": 0
+                          }
+                        },
+                        {
+                          "alias": "value",
+                          "expr": {
+                            "Column": 1
+                          }
+                        },
+                        {
+                          "alias": "$promql_series_identity",
+                          "expr": {
+                            "Column": 2
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              1
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G0.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 0,
+            "label": "Aggregate quantile(q=0.9)",
+            "operator": {
+              "NonASAP": {
+                "Aggregate": {
+                  "child": 1,
+                  "filters": [],
+                  "having": null,
+                  "measures": [
+                    {
+                      "col": null,
+                      "kind": "quantile",
+                      "q": 0.9
+                    }
+                  ],
+                  "output_names": [
+                    ""
+                  ],
+                  "reduction": "PerEntity"
+                }
+              }
+            },
+            "parents": [],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [
+              0
+            ],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  2
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "label": "TimeRange 300s",
+                "operator": {
+                  "NonASAP": {
+                    "TimeRange": {
+                      "child": 2,
+                      "kind": "range",
+                      "range": {
+                        "nanos": 0,
+                        "secs": 300
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              2
+            ],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 1,
+            "label": "TimeRange 300s",
+            "operator": {
+              "NonASAP": {
+                "TimeRange": {
+                  "child": 2,
+                  "kind": "range",
+                  "range": {
+                    "nanos": 0,
+                    "secs": 300
+                  }
+                }
+              }
+            },
+            "parents": [
+              0,
+              4
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "range_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [],
+                "fused_groups": [],
+                "index": 0,
+                "label": "Scan",
+                "operator": {
+                  "NonASAP": {
+                    "Scan": {
+                      "predicates": [],
+                      "schema": {
+                        "closed": true,
+                        "fields": [
+                          {
+                            "dtype": {
+                              "Plain": "timestamp"
+                            },
+                            "name": "ts",
+                            "nullable": false
+                          },
+                          {
+                            "dtype": {
+                              "Plain": "float64"
+                            },
+                            "name": "value",
+                            "nullable": false
+                          },
+                          {
+                            "dtype": {
+                              "Plain": "utf8"
+                            },
+                            "name": "$promql_series_identity",
+                            "nullable": false
+                          }
+                        ],
+                        "time_index": 0,
+                        "unique_keys": [
+                          [
+                            2,
+                            0
+                          ]
+                        ]
+                      },
+                      "source": {
+                        "TimeSeries": {
+                          "metric": "data"
+                        }
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "required_accuracy": []
+              }
+            ],
+            "children": [],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": false,
+            "evaluation_grid": null,
+            "id": 2,
+            "label": "Scan",
+            "operator": {
+              "NonASAP": {
+                "Scan": {
+                  "predicates": [],
+                  "schema": {
+                    "closed": true,
+                    "fields": [
+                      {
+                        "dtype": {
+                          "Plain": "timestamp"
+                        },
+                        "name": "ts",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "float64"
+                        },
+                        "name": "value",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "utf8"
+                        },
+                        "name": "$promql_series_identity",
+                        "nullable": false
+                      }
+                    ],
+                    "time_index": 0,
+                    "unique_keys": [
+                      [
+                        2,
+                        0
+                      ]
+                    ]
+                  },
+                  "source": {
+                    "TimeSeries": {
+                      "metric": "data"
+                    }
+                  }
+                }
+              }
+            },
+            "parents": [
+              1
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  4
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "label": "SummaryEstimate Quantile(q=0.9)",
+                "operator": {
+                  "ASAP": {
+                    "SummaryEstimate": {
+                      "query": {
+                        "Quantile": {
+                          "q": 0.9
+                        }
+                      },
+                      "summary_input": 4
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              4
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G3.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 3,
+            "label": "SummaryEstimate Quantile(q=0.9)",
+            "operator": {
+              "ASAP": {
+                "SummaryEstimate": {
+                  "query": {
+                    "Quantile": {
+                      "q": 0.9
+                    }
+                  },
+                  "summary_input": 4
+                }
+              }
+            },
+            "parents": [
+              0
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": "covers G2 through [SummaryAgg KLL] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 7,
+            "candidate_count_by_origin": {
+              "pass1": 7
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 26
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 52
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 2,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 132
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 3,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 269
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 4,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 547
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 5,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 1404
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 6,
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 2863
+                  }
+                },
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              1
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G4.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": null,
+            "id": 4,
+            "label": "SummaryAgg KLL",
+            "operator": {
+              "ASAP": {
+                "SummaryAgg": {
+                  "child": 1,
+                  "filter": null,
+                  "input": {
+                    "item": null,
+                    "weight": {
+                      "Column": "SampleValue"
+                    }
+                  },
+                  "reduction": "PerEntity",
+                  "summary_type": {
+                    "Sketch": "KLL"
+                  }
+                }
+              }
+            },
+            "parents": [
+              3
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "state",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          }
+        ],
+        "step": "pass1",
+        "title": "Stage 1, Pass 1"
+      },
+      {
+        "groups": [
+          {
+            "aggregate_coverage": "covers G2 through [Aggregate quantile(q=0.9)] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 2,
+            "candidate_count_by_origin": {
+              "pass1": 2
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "Aggregate quantile(q=0.9)",
+                "operator": {
+                  "NonASAP": {
+                    "Aggregate": {
+                      "child": 1,
+                      "filters": [],
+                      "having": null,
+                      "measures": [
+                        {
+                          "col": null,
+                          "kind": "quantile",
+                          "q": 0.9
+                        }
+                      ],
+                      "output_names": [
+                        ""
+                      ],
+                      "reduction": "PerEntity"
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  3
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 3
+                  }
+                ],
+                "label": "Project",
+                "operator": {
+                  "NonASAP": {
+                    "Project": {
+                      "child": 3,
+                      "cols": [
+                        {
+                          "alias": "ts",
+                          "expr": {
+                            "Column": 0
+                          }
+                        },
+                        {
+                          "alias": "value",
+                          "expr": {
+                            "Column": 1
+                          }
+                        },
+                        {
+                          "alias": "$promql_series_identity",
+                          "expr": {
+                            "Column": 2
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              1
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G0.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 0,
+            "label": "Aggregate quantile(q=0.9)",
+            "operator": {
+              "NonASAP": {
+                "Aggregate": {
+                  "child": 1,
+                  "filters": [],
+                  "having": null,
+                  "measures": [
+                    {
+                      "col": null,
+                      "kind": "quantile",
+                      "q": 0.9
+                    }
+                  ],
+                  "output_names": [
+                    ""
+                  ],
+                  "reduction": "PerEntity"
+                }
+              }
+            },
+            "parents": [],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [
+              0
+            ],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  2
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 2
+                  }
+                ],
+                "label": "TimeRange 300s",
+                "operator": {
+                  "NonASAP": {
+                    "TimeRange": {
+                      "child": 2,
+                      "kind": "range",
+                      "range": {
+                        "nanos": 0,
+                        "secs": 300
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              2
+            ],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 1,
+            "label": "TimeRange 300s",
+            "operator": {
+              "NonASAP": {
+                "TimeRange": {
+                  "child": 2,
+                  "kind": "range",
+                  "range": {
+                    "nanos": 0,
+                    "secs": 300
+                  }
+                }
+              }
+            },
+            "parents": [
+              0,
+              4
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "range_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [],
+                "label": "Scan",
+                "operator": {
+                  "NonASAP": {
+                    "Scan": {
+                      "predicates": [],
+                      "schema": {
+                        "closed": true,
+                        "fields": [
+                          {
+                            "dtype": {
+                              "Plain": "timestamp"
+                            },
+                            "name": "ts",
+                            "nullable": false
+                          },
+                          {
+                            "dtype": {
+                              "Plain": "float64"
+                            },
+                            "name": "value",
+                            "nullable": false
+                          },
+                          {
+                            "dtype": {
+                              "Plain": "utf8"
+                            },
+                            "name": "$promql_series_identity",
+                            "nullable": false
+                          }
+                        ],
+                        "time_index": 0,
+                        "unique_keys": [
+                          [
+                            2,
+                            0
+                          ]
+                        ]
+                      },
+                      "source": {
+                        "TimeSeries": {
+                          "metric": "data"
+                        }
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "pruned": false,
+                "required_accuracy": []
+              }
+            ],
+            "children": [],
+            "column_lineage": [
+              "data.ts",
+              "data.value",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": false,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 2,
+            "label": "Scan",
+            "operator": {
+              "NonASAP": {
+                "Scan": {
+                  "predicates": [],
+                  "schema": {
+                    "closed": true,
+                    "fields": [
+                      {
+                        "dtype": {
+                          "Plain": "timestamp"
+                        },
+                        "name": "ts",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "float64"
+                        },
+                        "name": "value",
+                        "nullable": false
+                      },
+                      {
+                        "dtype": {
+                          "Plain": "utf8"
+                        },
+                        "name": "$promql_series_identity",
+                        "nullable": false
+                      }
+                    ],
+                    "time_index": 0,
+                    "unique_keys": [
+                      [
+                        2,
+                        0
+                      ]
+                    ]
+                  },
+                  "source": {
+                    "TimeSeries": {
+                      "metric": "data"
+                    }
+                  }
+                }
+              }
+            },
+            "parents": [
+              1,
+              6
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": null,
+            "candidate_count": 1,
+            "candidate_count_by_origin": {
+              "pass1": 1
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  4
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": "α^log = 0: the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": "α^log = 0: the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": "α^log = 0: the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 3,
+                        "rejection": "α^log = 0: the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 4,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 5,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 6,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 7,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 8,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 9,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 4
+                  }
+                ],
+                "label": "SummaryEstimate Quantile(q=0.9)",
+                "operator": {
+                  "ASAP": {
+                    "SummaryEstimate": {
+                      "query": {
+                        "Quantile": {
+                          "q": 0.9
+                        }
+                      },
+                      "summary_input": 4
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": null,
+                "pruned": false,
+                "required_accuracy": [
+                  {
+                    "failure_probability": 0.00001,
+                    "max_error": 0.01,
+                    "metric": "rank"
+                  }
+                ]
+              }
+            ],
+            "children": [
+              4
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G3.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 3,
+            "label": "SummaryEstimate Quantile(q=0.9)",
+            "operator": {
+              "ASAP": {
+                "SummaryEstimate": {
+                  "query": {
+                    "Quantile": {
+                      "q": 0.9
+                    }
+                  },
+                  "summary_input": 4
+                }
+              }
+            },
+            "parents": [
+              0
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "instant_vector",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": "covers G2 through [SummaryAgg KLL] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 10,
+            "candidate_count_by_origin": {
+              "pass1": 7,
+              "tumbling_windows": 3
+            },
+            "candidates": [
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 26
+                  }
+                },
+                "pruned": true,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 52
+                  }
+                },
+                "pruned": true,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 2,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 132
+                  }
+                },
+                "pruned": true,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 3,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 269
+                  }
+                },
+                "pruned": true,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 4,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 547
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 5,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 1404
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": false,
+                "children": [
+                  1
+                ],
+                "fused_groups": [],
+                "index": 6,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 1
+                  }
+                ],
+                "label": "SummaryAgg KLL",
+                "operator": {
+                  "ASAP": {
+                    "SummaryAgg": {
+                      "child": 1,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      }
+                    }
+                  }
+                },
+                "origin": "pass1",
+                "parameters": {
+                  "Kll": {
+                    "k": 2863
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  5
+                ],
+                "fused_groups": [],
+                "index": 7,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      }
+                    ],
+                    "group": 5
+                  }
+                ],
+                "label": "SummaryMerge",
+                "operator": {
+                  "ASAP": {
+                    "SummaryMerge": {
+                      "children": [
+                        5
+                      ]
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 547
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  5
+                ],
+                "fused_groups": [],
+                "index": 8,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      }
+                    ],
+                    "group": 5
+                  }
+                ],
+                "label": "SummaryMerge",
+                "operator": {
+                  "ASAP": {
+                    "SummaryMerge": {
+                      "children": [
+                        5
+                      ]
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 1404
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  5
+                ],
+                "fused_groups": [],
+                "index": 9,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 5
+                  }
+                ],
+                "label": "SummaryMerge",
+                "operator": {
+                  "ASAP": {
+                    "SummaryMerge": {
+                      "children": [
+                        5
+                      ]
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 2863
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              1
+            ],
+            "column_lineage": [
+              "data.ts",
+              "G4.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 4,
+            "label": "SummaryAgg KLL",
+            "operator": {
+              "ASAP": {
+                "SummaryAgg": {
+                  "child": 1,
+                  "filter": null,
+                  "input": {
+                    "item": null,
+                    "weight": {
+                      "Column": "SampleValue"
+                    }
+                  },
+                  "reduction": "PerEntity",
+                  "summary_type": {
+                    "Sketch": "KLL"
+                  }
+                }
+              }
+            },
+            "parents": [
+              3
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "state",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": "covers G2 through [SummaryAgg KLL] selecting [{\"columns\":[{\"column\":{\"source\":{\"TimeSeries\":{\"metric\":\"data\"}},\"scan_ordinal\":0,\"column\":\"ts\"},\"constraint\":{\"interval\":{\"lower\":{\"excluded\":{\"evaluation_time_plus_ms\":-300000}},\"upper\":{\"included\":{\"evaluation_time_plus_ms\":0}}}}}]}]",
+            "candidate_count": 3,
+            "candidate_count_by_origin": {
+              "tumbling_windows": 3
+            },
+            "candidates": [
+              {
+                "added": true,
+                "children": [
+                  6
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      }
+                    ],
+                    "group": 6
+                  }
+                ],
+                "label": "TimeRange 300s",
+                "operator": {
+                  "NonASAP": {
+                    "TimeRange": {
+                      "child": 6,
+                      "kind": "range",
+                      "range": {
+                        "nanos": 0,
+                        "secs": 300
+                      }
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 547
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  6
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      }
+                    ],
+                    "group": 6
+                  }
+                ],
+                "label": "TimeRange 300s",
+                "operator": {
+                  "NonASAP": {
+                    "TimeRange": {
+                      "child": 6,
+                      "kind": "range",
+                      "range": {
+                        "nanos": 0,
+                        "secs": 300
+                      }
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 1404
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  6
+                ],
+                "fused_groups": [],
+                "index": 2,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 1,
+                        "rejection": "no edge: the producer's θ differs",
+                        "satisfies_logical_requirement": false
+                      },
+                      {
+                        "producer": 2,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 6
+                  }
+                ],
+                "label": "TimeRange 300s",
+                "operator": {
+                  "NonASAP": {
+                    "TimeRange": {
+                      "child": 6,
+                      "kind": "range",
+                      "range": {
+                        "nanos": 0,
+                        "secs": 300
+                      }
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 2863
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              6
+            ],
+            "column_lineage": [
+              "G6.0",
+              "G6.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": true,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 5,
+            "label": "TimeRange 300s",
+            "operator": {
+              "NonASAP": {
+                "TimeRange": {
+                  "child": 6,
+                  "kind": "range",
+                  "range": {
+                    "nanos": 0,
+                    "secs": 300
+                  }
+                }
+              }
+            },
+            "parents": [
+              4
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "state",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          },
+          {
+            "aggregate_coverage": "covers G2 through [SummaryAgg KLL] selecting [{\"columns\":[]}]",
+            "candidate_count": 3,
+            "candidate_count_by_origin": {
+              "tumbling_windows": 3
+            },
+            "candidates": [
+              {
+                "added": true,
+                "children": [
+                  2
+                ],
+                "fused_groups": [],
+                "index": 0,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 2
+                  }
+                ],
+                "label": "SummaryTumblingWindowChain KLL tumbling_window_width_ms=60000",
+                "operator": {
+                  "ASAP": {
+                    "SummaryTumblingWindowChain": {
+                      "child": 2,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      },
+                      "tumbling_window_width_ms": 60000
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 547
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  2
+                ],
+                "fused_groups": [],
+                "index": 1,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 2
+                  }
+                ],
+                "label": "SummaryTumblingWindowChain KLL tumbling_window_width_ms=60000",
+                "operator": {
+                  "ASAP": {
+                    "SummaryTumblingWindowChain": {
+                      "child": 2,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      },
+                      "tumbling_window_width_ms": 60000
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 1404
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              },
+              {
+                "added": true,
+                "children": [
+                  2
+                ],
+                "fused_groups": [],
+                "index": 2,
+                "inputs": [
+                  {
+                    "edges": [
+                      {
+                        "producer": 0,
+                        "rejection": null,
+                        "satisfies_logical_requirement": true
+                      }
+                    ],
+                    "group": 2
+                  }
+                ],
+                "label": "SummaryTumblingWindowChain KLL tumbling_window_width_ms=60000",
+                "operator": {
+                  "ASAP": {
+                    "SummaryTumblingWindowChain": {
+                      "child": 2,
+                      "filter": null,
+                      "input": {
+                        "item": null,
+                        "weight": {
+                          "Column": "SampleValue"
+                        }
+                      },
+                      "reduction": "PerEntity",
+                      "summary_type": {
+                        "Sketch": "KLL"
+                      },
+                      "tumbling_window_width_ms": 60000
+                    }
+                  }
+                },
+                "origin": "tumbling_windows",
+                "parameters": {
+                  "Kll": {
+                    "k": 2863
+                  }
+                },
+                "pruned": false,
+                "required_accuracy": [
+                  null
+                ]
+              }
+            ],
+            "children": [
+              2
+            ],
+            "column_lineage": [
+              "G6.0",
+              "G6.1",
+              "data.$promql_series_identity"
+            ],
+            "column_signs": [
+              "unknown",
+              "unknown",
+              "unknown"
+            ],
+            "depends_on_evaluation_time": false,
+            "evaluation_grid": {
+              "period_ms": 60000,
+              "phase_ms": 0
+            },
+            "id": 6,
+            "label": "SummaryTumblingWindowChain KLL tumbling_window_width_ms=60000",
+            "operator": {
+              "ASAP": {
+                "SummaryTumblingWindowChain": {
+                  "child": 2,
+                  "filter": null,
+                  "input": {
+                    "item": null,
+                    "weight": {
+                      "Column": "SampleValue"
+                    }
+                  },
+                  "reduction": "PerEntity",
+                  "summary_type": {
+                    "Sketch": "KLL"
+                  },
+                  "tumbling_window_width_ms": 60000
+                }
+              }
+            },
+            "parents": [
+              5
+            ],
+            "queries": [
+              0
+            ],
+            "result_kind": "state",
+            "roots_of": [],
+            "scanned_sources": [
+              {
+                "TimeSeries": {
+                  "metric": "data"
+                }
+              }
+            ],
+            "shareable_when_equal": true
+          }
+        ],
+        "step": "pass2",
+        "title": "Stage 1, Pass 2"
+      }
+    ]
+  },
+  "run_until": "stage3",
+  "search": "candidate-connections",
+  "stage0_query_language_frontends": {
+    "dag": {
+      "nodes": [
+        {
+          "operator": {
+            "NonASAP": {
+              "Scan": {
+                "predicates": [],
+                "schema": {
+                  "closed": true,
+                  "fields": [
+                    {
+                      "dtype": {
+                        "Plain": "timestamp"
+                      },
+                      "name": "ts",
+                      "nullable": false
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "float64"
+                      },
+                      "name": "value",
+                      "nullable": false
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "utf8"
+                      },
+                      "name": "$promql_series_identity",
+                      "nullable": false
+                    }
+                  ],
+                  "time_index": 0,
+                  "unique_keys": [
+                    [
+                      2,
+                      0
+                    ]
+                  ]
+                },
+                "source": {
+                  "TimeSeries": {
+                    "metric": "data"
+                  }
+                }
+              }
+            }
+          },
+          "result_kind": "instant_vector",
+          "schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          }
+        },
+        {
+          "operator": {
+            "NonASAP": {
+              "TimeRange": {
+                "child": 0,
+                "kind": "range",
+                "range": {
+                  "nanos": 0,
+                  "secs": 300
+                }
+              }
+            }
+          },
+          "result_kind": "range_vector",
+          "schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          }
+        },
+        {
+          "operator": {
+            "NonASAP": {
+              "Aggregate": {
+                "child": 1,
+                "filters": [],
+                "having": null,
+                "measures": [
+                  {
+                    "col": null,
+                    "kind": "quantile",
+                    "q": 0.9
+                  }
+                ],
+                "output_names": [
+                  ""
+                ],
+                "reduction": "PerEntity"
+              }
+            }
+          },
+          "result_kind": "instant_vector",
+          "schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          }
+        }
+      ],
+      "roots": [
+        {
+          "Operator": 2
+        }
+      ]
+    }
+  },
+  "stage1_logical_asap_optimization": {
+    "pruned_candidates": [
+      {
+        "causes": [
+          {
+            "root": {
+              "below_required_accuracy": {
+                "consumer": {
+                  "group": 3,
+                  "index_in_group": 0
+                },
+                "input": 0,
+                "required": {
+                  "failure_probability": 0.00001,
+                  "max_error": 0.01,
+                  "metric": "rank"
+                }
+              }
+            },
+            "text": "the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+            "through_pruned_candidates": []
+          }
+        ],
+        "group": 4,
+        "index_in_group": 0
+      },
+      {
+        "causes": [
+          {
+            "root": {
+              "below_required_accuracy": {
+                "consumer": {
+                  "group": 3,
+                  "index_in_group": 0
+                },
+                "input": 0,
+                "required": {
+                  "failure_probability": 0.00001,
+                  "max_error": 0.01,
+                  "metric": "rank"
+                }
+              }
+            },
+            "text": "the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+            "through_pruned_candidates": []
+          }
+        ],
+        "group": 4,
+        "index_in_group": 1
+      },
+      {
+        "causes": [
+          {
+            "root": {
+              "below_required_accuracy": {
+                "consumer": {
+                  "group": 3,
+                  "index_in_group": 0
+                },
+                "input": 0,
+                "required": {
+                  "failure_probability": 0.00001,
+                  "max_error": 0.01,
+                  "metric": "rank"
+                }
+              }
+            },
+            "text": "the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+            "through_pruned_candidates": []
+          }
+        ],
+        "group": 4,
+        "index_in_group": 2
+      },
+      {
+        "causes": [
+          {
+            "root": {
+              "below_required_accuracy": {
+                "consumer": {
+                  "group": 3,
+                  "index_in_group": 0
+                },
+                "input": 0,
+                "required": {
+                  "failure_probability": 0.00001,
+                  "max_error": 0.01,
+                  "metric": "rank"
+                }
+              }
+            },
+            "text": "the producer's guarantee exceeds Rank ≤ 0.01 (δ 0.00001)",
+            "through_pruned_candidates": []
+          }
+        ],
+        "group": 4,
+        "index_in_group": 3
+      }
+    ]
+  },
+  "stage2_physical_asap_optimization": {
+    "physical_candidates": [
+      {
+        "group": 0,
+        "id": 0,
+        "index_in_group": 1,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 3,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": true
+              },
+              {
+                "producer": 4,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 3
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 0,
+        "id": 1,
+        "index_in_group": 1,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 3,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 4,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 3
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 2,
+        "id": 2,
+        "index_in_group": 0,
+        "inputs": [],
+        "properties": {
+          "lifetime": "None",
+          "timing": "ingestion_time"
+        }
+      },
+      {
+        "group": 3,
+        "id": 3,
+        "index_in_group": 0,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 5,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 6,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": true
+              },
+              {
+                "producer": 7,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 8,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 9,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 10,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 4
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 3,
+        "id": 4,
+        "index_in_group": 0,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 5,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 6,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 7,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 8,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 9,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 10,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 4
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 5,
+        "index_in_group": 7,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 11,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 12,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 6,
+        "index_in_group": 7,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 11,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": true
+              },
+              {
+                "producer": 12,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 7,
+        "index_in_group": 8,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 13,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 14,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 8,
+        "index_in_group": 8,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 13,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 14,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 9,
+        "index_in_group": 9,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 15,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 16,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 4,
+        "id": 10,
+        "index_in_group": 9,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 15,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              },
+              {
+                "producer": 16,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 5
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 11,
+        "index_in_group": 0,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 17,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": true
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 12,
+        "index_in_group": 0,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 17,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 13,
+        "index_in_group": 1,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 18,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 14,
+        "index_in_group": 1,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 18,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 15,
+        "index_in_group": 2,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 19,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 5,
+        "id": 16,
+        "index_in_group": 2,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 19,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 6
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        }
+      },
+      {
+        "group": 6,
+        "id": 17,
+        "index_in_group": 0,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 2,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": true
+              }
+            ],
+            "group": 2
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "ingestion_time"
+        }
+      },
+      {
+        "group": 6,
+        "id": 18,
+        "index_in_group": 1,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 2,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 2
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "ingestion_time"
+        }
+      },
+      {
+        "group": 6,
+        "id": 19,
+        "index_in_group": 2,
+        "inputs": [
+          {
+            "edges": [
+              {
+                "producer": 2,
+                "rejection": null,
+                "satisfies_physical_requirement": true,
+                "selected": false
+              }
+            ],
+            "group": 2
+          }
+        ],
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "ingestion_time"
+        }
+      }
+    ],
+    "pruned_candidates": [
+      {
+        "group": 0,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 0,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 0,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 0,
+        "index_in_group": 1,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 1,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 1,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 1,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 2,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "raw_data_not_retained"
+        }
+      },
+      {
+        "group": 2,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "raw_data_not_retained"
+        }
+      },
+      {
+        "group": 2,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "raw_data_not_retained"
+        }
+      },
+      {
+        "group": 2,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "ingestion_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "raw_data_not_retained"
+        }
+      },
+      {
+        "group": 3,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 4,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 4,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 4,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 5,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 5,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 5,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 6,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 6,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 6,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 4,
+        "index_in_group": 7,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 8,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 4,
+        "index_in_group": 9,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 5,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 5,
+        "index_in_group": 1,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 5,
+        "index_in_group": 2,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 6,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 6,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 6,
+        "index_in_group": 0,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 6,
+        "index_in_group": 1,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 6,
+        "index_in_group": 1,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 6,
+        "index_in_group": 1,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 6,
+        "index_in_group": 2,
+        "properties": {
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": {
+          "excluded_by_deployment": "query_time_results_not_retained"
+        }
+      },
+      {
+        "group": 6,
+        "index_in_group": 2,
+        "properties": {
+          "lifetime": "None",
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      },
+      {
+        "group": 6,
+        "index_in_group": 2,
+        "properties": {
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "timing": "query_time"
+        },
+        "reason": "input_has_no_buildable_producer"
+      }
+    ]
+  },
+  "stage3_plan_selection": {
+    "accepted_accuracy_per_query": [
+      {
+        "accepted_metric": "rank",
+        "sketches": [
+          "KLL"
+        ],
+        "summary": "accepted rank (KLL)"
+      }
+    ],
+    "cost": {
+      "cost_per_second": 1.82130369142,
+      "cpu_core_seconds_per_second": 0.000824966666667,
+      "per_node": {
+        "0": {
+          "cost_per_second": 0.0042,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 4.2e-6,
+          "detail": "scan 1000 samples; x 1.0000/s",
+          "multiplier": 1,
+          "operator": "Scan",
+          "timing": "ingestion_time"
+        },
+        "1": {
+          "cost_per_second": 1.15266666667,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.000156666666667,
+          "detail": "build KLL in tumbling windows of 60000 ms for 1000 groups: 1000 rows x 84 ops, 100 group visits, 16.7 states emitted; x 1.0000/s; keeps 7968000 bytes",
+          "multiplier": 1,
+          "operator": "SummaryTumblingWindowChain",
+          "timing": "ingestion_time"
+        },
+        "2": {
+          "cost_per_second": 0.000916666818833,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 9.16666666667e-7,
+          "detail": "time range 300s: 5 tumbling windows of states; x 0.0167/s; holds 1328 bytes for 0.055 ms",
+          "multiplier": 1,
+          "operator": "TimeRange",
+          "timing": "query_time"
+        },
+        "3": {
+          "cost_per_second": 0.5492370246,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.0005489,
+          "detail": "merge 5000 states into 1000; x 0.0167/s; holds 4912000 bytes for 32.934 ms",
+          "multiplier": 1,
+          "operator": "SummaryMerge",
+          "timing": "query_time"
+        },
+        "4": {
+          "cost_per_second": 0.114266666667,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.000114266666667,
+          "detail": "estimate 1000 groups x 1; x 0.0167/s",
+          "multiplier": 1,
+          "operator": "SummaryEstimate",
+          "timing": "query_time"
+        },
+        "5": {
+          "cost_per_second": 0.0000166666667333,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 1.66666666667e-8,
+          "detail": "operator: pass 1000 rows; x 0.0167/s; holds 32 bytes for 0.001 ms",
+          "multiplier": 1,
+          "operator": "Project",
+          "timing": "query_time"
+        }
+      },
+      "source": "analytical-cost-v2 (illustrative statistics)",
+      "usage": {
+        "average_memory_bytes": 7970696.19802,
+        "cpu_ops_per_second": 821766.666667,
+        "disk_bytes": 0,
+        "peak_cpu_cores": 2,
+        "peak_memory_bytes": 12881392,
+        "scanned_bytes_per_second": 32000.0
+      }
+    },
+    "materialized_views": [
+      {
+        "coverage": {
+          "definition_id": "2d963bc6757b98ad80934456821cc040",
+          "selection": [
+            {
+              "columns": []
+            }
+          ]
+        },
+        "inputs": {
+          "materialized_views": []
+        },
+        "node_id": 1,
+        "refresh": "at_ingestion",
+        "retention_ms": 300000
+      }
+    ],
+    "milp_constraints": 74,
+    "milp_objective_cost_per_second": 1.82130369142,
+    "milp_variables": 54,
+    "plan": {
+      "edges": [
+        {
+          "consumer": 1,
+          "data_state": {
+            "primitive": "Raw",
+            "timing": "ingestion_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "producer": 0,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 2,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "ingestion_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "producer": 1,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 3,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "producer": 2,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 4,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "producer": 3,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 5,
+          "data_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "quantile",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "producer": 4,
+          "role": "Input",
+          "window": "NotApplicable"
+        }
+      ],
+      "nodes": [
+        {
+          "id": 0,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "ingestion_time"
+          },
+          "payload": {
+            "NonASAP": {
+              "Scan": {
+                "predicates": [],
+                "schema": {
+                  "closed": true,
+                  "fields": [
+                    {
+                      "dtype": {
+                        "Plain": "timestamp"
+                      },
+                      "name": "ts",
+                      "nullable": false
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "float64"
+                      },
+                      "name": "value",
+                      "nullable": false
+                    },
+                    {
+                      "dtype": {
+                        "Plain": "utf8"
+                      },
+                      "name": "$promql_series_identity",
+                      "nullable": false
+                    }
+                  ],
+                  "time_index": 0,
+                  "unique_keys": [
+                    [
+                      2,
+                      0
+                    ]
+                  ]
+                },
+                "source": {
+                  "TimeSeries": {
+                    "metric": "data"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 1,
+          "lifetime": {
+            "AcrossEvaluations": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "ingestion_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryTumblingWindowChain": {
+                "child": 0,
+                "filter": null,
+                "input": {
+                  "item": null,
+                  "weight": {
+                    "Column": "SampleValue"
+                  }
+                },
+                "reduction": "PerEntity",
+                "summary_type": {
+                  "Sketch": "KLL"
+                },
+                "tumbling_window_width_ms": 60000
+              }
+            }
+          },
+          "retention_ms": 300000,
+          "view_coverage": {
+            "definition_id": "2d963bc6757b98ad80934456821cc040",
+            "selection": [
+              {
+                "columns": []
+              }
+            ]
+          }
+        },
+        {
+          "id": 2,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "window_end",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "NonASAP": {
+              "TimeRange": {
+                "child": 1,
+                "kind": "range",
+                "range": {
+                  "nanos": 0,
+                  "secs": 300
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 3,
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Sketch": "KLL"
+                },
+                "name": "state",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "parameters": {
+            "Kll": {
+              "k": 547
+            }
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryMerge": {
+                "children": [
+                  2
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 4,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "quantile",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryEstimate": {
+                "query": {
+                  "Quantile": {
+                    "q": 0.9
+                  }
+                },
+                "summary_input": 3
+              }
+            }
+          }
+        },
+        {
+          "id": 5,
+          "lifetime": "None",
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "timestamp"
+                },
+                "name": "ts",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "float64"
+                },
+                "name": "value",
+                "nullable": false
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "$promql_series_identity",
+                "nullable": false
+              }
+            ],
+            "time_index": 0,
+            "unique_keys": [
+              [
+                2,
+                0
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "Raw",
+            "timing": "query_time"
+          },
+          "payload": {
+            "NonASAP": {
+              "Project": {
+                "child": 4,
+                "cols": [
+                  {
+                    "alias": "ts",
+                    "expr": {
+                      "Column": 0
+                    }
+                  },
+                  {
+                    "alias": "value",
+                    "expr": {
+                      "Column": 1
+                    }
+                  },
+                  {
+                    "alias": "$promql_series_identity",
+                    "expr": {
+                      "Column": 2
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "roots": [
+        5
+      ],
+      "scalar_roots": []
+    },
+    "pruned_candidates": [],
+    "sharing_summary": []
+  },
+  "workload": {
+    "data_workload": {
+      "arrival": {
+        "ingesting": {
+          "rows_per_second": 1000.0
+        }
+      },
+      "sources": {
+        "data": {
+          "max_distinct_per_evaluation": null,
+          "metric_type": "gauge",
+          "sample_interval": 1000,
+          "series_count": 1000,
+          "stream_norms": null
+        }
+      }
+    },
+    "queries": [
+      {
+        "id": "q1",
+        "language": "promql",
+        "predictability": {
+          "predictable": {
+            "known_at": null
+          }
+        },
+        "recurrence": {
+          "repeated": {
+            "fixed_interval_at": {
+              "evaluation_phase": 0,
+              "interval": 60000
+            }
+          }
+        },
+        "requirements": {
+          "accuracy": {
+            "accuracy_metric": "rank",
+            "accuracy_scope": "whole_result",
+            "failure_probability": 0.01,
+            "max_error": 0.01
+          },
+          "repeat_interval_ms": 60000
+        },
+        "text": "quantile_over_time(0.9, data[5m])"
+      }
+    ]
+  }
+}

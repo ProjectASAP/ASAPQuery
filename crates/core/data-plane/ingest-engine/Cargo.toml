@@ -40,5 +40,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 asap_sketchlib.workspace = true
-planner = { workspace = true, features = ["test-support"] }
+parallelism-planner = { workspace = true, features = ["test-support"] }
 self-instrumentation = { workspace = true, features = ["test-support"] }

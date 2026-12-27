@@ -1,0 +1,8 @@
+INTENT dash EVERY 10s;
+q1: ($S, _) := SELECT service, count(*) AS c FROM requests WHERE ts > $now - INTERVAL '5 minutes' GROUP BY service ORDER BY c DESC LIMIT 10
+    REQUIRE EXACT, LATENCY <= 500ms;
+q2: SELECT service, approx_percentile_cont(value, 0.99) AS p99 FROM requests WHERE service IN $S AND ts > $now - INTERVAL '5 minutes' GROUP BY service
+    REQUIRE ERROR rel <= 0.05 DELTA 0.05, LATENCY <= 500ms;
+q3: SELECT service, count(*) AS errors FROM errors WHERE service IN $S AND ts > $now - INTERVAL '5 minutes' GROUP BY service
+    REQUIRE EXACT, LATENCY <= 500ms;
+GROUP (q1, q2, q3) LATENCY <= 1000ms;

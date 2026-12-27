@@ -1,0 +1,38 @@
+[package]
+name = "asap-frontend-promql"
+autotests = false
+version = "0.1.0"
+edition = "2021"
+
+# PromQL front end: parse → the shared name-based `UnresolvedOp` tree
+# (asap-frontend-common) → the unified IR. Pulls the PromQL parser only —
+# never DataFusion.
+[dependencies]
+asap-types = { path = "../asap-types" }
+asap-frontend-common = { path = "../asap-frontend-common" }
+
+# Shared ProjectASAP parser contract. Keep this immutable revision aligned
+# with the runtimes' parsing and treat newly parsed functions as unsupported until
+# the frontend lowerer gives them an explicit semantic mapping.
+promql-parser = { git = "https://github.com/ProjectASAP/promql-parser", rev = "1d1562e91bbfd59eaceade219a9b98ebb07abdfe" }
+
+[dev-dependencies]
+asap-types = { path = "../asap-types", features = ["test-support"] }
+
+# The lowering corpora live in `tests/lowering_corpora/<source>/`; declared
+# explicitly since Cargo only auto-discovers `.rs` files directly in `tests/`.
+[[test]]
+name = "awesome_prometheus_alerts"
+path = "tests/lowering_corpora/awesome_prometheus_alerts/awesome_prometheus_alerts.rs"
+
+[[test]]
+name = "promql_corpus"
+path = "tests/lowering_corpora/promql_corpus/promql_corpus.rs"
+
+[[test]]
+name = "o11y_bench_promql"
+path = "tests/lowering_corpora/o11y_bench/o11y_bench_promql.rs"
+
+[[test]]
+name = "promql"
+path = "tests/main.rs"

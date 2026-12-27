@@ -31,7 +31,7 @@ query-prometheus-http.workspace = true
 ingest-prometheus-remote-write.workspace = true
 ingest-victoriametrics-remote-write.workspace = true
 ingest-otlp.workspace = true
-planner.workspace = true
+parallelism-planner.workspace = true
 query-engine.workspace = true
 storage-engine.workspace = true
 serde_json.workspace = true
@@ -50,7 +50,7 @@ data-plane-server = { path = ".", features = ["test-support"] }
 # Plans and IR the unit tests and the micro benchmarks build (`offset_bench`
 # through the integration tests' helpers, which name `asap-planner`'s types).
 asap-planner.workspace = true
-planner = { workspace = true, features = ["test-support"] }
+parallelism-planner = { workspace = true, features = ["test-support"] }
 asap_sketchlib.workspace = true
 # HTTP requests to the router and its bodies (helpers and benchmarks).
 tower = { version = "0.5", features = ["util"] }

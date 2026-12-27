@@ -690,7 +690,7 @@ pub(crate) mod tests {
     use asap_executor::values::BatchColumn;
     use asap_executor::StateColumnUpdater;
     use asap_sketchlib::DdSketch;
-    use planner::test_support::one_query_plan;
+    use parallelism_planner::test_support::one_query_plan;
     use storage_engine::ViewStore;
 
     use super::staging::StateSequences;
@@ -705,11 +705,11 @@ pub(crate) mod tests {
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
         collector: &CollectorViewOptions,
     ) -> Vec<common::IngestTask> {
-        let inputs = planner::ParallelismInputs {
+        let inputs = parallelism_planner::ParallelismInputs {
             collector_views: collector.views.clone(),
             ..Default::default()
         };
-        planner::plan_parallelism(plan, &inputs)
+        parallelism_planner::plan_parallelism(plan, &inputs)
             .unwrap()
             .ingest
             .tasks
@@ -761,13 +761,15 @@ pub(crate) mod tests {
                 "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
         }))
         .unwrap();
-        let mut inputs = planner::DeploymentInputs::default();
+        let mut inputs = parallelism_planner::DeploymentInputs::default();
         inputs.deployment_capabilities.raw_data_retained = false;
         inputs.deployment_capabilities.excluded_candidates = serde_json::from_value(
             serde_json::json!([{"operator": "SummaryMergeWindows"}, {"operator": "TimeRangeCover"}]),
         )
         .unwrap();
-        planner::plan_workload(&workload, &inputs).unwrap().0
+        parallelism_planner::plan_workload(&workload, &inputs)
+            .unwrap()
+            .0
     }
 
     /// A window built from a collector's states holds them as the window

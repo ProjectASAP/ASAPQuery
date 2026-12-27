@@ -1,0 +1,55 @@
+[package]
+name = "asap-planner"
+autotests = false
+version = "0.1.0"
+edition = "2021"
+
+# The library facade (issue #429): one entry point that takes prepared input and
+# returns the selected DAG. It is the only crate that depends on every
+# frontend — before it, the sole facade re-exporting more than one was `asap-devtools`,
+# a developer-tools crate. Everything below the frontend boundary lives in the
+# stage crates (`asap-stage0-memo`, `asap-stage1-pass1-per-computation-candidates`,
+# `asap-stage1-pass2-reuse-candidates`, `asap-stage2-physical-optimization`,
+# `asap-stage3-plan-selection`), so a third party writing an optimization pass (issue
+# #430) depends on `asap-stage3-plan-selection` (plus `asap-accuracy` to supply its own
+# accuracy model or evidence) and never pulls in DataFusion.
+[dependencies]
+asap-types = { path = "../asap-types" }
+asap-cost = { path = "../asap-cost" }
+asap-stage3-plan-selection = { path = "../asap-stage3-plan-selection" }
+asap-frontend-sql = { path = "../asap-frontend-sql" }
+asap-frontend-sil = { path = "../asap-frontend-sil" }
+asap-frontend-promql = { path = "../asap-frontend-promql" }
+asap-frontend-metricsql = { path = "../asap-frontend-metricsql" }
+asap-stage0-memo = { path = "../asap-stage0-memo" }
+asap-stage1-pass1-per-computation-candidates = { path = "../asap-stage1-pass1-per-computation-candidates" }
+asap-stage1-pass2-reuse-candidates = { path = "../asap-stage1-pass2-reuse-candidates" }
+# The facade runs every stage: Stage 2's catalog and realizer, Stage 3's
+# `select_plan`, with the deployment's accuracy model.
+asap-stage2-physical-optimization = { path = "../asap-stage2-physical-optimization" }
+asap-accuracy = { path = "../asap-accuracy" }
+# The Planner's own executor: `plan_installable` offers only the summary
+# families it runs when the caller leaves them unrestricted.
+asap-executor = { path = "../asap-executor" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+asap-stage3-plan-selection = { path = "../asap-stage3-plan-selection" }
+asap-stage2-physical-optimization = { path = "../asap-stage2-physical-optimization" }
+# Tests read a plan's roots as IR (`PhysicalASAPDAG::query_roots`).
+asap-types = { path = "../asap-types", features = ["test-support"] }
+# The SQL frontend plans through DataFusion, which is async; `e2e_plan` is
+# therefore async and its tests need a runtime.
+tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
+# The runtime end-to-end test runs the executor as a runtime does.
+futures = "0.3"
+# The columnar batch test reads the executor's Arrow columns.
+arrow.workspace = true
+# Tests bind whole raw tables in the executor's in-memory store.
+asap-executor = { path = "../asap-executor", features = ["test-support"] }
+
+[[test]]
+name = "planner"
+path = "tests/main.rs"

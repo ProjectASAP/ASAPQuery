@@ -15,7 +15,7 @@ use data_plane_server::DataPlane;
 use http_body_util::BodyExt;
 use ingest_engine::{IngestionOptions, WallClock};
 use ingest_prometheus_remote_write::{encode, TimeSeries, WriteRequest};
-use planner::{plan_workload, DeploymentInputs};
+use parallelism_planner::{plan_workload, DeploymentInputs};
 use query_engine::EXECUTION_HEADER;
 use serde_json::Value;
 use tower::ServiceExt;

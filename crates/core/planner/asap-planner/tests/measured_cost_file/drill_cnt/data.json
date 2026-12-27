@@ -1,0 +1,41 @@
+{
+ "arrival": {
+  "ingesting": {
+   "rows_per_second": 30000,
+   "max_out_of_order_ms": 2000
+  }
+ },
+ "sources": {
+  "flows": {
+   "series_count": 10000,
+   "sample_interval": 500,
+   "distinct_values_per_label": {
+    "host": 10000
+   },
+   "rows_held": 72000000,
+   "column_signs": {
+    "value": "non_negative"
+   },
+   "max_distinct_per_evaluation": 100000,
+   "zipf_exponent_per_label": {
+    "host": 1.0
+   }
+  },
+  "auth": {
+   "series_count": 100000,
+   "sample_interval": 10000,
+   "distinct_values_per_label": {
+    "host": 10000,
+    "user": 100000
+   },
+   "rows_held": 6000000,
+   "column_signs": {
+    "value": "non_negative"
+   },
+   "max_distinct_per_evaluation": 100000,
+   "zipf_exponent_per_label": {
+    "host": 1.0
+   }
+  }
+ }
+}

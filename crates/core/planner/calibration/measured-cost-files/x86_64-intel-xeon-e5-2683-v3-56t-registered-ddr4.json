@@ -1,0 +1,157 @@
+{
+ "frozen_calibration_factor": 1.0,
+ "data_plane_execution": {
+  "view_window_cache": {
+   "idle_ms": 60000,
+   "file_span_ms": 900000
+  },
+  "raw_data_medium": "Memory",
+  "raw_data_bytes_per_row": 32.0
+ },
+ "measured_operation_costs": {
+  "ns_per_ingested_sample": 460.0,
+  "operators": [
+   {
+    "operator": "Scan",
+    "phase": "query_time",
+    "ns_per_unit": 41.0,
+    "ns_per_series": 8700.0
+   },
+   {
+    "operator": "TimeRange",
+    "phase": "query_time",
+    "ns_per_unit": 0.0
+   },
+   {
+    "operator": "Scan",
+    "phase": "ingestion_time",
+    "ns_per_unit": 150.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "ingestion_time",
+    "exact": "Count",
+    "ns_per_unit": 55.0,
+    "ns_per_state_emitted": 2400.0,
+    "memory_bytes_per_state": 48.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "ingestion_time",
+    "exact": "Max",
+    "ns_per_unit": 55.0,
+    "ns_per_state_emitted": 2400.0,
+    "memory_bytes_per_state": 48.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "ingestion_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 116.0,
+    "ns_per_state_emitted": 1400.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "query_time",
+    "exact": "Count",
+    "ns_per_unit": 55.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "query_time",
+    "exact": "Max",
+    "ns_per_unit": 55.0
+   },
+   {
+    "operator": "SummaryTumblingWindowChain",
+    "phase": "query_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 116.0
+   },
+   {
+    "operator": "SummaryMergeWindows",
+    "phase": "ingestion_time",
+    "exact": "Count",
+    "ns_per_unit": 780.0
+   },
+   {
+    "operator": "SummaryMergeWindows",
+    "phase": "ingestion_time",
+    "exact": "Max",
+    "ns_per_unit": 780.0
+   },
+   {
+    "operator": "SummaryMergeWindows",
+    "phase": "ingestion_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 1500.0
+   },
+   {
+    "operator": "SummaryMerge",
+    "phase": "query_time",
+    "exact": "Count",
+    "ns_per_unit": 200.0
+   },
+   {
+    "operator": "SummaryMerge",
+    "phase": "query_time",
+    "exact": "Max",
+    "ns_per_unit": 200.0
+   },
+   {
+    "operator": "SummaryMerge",
+    "phase": "query_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 1200.0
+   },
+   {
+    "operator": "FinalizeExactAccumulator",
+    "phase": "query_time",
+    "exact": "Count",
+    "ns_per_unit": 300.0
+   },
+   {
+    "operator": "FinalizeExactAccumulator",
+    "phase": "query_time",
+    "exact": "Max",
+    "ns_per_unit": 300.0
+   },
+   {
+    "operator": "SummaryEstimate",
+    "phase": "query_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 3700.0
+   },
+   {
+    "operator": "SummaryAgg",
+    "phase": "query_time",
+    "sketch": {
+     "DDSketch": {
+      "alpha": 0.05
+     }
+    },
+    "ns_per_unit": 116.0
+   }
+  ]
+ }
+}

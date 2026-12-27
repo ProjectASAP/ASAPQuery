@@ -1,0 +1,32 @@
+{
+  "supported_summaries": [
+    {"summary_type": "CountMinSketch", "readouts": ["ItemFrequency", "Total"]},
+    {"summary_type": "CountSketch", "readouts": ["ItemFrequency"]},
+    {"summary_type": "CountSketchWithL2Norm", "readouts": ["ItemFrequency", "FrequencyL2"]},
+    {"summary_type": "CountMinSketchWithHeap", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CountSketchWithHeap", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CountMinSketchWithSpaceSaving", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CountSketchWithSpaceSaving", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CountMinSketchFold", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CountSketchFold", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "HLL", "readouts": ["Distinct"]},
+    {"summary_type": "HLLHip", "readouts": ["Distinct"]},
+    {"summary_type": "KMV", "readouts": ["Distinct"]},
+    {"summary_type": "KLL", "readouts": ["Quantile", "Rank"]},
+    {"summary_type": "KLLDynamic", "readouts": ["Quantile", "Rank"]},
+    {"summary_type": "DDSketch", "readouts": ["Quantile", "QuantileInterpolated"]},
+    {"summary_type": "SpaceSaving", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "ElasticSketch", "readouts": ["ItemFrequency", "TopK"]},
+    {"summary_type": "CocoSketch", "readouts": ["ItemFrequency", "PartialKeySum"]},
+    {"summary_type": "Bloom", "readouts": ["Membership"]},
+    {"summary_type": "SetAggregator", "readouts": ["Distinct", "Membership"]},
+    {"summary_type": "UnivMon", "readouts": ["Total", "FrequencyL2", "Distinct", "FrequencyEntropy", "GSum"]},
+    {"summary_type": "UnivMonTwoTier", "readouts": ["Total", "FrequencyL2", "Distinct", "FrequencyEntropy", "GSum"]},
+    {"summary_type": "UnivMonQ", "readouts": ["ItemFrequency", "FrequencyL2", "Distinct", "Quantile", "Rank", "GSum", "FrequencyEntropy", "TopK"]},
+    {"summary_type": "HydraCountMinSketch", "readouts": ["ItemFrequency", "Total"]},
+    {"summary_type": "HydraCountSketch", "readouts": ["ItemFrequency"]},
+    {"summary_type": "HydraKLL", "readouts": ["Quantile", "Rank"]},
+    {"summary_type": "HydraHLL", "readouts": ["Distinct"]},
+    {"summary_type": "HydraUnivMon", "readouts": ["Total", "Distinct", "FrequencyL2", "FrequencyEntropy"]}
+  ]
+}

@@ -28,10 +28,11 @@
 - For correctness fixes, first establish a regression test that fails for the
   original behavior, then confirm it passes after the fix.
 - Commit at incremental logical boundaries when commits are requested.
-- Keep pull-request descriptions top-down and concise. Explain why, what, and
-  how. Explicitly describe **Before this PR** and **After this PR**, using an
-  end-to-end example, screenshot, measurement, or diagram appropriate to the
-  change.
+- Keep pull-request descriptions top-down and concise, in the sections of the
+  `asap-pr-authoring` skill: **Summary**, **Review guide**, **Behavior: before
+  → after** (one end-to-end example), **Interfaces** (diff blocks, or "None"),
+  **Algorithm changes** (or "None"), **Decisions and open questions**,
+  **Verification**, and **Follow-ups**.
 - Agents must not complete fields reserved for human judgment, approval, or
   attestation.
 - Do not create, push, or publish commits or pull requests unless the user has
