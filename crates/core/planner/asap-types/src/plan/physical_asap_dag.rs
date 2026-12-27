@@ -26,7 +26,7 @@ use crate::ir::scalar::ScalarExpr;
 use crate::ir::properties::execution_data_state::{ExecutionDataState, ExecutionTiming};
 use crate::ir::properties::selection::SelectionBox;
 use crate::ir::schema::Schema;
-use crate::plan::{Lifetime, PhysicalPropertiesError};
+use crate::plan::{Lifetime, PhysicalCandidateId, PhysicalPropertiesError};
 use crate::summary_type::SketchParams;
 
 /// A node's operator, with each child replaced by its node id.
@@ -60,12 +60,6 @@ pub enum WindowEdgeCompatibility {
 }
 
 pub type PhysicalASAPNodeId = NodeId;
-
-/// A physical candidate, by index in Stage 2's physical candidates
-/// (`PhysicalASAPMemoCandidates::physical_candidates`): the one a plan node
-/// was selected from ([`PhysicalASAPDAGNode::selected_physical_candidate`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
-pub struct PhysicalCandidateId(pub usize);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

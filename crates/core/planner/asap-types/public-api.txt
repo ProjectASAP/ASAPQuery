@@ -2114,7 +2114,7 @@ pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::output_state: asap
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::parameters: core::option::Option<asap_types::summary_type::SketchParams>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::payload: asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::retention_ms: core::option::Option<u64>
-pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
+pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::plan::PhysicalCandidateId>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::view_coverage: core::option::Option<asap_types::plan::physical_asap_dag::ViewCoverage>
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::is_view(&self) -> bool
@@ -2122,7 +2122,6 @@ pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::keeps_raw_rows_
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::retains_rows(&self) -> bool
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::producers(&self) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
-pub struct asap_types::plan::physical_asap_dag::PhysicalCandidateId(pub usize)
 pub struct asap_types::plan::physical_asap_dag::QueryRun
 pub asap_types::plan::physical_asap_dag::QueryRun::nodes: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
 pub asap_types::plan::physical_asap_dag::QueryRun::reads: alloc::collections::btree::set::BTreeSet<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
@@ -2178,13 +2177,13 @@ pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::operator_of(&self, 
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::readers_of(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
 impl asap_types::plan::time_window::TimeIndexedPlan for asap_types::stages::PhysicalASAPMemoCandidates
 pub type asap_types::stages::PhysicalASAPMemoCandidates::Child = asap_types::stages::MemoGroupId
-pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::physical_asap_dag::PhysicalCandidateId
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> bool
+pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::PhysicalCandidateId
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::forwards_what_it_reads(&self, Self::Node) -> bool
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
 pub fn asap_types::plan::time_window::absolute_window_computed_from<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<asap_types::plan::time_window::AbsoluteWindow>
 pub fn asap_types::plan::time_window::read_back_ms<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node, impl core::ops::function::Fn(<P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> u64) -> core::option::Option<u64>
 pub fn asap_types::plan::time_window::shift_back_ms_below<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<u64>
@@ -2272,7 +2271,7 @@ pub enum asap_types::stages::ExecutionContext
 pub asap_types::stages::ExecutionContext::Evaluation
 pub asap_types::stages::ExecutionContext::Evaluation::grid: asap_types::plan::EvaluationGrid
 pub asap_types::stages::ExecutionContext::IngestionPipeline(asap_types::plan::materialized_view::RefreshWindow)
-pub asap_types::stages::ExecutionContext::Materialized(asap_types::plan::physical_asap_dag::PhysicalCandidateId)
+pub asap_types::stages::ExecutionContext::Materialized(asap_types::plan::PhysicalCandidateId)
 impl asap_types::stages::ExecutionContext
 pub const asap_types::stages::ExecutionContext::EVERY_ARRIVING_ROW: Self
 pub fn asap_types::stages::ExecutionContext::is_outside_evaluations(&self) -> bool
@@ -2301,7 +2300,7 @@ pub asap_types::stages::OriginOfCandidateForMemoGroup::TopKReuse
 pub asap_types::stages::OriginOfCandidateForMemoGroup::TumblingWindows
 pub enum asap_types::stages::PruneReason
 pub asap_types::stages::PruneReason::CountMinWeightsNotProvenNonNegative
-pub asap_types::stages::PruneReason::DominatedBy(asap_types::plan::physical_asap_dag::PhysicalCandidateId)
+pub asap_types::stages::PruneReason::DominatedBy(asap_types::plan::PhysicalCandidateId)
 pub asap_types::stages::PruneReason::ExcludedByDeployment(asap_types::deployment_capabilities::ExclusionSource)
 pub asap_types::stages::PruneReason::InputHasNoBuildableProducer
 pub asap_types::stages::PruneReason::NoIngestionPipeline
@@ -2442,32 +2441,32 @@ pub asap_types::stages::PhysicalASAPMemoCandidates::logical_candidates: asap_typ
 pub asap_types::stages::PhysicalASAPMemoCandidates::physical_candidates: alloc::vec::Vec<asap_types::stages::PhysicalCandidate>
 pub asap_types::stages::PhysicalASAPMemoCandidates::pruned_candidates: alloc::vec::Vec<asap_types::stages::PrunedCandidate<asap_types::stages::PhysicalCandidate>>
 impl asap_types::stages::PhysicalASAPMemoCandidates
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_into(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId, usize) -> &[asap_types::stages::PhysicalEdgeId]
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_out_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> &[asap_types::stages::PhysicalEdgeId]
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::delivers_on(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId, &asap_types::stages::ExecutionContext) -> bool
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_into(&self, asap_types::plan::PhysicalCandidateId, usize) -> &[asap_types::stages::PhysicalEdgeId]
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_out_of(&self, asap_types::plan::PhysicalCandidateId) -> &[asap_types::stages::PhysicalEdgeId]
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::delivers_on(&self, asap_types::plan::PhysicalCandidateId, &asap_types::stages::ExecutionContext) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::edge(&self, asap_types::stages::PhysicalEdgeId) -> &asap_types::stages::PhysicalEdge
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::edges(&self) -> impl core::iter::traits::iterator::Iterator<Item = (asap_types::stages::PhysicalEdgeId, asap_types::stages::PhysicalEdge)> + '_
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_count(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> usize
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::is_query_time_scan(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> bool
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_count(&self, asap_types::plan::PhysicalCandidateId) -> usize
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::is_query_time_scan(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::new(asap_types::stages::LogicalASAPMemoCandidates, alloc::vec::Vec<asap_types::stages::PhysicalCandidate>, alloc::vec::Vec<asap_types::stages::PhysicalEdge>, alloc::vec::Vec<asap_types::stages::PrunedCandidate<asap_types::stages::PhysicalCandidate>>) -> Self
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::stored_times(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> core::option::Option<asap_types::plan::EvaluationGrid>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::stored_times(&self, asap_types::plan::PhysicalCandidateId) -> core::option::Option<asap_types::plan::EvaluationGrid>
 impl asap_types::plan::time_window::TimeIndexedPlan for asap_types::stages::PhysicalASAPMemoCandidates
 pub type asap_types::stages::PhysicalASAPMemoCandidates::Child = asap_types::stages::MemoGroupId
-pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::physical_asap_dag::PhysicalCandidateId
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> bool
+pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::PhysicalCandidateId
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::forwards_what_it_reads(&self, Self::Node) -> bool
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::physical_asap_dag::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
 pub struct asap_types::stages::PhysicalCandidate
 pub asap_types::stages::PhysicalCandidate::logical_candidate_id: asap_types::stages::CandidateForMemoGroupId
 pub asap_types::stages::PhysicalCandidate::physical_properties: asap_types::plan::PhysicalProperties
 pub struct asap_types::stages::PhysicalEdge
-pub asap_types::stages::PhysicalEdge::consumer_candidate_id: asap_types::plan::physical_asap_dag::PhysicalCandidateId
+pub asap_types::stages::PhysicalEdge::consumer_candidate_id: asap_types::plan::PhysicalCandidateId
 pub asap_types::stages::PhysicalEdge::input_index_of_consumer: usize
-pub asap_types::stages::PhysicalEdge::producer_candidate_id: asap_types::plan::physical_asap_dag::PhysicalCandidateId
+pub asap_types::stages::PhysicalEdge::producer_candidate_id: asap_types::plan::PhysicalCandidateId
 pub asap_types::stages::PhysicalEdge::satisfies_logical_requirement: bool
 pub asap_types::stages::PhysicalEdge::satisfies_physical_requirement: bool
 impl asap_types::stages::PhysicalEdge

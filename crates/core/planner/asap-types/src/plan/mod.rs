@@ -15,13 +15,14 @@ mod logical_properties;
 pub mod materialized_view;
 pub mod parallelism_plan;
 pub mod physical_asap_dag;
+mod physical_candidate_id;
 mod physical_properties;
 pub mod time_window;
 mod value_sign;
 
 pub use evaluation_grid::EvaluationGrid;
 pub use logical_properties::LogicalProperties;
-pub use physical_asap_dag::PhysicalCandidateId;
+pub use physical_candidate_id::PhysicalCandidateId;
 pub use physical_properties::{
     Lifetime, PhysicalProperties, PhysicalPropertiesError, StorageMedium,
 };
