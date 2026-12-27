@@ -564,6 +564,40 @@ mod tests {
         assert_eq!(decode(&encode(&request), &Limits::default()), Ok(request));
     }
 
+    /// An empty label value is no label, as in Prometheus: `{job=""}` and
+    /// `{}` are one series. The empty pair is dropped before the duplicate
+    /// check, so `job=""` next to `job="api"` is not a duplicate.
+    #[test]
+    fn an_empty_label_value_is_no_label() {
+        let limits = Limits::default();
+        let request = WriteRequest {
+            timeseries: vec![
+                series(&[("__name__", "up"), ("instance", "a")], &[(1_000, 1.0)]),
+                series(
+                    &[("__name__", "up"), ("instance", "a"), ("job", "")],
+                    &[(1_000, 1.0)],
+                ),
+                series(
+                    &[("__name__", "up"), ("job", ""), ("job", "api")],
+                    &[(1_000, 1.0)],
+                ),
+            ],
+        };
+        let samples = crate::decode_samples(&encode(&request), &limits).unwrap();
+        assert!(std::ptr::eq(samples[0].labels, samples[1].labels));
+        let mut decoder = Decoder::new(Labeled::default());
+        let labeled = decoder.labeled(&encode(&request), &limits).unwrap();
+        let up_a: Labels = [("__name__", "up"), ("instance", "a")]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let up_api: Labels = [("__name__", "up"), ("job", "api")]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        assert_eq!(labeled[0].0, up_a);
+        assert_eq!(labeled[1].0, up_a);
+        assert_eq!(labeled[2].0, up_api);
+    }
+
     /// Bodies that are not snappy or not Remote Write protobuf are rejected.
     #[test]
     fn rejects_malformed_bodies() {

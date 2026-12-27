@@ -291,6 +291,29 @@ mod tests {
         assert_eq!(builder.series.borrow().len(), 2);
     }
 
+    /// An empty label value is no label, as in Prometheus Remote Write:
+    /// `{job=""}` and `{}` are one series.
+    #[test]
+    fn an_empty_label_value_is_no_label() {
+        let request = WriteRequest {
+            timeseries: vec![
+                series(&[("__name__", "up"), ("instance", "a")], &[(1, 1.0)]),
+                series(
+                    &[("__name__", "up"), ("instance", "a"), ("job", "")],
+                    &[(1, 1.0)],
+                ),
+            ],
+        };
+        let samples = crate::decode_samples(&encode(&request), &Limits::default()).unwrap();
+        assert!(std::ptr::eq(samples[0].labels, samples[1].labels));
+        let builder = Labeled::default();
+        Decoder::new(builder.clone())
+            .decode(&encode(&request), &Limits::default())
+            .unwrap();
+        let up_a = pairs(&[("__name__", "up"), ("instance", "a")]);
+        assert_eq!(*builder.series.borrow(), vec![up_a.clone(), up_a]);
+    }
+
     /// Series are validated as Prometheus Remote Write's are.
     #[test]
     fn rejects_invalid_series() {
