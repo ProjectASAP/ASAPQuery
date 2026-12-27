@@ -345,10 +345,9 @@ mod tests {
         }
     }
 
-    /// An item frequency is a count of unit or weighted updates that a
-    /// frequency sketch never underestimates, so a fractional one (a
-    /// weighted Count-Min's 2.5) reads its floor; a negative one is not a
-    /// count and is refused.
+    /// A Count-Min's item frequency is made whole as a sketch evaluation's
+    /// is: a fractional one (a weighted Count-Min's 2.5) reads its floor,
+    /// and a negative one is not a count and is refused.
     #[test]
     fn an_item_frequency_reads_its_floor_and_a_negative_one_is_refused() {
         let family = SummaryFamilyType::Sketch(SketchAlgorithm::CountMinSketch);

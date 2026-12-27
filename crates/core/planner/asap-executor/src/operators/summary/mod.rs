@@ -464,18 +464,23 @@ impl Operator {
     }
 }
 
-/// A count estimate of `kind` read into an Int64 column, made whole.
+/// A count estimate of `kind` from a state of `family`, read into an Int64
+/// column, made whole.
 ///
-/// - A `Total` or an item's frequency (`ItemFrequency`) is floored. A
-///   frequency sketch never underestimates it: a Count-Min's point or total
-///   is a minimum over integer counters, already whole, and HydraCms's point
-///   is the median of its rows' Count-Min estimates, each an overestimate
-///   (with an even number of rows the median averages the two middle ones,
-///   and the floor of that is at least the lower one). The floor keeps the
-///   estimate at or above the true count and within its bound.
-/// - Any other count (a distinct count, the values above a threshold) has
-///   an error on either side and is rounded to the nearest whole number: its
-///   error grows from `b` to at most `b + 0.5`.
+/// - A `Total` or an item's frequency (`ItemFrequency`) from a Count-Min or
+///   a HydraCms is floored. These never underestimate a count of integer
+///   weights: a Count-Min's point or total is a minimum over its rows'
+///   counters, each at least the true count, and HydraCms's point is the
+///   median of its rows' Count-Min estimates (with an even number of rows
+///   the mean of the two middle ones, whose floor is at least the lower
+///   one). With integer weights the floor stays at or above the true count
+///   and within the bound. With fractional weights the true count need not
+///   be whole, and the floor can fall below it (a true 2.5 reads 2).
+/// - Every other estimate is rounded to the nearest whole number: a signed
+///   sketch's frequency (a Count Sketch, a UnivMon), which can be off either
+///   way, a distinct count, the values above a threshold. Its error grows
+///   from `b` to at most `b + 0.5`. An exact count (a UnivMon's or a KLL's
+///   `Total`) is already whole, and rounding leaves it unchanged.
 ///
 /// A value that is not a finite number in 0..2^53 once made whole is refused.
 pub(super) fn whole_estimate(
@@ -483,10 +488,17 @@ pub(super) fn whole_estimate(
     kind: planner_types::summary_type::StatisticKind,
     family: &SummaryFamilyType,
 ) -> Result<i64, Error> {
-    use planner_types::summary_type::StatisticKind;
-    let whole = match kind {
-        StatisticKind::Total | StatisticKind::ItemFrequency => value.floor(),
-        _ => value.round(),
+    use planner_types::summary_type::{SketchAlgorithm, StatisticKind};
+    let never_underestimates =
+        matches!(
+            family,
+            SummaryFamilyType::Sketch(
+                SketchAlgorithm::CountMinSketch | SketchAlgorithm::HydraCountMinSketch
+            )
+        ) && matches!(kind, StatisticKind::Total | StatisticKind::ItemFrequency);
+    let whole = match never_underestimates {
+        true => value.floor(),
+        false => value.round(),
     };
     if !(0.0..9.007_199_254_740_992e15).contains(&whole) {
         return Err(Error::Operator(format!(
@@ -1765,13 +1777,33 @@ mod tests {
     use super::*;
     use planner_types::ir::schema::{Field, FieldDataType, Schema};
 
-    // A `Total` or an item's frequency is floored, any other count rounded;
-    // a value outside 0..2^53 once made whole, or not a number, is refused.
+    // A Count-Min's or HydraCms's `Total` or item frequency is floored;
+    // every other estimate (a signed sketch's frequency, a distinct count)
+    // is rounded; a value outside 0..2^53 once made whole, or not a number,
+    // is refused.
     #[test]
     fn whole_estimate_floors_frequencies_rounds_other_counts_and_refuses_the_rest() {
         use planner_types::summary_type::{SketchAlgorithm, StatisticKind};
         let family = SummaryFamilyType::Sketch(SketchAlgorithm::HydraCountMinSketch);
         let whole = |value: f64, kind| whole_estimate(value, kind, &family);
+        // A signed sketch's frequency can be off either way: rounded, so
+        // -0.4 reads 0 and 22.5 reads 23.
+        for signed in [
+            SketchAlgorithm::CountSketch,
+            SketchAlgorithm::HydraCountSketch,
+            SketchAlgorithm::UnivMon,
+        ] {
+            let family = SummaryFamilyType::Sketch(signed);
+            for kind in [StatisticKind::ItemFrequency, StatisticKind::Total] {
+                assert_eq!(whole_estimate(22.5, kind, &family).unwrap(), 23);
+                assert_eq!(whole_estimate(-0.4, kind, &family).unwrap(), 0);
+            }
+        }
+        let count_min = SummaryFamilyType::Sketch(SketchAlgorithm::CountMinSketch);
+        assert_eq!(
+            whole_estimate(2.5, StatisticKind::ItemFrequency, &count_min).unwrap(),
+            2
+        );
         const TWO_TO_53: f64 = 9_007_199_254_740_992.0;
         for kind in [StatisticKind::Total, StatisticKind::ItemFrequency] {
             assert_eq!(whole(22.5, kind).unwrap(), 22);
