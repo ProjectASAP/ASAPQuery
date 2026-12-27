@@ -1124,3 +1124,71 @@ async fn a_top_k_plan_answers_in_select_order() {
         assert_eq!(names, ["service", "events"], "{accuracy}");
     }
 }
+
+/// A select list naming the ranked count and an expression over the same
+/// count (`COUNT(latency) AS c, COUNT(latency) * 2 AS c2`) plans as a
+/// promoted top-k answering `(service, c, c2)`. The `Project` over the
+/// `TopK` restores both from the ranked value. (Before a rewrite kept its
+/// node's columns, schema derivation of this shape panicked with "one
+/// qualifier per column".)
+#[tokio::test]
+async fn a_top_k_selecting_its_ranked_count_twice_plans() {
+    let query = "SELECT service, COUNT(latency) AS c, COUNT(latency) * 2 AS c2 FROM http \
+                 WHERE ts >= now() - INTERVAL '5 minutes' \
+                 GROUP BY service ORDER BY c DESC LIMIT 2";
+    let deployment = DeploymentCapabilities::default();
+    for accuracy in [EXACT, APPROXIMATE] {
+        let plan = plan_for(&[query], accuracy, MINUTE_MS as u64, &deployment).await;
+        let root = plan.dag.roots[0];
+        let node = plan.dag.nodes.iter().find(|node| node.id == root).unwrap();
+        let names: Vec<&str> = node
+            .output_schema
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(names, ["service", "c", "c2"], "{accuracy}");
+    }
+}
+
+/// A ranking nested under an aggregate, `SELECT SUM(c) FROM (<top 2
+/// services by row count>)`, under a 5 % relative target and without raw
+/// data. The promoted ranking may be read from a heavy-hitter readout,
+/// whose rows may differ from the exact top 2 (which rows it keeps is
+/// unchecked); the target bounds the values of the rows it keeps, so the
+/// sum of the 2 counts it answers is within 5 % of the exact one, whichever
+/// candidate is selected. Every service has 100 rows in the last 5
+/// minutes, so any 2 sum to 200.
+#[tokio::test]
+async fn a_nested_ranking_under_an_accuracy_target_answers_within_it() {
+    let query = "SELECT SUM(c) AS total FROM (SELECT service, COUNT(latency) AS c FROM http \
+                 WHERE ts >= now() - INTERVAL '5 minutes' \
+                 GROUP BY service ORDER BY c DESC LIMIT 2)";
+    let plan = plan_without_raw_data(&[query], APPROXIMATE).await;
+    assert!(
+        plan.raw_data_retention().unwrap().is_empty(),
+        "no raw data at query time"
+    );
+    let heavy_hitter_readout = plan.dag.nodes.iter().any(|node| {
+        matches!(
+            &node.payload,
+            PhysicalASAPOperatorPayload::ASAP(ASAPOp::SummaryEstimate {
+                query: asap_types::summary_type::SketchStatistic::TopK { .. },
+                ..
+            })
+        )
+    });
+    let answers = run_data_plane(&plan).remove(0);
+    let [row] = answers.as_slice() else {
+        panic!("one row: {answers:?}");
+    };
+    let total = match row[0] {
+        Value::Int64(total) => total as f64,
+        Value::Float64(total) => total,
+        ref other => panic!("total {other:?}"),
+    };
+    assert!(
+        (total - 200.0).abs() <= 0.05 * 200.0,
+        "total {total} (heavy-hitter readout: {heavy_hitter_readout})"
+    );
+}
