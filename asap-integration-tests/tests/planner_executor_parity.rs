@@ -1484,9 +1484,8 @@ async fn clickhouse_sql_queries_answer_what_the_planner_executor_answers() {
 /// then `b` 3.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
-    // `(T - 10 s, T]`: windows of 10 s tile it (`BETWEEN` reads 1 ms more).
     let query = "SELECT L1, COUNT(DISTINCT L4) AS c FROM cpu_usage \
-                 WHERE time > DATEADD(s, -10, NOW()) AND time <= NOW() \
+                 WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() \
                  GROUP BY L1 ORDER BY c DESC LIMIT 2";
     let (mut workload, tables) = sql_workload();
     let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
@@ -1522,13 +1521,18 @@ async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
     );
 }
 
-/// A planned window selects the rows ClickHouse does on both bounds: with
-/// a sample on every whole second of ten series, so on both bounds of a
-/// 10 s window, `BETWEEN` (`[T - 10 s, T]`) counts eleven samples per
-/// series, `>= … AND < NOW()` (`[T - 10 s, T)`) and `> … AND <= NOW()`
-/// (`(T - 10 s, T]`) ten, and `> … AND < NOW()` nine.
+/// A planned SQL trailing window keeps each bound open or closed as
+/// written only when the query sets `exact_bounds`. With a sample on every
+/// whole second of ten series, so on both bounds of a 10 s window:
+/// - by default every form is read as `(T - 10 s, T]` and counts ten
+///   samples per series; a form whose rows differ from that on a bound
+///   carries the boundary-rows accuracy note;
+/// - with `exact_bounds` each form selects ClickHouse's rows: `BETWEEN`
+///   (`[T - 10 s, T]`) counts eleven samples per series, `>= … AND < NOW()`
+///   (`[T - 10 s, T)`) and `> … AND <= NOW()` (`(T - 10 s, T]`) ten, and
+///   `> … AND < NOW()` nine.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_planned_window_keeps_each_bound_open_or_closed_as_written() {
+async fn a_planned_window_keeps_each_bound_open_or_closed_as_written_with_exact_bounds() {
     let start = "DATEADD(s, -10, NOW())";
     for (condition, includes_start, includes_end) in [
         (format!("time BETWEEN {start} AND NOW()"), true, true),
@@ -1537,28 +1541,48 @@ async fn a_planned_window_keeps_each_bound_open_or_closed_as_written() {
         (format!("time > {start} AND time < NOW()"), false, false),
     ] {
         let query = format!("SELECT COUNT(value) FROM cpu_usage WHERE {condition}");
-        let (mut workload, tables) = sql_workload();
-        let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
-        repeating.truncate(1);
-        repeating[0].query = serde_json::from_value(serde_json::json!(query)).unwrap();
-        workload.query_workload.repeating_queries = Some(repeating);
-        let inputs = DeploymentInputs {
-            sql_tables: tables,
-            ..DeploymentInputs::default()
-        };
-        let (plan, _) =
-            plan_workload(&workload, &inputs).unwrap_or_else(|e| panic!("{query}: {e}"));
-        let start_ms = EVALUATION_MS - reach_back_ms(&plan);
-        let points = sql_points(start_ms, 0);
-        let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
-        let from_ms = EVALUATION_MS - 10_000 + i64::from(!includes_start);
-        let to_ms = EVALUATION_MS - i64::from(!includes_end);
-        let clickhouse = points
-            .iter()
-            .filter(|p| p.timestamp_ms >= from_ms && p.timestamp_ms <= to_ms)
-            .count() as f64;
-        let served = served_sql(&app, &at_time(&query, EVALUATION_MS)).await;
-        assert_eq!(served, Ok(vec![(vec![], clickhouse)]), "{query}");
+        for exact_bounds in [false, true] {
+            let (mut workload, tables) = sql_workload();
+            let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
+            repeating.truncate(1);
+            repeating[0].query = serde_json::from_value(serde_json::json!(query)).unwrap();
+            repeating[0].requirements.exact_bounds = exact_bounds;
+            workload.query_workload.repeating_queries = Some(repeating);
+            let inputs = DeploymentInputs {
+                sql_tables: tables,
+                ..DeploymentInputs::default()
+            };
+            let (plan, report) = plan_workload(&workload, &inputs)
+                .unwrap_or_else(|e| panic!("{query} (exact_bounds {exact_bounds}): {e}"));
+            let start_ms = EVALUATION_MS - reach_back_ms(&plan);
+            let points = sql_points(start_ms, 0);
+            let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
+            let (from_ms, to_ms) = if exact_bounds {
+                (
+                    EVALUATION_MS - 10_000 + i64::from(!includes_start),
+                    EVALUATION_MS - i64::from(!includes_end),
+                )
+            } else {
+                (EVALUATION_MS - 9_999, EVALUATION_MS)
+            };
+            let expected = points
+                .iter()
+                .filter(|p| p.timestamp_ms >= from_ms && p.timestamp_ms <= to_ms)
+                .count() as f64;
+            let served = served_sql(&app, &at_time(&query, EVALUATION_MS)).await;
+            assert_eq!(
+                served,
+                Ok(vec![(vec![], expected)]),
+                "{query} (exact_bounds {exact_bounds})"
+            );
+            let noted = !exact_bounds && (includes_start || !includes_end);
+            assert_eq!(
+                !report.accuracy_notes.is_empty(),
+                noted,
+                "{query} (exact_bounds {exact_bounds}): {:?}",
+                report.accuracy_notes
+            );
+        }
     }
 }
 
@@ -1618,8 +1642,8 @@ async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {
 
 /// The same SQL shapes, planned with raw samples kept, answered by the
 /// data plane and by ClickHouse over the same rows, none on a window's
-/// bound (where the planned window differs from SQL's:
-/// [`a_planned_window_is_open_at_its_start_and_closed_at_its_end`]):
+/// bound (where, without `exact_bounds`, the planned window differs from
+/// SQL's: [`a_planned_window_keeps_each_bound_open_or_closed_as_written_with_exact_bounds`]):
 /// equal, a top-k's rows in the same order, an approximate query's within
 /// its 5 % error target. Needs a ClickHouse
 /// server's HTTP interface at `CLICKHOUSE_URL`, where it creates and drops
