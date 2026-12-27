@@ -52,7 +52,6 @@ use asap_executor::summary_kernels::weighted_frequency::WeightedFrequency;
 use asap_executor::supported_summary_families;
 use asap_executor::values::Value;
 use asap_executor::AggregateCore;
-use asap_sketchlib::Kll;
 use asap_types::accuracy::{
     AccuracyGuarantee, AccuracyMetric, AccuracyScope, BoundExpr, NormScale, ProbabilityExpr,
 };
@@ -327,24 +326,18 @@ fn workload_size(case: &Case) -> (usize, usize) {
 }
 
 /// `updates` applied to a new state of `case`'s summary, built by the
-/// executor's factory. A KLL is the kernel's state restored from a library
-/// KLL seeded with `seed` and updated as the kernel updates it: the
-/// factory's KLL seeds its compaction coin from the thread's RNG
-/// (`Kll::with_k`), which would make the trials irreproducible.
+/// executor's factory. A KLL is the kernel's state with its compaction coin
+/// seeded with `seed` ([`DatasketchesKLLAccumulator::seeded`]): the
+/// factory's KLL seeds its coin from the thread's RNG (`Kll::with_k`),
+/// which would make the trials irreproducible.
 fn build(case: &Case, updates: &[&Update], seed: u64) -> Box<dyn AggregateCore> {
     if let SketchParams::Kll { k } = case.parameters {
-        let k = i32::try_from(k).expect("a listed k fits an i32");
-        let mut kll = Kll::with_k_and_seed(k, seed);
-        for update in updates {
-            let Update::Value(value) = update else {
-                panic!("{case:?}: a KLL takes values");
-            };
-            kll.update(value);
-        }
-        return Box::new(
-            DatasketchesKLLAccumulator::restore_from_disk(kll)
-                .unwrap_or_else(|error| panic!("{case:?}: {error}")),
-        );
+        let k = u16::try_from(k).expect("a listed k fits a u16");
+        let values = updates.iter().map(|update| match update {
+            Update::Value(value) => *value,
+            Update::Item(_) => panic!("{case:?}: a KLL takes values"),
+        });
+        return Box::new(DatasketchesKLLAccumulator::seeded(k, seed, values));
     }
     let family = FieldDataType::Sketch(case.algorithm);
     let mut updater: Box<dyn AccumulatorUpdater> =
