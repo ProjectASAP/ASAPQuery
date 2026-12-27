@@ -250,10 +250,11 @@ fn data_samples(
 }
 
 /// PromQL's `quantile_over_time(q, ...)` of `window`: linear interpolation
-/// at rank `q × (n − 1)`.
+/// at rank `q × (n − 1)`, NaN ranked below every number as Prometheus
+/// sorts it (`f64::total_cmp` alone ranks a positive NaN above them).
 fn interpolated_quantile(q: f64, window: &[f64]) -> f64 {
     let mut sorted = window.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by(|a, b| b.is_nan().cmp(&a.is_nan()).then(a.total_cmp(b)));
     let rank = q * (sorted.len() - 1) as f64;
     let (low, high) = (rank.floor() as usize, rank.ceil() as usize);
     sorted[low] + (sorted[high] - sorted[low]) * (rank - low as f64)
@@ -399,22 +400,6 @@ async fn ddsketch_quantiles_interpolate_between_samples() {
     }
 }
 
-/// PromQL's `quantile_over_time(q, ...)` of `window`, NaN ranked below
-/// every number as Prometheus sorts it: linear interpolation at rank
-/// `q × (n − 1)`, NaN when either neighbour is NaN.
-fn prometheus_quantile(q: f64, window: &[f64]) -> f64 {
-    let mut sorted = window.to_vec();
-    sorted.sort_by(|a, b| match (a.is_nan(), b.is_nan()) {
-        (true, true) => std::cmp::Ordering::Equal,
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        (false, false) => a.total_cmp(b),
-    });
-    let rank = q * (sorted.len() - 1) as f64;
-    let (low, high) = (rank.floor() as usize, rank.ceil() as usize);
-    sorted[low] + (sorted[high] - sorted[low]) * (rank - low as f64)
-}
-
 /// One NaN sample (a summary quantile with no observations exports NaN)
 /// fails neither its window nor any other series: with series 0's window
 /// holding one NaN among its thousand samples, every group's average of
@@ -467,7 +452,7 @@ async fn a_nan_sample_fails_no_quantile_sketch_window() {
         );
         let quantiles: Vec<f64> = windows[&key]
             .iter()
-            .map(|window| prometheus_quantile(q, window))
+            .map(|window| interpolated_quantile(q, window))
             .collect();
         let exact = average(&quantiles);
         assert!(
