@@ -2,7 +2,13 @@
 
 import unittest
 
-from check_docs import RepoFacts, old_name_problems, prompt_problems, quickstart_flag_problems
+from check_docs import (
+    RepoFacts,
+    old_name_problems,
+    prompt_placement_problems,
+    prompt_problems,
+    quickstart_flag_problems,
+)
 
 # Any page under docs/.
 DOC = "docs/user-guide/getting-started/installation.md"
@@ -43,7 +49,7 @@ REFERENCE = """## `asapdb-cli`
 | `--listen <LISTEN>` | `0.0.0.0:8088` | The address |
 """
 PACKAGES = {"asapdb-cli", "asapdb-server"}
-PROMPT = "docs/prompts/example.md"
+PROMPT = "docs/_includes/prompts/example.txt"
 
 
 QUICKSTART_FLAGS = {"--build", "--port", "--yes", "-h", "--help"}
@@ -189,3 +195,22 @@ class PromptsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PromptPlacementTest(unittest.TestCase):
+    """A prompt is quoted in a tip on a published page, never a page of its own."""
+
+    QUOTE = "<!-- include: docs/_includes/prompts/example.txt -->\n```text\nhi\n```\n<!-- end include -->\n"
+
+    def test_a_prompt_quoted_on_a_published_page_passes(self):
+        self.assertEqual(prompt_placement_problems([PROMPT], {DOC: self.QUOTE}), [])
+
+    def test_a_prompt_no_published_page_quotes_fails(self):
+        self.assertEqual(len(prompt_placement_problems([PROMPT], {DOC: "no prompt here\n"})), 1)
+        # A quote outside the published folders does not count.
+        self.assertEqual(len(prompt_placement_problems([PROMPT], {"README.md": self.QUOTE})), 1)
+
+    def test_a_link_to_a_prompt_fails(self):
+        """A reader follows the tip on the page, not a link to the prompt file."""
+        pages = {DOC: self.QUOTE, "README.md": "[prompt](docs/_includes/prompts/example.txt)\n"}
+        self.assertEqual(len(prompt_placement_problems([PROMPT], pages)), 1)
