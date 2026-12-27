@@ -35,10 +35,11 @@ pub mod startup;
 mod test_support;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use asap_ingest_engine::{EngineThreads, IngestError};
+use asap_ingest_engine::{EngineThreads, IngestError, RawForwardThread, RawForwarder};
 use asap_query_clickhouse_http::ClickHouseHttpFallback;
+use asap_query_engine::QueryThreads;
 use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::extract::{RawQuery, State};
 use axum::http::{header, StatusCode};
@@ -52,13 +53,15 @@ use engine::{EngineHandle, EngineOptions};
 pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A data plane: the installed engines and what the routes serve them
-/// with. It owns the engine's threads, which cannot exit on their own (the
-/// ingest coordinator and its shards hold each other's channel senders):
-/// there is one `DataPlane` per engine, it is not `Clone`, and dropping it
-/// stops the threads without waiting ([`Self::stop`]); a caller that needs
-/// the view files closed calls [`Self::stop_and_wait`]. The routes
-/// ([`router`]) and tasks get [`EngineHandle`]s, which cannot stop the
-/// threads or keep them running.
+/// with. It owns every long-lived thread group: the engine's threads,
+/// which cannot exit on their own (the ingest coordinator and its shards
+/// hold each other's channel senders), the `query-N` workers, and in
+/// forward mode the `raw-forward` thread. There is one `DataPlane` per
+/// engine, it is not `Clone`, and dropping it stops all three groups
+/// without waiting; a caller that needs them gone, or the view files
+/// closed, calls [`Self::stop_and_wait`]. The routes ([`router`]) and
+/// tasks get handles ([`EngineHandle`], [`asap_ingest_engine::RawForwarder`]),
+/// which cannot stop a group or keep it running.
 ///
 /// A handle cannot stop the engine:
 ///
@@ -84,7 +87,10 @@ pub struct DataPlane {
     pub engine: EngineHandle,
     /// The owner of the engine's threads; dropped with the data plane, it
     /// stops them.
-    threads: EngineThreads,
+    engine_threads: EngineThreads,
+    /// The owner of the `query-N` workers; dropped with the data plane, it
+    /// stops them.
+    query_threads: QueryThreads,
     /// The Remote Write request limits; the OTLP routes take the same
     /// sizes ([`Self::otlp_limits`]).
     pub limits: asap_ingest_prometheus_remote_write::Limits,
@@ -94,9 +100,13 @@ pub struct DataPlane {
     /// The Prometheus that answers forwarded queries (the raw store in
     /// forward mode).
     prometheus_fallback: PrometheusHttpFallback,
-    /// Forward mode: delivers accepted Remote Write bodies to the raw store,
-    /// which also answers what the plan does not. `None`: off.
-    pub raw_forward: Option<Arc<asap_ingest_engine::RawForwarder>>,
+    /// Forward mode: a handle that queues accepted Remote Write bodies for
+    /// the raw store, which also answers what the plan does not. `None`:
+    /// off.
+    pub raw_forward: Option<RawForwarder>,
+    /// Forward mode: the owner of the `raw-forward` thread delivering them;
+    /// dropped with the data plane, it stops it.
+    raw_forward_thread: Option<RawForwardThread>,
     /// The ClickHouse server that answers the `/clickhouse/query` queries
     /// the plan does not; `None`: they are refused.
     clickhouse_fallback: Option<ClickHouseHttpFallback>,
@@ -122,11 +132,13 @@ impl DataPlane {
         prometheus_url: String,
         options: EngineOptions,
     ) -> anyhow::Result<Self> {
-        let (engine, threads, queries) = EngineHandle::spawn(plan_json, options)?;
+        let (engine, engine_threads, query_threads, queries) =
+            EngineHandle::spawn(plan_json, options)?;
         Ok(Self {
             queries,
             engine,
-            threads,
+            engine_threads,
+            query_threads,
             limits: asap_ingest_prometheus_remote_write::Limits::default(),
             otlp_label_options: asap_ingest_otlp::LabelOptions::default(),
             prometheus_fallback: PrometheusHttpFallback::new(
@@ -134,6 +146,7 @@ impl DataPlane {
                 DEFAULT_FORWARD_TIMEOUT,
             ),
             raw_forward: None,
+            raw_forward_thread: None,
             clickhouse_fallback: None,
         })
     }
@@ -166,7 +179,9 @@ impl DataPlane {
             anyhow::bail!("--raw-store-url proxies unplanned queries, which --no-forward refuses");
         }
         self.prometheus_fallback = self.prometheus_fallback.with_base_url(&options.url);
-        self.raw_forward = Some(Arc::new(asap_ingest_engine::RawForwarder::start(options)?));
+        let thread = RawForwardThread::start(options)?;
+        self.raw_forward = Some(thread.handle().clone());
+        self.raw_forward_thread = Some(thread);
         Ok(self)
     }
 
@@ -200,23 +215,37 @@ impl DataPlane {
     /// precompute has committed the windows queued, the persist threads
     /// have written and synced them, and the view-cache monitor has seen
     /// the stop (within about a second); the view files stay open until
-    /// then ([`EngineThreads::stop`]). Dropping the data plane does
-    /// the same. Queries are still answered.
+    /// then ([`EngineThreads::stop`]). Queries are still answered and
+    /// accepted bodies still forwarded: the query workers and the
+    /// `raw-forward` thread stop with [`Self::stop_and_wait`] or when the
+    /// data plane is dropped, which also stops the engine.
     pub fn stop(&self) {
-        self.threads.stop();
+        self.engine_threads.stop();
     }
 
-    /// Stops the engine and waits up to `timeout` for its precompute
-    /// committer to exit, after it has committed every window queued and
-    /// the persist threads have written, synced and exited
-    /// ([`EngineThreads::stop_and_wait`]). True then: nothing writes the
-    /// view directory any more, so it may be removed or reopened. False on
-    /// timeout or a failed thread. It does not wait for the other engine
-    /// threads (ingest, shards, precompute workers, the view-cache monitor),
-    /// which exit on their own shortly after and write no view files. It
-    /// takes the data plane, so nothing writes to the engine after it.
+    /// Stops all three thread groups and waits, within `timeout` in all:
+    /// first for the engine's precompute committer to exit, after it has
+    /// committed every window queued and the persist threads have written,
+    /// synced and exited ([`EngineThreads::stop_and_wait`]), while queries
+    /// are still answered; then for every `query-N` worker
+    /// ([`QueryThreads::stop_and_wait`]) and the `raw-forward` thread
+    /// ([`RawForwardThread::stop_and_wait`]) to exit. True then: nothing
+    /// writes the view directory any more, so it may be removed or
+    /// reopened, and no query worker or forwarder thread runs, whatever
+    /// handles are still held. False on timeout or a failed thread. It
+    /// does not wait for the other engine threads (ingest, shards,
+    /// precompute workers, the view-cache monitor), which exit on their own
+    /// shortly after and write no view files. It takes the data plane, so
+    /// nothing writes to the engine after it.
     pub fn stop_and_wait(self, timeout: Duration) -> bool {
-        self.threads.stop_and_wait(timeout)
+        let deadline = Instant::now() + timeout;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let engine_stopped = self.engine_threads.stop_and_wait(timeout);
+        let queries_stopped = self.query_threads.stop_and_wait(left());
+        let forwarder_stopped = self
+            .raw_forward_thread
+            .is_none_or(|thread| thread.stop_and_wait(left()));
+        engine_stopped && queries_stopped && forwarder_stopped
     }
 }
 
@@ -225,14 +254,15 @@ impl DataPlane {
 struct ServerRoutes {
     queries: Vec<String>,
     engine: EngineHandle,
-    raw_forward: Option<Arc<asap_ingest_engine::RawForwarder>>,
+    raw_forward: Option<RawForwarder>,
 }
 
 /// The data plane's routes: each adapter's router over the engine handle it
 /// needs, and the server's own (status, `/metrics`, the event-time barrier,
 /// readiness). They hold handles only, so `state` must outlive the router:
-/// once it is dropped the engine stops, and the routes still answer but
-/// refuse writes (503).
+/// once it is dropped the engine, the query workers and the forwarder stop,
+/// and the routes still answer but refuse writes (503) and fail planned
+/// queries.
 pub fn router(state: &DataPlane) -> Router {
     let ingest = state.engine.ingest();
     let query_engine = state.engine.query_engine();

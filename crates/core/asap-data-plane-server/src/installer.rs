@@ -7,7 +7,7 @@ use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_ingest_engine::{EngineThreads, IngestEngine};
 use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_planner::{plan_parallelism, ParallelismInputs};
-use asap_query_engine::QueryEngine;
+use asap_query_engine::{QueryEngine, QueryThreads};
 
 /// Installs plans. v1 installs one: the plan file at startup.
 pub(crate) struct PlanInstaller {
@@ -43,9 +43,12 @@ impl PlanInstaller {
     /// refuse it, the ingest engine, already ingesting for it, is stopped
     /// (its threads' owner is dropped), so neither runs a plan only one of
     /// them holds. v1 installs once: the engines refuse a second plan. A
-    /// failed install at startup ends the data plane. Returns the owner of
-    /// the ingest engine's threads.
-    pub(crate) fn install(&self, plan: InstallablePlan) -> Result<EngineThreads, InstallError> {
+    /// failed install at startup ends the data plane. Returns the owners of
+    /// the ingest engine's threads and of the query workers.
+    pub(crate) fn install(
+        &self,
+        plan: InstallablePlan,
+    ) -> Result<(EngineThreads, QueryThreads), InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
         let parallelism = plan_parallelism(&plan, &self.parallelism)
@@ -57,9 +60,9 @@ impl PlanInstaller {
             parallelism,
         };
         self.query.check(&plan)?;
-        let threads = self.ingest.install(&plan)?;
-        self.query.install(&plan)?;
-        Ok(threads)
+        let engine_threads = self.ingest.install(&plan)?;
+        let query_threads = self.query.install(&plan)?;
+        Ok((engine_threads, query_threads))
     }
 }
 
@@ -137,7 +140,7 @@ mod tests {
         // The query engine refuses: checked first, so the ingest engine
         // does not get it.
         let (ingest, query) = parts();
-        query.install(&held()).unwrap();
+        let _held = query.install(&held()).unwrap();
         let installer =
             PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());

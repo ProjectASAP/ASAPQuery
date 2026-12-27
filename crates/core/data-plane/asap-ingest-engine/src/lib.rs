@@ -4,7 +4,8 @@
 //! [`InstalledPrecompute`]). Samples are checked against the signs the
 //! data workload declares ([`data_workload_of_plan`]) before they are
 //! queued, and in forward mode accepted Remote Write bodies are delivered
-//! to a raw store too ([`RawForwarder`]).
+//! to a raw store too ([`RawForwarder`] handles, whose `raw-forward`
+//! thread [`RawForwardThread`] owns).
 //!
 //! This file is the crate's public API; every module is private.
 
@@ -38,7 +39,7 @@ pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The signs the data workload declares, checked at ingest.
 pub use declared_signs::{data_workload_of_plan, SignViolations};
 // Forward mode: delivering accepted Remote Write bodies to a raw store.
-pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation};
+pub use raw_forward::{RawForwardOptions, RawForwardThread, RawForwarder, Reservation};
 // The time bound a sample's time stays within, re-exported so an ingestion
 // adapter needs only this crate.
 pub use asap_storage_engine::MAX_TIME_MS;

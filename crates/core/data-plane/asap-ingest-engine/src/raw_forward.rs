@@ -13,12 +13,17 @@
 //! other answer (a 4xx: the raw store will never accept that body) drops the
 //! body and counts it. The queue is in memory: a crash loses at most the
 //! bytes queued.
+//!
+//! The `raw-forward` thread has one owner ([`RawForwardThread`]), which
+//! stops it; the routes hold [`RawForwarder`] handles, which queue bodies
+//! but neither stop the thread nor keep it running.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::sync::Notify;
@@ -65,13 +70,48 @@ struct Shared {
     queue: Mutex<VecDeque<Bytes>>,
     ready: Notify,
     counters: Counters,
-    /// Set when the forwarder is dropped: the workers stop.
-    closed: AtomicBool,
+    /// Notified once by the owner: the thread ends its runtime, which
+    /// abandons the deliveries in flight.
+    stop: Notify,
 }
 
-/// Delivers accepted Remote Write bodies to the raw store.
+/// A handle to the `raw-forward` thread: queues accepted Remote Write
+/// bodies for delivery to the raw store and reads the counters. Only the
+/// thread's owner, [`RawForwardThread`], stops it, and a handle does not
+/// keep it running: once the owner is gone, a body still queued is never
+/// delivered.
+#[derive(Clone)]
 pub struct RawForwarder {
     shared: Arc<Shared>,
+}
+
+/// The owner of the `raw-forward` thread, which delivers the bodies the
+/// [`RawForwarder`] handles queue: exactly one per forwarder, and not
+/// `Clone`. Dropped, it stops the thread without waiting;
+/// [`Self::stop_and_wait`] also waits until it has exited. Bodies still
+/// queued or in flight then are not delivered.
+///
+/// A handle cannot stop the thread:
+///
+/// ```compile_fail,E0599
+/// fn stop(forwarder: &asap_ingest_engine::RawForwarder) {
+///     forwarder.stop_and_wait(std::time::Duration::from_secs(1));
+/// }
+/// ```
+///
+/// and there is one owner:
+///
+/// ```compile_fail,E0599
+/// use asap_ingest_engine::RawForwardThread;
+/// fn second_owner(thread: RawForwardThread) -> (RawForwardThread, RawForwardThread) {
+///     (thread.clone(), thread)
+/// }
+/// ```
+#[must_use = "dropping the owner stops the raw-forward thread at once"]
+pub struct RawForwardThread {
+    handle: RawForwarder,
+    /// `None` once [`Self::stop_and_wait`] has taken it.
+    thread: Option<JoinHandle<()>>,
 }
 
 /// Room reserved in the queue for one body; released unless committed.
@@ -111,18 +151,19 @@ impl Drop for Reservation<'_> {
     }
 }
 
-impl RawForwarder {
-    /// Starts `options.concurrency` delivery workers on a thread of their own.
+impl RawForwardThread {
+    /// Starts `options.concurrency` delivery workers on the `raw-forward`
+    /// thread and returns its owner.
     pub fn start(options: RawForwardOptions) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             options,
             queue: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
             counters: Counters::default(),
-            closed: AtomicBool::new(false),
+            stop: Notify::new(),
         });
         let worker_shared = shared.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("raw-forward".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
@@ -134,17 +175,60 @@ impl RawForwarder {
                         .timeout(worker_shared.options.timeout)
                         .build()
                         .expect("reqwest client with only a timeout set");
-                    let workers: Vec<_> = (0..worker_shared.options.concurrency.max(1))
-                        .map(|_| tokio::spawn(deliver(worker_shared.clone(), client.clone())))
-                        .collect();
-                    for worker in workers {
-                        let _ = worker.await;
+                    for _ in 0..worker_shared.options.concurrency.max(1) {
+                        tokio::spawn(deliver(worker_shared.clone(), client.clone()));
                     }
+                    // The workers never end on their own; dropping the
+                    // runtime after the stop cancels them, a delivery in
+                    // flight (or waiting to retry) included.
+                    worker_shared.stop.notified().await;
                 });
             })?;
-        Ok(Self { shared })
+        Ok(Self {
+            handle: RawForwarder { shared },
+            thread: Some(thread),
+        })
     }
 
+    /// A handle to the thread, for the routes that queue bodies.
+    pub fn handle(&self) -> &RawForwarder {
+        &self.handle
+    }
+
+    /// Tells the thread to stop. A second call does nothing more.
+    fn stop(&self) {
+        // A stored permit: the thread sees it even if it is not waiting yet.
+        self.handle.shared.stop.notify_one();
+    }
+
+    /// Stops the thread ([`Self::stop`]) and waits up to `timeout` for it
+    /// to exit. True then: the `raw-forward` thread no longer runs. False
+    /// on timeout or when the thread panicked. It takes the owner, so it
+    /// runs once.
+    pub fn stop_and_wait(mut self, timeout: Duration) -> bool {
+        self.stop();
+        let Some(thread) = self.thread.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        thread.join().is_ok()
+    }
+}
+
+impl Drop for RawForwardThread {
+    /// Stops the thread ([`Self::stop`]) without waiting.
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl RawForwarder {
     /// Reserves room for a body of `bytes`; `None` (and the refusal is
     /// counted) when the queue is full. An empty queue always takes one
     /// body, so a bound smaller than one request cannot refuse it forever.
@@ -248,14 +332,6 @@ impl RawForwarder {
     }
 }
 
-impl Drop for RawForwarder {
-    /// Stops the workers; bodies still queued are not delivered.
-    fn drop(&mut self) {
-        self.shared.closed.store(true, Ordering::SeqCst);
-        self.shared.ready.notify_waiters();
-    }
-}
-
 /// One delivery worker: takes the oldest queued body and delivers it,
 /// retrying until the raw store accepts or rejects it.
 async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
@@ -269,15 +345,9 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 .pop_front();
             match next {
                 Some(body) => break body,
-                None if shared.closed.load(Ordering::SeqCst) => return,
-                None => {
-                    let notified = shared.ready.notified();
-                    if shared.closed.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    // Woken by a commit, or every second to see `closed`.
-                    let _ = tokio::time::timeout(Duration::from_secs(1), notified).await;
-                }
+                // Woken by a commit, or by the permit one left while every
+                // worker was busy.
+                None => shared.ready.notified().await,
             }
         };
         let mut backoff = Duration::from_millis(100);
@@ -314,7 +384,7 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                     true
                 }
             };
-            if !retry || shared.closed.load(Ordering::SeqCst) {
+            if !retry {
                 break;
             }
             shared.counters.retried.fetch_add(1, Ordering::Relaxed);

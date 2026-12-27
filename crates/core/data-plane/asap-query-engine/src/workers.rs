@@ -1,11 +1,14 @@
 //! The `query-N` workers: each runs one query to completion over the
 //! newest published snapshot, so a query never waits for ingestion. A
 //! run's output stream is not `Send`, so a run never moves between
-//! threads.
+//! threads. Their owner ([`QueryThreads`]) stops them; the
+//! [`InstalledQueries`] handles only send them queries.
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::AnswerSource;
 use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
@@ -20,14 +23,16 @@ use crate::{CompiledQueries, QueryRunError, Snapshot};
 
 type Reply<T> = oneshot::Sender<Result<T, QueryRunError>>;
 
-/// The installed plan's compiled queries and the `query-N` workers that
-/// run them.
+/// A handle to the installed plan's compiled queries and the `query-N`
+/// workers that run them. It sends the workers queries; only their owner,
+/// [`QueryThreads`], stops them, and a handle does not keep them running:
+/// once the owner has stopped them, a query is answered with an error.
 #[derive(Clone)]
 pub struct InstalledQueries {
     /// The plan the queries were compiled from.
     plan: PlanId,
     /// Queries for the worker threads.
-    queries: Sender<QueryJob>,
+    queries: Sender<WorkerMessage>,
     compiled: Arc<CompiledQueries>,
     /// The `query-N` workers running.
     workers: usize,
@@ -39,26 +44,31 @@ pub struct InstalledQueries {
 
 impl InstalledQueries {
     /// Starts `parallelism`'s workers running `compiled`, plan `plan`'s
-    /// queries, over the snapshots `snapshots` reads.
+    /// queries, over the snapshots `snapshots` reads. Returns a handle and
+    /// the workers' owner.
     pub(crate) fn start(
         plan: PlanId,
         compiled: CompiledQueries,
         snapshots: Snapshots,
         parallelism: &QueryParallelism,
-    ) -> std::io::Result<Self> {
+    ) -> std::io::Result<(Self, QueryThreads)> {
         let workers = (parallelism.workers as usize).max(1);
         let range_steps_in_flight = (parallelism.range_steps_in_flight as usize).max(1);
         let compiled = Arc::new(compiled);
-        let (queries, jobs) = channel::<QueryJob>();
-        spawn_query_workers(compiled.clone(), snapshots.clone(), jobs, workers)?;
-        Ok(Self {
+        let (queries, jobs) = channel::<WorkerMessage>();
+        let threads = QueryThreads {
+            stop: queries.clone(),
+            workers: spawn_query_workers(compiled.clone(), snapshots.clone(), jobs, workers)?,
+        };
+        let handle = Self {
             plan,
             queries,
             compiled,
             workers,
             range_steps_in_flight,
             snapshots,
-        })
+        };
+        Ok((handle, threads))
     }
 
     /// The root `source` names, if it was resolved against this plan.
@@ -186,13 +196,13 @@ impl InstalledQueries {
         let stopped = || QueryRunError::Execution("the query workers have stopped".into());
         let (reply, answer) = oneshot::channel();
         self.queries
-            .send(QueryJob {
+            .send(WorkerMessage::Run(QueryJob {
                 root,
                 metrics,
                 time_ms,
                 range_step,
                 reply,
-            })
+            }))
             .map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
     }
@@ -222,6 +232,82 @@ impl InstalledQueries {
     }
 }
 
+/// The owner of the `query-N` workers of the installed plan: exactly one
+/// per install, returned by [`crate::QueryEngine::install`], and not
+/// `Clone`. The workers do not exit when the routes drop their handles,
+/// since any handle kept elsewhere holds their channel open; the owner
+/// stops them. Dropped, it tells every worker to stop without waiting;
+/// [`Self::stop_and_wait`] also waits until every worker has exited.
+/// Everything else gets an [`InstalledQueries`] handle, which sends
+/// queries but cannot stop the workers or keep them running.
+///
+/// A handle cannot stop the workers:
+///
+/// ```compile_fail,E0599
+/// fn stop(queries: &asap_query_engine::InstalledQueries) {
+///     queries.stop_and_wait(std::time::Duration::from_secs(1));
+/// }
+/// ```
+///
+/// and there is one owner:
+///
+/// ```compile_fail,E0599
+/// use asap_query_engine::QueryThreads;
+/// fn second_owner(threads: QueryThreads) -> (QueryThreads, QueryThreads) {
+///     (threads.clone(), threads)
+/// }
+/// ```
+#[must_use = "dropping the owner stops the query workers at once"]
+pub struct QueryThreads {
+    /// Sends each worker its stop, queued behind the queries sent before.
+    stop: Sender<WorkerMessage>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl QueryThreads {
+    /// Tells every worker to stop once the queries queued before are
+    /// answered. A query sent later is never run: it is answered with an
+    /// error once the last worker has exited.
+    fn stop(&self) {
+        for _ in &self.workers {
+            let _ = self.stop.send(WorkerMessage::Stop);
+        }
+    }
+
+    /// Stops the workers ([`Self::stop`]) and waits up to `timeout` for
+    /// every one to exit. True then: no `query-N` thread runs any more.
+    /// False on timeout, or when a worker panicked outside a query run. It
+    /// takes the owner, so it runs once.
+    pub fn stop_and_wait(mut self, timeout: Duration) -> bool {
+        self.stop();
+        let workers = std::mem::take(&mut self.workers);
+        let deadline = Instant::now() + timeout;
+        while workers.iter().any(|worker| !worker.is_finished()) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        workers.into_iter().all(|worker| worker.join().is_ok())
+    }
+}
+
+impl Drop for QueryThreads {
+    /// Stops the workers ([`Self::stop`]) without waiting: dropping may run
+    /// on a thread that serves requests, which must not wait behind a long
+    /// query.
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// What a worker reads from its channel.
+enum WorkerMessage {
+    Run(QueryJob),
+    /// Exit; sent once per worker by [`QueryThreads`].
+    Stop,
+}
+
 /// One query for a worker thread.
 struct QueryJob {
     root: PhysicalASAPNodeId,
@@ -234,22 +320,26 @@ struct QueryJob {
 }
 
 /// Starts `threads` workers `query-0`, `query-1`, …, each running one query
-/// at a time to completion from `jobs`; more queries wait in `jobs`.
+/// at a time to completion from `jobs`, until it reads a stop; more queries
+/// wait in `jobs`.
 fn spawn_query_workers(
     compiled: Arc<CompiledQueries>,
     snapshots: Snapshots,
-    jobs: Receiver<QueryJob>,
+    jobs: Receiver<WorkerMessage>,
     threads: usize,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<JoinHandle<()>>> {
     let jobs = Arc::new(Mutex::new(jobs));
-    for index in 0..threads {
+    (0..threads).map(|index| {
         let (compiled, snapshots, jobs) = (compiled.clone(), snapshots.clone(), jobs.clone());
         std::thread::Builder::new()
             .name(format!("query-{index}"))
             .spawn(move || loop {
-                let job = match jobs.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                    Ok(job) => job,
-                    Err(_) => break,
+                let message = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let job = match message {
+                    Ok(WorkerMessage::Run(job)) => job,
+                    // The owner never closes the channel before its stops,
+                    // so a closed channel means the owner is gone too.
+                    Ok(WorkerMessage::Stop) | Err(_) => break,
                 };
                 // Nobody waits for it any more (a failed range, a client
                 // that went away).
@@ -284,7 +374,7 @@ fn spawn_query_workers(
                     };
                 }
                 let _ = job.reply.send(answer);
-            })?;
-    }
-    Ok(())
+            })
+    })
+    .collect()
 }

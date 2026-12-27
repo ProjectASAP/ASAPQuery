@@ -16,7 +16,7 @@ use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_storage_engine::Snapshots;
 
 use crate::sql_window::WindowedSql;
-use crate::workers::InstalledQueries;
+use crate::workers::{InstalledQueries, QueryThreads};
 use crate::{
     Answer, AnswerSource, EngineQueryResult, ExecutorQueryEngine, QueryEngineError, QueryEval,
     QueryLanguage, QueryOptions, QueryRequest, QueryResult, QueryRunError, SqlDialect,
@@ -126,12 +126,13 @@ impl QueryEngine {
     }
 
     /// Installs `plan`: compiles its queries and starts the query workers,
-    /// then matches queries against it. A query reaches the plan only once
-    /// both succeeded. v1 installs once: a second plan is refused.
-    pub fn install(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
-        self.engine.install(plan.clone())?;
+    /// then matches queries against it, and returns the workers' owner
+    /// ([`QueryThreads`]). A query reaches the plan only once both
+    /// succeeded. v1 installs once: a second plan is refused.
+    pub fn install(&self, plan: &InstalledPlan) -> Result<QueryThreads, InstallError> {
+        let threads = self.engine.install(plan.clone())?;
         self.match_queries(plan);
-        Ok(())
+        Ok(threads)
     }
 
     /// The installed plan's compiled queries and workers, if a plan is

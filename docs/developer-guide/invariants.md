@@ -56,12 +56,19 @@ The data plane follows the rule like this:
 | Thread group | Owner (one, not `Clone`) | Handles (`Clone`) |
 |---|---|---|
 | The ingest engine: `ingest`, `ingest-N`, `raw-compress`, `precompute*`, `persist-N`, `view-cache` | `asap_ingest_engine::EngineThreads`, returned by `IngestEngine::install` and held by `DataPlane` | `InstalledPrecompute`, and `EngineHandle` above it |
+| The query workers: `query-N` | `asap_query_engine::QueryThreads`, returned by `QueryEngine::install` and held by `DataPlane` | `InstalledQueries`, held by the `QueryEngine` the query routes share, and `EngineHandle` |
+| Forward mode: `raw-forward` | `asap_ingest_engine::RawForwardThread`, started by `DataPlane::with_raw_forward` and held by `DataPlane` | `RawForwarder`, held by the Remote Write route and the server's own routes |
 
 - Only the owner stops the threads. A handle sends work and reads state; it
   has no `stop`, and the threads do not wait for the handle to be dropped.
   Once the owner is gone, a handle's writes are refused with
   `ShuttingDown`.
-- The owner's stop reaches every thread. It stops the `ingest`
+- The owner's stop reaches every thread. The query workers' owner sends
+  each worker a stop, queued behind the queries sent before; a query sent
+  later is answered with an error once the workers are gone. The
+  forwarder's owner ends the `raw-forward` thread's runtime, which
+  abandons the bodies still queued or in flight. The engine's owner stops
+  the `ingest`
   coordinator, which tells each shard to stop (a shard does not wait for
   its channel to close, since handles hold senders to it). The other
   threads exit by channel closure, cascading from that stop: `raw-compress`
@@ -72,12 +79,17 @@ The data plane follows the rule like this:
   of these channels.
 - Dropping the owner stops the threads without waiting, because the drop may
   run on a thread that serves requests. A caller that needs the view
-  directory left alone, for example to remove or reopen it, calls
-  `DataPlane::stop_and_wait`. It waits for the precompute committer, which
-  exits after the persist threads have written, synced and exited, so
-  nothing writes the directory afterwards. It does not wait for the other
-  threads, which write no view files and exit shortly after. It takes the
-  owner, so nothing writes to the engine afterwards.
+  directory left alone, for example to remove or reopen it, or the query
+  workers and the forwarder gone, calls `DataPlane::stop_and_wait`. It
+  first waits for the precompute committer, which exits after the persist
+  threads have written, synced and exited, so nothing writes the directory
+  afterwards; queries are still answered meanwhile. Then it stops the
+  query workers and the forwarder and waits until each has exited. It does
+  not wait for the engine's other threads, which write no view files and
+  exit shortly after. It takes the owner, so nothing writes to the engine
+  afterwards.
+- `DataPlane::stop` stops only the engine, so a shutting-down server keeps
+  answering queries while the engine writes its backlog.
 - A clean stop is reported only after the running flag clears, so right
   after `stop_and_wait` returns true, `is_running()` is false.
 - The routes (`asap_data_plane_server::router`) and background tasks get handles,
@@ -97,15 +109,10 @@ In tests:
   dropping the data plane ends every engine thread while its routes and
   handles are still alive (also with views built as samples arrive and
   several close-time workers), and that `stop_and_wait` leaves a backlog of
-  windows written. Doc tests on `DataPlane` and
-  `EngineThreads` check that a handle cannot stop the engine and that
-  the owner cannot be cloned.
-
-Not yet following the rule:
-
-- The `query-N` workers exit when the last `InstalledQueries` handle is
-  dropped, which is channel closure alone. Their channel has no cycle, so
-  they do exit, but only once every route holding the query engine is gone.
-- The `raw-forward` thread is stopped by `RawForwarder`'s drop, and the
-  forwarder is shared through `Arc` by the routes, so it stops with the last
-  route.
+  windows written. It also checks, by thread name, that no `query-*` or
+  `raw-forward` thread is alive once `stop_and_wait` returns true, while
+  the routes and handles are still held, and that dropping handles stops
+  no thread group while dropping the data plane stops all of them. Doc
+  tests on `DataPlane`, `EngineThreads`, `QueryThreads` and
+  `RawForwardThread` check that a handle cannot stop its threads and that
+  an owner cannot be cloned.

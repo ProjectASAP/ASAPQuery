@@ -72,12 +72,13 @@ pub use engine::QueryOptions;
 // Why the engine did not answer: in `NotAnswered`, which the Prometheus
 // routes build from a `QueryRunError`.
 pub use answer::QueryEngineError;
-// The installed plan's handle and what asapdb-server reads from it: the
+// The installed plan's handle, the owner of its `query-N` workers, and
+// what asapdb-server reads from the handle: the
 // compiled queries' measurements, the query-time results and the result
 // cache (`/metrics`), and the snapshot its test accessor returns.
 pub use query_time_results::QueryTimeResults;
 pub use result_cache::ResultCache;
-pub use workers::InstalledQueries;
+pub use workers::{InstalledQueries, QueryThreads};
 // The forwarding seam the query adapters implement, and the headers the
 // routes set on an answer.
 pub use fallback::{
