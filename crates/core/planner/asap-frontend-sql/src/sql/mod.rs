@@ -1234,7 +1234,7 @@ impl<'a> SqlLowerer<'a> {
             .collect::<Result<Vec<_>, LoweringError>>()?;
 
         // `Concat` claims no unique key; see
-        // `docs/planner/design_docs/decisions/concat-unique-keys.md`.
+        // `docs/design/planner/decisions/concat-unique-keys.md`.
         Ok(Unresolved::concat(branches))
     }
 

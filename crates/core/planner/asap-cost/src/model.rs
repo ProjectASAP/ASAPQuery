@@ -343,7 +343,7 @@ const DEFAULT_STATE_OFFSET_BYTES_PER_ROW: u64 = 4;
 const DEFAULT_KEY_BYTES_PER_LABEL_COLUMN: u64 = 4;
 
 /// Query-time results kept after their evaluation time
-/// (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+/// (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
 /// 2). In JSON `{"retention_ms": 60000}`, with `max_bytes` optional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -356,7 +356,7 @@ pub struct KeptQueryTimeResults {
 }
 
 /// Answers kept per query and evaluation time
-/// (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+/// (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
 /// 2). In JSON `{"retention_margin_ms": 60000}`, with `max_bytes` optional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -371,7 +371,7 @@ pub struct AnswerCache {
 }
 
 /// A cache of decoded view windows over the files every window of a view
-/// is kept in (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`,
+/// is kept in (`docs/design/planner/proposals/cost-terms-from-calibration.md`,
 /// section 1). In JSON `{"idle_ms": 60000}`, with `max_bytes`,
 /// `file_span_ms` and `retention_margin_ms` optional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -555,7 +555,7 @@ pub struct CostInputs {
 }
 
 /// How cost model 3's `lowest_mean_latency` solves
-/// (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, decision
+/// (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, decision
 /// 27). In JSON an object with these fields; an omitted field takes its
 /// default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -620,7 +620,7 @@ impl Default for LatencySelectionChecks {
 }
 
 /// Whether a deployment's predicted times passed its calibration gate
-/// (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+/// (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 /// 2.4): every node's time per phase within 1.5× of measured at every
 /// series scale it runs. JSON: `"not_checked"`, `"passed_gate"` or
 /// `"uncalibrated_for_testing"`.

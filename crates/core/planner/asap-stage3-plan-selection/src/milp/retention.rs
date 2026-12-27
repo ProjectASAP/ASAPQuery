@@ -1,5 +1,5 @@
 //! The retention extension of the selection MILP
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 5): the retention amount $h_v$ and constraint (R). The
 //! executions $x_{\kappa,v}$ and edges $y_{\kappa,u,c,i}$ it selects over
 //! are [`crate::selectable::SelectableExecutions`]'s, in [`super::model`].
@@ -223,7 +223,7 @@ pub(crate) fn bounded_retention_without_cost_ms(
 }
 
 /// $r_v$, the windows a view under the data plane's window cache keeps
-/// resident in memory (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`,
+/// resident in memory (`docs/design/planner/proposals/cost-terms-from-calibration.md`,
 /// section 1), one per view with a read kept, as the share $s_v = r_v /
 /// R_v \in [0, 1]$ of $R_v$, the most windows any of its kept reads keeps:
 /// (W) $R_v s_v \ge \operatorname{res}_{e}\, \mathrm{read}_e$ for each

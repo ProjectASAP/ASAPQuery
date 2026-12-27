@@ -14,6 +14,10 @@ The backend has two executables:
   ([`import`](#asapdb-cli-import)) and reads its state
   ([`status`](#asapdb-cli-status)).
 
+The planner has its own developer command line,
+[`asap_planner`](#asap_planner), for inspecting plans and planning many
+workloads in a batch.
+
 Each section below lists a command's usage, a description, examples and
 every option. The option tables between the `generated` markers are
 rendered from the executables' clap definitions, so they say what `--help`
@@ -544,3 +548,40 @@ asapdb-cli status --server http://10.0.0.5:8088 --timeout 5
 | `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
 
 <!-- generated:end -->
+
+## `asap_planner`
+
+```text
+asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3
+  [--format text|json] [--verbose] [--out <file>] [--sql-catalog-table <json>]...
+  [--cost-inputs <file>] [--deployment-capabilities <file>]
+  [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>]
+  [--price-plan <file>] [--search-space-pruning <rule>=on|off]...
+```
+
+Runs the planner's stages on a workload up to `--run-until` and prints each
+stage's output; package `asap-planner-cli`, run with
+`cargo run --release -p asap-planner-cli --bin asap_planner -- …`. A usage
+error exits with status 2; an unreadable input or a failed stage with
+status 1. A walk-through is in
+[Inspect plans](../library-user-guide/inspect-plans.md).
+
+`asap_planner` is not a clap program, so this table is written by hand;
+`scripts/ci/check_docs.py` checks that it names exactly the flags of the
+command's usage line.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--workload <file>` | required | A [workload file](../api-reference/formats/workload-file.md); repeat it to plan several files together (sources they share must have the same facts) |
+| `--run-until <stage>` | required | The last stage to run: `stage0`, `stage1_pass1`, `stage1_pass2`, `stage2` or `stage3` |
+| `--format text\|json` | `text` | `json` writes an `asap-stage-pipeline/v2` document for the Plan Viewer |
+| `--verbose` | off | Text only: print every candidate, edge and pruned candidate in full |
+| `--out <file>` | standard output | Where to write the output |
+| `--sql-catalog-table <json>` | none | One table a SQL workload reads: `{"name", "columns": [{"name", "type", "nullable"}], "time_index"}`; repeat it per table |
+| `--cost-inputs <file>` | built-in usage-over-time model | Stage 3's `CostInputs` JSON; an omitted field takes its default. Stage 3 implements cost model 1 and cost model 3's `lowest_mean_latency` (with calibrated latency); others end with `UnsupportedCostModel` |
+| `--deployment-capabilities <file>` | the Planner's executor's summaries | A [deployment capabilities](../api-reference/formats/deployment-capabilities.md) file |
+| `--ignore-accuracy-guarantees` | off | Accept every query output regardless of its accuracy guarantee |
+| `--plan-file <file>` | none | Also write the selected plan as a [plan file](../api-reference/formats/plan-file.md); needs `--run-until stage3`. Not written when Stage 3 selects no plan |
+| `--report-file <file>` | none | Also write the selected plan's `SelectedPlanReport` JSON (predicted usage per node and per query, recommended threads); without a costed plan, nothing is written and the run exits 1 |
+| `--price-plan <file>` | none | Needs `--report-file`: instead of planning, cost the plan file `<file>` for the workload and cost inputs, and write its report |
+| `--search-space-pruning <rule>=on\|off` | every rule on | Switch one exact search-space pruning rule, or `all`; repeatable. For verifying and measuring the pruning |

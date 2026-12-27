@@ -1,5 +1,5 @@
 //! Calibration terms of the measured cost table
-//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, sections
+//! (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, sections
 //! 1.5 and 6.2): what a deployment's measured costs add to each node's
 //! time, as the plan report shows it. C10, the calibration gate against a
 //! deployment's measurements, is `tools/planner/calibration_gate/`, not a test.

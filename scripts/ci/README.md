@@ -18,10 +18,23 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   every path package's source files (members, and path dependencies such
   as the vendored parser) in the image's build context
   (`test_check_docker_context.py` tests its matcher).
+- `check_docs.py`: the docs check. Every relative link in a tracked `*.md`
+  file resolves (anchors and `<a href>` included), and a page the docs site
+  publishes links relatively only into the published folders; every code
+  block marked `<!-- include: <file> -->` equals that file, and the pages
+  that quote a CI-run example have one; the `asap_planner` section of the
+  CLI reference names exactly the command's flags; every `docs/**.md` path
+  named in a source file exists; every `"wire_version"` in the docs is
+  the planner's current one; and no file names the Docker image by
+  its old name (it is `asapdb`), nor do `docs/` and `deployment/` call the
+  product "ASAPQuery-backend" outside links to that old repository
+  (`test_check_docs.py` tests this rule).
 
 Run them from the repository root:
 
 ```sh
+python3 scripts/ci/check_docs.py
+(cd scripts/ci && python3 -m unittest test_check_docs)
 bash scripts/ci/verify_planner_external_consumer.sh
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
 python3 scripts/ci/check_docker_context.py

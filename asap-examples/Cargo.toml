@@ -9,3 +9,7 @@ edition.workspace = true
 [dev-dependencies]
 # Remote Write bodies are snappy-compressed (`remote_write_load`).
 snap = "1.1"
+# The planner library (`plan_a_workload`).
+asap-planner.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

@@ -6,7 +6,7 @@ Arms:
                    reference every other arm's answers are compared with).
   asapquery        ASAPQuery's query engine with its own planner configs, and
                    the Prometheus it forwards unsupported queries to.
-  backend          ASAPQuery-backend's data plane installing ASAPPlanner's
+  backend          AsapDB's data plane installing ASAPPlanner's
                    plan, and the Prometheus it forwards to and reads raw data from.
   asap             the data plane alone (`--no-forward`, no Prometheus beside
                    it): every answer comes from ASAPPlanner's plan.

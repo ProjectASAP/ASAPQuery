@@ -688,7 +688,7 @@ async fn a_feed_gap_is_stored_empty_and_answered() {
 /// The collector's stream stops: no state comes for 30 s. Its windows close
 /// on the engine's monotonic clock once they end plus the collector's close
 /// delay and skew allowance (8 s) have passed, are stored empty, and a
-/// query over the stop answers as ASAPQuery-backend alone answers from the
+/// query over the stop answers as the data plane alone answers from the
 /// same samples (none in the stop).
 #[tokio::test(flavor = "multi_thread")]
 async fn windows_of_a_stopped_collector_close_by_the_clock() {

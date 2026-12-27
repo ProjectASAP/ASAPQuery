@@ -14,14 +14,14 @@ services:
     build:
       context: ..
       dockerfile: deployment/Dockerfile
-    image: asap-backend
+    image: asapdb
     command: ["asapdb-cli", "plan", "--workload", "/workload.json", "--out", "/data/plan.json"]
     volumes:
       - ${WORKLOAD:-../docs/examples/planner-layering-example1.json}:/workload.json:ro
       - data:/data
 
   data-plane:
-    image: asap-backend
+    image: asapdb
     depends_on:
       plan:
         condition: service_completed_successfully

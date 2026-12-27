@@ -10,7 +10,7 @@ Arms, on the same data and query schedule:
 - `asapquery`: ASAPQuery's `query_engine_rust` (ASAPQuery at tag `legacy-asapquery-dec-24-2026`) with the
   workload's archived pilot plan (`workload-NN-pilot/{streaming,inference}_config.yaml`),
   forwarding what it cannot answer to its own Prometheus.
-- `backend`: ASAPQuery-backend's `asapdb-server` installing ASAPPlanner's plan
+- `backend`: AsapDB's `asapdb-server` installing ASAPPlanner's plan
   (per-query `InstallablePlan`s from the backend's own control plane, merged
   by `merge_plans.py`), with its own Prometheus for forwards.
 
@@ -59,7 +59,7 @@ python3 report.py --prep ../prep/seed-862.workload-01.s1000 --run ../runs/w01 \
 
 Two arms under test, one reference, on the same feed and query schedule:
 
-- `asap`: ASAPQuery-backend's `asapdb-server --no-forward` alone (no Prometheus
+- `asap`: AsapDB's `asapdb-server --no-forward` alone (no Prometheus
   beside it), installing ASAPPlanner's joint plan (`prep/.../backend/plan.json`).
   A query the plan cannot answer is refused, never forwarded.
 - `victoriametrics`: VictoriaMetrics single-node `v1.156.0` (the latest release, pinned with its

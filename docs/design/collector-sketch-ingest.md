@@ -665,7 +665,7 @@ no extra commit wait (states arrive within a second of the window's end).
 - **Later states of a committed window.** States that arrive in a later
   request for a committed window (another series, another collector, or a
   second partial of a series) take the late merge path of raw samples
-  (`docs/developer-guide/architecture.md`, Ingestion rules): within the view's
+  (`docs/developer-guide/architecture/data-plane.md`, Ingestion rules): within the view's
   retention they are merged into the committed window, which is replaced
   in the view store and in its file, the change is merged into the windows
   of the groups reading the view, and cached query results that read it
@@ -681,7 +681,7 @@ no extra commit wait (states arrive within a second of the window's end).
   view's first states.
 - **No states.** A window that closes with no state (a feed gap, or a
   stopped collector) is stored
-  empty, as ASAPQuery-backend stores an idle window it builds itself, so a
+  empty, as the data plane stores an idle window it builds itself, so a
   query over the gap answers from the samples there were; states or
   late states coming later merge into it (decision 20).
 - **Order.** A window that gets its first states after a later window of

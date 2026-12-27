@@ -1,5 +1,5 @@
 //! What the selection may select
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 5, "Execution contexts, by example"): the distinct execution
 //! contexts $\kappa$ of a workload, every execution of a candidate in a
 //! context, the edges $y_{\kappa,u,c,i}$ between executions, and per query
