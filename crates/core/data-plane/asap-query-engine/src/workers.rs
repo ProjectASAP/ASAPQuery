@@ -56,9 +56,17 @@ impl InstalledQueries {
         let range_steps_in_flight = (parallelism.range_steps_in_flight as usize).max(1);
         let compiled = Arc::new(compiled);
         let (queries, jobs) = channel::<WorkerMessage>();
+        let (exiting, exited) = channel::<()>();
         let threads = QueryThreads {
-            stop: queries.clone(),
-            workers: spawn_query_workers(compiled.clone(), snapshots.clone(), jobs, workers)?,
+            worker_messages: queries.clone(),
+            workers: spawn_query_workers(
+                compiled.clone(),
+                snapshots.clone(),
+                jobs,
+                exiting,
+                workers,
+            )?,
+            exited: Mutex::new(exited),
         };
         let handle = Self {
             plan,
@@ -193,7 +201,11 @@ impl InstalledQueries {
         time_ms: i64,
         range_step: Option<Arc<Snapshot>>,
     ) -> Result<Answer, QueryRunError> {
-        let stopped = || QueryRunError::Execution("the query workers have stopped".into());
+        let stopped = || {
+            QueryRunError::Execution(
+                "the data plane that owns the query workers was dropped".into(),
+            )
+        };
         let (reply, answer) = oneshot::channel();
         self.queries
             .send(WorkerMessage::Run(QueryJob {
@@ -259,9 +271,14 @@ impl InstalledQueries {
 /// ```
 #[must_use = "dropping the owner stops the query workers at once"]
 pub struct QueryThreads {
-    /// Sends each worker its stop, queued behind the queries sent before.
-    stop: Sender<WorkerMessage>,
+    /// The workers' channel, on which the owner sends each worker its stop,
+    /// queued behind the queries sent before.
+    worker_messages: Sender<WorkerMessage>,
     workers: Vec<JoinHandle<()>>,
+    /// Gets `()` from each worker as it exits; disconnected early when one
+    /// panicked outside a query run. In a mutex only so that the owner is
+    /// `Sync`, as the data plane holding it is shared by reference.
+    exited: Mutex<Receiver<()>>,
 }
 
 impl QueryThreads {
@@ -270,7 +287,7 @@ impl QueryThreads {
     /// error once the last worker has exited.
     fn stop(&self) {
         for _ in &self.workers {
-            let _ = self.stop.send(WorkerMessage::Stop);
+            let _ = self.worker_messages.send(WorkerMessage::Stop);
         }
     }
 
@@ -280,15 +297,18 @@ impl QueryThreads {
     /// takes the owner, so it runs once.
     pub fn stop_and_wait(mut self, timeout: Duration) -> bool {
         self.stop();
-        let workers = std::mem::take(&mut self.workers);
         let deadline = Instant::now() + timeout;
-        while workers.iter().any(|worker| !worker.is_finished()) {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        workers.into_iter().all(|worker| worker.join().is_ok())
+        let exited = self.exited.get_mut().unwrap_or_else(|e| e.into_inner());
+        let all_exited = self.workers.iter().all(|_| {
+            exited
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_ok()
+        });
+        // Once they have reported, the workers only return.
+        all_exited
+            && std::mem::take(&mut self.workers)
+                .into_iter()
+                .all(|worker| worker.join().is_ok())
     }
 }
 
@@ -320,60 +340,65 @@ struct QueryJob {
 }
 
 /// Starts `threads` workers `query-0`, `query-1`, …, each running one query
-/// at a time to completion from `jobs`, until it reads a stop; more queries
-/// wait in `jobs`.
+/// at a time to completion from `jobs`, until it reads a stop, and then
+/// sending `()` on `exited`; more queries wait in `jobs`.
 fn spawn_query_workers(
     compiled: Arc<CompiledQueries>,
     snapshots: Snapshots,
     jobs: Receiver<WorkerMessage>,
+    exited: Sender<()>,
     threads: usize,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
     let jobs = Arc::new(Mutex::new(jobs));
     (0..threads).map(|index| {
-        let (compiled, snapshots, jobs) = (compiled.clone(), snapshots.clone(), jobs.clone());
+        let (compiled, snapshots, jobs, exited) =
+            (compiled.clone(), snapshots.clone(), jobs.clone(), exited.clone());
         std::thread::Builder::new()
             .name(format!("query-{index}"))
-            .spawn(move || loop {
-                let message = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                let job = match message {
-                    Ok(WorkerMessage::Run(job)) => job,
-                    // The owner never closes the channel before its stops,
-                    // so a closed channel means the owner is gone too.
-                    Ok(WorkerMessage::Stop) | Err(_) => break,
-                };
-                // Nobody waits for it any more (a failed range, a client
-                // that went away).
-                if job.reply.is_closed() {
-                    continue;
-                }
-                let timer = Timer::start();
-                let metrics = job.metrics.map(|index| &compiled.metrics()[index]);
-                // A bug in one run must not take the worker down: it
-                // answers that run with the error and keeps serving.
-                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let snapshot = match &job.range_step {
-                        Some(snapshot) => snapshot.clone(),
-                        None => Arc::new(compiled.snapshot(&snapshots)),
+            .spawn(move || {
+                loop {
+                    let message = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let job = match message {
+                        Ok(WorkerMessage::Run(job)) => job,
+                        // The owner never closes the channel before its stops,
+                        // so a closed channel means the owner is gone too.
+                        Ok(WorkerMessage::Stop) | Err(_) => break,
                     };
-                    compiled.evaluate(job.root, job.time_ms, &snapshot)
-                }))
-                .unwrap_or_else(|panic| {
-                    let reason = panic
-                        .downcast_ref::<&str>()
-                        .map(ToString::to_string)
-                        .or_else(|| panic.downcast_ref::<String>().cloned())
-                        .unwrap_or_default();
-                    let query = metrics.map_or("", |(query, _)| query.as_str());
-                    tracing::error!(query, root = job.root, time_ms = job.time_ms, %reason, "query run panicked");
-                    Err(QueryRunError::Execution(format!("the query run panicked: {reason}")))
-                });
-                if let Some((_, metrics)) = metrics {
-                    match job.range_step {
-                        None => metrics.run.record(timer),
-                        Some(_) => metrics.range_step_run.record(timer),
-                    };
+                    // Nobody waits for it any more (a failed range, a client
+                    // that went away).
+                    if job.reply.is_closed() {
+                        continue;
+                    }
+                    let timer = Timer::start();
+                    let metrics = job.metrics.map(|index| &compiled.metrics()[index]);
+                    // A bug in one run must not take the worker down: it
+                    // answers that run with the error and keeps serving.
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let snapshot = match &job.range_step {
+                            Some(snapshot) => snapshot.clone(),
+                            None => Arc::new(compiled.snapshot(&snapshots)),
+                        };
+                        compiled.evaluate(job.root, job.time_ms, &snapshot)
+                    }))
+                    .unwrap_or_else(|panic| {
+                        let reason = panic
+                            .downcast_ref::<&str>()
+                            .map(ToString::to_string)
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        let query = metrics.map_or("", |(query, _)| query.as_str());
+                        tracing::error!(query, root = job.root, time_ms = job.time_ms, %reason, "query run panicked");
+                        Err(QueryRunError::Execution(format!("the query run panicked: {reason}")))
+                    });
+                    if let Some((_, metrics)) = metrics {
+                        match job.range_step {
+                            None => metrics.run.record(timer),
+                            Some(_) => metrics.range_step_run.record(timer),
+                        };
+                    }
+                    let _ = job.reply.send(answer);
                 }
-                let _ = job.reply.send(answer);
+                let _ = exited.send(());
             })
     })
     .collect()
