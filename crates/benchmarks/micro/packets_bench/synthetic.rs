@@ -11,7 +11,7 @@
 //! anomaly episodes repeat: a port scan (2 hosts of one /24, 3% of the
 //! rows, 60 s every 300 s) and a DDoS (200 hosts in each of 20 /24s, 10% of
 //! the rows, one victim on port 80, 120 s every 600 s). Over 5 minutes this
-//! gives about 890 k source hosts, 99 k /24s, 520 /16s and 4.65 M distinct
+//! gives about 890 k source hosts, 99 k /24s, 520 /16s and 4.6 M distinct
 //! label sets.
 
 /// One packet. `ts_ms` is its event time in ms since the stream's epoch.

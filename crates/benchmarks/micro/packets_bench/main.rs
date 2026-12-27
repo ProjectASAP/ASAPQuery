@@ -44,7 +44,8 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 mod synthetic;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::io::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -248,28 +249,50 @@ fn check(
     Ok(())
 }
 
-/// The planner's facts about the stream (5-minute statistics of x1).
-fn data_workload() -> serde_json::Value {
+/// The planner's facts about the stream, measured from `rows` over the
+/// 5-minute window `(T - 5 min, T]` of the last round (`T = time_ms`).
+/// Every fed row is kept, so the source holds them all.
+fn data_workload(rows: &[Packet], time_ms: i64) -> serde_json::Value {
+    let window = window(rows, time_ms);
+    let series_count = distinct(window, |p| (p.src, p.dst, p.dport, p.proto));
+    let rows_per_second = window.len() as i64 * 1000 / WINDOW_MS;
+    let (min_bytes, max_bytes) = window.iter().fold((u16::MAX, 0), |(min, max), p| {
+        (min.min(p.bytes), max.max(p.bytes))
+    });
+    let label_set = |labels: &[&str], distinct_values: usize| serde_json::json!({"labels": labels, "distinct_values": distinct_values});
     serde_json::json!({
-        "arrival": {"ingesting": {"rows_per_second": 20000, "max_out_of_order_ms": 2000}},
+        "arrival": {"ingesting": {"rows_per_second": rows_per_second, "max_out_of_order_ms": 2000}},
         "sources": {"packets": {
-            "series_count": 4_654_326,
-            "sample_interval": 232_716,
+            "series_count": series_count,
+            // `series_count` samples per `sample_interval` is the row rate.
+            "sample_interval": series_count as i64 * WINDOW_MS / window.len().max(1) as i64,
             "distinct_values_per_label": {
-                "src_p16": 520, "src_p24": 98_884, "src_ip": 889_728,
-                "dst_ip": 55_954, "dst_port": 28_726, "proto": 3
+                "src_p16": distinct(window, Packet::src_p16),
+                "src_p24": distinct(window, Packet::src_p24),
+                "src_ip": distinct(window, |p| p.src),
+                "dst_ip": distinct(window, |p| p.dst),
+                "dst_port": distinct(window, |p| p.dport),
+                "proto": distinct(window, |p| p.proto),
             },
-            "rows_held": 80_000_000,
+            "rows_held": rows.len(),
             "distinct_values_per_label_set": [
-                {"labels": ["src_p16", "src_p24"], "distinct_values": 98_884},
-                {"labels": ["src_p24", "src_ip"], "distinct_values": 889_728},
-                {"labels": ["src_p16", "src_ip"], "distinct_values": 889_728},
-                {"labels": ["src_p16", "src_p24", "src_ip"], "distinct_values": 889_728}
+                label_set(&["src_p16", "src_p24"], distinct(window, |p| (p.src_p16(), p.src_p24()))),
+                label_set(&["src_p24", "src_ip"], distinct(window, |p| (p.src_p24(), p.src))),
+                label_set(&["src_p16", "src_ip"], distinct(window, |p| (p.src_p16(), p.src))),
+                label_set(
+                    &["src_p16", "src_p24", "src_ip"],
+                    distinct(window, |p| (p.src_p16(), p.src_p24(), p.src)),
+                ),
             ],
             "column_signs": {"value": "non_negative"},
-            "column_magnitudes": {"value": {"min_abs": 40.0, "max_abs": 1500.0}}
+            "column_magnitudes": {"value": {"min_abs": min_bytes, "max_abs": max_bytes}}
         }}
     })
+}
+
+/// The number of distinct `key`s of `rows`.
+fn distinct<K: Hash + Eq>(rows: &[Packet], key: impl Fn(&Packet) -> K) -> usize {
+    rows.iter().map(key).collect::<HashSet<K>>().len()
 }
 
 /// The plan of the rounds' queries, raw data kept. q1 repeats every 10 s,
@@ -280,7 +303,7 @@ fn data_workload() -> serde_json::Value {
 /// written in, they would be answered from views built at ingestion.
 /// `q2_q3` holds each distinct text, whether it is exact, and how many
 /// rounds run it.
-fn plan(q2_q3: &[(String, bool, usize)]) -> String {
+fn plan(q2_q3: &[(String, bool, usize)], data_workload: serde_json::Value) -> String {
     let accuracy = |exact: bool| {
         let max_error = if exact { 0.0 } else { MAX_ERROR };
         serde_json::json!({"accuracy": {"max_error": max_error, "failure_probability": max_error}})
@@ -294,6 +317,7 @@ fn plan(q2_q3: &[(String, bool, usize)]) -> String {
             })
         })
         .collect();
+    let series_count = data_workload["sources"]["packets"]["series_count"].clone();
     let workload = serde_json::from_value(serde_json::json!({
         "query_workload": {
             "language": {"sql": "clickhouse_sql"},
@@ -304,7 +328,7 @@ fn plan(q2_q3: &[(String, bool, usize)]) -> String {
             }],
             "query_batch": batch,
         },
-        "data_workload": data_workload(),
+        "data_workload": data_workload,
     }))
     .unwrap();
     let mut inputs = DeploymentInputs::default();
@@ -315,7 +339,8 @@ fn plan(q2_q3: &[(String, bool, usize)]) -> String {
     .unwrap();
     let (plan, report) = plan_workload(&workload, &inputs).unwrap();
     println!(
-        "plan: {} queries, {} materialized views, predicted cost {:?}/s",
+        "plan: {} queries, {} materialized views, predicted cost {:?}/s; facts of the last \
+         window: {series_count} series",
         plan.query_texts.len(),
         plan.materialized_views().unwrap().len(),
         report.cost_per_second
@@ -492,7 +517,12 @@ async fn main() {
         ..EngineOptions::default()
     };
     let state = Arc::new(
-        DataPlane::with_options(plan(&q2_q3), "http://127.0.0.1:1".into(), options).unwrap(),
+        DataPlane::with_options(
+            plan(&q2_q3, data_workload(&rows, feed_ms)),
+            "http://127.0.0.1:1".into(),
+            options,
+        )
+        .unwrap(),
     );
     let app = router(state.clone());
 
