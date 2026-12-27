@@ -750,16 +750,17 @@ fn reads_readout<C: Copy>(
 /// summaries, Stage 2 prunes every candidate reading it (a per-binding
 /// `SummaryJoin` among them) as `ReadoutNotSupported`, and `lowered`
 /// (query `i` under `targets[i]`) still plans over `data`, with no node
-/// reading it. `excluded_candidates` are the caller's further exclusions.
+/// reading it. `excluded_candidates_for_plan` are further exclusions for
+/// the planning step only; the Stage 2 checks run without them.
 fn assert_unsupported_readout_is_never_read(
     lowered: &Lowered,
     targets: &[AccuracyTarget],
     data: DataWorkload,
     algorithm: SketchAlgorithm,
     statistic: StatisticKind,
-    excluded_candidates: Vec<CandidateExclusion>,
+    excluded_candidates_for_plan: Vec<CandidateExclusion>,
 ) {
-    let capabilities = executor_without_readout(algorithm, statistic, excluded_candidates);
+    let capabilities = executor_without_readout(algorithm, statistic, Vec::new());
     let logical = sized_with_targets(lowered, targets, &data, &NoMeasuredGuarantees);
     let physical = generate_physical_asap_memo_candidates(
         &logical,
@@ -807,6 +808,7 @@ fn assert_unsupported_readout_is_never_read(
         }),
         "no per-binding readout of {statistic:?} was pruned"
     );
+    let capabilities = executor_without_readout(algorithm, statistic, excluded_candidates_for_plan);
     let plan = plan_of(
         lowered,
         targets,
@@ -858,9 +860,10 @@ async fn an_unsupported_kll_rank_is_never_read_by_a_per_binding_readout() {
 
 /// Count-Min `ItemFrequency` left out: `count(*) … WHERE host = $H` is not
 /// read as the Count-Min's per-binding count of `$H`, and plans as the
-/// exact count over the raw rows. The key-selection merge is excluded:
-/// costing it next to the exact per-host count trips a debug assertion in
-/// Stage 3 for this query, with or without any exclusion (#1010).
+/// exact count over the raw rows. The key-selection merge is excluded from
+/// the planning step only (Stage 2 is checked with it): costing it next to
+/// the exact per-host count trips a debug assertion in Stage 3 for this
+/// query, with or without any exclusion (#1010).
 #[tokio::test]
 async fn an_unsupported_count_min_item_frequency_is_never_read_by_a_per_binding_readout() {
     let lowered = with_free_variables(
