@@ -139,8 +139,8 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
     /// IN $Y` over one Count-Min over `host` reads `ItemFrequency` once per
     /// row of `Y`, the item being that row's `host`; `count(*) … WHERE
     /// bytes > $T` over one KLL over `bytes` reads `Rank` at `$T`'s row,
-    /// the count of values above the threshold (the KLL's exact count n
-    /// minus its rank at it).
+    /// the count of values above the threshold (the KLL's rank at +Inf
+    /// minus its rank at the threshold).
     SummaryJoin {
         /// The binding rows: a free variable relation, or rows over it.
         outer: C,
@@ -291,6 +291,22 @@ impl<C> ASAPOp<C> {
                 child: f(child),
                 name: name.clone(),
             },
+        }
+    }
+
+    /// For a readout (an operator reading a statistic from a state): the
+    /// state input it reads and the kind of statistic it reads. A
+    /// `SummaryEstimate` reads its `query` from `summary_input`, a
+    /// `SummaryJoin` its `query` from `inner`. `None` for every other
+    /// operator.
+    pub fn read_state_and_statistic(&self) -> Option<(&C, StatisticKind)> {
+        match self {
+            ASAPOp::SummaryEstimate {
+                summary_input,
+                query,
+            } => Some((summary_input, query.kind())),
+            ASAPOp::SummaryJoin { inner, query, .. } => Some((inner, *query)),
+            _ => None,
         }
     }
 

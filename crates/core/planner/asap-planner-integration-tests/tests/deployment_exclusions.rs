@@ -191,17 +191,12 @@ fn description_of_plan_node<'a>(
     node: &'a PhysicalASAPDAGNode,
 ) -> CandidateDescription<'a, NodeId> {
     let read_summary_type = match &node.payload {
-        Operator::ASAP(
-            ASAPOp::SummaryEstimate {
-                summary_input: input,
-                ..
-            }
-            | ASAPOp::SummaryJoin { inner: input, .. },
-        ) => plan
-            .nodes
-            .iter()
-            .find(|state| state.id == *input)
-            .and_then(|state| state.output_schema.summary_state_type()),
+        Operator::ASAP(operator) => operator.read_state_and_statistic().and_then(|(input, _)| {
+            plan.nodes
+                .iter()
+                .find(|state| state.id == *input)
+                .and_then(|state| state.output_schema.summary_state_type())
+        }),
         _ => None,
     };
     CandidateDescription {

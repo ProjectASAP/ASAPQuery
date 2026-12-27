@@ -565,6 +565,8 @@ pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::input: a
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
+impl<C> asap_types::ir::operator::asap::ASAPOp<C>
+pub fn asap_types::ir::operator::asap::ASAPOp<C>::read_state_and_statistic(&self) -> core::option::Option<(&C, asap_sketchlib::capability::StatisticKind)>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub const asap_types::ir::operator::asap::UNIMPLEMENTED_ASAP_OP: &str
@@ -1616,6 +1618,8 @@ pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::input: asap_types::summa
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
+impl<C> asap_types::ir::operator::asap::ASAPOp<C>
+pub fn asap_types::ir::operator::asap::ASAPOp<C>::read_state_and_statistic(&self) -> core::option::Option<(&C, asap_sketchlib::capability::StatisticKind)>
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub enum asap_types::ir::ExprSemantics

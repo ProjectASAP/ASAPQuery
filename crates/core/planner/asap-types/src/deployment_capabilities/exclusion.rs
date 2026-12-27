@@ -149,12 +149,12 @@ impl CandidateExclusion {
                         .is_some_and(|parameters| range.contains(parameters))
             }))
             && passes(self.readout.map(|readout| {
-                let statistic = match operator {
-                    Operator::ASAP(ASAPOp::SummaryEstimate { query, .. }) => query.kind(),
-                    Operator::ASAP(ASAPOp::SummaryJoin { query, .. }) => *query,
-                    _ => return false,
+                let Operator::ASAP(operator) = operator else {
+                    return false;
                 };
-                statistic == readout.statistic
+                operator
+                    .read_state_and_statistic()
+                    .is_some_and(|(_, statistic)| statistic == readout.statistic)
                     && candidate.read_summary_type
                         == Some(&FieldDataType::Sketch(readout.summary_type))
             }))

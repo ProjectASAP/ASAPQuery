@@ -80,16 +80,12 @@ pub(super) fn offered_physical_properties(
     let operator = &logical_candidate.expression.operator;
     // For a readout, the summary type of the state it reads.
     let read_summary_type = match operator {
-        Operator::ASAP(
-            ASAPOp::SummaryEstimate {
-                summary_input: state,
-                ..
-            }
-            | ASAPOp::SummaryJoin { inner: state, .. },
-        ) => memo.groups()[state.0 as usize]
-            .group_properties
-            .schema
-            .summary_state_type(),
+        Operator::ASAP(operator) => operator.read_state_and_statistic().and_then(|(state, _)| {
+            memo.groups()[state.0 as usize]
+                .group_properties
+                .schema
+                .summary_state_type()
+        }),
         _ => None,
     };
     let build = summary_build(operator);

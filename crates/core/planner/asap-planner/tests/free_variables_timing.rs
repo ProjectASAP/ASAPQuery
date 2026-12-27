@@ -736,15 +736,14 @@ fn reads_readout<C: Copy>(
     algorithm: SketchAlgorithm,
     statistic: StatisticKind,
 ) -> bool {
-    let (input, read) = match operator {
-        Operator::ASAP(ASAPOp::SummaryEstimate {
-            summary_input,
-            query,
-        }) => (*summary_input, query.kind()),
-        Operator::ASAP(ASAPOp::SummaryJoin { inner, query, .. }) => (*inner, *query),
-        _ => return false,
+    let Operator::ASAP(operator) = operator else {
+        return false;
     };
-    read == statistic && state_type(input) == Some(FieldDataType::Sketch(algorithm))
+    operator
+        .read_state_and_statistic()
+        .is_some_and(|(input, read)| {
+            read == statistic && state_type(*input) == Some(FieldDataType::Sketch(algorithm))
+        })
 }
 
 /// With `algorithm`'s `statistic` readout left out of the executor's
