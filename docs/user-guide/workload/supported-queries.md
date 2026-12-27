@@ -132,20 +132,23 @@ Each query covers a trailing window ending now, written
 
 ### SQL window boundaries
 
-AsapDB reads every SQL trailing window as `(now - 60 s, now]`, so that the
-summaries it keeps for each window can answer it. A sample stamped exactly
-on a bound can therefore be counted differently from ClickHouse: one
-exactly at `now - 60 s` is left out for `>=` and `BETWEEN`, and one
+AsapDB reads every SQL trailing window of width w as `(now - w, now]`
+(here w = 60 s), so that the summaries it keeps for each window can answer
+it. A sample stamped exactly on a bound can therefore be counted
+differently from ClickHouse: one exactly at `now - w` is left out for `>=` and `BETWEEN`, and one
 exactly at `now` is counted for `< NOW()`. Those boundary samples are not
 covered by the accuracy target, even an exact one, and `asapdb-cli plan
 --report` lists the note `trailing_window_boundary_rows` under
 `accuracy_notes` for each such query. Every SQL row below carries it.
 
 To keep each bound exactly as written, set `"exact_bounds": true` in the
-query's `requirements`. The note goes away, but the window no longer lines
-up with the summaries AsapDB keeps for each window, so the plan costs
-more: for every SQL example below, the exact plan with `exact_bounds`
-costs more than without it.
+query's `requirements`. The note goes away, but a `>=`, `BETWEEN` or
+`< NOW()` window then no longer lines up with the summaries AsapDB keeps
+for each window and is read from the raw samples. The plan costs more (for
+every SQL example below, the exact plan with `exact_bounds` costs more
+than without it), and a deployment that keeps no raw samples gets no plan
+for the query. A window written `time > DATEADD(s, -60, NOW())`, already
+`(now - w, now]`, is still answered from the summaries.
 
 | Query shape | Example (ClickHouse SQL) | Approximate with |
 |---|---|---|

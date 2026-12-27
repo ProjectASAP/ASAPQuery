@@ -12,7 +12,7 @@ Each query in your workload has an accuracy target, its
 - **The failure probability, `failure_probability` (δ).** The largest
   chance that the error exceeds ε: `0.01` means at least 99 evaluations out
   of 100 are within ε. Leaving it out sets no requirement on how often the
-  bound may fail.
+  bound may fail (AsapDB then sizes sketches with its default).
 - **The error metric, `accuracy_metric`.** What ε is measured in:
   `absolute` (in the value's own units), `relative` (a fraction of the true
   value: 0.01 is within 1 %) or `rank` (for a quantile, how far the
@@ -143,7 +143,10 @@ What the table shows:
 
 With AsapDB's default deployment settings the raw samples are kept, so an
 exact answer is always possible: a target never makes planning fail, at
-worst it makes the answer exact and the plan more expensive.
+worst it makes the answer exact and the plan more expensive. The same
+holds for a SQL query with `exact_bounds` on a `>=`, `BETWEEN` or
+`< NOW()` window, which is read from the raw samples
+([SQL window boundaries](workload/supported-queries.md#sql-window-boundaries)).
 
 When the deployment keeps no raw samples, passed as
 `asapdb-cli plan --deployment-capabilities` with
@@ -152,7 +155,9 @@ When the deployment keeps no raw samples, passed as
 whose target no sketch meets has no plan, and `asapdb-cli plan` fails with
 `no valid candidate`, naming the query and why, here
 `raw_data_not_retained`. Loosen the target, choose another error metric,
-or keep the raw samples.
+or keep the raw samples. A SQL query with `exact_bounds` on a `>=`,
+`BETWEEN` or `< NOW()` window gets no plan there either, whatever its
+target.
 
 A latency target (`max_latency_ms`) does not make planning fail under
 the default cost model: the report lists each latency target the plan is

@@ -432,6 +432,7 @@ def check_prompts():
             problems += prompt_problems(path, f.read(), reference, packages)
     return problems
 
+
 def main():
     problems = (
         check_links()

@@ -374,6 +374,12 @@ fn supported_queries_tables_match_the_planner() {
             let workload = one_query(&kind.language, &query, exact, range, &data);
             match plan(&dir, &workload, extra) {
                 Ok(planned) => {
+                    if !sketches(&planned.plan).is_empty() {
+                        problems.push(format!(
+                            "{query}: the exact plan keeps {:?}",
+                            sketches(&planned.plan)
+                        ));
+                    }
                     let notes = accuracy_notes(&planned.report);
                     if notes != expected_notes {
                         problems.push(format!(
@@ -438,6 +444,21 @@ fn supported_queries_tables_match_the_planner() {
                     (Err(error), _) | (_, Err(error)) => {
                         problems.push(format!("{query}: exact_bounds refused: {error}"))
                     }
+                }
+                // Read from raw samples: no plan on a deployment that keeps
+                // none.
+                let requirements = json!({"accuracy": {"max_error": 0.05,
+                                                       "failure_probability": 0.05},
+                                          "exact_bounds": true});
+                let workload = one_query(&kind.language, &query, requirements, range, &data);
+                let mut flags = extra.to_vec();
+                let capabilities = dir.path("no-raw-samples.json");
+                std::fs::write(&capabilities, r#"{"raw_data_retained": false}"#).unwrap();
+                flags.extend(["--deployment-capabilities", capabilities.to_str().unwrap()]);
+                if plan(&dir, &workload, &flags).is_ok() {
+                    problems.push(format!(
+                        "{query}: with exact_bounds, planned without raw samples"
+                    ));
                 }
             }
             checked += 1;
