@@ -134,19 +134,27 @@ pub struct Reservation<'a> {
 }
 
 impl Reservation<'_> {
-    /// Queues `body` (of the reserved size) for delivery.
+    /// Queues `body` (of the reserved size) for delivery; once the owner
+    /// has stopped the thread, counts it abandoned instead.
     pub fn commit(mut self, body: Bytes) {
         self.committed = true;
         let shared = &self.forwarder.shared;
-        shared
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(body);
+        // Under the queue lock, so the stop's final drain, which takes the
+        // same lock after setting `stop_deadline`, either takes this body
+        // or this check sees the stop; and counted before a worker can pop
+        // and settle it.
+        let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         shared
             .counters
             .queued_requests
             .fetch_add(1, Ordering::SeqCst);
+        if shared.stop_deadline.get().is_some() {
+            drop(queue);
+            shared.settle(self.bytes, false);
+            return;
+        }
+        queue.push_back(body);
+        drop(queue);
         shared.ready.notify_one();
     }
 }
