@@ -37,11 +37,12 @@ const TABLE: &str = "events";
 /// `(host, user, ts, value)`; `""` is a label the row does not have.
 type Row = (&'static str, &'static str, i64, f64);
 
-const HOSTS: [&str; 5] = ["h0", "h1", "h2", "", "H0"];
+const HOSTS: [&str; 6] = ["h0", "h1", "h2", "", "H0", "a'b"];
 const USERS: [&str; 4] = ["u0", "u1", "", "u3"];
 
-/// Rows of five hosts and four users every 10 s over two minutes, among
-/// them rows without a host and rows without a user. A row's value is 10
+/// Rows of six hosts (one of them `a'b`, written `'a''b'` in SQL) and four
+/// users every 10 s over two minutes, among them rows without a host and
+/// rows without a user. A row's value is 10
 /// times its host's index plus its user's index.
 fn rows() -> Vec<Row> {
     let mut rows = Vec::new();
@@ -196,22 +197,27 @@ async fn per_user(app: &Router, query: &str) -> BTreeMap<String, f64> {
     let text = String::from_utf8(body.to_vec()).unwrap();
     assert_eq!(status, StatusCode::OK, "{query}: {text}");
     assert_eq!(execution.as_deref(), Some("plan"), "{query}");
-    text.lines()
+    let answer: BTreeMap<String, f64> = text
+        .lines()
         .map(|line| {
             let (user, count) = line
                 .rsplit_once('\t')
                 .unwrap_or_else(|| panic!("{query}: not `user\\tcount`: {text:?}"));
             (user.to_string(), count.parse().unwrap())
         })
-        .collect()
+        .collect();
+    // A user answered twice would collapse into one entry.
+    assert_eq!(answer.len(), text.lines().count(), "{query}: {text:?}");
+    answer
 }
 
 type Keep = fn(&str, &str) -> bool;
 
-/// Each filter's answer counts exactly the written rows it keeps: 15
-/// filters, among them duplicate and 302-value lists, values no row has,
-/// missing labels, `NOT IN`, and `IN` combined with `AND`, `OR`, `<>` and
-/// a value predicate.
+/// Each filter's answer counts exactly the written rows it keeps, with all
+/// filters planned in one workload: duplicate and 302-value lists, values
+/// no row has, missing labels, a quoted `'` in a literal, `NOT IN`, lists
+/// of numbers on the value column, and `IN` combined with `AND`, `OR`,
+/// `<>` and a value predicate.
 #[tokio::test(flavor = "multi_thread")]
 async fn lists_in_the_query_keep_exactly_their_rows() {
     // 300 values no row has, around two that some have.
@@ -252,13 +258,45 @@ async fn lists_in_the_query_keep_exactly_their_rows() {
             h == "h0" || u == "u3"
         }),
         ("host IN ('h0', 'h1') AND value > 1.0".into(), |h, u| {
-            // value = 10 * host index + user index.
-            let user = USERS.iter().position(|x| *x == u).unwrap();
-            h == "h1" || h == "h0" && user > 1
+            (h == "h0" || h == "h1") && value(h, u) > 1.0
         }),
         ("user IN ('u0', 'u3')".into(), |_, u| u == "u0" || u == "u3"),
+        ("user NOT IN ('')".into(), |_, u| !u.is_empty()),
+        (
+            "(host NOT IN ('h0', 'h1') OR user IN ('u0'))".into(),
+            |h, u| h != "h0" && h != "h1" || u == "u0",
+        ),
+        ("host IN ('a''b', 'h1')".into(), |h, _| {
+            h == "a'b" || h == "h1"
+        }),
+        ("host NOT IN ('a''b')".into(), |h, _| h != "a'b"),
+        // value = 10 * host index + user index: 1 is (h0, u1), 12 (h1, no
+        // user), 53 (a'b, u3).
+        ("value IN (1.0, 12.0)".into(), |h, u| {
+            value(h, u) == 1.0 || value(h, u) == 12.0
+        }),
+        ("value IN (1, 12, 53)".into(), |h, u| {
+            [1.0, 12.0, 53.0].contains(&value(h, u))
+        }),
     ];
     assert_exactly_kept(&filters).await;
+}
+
+/// One filter planned alone: the single-query plan keeps exactly its
+/// rows too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_planned_alone_keeps_exactly_its_rows() {
+    let filters: Vec<(String, Keep)> = vec![("host IN ('h0', 'h2', '')".into(), |h, _| {
+        h == "h0" || h == "h2" || h.is_empty()
+    })];
+    assert_exactly_kept(&filters).await;
+}
+
+/// A row's value: 10 times its host's index plus its user's index.
+fn value(host: &str, user: &str) -> f64 {
+    let h = HOSTS.iter().position(|x| *x == host).unwrap();
+    let u = USERS.iter().position(|x| *x == user).unwrap();
+    (h * 10 + u) as f64
 }
 
 /// `user IN ('')` keeps exactly the rows without a `user` label, whose
@@ -277,7 +315,7 @@ async fn assert_exactly_kept(filters: &[(String, Keep)]) {
     let plan = planned(&queries);
     let app = data_plane(&plan).await;
     let mut mismatches = Vec::new();
-    assert_eq!(plan.query_texts.len(), queries.len());
+    assert_eq!(plan.query_texts, queries);
     for ((filter, keep), query) in filters.iter().zip(&plan.query_texts) {
         let (served, expected) = (per_user(&app, query).await, exact(keep));
         if served != expected {
