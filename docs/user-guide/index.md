@@ -7,7 +7,8 @@ and no knowledge of AsapDB's internals.
 
 Using AsapDB takes four steps:
 
-1. **Start AsapDB**: build or pull it ([Installation](getting-started/installation.md)).
+1. **Start AsapDB**: build or pull it ([Installation](getting-started/installation.md)),
+   or let `scripts/quickstart.sh` do it ([Install with a coding agent](getting-started/install-with-a-coding-agent.md)).
 2. **Give it your workload**: the queries that matter, planned once into a
    plan file ([Workload](concepts/workload.md)).
 3. **Send data**: Prometheus Remote Write, OTLP, VictoriaMetrics import or
@@ -19,6 +20,7 @@ Using AsapDB takes four steps:
 
 - [Quickstart](getting-started/quickstart.md): standalone AsapDB on your laptop, end to end.
 - [Installation](getting-started/installation.md): build from source or with Docker.
+- [Install with a coding agent](getting-started/install-with-a-coding-agent.md): a read-only check of your machine, then `scripts/quickstart.sh`.
 - [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.
 - Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md), [cost](concepts/cost.md), and the [glossary](concepts/glossary.md).

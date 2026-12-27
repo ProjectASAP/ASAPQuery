@@ -2,6 +2,11 @@
 
 Standalone AsapDB on your laptop in five minutes: start it, apply a workload, send data, run a query.
 
+Or run `scripts/quickstart.sh` from the repository root: it does these
+steps for you, asking before each one, with Docker or from source, standalone
+or drop-in ([Install with a coding agent](install-with-a-coding-agent.md)).
+The manual steps follow.
+
 This page runs the bundled Example 1 workload end to end:
 [planner-layering-example1.json](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/planner-layering-example1.json) has two PromQL queries over
 `http_requests_total`, each evaluated every 10 s:

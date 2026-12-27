@@ -28,13 +28,17 @@
    docs/cli-reference/index.md, every flag given to it (or to
    `asapdb-cli` alone or `asapdb-server`) is in that section, every cargo
    package they name is a workspace package, every repository path they
-   name exists, no cargo command but the documented build is given, and
-   no command that reaches the network (curl, wget, pip install, git
-   clone, ...) is named.
+   name exists, and no cargo command or command that reaches the network
+   (curl, wget, pip install, git clone, docker build, ...) is given except
+   the whole commands in PROMPT_ALLOWED_COMMANDS. The toolchain and
+   default port they state match deployment/Dockerfile, Cargo.toml and the
+   CLI reference. In every tracked Markdown file, each flag given to
+   scripts/quickstart.sh is in its `--help`.
 
 Exits 1 and lists each problem when a check fails.
 """
 
+import collections
 import os
 import re
 import subprocess
@@ -342,25 +346,43 @@ def check_old_names():
 
 PROMPTS = "docs/prompts/"
 CLI_REFERENCE = "docs/cli-reference/index.md"
+QUICKSTART = "scripts/quickstart.sh"
 # A command a prompt runs, with what follows it up to the end of its code
 # span or line: `asapdb-cli <subcommand>`, `asapdb-cli` alone (its own
-# flags) or `asapdb-server`.
-PROMPT_COMMAND = re.compile(r"\b(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)")
+# flags) or `asapdb-server`; not a cargo package (`-p asapdb-cli`) or a
+# path ending in one.
+PROMPT_COMMAND = re.compile(
+    r"(?<!-p )(?<!--package )(?<![=/\w-])(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)"
+)
 # A whole flag token, so `--report_json` is not read as `--report`.
 PROMPT_FLAG = re.compile(r"(?<![\w-])--[A-Za-z0-9][\w-]*")
-# A repository path: a top-level folder of the repository, then a file
-# with an extension.
-PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|crates)/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+)\b")
-PROMPT_CARGO = re.compile(r"\bcargo\s+[a-z][^`\n]*")
+# A repository path: a top-level folder of the repository, then a file.
+PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|crates)/[A-Za-z0-9_./-]*[A-Za-z0-9_-])")
 PROMPT_CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
-# The cargo commands a prompt may give, each written exactly so: the
-# documented build of the command line (it downloads crates, which the
-# prompt says). Every other cargo command is refused.
-PROMPT_ALLOWED_CARGO = ("cargo build --release -p asapdb-cli",)
-# Commands that reach the network, which a prompt must not give.
+# Commands that reach the network, and every cargo command (they download
+# crates): a prompt gives none of them but PROMPT_ALLOWED_COMMANDS.
 PROMPT_NETWORK = re.compile(
-    r"\b(curl|wget|pip3? install|pipx|npm (?:install|i)|npx|yarn|git (?:clone|fetch|pull|push)"
-    r"|gh|ssh|scp|rsync|docker (?:pull|push|run|login)|apt(?:-get)?|brew|go (?:get|install))\b"
+    r"(?<![\w.-])(cargo(?=\s+[a-z])|curl|wget|pip3? install|pipx|npm (?:install|i)|npx|yarn|gh|ssh|scp|rsync"
+    r"|git (?:clone|fetch|pull|push|ls-remote|submodule)"
+    r"|docker (?:pull|push|run|login|build|buildx build|compose)|docker-compose"
+    r"|apt(?:-get)?|brew|go (?:get|install)|rustup (?:update|install|toolchain|target|component))(?![\w-])"
+)
+# The whole commands a prompt may give although PROMPT_NETWORK matches
+# them, each compared with the command as written up to the end of its
+# code span or line, so an appended argument fails.
+PROMPT_ALLOWED_COMMANDS = (
+    # write-a-workload.md: the documented build of the command line (it
+    # downloads crates, which the prompt says).
+    "cargo build --release -p asapdb-cli",
+    # install-check.md: local.
+    "curl --version",
+    # install-check.md: the drop-in probe of the user's own Prometheus.
+    "curl -fsS --max-time 5 $PROMETHEUS_URL/api/v1/status/buildinfo",
+)
+
+# What prompt_problems compares a prompt with.
+RepoFacts = collections.namedtuple(
+    "RepoFacts", "reference packages quickstart_flags dockerfile cargo_toml exists"
 )
 
 
@@ -368,7 +390,7 @@ def cli_sections(reference):
     """Each `## `<command>`` section of the CLI reference: its flags."""
     sections = {}
     for name, body in re.findall(r"^## `([^`]+)`\n(.*?)(?=^## |\Z)", reference, re.S | re.M):
-        sections[name] = set(re.findall(r"`(--[a-z][a-z-]*)", body))
+        sections[name] = set(re.findall(r"`(--[A-Za-z0-9][\w-]*)", body))
     return sections
 
 
@@ -385,20 +407,37 @@ def workspace_packages():
     return names
 
 
-def prompt_problems(path, text, reference, packages, exists=os.path.exists):
-    """The commands, flags, packages and paths `text` (the prompt at `path`)
-    names that the CLI reference or the repository lacks, and the network
-    commands it gives, as problems."""
-    sections = cli_sections(reference)
-    problems = []
-    # Logical lines: a line ending in `\` continues on the next one.
+def logical_lines(text):
+    """(line number, line), a line ending in `\` joined with the next."""
     logical = []
     for number, line in enumerate(text.split("\n"), 1):
         if logical and logical[-1][1].endswith("\\"):
             logical[-1] = (logical[-1][0], logical[-1][1][:-1] + " " + line.strip())
         else:
             logical.append((number, line))
-    for number, line in logical:
+    return logical
+
+
+def quickstart_flag_problems(path, text, flags):
+    """Flags given to scripts/quickstart.sh (up to the end of the code span
+    or line) that its `--help` lacks."""
+    problems = []
+    for number, line in logical_lines(text):
+        for rest in re.findall(r"(?<![\w-])" + re.escape(QUICKSTART) + r"([^`\n]*)", line):
+            for flag in PROMPT_FLAG.findall(rest):
+                if flag not in flags:
+                    problems.append(f"{path}:{number}: {QUICKSTART} has no flag {flag} (see its --help)")
+    return problems
+
+
+def prompt_problems(path, text, facts):
+    """The commands, flags, packages and paths `text` (the prompt at `path`)
+    names that the CLI reference or the repository lacks, the network
+    commands it gives, and its wrong claims about the toolchain and port,
+    as problems."""
+    sections = cli_sections(facts.reference)
+    problems = quickstart_flag_problems(path, text, facts.quickstart_flags)
+    for number, line in logical_lines(text):
         where = f"{path}:{number}"
         for command, rest in PROMPT_COMMAND.findall(line):
             if command not in sections:
@@ -407,29 +446,61 @@ def prompt_problems(path, text, reference, packages, exists=os.path.exists):
             for flag in PROMPT_FLAG.findall(rest):
                 if flag not in sections[command]:
                     problems.append(f"{where}: `{command}` has no flag {flag} in {CLI_REFERENCE}")
-        for cargo in PROMPT_CARGO.findall(line):
-            cargo = " ".join(cargo.split()).rstrip(".,;:")
-            for package in PROMPT_CARGO_PACKAGE.findall(cargo):
-                if package not in packages:
-                    problems.append(f"{where}: `{cargo}` names package {package}, which the workspace lacks")
-            if cargo not in PROMPT_ALLOWED_CARGO:
-                problems.append(f"{where}: `{cargo}` is not an allowed cargo command ({PROMPT_ALLOWED_CARGO})")
-        for network in PROMPT_NETWORK.findall(line):
-            problems.append(f"{where}: names `{network}`, a command that reaches the network")
+        for match in PROMPT_NETWORK.finditer(line):
+            command = " ".join(line[match.start():].split("`")[0].split()).rstrip(".,;:")
+            if command.startswith("cargo"):
+                for package in PROMPT_CARGO_PACKAGE.findall(command):
+                    if package not in facts.packages:
+                        problems.append(f"{where}: `{command}` names package {package}, which the workspace lacks")
+            if command not in PROMPT_ALLOWED_COMMANDS:
+                problems.append(
+                    f"{where}: `{command}`: {match.group(1)} downloads or reaches the network; "
+                    "a prompt gives only the whole commands in PROMPT_ALLOWED_COMMANDS"
+                )
         for named in PROMPT_PATH.findall(line):
-            if not exists(named):
+            if not facts.exists(named):
                 problems.append(f"{where}: names {named}, which does not exist")
+    rust = re.search(r"builds with Rust (\d+(?:\.\d+)*)", text)
+    docker_rust = re.search(r"^FROM rust:(\d+\.\d+)", facts.dockerfile, re.M)
+    if rust and (not docker_rust or rust.group(1) != docker_rust.group(1)):
+        found = docker_rust.group(1) if docker_rust else "no rust image"
+        problems.append(f"{path}: says deployment/Dockerfile builds with Rust {rust.group(1)}; it uses {found}")
+    if "no rust-toolchain file" in text and (facts.exists("rust-toolchain") or facts.exists("rust-toolchain.toml")):
+        problems.append(f"{path}: says there is no rust-toolchain file, but there is one")
+    if "no rust-version" in text and re.search(r"^rust-version\s*=", facts.cargo_toml, re.M):
+        problems.append(f"{path}: says Cargo.toml has no rust-version, but it has one")
+    stated = re.search(r"its --listen default, (\S+?)\)", text)
+    listen = re.search(r"^\| `--listen <LISTEN>` \| `([^`]+)`", facts.reference, re.M)
+    if stated and (not listen or stated.group(1) != listen.group(1)):
+        problems.append(f"{path}: states --listen's default is {stated.group(1)}; {CLI_REFERENCE} disagrees")
     return problems
 
 
 def check_prompts():
-    with open(CLI_REFERENCE, encoding="utf-8") as f:
-        reference = f.read()
-    packages = workspace_packages()
+    help_out = subprocess.run(["bash", QUICKSTART, "--help"], capture_output=True, text=True)
+    if help_out.returncode != 0:
+        return [f"{QUICKSTART} --help failed: {help_out.stderr.strip()}"]
+    texts = {}
+    for name in (CLI_REFERENCE, "deployment/Dockerfile", "Cargo.toml"):
+        with open(name, encoding="utf-8") as f:
+            texts[name] = f.read()
+    facts = RepoFacts(
+        reference=texts[CLI_REFERENCE],
+        packages=workspace_packages(),
+        quickstart_flags=set(PROMPT_FLAG.findall(help_out.stdout)) | {"-h", "-y"},
+        dockerfile=texts["deployment/Dockerfile"],
+        cargo_toml=texts["Cargo.toml"],
+        exists=os.path.exists,
+    )
+    prompts = tracked(PROMPTS + "*")
     problems = []
-    for path in tracked(PROMPTS + "*"):
+    for path in prompts:
         with open(path, encoding="utf-8") as f:
-            problems += prompt_problems(path, f.read(), reference, packages)
+            problems += prompt_problems(path, f.read(), facts)
+    for path in markdown_files():
+        if path not in prompts:
+            with open(path, encoding="utf-8") as f:
+                problems += quickstart_flag_problems(path, f.read(), facts.quickstart_flags)
     return problems
 
 
