@@ -254,6 +254,17 @@ pub(super) fn try_run(
     parameters: Option<&SketchParams>,
     store: &Arc<InMemoryDataStore>,
 ) -> Result<Vec<Vec<Value>>, String> {
+    try_run_with_lateness(root, parameters, store, None)
+}
+
+/// [`try_run`], with the raw rows declared at most `max_out_of_order_ms`
+/// late when given (`RunContext::with_max_out_of_order_ms`).
+pub(super) fn try_run_with_lateness(
+    root: &Rc<OperatorNode>,
+    parameters: Option<&SketchParams>,
+    store: &Arc<InMemoryDataStore>,
+    max_out_of_order_ms: Option<u64>,
+) -> Result<Vec<Vec<Value>>, String> {
     let (mut dag, nodes) =
         planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
             QueryRoot::Operator(root.clone()),
@@ -269,13 +280,16 @@ pub(super) fn try_run(
         format!("compile: {e}\nplan: {}", &plan[..plan.len().min(1500)])
     })?;
     let bound = compiled.instantiate(store.clone()).unwrap();
-    let context = RunContext::new(
+    let mut context = RunContext::new(
         Scope::Query {
             evaluation_time_ms: EVALUATION_MS,
         },
         Limits::default(),
     )
     .unwrap();
+    if let Some(max_out_of_order_ms) = max_out_of_order_ms {
+        context = context.with_max_out_of_order_ms(max_out_of_order_ms);
+    }
     block_on(async {
         let mut stream = bound.execute(&[id], context).unwrap().remove(0);
         let mut rows = Vec::new();
