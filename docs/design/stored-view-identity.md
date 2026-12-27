@@ -223,7 +223,7 @@ The problem is behind the interface: views are identified in different ways.
 | Path | Today | After |
 |---|---|---|
 | `ViewStore` in memory, and its window cache | `node_id` | `ViewId` |
-| `Snapshot::query_time_results` | `node_id` | `ViewId` |
+| The storage engine's `Snapshot`, its `query_time_results` | `node_id` | `ViewId` |
 | View files on disk | plan-file hash + position in the plan | `ViewId` |
 | Collector states | `ViewStateKey` + selection | `ViewId` (selection is still sent, for plan switches) |
 
