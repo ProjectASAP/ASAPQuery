@@ -479,8 +479,8 @@ impl Operator {
 /// - Every other estimate is rounded to the nearest whole number: a signed
 ///   sketch's frequency (a Count Sketch, a UnivMon), which can be off either
 ///   way, a distinct count, the values above a threshold. Its error grows
-///   from `b` to at most `b + 0.5`. An exact count (a UnivMon's or a KLL's
-///   `Total`) is already whole, and rounding leaves it unchanged.
+///   from `b` to at most `b + 0.5`. An exact count (a UnivMon's `Total`) is
+///   already whole, and rounding leaves it unchanged.
 ///
 /// A value that is not a finite number in 0..2^53 once made whole is refused.
 pub(super) fn whole_estimate(
