@@ -132,11 +132,30 @@ class PromptsTest(unittest.TestCase):
             "`go install example.com/x`": "go install",
             "`brew install cmake`": "brew",
             "`apt-get install cmake`": "apt-get",
+            "`cargo +nightly install x`": "cargo",
+            "`cargo --locked install x`": "cargo",
+            "`podman pull x`": "podman",
+            "`uvx ruff`": "uvx",
+            "`nc -z example.com 80`": "nc",
         }
         for text, named in cases.items():
             problems = problems_of(text)
             self.assertEqual(len(problems), 1, (text, problems))
             self.assertIn(named, problems[0])
+
+    def test_commands_run_by_a_path_are_checked(self):
+        """`target/release/asapdb-cli` and `./asapdb-server` are the commands;
+        a cargo `-p asapdb-cli` is a package, not a command."""
+        self.assertEqual(problems_of("Run `target/release/asapdb-cli plan --out p.json`.\n"), [])
+        for text, named in {
+            "Run `target/release/asapdb-cli plan --bogus`.": "--bogus",
+            "Run `./asapdb-server --bogus`.": "--bogus",
+            "Run `target/release/asapdb-cli verify`.": "asapdb-cli verify",
+        }.items():
+            problems = problems_of(text)
+            self.assertEqual(len(problems), 1, (text, problems))
+            self.assertIn(named, problems[0])
+        self.assertEqual(problems_of("Run `cargo build --release -p asapdb-cli`.\n"), [])
 
     def test_prose_after_a_command_in_backticks_is_not_a_subcommand(self):
         """`asapdb-cli` in a code span, then prose: no subcommand is read."""

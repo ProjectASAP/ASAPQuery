@@ -36,7 +36,7 @@ Check and report:
 5. Disk and memory, against these measured needs:
    - From source: about 3 GB free where the checkout is (df -k .) for the
      release build, which goes in .asapdb-quickstart/target unless
-     CARGO_TARGET_DIR is set, plus about 1 GB in ~/.cargo for downloaded
+     CARGO_TARGET_DIR is set, plus about 0.75 GB in ~/.cargo for downloaded
      crates (df -k on your home directory).
    - With Docker: about 8 GB free where Docker keeps its data, for the base
      images, the build cache and the image (about 100 MB itself). Find it

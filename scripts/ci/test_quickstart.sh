@@ -58,12 +58,55 @@ if docker info >/dev/null 2>&1 && ! docker image inspect asapdb >/dev/null 2>&1;
   docker inspect asapdb-quickstart >/dev/null 2>&1 || fail "--uninstall removed a container it did not start"
   docker rm asapdb-quickstart >/dev/null
   echo "ok: a container without our label is left alone"
+  # A container with this checkout's label is removed even when nothing was
+  # recorded (`docker run` created it, then failed).
+  docker create --name asapdb-quickstart --label "asapdb-quickstart.state=$(pwd)/$STATE" busybox:1.36 >/dev/null
+  mkdir "$STATE"
+  : >"$STATE/started"
+  bash "$QS" --uninstall --yes >/dev/null
+  if docker container inspect asapdb-quickstart >/dev/null 2>&1; then
+    docker rm asapdb-quickstart >/dev/null
+    fail "--uninstall left a container carrying this checkout's label"
+  fi
+  echo "ok: a labelled container is removed without a record"
+  # The image is removed only while asapdb still names the recorded build.
+  docker tag busybox:1.36 asapdb
+  mkdir "$STATE"
+  printf 'image=built\nimage_id=sha256:0000\n' >"$STATE/started"
+  bash "$QS" --uninstall --yes >/dev/null
+  docker image inspect asapdb >/dev/null 2>&1 || fail "--uninstall removed an asapdb image that is not the recorded build"
+  mkdir "$STATE"
+  printf 'image=built\nimage_id=%s\n' "$(docker image inspect -f '{{.Id}}' asapdb)" >"$STATE/started"
+  bash "$QS" --uninstall --yes >/dev/null
+  if docker image inspect asapdb >/dev/null 2>&1; then
+    docker image rm asapdb >/dev/null
+    fail "--uninstall kept the image it built"
+  fi
+  echo "ok: the image is removed only while asapdb names the recorded build"
 else
   echo "skip: the Docker cases (no Docker, or an asapdb image exists)"
 fi
 
+# An existing $STATE (an earlier run) makes a run stop before it writes.
+mkdir "$STATE"
+printf 'keep\n' >"$STATE/mine"
+if bash "$QS" --yes --build source --mode standalone --port 18087 >/dev/null 2>&1; then
+  fail "a run with $STATE present did not refuse"
+fi
+if [ "$(cat "$STATE/mine")" != keep ] || [ "$(ls "$STATE")" != mine ]; then fail "a refused run changed $STATE"; fi
+rm -r "$STATE"
+echo "ok: a run refuses while $STATE exists"
+
 # Declining the first step stops there and leaves only $STATE, which
-# --uninstall removes. (Needs cargo, cmake, a C++ compiler and make.)
+# --uninstall removes. Needs what the source build's checks need.
+missing=""
+for tool in cargo cmake make; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done
+command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1 ||
+  missing="$missing c++"
+if [ -n "$missing" ]; then
+  echo "skip: declining a step (missing:$missing)"
+  exit 0
+fi
 out=$(printf 'n\n' | bash "$QS" --build source --mode standalone --port 18087 2>&1) || fail "declining exited non-zero: $out"
 case "$out" in *"Stopped before step 1"*) ;; *) fail "declining step 1 said: $out" ;; esac
 if [ ! -d "$STATE" ] || [ -e "$STATE/target" ]; then fail "declining step 1 did not leave just $STATE"; fi

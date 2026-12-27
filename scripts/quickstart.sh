@@ -11,9 +11,11 @@
 # machine. It writes only in a new directory, ./.asapdb-quickstart/
 # (repository root), and stops if that exists, so it never overwrites a
 # file; plus the server it starts and, with Docker, the asapdb image.
-# --uninstall removes those. It leaves the build's downloads: crates in
-# ~/.cargo (about 0.75 GB), and with Docker the base images and frontend
-# (about 1 GB) and the build cache (`docker builder prune` removes them).
+# --uninstall removes those. It leaves the build's downloads: after a source
+# build, crates in ~/.cargo (about 0.75 GB); after a Docker build, Docker's
+# build cache, with the base images, the Dockerfile frontend and cargo's
+# registry, git and target cache mounts (about 6 GB; `docker builder prune`
+# removes it).
 #
 # Portable to bash 3.2 (macOS): no associative arrays, no ${x,,}, no mapfile,
 # no `timeout`, and no empty-array expansions under `set -u`.
@@ -27,8 +29,8 @@ Builds AsapDB, plans the quickstart's example workload, serves it, sends
 synthetic samples and runs a query. Each step asks first. It writes only in
 a new ./.asapdb-quickstart/ and stops if that exists. Network: the build's
 downloads (crates, git dependencies, Docker base images) and, in drop-in
-mode, your Prometheus. --uninstall leaves those downloads: ~/.cargo, and
-Docker's base images and build cache.
+mode, your Prometheus. --uninstall leaves the build's caches: ~/.cargo
+(source, about 0.75 GB) or Docker's build cache (about 6 GB).
 
 Options:
   --build docker|source   How to build AsapDB: a local Docker image named
@@ -285,15 +287,19 @@ server_running() {
   container=$(recorded container)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then return 0; fi
   if [ -n "$container" ] && command -v docker >/dev/null 2>&1 &&
-    [ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)" = true ]; then
+    [ "$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)" = true ]; then
     return 0
   fi
   return 1
 }
 
-LEFTOVERS='Left in place: crates downloaded to ~/.cargo (about 0.75 GB) and, after a
-Docker build, the rust and debian base images and the Dockerfile frontend
-(about 1 GB) in Docker'"'"'s build cache (docker builder prune removes them).'
+# leftovers BUILD: what the build of that method leaves, which uninstall keeps.
+leftovers() {
+  case "$1" in
+    source) printf 'Left in place: the crates the build downloaded to ~/.cargo (about 0.75 GB).\n' ;;
+    docker) printf "Left in place: Docker's build cache, with the rust and debian base images, the\nDockerfile frontend and cargo's registry, git and target caches (about 6 GB;\ndocker builder prune removes it).\n" ;;
+  esac
+}
 
 # 0 when PID is the asapdb-server this checkout's script started.
 our_server_pid() {
@@ -303,7 +309,7 @@ our_server_pid() {
 }
 
 uninstall() {
-  local pid container image target i
+  local pid container image image_id target build i
   if [ ! -d "$STATE" ]; then
     printf 'Nothing to remove: %s does not exist, so this script started nothing here.\n' "${STATE#"$ROOT"/}/"
     return 0
@@ -314,39 +320,52 @@ uninstall() {
   pid=$(recorded pid)
   container=$(recorded container)
   image=$(recorded image)
+  image_id=$(recorded image_id)
   target=$(recorded user_target_dir)
+  build=$(recorded build)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     if our_server_pid "$pid"; then
       print_cmd kill "$pid"
       if [ "$DRY_RUN" = 0 ]; then
-        kill "$pid"
+        # It may exit between the check and the kill.
+        kill "$pid" 2>/dev/null || true
         # asapdb-server syncs its views for up to --shutdown-timeout-seconds (20).
         i=0
         while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
-        if kill -0 "$pid" 2>/dev/null; then print_cmd kill -9 "$pid"; kill -9 "$pid"; fi
+        if our_server_pid "$pid"; then
+          print_cmd kill -9 "$pid"
+          kill -9 "$pid" 2>/dev/null || true
+        fi
       fi
     else
       printf 'Process %s is not the asapdb-server this script started; left alone.\n' "$pid"
     fi
   fi
-  if [ -n "$container" ] && command -v docker >/dev/null 2>&1 &&
-    [ "$(docker inspect -f '{{index .Config.Labels "asapdb-quickstart.state"}}' "$container" 2>/dev/null || true)" = "$STATE" ]; then
+  # The container is removed when it carries this checkout's label, recorded
+  # or not (a `docker run` that failed after creating it records nothing).
+  [ -n "$container" ] || container=$CONTAINER
+  if command -v docker >/dev/null 2>&1 &&
+    [ "$(docker container inspect -f '{{index .Config.Labels "asapdb-quickstart.state"}}' "$container" 2>/dev/null || true)" = "$STATE" ]; then
     print_cmd docker rm -f "$container"
-    [ "$DRY_RUN" = 1 ] || docker rm -f "$container" >/dev/null
+    [ "$DRY_RUN" = 1 ] || docker rm -f "$container" >/dev/null || printf 'Could not remove container %s.\n' "$container"
   fi
   print_cmd rm -rf "$STATE"
   [ "$DRY_RUN" = 1 ] || rm -rf "$STATE"
   [ -z "$target" ] || printf 'Kept your CARGO_TARGET_DIR %s.\n' "$target"
-  if [ -n "$image" ] && command -v docker >/dev/null 2>&1 && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  # Only while the tag still names the image this script built: a later
+  # `docker build -t asapdb` of yours is kept.
+  if [ -n "$image" ] && [ -n "$image_id" ] && command -v docker >/dev/null 2>&1 &&
+    [ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)" = "$image_id" ]; then
     # An image this script built is removed by default; one it rebuilt in
     # place of yours only when you say so.
     if [ "$image" = built ] && ask "Remove the Docker image '$IMAGE' this script built?" Y ||
       { [ "$image" = replaced ] && ask "Remove the Docker image '$IMAGE' (rebuilt by this script in place of yours)?" N; }; then
       print_cmd docker image rm "$IMAGE"
-      [ "$DRY_RUN" = 1 ] || docker image rm "$IMAGE" >/dev/null
+      [ "$DRY_RUN" = 1 ] || docker image rm "$IMAGE" >/dev/null ||
+        printf 'Could not remove the image %s (a container may still use it).\n' "$IMAGE"
     fi
   fi
-  printf '%s\n' "$LEFTOVERS"
+  leftovers "$build"
   printf 'Uninstall done.\n'
 }
 
@@ -389,7 +408,7 @@ if [ "$DRY_RUN" = 0 ]; then
     # deployment/Dockerfile uses BuildKit cache mounts, which need buildx.
     docker buildx version >/dev/null 2>&1 ||
       die "Docker's buildx plugin is missing, and deployment/Dockerfile needs BuildKit. Install it (https://docs.docker.com/go/buildx/), or build from source: scripts/quickstart.sh --build source"
-    if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+    if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
       die "a container named $CONTAINER exists, which this script did not start from this checkout's state; remove it (docker rm -f $CONTAINER) or rename it"
     fi
     # Rootless Docker maps the container's root to you; elsewhere run as you
@@ -423,6 +442,7 @@ if [ "$DRY_RUN" = 0 ]; then
     esac
   fi
   mkdir "$STATE" "$LOGS"
+  record "build=$BUILD"
 fi
 
 # container_url URL: URL as the container reaches it. A loopback host
@@ -470,6 +490,7 @@ if [ "$BUILD" = docker ]; then
     # BuildKit: the Dockerfile uses cache mounts.
     run_live build env DOCKER_BUILDKIT=1 docker build -f "$ROOT/deployment/Dockerfile" -t "$IMAGE" "$ROOT"
     record "image=$image_record"
+    [ "$DRY_RUN" = 1 ] || record "image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   fi
 else
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -504,12 +525,13 @@ fi
 step "Start asapdb-server on $LISTEN_HOST:$PORT ($MODE)"
 if [ "$BUILD" = docker ]; then
   container_prometheus=$(container_url "$PROMETHEUS_URL")
+  # Recorded first: `docker run` may create the container and then fail.
+  record "container=$CONTAINER"
   run_logged server-start docker run -d --name "$CONTAINER" --label "$LABEL" ${USER_FLAG:+"$USER_FLAG"} \
     -p "$LISTEN_HOST:$PORT:8088" --add-host=host.docker.internal:host-gateway \
     -v "$STATE:/work" "$IMAGE" \
     asapdb-server --plan /work/plan.json --workload /work/workload.json \
     --listen 0.0.0.0:8088 --view-dir /work/views "$(forward_flag "$container_prometheus")"
-  record "container=$CONTAINER"
 else
   print_cmd "$BIN/asapdb-server" --plan "$STATE/plan.json" --workload "$STATE/workload.json" \
     --listen "$LISTEN_HOST:$PORT" --view-dir "$STATE/views" "$(forward_flag "$PROMETHEUS_URL")"

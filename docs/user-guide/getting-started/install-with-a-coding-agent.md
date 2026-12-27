@@ -64,7 +64,7 @@ Check and report:
 5. Disk and memory, against these measured needs:
    - From source: about 3 GB free where the checkout is (df -k .) for the
      release build, which goes in .asapdb-quickstart/target unless
-     CARGO_TARGET_DIR is set, plus about 1 GB in ~/.cargo for downloaded
+     CARGO_TARGET_DIR is set, plus about 0.75 GB in ~/.cargo for downloaded
      crates (df -k on your home directory).
    - With Docker: about 8 GB free where Docker keeps its data, for the base
      images, the build cache and the image (about 100 MB itself). Find it
@@ -187,14 +187,17 @@ scripts/quickstart.sh --uninstall
 It stops only the server the script started (the recorded process, if it
 still serves this checkout's plan, or the container carrying this
 checkout's label) and removes `.asapdb-quickstart/`, with the source build
-in it. It removes the `asapdb` image only if the script built it; one it
-rebuilt in place of yours only if you say so; one it found and used, never.
+in it. It removes the `asapdb` image only if the script built it and the
+tag still names that build; one it rebuilt in place of yours only if you
+say so; one it found and used, never.
 Without `.asapdb-quickstart/` it removes nothing.
 
-Left in place, as `--uninstall` prints: the crates the build downloaded
-into `~/.cargo` (about 0.75 GB), a `CARGO_TARGET_DIR` you set, and after a
-Docker build the Rust and Debian base images and the Dockerfile frontend
-(about 1 GB) in Docker's build cache, which `docker builder prune` removes.
+Left in place, as `--uninstall` prints for the build method used: after a
+source build, the crates it downloaded into `~/.cargo` (about 0.75 GB) and
+a `CARGO_TARGET_DIR` you set; after a Docker build, Docker's build cache,
+with the Rust and Debian base images, the Dockerfile frontend and cargo's
+registry, git and target caches (about 6 GB), which `docker builder prune`
+removes.
 
 ## Next steps
 

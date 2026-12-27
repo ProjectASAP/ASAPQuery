@@ -13,8 +13,11 @@ on:
       - docs/prompts/**
       - docs/examples/planner-layering-example1.json
       - bins/**
+      - crates/**
       - asap-examples/**
+      - Cargo.toml
       - Cargo.lock
+      - .cargo/**
       - .github/workflows/quickstart.yml
   push:
     branches: [main]
@@ -25,8 +28,11 @@ on:
       - docs/prompts/**
       - docs/examples/planner-layering-example1.json
       - bins/**
+      - crates/**
       - asap-examples/**
+      - Cargo.toml
       - Cargo.lock
+      - .cargo/**
       - .github/workflows/quickstart.yml
 
 permissions:

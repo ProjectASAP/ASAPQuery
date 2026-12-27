@@ -349,10 +349,10 @@ CLI_REFERENCE = "docs/cli-reference/index.md"
 QUICKSTART = "scripts/quickstart.sh"
 # A command a prompt runs, with what follows it up to the end of its code
 # span or line: `asapdb-cli <subcommand>`, `asapdb-cli` alone (its own
-# flags) or `asapdb-server`; not a cargo package (`-p asapdb-cli`) or a
-# path ending in one.
+# flags) or `asapdb-server`, also run by a path (`target/release/asapdb-cli`,
+# `./asapdb-server`); not a cargo package (`-p asapdb-cli`).
 PROMPT_COMMAND = re.compile(
-    r"(?<!-p )(?<!--package )(?<![=/\w-])(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)"
+    r"(?<!-p )(?<!--package )(?<![=\w-])(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)"
 )
 # A whole flag token, so `--report_json` is not read as `--report`.
 PROMPT_FLAG = re.compile(r"(?<![\w-])--[A-Za-z0-9][\w-]*")
@@ -361,8 +361,15 @@ PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|cr
 PROMPT_CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
 # Commands that reach the network, and every cargo command (they download
 # crates): a prompt gives none of them but PROMPT_ALLOWED_COMMANDS.
+# Cargo subcommands, to tell `cargo --locked install` from `cargo --version
+# and ...` (a bare `cargo <word>` is a cargo command whatever the word).
+CARGO_SUBCOMMANDS = (
+    r"(?:add|bench|build|check|clippy|doc|fetch|fmt|generate-lockfile|init|install|login|metadata"
+    r"|new|publish|remove|run|search|test|tree|uninstall|update|vendor)\b"
+)
 PROMPT_NETWORK = re.compile(
-    r"(?<![\w.-])(cargo(?=\s+[a-z])|curl|wget|pip3? install|pipx|npm (?:install|i)|npx|yarn|gh|ssh|scp|rsync"
+    r"(?<![\w.-])(cargo(?=\s+[a-z+]|(?:\s+--?[\w-]+)+\s+" + CARGO_SUBCOMMANDS + r")|curl|wget|pip3? install|pipx|uvx|npm (?:install|i)|npx"
+    r"|yarn|gh|ssh|scp|rsync|nc|podman"
     r"|git (?:clone|fetch|pull|push|ls-remote|submodule)"
     r"|docker (?:pull|push|run|login|build|buildx build|compose)|docker-compose"
     r"|apt(?:-get)?|brew|go (?:get|install)|rustup (?:update|install|toolchain|target|component))(?![\w-])"
