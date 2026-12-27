@@ -16,8 +16,12 @@
 //! the kernel over seeded data, reads the statistic and measures its error
 //! in the guarantee's metric. It does so as one state, and as the merge of
 //! 2 and 4 states where the capability table allows a merge with a
-//! guarantee (`MergedError::AsIfBuiltOverUnion` or `Exact`): disjoint parts
-//! for a `Disjoint` merge rule, overlapping parts for `MayOverlap`.
+//! guarantee (`MergedError::AsIfBuiltOverUnion` or `Exact`). The copies see
+//! different data, so a merge that drops a copy shows: the trial's data,
+//! sorted, is cut into parts of unequal size (1 : 2 : … : copies), so each
+//! copy holds one range of values or of item names; under a `MayOverlap`
+//! merge rule each copy also takes the next copy's part, so the copies
+//! share rows.
 //!
 //! Each trial draws new data from its own seed and checks one value (one
 //! quantile level, one row of a top-k, ...), so trials are independent and
@@ -26,20 +30,31 @@
 //! misses)` is below [`SIGNIFICANCE`]. With δ = 0 (DDSketch over values of
 //! one sign, UnivMon's total) one miss fails.
 //!
+//! Power: at δ = 0.01, 1,000 trials fail a kernel whose true miss rate is
+//! 3δ with probability 0.95 (2δ: 0.36), 200 trials with probability 0.15
+//! (5δ: 0.67), and 100 trials 0.08 (5δ: 0.38). Multiple testing: each check fails a correct kernel with
+//! probability below 1e-3 (the misses are discrete, so the real level is
+//! lower); summed over the default set's checks the chance of any false
+//! failure is about 0.9%, and over the sweep's about 13%. The seeds are
+//! fixed, so a result never flakes: it changes only when the code does.
+//!
 //! Run with `--nocapture` to print the observed miss rate of each case
 //! against δ. The default set checks the smallest listed θ of each
-//! summary, the one with the largest error; the ignored
+//! summary, the one with the largest error, except the Count Sketch top-k
+//! (about 1 ms per update in a debug build); the ignored
 //! [`every_listed_parameter_stays_within_its_predicted_error`] checks every
 //! listed θ small enough to build (run it with `--release`).
 
 use asap_accuracy::theoretical_guarantee;
 use asap_executor::factory::{create_planner_accumulator, AccumulatorUpdater};
+use asap_executor::summary_kernels::datasketches_kll::DatasketchesKLLAccumulator;
 use asap_executor::summary_kernels::weighted_frequency::WeightedFrequency;
 use asap_executor::supported_summary_families;
 use asap_executor::values::Value;
 use asap_executor::AggregateCore;
+use asap_sketchlib::Kll;
 use asap_types::accuracy::{
-    AccuracyGuarantee, AccuracyMetric, BoundExpr, NormScale, ProbabilityExpr,
+    AccuracyGuarantee, AccuracyMetric, AccuracyScope, BoundExpr, NormScale, ProbabilityExpr,
 };
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
@@ -59,14 +74,22 @@ use std::time::{Duration, Instant};
 const FAILURE_PROBABILITY: f64 = 0.01;
 /// The copy counts: one state, and the merge of 2 and 4.
 const COPY_COUNTS: [usize; 3] = [1, 2, 4];
-/// Trials per case and copy count: at δ = 0.01, 2 expected misses, and 9
+/// Trials per case and copy count of a quantile or an HLL distinct count,
+/// whose states are cheap to build: at δ = 0.01, 10 expected misses, and 22
 /// or more fail.
-const TRIALS: u64 = 200;
+const TRIALS: u64 = 1_000;
+/// Trials of a total, an L2 norm (UnivMon's and Count-Min's rows are slower
+/// to update) and a KMV distinct count (a KMV update scans the hashes it
+/// keeps, so filling a state costs O(k²)): at δ = 0.01, 2 expected misses,
+/// and 9 or more fail.
+const SLOWER_TRIALS: u64 = 200;
 /// Trials of a top-k. A heap state rescores its entries on every update,
 /// about a millisecond per update for a 47-row Count Sketch in a debug
-/// build, so a top-k runs half the trials, over smaller data: at δ = 0.01,
+/// build, so a top-k runs fewer trials, over smaller data: at δ = 0.01,
 /// 1 expected miss, and 6 or more fail.
 const TOP_K_TRIALS: u64 = 100;
+/// Trials of the negative controls, whose kernels miss in most trials.
+const CONTROL_TRIALS: u64 = 50;
 /// A case fails when its misses are this unlikely under δ.
 const SIGNIFICANCE: f64 = 1e-3;
 /// Quantile levels, one per trial in turn.
@@ -105,6 +128,31 @@ struct Case {
     /// The distinct items of a distinct-count workload, declared to the
     /// planner as the source's bound (HLL's guarantee needs it).
     distinct_items: Option<u64>,
+    /// The values of a quantile workload.
+    values: Values,
+}
+
+/// The values a quantile workload draws, each of one sign, as DDSketch's
+/// guarantee needs, and with repeated values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Values {
+    /// Log-normal values, spanning about four orders of magnitude.
+    Positive,
+    /// The same, a tenth of them exactly 0 (DDSketch's zero bucket);
+    /// non-negative.
+    WithZeros,
+    /// The positive values negated; non-positive.
+    Negative,
+}
+
+impl Values {
+    /// The sign the planner is told the state's values have.
+    fn sign(self) -> ValueSign {
+        match self {
+            Values::Positive | Values::WithZeros => ValueSign::NonNegative,
+            Values::Negative => ValueSign::NonPositive,
+        }
+    }
 }
 
 impl Case {
@@ -180,8 +228,8 @@ fn update_of(algorithm: SketchAlgorithm) -> SummaryUpdate {
 }
 
 /// The data of one trial of `case`, drawn from `rng`:
-/// - a quantile: log-normal values (positive, so DDSketch's guarantee
-///   holds; spread over about four orders of magnitude);
+/// - a quantile: values of `case.values`, a fifth of them repeating an
+///   earlier value;
 /// - a distinct count: `case.distinct_items` items, each seen 1 to 3 times,
 ///   in a shuffled order;
 /// - a total, an L2 norm or a top-k: items drawn from a skewed universe.
@@ -193,9 +241,23 @@ fn update_of(algorithm: SketchAlgorithm) -> SummaryUpdate {
 fn trial_data(case: &Case, rng: &mut Rng) -> Vec<Update> {
     let tag = rng.next();
     match case.readout {
-        StatisticKind::Quantile => (0..workload_size(case).0)
-            .map(|_| Update::Value((3.0 + 1.5 * rng.normal()).exp()))
-            .collect(),
+        StatisticKind::Quantile => {
+            let mut values: Vec<f64> = Vec::with_capacity(workload_size(case).0);
+            for _ in 0..workload_size(case).0 {
+                let value = if !values.is_empty() && rng.next().is_multiple_of(5) {
+                    values[(rng.next() % values.len() as u64) as usize]
+                } else if case.values == Values::WithZeros && rng.next().is_multiple_of(10) {
+                    0.0
+                } else {
+                    (3.0 + 1.5 * rng.normal()).exp()
+                };
+                values.push(value);
+            }
+            if case.values == Values::Negative {
+                values.iter_mut().for_each(|value| *value = -*value);
+            }
+            values.into_iter().map(Update::Value).collect()
+        }
         StatisticKind::Distinct => {
             let distinct = case.distinct_items.expect("a distinct workload's size");
             let mut updates: Vec<Update> = (0..distinct)
@@ -233,10 +295,11 @@ fn trial_data(case: &Case, rng: &mut Rng) -> Vec<Update> {
 /// The updates of one trial of `case`, and the distinct items a frequency
 /// workload draws them from. The smallest θs take the base sizes
 /// ([`QUANTILE_VALUES`], [`FREQUENCY_UPDATES`] from [`FREQUENCY_ITEMS`],
-/// [`TOP_K_UPDATES`] from [`TOP_K_ITEMS`]); a larger θ takes more, up to
-/// [`MAX_UPDATES`] ([`MAX_TOP_K_UPDATES`] for a top-k), so its state is still past exact: a KLL 20k values, a
-/// frequency sketch as many updates as columns, the items in the same
-/// ratio.
+/// [`TOP_K_UPDATES`] from [`TOP_K_ITEMS`]). A larger θ takes more, up to
+/// [`MAX_UPDATES`] ([`MAX_TOP_K_UPDATES`] for a top-k), so its state is
+/// still not exact: a KLL 20k values, a frequency sketch as many updates
+/// as columns (a top-k ten times as many, so its items collide), the items
+/// in the same ratio.
 fn workload_size(case: &Case) -> (usize, usize) {
     let scaled = |base: usize, size: u32, max: usize| (size as usize).clamp(base, max.max(base));
     match (case.readout, &case.parameters) {
@@ -253,19 +316,36 @@ fn workload_size(case: &Case) -> (usize, usize) {
                 SketchParams::UnivMon { sketch_cols, .. } => *sketch_cols,
                 _ => 0,
             };
-            let (updates, items, max) = match readout {
-                StatisticKind::TopK => (TOP_K_UPDATES, TOP_K_ITEMS, MAX_TOP_K_UPDATES),
-                _ => (FREQUENCY_UPDATES, FREQUENCY_ITEMS, MAX_UPDATES),
+            let (updates, items, max, per_column) = match readout {
+                StatisticKind::TopK => (TOP_K_UPDATES, TOP_K_ITEMS, MAX_TOP_K_UPDATES, 10),
+                _ => (FREQUENCY_UPDATES, FREQUENCY_ITEMS, MAX_UPDATES, 1),
             };
-            let scaled_updates = scaled(updates, columns, max);
+            let scaled_updates = scaled(updates, columns.saturating_mul(per_column), max);
             (scaled_updates, items * scaled_updates / updates)
         }
     }
 }
 
 /// `updates` applied to a new state of `case`'s summary, built by the
-/// executor's factory.
-fn build(case: &Case, updates: &[&Update]) -> Box<dyn AggregateCore> {
+/// executor's factory. A KLL is the kernel's state restored from a library
+/// KLL seeded with `seed` and updated as the kernel updates it: the
+/// factory's KLL seeds its compaction coin from the thread's RNG
+/// (`Kll::with_k`), which would make the trials irreproducible.
+fn build(case: &Case, updates: &[&Update], seed: u64) -> Box<dyn AggregateCore> {
+    if let SketchParams::Kll { k } = case.parameters {
+        let k = i32::try_from(k).expect("a listed k fits an i32");
+        let mut kll = Kll::with_k_and_seed(k, seed);
+        for update in updates {
+            let Update::Value(value) = update else {
+                panic!("{case:?}: a KLL takes values");
+            };
+            kll.update(value);
+        }
+        return Box::new(
+            DatasketchesKLLAccumulator::restore_from_disk(kll)
+                .unwrap_or_else(|error| panic!("{case:?}: {error}")),
+        );
+    }
     let family = FieldDataType::Sketch(case.algorithm);
     let mut updater: Box<dyn AccumulatorUpdater> =
         create_planner_accumulator(&family, Some(&case.parameters), &update_of(case.algorithm))
@@ -283,33 +363,69 @@ fn build(case: &Case, updates: &[&Update]) -> Box<dyn AggregateCore> {
     updater.into_accumulator()
 }
 
-/// The state of `case` over `updates` as `copies` states merged: each copy
-/// takes one contiguous part, and, under a `MayOverlap` merge rule, the
-/// next copy's part too, so the copies share rows.
+/// How two states are merged: the kernels' merge, or a broken one for the
+/// negative control.
+type Merge = fn(&dyn AggregateCore, &dyn AggregateCore) -> Box<dyn AggregateCore>;
+
+/// The kernels' merge.
+fn merge_kernels(left: &dyn AggregateCore, right: &dyn AggregateCore) -> Box<dyn AggregateCore> {
+    left.merge_with(right)
+        .unwrap_or_else(|error| panic!("merge: {error}"))
+}
+
+/// A broken merge that keeps only its left input.
+fn keep_first(left: &dyn AggregateCore, _: &dyn AggregateCore) -> Box<dyn AggregateCore> {
+    left.clone_boxed_core()
+}
+
+/// The state of `case` over `updates` as `copies` states joined by
+/// `merge`. One copy reads the updates in their drawn order. Several copies
+/// each take one part of the updates sorted (values by value, items by
+/// name), part `i` of size proportional to `i + 1`, so the copies differ in
+/// size and in what they hold; under a `MayOverlap` merge rule each copy
+/// also takes the next copy's part, so the copies share rows. Each copy's
+/// KLL coin is seeded from `seed` and the copy's index.
 fn build_as_copies(
     case: &Case,
     updates: &[Update],
     copies: usize,
     rule: Option<MergeInputRule>,
+    seed: u64,
+    merge: Merge,
 ) -> Box<dyn AggregateCore> {
-    let part = updates.len().div_ceil(copies);
-    let parts: Vec<&[Update]> = updates.chunks(part).collect();
-    let states: Vec<Box<dyn AggregateCore>> = (0..parts.len())
+    if copies == 1 {
+        return build(case, &updates.iter().collect::<Vec<_>>(), seed);
+    }
+    let mut sorted: Vec<&Update> = updates.iter().collect();
+    sorted.sort_by(|a, b| match (a, b) {
+        (Update::Value(a), Update::Value(b)) => a.total_cmp(b),
+        (Update::Item(a), Update::Item(b)) => a.cmp(b),
+        _ => panic!("{case:?}: one kind of update per trial"),
+    });
+    let shares: usize = (1..=copies).sum();
+    let mut parts: Vec<&[&Update]> = Vec::with_capacity(copies);
+    let mut start = 0;
+    for i in 0..copies {
+        let end = if i + 1 == copies {
+            sorted.len()
+        } else {
+            start + sorted.len() * (i + 1) / shares
+        };
+        parts.push(&sorted[start..end]);
+        start = end;
+    }
+    let states: Vec<Box<dyn AggregateCore>> = (0..copies)
         .map(|i| {
-            let mut rows: Vec<&Update> = parts[i].iter().collect();
-            if copies > 1 && rule == Some(MergeInputRule::MayOverlap) {
-                rows.extend(parts[(i + 1) % parts.len()].iter());
+            let mut rows: Vec<&Update> = parts[i].to_vec();
+            if rule == Some(MergeInputRule::MayOverlap) {
+                rows.extend_from_slice(parts[(i + 1) % copies]);
             }
-            build(case, &rows)
+            build(case, &rows, seed.wrapping_add(i as u64 + 1))
         })
         .collect();
     let mut states = states.into_iter();
     let first = states.next().expect("one copy at least");
-    states.fold(first, |merged, next| {
-        merged
-            .merge_with(next.as_ref())
-            .unwrap_or_else(|error| panic!("{case:?}: merge: {error}"))
-    })
+    states.fold(first, |merged, next| merge(merged.as_ref(), next.as_ref()))
 }
 
 /// The exact answers a trial's data gives.
@@ -365,6 +481,11 @@ impl Truth {
 fn error_in(metric: AccuracyMetric, estimate: f64, exact: f64, truth: &Truth) -> f64 {
     let difference = (estimate - exact).abs();
     match metric {
+        // A relative error of an exact 0 is 0 only for an estimate of 0.
+        AccuracyMetric::Relative if exact == 0.0 => match difference {
+            0.0 => 0.0,
+            _ => f64::INFINITY,
+        },
         AccuracyMetric::Relative => difference / exact.abs(),
         AccuracyMetric::Absolute { scale: None } => difference,
         AccuracyMetric::Absolute {
@@ -413,6 +534,9 @@ fn measured_error(case: &Case, state: &dyn AggregateCore, truth: &Truth, trial: 
         }
         StatisticKind::TopK => {
             // The keyed evaluation reads a top-k from the heap's entries.
+            // The checked row is one the heap chose from the data, which is
+            // stricter than A's bound, stated for a fixed item: a row whose
+            // estimate is too high is more likely to be chosen.
             let heap = state
                 .as_any()
                 .downcast_ref::<WeightedFrequency>()
@@ -500,20 +624,29 @@ fn copy_counts(case: &Case) -> Vec<usize> {
 fn trials(case: &Case) -> u64 {
     match case.readout {
         StatisticKind::TopK => TOP_K_TRIALS,
+        StatisticKind::Total | StatisticKind::FrequencyL2 => SLOWER_TRIALS,
+        _ if case.algorithm == SketchAlgorithm::KMV => SLOWER_TRIALS,
         _ => TRIALS,
     }
 }
 
-/// Runs [`trials`] trials of `case` with each of its copy counts.
-fn run(case: &Case, case_seed: u64) -> Vec<Outcome> {
-    let trials = trials(case);
+/// Runs `trials` trials of `case` with each of `copy_counts`, the copies
+/// joined by `merge`. Trial `t` draws its data, and seeds its KLL coins,
+/// from `case_seed` and `t`.
+fn run(
+    case: &Case,
+    case_seed: u64,
+    trials: u64,
+    copy_counts: &[usize],
+    merge: Merge,
+) -> Vec<Outcome> {
     let rule = SummaryTypeCapability::of(&FieldDataType::Sketch(case.algorithm)).merge_inputs;
     let (bound, delta) = (case.bound(), case.failure_probability());
     // Rounding: an error within 1e-9 of the bound (relative) is no miss.
     let tolerance = bound * 1e-9 + 1e-12;
-    copy_counts(case)
-        .into_iter()
-        .map(|copies| {
+    copy_counts
+        .iter()
+        .map(|&copies| {
             let mut outcome = Outcome {
                 copies,
                 trials,
@@ -523,10 +656,11 @@ fn run(case: &Case, case_seed: u64) -> Vec<Outcome> {
                 first_miss: None,
             };
             for trial in 0..trials {
-                let mut rng = Rng::new(case_seed ^ trial.wrapping_mul(0xA24B_AED4_963E_E407));
+                let trial_seed = case_seed ^ trial.wrapping_mul(0xA24B_AED4_963E_E407);
+                let mut rng = Rng::new(trial_seed);
                 let updates = trial_data(case, &mut rng);
                 let truth = Truth::of(&updates);
-                let state = build_as_copies(case, &updates, copies, rule);
+                let state = build_as_copies(case, &updates, copies, rule, rng.next(), merge);
                 let error = measured_error(case, state.as_ref(), &truth, trial);
                 let ratio = if bound > 0.0 {
                     error / bound
@@ -598,7 +732,18 @@ fn cases(
     for supported in supported_summary_families() {
         let algorithm = supported.summary_type;
         for &readout in &supported.readouts {
-            for theta in parameters(algorithm) {
+            // DDSketch is certified over values of one sign, a zero
+            // included: each sign is checked.
+            let value_shapes: &[Values] = match algorithm {
+                SketchAlgorithm::DDSketch => {
+                    &[Values::Positive, Values::WithZeros, Values::Negative]
+                }
+                _ => &[Values::Positive],
+            };
+            for (theta, &values) in parameters(algorithm)
+                .into_iter()
+                .flat_map(|theta| value_shapes.iter().map(move |values| (theta, values)))
+            {
                 let distinct_items = distinct_items(theta, readout);
                 let statistic = match readout {
                     StatisticKind::Total => SketchStatistic::PointCount {
@@ -612,24 +757,33 @@ fn cases(
                     StatisticKind::TopK => SketchStatistic::TopK { k: top_k(theta) },
                     other => panic!("declared readout {other:?} has no statistic here: add one"),
                 };
-                // The facts a planner would pass: values of one sign (the
-                // quantile workloads are positive) and the source's
-                // distinct bound.
+                // The facts a planner would pass: the values' sign and the
+                // source's distinct bound.
                 match theoretical_guarantee(
                     &FieldDataType::Sketch(algorithm),
                     theta,
                     &statistic,
                     FAILURE_PROBABILITY,
-                    Some(ValueSign::NonNegative),
+                    Some(values.sign()),
                     distinct_items,
                 ) {
-                    Some(guarantee) => checked.push(Case {
-                        algorithm,
-                        parameters: theta.clone(),
-                        readout,
-                        guarantee,
-                        distinct_items,
-                    }),
+                    Some(guarantee) => {
+                        // One checked value per trial needs a per-value
+                        // guarantee.
+                        assert_eq!(
+                            guarantee.spec.accuracy_scope,
+                            AccuracyScope::PerValue,
+                            "{algorithm:?} {readout:?} {theta:?}"
+                        );
+                        checked.push(Case {
+                            algorithm,
+                            parameters: theta.clone(),
+                            readout,
+                            guarantee,
+                            distinct_items,
+                            values,
+                        });
+                    }
                     None => unpredicted.push(format!("{algorithm:?} {readout:?} {theta:?}")),
                 }
             }
@@ -643,8 +797,9 @@ type CaseResult = (Vec<Outcome>, Duration);
 
 /// Runs `cases` on one thread per core, prints one line per case and copy
 /// count, and returns the lines of the cases that failed. A case's seed
-/// depends only on its position, so the result does not depend on the
-/// threads.
+/// depends only on its position in `cases`, so the result does not depend
+/// on the threads, but adding or removing a case reseeds the cases after
+/// it.
 fn check(cases: &[Case]) -> Vec<String> {
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<CaseResult>>> =
@@ -659,7 +814,7 @@ fn check(cases: &[Case]) -> Vec<String> {
                 };
                 let seed = 0x0975_0004_u64.wrapping_mul(index as u64 + 1);
                 let started = Instant::now();
-                let outcomes = run(case, seed);
+                let outcomes = run(case, seed, trials(case), &copy_counts(case), merge_kernels);
                 results.lock().expect("no thread panicked")[index] =
                     Some((outcomes, started.elapsed()));
             });
@@ -676,7 +831,10 @@ fn check(cases: &[Case]) -> Vec<String> {
         for outcome in outcomes {
             let line = format!(
                 "{:<22} {:<12} {:<62} {:>6} {:>10} {:>9.3e} {:>7.1e} {:>4}/{:<4} {:>11.3} {:>8.1e} {:>6.1}",
-                format!("{:?}", case.algorithm),
+                match case.values {
+                    Values::Positive => format!("{:?}", case.algorithm),
+                    values => format!("{:?} ({values:?})", case.algorithm),
+                },
                 format!("{:?}", case.readout),
                 format!("{:?}", case.parameters),
                 outcome.copies,
@@ -718,7 +876,11 @@ fn metric_name(metric: AccuracyMetric) -> &'static str {
 
 /// The smallest listed θ of `algorithm`: the largest predicted error.
 fn smallest(algorithm: SketchAlgorithm) -> Vec<&'static SketchParams> {
-    parameter_list(algorithm).iter().take(1).collect()
+    match algorithm {
+        // About 1 ms per update in a debug build: checked in the sweep.
+        SketchAlgorithm::CountSketchWithHeap => Vec::new(),
+        _ => parameter_list(algorithm).iter().take(1).collect(),
+    }
 }
 
 /// Every listed θ of `algorithm` with at most [`MAX_COUNTERS`] counters;
@@ -758,7 +920,8 @@ fn every_declared_readout_stays_within_its_predicted_error() {
     );
 }
 
-// Test 4 over every listed θ small enough to build. Slow in a debug build: run with `--release -- --ignored`.
+// Test 4 over every listed θ small enough to build. Slow in a debug
+// build: run with `--release -- --ignored`.
 #[test]
 #[ignore = "the full parameter sweep; run with --release"]
 fn every_listed_parameter_stays_within_its_predicted_error() {
@@ -801,6 +964,9 @@ fn the_error_measures_follow_each_metric_definition() {
         0.5
     );
     assert_eq!(error_in(AccuracyMetric::Relative, 4.5, 3.0, &items), 0.5);
+    // A relative error of an exact 0 holds only for an estimate of 0.
+    assert_eq!(error_in(AccuracyMetric::Relative, 0.0, 0.0, &items), 0.0);
+    assert!(error_in(AccuracyMetric::Relative, 1e-9, 0.0, &items).is_infinite());
 
     assert_eq!(binomial_upper_tail(10, 0.1, 0), 1.0);
     assert_eq!(binomial_upper_tail(10, 0.0, 1), 0.0);
@@ -824,7 +990,7 @@ fn a_bound_the_kernel_misses_fails_the_check() {
         BoundExpr::Constant { value: 0.001 },
         ProbabilityExpr::Constant { value: 0.01 },
     );
-    let outcomes = run(&case, 1);
+    let outcomes = run(&case, 1, CONTROL_TRIALS, &COPY_COUNTS, merge_kernels);
     assert_eq!(outcomes.len(), COPY_COUNTS.len());
     for outcome in outcomes {
         assert!(
@@ -837,4 +1003,52 @@ fn a_bound_the_kernel_misses_fails_the_check() {
         );
         assert!(outcome.first_miss.is_some());
     }
+}
+
+// The merge check sees a dropped copy: with a merge that keeps only the
+// first of 4 copies, every merged case of the default set misses its bound
+// in most trials. Guards against copies so alike that any one of them
+// answers like their union (contiguous parts of one distribution would).
+#[test]
+fn a_merge_that_keeps_only_the_first_copy_fails_the_check() {
+    let (cases, _) = cases(smallest);
+    let merged: Vec<&Case> = cases
+        .iter()
+        .filter(|case| copy_counts(case).contains(&4))
+        .collect();
+    assert!(merged
+        .iter()
+        .any(|case| case.algorithm == SketchAlgorithm::KLL));
+    for case in merged {
+        let outcome = run(case, 2, CONTROL_TRIALS, &[4], keep_first).remove(0);
+        assert!(
+            outcome.p_value < SIGNIFICANCE,
+            "{:?} {:?} ({:?}): {}/{} misses with the first copy only",
+            case.algorithm,
+            case.readout,
+            case.values,
+            outcome.misses,
+            outcome.trials
+        );
+    }
+}
+
+// A trial reproduces: two KLLs with the same coin seed over the same
+// values answer alike, so the KLL cases do not depend on the thread's RNG.
+#[test]
+fn a_seeded_kll_answers_the_same_twice() {
+    let (cases, _) = cases(smallest);
+    let case = cases
+        .iter()
+        .find(|case| case.algorithm == SketchAlgorithm::KLL)
+        .expect("KLL is declared");
+    let updates = trial_data(case, &mut Rng::new(3));
+    let rows: Vec<&Update> = updates.iter().collect();
+    let quantiles = |state: Box<dyn AggregateCore>| {
+        QUANTILE_LEVELS.map(|q| state.estimate(&SketchStatistic::Quantile { q }).unwrap())
+    };
+    assert_eq!(
+        quantiles(build(case, &rows, 9)),
+        quantiles(build(case, &rows, 9))
+    );
 }
