@@ -672,6 +672,16 @@ async fn promql_exact_topk_of_grouped_rates() {
     );
 }
 
+/// `count` over a promoted top-k (`count(topk(2, sum by (job) (m)))`)
+/// plans through Stage 3, whose MILP optimum must equal `plan_cost` of the
+/// plan it selects, and counts the 2 ranked jobs. The promoted ranking is
+/// a `Project` over the heavy-hitter `TopK`, read under `count`.
+#[tokio::test]
+async fn promql_count_of_a_promoted_topk() {
+    let top = promql("count(topk(2, sum by (job) (m)))", "m", &gauge_samples()).await;
+    assert_close(&top, &[(BTreeMap::new(), 2.0)]);
+}
+
 /// A per-group `topk` over per-series increases (the shape of PromQL
 /// `topk by (region) (4, increase(data_total[5m]))`) answers, per job, the
 /// series with the largest increase, with all its labels: instance 2,
