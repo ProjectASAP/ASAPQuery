@@ -60,7 +60,7 @@ Rules:
 |---|---|
 | `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: flags (`ServerArgs`), the startup they drive, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
 | `asapdb-server` (`bins/`) | Runs `asap-data-plane-server`'s startup, binds and serves |
-| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and `collector_views_file::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
+| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and the contract's `CollectorViewsFile::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
 | `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
 | `asap-storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
 | `asap-query-engine` | Matching a request to the plan's query texts, query workers (`query-N`), shared query-time results, the result cache, why a query was not answered |
