@@ -1273,15 +1273,21 @@ fn sql_columns(plan: &InstallablePlan, index: usize) -> SqlColumns {
     let root = plan.dag.roots[index];
     let node = plan.dag.nodes.iter().find(|node| node.id == root).unwrap();
     let fields = &node.output_schema.fields;
-    let value_at = fields
-        .iter()
-        .position(|field| {
-            matches!(
-                field.dtype,
-                FieldDataType::Plain(DataType::Float64 | DataType::Int64)
-            )
-        })
-        .unwrap();
+    // The engine's rule: the one `Float64` column, or, with none, the one
+    // `Int64` column.
+    let positions = |dtype: DataType| -> Vec<usize> {
+        let dtype = FieldDataType::Plain(dtype);
+        (0..fields.len())
+            .filter(|&index| fields[index].dtype == dtype)
+            .collect()
+    };
+    let value_at = match (
+        positions(DataType::Float64).as_slice(),
+        positions(DataType::Int64).as_slice(),
+    ) {
+        ([value], _) | ([], [value]) => *value,
+        _ => panic!("no one value column: {fields:?}"),
+    };
     let labels = fields
         .iter()
         .filter(|field| field.dtype == FieldDataType::Plain(DataType::Utf8))
