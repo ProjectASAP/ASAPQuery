@@ -11,12 +11,13 @@ on:
     paths: ["docs/**"]
   workflow_dispatch:
 
-permissions:
-  contents: read
+# The job uses only DOCS_SITE_DISPATCH_TOKEN, not GITHUB_TOKEN.
+permissions: {}
 
 jobs:
   notify:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Send docs-updated to the docs site
         env:
