@@ -63,6 +63,20 @@ fn forwarders() -> usize {
     threads_named(&["raw-forward"])
 }
 
+/// `count()` once two reads 50 ms apart agree: a new thread sets its name
+/// itself after it starts, so a count right after a spawn can miss it.
+fn settled(count: impl Fn() -> usize) -> usize {
+    let mut last = count();
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = count();
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+}
+
 /// Whether the engine threads are gone within `timeout`.
 fn engine_threads_end_within(timeout: Duration) -> bool {
     let start = Instant::now();
@@ -319,8 +333,8 @@ fn stop_and_wait_ends_the_query_workers_and_the_forwarder_while_handles_live() {
     let app = router(&state);
     let engine = state.engine.clone();
     let forwarder = state.raw_forward.clone();
-    assert!(query_workers() > 0);
-    assert_eq!(forwarders(), 1);
+    assert!(settled(query_workers) > 0);
+    assert_eq!(settled(forwarders), 1);
     write(&runtime, &app, 0, 25);
     answered_within(&runtime, &app, 20, Duration::from_secs(5));
 
@@ -328,8 +342,13 @@ fn stop_and_wait_ends_the_query_workers_and_the_forwarder_while_handles_live() {
     assert_eq!(query_workers(), 0);
     assert_eq!(forwarders(), 0);
     // At 10 s, which the result cache does not hold, so it needs a worker.
-    let (status, _) = answer(&runtime, &app, 10);
-    assert_ne!(status, StatusCode::OK);
+    // Asked of the query engine: the routes would forward the failed query.
+    let refused = runtime.block_on(engine.query_engine().instant(QUERY, 10_000));
+    let reason = format!("{:?}", refused.err());
+    assert!(
+        reason.contains("the data plane that owns the query workers was dropped"),
+        "{reason}"
+    );
     drop((app, engine, forwarder));
 }
 
@@ -342,9 +361,9 @@ fn dropping_a_handle_never_stops_a_thread_group() {
     let _serial = one_at_a_time();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let state = forwarding_data_plane();
-    let (workers, engine) = (query_workers(), engine_threads());
+    let (workers, engine) = (settled(query_workers), settled(engine_threads));
     assert!(workers > 0 && engine > 0);
-    assert_eq!(forwarders(), 1);
+    assert_eq!(settled(forwarders), 1);
     let app = router(&state);
     write(&runtime, &app, 0, 25);
     drop((

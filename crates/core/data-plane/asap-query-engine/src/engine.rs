@@ -350,12 +350,25 @@ mod tests {
             "{}",
             refused.message
         );
-        // Only the owner stops the workers; afterwards the handle the
-        // engine holds is answered with an error instead of waiting.
+        // Only the owner stops the workers. A query sent to them before the
+        // stop is still answered; one sent after it, through the handle the
+        // engine holds, gets an error instead of waiting.
         let handle = engine.installed().unwrap().clone();
+        let planned = source(1);
+        let queued = engine.execute(&planned, &instant);
+        tokio::pin!(queued);
+        // The first poll sends the query to the workers.
+        let _ = futures::poll!(queued.as_mut());
         assert!(threads.stop_and_wait(std::time::Duration::from_secs(5)));
+        assert_eq!(queued.await, Ok(EngineQueryResult::NotReady));
         let stopped = engine.execute(&source(1), &instant).await.unwrap_err();
-        assert!(stopped.message.contains("stopped"), "{}", stopped.message);
+        assert!(
+            stopped
+                .message
+                .contains("the data plane that owns the query workers was dropped"),
+            "{}",
+            stopped.message
+        );
         drop(handle);
     }
 
