@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_ingest_engine::{IngestEngine, PrecomputeThreads};
+use asap_ingest_engine::{EngineThreads, IngestEngine};
 use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_planner::{plan_parallelism, ParallelismInputs};
 use asap_query_engine::QueryEngine;
@@ -45,7 +45,7 @@ impl PlanInstaller {
     /// them holds. v1 installs once: the engines refuse a second plan. A
     /// failed install at startup ends the data plane. Returns the owner of
     /// the ingest engine's threads.
-    pub(crate) fn install(&self, plan: InstallablePlan) -> Result<PrecomputeThreads, InstallError> {
+    pub(crate) fn install(&self, plan: InstallablePlan) -> Result<EngineThreads, InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
         let parallelism = plan_parallelism(&plan, &self.parallelism)

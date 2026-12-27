@@ -245,8 +245,7 @@ fn metric(state: &DataPlane, name: &str) -> f64 {
 /// The control's answers to `queries` at `time_s` after `(0, time_s]`.
 async fn control_answers(plan: &InstallablePlan, queries: &[&str], time_s: i64) -> Vec<Value> {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(plan, in_memory(&dir))));
+    let app = router(state.start(|dir| data_plane(plan, in_memory(dir))));
     write(&app, 0, time_s).await;
     let mut out = Vec::new();
     for query_text in queries {
@@ -285,17 +284,18 @@ async fn a_window_leaves_memory_only_after_it_is_written() {
     let plan = plan(&[SUM, QUANTILE]);
     let expected = control_answers(&plan, &[SUM, QUANTILE], 120).await;
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        EngineOptions {
-            persist_delay_ms: 300,
-            persist_threads: 1,
-            // Each query reads its views (a kept answer reads none).
-            result_cache: false,
-            ..options(&dir, Some(0), None)
-        },
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            EngineOptions {
+                persist_delay_ms: 300,
+                persist_threads: 1,
+                // Each query reads its views (a kept answer reads none).
+                result_cache: false,
+                ..options(dir, Some(0), None)
+            },
+        )
+    }));
     send(&app, 0, 121).await;
     let started = std::time::Instant::now();
     while state.engine.stats().windows_refreshed < 12 {
@@ -329,14 +329,15 @@ async fn windows_that_cannot_be_written_stay_in_memory() {
     let expected = control_answers(&plan, &[SUM], 120).await;
     let view = plan.materialized_views().unwrap()[0].node_id;
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        EngineOptions {
-            unpersistable_views: vec![view],
-            ..options(&dir, Some(0), None)
-        },
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            EngineOptions {
+                unpersistable_views: vec![view],
+                ..options(dir, Some(0), None)
+            },
+        )
+    }));
     write(&app, 0, 120).await;
     assert!(metric(&state, "asap_view_pinned_bytes") > 0.0);
     assert_same_answer(SUM, &answer(&app, SUM, 120).await, &expected[0]);
@@ -361,14 +362,15 @@ async fn view_files_stay_bounded_by_retention() {
     let segment_ms = 15_000;
     let expected = control_answers(&plan, &[SUM], 600).await;
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        EngineOptions {
-            view_segment_ms: segment_ms,
-            ..options(&dir, None, None)
-        },
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            EngineOptions {
+                view_segment_ms: segment_ms,
+                ..options(dir, None, None)
+            },
+        )
+    }));
     let mut file_bytes = Vec::new();
     for minute in 1..=10 {
         write(&app, (minute - 1) * 60, minute * 60).await;
@@ -376,9 +378,9 @@ async fn view_files_stay_bounded_by_retention() {
         // and the active one.
         let bound = (retention_ms + segment_ms - 1) / segment_ms + 2;
         assert!(
-            segments(&dir).len() as i64 <= bound,
+            segments(state.view_dir()).len() as i64 <= bound,
             "minute {minute}: {} segments, at most {bound}",
-            segments(&dir).len()
+            segments(state.view_dir()).len()
         );
         file_bytes.push(metric(&state, "asap_view_file_bytes"));
     }
@@ -399,17 +401,21 @@ async fn a_segment_deleted_during_a_read_stays_readable() {
     let plan = plan(&[SUM]);
     let expected = control_answers(&plan, &[SUM], 300).await;
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        EngineOptions {
-            view_segment_ms: 10_000,
-            cold_decode_delay_ms: 3_000,
-            ..options(&dir, Some(0), None)
-        },
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            EngineOptions {
+                view_segment_ms: 10_000,
+                cold_decode_delay_ms: 3_000,
+                ..options(dir, Some(0), None)
+            },
+        )
+    }));
     write(&app, 0, 300).await;
-    let first = segments(&dir).first().cloned().expect("no segments");
+    let first = segments(state.view_dir())
+        .first()
+        .cloned()
+        .expect("no segments");
     let reader = {
         let app = app.clone();
         tokio::spawn(async move { answer(&app, SUM, 300).await })
@@ -438,15 +444,14 @@ async fn a_segment_deleted_during_a_read_stays_readable() {
 async fn a_restart_indexes_without_decoding() {
     let plan = plan(&[SUM, QUANTILE]);
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(&plan, options(&dir, None, None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, None, None))));
     write(&app, 0, 600).await;
     let before = vec![
         answer(&app, SUM, 600).await,
         answer(&app, QUANTILE, 600).await,
     ];
 
-    let app = router(state.start(data_plane(&plan, options(&dir, None, None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, None, None))));
     assert!(metric(&state, "asap_view_windows_loaded_total") > 0.0);
     assert_eq!(
         metric(&state, "asap_view_cold_reads_total"),
@@ -467,13 +472,15 @@ async fn a_restart_indexes_without_decoding() {
 async fn a_torn_segment_tail_is_cut_at_restart() {
     let plan = plan(&[SUM]);
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(&plan, options(&dir, None, None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, None, None))));
     write(&app, 0, 600).await;
     let before = answer(&app, SUM, 590).await;
     assert!(state.stop_and_wait());
     // The last record (the window ending at 600 s) loses its last bytes.
-    let last = segments(&dir).last().cloned().expect("no segments");
+    let last = segments(state.view_dir())
+        .last()
+        .cloned()
+        .expect("no segments");
     let len = std::fs::metadata(&last).unwrap().len();
     std::fs::OpenOptions::new()
         .write(true)
@@ -482,12 +489,12 @@ async fn a_torn_segment_tail_is_cut_at_restart() {
         .set_len(len - 3)
         .unwrap();
 
-    let app = router(state.start(data_plane(&plan, options(&dir, None, None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, None, None))));
     assert_same_answer(SUM, &answer(&app, SUM, 590).await, &before);
     write(&app, 600, 720).await;
     answer(&app, SUM, 720).await;
     drop(app);
-    let app = router(state.start(data_plane(&plan, options(&dir, None, None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, None, None))));
     answer(&app, SUM, 720).await;
 }
 
@@ -507,17 +514,17 @@ async fn concurrent_commits_evictions_and_queries_answer_alike() {
         ..options
     };
     let mut control_state = common::TestDataPlane::new();
-    let control_dir = control_state.view_dir().to_path_buf();
-    let control = router(control_state.start(data_plane(&plan, busy(in_memory(&control_dir)))));
+    let control = router(control_state.start(|dir| data_plane(&plan, busy(in_memory(dir)))));
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        busy(EngineOptions {
-            view_segment_ms: 5_000,
-            ..options(&dir, Some(16 << 10), Some(5_000))
-        }),
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            busy(EngineOptions {
+                view_segment_ms: 5_000,
+                ..options(dir, Some(16 << 10), Some(5_000))
+            }),
+        )
+    }));
     for step in 1..=18 {
         let to_s = step * 10;
         write(&control, to_s - 10, to_s).await;
@@ -557,15 +564,16 @@ async fn a_query_repeating_at_the_idle_time_reads_its_windows_from_memory() {
         (Some(0), false, false),
     ] {
         let mut state = common::TestDataPlane::new();
-        let dir = state.view_dir().to_path_buf();
-        let app = router(state.start(data_plane(
-            &plan,
-            EngineOptions {
-                // Each evaluation reads its views (a kept answer reads none).
-                result_cache: false,
-                ..options(&dir, None, idle_ms)
-            },
-        )));
+        let app = router(state.start(|dir| {
+            data_plane(
+                &plan,
+                EngineOptions {
+                    // Each evaluation reads its views (a kept answer reads none).
+                    result_cache: false,
+                    ..options(dir, None, idle_ms)
+                },
+            )
+        }));
         write(&app, 0, 300).await;
         assert_eq!(metric(&state, "asap_view_pending_bytes"), 0.0);
         // A range query is noted by its end time.
@@ -594,8 +602,7 @@ async fn a_query_repeating_at_the_idle_time_reads_its_windows_from_memory() {
 async fn tiering_metrics_are_exported() {
     let plan = plan(&[SUM, QUANTILE]);
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(&plan, options(&dir, Some(0), None))));
+    let app = router(state.start(|dir| data_plane(&plan, options(dir, Some(0), None))));
     write(&app, 0, 120).await;
     answer(&app, SUM, 120).await;
     answer(&app, QUANTILE, 120).await;
@@ -626,16 +633,17 @@ async fn a_slow_disk_never_holds_ingest_or_refreshes() {
     let plan = plan(&[SUM]);
     let expected = control_answers(&plan, &[SUM], 120).await;
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(
-        &plan,
-        EngineOptions {
-            persist_threads: 1,
-            persist_delay_ms: 2_000,
-            max_persist_backlog_bytes: 1,
-            ..options(&dir, Some(0), None)
-        },
-    )));
+    let app = router(state.start(|dir| {
+        data_plane(
+            &plan,
+            EngineOptions {
+                persist_threads: 1,
+                persist_delay_ms: 2_000,
+                max_persist_backlog_bytes: 1,
+                ..options(dir, Some(0), None)
+            },
+        )
+    }));
     let started = std::time::Instant::now();
     for minute in 0..2 {
         // send() asserts 204: no request is refused.

@@ -461,7 +461,6 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         ingest_threads: 4,
         max_queued_samples: 2_000,
         max_precompute_backlog: 1,
-        view_dir: Some(state.view_dir().to_path_buf()),
         slow_refreshes: vec![asap_ingest_engine::SlowRefresh {
             group: None,
             end_ms: None,
@@ -471,8 +470,13 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         }],
         ..common::no_forward_options()
     };
-    state
-        .start(DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap());
+    state.start(|dir| {
+        let options = EngineOptions {
+            view_dir: Some(dir.to_path_buf()),
+            ..options
+        };
+        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap()
+    });
     let app = router(&state);
     let mut refused = false;
     // A minute of 64 series per request, each closing six windows.

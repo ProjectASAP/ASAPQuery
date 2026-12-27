@@ -11,7 +11,7 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{
-    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PrecomputeThreads, SlowRefresh,
+    EngineThreads, IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
 };
 use asap_ingest_engine::{IngestionOptions, IngestionStats, WallClock};
 use asap_planner::ParallelismInputs;
@@ -312,7 +312,7 @@ impl EngineHandle {
     pub(crate) fn spawn(
         plan_json: String,
         options: EngineOptions,
-    ) -> anyhow::Result<(Self, PrecomputeThreads, Vec<String>)> {
+    ) -> anyhow::Result<(Self, EngineThreads, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();
@@ -667,7 +667,7 @@ mod query_engine_tests {
     /// it.
     async fn engine(
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
-    ) -> (EngineHandle, asap_ingest_engine::PrecomputeThreads) {
+    ) -> (EngineHandle, asap_ingest_engine::EngineThreads) {
         let plan_json = serde_json::to_string(plan).unwrap();
         let (engine, threads, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
         engine

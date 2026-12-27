@@ -24,9 +24,14 @@ fn plan_json(query: &str) -> String {
 }
 
 fn data_plane(plan: &str, view_dir: &Path) -> DataPlane {
+    data_plane_over(plan, view_dir, common::no_forward_options())
+}
+
+/// A data plane installing `plan` with `options`, its views in `view_dir`.
+fn data_plane_over(plan: &str, view_dir: &Path, options: EngineOptions) -> DataPlane {
     let options = EngineOptions {
         view_dir: Some(view_dir.to_path_buf()),
-        ..common::no_forward_options()
+        ..options
     };
     DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap()
 }
@@ -68,8 +73,7 @@ async fn query(app: &Router, query: &str, time_s: i64) -> (StatusCode, Value) {
 /// the same view files with no sample written; both answers must be equal.
 async fn answers_alike_after_a_restart(query_text: &str, plan: &str) {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(plan, &dir)));
+    let app = router(state.start(|dir| data_plane(plan, dir)));
     write(&app, "data", 0, 600).await;
     let (status, before) = query(&app, query_text, 600).await;
     assert_eq!(status, StatusCode::OK, "{before}");
@@ -82,7 +86,7 @@ async fn answers_alike_after_a_restart(query_text: &str, plan: &str) {
     assert_eq!(common::metric(&state, "asap_persist_backlog_windows"), 0.0);
     assert!(common::metric(&state, "asap_view_persisted_bytes_total") > 0.0);
 
-    let app = router(state.start(data_plane(plan, &dir)));
+    let app = router(state.start(|dir| data_plane(plan, dir)));
     assert!(common::metric(&state, "asap_view_windows_loaded_total") > 0.0);
     let (status, after) = query(&app, query_text, 600).await;
     assert_eq!(status, StatusCode::OK, "{after}");
@@ -96,8 +100,7 @@ async fn answers_alike_after_a_restart(query_text: &str, plan: &str) {
 async fn a_merged_window_is_loaded_merged_after_a_restart() {
     let plan = plan_json(SUM);
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane(&plan, dir)));
     write(&app, "data", 0, 600).await;
     let before = query(&app, SUM, 600).await.1;
     // Job `c` at 595 s, in the closed window ending at 600 s.
@@ -126,7 +129,7 @@ async fn a_merged_window_is_loaded_merged_after_a_restart() {
     assert!(jobs.contains(&("c".to_string(), 7.0)), "{jobs:?}");
     drop(app);
 
-    let app = router(state.start(data_plane(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane(&plan, dir)));
     let (status, after) = query(&app, SUM, 600).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after, merged);
@@ -181,12 +184,11 @@ async fn kll_views_answer_alike_after_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn another_plans_view_files_are_not_loaded() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let app = router(state.start(data_plane(&plan_json(SUM), &dir)));
+    let app = router(state.start(|dir| data_plane(&plan_json(SUM), dir)));
     write(&app, "data", 0, 60).await;
 
     let other = plan_json("sum by (job) (sum_over_time(data[20s]))");
-    let _app = router(state.start(data_plane(&other, &dir)));
+    let _app = router(state.start(|dir| data_plane(&other, dir)));
     assert_eq!(
         common::metric(&state, "asap_view_windows_loaded_total"),
         0.0
@@ -194,7 +196,7 @@ async fn another_plans_view_files_are_not_loaded() {
     assert!(common::metric(&state, "asap_view_files_set_aside_total") > 0.0);
     // The earlier plan's segments are set aside where they are, in their
     // group's retention directory.
-    assert!(std::fs::read_dir(dir.join("group-0"))
+    assert!(std::fs::read_dir(state.view_dir().join("group-0"))
         .unwrap()
         .flat_map(|entry| std::fs::read_dir(entry.unwrap().path()).unwrap())
         .any(|entry| entry.unwrap().path().to_string_lossy().ends_with(".stale")));
@@ -206,12 +208,11 @@ async fn another_plans_view_files_are_not_loaded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn windows_before_a_restart_are_not_stored_empty() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane(&plan, dir)));
     write(&app, "data", 0, 60).await;
 
-    let app = router(state.start(data_plane(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane(&plan, dir)));
     write(&app, "data", 120, 180).await;
     let (status, body) = query(&app, SUM, 100).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -225,7 +226,7 @@ async fn windows_before_a_restart_are_not_stored_empty() {
 
     // The windows written after the first restart extend the files' text
     // dictionary; a second restart reads them back alike.
-    let app = router(state.start(data_plane(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane(&plan, dir)));
     let (status, body) = query(&app, SUM, 180).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, after_restart);
@@ -251,16 +252,15 @@ fn data_plane_from_100s(plan: &str, dir: &Path) -> DataPlane {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_range_reaching_before_the_stream_start_answers_after_a_restart() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane_from_100s(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_100s(&plan, dir)));
     write(&app, "data", 100, 130).await;
     // (80, 110]: the stream starts at 100 s, in the window (90, 100].
     let (status, before) = query(&app, SUM, 110).await;
     assert_eq!(status, StatusCode::OK, "{before}");
     assert!(!before["data"]["result"].as_array().unwrap().is_empty());
 
-    let app = router(state.start(data_plane_from_100s(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_100s(&plan, dir)));
     let (status, after) = query(&app, SUM, 110).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after, before);
@@ -274,15 +274,14 @@ async fn a_range_reaching_before_the_stream_start_answers_after_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_dropped_before_a_restart_stays_missing() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane_from_100s(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_100s(&plan, dir)));
     // Samples at 100..=190 s.
     write(&app, "data", 99, 190).await;
     let (status, body) = query(&app, SUM, 120).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    let app = router(state.start(data_plane_from_100s(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_100s(&plan, dir)));
     let (status, body) = query(&app, SUM, 120).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(
@@ -299,23 +298,19 @@ async fn a_window_dropped_before_a_restart_stays_missing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_before_any_window_was_written_leaves_the_first_window_missing() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
     // The stream starts at 1 ms, so its first window is (0, 10].
-    let data_plane = || {
-        let mut options = EngineOptions {
-            view_dir: Some(dir.clone()),
-            ..common::no_forward_options()
-        };
+    let data_plane = |dir: &Path| {
+        let mut options = common::no_forward_options();
         options.ingestion.stream_start_ms = Some(1);
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap()
+        data_plane_over(&plan, dir, options)
     };
-    let app = router(state.start(data_plane()));
+    let app = router(state.start(data_plane));
     // Samples at 1..=5 s: the window (0, 10] stays open.
     write(&app, "data", 0, 5).await;
     assert_eq!(state.engine.stats().windows_refreshed, 0);
 
-    let app = router(state.start(data_plane()));
+    let app = router(state.start(data_plane));
     write(&app, "data", 5, 40).await;
     let (status, body) = query(&app, SUM, 10).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -342,13 +337,12 @@ fn data_plane_from_1ms(plan: &str, dir: &Path) -> DataPlane {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_with_another_plan_file_is_still_a_restart() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane_from_1ms(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_1ms(&plan, dir)));
     // Samples at 1..=5 s: the window (0, 10] stays open.
     write(&app, "data", 0, 5).await;
 
-    let app = router(state.start(data_plane_from_1ms(&format!("{plan}\n"), &dir)));
+    let app = router(state.start(|dir| data_plane_from_1ms(&format!("{plan}\n"), dir)));
     write(&app, "data", 5, 40).await;
     let (status, body) = query(&app, SUM, 10).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -363,23 +357,17 @@ async fn a_restart_with_another_plan_file_is_still_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn view_files_without_a_started_file_are_a_restart() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let mut options = EngineOptions {
-        view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
-    };
+    let mut options = common::no_forward_options();
     options.ingestion.stream_start_ms = None;
-    let app = router(state.start(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    ));
+    let app = router(state.start(|dir| data_plane_over(&plan, dir, options)));
     // Windows through 20 s are written; (20, 30] is open with 21..=25 s.
     write(&app, "data", 0, 25).await;
     assert!(common::metric(&state, "asap_view_persisted_bytes_total") > 0.0);
     assert!(state.stop_and_wait());
-    std::fs::remove_file(dir.join("started")).unwrap();
+    std::fs::remove_file(state.view_dir().join("started")).unwrap();
 
-    let app = router(state.start(data_plane_from_1ms(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_1ms(&plan, dir)));
     assert!(common::metric(&state, "asap_view_files_set_aside_total") > 0.0);
     write(&app, "data", 25, 60).await;
     // (0, 30] holds (20, 30], whose samples at 21..=25 s were lost.
@@ -395,23 +383,17 @@ async fn view_files_without_a_started_file_are_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directory_reused_for_a_new_stream_is_a_restart() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane_from_1ms(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_1ms(&plan, dir)));
     write(&app, "data", 0, 30).await;
     // (0, 10] is the first window of a stream on an empty directory.
     let (status, body) = query(&app, SUM, 10).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // The new stream starts at 100 s + 1 ms: its first window is (100, 110].
-    let mut options = EngineOptions {
-        view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
-    };
+    let mut options = common::no_forward_options();
     options.ingestion.stream_start_ms = Some(100_001);
-    let app = router(state.start(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    ));
+    let app = router(state.start(|dir| data_plane_over(&plan, dir, options)));
     assert!(common::metric(&state, "asap_view_files_set_aside_total") > 0.0);
     assert_eq!(
         common::metric(&state, "asap_view_windows_loaded_total"),
@@ -429,20 +411,14 @@ async fn a_directory_reused_for_a_new_stream_is_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_that_declares_a_stream_start_is_still_a_restart() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let mut options = EngineOptions {
-        view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
-    };
+    let mut options = common::no_forward_options();
     options.ingestion.stream_start_ms = None;
-    let app = router(state.start(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    ));
+    let app = router(state.start(|dir| data_plane_over(&plan, dir, options)));
     // (20, 30] is open with 21..=25 s at the stop.
     write(&app, "data", 0, 25).await;
 
-    let app = router(state.start(data_plane_from_1ms(&plan, &dir)));
+    let app = router(state.start(|dir| data_plane_from_1ms(&plan, dir)));
     write(&app, "data", 25, 60).await;
     let (status, body) = query(&app, SUM, 30).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -471,9 +447,8 @@ fn data_plane_with(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_disk_does_not_hold_refreshes_and_stopping_writes_everything() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
-    let app = router(state.start(data_plane_with(&plan, &dir, 1, 400)));
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 1, 400)));
     // Samples through 61 s close the windows through 60 s (a window closes
     // once event time is past its end); no barrier, which would wait for
     // the writes.
@@ -523,7 +498,56 @@ async fn a_slow_disk_does_not_hold_refreshes_and_stopping_writes_everything() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    let app = router(state.start(data_plane_with(&plan, &dir, 1, 0)));
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 1, 0)));
+    let (status, after) = query(&app, SUM, 60).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, before);
+}
+
+/// A restart while the persist threads are behind (each window's write
+/// delayed 300 ms, and no barrier waits for them) opens the view directory
+/// only once the earlier data plane has written every window: the new one
+/// loads them all and answers as before. Building the new data plane
+/// before the old one stopped would open the files while they are still
+/// being written, and miss windows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_while_writes_are_queued_loads_every_window() {
+    let mut state = common::TestDataPlane::new();
+    let plan = plan_json(SUM);
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 1, 300)));
+    // Samples through 61 s close the windows through 60 s.
+    let timeseries = vec![TimeSeries {
+        labels: vec![
+            Label {
+                name: "__name__".into(),
+                value: "data".into(),
+            },
+            Label {
+                name: "job".into(),
+                value: "a".into(),
+            },
+        ],
+        samples: (1..=61)
+            .map(|s| Sample {
+                timestamp: s * 1000,
+                value: s as f64,
+            })
+            .collect(),
+    }];
+    common::remote_write(&app, timeseries).await;
+    let started = std::time::Instant::now();
+    while state.engine.stats().windows_refreshed < 6 {
+        assert!(
+            started.elapsed().as_secs() < 5,
+            "the windows did not refresh"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(common::metric(&state, "asap_persist_backlog_windows") > 0.0);
+    let (status, before) = query(&app, SUM, 60).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 1, 0)));
     let (status, after) = query(&app, SUM, 60).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after, before);
@@ -535,7 +559,6 @@ async fn a_slow_disk_does_not_hold_refreshes_and_stopping_writes_everything() {
 #[tokio::test(flavor = "multi_thread")]
 async fn several_persist_threads_keep_each_files_window_order() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/workloads/random-mixed-seed-862-01.json");
     let workload = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -544,7 +567,7 @@ async fn several_persist_threads_keep_each_files_window_order() {
     let queries = plan.query_texts.clone();
     let plan = serde_json::to_string(&plan).unwrap();
 
-    let app = router(state.start(data_plane_with(&plan, &dir, 3, 0)));
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 3, 0)));
     write(&app, "data", 0, 1200).await;
     let mut before = Vec::new();
     for query_text in &queries {
@@ -553,7 +576,7 @@ async fn several_persist_threads_keep_each_files_window_order() {
     assert!(before.iter().any(|(status, _)| *status == StatusCode::OK));
     assert!(common::metric(&state, "asap_view_persisted_bytes_total") > 0.0);
 
-    let app = router(state.start(data_plane_with(&plan, &dir, 3, 0)));
+    let app = router(state.start(|dir| data_plane_with(&plan, dir, 3, 0)));
     for (query_text, before) in queries.iter().zip(&before) {
         assert_eq!(&query(&app, query_text, 1200).await, before, "{query_text}");
     }
@@ -565,10 +588,8 @@ async fn several_persist_threads_keep_each_files_window_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
     let plan = plan_json(SUM);
     let options = |slow: bool| EngineOptions {
-        view_dir: Some(dir.clone()),
         precompute_threads: 1,
         slow_refreshes: if slow {
             vec![asap_ingest_engine::SlowRefresh {
@@ -583,9 +604,7 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
         },
         ..common::no_forward_options()
     };
-    let app = router(state.start(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options(true)).unwrap(),
-    ));
+    let app = router(state.start(|dir| data_plane_over(&plan, dir, options(true))));
     // Samples through 121 s close the windows through 120 s; no barrier,
     // which would wait for their refreshes.
     let timeseries = vec![TimeSeries {
@@ -617,9 +636,7 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
     }
     assert!(state.stop_and_wait());
 
-    let app = router(state.start(
-        DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options(false)).unwrap(),
-    ));
+    let app = router(state.start(|dir| data_plane_over(&plan, dir, options(false))));
     // The watermark jumped to 120 s, so the windows through 50 s were
     // skipped as past retention; [30s] ranges from 80 s on read the rest.
     for time_s in (80..=120).step_by(10) {

@@ -206,19 +206,18 @@ async fn view_files_checked(
     check_task_inputs: bool,
 ) -> (BTreeMap<String, Vec<u8>>, u64, bool) {
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    state.start(
+    state.start(|dir| {
         DataPlane::with_options(
             serde_json::to_string(plan).unwrap(),
             "http://127.0.0.1:1".into(),
             EngineOptions {
                 slow_refreshes: slow,
                 check_task_inputs,
-                ..options(threads, Some(dir.clone()))
+                ..options(threads, Some(dir.to_path_buf()))
             },
         )
-        .unwrap(),
-    );
+        .unwrap()
+    });
     let app = router(&state);
     for (minute, body) in requests(plan, SERIES, START_MS, END_MS)
         .into_iter()
@@ -241,7 +240,8 @@ async fn view_files_checked(
     });
     // Each group's segments, by path under the view directory.
     let mut files = BTreeMap::new();
-    let mut directories = vec![dir.clone()];
+    let dir = state.view_dir();
+    let mut directories = vec![dir.to_path_buf()];
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(&directory).unwrap() {
             let path = entry.unwrap().path();
@@ -250,7 +250,7 @@ async fn view_files_checked(
                 continue;
             }
             files.insert(
-                path.strip_prefix(&dir)
+                path.strip_prefix(dir)
                     .unwrap()
                     .to_string_lossy()
                     .to_string(),

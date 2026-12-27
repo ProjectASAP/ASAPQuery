@@ -6,21 +6,19 @@
 //! engine's last writes, which then recreate files under a removed
 //! directory, or reopen files the earlier engine still writes.
 //!
-//! The check is textual: a test file under `tests/` (other than
-//! `tests/common/`) that mentions `view_dir` must not create or remove
-//! directories itself.
+//! The check is textual, a tripwire for the usual mistakes: a test file
+//! under `tests/` (other than `tests/common/`) that mentions `view_dir`
+//! must not name a directory under the temporary directory by hand or
+//! remove one. The guarantee itself is the helper's: `TestDataPlane::start`
+//! builds a data plane only after the one before has stopped.
 
 use std::path::{Path, PathBuf};
 
-/// What a test file that names a view directory must not call: making or
-/// removing a directory is the helper's job.
-const DIRECTORY_CALLS: [&str; 5] = [
-    "remove_dir_all",
-    "temp_dir()",
-    "tempfile::",
-    "TempDir",
-    "create_dir",
-];
+/// What a test file that names a view directory must not call: naming a
+/// fresh directory by hand and removing one are the helper's job. (Other
+/// temporary files, such as an ingest file, are not view directories and
+/// are not checked.)
+const DIRECTORY_CALLS: [&str; 2] = ["remove_dir_all", "temp_dir()"];
 
 /// The Rust files under `dir`, recursively.
 fn rust_files(dir: &Path) -> Vec<PathBuf> {

@@ -38,9 +38,16 @@ impl core::convert::From<&asap_collector_contract::views_file::CollectorViewsFil
 pub fn asap_ingest_engine::CollectorViewOptions::from(&asap_collector_contract::views_file::CollectorViewsFile) -> Self
 impl core::default::Default for asap_ingest_engine::CollectorViewOptions
 pub fn asap_ingest_engine::CollectorViewOptions::default() -> Self
+pub struct asap_ingest_engine::EngineThreads
+impl asap_ingest_engine::EngineThreads
+pub fn asap_ingest_engine::EngineThreads::handle(&self) -> &asap_ingest_engine::InstalledPrecompute
+pub fn asap_ingest_engine::EngineThreads::stop(&self)
+pub fn asap_ingest_engine::EngineThreads::stop_and_wait(self, core::time::Duration) -> bool
+impl core::ops::drop::Drop for asap_ingest_engine::EngineThreads
+pub fn asap_ingest_engine::EngineThreads::drop(&mut self)
 pub struct asap_ingest_engine::IngestEngine
 impl asap_ingest_engine::IngestEngine
-pub fn asap_ingest_engine::IngestEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<asap_ingest_engine::PrecomputeThreads, asap_installed_plan::InstallError>
+pub fn asap_ingest_engine::IngestEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<asap_ingest_engine::EngineThreads, asap_installed_plan::InstallError>
 pub fn asap_ingest_engine::IngestEngine::installed(&self) -> core::option::Option<&asap_ingest_engine::InstalledPrecompute>
 pub fn asap_ingest_engine::IngestEngine::new(asap_ingest_engine::IngestOptions, asap_storage_engine::open::RawWriter, asap_storage_engine::open::ViewWriter) -> Self
 pub struct asap_ingest_engine::IngestOptions
@@ -101,13 +108,6 @@ pub asap_ingest_engine::MorselBatching::max_age_ms: u64
 pub asap_ingest_engine::MorselBatching::max_samples: usize
 impl core::default::Default for asap_ingest_engine::MorselBatching
 pub fn asap_ingest_engine::MorselBatching::default() -> Self
-pub struct asap_ingest_engine::PrecomputeThreads
-impl asap_ingest_engine::PrecomputeThreads
-pub fn asap_ingest_engine::PrecomputeThreads::handle(&self) -> &asap_ingest_engine::InstalledPrecompute
-pub fn asap_ingest_engine::PrecomputeThreads::stop(&self)
-pub fn asap_ingest_engine::PrecomputeThreads::stop_and_wait(self, core::time::Duration) -> bool
-impl core::ops::drop::Drop for asap_ingest_engine::PrecomputeThreads
-pub fn asap_ingest_engine::PrecomputeThreads::drop(&mut self)
 pub struct asap_ingest_engine::RawForwardOptions
 pub asap_ingest_engine::RawForwardOptions::concurrency: usize
 pub asap_ingest_engine::RawForwardOptions::max_queued_bytes: u64

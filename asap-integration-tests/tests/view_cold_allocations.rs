@@ -208,7 +208,7 @@ async fn a_cold_query_allocates_only_its_accumulators() {
     drop((control, control_state));
 
     let mut state = common::TestDataPlane::new();
-    let app = router(state.start(data_plane(&plan, Some(state.view_dir()), true)));
+    let app = router(state.start(|dir| data_plane(&plan, Some(dir), true)));
     write(&app).await;
     // Warm-up: the first read maps the segments and builds their texts.
     answer(&app).await;

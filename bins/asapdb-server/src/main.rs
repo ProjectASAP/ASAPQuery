@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Cli::parse().args;
     let Startup {
-        state,
+        data_plane: state,
         file_source,
         advance_watermark,
     } = serve(&args)?;
@@ -103,8 +103,13 @@ async fn main() -> anyhow::Result<()> {
     let serving = async { tokio::try_join!(http, grpc, file).map(|_| ()) };
     tokio::pin!(serving);
     tokio::select! {
-        // The servers end only on an error before a shutdown.
-        served = &mut serving => return served,
+        // The servers end only on an error before a shutdown; the windows
+        // already refreshed are still written before the process exits.
+        served = &mut serving => {
+            let timeout = Duration::from_secs(args.shutdown_timeout_seconds);
+            tokio::task::spawn_blocking(move || state.stop_and_wait(timeout)).await?;
+            return served;
+        }
         signal = shutdown_signal() => signal?,
     }
 

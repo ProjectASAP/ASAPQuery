@@ -24,7 +24,7 @@ mod test_planning;
 // The engine, its options, the installed plan's threads (their owner and
 // their handle) and its errors.
 pub use engine::{
-    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PrecomputeThreads, SlowRefresh,
+    EngineThreads, IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
 };
 pub use ingestion::{IngestionOptions, IngestionStats, RawMetrics, WallClock};
 pub use push::MorselBatching;

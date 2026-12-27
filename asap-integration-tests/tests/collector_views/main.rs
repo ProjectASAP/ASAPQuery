@@ -194,13 +194,16 @@ fn collector_data_plane_in(
 ) -> Router {
     let options = EngineOptions {
         clock: clock.clone(),
-        view_dir: Some(state.view_dir().to_path_buf()),
         ..collector_options(plan, node)
     };
     let plan = serde_json::to_string(plan).unwrap();
-    router(
-        state.start(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap()),
-    )
+    router(state.start(|dir| {
+        let options = EngineOptions {
+            view_dir: Some(dir.to_path_buf()),
+            ..options
+        };
+        DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap()
+    }))
 }
 
 /// [`collector_data_plane`] installed after a plan whose collector views
@@ -969,10 +972,10 @@ async fn a_restart_with_another_plan_marks_windows_sent_under_the_saved_plans_ke
     let old_key = only_match_key(&before);
     assert_ne!(old_key, only_match_key(&installed));
     let views = common::TestDataPlane::new();
-    let dir = views.view_dir().to_path_buf();
-    let first_start_keys = start_then_save(&dir, &before, Ok).unwrap();
+    let dir = views.view_dir();
+    let first_start_keys = start_then_save(dir, &before, Ok).unwrap();
     assert_eq!(first_start_keys, []);
-    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
+    let (app, _state) = start_then_save(dir, &installed, |previous_plan_match_keys| {
         assert_eq!(previous_plan_match_keys, std::slice::from_ref(&old_key));
         data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
     })
@@ -993,9 +996,9 @@ async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
     let plan_c = views_file_of_another_plan(&installed, "plan C", alpha * 3.0);
     let a_key = only_match_key(&plan_a);
     let views = common::TestDataPlane::new();
-    let dir = views.view_dir().to_path_buf();
-    start_then_save(&dir, &plan_a, Ok).unwrap();
-    let refused = start_then_save(&dir, &plan_c, |previous_plan_match_keys| {
+    let dir = views.view_dir();
+    start_then_save(dir, &plan_a, Ok).unwrap();
+    let refused = start_then_save(dir, &plan_c, |previous_plan_match_keys| {
         data_plane_with_views_file(&plan, node, &plan_c, previous_plan_match_keys, time_ms)
     });
     let error = format!("{:#}", refused.err().expect("plan C's file is refused"));
@@ -1003,7 +1006,7 @@ async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
         error.contains("the collector views are of plan plan C"),
         "{error}"
     );
-    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
+    let (app, _state) = start_then_save(dir, &installed, |previous_plan_match_keys| {
         assert_eq!(previous_plan_match_keys, std::slice::from_ref(&a_key));
         data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
     })
@@ -1026,11 +1029,11 @@ fn a_restart_with_the_same_views_keeps_the_saved_previous_file() {
         ..installed.clone()
     };
     let views = common::TestDataPlane::new();
-    let dir = views.view_dir().to_path_buf();
-    start_then_save(&dir, &before, Ok).unwrap();
-    let first = start_then_save(&dir, &installed, Ok).unwrap();
+    let dir = views.view_dir();
+    start_then_save(dir, &before, Ok).unwrap();
+    let first = start_then_save(dir, &installed, Ok).unwrap();
     let previous_file = std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap();
-    let second = start_then_save(&dir, &slower_close, Ok).unwrap();
+    let second = start_then_save(dir, &slower_close, Ok).unwrap();
     assert_eq!(second, first);
     assert_eq!(second, [only_match_key(&before)]);
     assert_eq!(
@@ -1048,9 +1051,9 @@ fn changed_collector_views_of_one_plan_id_give_the_saved_files_keys() {
     let installed = collector_views_file(&plan);
     let before = views_file_of_another_plan(&installed, &installed.plan_id, alpha * 2.0);
     let views = common::TestDataPlane::new();
-    let dir = views.view_dir().to_path_buf();
-    start_then_save(&dir, &before, Ok).unwrap();
-    let previous_plan_match_keys = start_then_save(&dir, &installed, Ok).unwrap();
+    let dir = views.view_dir();
+    start_then_save(dir, &before, Ok).unwrap();
+    let previous_plan_match_keys = start_then_save(dir, &installed, Ok).unwrap();
     assert_eq!(previous_plan_match_keys, [only_match_key(&before)]);
 }
 
@@ -1063,10 +1066,10 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
     let plan_a = views_file_of_another_plan(&plan_c, "plan A", alpha * 2.0);
     let plan_b = views_file_of_another_plan(&plan_c, "plan B", alpha * 3.0);
     let views = common::TestDataPlane::new();
-    let dir = views.view_dir().to_path_buf();
-    start_then_save(&dir, &plan_a, Ok).unwrap();
-    start_then_save(&dir, &plan_b, Ok).unwrap();
-    let previous_plan_match_keys = start_then_save(&dir, &plan_c, Ok).unwrap();
+    let dir = views.view_dir();
+    start_then_save(dir, &plan_a, Ok).unwrap();
+    start_then_save(dir, &plan_b, Ok).unwrap();
+    let previous_plan_match_keys = start_then_save(dir, &plan_c, Ok).unwrap();
     assert_ne!(only_match_key(&plan_a), only_match_key(&plan_b));
     assert_eq!(previous_plan_match_keys, [only_match_key(&plan_b)]);
 }

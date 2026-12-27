@@ -189,7 +189,7 @@ async fn a_long_window_over_one_series_answers_from_view_files_in_a_small_run() 
     assert_eq!(expected.as_array().map(Vec::len), Some(1), "{expected}");
 
     let mut tiered_state = common::TestDataPlane::new();
-    tiered_state.start(data_plane(&plan, Some(tiered_state.view_dir())));
+    tiered_state.start(|dir| data_plane(&plan, Some(dir)));
     let tiered = router(&tiered_state);
     write(&tiered).await;
     assert_eq!(answer(&tiered).await, expected);

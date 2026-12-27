@@ -278,7 +278,7 @@ fn server_refusal(args: &[&str]) -> String {
     .expect("the server parses the flags");
     match serve(&parsed.args) {
         Ok(started) => {
-            started.state.stop();
+            started.data_plane.stop();
             panic!("the server started with {args:?}: it should have refused");
         }
         // As `main` returning the error prints it.

@@ -37,7 +37,7 @@ mod test_support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asap_ingest_engine::{IngestError, PrecomputeThreads};
+use asap_ingest_engine::{EngineThreads, IngestError};
 use asap_query_clickhouse_http::ClickHouseHttpFallback;
 use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::extract::{RawQuery, State};
@@ -62,7 +62,7 @@ pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 ///
 /// A handle cannot stop the engine:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// fn stop(engine: &asap_data_plane_server::engine::EngineHandle) {
 ///     engine.stop();
 /// }
@@ -70,12 +70,13 @@ pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 ///
 /// and there is one owner:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// use asap_data_plane_server::DataPlane;
 /// fn second_owner(state: DataPlane) -> (DataPlane, DataPlane) {
 ///     (state.clone(), state)
 /// }
 /// ```
+#[must_use = "dropping the data plane stops its engine at once"]
 pub struct DataPlane {
     /// The installed plan's queries, in root order.
     pub queries: Vec<String>,
@@ -83,7 +84,7 @@ pub struct DataPlane {
     pub engine: EngineHandle,
     /// The owner of the engine's threads; dropped with the data plane, it
     /// stops them.
-    threads: PrecomputeThreads,
+    threads: EngineThreads,
     /// The Remote Write request limits; the OTLP routes take the same
     /// sizes ([`Self::otlp_limits`]).
     pub limits: asap_ingest_prometheus_remote_write::Limits,
@@ -199,18 +200,21 @@ impl DataPlane {
     /// precompute has committed the windows queued, the persist threads
     /// have written and synced them, and the view-cache monitor has seen
     /// the stop (within about a second); the view files stay open until
-    /// then ([`PrecomputeThreads::stop`]). Dropping the data plane does
+    /// then ([`EngineThreads::stop`]). Dropping the data plane does
     /// the same. Queries are still answered.
     pub fn stop(&self) {
         self.threads.stop();
     }
 
-    /// Stops the engine and waits up to `timeout` for its threads to exit.
-    /// True when every committed window was written and synced, so the
-    /// view files are closed and the view directory may be removed or
-    /// reopened; false on timeout or a failed thread
-    /// ([`PrecomputeThreads::stop_and_wait`]). It takes the data plane, so
-    /// nothing writes to the engine after it.
+    /// Stops the engine and waits up to `timeout` for its precompute
+    /// committer to exit, after it has committed every window queued and
+    /// the persist threads have written, synced and exited
+    /// ([`EngineThreads::stop_and_wait`]). True then: nothing writes the
+    /// view directory any more, so it may be removed or reopened. False on
+    /// timeout or a failed thread. It does not wait for the other engine
+    /// threads (ingest, shards, precompute workers, the view-cache monitor),
+    /// which exit on their own shortly after and write no view files. It
+    /// takes the data plane, so nothing writes to the engine after it.
     pub fn stop_and_wait(self, timeout: Duration) -> bool {
         self.threads.stop_and_wait(timeout)
     }
@@ -226,9 +230,9 @@ struct ServerRoutes {
 
 /// The data plane's routes: each adapter's router over the engine handle it
 /// needs, and the server's own (status, `/metrics`, the event-time barrier,
-/// readiness). They hold handles only: the routes keep answering after
-/// `state` is dropped, but writes are then refused (503), as the engine has
-/// stopped.
+/// readiness). They hold handles only, so `state` must outlive the router:
+/// once it is dropped the engine stops, and the routes still answer but
+/// refuse writes (503).
 pub fn router(state: &DataPlane) -> Router {
     let ingest = state.engine.ingest();
     let query_engine = state.engine.query_engine();

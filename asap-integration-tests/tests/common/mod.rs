@@ -248,13 +248,13 @@ pub const STOP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A data plane under test and its temporary view directory: the one way
 /// a test gives a data plane a view directory (`tests/view_dirs.rs` checks
-/// it). The directory is created first ([`Self::view_dir`]); a data plane
-/// built over it runs from [`Self::start`], which first stops the one
-/// running there, if any, and waits for it, so a restart never opens the
-/// files while the earlier engine still writes them. Dropped at the end of the test, it stops the engine,
-/// waits for its threads to write every committed window and exit, then
-/// removes the directory, in that order, so no late write recreates it.
-/// Derefs to the running data plane.
+/// for the usual mistakes). [`Self::start`] takes a function that builds
+/// the data plane over the directory and calls it only after the data
+/// plane running there before, if any, has stopped and its threads no
+/// longer write the directory, so a restart never opens files the earlier
+/// engine still writes. Dropped at the end of the test, it stops the
+/// engine, waits for it, then removes the directory, in that order, so no
+/// late write recreates it. Derefs to the running data plane.
 #[allow(dead_code)]
 pub struct TestDataPlane {
     data_plane: Option<DataPlane>,
@@ -277,25 +277,28 @@ impl TestDataPlane {
         }
     }
 
-    /// The view directory, to build a data plane over.
+    /// The view directory, for a test to read or change its files while no
+    /// data plane runs or after [`Self::stop_and_wait`]. A data plane is
+    /// built over it only by [`Self::start`]'s `build`.
     pub fn view_dir(&self) -> &Path {
         self.view_dir.as_ref().expect("the view directory").path()
     }
 
-    /// Runs `data_plane` (built over [`Self::view_dir`]) until the test
-    /// ends or another starts. The one running before, if any, is stopped
-    /// and waited for first ([`Self::stop_and_wait`]; it must succeed).
-    pub fn start(&mut self, data_plane: DataPlane) -> &DataPlane {
+    /// Stops the data plane running here, if any, and waits for it (it must
+    /// stop cleanly: [`Self::stop_and_wait`]); then builds a new one over
+    /// the view directory with `build` and runs it until the test ends or
+    /// another starts.
+    pub fn start(&mut self, build: impl FnOnce(&Path) -> DataPlane) -> &DataPlane {
         if self.data_plane.is_some() {
             assert!(self.stop_and_wait(), "the data plane did not stop");
         }
+        let data_plane = build(self.view_dir());
         self.data_plane.insert(data_plane)
     }
 
-    /// Stops the running data plane and waits for its threads to exit
-    /// ([`DataPlane::stop_and_wait`]): true when every committed window was
-    /// written and synced. The view directory then holds every file the
-    /// engine wrote, and nothing writes to it any more.
+    /// Stops the running data plane and waits until nothing writes the view
+    /// directory any more ([`DataPlane::stop_and_wait`]): true when every
+    /// committed window was written and synced.
     pub fn stop_and_wait(&mut self) -> bool {
         let data_plane = self.data_plane.take().expect("a running data plane");
         data_plane.stop_and_wait(STOP_TIMEOUT)

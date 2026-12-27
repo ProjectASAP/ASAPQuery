@@ -14,6 +14,7 @@ mod common;
 mod pipelines;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -772,8 +773,8 @@ async fn windows_commit_in_window_order() {
     );
     for mode in [WINDOW, PUSH] {
         let mut state = common::TestDataPlane::new();
-        let options = EngineOptions {
-            view_dir: Some(state.view_dir().to_path_buf()),
+        let options = |dir: &Path| EngineOptions {
+            view_dir: Some(dir.to_path_buf()),
             view_sync_interval_ms: 0,
             slow_refreshes: vec![SlowRefresh {
                 group: None,
@@ -783,7 +784,7 @@ async fn windows_commit_in_window_order() {
             }],
             ..options(mode, 2)
         };
-        let app = router(state.start(data_plane(&plan, options.clone())));
+        let app = router(state.start(|dir| data_plane(&plan, options(dir))));
         write_seconds(&app, &["data"], 16, 0, 30).await;
         barrier(&app, 30_000).await;
         let views = stored(&state);
@@ -796,7 +797,7 @@ async fn windows_commit_in_window_order() {
             );
         }
         // Persisted in the same order: a restart loads the same rows.
-        let reloaded = state.start(data_plane(&plan, options));
+        let reloaded = state.start(|dir| data_plane(&plan, options(dir)));
         assert_eq!(stored(reloaded), views, "{mode:?}: persisted order");
     }
 }
@@ -1363,20 +1364,19 @@ async fn a_restart_loads_views_whatever_the_shard_count_or_mode() {
         false,
     );
     let mut state = common::TestDataPlane::new();
-    let dir = state.view_dir().to_path_buf();
-    let at = |mode, shards| EngineOptions {
-        view_dir: Some(dir.clone()),
+    let at = |dir: &Path, mode, shards| EngineOptions {
+        view_dir: Some(dir.to_path_buf()),
         view_sync_interval_ms: 0,
         ..options(mode, shards)
     };
     let times: Vec<i64> = vec![30_000, 40_000, 50_000, 60_000];
-    let app = router(state.start(data_plane(&plan, at(PUSH, 4))));
+    let app = router(state.start(|dir| data_plane(&plan, at(dir, PUSH, 4))));
     write_seconds(&app, &["data"], 64, 0, 60).await;
     barrier(&app, 60_000).await;
     let expected = answers(&app, &plan, &times).await;
     let rows = stored(&state);
     for (mode, shards) in [(PUSH, 2), (WINDOW, 4)] {
-        let app = router(state.start(data_plane(&plan, at(mode, shards))));
+        let app = router(state.start(|dir| data_plane(&plan, at(dir, mode, shards))));
         barrier(&app, 60_000).await;
         assert_eq!(
             answers(&app, &plan, &times).await,

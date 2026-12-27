@@ -38,7 +38,7 @@ enum StartupMode {
 /// What [`serve`] built, ready to serve.
 pub struct Startup {
     /// The installed data plane, the owner of the engine's threads.
-    pub state: DataPlane,
+    pub data_plane: DataPlane,
     /// The file `--ingest-file` names, read once serving starts.
     pub file_source: Option<asap_ingest_file::FileSource>,
     /// `--ingest-file-advance-watermark`.
@@ -192,7 +192,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         tracing::info!(raw_store = %url, "forward mode: raw samples and unplanned queries go to the raw store");
     }
     Ok(Startup {
-        state,
+        data_plane: state,
         file_source,
         advance_watermark,
     })
@@ -217,10 +217,10 @@ pub struct CheckedStartup {
 pub fn check(args: &ServerArgs) -> anyhow::Result<CheckedStartup> {
     let started = startup(args, StartupMode::Check)?;
     let checked = CheckedStartup {
-        plan_id: started.state.engine.plan_id().to_string(),
-        queries: started.state.queries.clone(),
+        plan_id: started.data_plane.engine.plan_id().to_string(),
+        queries: started.data_plane.queries.clone(),
     };
-    started.state.stop_and_wait(Duration::from_secs(10));
+    started.data_plane.stop_and_wait(Duration::from_secs(10));
     Ok(checked)
 }
 

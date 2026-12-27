@@ -264,14 +264,9 @@ async fn data_plane_over(
 ) -> DataPlaneUnderTest {
     limit_open_files();
     let mut state = common::TestDataPlane::new();
-    let (view_dir, view_cache_max_bytes) = match views {
-        Views::InMemory => (None, None),
-        Views::EveryReadCold => (Some(state.view_dir().to_path_buf()), Some(0)),
-    };
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        view_dir,
-        view_cache_max_bytes,
+        view_cache_max_bytes: (views == Views::EveryReadCold).then_some(0),
         // Two persist threads, not one per core, for each data plane.
         persist_threads: 2,
         no_forward: true,
@@ -291,16 +286,18 @@ async fn data_plane_over(
         },
         ..EngineOptions::default()
     };
-    let app = router(
-        state.start(
-            DataPlane::with_options(
-                serde_json::to_string(plan).unwrap(),
-                "http://127.0.0.1:1".into(),
-                options,
-            )
-            .unwrap(),
-        ),
-    );
+    let app = router(state.start(|dir| {
+        let options = EngineOptions {
+            view_dir: (views == Views::EveryReadCold).then(|| dir.to_path_buf()),
+            ..options
+        };
+        DataPlane::with_options(
+            serde_json::to_string(plan).unwrap(),
+            "http://127.0.0.1:1".into(),
+            options,
+        )
+        .unwrap()
+    }));
     let mut by_minute: BTreeMap<i64, BTreeMap<&Labels, Vec<Sample>>> = BTreeMap::new();
     for point in points {
         by_minute

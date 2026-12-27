@@ -155,8 +155,8 @@ pub asap_data_plane_server::startup::CheckedStartup::plan_id: alloc::string::Str
 pub asap_data_plane_server::startup::CheckedStartup::queries: alloc::vec::Vec<alloc::string::String>
 pub struct asap_data_plane_server::startup::Startup
 pub asap_data_plane_server::startup::Startup::advance_watermark: bool
+pub asap_data_plane_server::startup::Startup::data_plane: asap_data_plane_server::DataPlane
 pub asap_data_plane_server::startup::Startup::file_source: core::option::Option<asap_ingest_file::FileSource>
-pub asap_data_plane_server::startup::Startup::state: asap_data_plane_server::DataPlane
 pub fn asap_data_plane_server::startup::check(&asap_data_plane_server::server_args::ServerArgs) -> anyhow::Result<asap_data_plane_server::startup::CheckedStartup>
 pub fn asap_data_plane_server::startup::serve(&asap_data_plane_server::server_args::ServerArgs) -> anyhow::Result<asap_data_plane_server::startup::Startup>
 pub struct asap_data_plane_server::DataPlane
