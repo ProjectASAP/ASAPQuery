@@ -263,6 +263,25 @@ fn stop_and_wait_writes_the_backlog_and_closes_the_view_files() {
     assert!(!path.exists(), "{} recreated", path.display());
 }
 
+/// Asserts that [`QUERY`] at `time_s` is answered (200) within `timeout`:
+/// the windows a write closes are committed after it is acknowledged.
+fn answered_within(
+    runtime: &tokio::runtime::Runtime,
+    app: &axum::Router,
+    time_s: i64,
+    timeout: Duration,
+) {
+    let start = Instant::now();
+    loop {
+        let (status, body) = answer(runtime, app, time_s);
+        if status == StatusCode::OK {
+            return;
+        }
+        assert!(start.elapsed() < timeout, "{status}: {body}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A data plane with one planned query, no view directory, forwarding
 /// every accepted Remote Write body to a raw store that refuses
 /// connections, so the forwarder keeps retrying.
@@ -289,8 +308,9 @@ fn forwarding_data_plane() -> DataPlane {
 
 /// After `stop_and_wait` returns true, no `query-*` or `raw-forward`
 /// thread is alive, although the routes, an engine handle and a forwarder
-/// handle still are, and the forwarder was retrying a body. A query
-/// through the held routes is then refused rather than left waiting.
+/// handle still are, and the forwarder was retrying a body. A query that
+/// needs a worker, through the held routes, is then refused rather than
+/// left waiting.
 #[test]
 fn stop_and_wait_ends_the_query_workers_and_the_forwarder_while_handles_live() {
     let _serial = one_at_a_time();
@@ -302,13 +322,13 @@ fn stop_and_wait_ends_the_query_workers_and_the_forwarder_while_handles_live() {
     assert!(query_workers() > 0);
     assert_eq!(forwarders(), 1);
     write(&runtime, &app, 0, 25);
-    let (status, body) = answer(&runtime, &app, 20);
-    assert_eq!(status, StatusCode::OK, "{body}");
+    answered_within(&runtime, &app, 20, Duration::from_secs(5));
 
     assert!(state.stop_and_wait(Duration::from_secs(10)));
     assert_eq!(query_workers(), 0);
     assert_eq!(forwarders(), 0);
-    let (status, _) = answer(&runtime, &app, 20);
+    // At 10 s, which the result cache does not hold, so it needs a worker.
+    let (status, _) = answer(&runtime, &app, 10);
     assert_ne!(status, StatusCode::OK);
     drop((app, engine, forwarder));
 }
@@ -338,8 +358,7 @@ fn dropping_a_handle_never_stops_a_thread_group() {
     assert_eq!(forwarders(), 1);
     assert_eq!(engine_threads(), engine);
     let app = router(&state);
-    let (status, body) = answer(&runtime, &app, 20);
-    assert_eq!(status, StatusCode::OK, "{body}");
+    answered_within(&runtime, &app, 20, Duration::from_secs(5));
     write(&runtime, &app, 25, 30);
 
     drop(state);
