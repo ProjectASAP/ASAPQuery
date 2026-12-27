@@ -130,8 +130,10 @@ impl ExecutorQueryEngine {
     /// not stored yet. A range whose step is not positive, or with more
     /// than [`MAX_RANGE_STEPS`] steps after its start, is an error. An
     /// instant SQL query is answered as a table whose columns are its
-    /// root's output schema, in `SELECT` order ([`table`]); any other
-    /// instant query as an instant vector.
+    /// root's output schema, in `SELECT` order ([`table`]), and is an error
+    /// (forwarded) when that schema has a column a table cannot hold
+    /// (`CompiledQueries::result_columns`); any other instant query as an
+    /// instant vector.
     pub(crate) async fn execute(
         &self,
         source: &AnswerSource,
@@ -159,16 +161,21 @@ impl ExecutorQueryEngine {
             return Ok(EngineQueryResult::NotReady);
         };
         let result = match request.eval {
-            QueryEval::Instant { time_ms } => {
-                let answer = workers.instant(source, &request.query, time_ms).await;
-                match request.language {
-                    QueryLanguage::SQL(_) => answer.and_then(|answer| {
-                        let columns = workers.result_columns(source)?;
-                        Ok(QueryResult::Table(table(&columns, &answer)))
-                    }),
-                    _ => answer.map(|answer| QueryResult::Vector(instant_vector(time_ms, &answer))),
-                }
-            }
+            QueryEval::Instant { time_ms } => match request.language {
+                // Its columns first: a query whose answer is no table is
+                // not run.
+                QueryLanguage::SQL(_) => match workers.result_columns(source) {
+                    Ok(columns) => workers
+                        .instant(source, &request.query, time_ms)
+                        .await
+                        .map(|answer| QueryResult::Table(table(&columns, &answer))),
+                    Err(error) => Err(error),
+                },
+                _ => workers
+                    .instant(source, &request.query, time_ms)
+                    .await
+                    .map(|answer| QueryResult::Vector(instant_vector(time_ms, &answer))),
+            },
             QueryEval::Range {
                 start_ms,
                 end_ms,

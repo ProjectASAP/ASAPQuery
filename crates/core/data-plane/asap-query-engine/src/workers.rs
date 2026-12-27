@@ -74,7 +74,7 @@ impl InstalledQueries {
     pub(crate) fn result_columns(
         &self,
         source: &AnswerSource,
-    ) -> Result<Vec<ResultColumn>, QueryRunError> {
+    ) -> Result<Arc<[ResultColumn]>, QueryRunError> {
         self.compiled.result_columns(self.root(source)?)
     }
 

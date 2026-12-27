@@ -162,6 +162,9 @@ pub struct CompiledQueries {
     /// The query roots' repeat intervals, which set how long the views
     /// they read stay decoded.
     reader_intervals: ReaderIntervals,
+    /// Each compiled query root's answer columns as a table, or why its
+    /// output schema has none ([`table_columns`]).
+    result_columns: HashMap<PhysicalASAPNodeId, Result<Arc<[ResultColumn]>, String>>,
 }
 
 impl CompiledQueries {
@@ -239,9 +242,20 @@ impl CompiledQueries {
             .into_iter()
             .map(|query| (query.to_string(), QueryMetrics::default()))
             .collect();
-        let runs = compiled
+        let runs: BTreeMap<PhysicalASAPNodeId, Run> = compiled
             .into_iter()
             .filter_map(|(node, run)| Some((node, run.ok()?)))
+            .collect();
+        let result_columns = dag
+            .roots
+            .iter()
+            .filter_map(|&root| {
+                let schema = runs.get(&root)?.compiled.output_schema(root as u64);
+                let columns = schema
+                    .map_err(|e| e.to_string())
+                    .and_then(|schema| table_columns(&schema));
+                Some((root, columns))
+            })
             .collect();
         let reader_intervals = ReaderIntervals::new(
             dag.roots
@@ -263,6 +277,7 @@ impl CompiledQueries {
             reads_raw_data,
             result_cache,
             reader_intervals,
+            result_columns,
         })
     }
 
@@ -325,36 +340,20 @@ impl CompiledQueries {
         }
     }
 
-    /// The columns of the query planned at `root`'s answer rows, in its
-    /// output schema's order (a SQL query's `SELECT` order): each text
-    /// column but the series identity, and the value column
-    /// ([`value_column`]).
+    /// The columns of the query planned at `root`'s answer rows as a table
+    /// ([`table_columns`]), derived once at install. `Unsupported` (so the
+    /// query is forwarded) when its output schema has a column a table
+    /// cannot hold.
     pub(crate) fn result_columns(
         &self,
         root: PhysicalASAPNodeId,
-    ) -> Result<Vec<ResultColumn>, QueryRunError> {
-        use asap_executor::planner::ir::schema::{DataType, FieldDataType};
+    ) -> Result<Arc<[ResultColumn]>, QueryRunError> {
         let root = self.root(root)?;
-        let schema = self.runs[&root]
-            .compiled
-            .output_schema(root as u64)
-            .map_err(|e| QueryRunError::Execution(e.to_string()))?;
-        let value_index = value_column(&schema)?;
-        let text = FieldDataType::Plain(DataType::Utf8);
-        Ok(schema
-            .fields
-            .iter()
-            .enumerate()
-            .filter_map(|(index, field)| {
-                if index == value_index {
-                    Some(ResultColumn::Value(field.name.clone()))
-                } else if field.dtype == text && field.name != PROMQL_SERIES_IDENTITY {
-                    Some(ResultColumn::Label(field.name.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect())
+        match self.result_columns.get(&root) {
+            Some(Ok(columns)) => Ok(Arc::clone(columns)),
+            Some(Err(reason)) => Err(QueryRunError::Unsupported(reason.clone())),
+            None => Err(QueryRunError::PlanChanged),
+        }
     }
 
     /// The result cache's answer at `time_ms` of the query planned at
@@ -720,6 +719,38 @@ pub(crate) enum ResultColumn {
     Value(String),
 }
 
+/// The columns of a query's answer rows as a table, its output schema
+/// `schema`'s, in order (a SQL query's `SELECT` order): each text column
+/// a label, the value column ([`value_column`]) the value. Every other
+/// column (an `Int64` group key, a timestamp, a second number) is refused
+/// with why: the answer rows ([`result_samples`]) do not carry it, and a
+/// table without it would answer other columns than the query's.
+/// Example: `SELECT user, COUNT(value), SUM(value) … GROUP BY user` has
+/// the `Float64` sum as its value and an `Int64` count no row carries.
+fn table_columns(schema: &Schema) -> Result<Arc<[ResultColumn]>, String> {
+    use asap_executor::planner::ir::schema::{DataType, FieldDataType};
+    let value_index = value_column(schema).map_err(|error| error.to_string())?;
+    let text = FieldDataType::Plain(DataType::Utf8);
+    schema
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| field.name != PROMQL_SERIES_IDENTITY)
+        .map(|(index, field)| {
+            if index == value_index {
+                Ok(ResultColumn::Value(field.name.clone()))
+            } else if field.dtype == text {
+                Ok(ResultColumn::Label(field.name.clone()))
+            } else {
+                Err(format!(
+                    "result column `{}` ({:?}) is neither text nor the value column `{}`",
+                    field.name, field.dtype, schema.fields[value_index].name
+                ))
+            }
+        })
+        .collect()
+}
+
 /// The column holding a result row's value: the one `Float64` column, or,
 /// with none, the one `Int64` column (a `count` answers in integers, e.g.
 /// `count by (region) (... > 1000)`).
@@ -809,4 +840,58 @@ fn result_samples(schema: &Schema, batches: &[Batch]) -> Result<Vec<ResultSample
         samples.push(ResultSample { labels, value });
     }
     Ok(samples)
+}
+
+#[cfg(test)]
+mod table_columns_tests {
+    use super::*;
+    use asap_executor::planner::ir::schema::{DataType, Field};
+
+    fn schema(fields: &[(&str, DataType)]) -> Schema {
+        Schema::new(
+            fields
+                .iter()
+                .map(|(name, dtype)| Field::plain(*name, dtype.clone(), true))
+                .collect(),
+        )
+    }
+
+    /// A table's columns follow the output schema, aliases and computed
+    /// items by their names: `SELECT COUNT(value) * 2 AS doubled, user AS
+    /// u` answers `(doubled, u)`, the `Int64` product its value.
+    #[test]
+    fn table_columns_follow_the_output_schema() {
+        let columns = table_columns(&schema(&[
+            ("doubled", DataType::Int64),
+            ("u", DataType::Utf8),
+        ]))
+        .unwrap();
+        assert_eq!(
+            columns.as_ref(),
+            [
+                ResultColumn::Value("doubled".into()),
+                ResultColumn::Label("u".into()),
+            ]
+        );
+    }
+
+    /// A column that is neither text nor the value is refused, not
+    /// dropped: `SELECT user, COUNT(value), SUM(value)` has the `Float64`
+    /// sum as its value, and its `Int64` count, like an `Int64` group key
+    /// or a timestamp, is no cell the answer rows carry.
+    #[test]
+    fn table_columns_refuse_a_column_the_answer_rows_do_not_carry() {
+        let refused = |fields: &[(&str, DataType)]| table_columns(&schema(fields)).unwrap_err();
+        assert_eq!(
+            refused(&[
+                ("user", DataType::Utf8),
+                ("count", DataType::Int64),
+                ("sum", DataType::Float64),
+            ]),
+            "result column `count` (Plain(Int64)) is neither text nor the value column `sum`"
+        );
+        assert!(
+            refused(&[("ts", DataType::Timestamp), ("sum", DataType::Float64)]).contains("`ts`")
+        );
+    }
 }
