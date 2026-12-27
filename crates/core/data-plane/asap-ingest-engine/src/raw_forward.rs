@@ -81,6 +81,9 @@ struct Shared {
     stop_deadline: OnceLock<Instant>,
     /// Notified once by the owner, after it set `stop_deadline`.
     stop_requested: Notify,
+    /// Notified (every waiter) by the thread once it has seen the stop:
+    /// cuts a worker's retry backoff short.
+    stop_seen: Notify,
 }
 
 /// A handle to the `raw-forward` thread: queues accepted Remote Write
@@ -182,6 +185,7 @@ impl RawForwardThread {
             counters: Counters::default(),
             stop_deadline: OnceLock::new(),
             stop_requested: Notify::new(),
+            stop_seen: Notify::new(),
         });
         let worker_shared = shared.clone();
         let (exiting, exited) = channel::<()>();
@@ -203,8 +207,10 @@ impl RawForwardThread {
                         .collect();
                     shared.stop_requested.notified().await;
                     let deadline = *shared.stop_deadline.get().expect("set before the notify");
-                    // Wakes the idle workers, which then see the stop.
+                    // Wakes the idle workers, which then see the stop, and
+                    // the ones backing off, which try their body once more.
                     shared.ready.notify_waiters();
+                    shared.stop_seen.notify_waiters();
                     let flushed = async {
                         for worker in workers {
                             let _ = worker.await;
@@ -466,7 +472,17 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 break;
             }
             shared.counters.retried.fetch_add(1, Ordering::Relaxed);
-            tokio::time::sleep(backoff).await;
+            // A stop during the backoff ends it, so the body gets its last
+            // attempt and the queued bodies theirs before the deadline.
+            // Enabled before the check, so a stop between them is not missed.
+            let mut stop_seen = std::pin::pin!(shared.stop_seen.notified());
+            stop_seen.as_mut().enable();
+            if shared.stop_deadline.get().is_none() {
+                tokio::select! {
+                    () = tokio::time::sleep(backoff) => {}
+                    () = stop_seen => {}
+                }
+            }
             backoff = (backoff * 2).min(Duration::from_secs(5));
         }
     }
