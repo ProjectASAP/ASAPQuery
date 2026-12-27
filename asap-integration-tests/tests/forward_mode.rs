@@ -645,3 +645,47 @@ async fn a_stopped_forwarder_takes_no_bodies() {
     );
     assert!(forwarder.reserve(10).is_none());
 }
+
+/// A stop ends a worker's retry backoff: with one delivery at a time and
+/// the raw store refusing every body with 503, the worker is sleeping
+/// 3.2 s between attempts on the first body when the stop arrives with a
+/// 1 s timeout. It tries that body once more and each queued body once
+/// before the deadline, instead of sleeping through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_the_retry_backoff_and_tries_the_queued_bodies() {
+    let (raw, url) = mock(Answer::Fail(StatusCode::SERVICE_UNAVAILABLE, usize::MAX)).await;
+    let mut options = forward_to(&url);
+    options.concurrency = 1;
+    let thread = RawForwardThread::start(options).unwrap();
+    let forwarder = thread.handle().clone();
+    let bodies = [body(1..=10), body(11..=20), body(21..=30)];
+    queue(&forwarder, &bodies);
+    // The sixth failure starts the sixth backoff: 100 ms doubled five
+    // times, 3.2 s.
+    wait_for("six failed attempts", || {
+        forwarder.status()["retried_attempts"].as_u64() >= Some(6)
+    })
+    .await;
+    let attempts_before_stop = raw.writes.lock().unwrap().len();
+    assert_eq!(attempts_before_stop, 6);
+    let started = Instant::now();
+    let stopped = tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(1)))
+        .await
+        .unwrap();
+    assert!(stopped);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    let tried: Vec<Bytes> = raw.writes.lock().unwrap()[attempts_before_stop..]
+        .iter()
+        .map(|(body, _)| body.clone())
+        .collect();
+    let expected: Vec<Bytes> = bodies.iter().cloned().map(Bytes::from).collect();
+    assert_eq!(tried, expected);
+    let status = forwarder.status();
+    assert_eq!(status["abandoned_requests"], 3, "{status}");
+    assert_eq!(status["queued_bytes"], 0, "{status}");
+    assert_eq!(status["queued_requests"], 0, "{status}");
+}
