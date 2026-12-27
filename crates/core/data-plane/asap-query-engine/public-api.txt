@@ -59,10 +59,10 @@ pub asap_query_engine::InstantVectorElement::value: f64
 pub struct asap_query_engine::QueryEngine
 impl asap_query_engine::QueryEngine
 pub async fn asap_query_engine::QueryEngine::answer(&self, &asap_query_engine::QueryRequest) -> core::result::Result<asap_query_engine::QueryResult, asap_query_engine::NotAnswered>
-pub fn asap_query_engine::QueryEngine::check(&self, &asap_common::plan::InstalledPlan) -> core::result::Result<(), asap_common::plan::InstallError>
+pub fn asap_query_engine::QueryEngine::check(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_query_engine::QueryEngine::fallback(&self, asap_query_engine::NotAnswered, &str, bool) -> asap_query_engine::Fallback
 pub fn asap_query_engine::QueryEngine::fallback_because(&self, alloc::string::String, bool) -> asap_query_engine::Fallback
-pub fn asap_query_engine::QueryEngine::install(&self, &asap_common::plan::InstalledPlan) -> core::result::Result<(), asap_common::plan::InstallError>
+pub fn asap_query_engine::QueryEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_query_engine::QueryEngine::installed(&self) -> core::option::Option<&asap_query_engine::InstalledQueries>
 pub async fn asap_query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<asap_query_engine::Answer, asap_query_engine::NotAnswered>
 pub fn asap_query_engine::QueryEngine::new(asap_query_engine::QueryOptions, asap_storage_engine::open::Snapshots) -> Self

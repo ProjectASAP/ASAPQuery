@@ -6,7 +6,7 @@
 //! it; a `OneEvaluation` node runs once per evaluation time and its
 //! consumers share it; an `AcrossEvaluations` node is a materialized view.
 //! Which runs there are is the parallelism plan's decision
-//! ([`asap_common::QueryParallelism`], decided by the planner): one task per
+//! ([`QueryParallelism`], decided by the planner): one task per
 //! query root and per shared `OneEvaluation` node. A shared node's task is
 //! compiled on its own, and its output at `T` is stored in the query-time
 //! results ([`QueryTimeResults`]): every run at `T` that reads it binds it
@@ -30,13 +30,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use asap_common::{shareable_at_query_time, DagInputs, QueryParallelism, QueryRun};
 use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::schema::{Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
-use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
+use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
+use asap_executor::planner::plan::physical_asap_dag::{
+    shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPNodeId, QueryRun,
+};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::{Batch, Value};
 use asap_self_instrumentation::QueryMetrics;

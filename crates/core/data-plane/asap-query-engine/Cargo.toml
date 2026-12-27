@@ -13,7 +13,7 @@ asap-executor.workspace = true
 # `FallbackClient` is used as `Arc<dyn …>`, so its async method must be
 # object safe; native `async fn` in traits is not.
 async-trait.workspace = true
-asap-common.workspace = true
+asap-installed-plan.workspace = true
 asap-self-instrumentation.workspace = true
 asap-storage-engine.workspace = true
 anyhow.workspace = true

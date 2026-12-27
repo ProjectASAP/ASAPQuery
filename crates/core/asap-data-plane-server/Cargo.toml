@@ -23,7 +23,7 @@ asap-executor.workspace = true
 # The collector-views file `--collector-views` reads.
 asap-collector-contract.workspace = true
 asap-query-clickhouse-http.workspace = true
-asap-common.workspace = true
+asap-installed-plan.workspace = true
 asap-ingest-file.workspace = true
 asap-self-instrumentation.workspace = true
 asap-ingest-engine.workspace = true

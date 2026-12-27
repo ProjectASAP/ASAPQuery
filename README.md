@@ -75,7 +75,7 @@ Grafana; `/metrics` serves the server's own measurements. Every flag:
 | `crates/core/data-plane/asap-ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
 | `crates/core/data-plane/asap-query-engine` | matches queries to the plan, answers them, result cache, fallback |
 | `crates/core/data-plane/asap-storage-engine` | raw samples and views: memory tier, segments, persistence |
-| `crates/asap-common` | types no single crate owns, such as the installed plan |
+| `crates/core/data-plane/asap-installed-plan` | the plan both engines install (`InstalledPlan`, `PlanId`, `InstallError`) |
 | `crates/adapters/asap-ingest-*` | Prometheus and VictoriaMetrics Remote Write, OTLP (HTTP and gRPC), CSV/JSON files |
 | `crates/adapters/asap-query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
 | `crates/asap-self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
