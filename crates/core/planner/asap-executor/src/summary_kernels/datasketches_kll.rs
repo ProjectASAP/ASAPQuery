@@ -31,6 +31,21 @@ impl DatasketchesKLLAccumulator {
         Ok(Self { inner: sketch })
     }
 
+    /// The accumulator over `values` (in order) whose compaction coin is
+    /// seeded with `seed`, restored as [`Self::restore_from_disk`] restores
+    /// a stored sketch. [`Self::new`] seeds the coin from the thread's RNG
+    /// (`Kll::with_k`), so a test that builds its KLLs this way reproduces
+    /// its answers from its own seed. Only the Planner's own tests build one
+    /// (`test-support`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seeded(k: u16, seed: u64, values: impl IntoIterator<Item = f64>) -> Self {
+        let mut sketch = Kll::with_k_and_seed(i32::from(k), seed);
+        for value in values {
+            sketch.update(&value);
+        }
+        Self::restore_from_disk(sketch).expect("a KLL sketch restores")
+    }
+
     /// Adds `value`. The sketch orders its items by `total_cmp`, so a NaN
     /// ranks by its sign: with the sign bit set below every number (PromQL's
     /// order), clear above every number (SQL's). The build that feeds it
