@@ -48,7 +48,7 @@ use asap_executor::{Batch, BatchColumn};
 use asap_self_instrumentation::{PhaseStats, RawReadCounts, Timer};
 use futures::{stream, StreamExt};
 
-use crate::label_selection::LabelSelection;
+use crate::label_selection::{HashedLabelSelection, LabelSelection};
 use crate::persist::{ViewRead, WindowLocation};
 use crate::series_ids::Series;
 use crate::window_cache::{WindowCache, WindowKey};
@@ -974,10 +974,16 @@ impl SelectedSeries {
 }
 
 /// Each series' verdict under one label selection: a series is judged once
-/// per read, however many chunks (and shards) hold it. Holds only the series the read
-/// meets, so its size follows the read, not the series ever interned.
+/// per read, however many chunks (and shards) hold it, by its label name
+/// ids and value hashes ([`LabelSelection::by_name_ids_and_value_hashes`]),
+/// or by its texts when interned after the read started with a restricted
+/// label no series held. A value hash collision keeps a series the texts
+/// would not; the executor's filter drops its rows. Holds only the series
+/// the read meets, so its size follows the read, not the series ever
+/// interned.
 struct SeriesVerdicts {
     selection: LabelSelection,
+    hashed: HashedLabelSelection,
     /// By series id: whether the selection keeps it.
     by_id: std::cell::RefCell<ahash::HashMap<u32, bool>>,
 }
@@ -985,17 +991,18 @@ struct SeriesVerdicts {
 impl SeriesVerdicts {
     fn new(selection: LabelSelection) -> Self {
         Self {
+            hashed: selection.by_name_ids_and_value_hashes(),
             selection,
             by_id: Default::default(),
         }
     }
 
     fn keeps(&self, series: &Series) -> bool {
-        *self
-            .by_id
-            .borrow_mut()
-            .entry(series.id)
-            .or_insert_with(|| self.selection.holds(series))
+        *self.by_id.borrow_mut().entry(series.id).or_insert_with(|| {
+            self.hashed
+                .may_hold(series)
+                .unwrap_or_else(|| self.selection.holds(series))
+        })
     }
 }
 
@@ -3597,6 +3604,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A series whose label value shares a hash with an allowed value
+    /// (forced: `"a~collides"` hashes as `"a"`) is read too: a false
+    /// positive. The executor re-applies the `Scan`'s predicates to a raw
+    /// read's rows, so its rows are dropped there and the answer is exact;
+    /// the rows of the series holding the allowed value are all read.
+    #[test]
+    fn a_value_hash_collision_reads_extra_rows_and_misses_none() {
+        let schema = schema();
+        let metric = "m_store_collision";
+        let series = [
+            intern_pairs(&[("__name__", metric), ("job", "a")]),
+            intern_pairs(&[("__name__", metric), ("job", "a~collides")]),
+            intern_pairs(&[("__name__", metric), ("job", "b")]),
+        ];
+        let samples: Vec<RawSample> = (0..30)
+            .flat_map(|t| {
+                series.iter().map(move |labels| RawSample {
+                    labels,
+                    timestamp_ms: t * 1_000 + 1,
+                    value: t as f64,
+                })
+            })
+            .collect();
+        let mut raw = RawData::for_metrics(&[metric.to_string()], 5_000);
+        raw.append(&samples);
+        let (all, _, _) = read_with(&raw, metric, &schema, None, &[], None, None);
+        let (rows, _, _) = read_with(&raw, metric, &schema, None, &[job_is("a")], None, None);
+        assert_eq!(
+            sorted(rows.clone()),
+            sorted(filtered(all.clone(), 3, &["a", "a~collides"]))
+        );
+        // The executor's filter of the rows read: exactly job `a`'s rows.
+        assert_eq!(
+            sorted(filtered(rows, 3, &["a"])),
+            sorted(filtered(all, 3, &["a"]))
+        );
     }
 
     /// Predicates the store does not push down (`!=`, `NOT IN`, regular

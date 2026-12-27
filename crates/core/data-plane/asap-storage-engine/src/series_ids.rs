@@ -32,6 +32,10 @@ pub struct Series {
     pub identity: Arc<str>,
     /// Shared with every query result row of this series.
     labels: Arc<BTreeMap<String, String>>,
+    /// Each label's name id ([`label_name_ids`]) and value hash
+    /// ([`label_value_hash`]), in label order: a raw read's label selection
+    /// judges the series by them without reading its texts.
+    name_ids_and_value_hashes: Box<[(u32, u32)]>,
 }
 
 impl Series {
@@ -45,6 +49,18 @@ impl Series {
     /// without copying.
     pub fn labels(&self) -> &Arc<BTreeMap<String, String>> {
         &self.labels
+    }
+
+    /// The hash ([`label_value_hash`]) of its value of the label whose
+    /// name id is `name_id` ([`label_name_ids`]); `None` when it lacks the
+    /// label. Of pairs repeating a name, the last one, as the label map
+    /// keeps.
+    pub(crate) fn value_hash(&self, name_id: u32) -> Option<u32> {
+        self.name_ids_and_value_hashes
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == name_id)
+            .map(|&(_, hash)| hash)
     }
 }
 
@@ -96,6 +112,10 @@ struct Interner {
     /// Every metric name, shared by its series.
     metrics: ahash::HashSet<Arc<str>>,
     series: Vec<&'static Series>,
+    /// Every label name with its id, dense from 0 in the order names are
+    /// first seen: few, as label names are. A name gets its id when the
+    /// first series holding it is interned, under the same write lock.
+    label_name_ids: ahash::HashMap<Box<str>, u32>,
 }
 
 fn interner() -> &'static RwLock<Interner> {
@@ -121,6 +141,37 @@ fn hash_sorted<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> u64 {
     hasher.finish()
 }
 
+/// A label name without an id yet, while its series is being interned.
+const NEW_NAME: u32 = u32::MAX;
+
+/// The hash a series keeps of a label value ([`Series::value_hash`]),
+/// whichever label holds it. Two values may share a hash: a read judging
+/// series by value hashes may keep a series holding neither of its values
+/// (a false positive, removed when the executor re-applies the `Scan`'s
+/// predicates), and never drops one holding one of them.
+pub(crate) fn label_value_hash(value: &str) -> u32 {
+    // Tests force a collision: `"v~collides"` hashes as `"v"`.
+    #[cfg(test)]
+    if let Some(colliding) = value.strip_suffix("~collides") {
+        return label_value_hash(colliding);
+    }
+    let mut hasher = hasher();
+    hasher.write(value.as_bytes());
+    hasher.finish() as u32
+}
+
+/// The id of each of `names` as a label name ([`Series::value_hash`]),
+/// `None` for a name no series holds, and the number of series interned
+/// then, read under one lock: a name without an id is held by none of the
+/// series below that number, which were interned before.
+pub(crate) fn label_name_ids<'a>(names: impl Iterator<Item = &'a str>) -> (Vec<Option<u32>>, u32) {
+    let interner = interner().read().expect("interner lock");
+    let ids = names
+        .map(|name| interner.label_name_ids.get(name).copied())
+        .collect();
+    (ids, interner.series.len() as u32)
+}
+
 /// The series of the label pairs `pairs`, in any order (Remote Write sends
 /// them sorted by name); interned on first sight.
 pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static Series {
@@ -140,7 +191,10 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
                 .zip(&sorted)
                 .all(|((n, v), (name, value))| n == name && v == value)
     };
-    {
+    // A new series' label name ids are read under the read lock
+    // (`NEW_NAME`: a name no series holds yet) and its value hashes taken
+    // outside any lock: the write lock only gives new names their ids.
+    let (mut name_ids_and_value_hashes, names_known): (Box<[(u32, u32)]>, bool) = {
         let interner = interner().read().expect("interner lock");
         for &id in interner.by_hash.get(&hash).into_iter().flatten() {
             let series = interner.series[id as usize];
@@ -148,6 +202,23 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
                 return series;
             }
         }
+        let name_ids: Box<[(u32, u32)]> = sorted
+            .iter()
+            .map(|(name, _)| {
+                (
+                    interner
+                        .label_name_ids
+                        .get(*name)
+                        .map_or(NEW_NAME, |&id| id),
+                    0,
+                )
+            })
+            .collect();
+        let known = name_ids.iter().all(|&(id, _)| id != NEW_NAME);
+        (name_ids, known)
+    };
+    for ((_, hash), (_, value)) in name_ids_and_value_hashes.iter_mut().zip(&sorted) {
+        *hash = label_value_hash(value);
     }
     let mut interner = interner().write().expect("interner lock");
     for &id in interner.by_hash.get(&hash).into_iter().flatten() {
@@ -161,6 +232,20 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
     let id = u32::try_from(interner.series.len()).expect("fewer than 2^32 series");
+    if !names_known {
+        for ((name_id, _), (name, _)) in name_ids_and_value_hashes.iter_mut().zip(&sorted) {
+            if *name_id == NEW_NAME {
+                let count = u32::try_from(interner.label_name_ids.len())
+                    .ok()
+                    .filter(|&count| count != NEW_NAME)
+                    .expect("fewer than 2^32 - 1 label names");
+                *name_id = *interner
+                    .label_name_ids
+                    .entry((*name).into())
+                    .or_insert(count);
+            }
+        }
+    }
     let name = labels.get("__name__").map_or("", String::as_str);
     let metric = match interner.metrics.get(name) {
         Some(metric) => metric.clone(),
@@ -178,6 +263,7 @@ pub fn intern_pairs<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> &'static 
             .expect("labels serialize")
             .into(),
         labels: Arc::new(labels),
+        name_ids_and_value_hashes,
     }));
     interner.series.push(series);
     interner.by_hash.entry(hash).or_default().push(id);

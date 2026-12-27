@@ -17,6 +17,13 @@
 //! A series lacking a label reads it as `''`, as the executor's label
 //! column does, so `label = ''` selects the series without the label: the
 //! same rows the executor keeps, and the rows the cost model counts.
+//!
+//! A read judges each series by the ids of its label names and the hashes
+//! of its label values ([`LabelSelection::by_name_ids_and_value_hashes`]),
+//! not by their texts. Two values may share a hash, so a read may keep a
+//! series holding neither of a label's values; the executor's filter drops
+//! its rows. It never drops a series holding one of them, so answers stay
+//! exact.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +32,7 @@ use asap_executor::planner::ir::scalar::expr_ir::ScalarValue;
 use asap_executor::planner::ir::scalar::ScalarExpr;
 use asap_executor::planner::ir::schema::Schema;
 
-use crate::series_ids::Series;
+use crate::series_ids::{label_name_ids, label_value_hash, Series};
 use crate::store::{column_kind, ColumnKind};
 
 /// The values each restricted label may take; a series is selected when
@@ -61,6 +68,80 @@ impl LabelSelection {
         self.values_by_label
             .iter()
             .all(|(label, values)| values.contains(series.get(label).map_or("", String::as_str)))
+    }
+
+    /// The selection by label name ids and value hashes, judging a series
+    /// without reading its texts; the names' ids are read under one
+    /// interner lock.
+    pub(crate) fn by_name_ids_and_value_hashes(&self) -> HashedLabelSelection {
+        let (name_ids, series_interned) =
+            label_name_ids(self.values_by_label.keys().map(String::as_str));
+        let hashed_below = if name_ids.iter().all(Option::is_some) {
+            u32::MAX
+        } else {
+            series_interned
+        };
+        let labels = self
+            .values_by_label
+            .values()
+            .zip(name_ids)
+            .map(|(values, name_id)| {
+                let mut value_hashes: Vec<u32> =
+                    values.iter().map(|value| label_value_hash(value)).collect();
+                value_hashes.sort_unstable();
+                value_hashes.dedup();
+                HashedLabel {
+                    name_id,
+                    value_hashes,
+                    lacking_kept: values.contains(""),
+                }
+            })
+            .collect();
+        HashedLabelSelection {
+            labels,
+            hashed_below,
+        }
+    }
+}
+
+/// A [`LabelSelection`] by label name ids and value hashes
+/// ([`crate::series_ids::label_name_ids`],
+/// [`crate::series_ids::label_value_hash`]).
+pub(crate) struct HashedLabelSelection {
+    labels: Vec<HashedLabel>,
+    /// Series with a lower id are judged by hash: every series when each
+    /// restricted label name had an id; otherwise the series interned
+    /// before the selection was taken, which lack the names without one.
+    hashed_below: u32,
+}
+
+/// One restricted label, by name id and value hashes.
+struct HashedLabel {
+    /// `None` when no series held the name when the selection was taken.
+    name_id: Option<u32>,
+    /// The allowed values' hashes, sorted.
+    value_hashes: Vec<u32>,
+    /// Whether `''` is allowed, so a series lacking the label is kept.
+    lacking_kept: bool,
+}
+
+impl HashedLabelSelection {
+    /// Whether every restricted label of `series` (`''` when it lacks the
+    /// label) holds the hash of one of its values: true for every series
+    /// [`LabelSelection::holds`], and for a series holding a value whose
+    /// hash collides with an allowed one. `None` for a series it cannot
+    /// judge: one interned after the selection was taken when a
+    /// restricted label name had no id then.
+    pub(crate) fn may_hold(&self, series: &Series) -> Option<bool> {
+        if series.id >= self.hashed_below {
+            return None;
+        }
+        Some(self.labels.iter().all(|label| {
+            match label.name_id.and_then(|name_id| series.value_hash(name_id)) {
+                Some(hash) => label.value_hashes.binary_search(&hash).is_ok(),
+                None => label.lacking_kept,
+            }
+        }))
     }
 }
 
@@ -315,6 +396,139 @@ mod tests {
         assert!(empty_or_a.holds(series(&[("user", "u")])));
         assert!(empty_or_a.holds(series(&[("host", "a")])));
         assert!(!empty_or_a.holds(series(&[("host", "b")])));
+        // By name ids and value hashes, the same verdicts.
+        let hashed = |chosen: &LabelSelection, pairs: &[(&str, &str)]| {
+            chosen
+                .by_name_ids_and_value_hashes()
+                .may_hold(series(pairs))
+        };
+        assert_eq!(hashed(&chosen, &[("host", "a"), ("user", "u")]), Some(true));
+        assert_eq!(
+            hashed(&chosen, &[("host", "c"), ("user", "u")]),
+            Some(false)
+        );
+        assert_eq!(hashed(&chosen, &[("host", "a")]), Some(false));
+        let upper_a = selection(&[("host", &["A"])]);
+        assert_eq!(hashed(&upper_a, &[("host", "a")]), Some(false));
+        assert_eq!(hashed(&empty_or_a, &[("user", "u")]), Some(true));
+        assert_eq!(hashed(&empty_or_a, &[("host", "b")]), Some(false));
+    }
+
+    /// Judging a series by its label name ids and value hashes keeps
+    /// exactly the series judging it by its texts keeps, on random series
+    /// and selections: labels lacking, held empty or never held by any
+    /// series; texts that are another label's value or name; values no
+    /// series holds; `''` allowed or not. A value accepted under the wrong
+    /// label, or a lacking label read as anything but `''`, shows. (Real
+    /// hashes of these few texts do not collide; a forced collision is
+    /// [`a_value_hash_collision_keeps_a_series_and_drops_none`].)
+    #[test]
+    fn judging_by_hashes_equals_judging_by_texts() {
+        let mut state = 0x1d5_u64;
+        let mut random = move |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % below
+        };
+        // `hash_n0` is a label of no series; `hash_n1` and `hash_v1` are
+        // both a name and a value; `hash_v4` is no series' value.
+        let names = ["hash_n0", "hash_n1", "hash_n2", "hash_v1"];
+        let values = ["", "hash_v1", "hash_v2", "hash_n1", "hash_v4"];
+        let series: Vec<&Series> = (0..200)
+            .map(|i| {
+                let mut pairs = vec![("__name__".to_string(), format!("hash_metric{i}"))];
+                for name in &names[1..] {
+                    match random(4) {
+                        0 => {}
+                        held => pairs.push((name.to_string(), values[held - 1].to_string())),
+                    }
+                }
+                intern_pairs(&pairs)
+            })
+            .collect();
+        let (mut kept, mut dropped) = (0, 0);
+        for _ in 0..2_000 {
+            let mut restrictions: Vec<(&str, Vec<&str>)> = Vec::new();
+            for name in names {
+                if random(2) == 0 {
+                    let allowed = (0..random(4)).map(|_| values[random(values.len())]);
+                    restrictions.push((name, allowed.collect()));
+                }
+            }
+            let restrictions: Vec<(&str, &[&str])> = restrictions
+                .iter()
+                .map(|(name, allowed)| (*name, allowed.as_slice()))
+                .collect();
+            let chosen = selection(&restrictions);
+            let hashed = chosen.by_name_ids_and_value_hashes();
+            for one in &series {
+                let holds = chosen.holds(one);
+                assert_eq!(
+                    hashed.may_hold(one),
+                    Some(holds),
+                    "{chosen:?} on {:?}",
+                    one.labels()
+                );
+                kept += usize::from(holds);
+                dropped += usize::from(!holds);
+            }
+        }
+        assert!(kept > 10_000 && dropped > 10_000, "{kept} {dropped}");
+    }
+
+    /// Two values sharing a hash (forced: `"v~collides"` hashes as `"v"`)
+    /// make the hashed judgment keep a series holding the other value, a
+    /// false positive the executor's filter removes; a series holding an
+    /// allowed value is still kept, so none is dropped wrongly.
+    #[test]
+    fn a_value_hash_collision_keeps_a_series_and_drops_none() {
+        let series = |host: &str| intern_pairs(&[("__name__", "hash_collision"), ("host", host)]);
+        let (plain, colliding) = (series("a"), series("a~collides"));
+        for allowed in ["a", "a~collides"] {
+            let chosen = selection(&[("host", &[allowed])]);
+            let hashed = chosen.by_name_ids_and_value_hashes();
+            for one in [plain, colliding] {
+                assert_eq!(hashed.may_hold(one), Some(true), "{allowed} on {one:?}");
+            }
+            assert_ne!(chosen.holds(plain), chosen.holds(colliding));
+        }
+        let other = selection(&[("host", &["b"])]).by_name_ids_and_value_hashes();
+        assert_eq!(other.may_hold(colliding), Some(false));
+    }
+
+    /// A selection restricting a label no series holds yet judges the
+    /// series interned before it by hash (they lack the label) and leaves
+    /// those interned after it, which may hold the label, to the texts.
+    /// A selection whose every label name has an id judges every series.
+    #[test]
+    fn a_label_first_held_after_the_selection_is_judged_by_text() {
+        let series = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("__name__", "late_label_test")];
+            all.extend_from_slice(pairs);
+            intern_pairs(&all)
+        };
+        let before = series(&[("host", "late_a")]);
+        let late_or_empty = selection(&[("late_label_selection_test", &["x", ""])]);
+        let late_x = selection(&[("late_label_selection_test", &["x"])]);
+        let (hashed_or_empty, hashed_x) = (
+            late_or_empty.by_name_ids_and_value_hashes(),
+            late_x.by_name_ids_and_value_hashes(),
+        );
+        assert_eq!(hashed_or_empty.may_hold(before), Some(true));
+        assert_eq!(hashed_x.may_hold(before), Some(false));
+        let after = series(&[("late_label_selection_test", "y")]);
+        assert_eq!(hashed_or_empty.may_hold(after), None);
+        assert_eq!(hashed_x.may_hold(after), None);
+        assert!(!late_or_empty.holds(after));
+        // Taken now, the name has an id: every series is judged by hash.
+        let later = series(&[("late_label_selection_test", "x")]);
+        let hashed_now = late_x.by_name_ids_and_value_hashes();
+        assert_eq!(hashed_now.may_hold(after), Some(false));
+        assert_eq!(hashed_now.may_hold(later), Some(true));
+        assert_eq!(hashed_now.may_hold(before), Some(false));
+        let newest = series(&[("host", "late_b"), ("late_label_selection_test", "x")]);
+        assert_eq!(hashed_now.may_hold(newest), Some(true));
     }
 
     /// `label = ''` and an `IN` holding `''` are pushed down: they select the
