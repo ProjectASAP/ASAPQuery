@@ -2,6 +2,7 @@ pub mod asap_planner
 pub use asap_planner::AbsoluteWindow
 pub use asap_planner::AcceptedAccuracy
 pub use asap_planner::AccuracyNote
+pub use asap_planner::BuildTiming
 pub use asap_planner::CandidateExclusion
 pub use asap_planner::ClusterLimits
 pub use asap_planner::ClusterObjective
@@ -9,6 +10,7 @@ pub use asap_planner::Constraint
 pub use asap_planner::CostInputs
 pub use asap_planner::CostModel
 pub use asap_planner::CounterSemanticsSupport
+pub use asap_planner::DataParallelism
 pub use asap_planner::DataPlaneExecution
 pub use asap_planner::DeploymentCapabilities
 pub use asap_planner::ErrorSelectingPlan
@@ -17,6 +19,8 @@ pub use asap_planner::ExclusionSource
 pub use asap_planner::ExecutionTiming
 pub use asap_planner::FinalResultsCache
 pub use asap_planner::INSTALLABLE_PLAN_WIRE_VERSION
+pub use asap_planner::IngestParallelism
+pub use asap_planner::IngestTask
 pub use asap_planner::IngestionRefresh
 pub use asap_planner::IngestionRefreshGroup
 pub use asap_planner::InstallableDagError
@@ -33,9 +37,15 @@ pub use asap_planner::NodeCostSource
 pub use asap_planner::NotAssigned
 pub use asap_planner::OperatorCost
 pub use asap_planner::OperatorKind
+pub use asap_planner::ParallelismError
+pub use asap_planner::ParallelismInputs
+pub use asap_planner::ParallelismPlan
+pub use asap_planner::ParallelismView
 pub use asap_planner::PhysicalASAPDAG
 pub use asap_planner::PhysicalASAPNodeId
 pub use asap_planner::PlanningWorkload
+pub use asap_planner::QueryParallelism
+pub use asap_planner::QueryTask
 pub use asap_planner::RawDataRetention
 pub use asap_planner::RecommendedThreads
 pub use asap_planner::RefreshIoWait
@@ -61,6 +71,9 @@ pub use asap_planner::TimeWindow
 pub use asap_planner::ViewCoverage
 pub use asap_planner::ViewRetention
 pub use asap_planner::assign_to_source
+pub use asap_planner::parallelism_view
+pub use asap_planner::parallelism_view
+pub use asap_planner::plan_parallelism
 pub mod asap_planner::intent
 #[non_exhaustive] pub enum asap_planner::intent::IntentError
 pub asap_planner::intent::IntentError::BindingColumnNotFound

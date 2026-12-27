@@ -20,8 +20,7 @@ const WORKLOAD: &str = "asap-integration-tests/tests/workloads/sketch-plan-quant
 const OTHER_WORKLOAD: &str = "docs/examples/planner-layering-example1.json";
 /// The parallelism viewer's example workload: two PromQL queries over a
 /// gauge and a counter, the golden collector-views file's workload.
-const PARALLELISM_EXAMPLE: &str =
-    "crates/core/asap-parallelism-planner/tests/data/parallelism-example.json";
+const PARALLELISM_EXAMPLE: &str = "asap-integration-tests/tests/data/parallelism-example.json";
 /// Today's collector's capabilities: the data plane's copy, shared with the
 /// integration tests (the planner's tests keep their own).
 const COLLECTOR_CAPABILITIES: &str =
@@ -217,7 +216,7 @@ fn a_collector_view_the_plan_does_not_have_is_refused_by_the_parallelism_plan() 
     ]);
     assert!(
         stderr.contains(&format!(
-            "collector view {unknown} is not a materialized view refreshed at ingestion"
+            "source view {unknown} is not a materialized view refreshed at ingestion"
         )),
         "{stderr}"
     );

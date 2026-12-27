@@ -6,7 +6,7 @@ use std::sync::Arc;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_ingest_engine::IngestEngine;
 use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
-use asap_parallelism_planner::{plan_parallelism, ParallelismInputs};
+use asap_planner::{plan_parallelism, ParallelismInputs};
 use asap_query_engine::QueryEngine;
 
 /// Installs plans. v1 installs one: the plan file at startup.
@@ -32,7 +32,7 @@ impl PlanInstaller {
     }
 
     /// Validates `plan`, decides its parallelism plan
-    /// ([`asap_parallelism_planner::plan_parallelism`]) and checks that the query engine
+    /// ([`asap_planner::plan_parallelism`]) and checks that the query engine
     /// takes it, then
     /// installs it into the ingest engine and then the query engine,
     /// stopping at the first failure. The check comes first because the
