@@ -771,6 +771,12 @@ deleted once every window in it is past its views' retention.
   - Bytes held: `asap_raw_data_bytes` (with `asap_raw_data_samples`,
     `asap_raw_data_panes`), `asap_view_bytes`,
     `asap_query_time_result_bytes`; `process_resident_memory_bytes`.
+  - Raw reads, for the query runs (`asap_query_`) and the ingestion runs
+    (`asap_ingestion_`): `raw_reads_total`,
+    `raw_read_rows_in_time_range_total` (rows of the reads' time ranges)
+    and `raw_read_rows_returned_total` (rows returned after the store kept
+    only the series the `Scan`'s label predicates select;
+    `--no-label-pushdown` returns every row).
   - Query-time results: `asap_query_time_results`,
     `asap_query_time_result_computes_total` (misses),
     `asap_query_time_result_hits_total`.

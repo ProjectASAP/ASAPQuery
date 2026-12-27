@@ -189,6 +189,11 @@ pub struct ServerArgs {
     /// of once per evaluation time (for comparison).
     #[arg(long, help_heading = "Threads and parallelism")]
     pub no_shared_results: bool,
+    /// Read every series of a raw read's time range, in query and
+    /// ingestion runs, whatever the Scan's label predicates select (for
+    /// comparison; the answers are the same).
+    #[arg(long, help_heading = "Storage and persistence")]
+    pub no_label_pushdown: bool,
     /// How long a query-time result is kept behind the watermark.
     #[arg(long, default_value_t = EngineOptions::default().query_time_results_retention_ms, help_heading = "Storage and persistence")]
     pub query_time_results_retention_ms: u64,

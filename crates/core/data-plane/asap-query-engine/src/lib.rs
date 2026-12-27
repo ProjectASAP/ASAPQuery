@@ -42,7 +42,7 @@ use asap_executor::planner::plan::physical_asap_dag::{
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::Value;
 use asap_executor::Batch;
-use asap_self_instrumentation::QueryMetrics;
+use asap_self_instrumentation::{QueryMetrics, RawReadCounts};
 use asap_storage_engine::{RawReads, Snapshots, ViewStore};
 use futures::executor::block_on;
 use futures::StreamExt;
@@ -163,6 +163,11 @@ pub struct CompiledQueries {
     /// The query roots' repeat intervals, which set how long the views
     /// they read stay decoded.
     reader_intervals: ReaderIntervals,
+    /// Whether raw reads return only the series the `Scan`'s label
+    /// predicates select; default true.
+    label_pushdown: bool,
+    /// Rows of the runs' raw reads.
+    raw_read_counts: Arc<RawReadCounts>,
 }
 
 impl CompiledQueries {
@@ -264,7 +269,22 @@ impl CompiledQueries {
             reads_raw_data,
             result_cache,
             reader_intervals,
+            label_pushdown: true,
+            raw_read_counts: Arc::default(),
         })
+    }
+
+    /// Raw reads return only the series the `Scan`'s label predicates
+    /// select when `label_pushdown`, every series in the time range
+    /// otherwise (for comparison).
+    pub(crate) fn with_label_pushdown(mut self, label_pushdown: bool) -> Self {
+        self.label_pushdown = label_pushdown;
+        self
+    }
+
+    /// Rows of the runs' raw reads.
+    pub fn raw_read_counts(&self) -> &RawReadCounts {
+        &self.raw_read_counts
     }
 
     /// Notes `root` evaluated at `time_ms` (an instant query's time, a
@@ -432,11 +452,14 @@ impl CompiledQueries {
         for &read in &run.reads {
             shared.insert(read, self.output(read, time_ms, snapshot)?);
         }
-        let run_store = Arc::new(
-            snapshot
-                .storage_snapshot
-                .for_run(Some(snapshot.raw_reads.clone()), shared),
-        );
+        let mut run_store = snapshot
+            .storage_snapshot
+            .for_run(Some(snapshot.raw_reads.clone()), shared)
+            .with_raw_read_counts(self.raw_read_counts.clone());
+        if !self.label_pushdown {
+            run_store = run_store.without_label_pushdown();
+        }
+        let run_store = Arc::new(run_store);
         run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
             match run_store.missing_rows() {
                 Some(missing) => QueryRunError::MissingRows(missing),

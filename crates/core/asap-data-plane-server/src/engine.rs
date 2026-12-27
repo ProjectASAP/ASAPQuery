@@ -131,6 +131,11 @@ pub struct EngineOptions {
     /// once per evaluation time, as the plan says; `false` computes it in
     /// every query's run (for comparison).
     pub share_one_evaluation_results: bool,
+    /// Raw reads of query and ingestion runs return only the series a
+    /// `Scan`'s label predicates select; `false` reads every series in the
+    /// time range (for comparison). The answers are the same: the executor
+    /// applies every predicate either way.
+    pub label_pushdown: bool,
     /// How long a query-time result is kept after its evaluation time,
     /// counted back from the newest evaluation time computed.
     pub query_time_results_retention_ms: u64,
@@ -255,6 +260,7 @@ impl Default for EngineOptions {
             run_memory_limit_bytes: 4 << 30,
             query_threads: pools.query as usize,
             share_one_evaluation_results: true,
+            label_pushdown: true,
             query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 30,
             result_cache: true,
@@ -453,6 +459,7 @@ impl EngineHandle {
                 view_bytes: self.precompute.view_bytes(),
                 now_ms: asap_storage_engine::wall_clock_ms(),
                 queries: compiled.metrics(),
+                query_raw_reads: compiled.raw_read_counts(),
                 query_time_results: QueryTimeResultCounts {
                     bytes: results.bytes(),
                     results: results.len() as u64,
@@ -563,6 +570,7 @@ impl EngineOptions {
             clock: self.clock.clone(),
             collector: self.collector.clone(),
             data_workload: self.data_workload.clone(),
+            label_pushdown: self.label_pushdown,
         }
     }
 
@@ -592,6 +600,7 @@ impl EngineOptions {
             result_cache_max_bytes: self.result_cache_max_bytes,
             view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
             no_forward: self.no_forward,
+            label_pushdown: self.label_pushdown,
         }
     }
 }

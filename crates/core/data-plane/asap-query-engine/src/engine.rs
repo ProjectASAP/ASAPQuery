@@ -42,6 +42,10 @@ pub struct QueryOptions {
     /// query the engine cannot run is refused at install, and a query the
     /// plan does not answer is refused, not forwarded.
     pub no_forward: bool,
+    /// Raw reads return only the series a `Scan`'s label predicates
+    /// select; `false` reads every series in the time range (for
+    /// comparison).
+    pub label_pushdown: bool,
 }
 
 /// The query engine: answers the installed plan's queries on the `query-N`
@@ -96,7 +100,8 @@ impl ExecutorQueryEngine {
                     options.result_cache_max_bytes,
                 )
             }),
-        )?;
+        )?
+        .with_label_pushdown(options.label_pushdown);
         tracing::info!(
             shared = ?compiled.shared_nodes(),
             "query-time OneEvaluation nodes shared across queries"
@@ -277,6 +282,7 @@ mod tests {
             result_cache_max_bytes: 1 << 20,
             view_retention_margin_ms: 60_000,
             no_forward: false,
+            label_pushdown: true,
         };
         let engine = ExecutorQueryEngine::new(
             options,
@@ -361,6 +367,7 @@ mod tests {
             result_cache_max_bytes: 0,
             view_retention_margin_ms: 0,
             no_forward: false,
+            label_pushdown: true,
         };
         ExecutorQueryEngine::new(
             options,

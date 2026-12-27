@@ -49,6 +49,7 @@ pub asap_ingest_engine::IngestOptions::clock: asap_ingest_engine::WallClock
 pub asap_ingest_engine::IngestOptions::collector: asap_ingest_engine::CollectorViewOptions
 pub asap_ingest_engine::IngestOptions::data_workload: core::option::Option<asap_types::workload::data::DataWorkload>
 pub asap_ingest_engine::IngestOptions::ingestion: asap_ingest_engine::IngestionOptions
+pub asap_ingest_engine::IngestOptions::label_pushdown: bool
 pub asap_ingest_engine::IngestOptions::max_precompute_backlog: usize
 pub asap_ingest_engine::IngestOptions::max_queued_samples: u64
 pub asap_ingest_engine::IngestOptions::panic_in_combine_of_window_end_ms: core::option::Option<i64>

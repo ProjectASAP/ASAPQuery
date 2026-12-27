@@ -38,6 +38,7 @@ pub struct asap_query_engine::CompiledQueries
 impl asap_query_engine::CompiledQueries
 pub fn asap_query_engine::CompiledQueries::metrics(&self) -> &[(alloc::string::String, asap_self_instrumentation::QueryMetrics)]
 pub fn asap_query_engine::CompiledQueries::query_time_results(&self) -> &asap_query_engine::QueryTimeResults<asap_query_engine::QueryRunError>
+pub fn asap_query_engine::CompiledQueries::raw_read_counts(&self) -> &asap_self_instrumentation::RawReadCounts
 pub fn asap_query_engine::CompiledQueries::result_cache(&self) -> core::option::Option<&asap_query_engine::ResultCache>
 pub struct asap_query_engine::FallbackError
 pub asap_query_engine::FallbackError::message: alloc::string::String
@@ -70,6 +71,7 @@ pub fn asap_query_engine::QueryEngine::no_forward(&self) -> bool
 pub async fn asap_query_engine::QueryEngine::range(&self, &str, impl core::iter::traits::iterator::Iterator<Item = i64>) -> core::result::Result<alloc::vec::Vec<(i64, asap_query_engine::Answer)>, asap_query_engine::NotAnswered>
 pub struct asap_query_engine::QueryEngineError
 pub struct asap_query_engine::QueryOptions
+pub asap_query_engine::QueryOptions::label_pushdown: bool
 pub asap_query_engine::QueryOptions::no_forward: bool
 pub asap_query_engine::QueryOptions::query_time_results_max_bytes: usize
 pub asap_query_engine::QueryOptions::query_time_results_retention_ms: u64

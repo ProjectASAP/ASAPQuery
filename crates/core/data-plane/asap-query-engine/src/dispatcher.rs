@@ -306,6 +306,7 @@ mod tests {
                 result_cache_max_bytes: 0,
                 view_retention_margin_ms: 0,
                 no_forward,
+                label_pushdown: true,
             };
             QueryEngine::new(
                 options,

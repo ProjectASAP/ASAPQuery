@@ -13,6 +13,7 @@
 
 #![warn(unreachable_pub)]
 
+mod label_selection;
 mod memory_budget;
 mod open;
 mod persist;
