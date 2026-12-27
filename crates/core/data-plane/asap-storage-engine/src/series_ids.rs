@@ -273,4 +273,68 @@ mod tests {
             assert_eq!(by_identity(&series.identity).unwrap().id, series.id);
         }
     }
+
+    /// Interning new series from 16 threads at once, as Remote Write
+    /// workers do: 700,000 series of the read benchmark's shape
+    /// (`store::tests::bench_filtered_read_of_many_series`), each thread
+    /// interning its own 43,750, then interning them all again (every one
+    /// already interned). Median of 3 rounds, each of new series. Run with
+    /// `cargo test --release -p asap-storage-engine --lib bench_interning -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark: 2.1M series; run in release with --ignored --nocapture"]
+    fn bench_interning_from_16_threads() {
+        const SERIES: usize = 700_000;
+        const THREADS: usize = 16;
+        let label_sets = |round: usize, thread: usize| -> Vec<[(String, String); 6]> {
+            (thread..SERIES)
+                .step_by(THREADS)
+                .map(|i| {
+                    [
+                        ("__name__".into(), format!("m_bench_interning_{round}")),
+                        ("env".into(), format!("env-{}", i % 3)),
+                        ("instance".into(), format!("host-{i}")),
+                        ("job".into(), format!("job-{}", i % 20)),
+                        ("region".into(), format!("region-{}", i % 8)),
+                        ("service".into(), format!("svc-{}", i % 1_000)),
+                    ]
+                })
+                .collect()
+        };
+        // Each thread's interning time of its label sets, after every
+        // thread has built its own.
+        let intern_from_threads = |sets: &[Vec<[(String, String); 6]>]| {
+            let started = std::sync::Barrier::new(THREADS + 1);
+            std::thread::scope(|scope| {
+                for one in sets {
+                    let started = &started;
+                    scope.spawn(move || {
+                        started.wait();
+                        for pairs in one {
+                            intern_pairs(pairs);
+                        }
+                    });
+                }
+                started.wait();
+                std::time::Instant::now()
+            })
+            .elapsed()
+            .as_secs_f64()
+                * 1e3
+        };
+        let (mut new, mut again) = (Vec::new(), Vec::new());
+        for round in 0..3 {
+            let sets: Vec<_> = (0..THREADS).map(|t| label_sets(round, t)).collect();
+            new.push(intern_from_threads(&sets));
+            again.push(intern_from_threads(&sets));
+        }
+        new.sort_by(f64::total_cmp);
+        again.sort_by(f64::total_cmp);
+        println!(
+            "interning {SERIES} new series from {THREADS} threads: median {:.0} ms of \
+             {new:.0?} ({:.0} series/s); again: median {:.0} ms of {again:.0?}",
+            new[1],
+            SERIES as f64 / new[1] * 1e3,
+            again[1]
+        );
+    }
 }

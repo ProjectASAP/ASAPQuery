@@ -3971,6 +3971,259 @@ mod tests {
         assert_eq!(converted, raw.chunks().count() + cut_by("a") + cut_by("b"));
     }
 
+    /// A read with random label predicates returns exactly the rows the
+    /// pushed-down ones keep, judged here row by row on the label texts (a
+    /// missing label reads as `''`). Rows may lack a label or hold an
+    /// empty one; in half of the cases both labels take the same texts, so
+    /// a value accepted under the wrong label shows. The predicates are
+    /// equalities, `IN`, `OR`s of equalities, lists holding `''`, values no
+    /// row holds, and forms left to the executor (`NOT`, `!=`, regular
+    /// expressions). Read with and without a time range, a series
+    /// partition and shared conversions, from open, sealed and compressed
+    /// panes, then again after late rows bring series and label values
+    /// first seen after the first reads.
+    #[test]
+    fn a_filtered_read_returns_exactly_the_matching_rows() {
+        const METRIC: &str = "m_store_filtered";
+        let schema = Arc::new(Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain("job", DataType::Utf8, false),
+                Field::plain("instance", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        ));
+        let mut state = 0x5eed_u64;
+        let mut random = move |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % below
+        };
+        let partition = SeriesPartition { index: 1, count: 3 };
+        let (mut kept_some, mut kept_none) = (0, 0);
+        for case in 0..120 {
+            let kinds = [["j", "i"], ["w", "w"]][random(2)];
+            // Texts of this case only; text 0 is the empty one.
+            let text = |kind: &str, i: usize| match i {
+                0 => String::new(),
+                i => format!("{kind}{case}_{i}"),
+            };
+            // A sample of texts `(job, instance)` at `t`: an empty text is
+            // a label the series holds at even `t`, and lacks at odd `t`.
+            let sample = |job: &str, instance: &str, t: i64| {
+                let mut pairs = vec![("__name__", METRIC)];
+                for (name, value) in [("job", job), ("instance", instance)] {
+                    if !value.is_empty() || t % 2 == 0 {
+                        pairs.push((name, value));
+                    }
+                }
+                RawSample {
+                    labels: intern_pairs(&pairs),
+                    timestamp_ms: t,
+                    value: t as f64,
+                }
+            };
+            // Early rows hold texts below 5; a third of the late rows hold
+            // texts 5 to 9: new series, of new values.
+            let mut row = |t: i64, first: usize| {
+                let (job, instance) = (first + random(5), first + random(5));
+                sample(&text(kinds[0], job), &text(kinds[1], instance), t)
+            };
+            let early: Vec<RawSample> = (1..120).map(|t| row(t * 201, 0)).collect();
+            let late: Vec<RawSample> = (1..60)
+                .map(|t| row(t * 403 + 1, if t % 3 == 0 { 5 } else { 0 }))
+                .collect();
+            // The conjuncts, and the values the pushed-down ones allow per
+            // label (job, instance).
+            let mut allowed: [Option<Vec<String>>; 2] = [None, None];
+            let mut predicates = Vec::new();
+            for _ in 0..1 + random(4) {
+                let which = random(2);
+                let column = 2 + which;
+                // Early rows hold texts below 5, late rows below 10.
+                let below = [5, 12][random(2)];
+                let values: Vec<String> = (0..1 + random(4))
+                    .map(|_| text(kinds[which], random(below)))
+                    .collect();
+                let refs: Vec<&str> = values.iter().map(String::as_str).collect();
+                let (predicate, pushed) = match random(8) {
+                    0 => (label_is(column, refs[0]), Some(values[..1].to_vec())),
+                    1 | 2 => (label_in(column, &refs, false), Some(values.clone())),
+                    3 => (
+                        ScalarExpr::BoolOr(refs.iter().map(|v| label_is(column, v)).collect()),
+                        Some(values.clone()),
+                    ),
+                    4 => (label_in(column, &refs, true), None),
+                    5 => (compare_label(column, CompareOpKind::Ne, refs[0]), None),
+                    6 => (compare_label(column, CompareOpKind::Regex, refs[0]), None),
+                    _ => (
+                        label_in(column, &[refs[0], ""], false),
+                        Some(vec![values[0].clone(), String::new()]),
+                    ),
+                };
+                predicates.push(predicate);
+                if let Some(values) = pushed {
+                    match &mut allowed[which] {
+                        Some(kept) => kept.retain(|v| values.contains(v)),
+                        none => *none = Some(values),
+                    }
+                }
+            }
+            let keeps = |sample: &RawSample| {
+                ["job", "instance"]
+                    .iter()
+                    .zip(&allowed)
+                    .all(|(label, allowed)| {
+                        let text = sample.labels.get(*label).map_or("", String::as_str);
+                        allowed.as_ref().is_none_or(|a| a.iter().any(|v| v == text))
+                    })
+            };
+            let start = random(15_000) as i64;
+            let ranges = [None, Some((start, start + 1 + random(9_000) as i64))];
+            let mut check = |raw: &RawData, held: &[RawSample], when: &str| {
+                for range in ranges {
+                    for part in [None, Some(partition)] {
+                        let read: Vec<RawSample> = held
+                            .iter()
+                            .filter(|s| part.is_none_or(|p| p.holds(s.labels.id)))
+                            .cloned()
+                            .collect();
+                        let in_range = row_read(&read, &schema, range).len();
+                        let kept: Vec<RawSample> = read.into_iter().filter(keeps).collect();
+                        let expected = sorted(row_read(&kept, &schema, range));
+                        kept_some += usize::from(!expected.is_empty() && expected.len() < in_range);
+                        kept_none += usize::from(expected.is_empty() && in_range > 0);
+                        let shared = RawReads::default();
+                        // The second shared read is answered by the cut
+                        // the first one cached.
+                        for reads in [None, Some(&shared), Some(&shared)] {
+                            let part_reads = part.map(PartitionReads::new);
+                            let (rows, _, rows_in_range) = read_with(
+                                raw,
+                                METRIC,
+                                &schema,
+                                range,
+                                &predicates,
+                                reads,
+                                part_reads.as_ref(),
+                            );
+                            let what = format!(
+                                "case {case} {when}, {range:?}, partition {}, shared {}: \
+                                 {predicates:?}",
+                                part.is_some(),
+                                reads.is_some()
+                            );
+                            assert_eq!(sorted(rows), expected, "{what}");
+                            assert_eq!(rows_in_range as usize, in_range, "{what}");
+                        }
+                    }
+                }
+            };
+            let mut raw = RawData::for_metrics(&[METRIC.to_string()], 5_000);
+            early.chunks(17).for_each(|rows| raw.append(rows));
+            check(&raw, &early, "open");
+            raw.seal_through(15_000);
+            check(&raw, &early, "sealed");
+            if let Some(panes) = raw.panes_to_compress_in_blocks_of(METRIC, 15_000, 2) {
+                raw.install_compressed(panes.encode());
+            }
+            check(&raw, &early, "compressed");
+            raw.append(&late);
+            let all = [early, late].concat();
+            check(&raw, &all, "with late rows");
+            raw.seal_through(25_000);
+            check(&raw, &all, "sealed again");
+        }
+        assert!(kept_some > 300 && kept_none > 30, "{kept_some} {kept_none}");
+    }
+
+    /// A filtered read's time over 12M rows of 700,000 series, keeping the
+    /// series of 5 (then 26) of 1,000 `service` values: the shape label
+    /// selection changes are measured with. Median of 3 reads, one
+    /// thread. Run with
+    /// `cargo test --release -p asap-storage-engine --lib bench_filtered_read -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark: 12M rows; run in release with --ignored --nocapture"]
+    fn bench_filtered_read_of_many_series() {
+        const METRIC: &str = "m_bench_filtered";
+        const SERIES: usize = 700_000;
+        const ROWS: usize = 12_000_000;
+        const SERVICES: usize = 1_000;
+        let schema = Arc::new(Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain("service", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        ));
+        let interning = std::time::Instant::now();
+        let series: Vec<&'static Series> = (0..SERIES)
+            .map(|i| {
+                intern_pairs(&[
+                    ("__name__", METRIC.to_string()),
+                    ("env", format!("env-{}", i % 3)),
+                    ("instance", format!("host-{i}")),
+                    ("job", format!("job-{}", i % 20)),
+                    ("region", format!("region-{}", i % 8)),
+                    ("service", format!("svc-{}", i % SERVICES)),
+                ])
+            })
+            .collect();
+        println!(
+            "interned {SERIES} series in {:.0} ms",
+            interning.elapsed().as_secs_f64() * 1e3
+        );
+        let mut raw = RawData::for_metrics(&[METRIC.to_string()], 5_000);
+        // One row of every series each 10 s (one pane in two), sent in
+        // requests of 100,000 rows.
+        let mut sent = 0;
+        let mut step = 0;
+        while sent < ROWS {
+            let count = SERIES.min(ROWS - sent);
+            let rows: Vec<RawSample> = series[..count]
+                .iter()
+                .map(|labels| RawSample {
+                    labels,
+                    timestamp_ms: step * 10_000 + 1,
+                    value: step as f64,
+                })
+                .collect();
+            rows.chunks(100_000).for_each(|request| raw.append(request));
+            sent += count;
+            step += 1;
+        }
+        raw.seal_through(step * 10_000);
+        for values in [5, 26] {
+            let texts: Vec<String> = (0..values).map(|v| format!("svc-{}", v * 37)).collect();
+            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let predicates = [label_in(2, &refs, false)];
+            let request = RawDataRequest {
+                time_range_ms: None,
+                schema: &schema,
+                predicates: &predicates,
+            };
+            let mut millis = Vec::new();
+            let mut returned = 0;
+            for _ in 0..3 {
+                let started = std::time::Instant::now();
+                let batches = raw.read(METRIC, &request, None, None).unwrap();
+                millis.push(started.elapsed().as_secs_f64() * 1e3);
+                returned = batches.iter().map(Batch::num_rows).sum::<usize>();
+            }
+            millis.sort_by(f64::total_cmp);
+            println!(
+                "filtered read: {ROWS} rows, {SERIES} series, {values} values, 1 thread: \
+                 median {:.1} ms of {millis:.1?}, {returned} rows returned",
+                millis[1]
+            );
+        }
+    }
+
     /// An ingestion run's part of the series and the label selection
     /// compose: the rows of the part's series that the predicates select.
     #[test]
