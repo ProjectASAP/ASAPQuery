@@ -30,6 +30,7 @@ members = [
     "crates/core/planner/asap-planner",
     "crates/core/planner/asap-planner-cli",
     "crates/core/planner/asap-planner-integration-tests",
+    "crates/core/planner/asap-source-pushdown",
     "crates/core/planner/asap-sql-function-catalog",
     "crates/core/planner/asap-stage0-memo",
     "crates/core/planner/asap-stage1-pass1-per-computation-candidates",
