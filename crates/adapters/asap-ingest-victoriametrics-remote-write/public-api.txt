@@ -1,0 +1,7 @@
+pub mod asap_ingest_victoriametrics_remote_write
+pub enum asap_ingest_victoriametrics_remote_write::VictoriaMetricsRemoteWriteError
+pub asap_ingest_victoriametrics_remote_write::VictoriaMetricsRemoteWriteError::RemoteWrite(asap_ingest_prometheus_remote_write::RemoteWriteError)
+pub asap_ingest_victoriametrics_remote_write::VictoriaMetricsRemoteWriteError::Zstd(alloc::string::String)
+pub fn asap_ingest_victoriametrics_remote_write::decode_samples(&[u8], &asap_ingest_prometheus_remote_write::Limits) -> core::result::Result<alloc::vec::Vec<asap_storage_engine::store::RawSample>, asap_ingest_victoriametrics_remote_write::VictoriaMetricsRemoteWriteError>
+pub fn asap_ingest_victoriametrics_remote_write::encode(&asap_ingest_prometheus_remote_write::WriteRequest) -> alloc::vec::Vec<u8>
+pub fn asap_ingest_victoriametrics_remote_write::router(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_prometheus_remote_write::Limits) -> axum::routing::Router

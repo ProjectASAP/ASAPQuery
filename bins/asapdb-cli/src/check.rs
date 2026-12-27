@@ -1,7 +1,7 @@
 //! `asapdb-cli check`: whether the server starts with a command line, offline.
 
-use data_plane_server::server_args::ServerArgs;
-use data_plane_server::startup::check;
+use asap_data_plane_server::server_args::ServerArgs;
+use asap_data_plane_server::startup::check;
 
 /// Check, without starting a server, whether `asapdb-server` starts with
 /// these flags: the server's own flags, so its exact command line works

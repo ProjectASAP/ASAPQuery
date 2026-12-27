@@ -1,0 +1,11 @@
+pub mod asap_query_prometheus_http
+pub struct asap_query_prometheus_http::PrometheusHttpFallback
+impl asap_query_prometheus_http::PrometheusHttpFallback
+pub fn asap_query_prometheus_http::PrometheusHttpFallback::new(&str, core::time::Duration) -> Self
+pub fn asap_query_prometheus_http::PrometheusHttpFallback::with_base_url(self, &str) -> Self
+pub fn asap_query_prometheus_http::PrometheusHttpFallback::with_timeout(self, core::time::Duration) -> Self
+impl asap_query_engine::fallback::FallbackClient for asap_query_prometheus_http::PrometheusHttpFallback
+pub fn asap_query_prometheus_http::PrometheusHttpFallback::execute<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 asap_query_engine::request::QueryRequest, &'life2 [(alloc::string::String, alloc::string::String)]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<asap_query_engine::fallback::FallbackResponse, asap_query_engine::fallback::FallbackError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn asap_query_prometheus_http::bad_data(&str) -> serde_json::value::Value
+pub fn asap_query_prometheus_http::range_response_body(&[(i64, asap_query_engine::result::Answer)]) -> core::result::Result<alloc::vec::Vec<u8>, serde_json::error::Error>
+pub fn asap_query_prometheus_http::router(alloc::rcs::arc::Arc<asap_query_engine::dispatcher::QueryEngine>, asap_query_prometheus_http::PrometheusHttpFallback, bool) -> axum::routing::Router

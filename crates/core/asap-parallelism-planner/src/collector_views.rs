@@ -1,0 +1,586 @@
+//! Which part of the installed plan the collector runs
+//! (docs/design/collector-sketch-ingest.md, §1 and §2): the collector's
+//! declared capabilities ([`CollectorCapabilities`], the shared collector
+//! contract crate's), the bottom-up rule
+//! that assigns plan nodes to it ([`collector_sub_dag`]), and the
+//! collector-views file both the collector and the data plane load
+//! ([`asap_collector_contract::views_file::CollectorViewsFile`]).
+//!
+//! A node is assigned to the collector if and only if (e) its states do not
+//! depend on the order of their samples, (a) its operator and arguments are
+//! within the capabilities, (b) every input is assigned (a raw `Scan` is
+//! assigned by (a) alone), (c) it runs at ingestion, and (d) it is correct
+//! on one collector instance's partition of the series; the rules are
+//! checked in that order. The
+//! assigned nodes whose output leaves the collector (the producers of cut
+//! edges) are the sub-DAG's roots: a `Scan` among them is the raw path, any
+//! other must be a materialized view, or it and every assigned node above it
+//! are unassigned, until each is a `Scan` or a view.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use asap_collector_contract::views_file::CollectorViewsFile;
+use asap_planner::{
+    ExecutionTiming, InstallablePlan, InstallablePlanError, PhysicalASAPDAG, PhysicalASAPNodeId,
+    INSTALLABLE_PLAN_WIRE_VERSION,
+};
+use asap_types::ir::operator::arguments::{Reduction, Source};
+use asap_types::ir::operator::kind::OperatorKind;
+use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
+use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
+use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
+use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
+
+use asap_collector_contract::capabilities::{
+    CollectorCapabilities, CollectorSummary, PartitionedBy, ReductionKind, SourceKind,
+    SummaryInputKind,
+};
+
+/// Why a node is not on the collector, for the command's report.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotOnCollector {
+    /// Rule (a), with what is outside the capabilities.
+    NotInCapabilities(String),
+    /// Rule (b).
+    InputNotOnCollector,
+    /// Rule (c).
+    NotAtIngestion,
+    /// Rule (d).
+    NotLocalToPartition,
+    /// v1: a node whose output leaves the collector (a sub-DAG root) that
+    /// is not a materialized view, or a node above one.
+    RootNotAView,
+    /// Rule (e): its states depend on the order of their samples (a
+    /// counter's, an instant rate's), so the backend computes its windows
+    /// again from raw samples when late ones come, whatever the
+    /// capabilities declare.
+    OrderSensitive,
+}
+
+/// The installed plan's collector sub-DAG, as the collector-views file
+/// carries it, and why each other node is not on the collector (in node
+/// order; the first rule it fails, in the order (e), (a)–(d)). The file's
+/// `promote_resource_attributes` is empty: the caller sets the resource
+/// attributes both the collector and the data plane's OTLP path make
+/// labels. Errs for a plan
+/// whose views do not derive, or whose cut does not stand as a DAG of its
+/// own.
+pub fn collector_sub_dag(
+    plan: &InstallablePlan,
+    capabilities: &CollectorCapabilities,
+) -> Result<
+    (
+        CollectorViewsFile,
+        Vec<(PhysicalASAPNodeId, NotOnCollector)>,
+    ),
+    InstallablePlanError,
+> {
+    let dag = &plan.dag;
+    let index = Index::new(dag);
+    let views: BTreeSet<PhysicalASAPNodeId> = plan
+        .materialized_views()?
+        .into_iter()
+        .map(|view| view.node_id)
+        .collect();
+    let mut assigned: BTreeSet<PhysicalASAPNodeId> = BTreeSet::new();
+    let mut reasons: BTreeMap<PhysicalASAPNodeId, NotOnCollector> = BTreeMap::new();
+    for &id in &index.bottom_up {
+        let node = index.nodes[&id];
+        let reason = asap_common::holds_order_sensitive_state(&node.output_schema)
+            .then_some(NotOnCollector::OrderSensitive)
+            .or_else(|| {
+                within_capabilities(node, &index, capabilities)
+                    .err()
+                    .map(NotOnCollector::NotInCapabilities)
+            })
+            .or_else(|| {
+                (!index
+                    .inputs(id)
+                    .iter()
+                    .all(|input| assigned.contains(input)))
+                .then_some(NotOnCollector::InputNotOnCollector)
+            })
+            .or_else(|| {
+                (node.output_state.timing != ExecutionTiming::IngestionTime)
+                    .then_some(NotOnCollector::NotAtIngestion)
+            })
+            .or_else(|| {
+                (!local_to_partition(node, &index, &capabilities.placement.partitioned_by))
+                    .then_some(NotOnCollector::NotLocalToPartition)
+            });
+        match reason {
+            Some(reason) => {
+                reasons.insert(id, reason);
+            }
+            None => {
+                assigned.insert(id);
+            }
+        }
+    }
+    // v1: every sub-DAG root that is not a `Scan` must be a view; otherwise it
+    // and every assigned node above it go back to the backend.
+    loop {
+        let bad = assigned.iter().copied().find(|&id| {
+            !index.is_scan(id) && index.is_sub_dag_root(id, &assigned) && !views.contains(&id)
+        });
+        let Some(bad) = bad else { break };
+        for id in index.above(bad) {
+            if assigned.remove(&id) {
+                reasons.insert(id, NotOnCollector::RootNotAView);
+            }
+        }
+    }
+    let roots: Vec<PhysicalASAPNodeId> = assigned
+        .iter()
+        .copied()
+        .filter(|&id| !index.is_scan(id) && index.is_sub_dag_root(id, &assigned))
+        .collect();
+    // The sub-DAG: the assigned nodes other than `Scan`s, and the `Scan`s
+    // that feed one.
+    let on_collector: BTreeSet<PhysicalASAPNodeId> = assigned
+        .iter()
+        .copied()
+        .filter(|&id| {
+            !index.is_scan(id)
+                || index
+                    .consumers(id)
+                    .iter()
+                    .any(|c| assigned.contains(c) && !index.is_scan(*c))
+        })
+        .collect();
+    let sub_dag = PhysicalASAPDAG {
+        nodes: dag
+            .nodes
+            .iter()
+            .filter(|node| on_collector.contains(&node.id))
+            .cloned()
+            .collect(),
+        edges: dag
+            .edges
+            .iter()
+            .filter(|edge| {
+                on_collector.contains(&edge.producer) && on_collector.contains(&edge.consumer)
+            })
+            .cloned()
+            .collect(),
+        roots,
+        scalar_roots: Vec::new(),
+    };
+    // A metric is still read raw when one of its `Scan`s feeds a node off
+    // the collector (or is a root), or runs at query time.
+    let mut backend_reads_raw: BTreeMap<String, bool> = BTreeMap::new();
+    for node in &dag.nodes {
+        if let Operator::NonASAP(NonASAPOp::Scan {
+            source: Source::TimeSeries { metric },
+            ..
+        }) = &node.payload
+        {
+            let read_here = node.output_state.timing != ExecutionTiming::IngestionTime
+                || !assigned.contains(&node.id)
+                || index.roots.contains(&node.id)
+                || index
+                    .consumers(node.id)
+                    .iter()
+                    .any(|c| !on_collector.contains(c));
+            *backend_reads_raw.entry(metric.clone()).or_default() |= read_here;
+        }
+    }
+    if !sub_dag.roots.is_empty() {
+        // The collector loads it into the planner's types: check that its
+        // views derive.
+        sub_dag
+            .materialized_views()
+            .map_err(InstallablePlanError::from)?;
+    }
+    let file = CollectorViewsFile {
+        installable_plan_wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
+        plan_id: dag.plan_id(),
+        backend_reads_raw,
+        window_close_delay_ms: capabilities.window_close_delay_ms,
+        promote_resource_attributes: Vec::new(),
+        dag: sub_dag,
+    };
+    Ok((file, reasons.into_iter().collect()))
+}
+
+/// The DAG's nodes by id, each node's inputs and consumers, and the nodes
+/// in bottom-up order (every input before its consumers).
+struct Index<'a> {
+    nodes: HashMap<PhysicalASAPNodeId, &'a PhysicalASAPDAGNode>,
+    inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
+    consumers: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
+    bottom_up: Vec<PhysicalASAPNodeId>,
+    /// The query roots, operator and scalar: their outputs leave the DAG.
+    roots: BTreeSet<PhysicalASAPNodeId>,
+}
+
+impl<'a> Index<'a> {
+    fn new(dag: &'a PhysicalASAPDAG) -> Self {
+        let mut inputs: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
+        let mut consumers: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = HashMap::new();
+        for edge in &dag.edges {
+            inputs.entry(edge.consumer).or_default().push(edge.producer);
+            consumers
+                .entry(edge.producer)
+                .or_default()
+                .push(edge.consumer);
+        }
+        // Depth-first postorder over the inputs: a valid DAG has no cycle.
+        let mut bottom_up = Vec::with_capacity(dag.nodes.len());
+        let mut placed = BTreeSet::new();
+        fn visit(
+            id: PhysicalASAPNodeId,
+            inputs: &HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>>,
+            placed: &mut BTreeSet<PhysicalASAPNodeId>,
+            order: &mut Vec<PhysicalASAPNodeId>,
+        ) {
+            if !placed.insert(id) {
+                return;
+            }
+            for &input in inputs.get(&id).into_iter().flatten() {
+                visit(input, inputs, placed, order);
+            }
+            order.push(id);
+        }
+        for node in &dag.nodes {
+            visit(node.id, &inputs, &mut placed, &mut bottom_up);
+        }
+        let roots = dag
+            .roots
+            .iter()
+            .copied()
+            .chain(
+                dag.scalar_roots
+                    .iter()
+                    .flat_map(|(_, expr)| expr.operator_refs())
+                    .copied(),
+            )
+            .collect();
+        Self {
+            nodes: dag.nodes.iter().map(|node| (node.id, node)).collect(),
+            inputs,
+            consumers,
+            bottom_up,
+            roots,
+        }
+    }
+
+    fn inputs(&self, id: PhysicalASAPNodeId) -> &[PhysicalASAPNodeId] {
+        self.inputs.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    fn consumers(&self, id: PhysicalASAPNodeId) -> &[PhysicalASAPNodeId] {
+        self.consumers.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    fn is_scan(&self, id: PhysicalASAPNodeId) -> bool {
+        matches!(
+            self.nodes[&id].payload,
+            Operator::NonASAP(NonASAPOp::Scan { .. })
+        )
+    }
+
+    /// Whether assigned node `id`'s output leaves the collector, so it is a
+    /// root of the collector sub-DAG: a consumer is not assigned, or it is a
+    /// query root.
+    fn is_sub_dag_root(
+        &self,
+        id: PhysicalASAPNodeId,
+        assigned: &BTreeSet<PhysicalASAPNodeId>,
+    ) -> bool {
+        self.roots.contains(&id) || self.consumers(id).iter().any(|c| !assigned.contains(c))
+    }
+
+    /// `id` and every node above it.
+    fn above(&self, id: PhysicalASAPNodeId) -> BTreeSet<PhysicalASAPNodeId> {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            if seen.insert(id) {
+                pending.extend_from_slice(self.consumers(id));
+            }
+        }
+        seen
+    }
+
+    /// The output column names of node `id`.
+    fn column_names(&self, id: PhysicalASAPNodeId) -> Vec<&str> {
+        self.nodes[&id]
+            .output_schema
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect()
+    }
+}
+
+/// Rule (a): `node`'s operator is listed, with its arguments within that
+/// entry's limits and `predicate_ops`, any sketch it builds or reads
+/// within `executor.supported_summaries`, and any exact accumulator it
+/// builds in `exact_accumulators` ([`within_exact`]). `Err` names what is
+/// not.
+fn within_capabilities(
+    node: &PhysicalASAPDAGNode,
+    index: &Index,
+    capabilities: &CollectorCapabilities,
+) -> Result<(), String> {
+    let kind = OperatorKind::of(&node.payload);
+    let operator = capabilities
+        .operator(kind)
+        .ok_or_else(|| format!("operator {kind:?}"))?;
+    let predicate = |predicate: &ScalarExpr<PhysicalASAPNodeId>| {
+        literal_comparisons_only(predicate, &capabilities.predicate_ops)
+    };
+    let reduction = |reduction: &Reduction| {
+        let listed = ReductionKind::of(reduction);
+        if operator.reductions.contains(&listed) {
+            Ok(())
+        } else {
+            Err(format!("reduction {listed:?} of {kind:?}"))
+        }
+    };
+    match &node.payload {
+        Operator::NonASAP(NonASAPOp::Scan {
+            source, predicates, ..
+        }) => {
+            let listed = SourceKind::of(source);
+            if !operator.sources.contains(&listed) {
+                return Err(format!("source {listed:?}"));
+            }
+            predicates.iter().try_for_each(|p| predicate(&p.0))
+        }
+        Operator::NonASAP(NonASAPOp::Filter { pred, .. }) => predicate(&pred.0),
+        Operator::ASAP(
+            ASAPOp::SummaryTumblingWindowChain {
+                summary_type,
+                input,
+                reduction: r,
+                filter,
+                ..
+            }
+            | ASAPOp::SummaryAgg {
+                summary_type,
+                input,
+                reduction: r,
+                filter,
+                ..
+            },
+        ) => {
+            reduction(r)?;
+            if let Some(filter) = filter {
+                predicate(&filter.0)?;
+            }
+            within_summaries(summary_type, input, node, capabilities)
+        }
+        Operator::ASAP(ASAPOp::SummaryEstimate {
+            summary_input,
+            query,
+        }) => {
+            let algorithm = index.nodes[summary_input]
+                .output_schema
+                .fields
+                .iter()
+                .find_map(|field| match field.dtype {
+                    FieldDataType::Sketch(algorithm) => Some(algorithm),
+                    _ => None,
+                })
+                .ok_or("an estimate of no sketch")?;
+            let entry = summary_entry(algorithm, capabilities)?;
+            if entry.summary.readouts.contains(&query.kind()) {
+                Ok(())
+            } else {
+                Err(format!("readout {:?} of {algorithm:?}", query.kind()))
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The capabilities' entry of sketch `algorithm`.
+fn summary_entry(
+    algorithm: SketchAlgorithm,
+    capabilities: &CollectorCapabilities,
+) -> Result<&CollectorSummary, String> {
+    capabilities
+        .executor
+        .supported_summaries
+        .iter()
+        .find(|entry| entry.summary.summary_type == algorithm)
+        .ok_or_else(|| format!("summary {algorithm:?}"))
+}
+
+/// A summary build's type, input and θ (`node.parameters`) within the
+/// capabilities' summaries.
+fn within_summaries(
+    summary_type: &FieldDataType,
+    input: &SummaryUpdate,
+    node: &PhysicalASAPDAGNode,
+    capabilities: &CollectorCapabilities,
+) -> Result<(), String> {
+    let algorithm = match summary_type {
+        FieldDataType::Sketch(algorithm) => algorithm,
+        FieldDataType::ExactAggregate(..) => {
+            return within_exact(summary_type, input, capabilities)
+        }
+        _ => return Err(format!("summary {summary_type:?}")),
+    };
+    let entry = summary_entry(*algorithm, capabilities)?;
+    let input_kind = match (&input.item, &input.weight) {
+        (None, SummaryInputExpr::Column(ColumnRef::SampleValue)) => Some(SummaryInputKind::Value),
+        (Some(SummaryInputExpr::Column(ColumnRef::Named(_))), _) => Some(SummaryInputKind::Label),
+        _ => None,
+    };
+    if input_kind != Some(entry.input) {
+        return Err(format!("input {input:?} of {algorithm:?}"));
+    }
+    // θ by parameter name through its serde form, `{"<Algorithm>":
+    // {"<parameter>": value, ..}}`: the planner's `SketchParams` has no
+    // accessor by name.
+    let theta = serde_json::to_value(&node.parameters).map_err(|e| e.to_string())?;
+    let values = theta
+        .as_object()
+        .and_then(|by_algorithm| by_algorithm.values().next())
+        .and_then(serde_json::Value::as_object);
+    for (name, range) in &entry.parameters {
+        let value = values
+            .and_then(|values| values.get(name))
+            .and_then(serde_json::Value::as_f64)
+            .ok_or_else(|| format!("{algorithm:?} without parameter {name}"))?;
+        if !range.contains(value) {
+            return Err(format!("{algorithm:?} {name} = {value}"));
+        }
+    }
+    Ok(())
+}
+
+/// An exact accumulator build within the capabilities: its kind is in
+/// `exact_accumulators` (the one statement of which exact accumulators a
+/// collector builds, and the one check the collector's loader makes too),
+/// and it reads each sample's value (the one input the collector folds
+/// into an exact state).
+fn within_exact(
+    summary_type: &FieldDataType,
+    input: &SummaryUpdate,
+    capabilities: &CollectorCapabilities,
+) -> Result<(), String> {
+    let declared = matches!(
+        summary_type,
+        FieldDataType::ExactAggregate(kind, _) if capabilities.exact_accumulators.contains(kind)
+    );
+    if !declared {
+        return Err(format!(
+            "summary {summary_type:?}, not in exact_accumulators"
+        ));
+    }
+    let reads_sample_value = matches!(
+        input,
+        SummaryUpdate {
+            item: None,
+            weight: SummaryInputExpr::Column(ColumnRef::SampleValue),
+        }
+    );
+    if !reads_sample_value {
+        return Err(format!("input {input:?} of {summary_type:?}"));
+    }
+    Ok(())
+}
+
+/// A predicate the collector evaluates: a conjunction of comparisons of a
+/// column with a `Utf8` literal (a label matcher), each with an op of
+/// `ops`.
+fn literal_comparisons_only<C>(
+    predicate: &ScalarExpr<C>,
+    ops: &[CompareOpKind],
+) -> Result<(), String> {
+    match predicate {
+        ScalarExpr::BoolAnd(all) => all
+            .iter()
+            .try_for_each(|part| literal_comparisons_only(part, ops)),
+        ScalarExpr::Compare {
+            left, op, right, ..
+        } => match (&**left, &**right) {
+            (ScalarExpr::Column(_), ScalarExpr::Literal(ScalarValue::Utf8(_)))
+            | (ScalarExpr::Literal(ScalarValue::Utf8(_)), ScalarExpr::Column(_))
+                if ops.contains(op) =>
+            {
+                Ok(())
+            }
+            _ => Err(format!("predicate op {op:?}")),
+        },
+        _ => Err("a predicate that is not a conjunction of label comparisons".into()),
+    }
+}
+
+/// Rule (d): whether `node` is correct on one instance's series, as
+/// `partitioned_by` places them. Operators that keep each series' rows to
+/// that series are; one grouping series into groups `G` only when each
+/// group is on one instance (`{"labels": L}` with `L ⊆ G`); any other
+/// operator (joins, binary operators, sorting, limits, populations, ...)
+/// is not.
+fn local_to_partition(
+    node: &PhysicalASAPDAGNode,
+    index: &Index,
+    partitioned_by: &PartitionedBy,
+) -> bool {
+    // The input grouped and the group keys' column indexes in it.
+    let (child, keys, without): (PhysicalASAPNodeId, Vec<usize>, bool) = match &node.payload {
+        Operator::NonASAP(
+            NonASAPOp::Scan { .. }
+            | NonASAPOp::Filter { .. }
+            | NonASAPOp::Project { .. }
+            | NonASAPOp::TimeRange { .. }
+            | NonASAPOp::TimeShift { .. }
+            | NonASAPOp::TimeRangeCover { .. },
+        )
+        | Operator::ASAP(
+            ASAPOp::SummaryEstimate { .. }
+            | ASAPOp::FinalizeExactAccumulator { .. }
+            | ASAPOp::SummaryMergeWindows { .. }
+            | ASAPOp::SummaryMerge { group_by: None, .. },
+        ) => return true,
+        // A grouping still to be chosen (a free variable) may not be local.
+        Operator::NonASAP(NonASAPOp::Aggregate {
+            reduction, child, ..
+        }) => match reduction.value() {
+            None => return false,
+            Some(Reduction::PerEntity) => return true,
+            Some(Reduction::Reduce(keys)) => (*child, keys.keys().to_vec(), keys.is_without()),
+        },
+        Operator::ASAP(
+            ASAPOp::SummaryTumblingWindowChain {
+                reduction, child, ..
+            }
+            | ASAPOp::SummaryAgg {
+                reduction, child, ..
+            },
+        ) => match reduction {
+            Reduction::PerEntity => return true,
+            Reduction::Reduce(keys) => (*child, keys.keys().to_vec(), keys.is_without()),
+        },
+        Operator::ASAP(ASAPOp::SummaryMerge {
+            children,
+            group_by: Some(keys),
+        }) => match children.as_slice() {
+            [child] => (*child, keys.clone(), false),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let PartitionedBy::Labels(labels) = partitioned_by else {
+        return false;
+    };
+    let columns = index.column_names(child);
+    let named: BTreeSet<&str> = keys
+        .iter()
+        .filter_map(|&column| columns.get(column).copied())
+        .collect();
+    labels.iter().all(|label| {
+        let in_keys = named.contains(label.as_str());
+        if without {
+            columns.contains(&label.as_str()) && !in_keys
+        } else {
+            in_keys
+        }
+    })
+}
