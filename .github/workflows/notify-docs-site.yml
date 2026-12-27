@@ -1,8 +1,8 @@
 name: Notify docs site
 
-# The website (ProjectASAP/ProjectASAP.github.io) copies docs/user-guide,
-# docs/cli-reference, docs/api-reference and docs/developer-guide from this
-# repo at build time. This tells it to rebuild when docs/ changes on main.
+# The website (ProjectASAP/ProjectASAP.github.io) copies the guides under
+# docs/ from this repo (ProjectASAP/ASAPQuery) at build time. This tells it
+# to rebuild when docs/ changes on main.
 # The website also rebuilds daily, so a missing token only delays updates.
 
 on:
@@ -18,7 +18,7 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
-      - name: Send backend-docs-updated to the docs site
+      - name: Send docs-updated to the docs site
         env:
           DISPATCH_TOKEN: ${{ secrets.DOCS_SITE_DISPATCH_TOKEN }}
         run: |
@@ -31,4 +31,4 @@ jobs:
             -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/ProjectASAP/ProjectASAP.github.io/dispatches \
-            -d "{\"event_type\":\"backend-docs-updated\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}"
+            -d "{\"event_type\":\"docs-updated\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}"
