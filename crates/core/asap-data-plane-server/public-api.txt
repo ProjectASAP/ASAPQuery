@@ -170,6 +170,7 @@ pub fn asap_data_plane_server::DataPlane::new(alloc::string::String, alloc::stri
 pub fn asap_data_plane_server::DataPlane::otlp_limits(&self) -> asap_ingest_otlp::Limits
 pub fn asap_data_plane_server::DataPlane::stop(&self)
 pub fn asap_data_plane_server::DataPlane::stop_and_wait(self, core::time::Duration) -> bool
+pub fn asap_data_plane_server::DataPlane::wait_for_engine(&self, core::time::Duration) -> bool
 pub fn asap_data_plane_server::DataPlane::with_clickhouse_fallback(self, asap_query_clickhouse_http::fallback::ClickHouseHttpFallback) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::with_forward_timeout(self, core::time::Duration) -> Self
 pub fn asap_data_plane_server::DataPlane::with_options(alloc::string::String, alloc::string::String, asap_data_plane_server::engine::EngineOptions) -> anyhow::Result<Self>

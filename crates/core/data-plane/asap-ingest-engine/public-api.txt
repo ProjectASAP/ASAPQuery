@@ -42,7 +42,7 @@ pub struct asap_ingest_engine::EngineThreads
 impl asap_ingest_engine::EngineThreads
 pub fn asap_ingest_engine::EngineThreads::handle(&self) -> &asap_ingest_engine::InstalledPrecompute
 pub fn asap_ingest_engine::EngineThreads::stop(&self)
-pub fn asap_ingest_engine::EngineThreads::stop_and_wait(self, core::time::Duration) -> bool
+pub fn asap_ingest_engine::EngineThreads::stop_and_wait(&self, core::time::Duration) -> bool
 impl core::ops::drop::Drop for asap_ingest_engine::EngineThreads
 pub fn asap_ingest_engine::EngineThreads::drop(&mut self)
 pub struct asap_ingest_engine::IngestEngine

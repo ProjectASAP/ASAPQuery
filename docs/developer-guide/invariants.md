@@ -66,10 +66,10 @@ The data plane follows the rule like this:
 - The owner's stop reaches every thread. The query workers' owner sends
   each worker a stop, queued behind the queries sent before; a query sent
   later is answered with an error once the workers are gone. The
-  forwarder's owner ends the `raw-forward` thread's runtime, which
-  abandons the bodies still queued or in flight. The engine's owner stops
-  the `ingest`
-  coordinator, which tells each shard to stop (a shard does not wait for
+  forwarder's owner stops the handles taking bodies, lets the workers try
+  each queued body once until its deadline, then ends the `raw-forward`
+  thread's runtime, abandoning (and counting) what is left. The engine's
+  owner stops the `ingest` coordinator, which tells each shard to stop (a shard does not wait for
   its channel to close, since handles hold senders to it). The other
   threads exit by channel closure, cascading from that stop: `raw-compress`
   once the shards are gone, the precompute committer once the coordinator
@@ -79,17 +79,15 @@ The data plane follows the rule like this:
   of these channels.
 - Dropping the owner stops the threads without waiting, because the drop may
   run on a thread that serves requests. A caller that needs the view
-  directory left alone, for example to remove or reopen it, or the query
-  workers and the forwarder gone, calls `DataPlane::stop_and_wait`. It
-  first waits for the precompute committer, which exits after the persist
-  threads have written, synced and exited, so nothing writes the directory
-  afterwards; queries are still answered meanwhile. Then it stops the
-  query workers and the forwarder and waits until each has exited. It does
-  not wait for the engine's other threads, which write no view files and
-  exit shortly after. It takes the owner, so nothing writes to the engine
-  afterwards.
-- `DataPlane::stop` stops only the engine, so a shutting-down server keeps
-  answering queries while the engine writes its backlog.
+  directory left alone, or the query workers and the forwarder gone, calls
+  `DataPlane::stop_and_wait`: within one deadline it waits for the engine
+  (the precompute committer exits after the persist threads have written,
+  synced and exited), then for the query workers, then for the forwarder.
+  It takes the owner, so nothing writes to the engine afterwards.
+- `DataPlane::stop` and `DataPlane::wait_for_engine` stop only the engine.
+  `asapdb-server` waits for the engine, then lets its servers finish the
+  requests in flight, and only then stops the query workers and the
+  forwarder.
 - A clean stop is reported only after the running flag clears, so right
   after `stop_and_wait` returns true, `is_running()` is false.
 - The routes (`asap_data_plane_server::router`) and background tasks get handles,

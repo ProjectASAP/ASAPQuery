@@ -45,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(address = %listener.local_addr()?, "listening");
     let app = router(&state);
     // Set once the engine is drained: the servers then finish the requests
-    // in flight and stop.
+    // in flight, with the query workers still running, and stop.
     let (stop_serving, serving_stopped) = tokio::sync::watch::channel(false);
     let stopped = |mut receiver: tokio::sync::watch::Receiver<bool>| async move {
         let _ = receiver.wait_for(|&stop| stop).await;
@@ -61,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
         None => None,
     };
     // The servers and the file task hold handles, not the data plane, which
-    // the shutdown below takes to stop the engine and wait for it.
+    // the shutdown below takes to stop its thread groups and wait for them.
     let grpc = {
         let (ingest, limits, labels) = (
             state.engine.ingest().clone(),
@@ -124,9 +124,12 @@ async fn main() -> anyhow::Result<()> {
         persist_backlog_windows = engine.persist_backlog_windows(),
         "shutdown: writes refused (503); waiting for the refreshed windows to be written"
     );
-    let mut drained = tokio::task::spawn_blocking(move || state.stop_and_wait(timeout));
+    let mut drained = tokio::task::spawn_blocking(move || {
+        let all_written = state.wait_for_engine(timeout);
+        (state, all_written)
+    });
     // The servers keep answering queries while the engine drains.
-    let all_written = tokio::select! {
+    let (state, all_written) = tokio::select! {
         drained = &mut drained => drained?,
         served = &mut serving => {
             served?;
@@ -152,6 +155,17 @@ async fn main() -> anyhow::Result<()> {
             timeout_seconds = args.shutdown_timeout_seconds,
             "shutdown: requests still in flight at the deadline are dropped"
         ),
+    }
+    // The query workers and the forwarder stop only once no request needs
+    // them.
+    let time_left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let threads_stopped =
+        tokio::task::spawn_blocking(move || state.stop_and_wait(time_left)).await?;
+    if !threads_stopped {
+        tracing::warn!(
+            timeout_seconds = args.shutdown_timeout_seconds,
+            "shutdown: the query workers or the raw forwarder did not stop by the deadline"
+        );
     }
     anyhow::ensure!(all_written, "refreshed windows were lost at shutdown");
     Ok(())

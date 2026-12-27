@@ -223,29 +223,30 @@ impl DataPlane {
         self.engine_threads.stop();
     }
 
-    /// Stops all three thread groups and waits, within `timeout` in all:
-    /// first for the engine's precompute committer to exit, after it has
-    /// committed every window queued and the persist threads have written,
-    /// synced and exited ([`EngineThreads::stop_and_wait`]), while queries
-    /// are still answered; then for every `query-N` worker
-    /// ([`QueryThreads::stop_and_wait`]) and the `raw-forward` thread
-    /// ([`RawForwardThread::stop_and_wait`]) to exit. True then: nothing
-    /// writes the view directory any more, so it may be removed or
-    /// reopened, and no query worker or forwarder thread runs, whatever
-    /// handles are still held. False on timeout or a failed thread. It
-    /// does not wait for the other engine threads (ingest, shards,
-    /// precompute workers, the view-cache monitor), which exit on their own
-    /// shortly after and write no view files. It takes the data plane, so
-    /// nothing writes to the engine after it.
+    /// Stops the engine and waits up to `timeout` until nothing writes the
+    /// view directory any more ([`EngineThreads::stop_and_wait`]), while
+    /// queries are still answered and bodies forwarded. A server calls it
+    /// before it stops serving, and [`Self::stop_and_wait`] after.
+    pub fn wait_for_engine(&self, timeout: Duration) -> bool {
+        self.engine_threads.stop_and_wait(timeout)
+    }
+
+    /// Stops and waits for, within one `timeout`, the engine
+    /// ([`Self::wait_for_engine`]), then the query workers
+    /// ([`QueryThreads::stop_and_wait`]), then the forwarder
+    /// ([`RawForwardThread::stop_and_wait`]). True: the view files are
+    /// closed and no `query-N` or `raw-forward` thread runs, whatever
+    /// handles are still held.
     pub fn stop_and_wait(self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let left = || deadline.saturating_duration_since(Instant::now());
-        let engine_stopped = self.engine_threads.stop_and_wait(timeout);
-        let queries_stopped = self.query_threads.stop_and_wait(left());
+        let time_left = || deadline.saturating_duration_since(Instant::now());
+        // The engine first: queries are answered while it drains.
+        let engine_stopped = self.wait_for_engine(timeout);
+        let query_workers_stopped = self.query_threads.stop_and_wait(time_left());
         let forwarder_stopped = self
             .raw_forward_thread
-            .is_none_or(|thread| thread.stop_and_wait(left()));
-        engine_stopped && queries_stopped && forwarder_stopped
+            .is_none_or(|thread| thread.stop_and_wait(time_left()));
+        engine_stopped && query_workers_stopped && forwarder_stopped
     }
 }
 
@@ -260,9 +261,9 @@ struct ServerRoutes {
 /// The data plane's routes: each adapter's router over the engine handle it
 /// needs, and the server's own (status, `/metrics`, the event-time barrier,
 /// readiness). They hold handles only, so `state` must outlive the router:
-/// once it is dropped the engine, the query workers and the forwarder stop,
-/// and the routes still answer but refuse writes (503) and fail planned
-/// queries.
+/// once it is dropped the engine, the query workers and the forwarder stop;
+/// writes are then refused (503) and a planned query that needs a query
+/// worker fails.
 pub fn router(state: &DataPlane) -> Router {
     let ingest = state.engine.ingest();
     let query_engine = state.engine.query_engine();
