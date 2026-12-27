@@ -324,11 +324,8 @@ async fn ddsketch_windows_over_a_gauge_reporting_zero_answer_within_alpha() {
     let (points, windows) = data_samples(8, 1_100, 100, |s, step| {
         (s + 1) as f64 * [0.0, 3.0, 5.0][(step % 3) as usize]
     });
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
-    assert_p99s_within_alpha(&answer(&app, query).await, &windows, 0.05, average);
+    let running = run(&plan, &points).await;
+    assert_p99s_within_alpha(&answer(&running.app, query).await, &windows, 0.05, average);
 }
 
 /// Signed samples (negative, zero and positive) are summarized by the
@@ -364,15 +361,12 @@ async fn ddsketch_windows_over_signed_samples_answer_within_alpha() {
             scale * [-9.0, -8.0, -5.0, -1.0][(step % 4) as usize]
         }
     });
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
+    let running = run(&plan, &points).await;
     let max = |p99s: &[f64]| p99s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     // Accuracy guarantees ignored: the selected sketch's own α bounds it.
     let alpha = ddsketch_alpha(&plan);
     assert!(alpha > 0.0, "a DDSketch plan");
-    assert_p99s_within_alpha(&answer(&app, query).await, &windows, alpha, max);
+    assert_p99s_within_alpha(&answer(&running.app, query).await, &windows, alpha, max);
 }
 
 /// A quantile of few samples interpolates between the two nearest, as
@@ -391,11 +385,8 @@ async fn ddsketch_quantiles_interpolate_between_samples() {
     // first pane after startup is never built).
     let (points, windows) = data_samples(8, 11, 10_000, |s, step| (s + 1) as f64 * step as f64);
     assert!(windows.values().flatten().all(|window| window.len() == 10));
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
-    let answers = answer(&app, query).await;
+    let running = run(&plan, &points).await;
+    let answers = answer(&running.app, query).await;
     assert_eq!(answers.len(), windows.len(), "{answers:?}");
     for (labels, value) in &answers {
         let key = (
@@ -472,10 +463,7 @@ fn topk_workload(query: &str) -> PlanningWorkload {
 async fn topk_answers_carry_the_chosen_series_labels() {
     let query = "topk by (region) (2, sum_over_time(data[1m]))";
     let plan = plan_without_raw_samples(&topk_workload(query), true);
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &topk_samples()).await;
+    let running = run(&plan, &topk_samples()).await;
     let series = |instance: &str, region: &str, service: &str| {
         labels(&[
             ("instance", instance),
@@ -489,7 +477,7 @@ async fn topk_answers_carry_the_chosen_series_labels() {
         (series("w1", "west", "api"), 9.0),
         (series("w2", "west", "web"), 3.0),
     ];
-    let answered = answer(&app, query).await;
+    let answered = answer(&running.app, query).await;
     assert_eq!(answered.len(), expected.len(), "{answered:?}");
     for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
         assert_eq!(labels, want_labels);
@@ -509,11 +497,8 @@ async fn every_topk_form_answers_whole_series() {
         ("bottomk(3, sum_over_time(data[1m]))", 3),
     ] {
         let plan = plan_without_raw_samples(&topk_workload(query), true);
-        let Running {
-            app,
-            data_plane: _data_plane,
-        } = run(&plan, &topk_samples()).await;
-        let answered = answer(&app, query).await;
+        let running = run(&plan, &topk_samples()).await;
+        let answered = answer(&running.app, query).await;
         assert_eq!(answered.len(), expected, "{query}: {answered:?}");
         for (labels, _) in &answered {
             assert!(
@@ -573,11 +558,8 @@ async fn counter_topk_planned_without_guarantees_answers_exactly() {
         ))
         .unwrap();
         let plan = plan_without_raw_samples(&workload, true);
-        let Running {
-            app,
-            data_plane: _data_plane,
-        } = run(&plan, &counter_samples()).await;
-        let answered = answer(&app, &query).await;
+        let running = run(&plan, &counter_samples()).await;
+        let answered = answer(&running.app, &query).await;
         let expected: Vec<(Labels, f64)> = (3..=12)
             .map(|job| {
                 (
@@ -677,12 +659,9 @@ async fn jointly_planned_quantiles_answer_within_alpha() {
         "failure_probability": 0.01, "accuracy_scope": "per_value"}}"#;
     let plan = plan_without_raw_samples(&joint_workload(&queries, accuracy), false);
     let (points, windows) = grouped_series_samples();
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
+    let running = run(&plan, &points).await;
 
-    let per_series = answer(&app, queries[0]).await;
+    let per_series = answer(&running.app, queries[0]).await;
     assert_eq!(per_series.len(), 6, "{per_series:?}");
     for (labels, value) in &per_series {
         let (_, window) = windows.iter().find(|(l, _)| l == labels).unwrap();
@@ -692,7 +671,7 @@ async fn jointly_planned_quantiles_answer_within_alpha() {
             "{labels:?}: {value} vs {exact}"
         );
     }
-    let per_region = answer(&app, queries[1]).await;
+    let per_region = answer(&running.app, queries[1]).await;
     assert_eq!(per_region.len(), 2, "{per_region:?}");
     for (labels, value) in &per_region {
         let p99s: Vec<f64> = windows
@@ -755,11 +734,8 @@ async fn quantile_ratio_of_a_gauge_declared_non_negative_answers_within_bound() 
         .count();
     assert_eq!(ddsketch_builds, 1, "one DDSketch read by both quantiles");
     let (points, windows) = grouped_series_samples();
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
-    let answers = answer(&app, QUANTILE_RATIO).await;
+    let running = run(&plan, &points).await;
+    let answers = answer(&running.app, QUANTILE_RATIO).await;
     assert_eq!(answers.len(), 6, "{answers:?}");
     for (labels, value) in &answers {
         let (_, window) = windows.iter().find(|(l, _)| l == labels).unwrap();
@@ -808,11 +784,8 @@ async fn jointly_planned_fine_and_coarse_sums_answer_exactly() {
     ];
     let plan = plan_without_raw_samples(&joint_workload(&queries, "{}"), false);
     let (points, windows) = grouped_series_samples();
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
-    let fine = answer(&app, queries[0]).await;
+    let running = run(&plan, &points).await;
+    let fine = answer(&running.app, queries[0]).await;
     assert_eq!(fine.len(), 6, "{fine:?}");
     for (labels, value) in &fine {
         let (_, window) = windows.iter().find(|(l, _)| l == labels).unwrap();
@@ -822,7 +795,7 @@ async fn jointly_planned_fine_and_coarse_sums_answer_exactly() {
             "{labels:?}: {value} vs {exact}"
         );
     }
-    let coarse = answer(&app, queries[1]).await;
+    let coarse = answer(&running.app, queries[1]).await;
     assert_eq!(coarse.len(), 2, "{coarse:?}");
     for (labels, value) in &coarse {
         let exact: f64 = windows
@@ -893,12 +866,9 @@ async fn sums_over_two_window_widths_answer_exactly() {
             });
         }
     }
-    let Running {
-        app,
-        data_plane: _data_plane,
-    } = run(&plan, &points).await;
+    let running = run(&plan, &points).await;
     for (query, _, seconds) in queries {
-        let answered = answer(&app, query).await;
+        let answered = answer(&running.app, query).await;
         let values: Vec<f64> = answered.iter().map(|(_, v)| *v).collect();
         assert_eq!(values.len(), 2, "{query}: {answered:?}");
         for (value, want) in values.iter().zip([seconds, 2.0 * seconds]) {
@@ -1284,11 +1254,8 @@ async fn nan_samples_answer_as_prometheus() {
         ))
         .unwrap();
         let plan = plan_without_raw_samples(&workload, false);
-        let Running {
-            app,
-            data_plane: _data_plane,
-        } = run(&plan, &points).await;
-        let answered = answer(&app, query).await;
+        let running = run(&plan, &points).await;
+        let answered = answer(&running.app, query).await;
         assert_eq!(answered.len(), expected.len(), "{query}: {answered:?}");
         for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
             assert_eq!(labels, want_labels, "{query}");
