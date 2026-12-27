@@ -21,8 +21,11 @@ mod sample_times;
 #[cfg(test)]
 mod test_planning;
 
-// The engine, its options, the installed plan's handle and its errors.
-pub use engine::{IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh};
+// The engine, its options, the installed plan's threads (their owner and
+// their handle) and its errors.
+pub use engine::{
+    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PrecomputeThreads, SlowRefresh,
+};
 pub use ingestion::{IngestionOptions, IngestionStats, RawMetrics, WallClock};
 pub use push::MorselBatching;
 // The ingest boundary the ingestion adapters build: samples and the

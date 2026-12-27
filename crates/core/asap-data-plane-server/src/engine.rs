@@ -11,7 +11,7 @@ use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{
-    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
+    IngestEngine, IngestError, IngestOptions, InstalledPrecompute, PrecomputeThreads, SlowRefresh,
 };
 use asap_ingest_engine::{IngestionOptions, IngestionStats, WallClock};
 use asap_planner::ParallelismInputs;
@@ -279,7 +279,12 @@ impl Default for EngineOptions {
     }
 }
 
-/// The installed engines' handles.
+/// The installed engines' handles, for the routes and tasks that send the
+/// engine work and read its state. Cloned freely; no clone can stop the
+/// engine's threads or keep them running: their owner is the
+/// [`crate::DataPlane`] ([`crate::DataPlane::stop`],
+/// [`crate::DataPlane::stop_and_wait`]), and once it is gone writes are
+/// refused with [`IngestError::ShuttingDown`].
 #[derive(Clone)]
 pub struct EngineHandle {
     /// The installed plan's id (its DAG's hash).
@@ -301,9 +306,13 @@ impl EngineHandle {
     }
 
     /// Starts the engine for the plan file `plan_json`, read, checked and
-    /// compiled once, and returns the plan's queries. Fails if the plan is
-    /// invalid or the data plane cannot execute it.
-    pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
+    /// compiled once, and returns a handle, the owner of the engine's
+    /// threads and the plan's queries. Fails if the plan is invalid or the
+    /// data plane cannot execute it.
+    pub(crate) fn spawn(
+        plan_json: String,
+        options: EngineOptions,
+    ) -> anyhow::Result<(Self, PrecomputeThreads, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();
@@ -337,7 +346,7 @@ impl EngineHandle {
         });
         let precompute = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
         let query_engine = Arc::new(QueryEngine::new(options.query(), snapshots));
-        PlanInstaller::new(
+        let threads = PlanInstaller::new(
             precompute.clone(),
             query_engine.clone(),
             options.parallelism_inputs(),
@@ -345,12 +354,12 @@ impl EngineHandle {
         .install(plan)?;
         let handle = Self {
             plan_id,
-            precompute: precompute.installed().expect("installed").clone(),
+            precompute: threads.handle().clone(),
             query: query_engine.installed().expect("installed").clone(),
             query_engine,
             view_tier,
         };
-        Ok((handle, query_texts))
+        Ok((handle, threads, query_texts))
     }
 
     /// The installed plan's id (its DAG's hash).
@@ -512,23 +521,10 @@ impl EngineHandle {
         self.precompute.advance_watermark(barrier_ms).await
     }
 
-    /// Stops ingestion: writes are refused from now on; see
-    /// [`InstalledPrecompute::stop`].
-    pub fn stop(&self) {
-        self.precompute.stop()
-    }
-
     /// Refreshed windows queued for the persist threads and not yet
     /// written.
     pub fn persist_backlog_windows(&self) -> u64 {
         self.precompute.persist_backlog().windows()
-    }
-
-    /// Waits up to `timeout`, after [`Self::stop`], for every committed
-    /// window to be written and synced; see
-    /// [`InstalledPrecompute::wait_stopped`].
-    pub fn wait_stopped(&self, timeout: std::time::Duration) -> bool {
-        self.precompute.wait_stopped(timeout)
     }
 
     /// For tests: marks the engine's threads exited, as a panic would; see
@@ -666,25 +662,27 @@ mod query_engine_tests {
 
     const QUERY: &str = "sum_over_time(data[10s])";
 
-    /// An engine with `plan` installed and samples through 30 s committed.
+    /// An engine with `plan` installed and samples through 30 s committed,
+    /// and the owner of its threads, which stops them when the test drops
+    /// it.
     async fn engine(
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
-    ) -> EngineHandle {
+    ) -> (EngineHandle, asap_ingest_engine::PrecomputeThreads) {
         let plan_json = serde_json::to_string(plan).unwrap();
-        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
+        let (engine, threads, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
         engine
             .ingest()
             .try_ingest(test_support::samples(30_000, 1.0))
             .unwrap();
         engine.advance_watermark(30_000).await.unwrap();
-        engine
+        (engine, threads)
     }
 
     /// A planned query is answered from its views, and its text is matched
     /// trimmed; another text is unmatched, and forwarded without a reason.
     #[tokio::test]
     async fn answers_a_planned_query_and_leaves_others_unmatched() {
-        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let Ok(answer) = query_engine.instant(&format!(" {QUERY} "), 30_000).await else {
             panic!("not answered");
@@ -703,7 +701,7 @@ mod query_engine_tests {
     /// ready; a range with such a step is not ready either.
     #[tokio::test]
     async fn a_window_not_stored_yet_is_not_ready() {
-        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let outcome = query_engine.instant(QUERY, 60_000).await;
         let Err(reason @ NotAnswered::NotReady(_)) = outcome else {
@@ -745,7 +743,7 @@ mod query_engine_tests {
     /// forwarded.
     #[tokio::test]
     async fn a_query_the_engine_cannot_run_is_an_engine_error() {
-        let engine = engine(&unexecutable_plan()).await;
+        let (engine, _threads) = engine(&unexecutable_plan()).await;
         let query_engine = engine.query_engine();
         let outcome = query_engine.instant(QUERY, 30_000).await;
         let Err(reason @ NotAnswered::EngineError(_)) = outcome else {
@@ -799,7 +797,7 @@ mod query_engine_tests {
     /// unmatched.
     #[tokio::test]
     async fn answers_a_query_request_by_language() {
-        let engine = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let request = |language, time_ms| QueryRequest {
             language,

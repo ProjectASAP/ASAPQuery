@@ -43,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(queries = state.queries.len(), "installed plan");
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
-    let app = router(state.clone());
+    let app = router(&state);
     // Set once the engine is drained: the servers then finish the requests
     // in flight and stop.
     let (stop_serving, serving_stopped) = tokio::sync::watch::channel(false);
@@ -60,22 +60,29 @@ async fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
-    let grpc = async {
-        match grpc_listener {
-            Some(listener) => asap_ingest_otlp::serve_grpc(
-                state.engine.ingest().clone(),
-                state.otlp_limits(),
-                state.otlp_label_options.clone(),
-                listener,
-                stopped(serving_stopped.clone()),
-            )
-            .await
-            .map_err(|error| anyhow::anyhow!(error)),
-            None => Ok(()),
+    // The servers and the file task hold handles, not the data plane, which
+    // the shutdown below takes to stop the engine and wait for it.
+    let grpc = {
+        let (ingest, limits, labels) = (
+            state.engine.ingest().clone(),
+            state.otlp_limits(),
+            state.otlp_label_options.clone(),
+        );
+        let stop = stopped(serving_stopped.clone());
+        async move {
+            match grpc_listener {
+                Some(listener) => {
+                    asap_ingest_otlp::serve_grpc(ingest, limits, labels, listener, stop)
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error))
+                }
+                None => Ok(()),
+            }
         }
     };
     let (stop_file, file_stopped) = tokio::sync::watch::channel(false);
-    let file = async {
+    let file_ingest = state.engine.ingest().clone();
+    let file = async move {
         let Some(source) = file_source else {
             return anyhow::Ok(());
         };
@@ -87,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
             () = stopped(file_stopped) => {
                 tracing::info!(path = %path.display(), "shutdown: file ingest stopped");
             }
-            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
+            read = asap_ingest_file::ingest_file(file_ingest, source, advance_watermark) => {
                 tracing::info!(path = %path.display(), rows = read?.rows, "file ingested");
             }
         }
@@ -106,13 +113,13 @@ async fn main() -> anyhow::Result<()> {
     let timeout = Duration::from_secs(args.shutdown_timeout_seconds);
     let deadline = tokio::time::Instant::now() + timeout;
     let _ = stop_file.send(true);
-    state.engine.stop();
+    state.stop();
+    let engine = state.engine.clone();
     tracing::info!(
-        persist_backlog_windows = state.engine.persist_backlog_windows(),
+        persist_backlog_windows = engine.persist_backlog_windows(),
         "shutdown: writes refused (503); waiting for the refreshed windows to be written"
     );
-    let engine = state.clone();
-    let mut drained = tokio::task::spawn_blocking(move || engine.engine.wait_stopped(timeout));
+    let mut drained = tokio::task::spawn_blocking(move || state.stop_and_wait(timeout));
     // The servers keep answering queries while the engine drains.
     let all_written = tokio::select! {
         drained = &mut drained => drained?,
@@ -125,7 +132,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("shutdown: every refreshed window is written and synced");
     } else {
         tracing::error!(
-            persist_backlog_windows = state.engine.persist_backlog_windows(),
+            persist_backlog_windows = engine.persist_backlog_windows(),
             timeout_seconds = args.shutdown_timeout_seconds,
             "shutdown: the refreshed windows were not all written and synced; the ones left are lost"
         );

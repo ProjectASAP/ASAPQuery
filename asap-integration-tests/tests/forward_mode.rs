@@ -77,7 +77,7 @@ fn data_plane(raw_store: Option<RawForwardOptions>) -> (Router, Arc<DataPlane>) 
         None => state,
     };
     let state = Arc::new(state);
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// What the mock raw store does with a Remote Write body.
@@ -280,7 +280,7 @@ async fn off_behaves_as_before() {
 async fn accepted_writes_reach_the_raw_store_unchanged() {
     let (raw, url) = mock(Answer::Accept).await;
     let (app, state) = data_plane(Some(forward_to(&url)));
-    let (off, _) = data_plane(None);
+    let (off, _off_state) = data_plane(None);
     let bodies = [body(1..=20), body(21..=40)];
     for b in &bodies {
         assert_eq!(write(&app, b.clone()).await, StatusCode::NO_CONTENT);
@@ -324,7 +324,7 @@ async fn accepted_writes_reach_the_raw_store_unchanged() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unplanned_queries_and_other_paths_are_proxied() {
     let (raw, url) = mock(Answer::Accept).await;
-    let (app, _) = data_plane(Some(forward_to(&url)));
+    let (app, _app_state) = data_plane(Some(forward_to(&url)));
     assert_eq!(write(&app, body(1..=40)).await, StatusCode::NO_CONTENT);
     barrier(&app, 40_000).await;
     let (status, headers, _) = get(&app, &planned_query_uri(30)).await;
@@ -526,7 +526,7 @@ async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
         .unwrap()
         .with_raw_forward(forward_to(&url))
         .unwrap();
-    let app = router(Arc::new(state));
+    let app = router(&state);
     let sent = encode(&WriteRequest {
         timeseries: vec![TimeSeries {
             labels: vec![Label {

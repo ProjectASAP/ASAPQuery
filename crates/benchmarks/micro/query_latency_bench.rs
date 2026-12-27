@@ -139,7 +139,7 @@ async fn main() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let labels = |metric: &str, series: usize| -> Vec<Vec<Label>> {
         (0..series)
             .map(|i| {

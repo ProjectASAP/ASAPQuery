@@ -133,16 +133,19 @@ fn options(mode: PrecomputeMode, shards: usize) -> EngineOptions {
 
 /// Installs `plan`; panics if install refuses it.
 fn install(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
+    let state = Arc::new(data_plane(plan, options));
+    (router(&state), state)
+}
+
+/// The data plane installing `plan` with `options`.
+fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> DataPlane {
     let mode = options.precompute_mode;
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap_or_else(|error| panic!("install in {mode:?} mode: {error:#}")),
-    );
-    (router(state.clone()), state)
+    DataPlane::with_options(
+        serde_json::to_string(plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .unwrap_or_else(|error| panic!("install in {mode:?} mode: {error:#}"))
 }
 
 /// Labels of series `i` of `metric`: instance `i{i}`, job `job{i % 4}`.
@@ -386,12 +389,12 @@ async fn one_morsel_reaches_every_view_of_its_source() {
         ("13 views", &o11y, vec!["data"]),
     ] {
         let times: Vec<i64> = (2..=4).map(|m| m * 60_000).collect();
-        let (window, _) = install(plan, options(WINDOW, 4));
+        let (window, _window_state) = install(plan, options(WINDOW, 4));
         write_seconds(&window, &metrics, 64, 0, 240).await;
         barrier(&window, 240_000).await;
         let expected = answers(&window, plan, &times).await;
 
-        let (push, _) = install(plan, options(PUSH, 4));
+        let (push, _push_state) = install(plan, options(PUSH, 4));
         write_seconds(&push, &metrics, 64, 0, 240).await;
         barrier(&push, 240_000).await;
         assert_eq!(answers(&push, plan, &times).await, expected, "{label}");
@@ -639,11 +642,11 @@ async fn non_mergeable_breakers_run_on_one_partition_or_the_window_path() {
     );
 
     let times: Vec<i64> = vec![60_000, 70_000, 80_000];
-    let (window, _) = install(&plan, options(WINDOW, 4));
+    let (window, _window_state) = install(&plan, options(WINDOW, 4));
     write_seconds(&window, &["data"], 64, 0, 80).await;
     barrier(&window, 80_000).await;
     let expected = answers(&window, &plan, &times).await;
-    let (push, _) = install(&plan, options(PUSH, 4));
+    let (push, _push_state) = install(&plan, options(PUSH, 4));
     write_seconds(&push, &["data"], 64, 0, 80).await;
     barrier(&push, 80_000).await;
     assert_eq!(answers(&push, &plan, &times).await, expected);
@@ -767,12 +770,10 @@ async fn windows_commit_in_window_order() {
         1000,
         false,
     );
-    let dir = std::env::temp_dir().join(format!("push-commit-order-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
     for mode in [WINDOW, PUSH] {
-        let _ = std::fs::remove_dir_all(&dir);
+        let mut state = common::TestDataPlane::new();
         let options = EngineOptions {
-            view_dir: Some(dir.clone()),
+            view_dir: Some(state.view_dir().to_path_buf()),
             view_sync_interval_ms: 0,
             slow_refreshes: vec![SlowRefresh {
                 group: None,
@@ -782,7 +783,7 @@ async fn windows_commit_in_window_order() {
             }],
             ..options(mode, 2)
         };
-        let (app, state) = install(&plan, options.clone());
+        let app = router(state.start(data_plane(&plan, options.clone())));
         write_seconds(&app, &["data"], 16, 0, 30).await;
         barrier(&app, 30_000).await;
         let views = stored(&state);
@@ -794,12 +795,10 @@ async fn windows_commit_in_window_order() {
                 "{mode:?}: view {view}: windows in order, window 2 committed before the barrier answered"
             );
         }
-        drop((app, state));
         // Persisted in the same order: a restart loads the same rows.
-        let (_, reloaded) = install(&plan, EngineOptions { ..options });
-        assert_eq!(stored(&reloaded), views, "{mode:?}: persisted order");
+        let reloaded = state.start(data_plane(&plan, options));
+        assert_eq!(stored(reloaded), views, "{mode:?}: persisted order");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// T9. A group that reads another group's views runs once the windows it
@@ -828,7 +827,7 @@ async fn seal_is_exact_under_shard_skew() {
         false,
     );
     let times: Vec<i64> = (3..=12).map(|t| t * 10_000).collect();
-    let (one, _) = install(&plan, options(WINDOW, 1));
+    let (one, _one_state) = install(&plan, options(WINDOW, 1));
     write_seconds(&one, &["data"], 64, 0, 120).await;
     barrier(&one, 120_000).await;
     let expected = answers(&one, &plan, &times).await;
@@ -909,7 +908,7 @@ async fn pushed_pipelines_buffer_no_raw_samples() {
     let metrics = ["lat", "reqs"];
     let one_request_bytes = (SERIES * 20) as f64;
     let plan = plan_workload(&gauges, &common::inputs(false)).unwrap().0;
-    let (app, _) = install(&plan, options(PUSH, 4));
+    let (app, _app_state) = install(&plan, options(PUSH, 4));
     for second in 1..=44i64 {
         assert_eq!(
             post(&app, body(&metrics, 0..SERIES, &[second * 1000])).await,
@@ -932,7 +931,7 @@ async fn pushed_pipelines_buffer_no_raw_samples() {
     let kept = plan_workload(&workload, &common::inputs(true)).unwrap().0;
     let mut raw_bytes = Vec::new();
     for mode in [WINDOW, PUSH] {
-        let (app, _) = install(&kept, options(mode, 4));
+        let (app, _app_state) = install(&kept, options(mode, 4));
         write_seconds(&app, &metrics, SERIES, 0, 44).await;
         raw_bytes.push(metric_sum(&metrics_text(&app).await, "asap_raw_data_bytes", &[]).unwrap());
     }
@@ -962,7 +961,7 @@ async fn late_samples_count_in_the_window_paths_windows() {
         let times: Vec<i64> = (3..=6).map(|t| t * 10_000).collect();
         let mut results = Vec::new();
         for mode in [WINDOW, PUSH] {
-            let (app, _) = install(
+            let (app, _app_state) = install(
                 &plan,
                 EngineOptions {
                     clock: WallClock::stopped(),
@@ -1049,7 +1048,7 @@ async fn order_sensitive_views_leave_the_rest_of_their_group_pushed() {
     let times: Vec<i64> = (3..=6).map(|t| t * 10_000).collect();
     let mut results = Vec::new();
     for mode in [WINDOW, PUSH] {
-        let (app, _) = install(
+        let (app, _app_state) = install(
             &plan,
             EngineOptions {
                 ingestion: IngestionOptions {
@@ -1102,7 +1101,7 @@ async fn backpressure_reaches_remote_write_and_loses_nothing() {
         false,
     );
     let times: Vec<i64> = (3..=12).map(|t| t * 10_000).collect();
-    let (free, _) = install(&plan, options(PUSH, 4));
+    let (free, _free_state) = install(&plan, options(PUSH, 4));
     write_seconds(&free, &["data"], 64, 0, 120).await;
     barrier(&free, 120_000).await;
     let expected = answers(&free, &plan, &times).await;
@@ -1188,7 +1187,7 @@ async fn memory_reservations_wait_then_fail_only_a_lone_window() {
         .map(|s| body(&["data"], 0..2000, &[s * 1000]))
         .collect();
     // Calibration: the open state of one window of 200 and of 2000 series.
-    let (app, _) = install(
+    let (app, _app_state) = install(
         &plan,
         EngineOptions {
             push_batching: per_request(),
@@ -1363,22 +1362,21 @@ async fn a_restart_loads_views_whatever_the_shard_count_or_mode() {
         1000,
         false,
     );
-    let dir = std::env::temp_dir().join(format!("push-restart-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let mut state = common::TestDataPlane::new();
+    let dir = state.view_dir().to_path_buf();
     let at = |mode, shards| EngineOptions {
         view_dir: Some(dir.clone()),
         view_sync_interval_ms: 0,
         ..options(mode, shards)
     };
     let times: Vec<i64> = vec![30_000, 40_000, 50_000, 60_000];
-    let (app, state) = install(&plan, at(PUSH, 4));
+    let app = router(state.start(data_plane(&plan, at(PUSH, 4))));
     write_seconds(&app, &["data"], 64, 0, 60).await;
     barrier(&app, 60_000).await;
     let expected = answers(&app, &plan, &times).await;
     let rows = stored(&state);
-    drop((app, state));
     for (mode, shards) in [(PUSH, 2), (WINDOW, 4)] {
-        let (app, state) = install(&plan, at(mode, shards));
+        let app = router(state.start(data_plane(&plan, at(mode, shards))));
         barrier(&app, 60_000).await;
         assert_eq!(
             answers(&app, &plan, &times).await,
@@ -1392,7 +1390,6 @@ async fn a_restart_loads_views_whatever_the_shard_count_or_mode() {
         );
         assert_eq!(state.engine.stats().windows_refreshed, 0);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ── T18: failures ───────────────────────────────────────────────────────

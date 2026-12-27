@@ -114,7 +114,7 @@ fn data_plane() -> (Arc<DataPlane>, Router) {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     (state, app)
 }
 
@@ -536,7 +536,7 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
         .unwrap()
         .with_otlp_label_options(options),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let body = prost::Message::encode_to_vec(&request);
     let (status, _, _) = post_otlp(&app, "application/x-protobuf", body).await;
     assert_eq!(status, StatusCode::OK);
@@ -627,7 +627,7 @@ async fn otlp_over_grpc_ingests_what_otlp_over_http_ingests() {
     // Six series of 20 delta points each: rejected, in the reply and
     // counted, as over HTTP.
     let delta = otlp_sum(1, 20);
-    let (_, http_app) = data_plane();
+    let (_http_state, http_app) = data_plane();
     let (status, _, http_reply) =
         post_otlp(&http_app, protobuf, prost::Message::encode_to_vec(&delta)).await;
     assert_eq!(status, StatusCode::OK);
@@ -674,7 +674,7 @@ async fn otlp_over_grpc_limits_message_sizes() {
     state.limits.max_compressed_bytes = 64 * 1024;
     state.limits.max_decompressed_bytes = 1024 * 1024;
     let state = Arc::new(state);
-    let app = router(state.clone());
+    let app = router(&state);
     // 8 MiB of one attribute value: about 8 KiB gzipped.
     let mut bomb = otlp_request();
     let Some(Data::Gauge(gauge)) = &mut bomb.resource_metrics[0].scope_metrics[0].metrics[0].data

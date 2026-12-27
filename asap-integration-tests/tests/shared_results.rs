@@ -40,7 +40,7 @@ async fn data_plane(share: bool) -> (Router, Arc<DataPlane>) {
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let timeseries = (0..6)
         .map(|series| TimeSeries {
             labels: [

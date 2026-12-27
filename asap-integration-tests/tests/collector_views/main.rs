@@ -22,7 +22,7 @@ use common::collector_states::{
 };
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -146,7 +146,7 @@ fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<Da
     let plan = serde_json::to_string(plan).unwrap();
     let state =
         Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// The options of a data plane whose collector builds view `node`, with
@@ -170,20 +170,37 @@ fn collector_data_plane(plan: &InstallablePlan, node: usize) -> (Router, Arc<Dat
     data_plane(plan, collector_options(plan, node))
 }
 
-/// [`collector_data_plane`] on `clock`, persisting its views in
-/// `view_dir` when given.
+/// [`collector_data_plane`] on `clock`.
 fn collector_data_plane_on(
     plan: &InstallablePlan,
     node: usize,
     clock: &WallClock,
-    view_dir: Option<&Path>,
 ) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         clock: clock.clone(),
-        view_dir: view_dir.map(Path::to_path_buf),
         ..collector_options(plan, node)
     };
     data_plane(plan, options)
+}
+
+/// [`collector_data_plane_on`], persisting its views in `state`'s view
+/// directory, started in `state` (after the one running there stops):
+/// its routes.
+fn collector_data_plane_in(
+    state: &mut common::TestDataPlane,
+    plan: &InstallablePlan,
+    node: usize,
+    clock: &WallClock,
+) -> Router {
+    let options = EngineOptions {
+        clock: clock.clone(),
+        view_dir: Some(state.view_dir().to_path_buf()),
+        ..collector_options(plan, node)
+    };
+    let plan = serde_json::to_string(plan).unwrap();
+    router(
+        state.start(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap()),
+    )
 }
 
 /// [`collector_data_plane`] installed after a plan whose collector views
@@ -933,7 +950,7 @@ fn data_plane_with_views_file(
         "http://127.0.0.1:1".into(),
         options,
     )?);
-    Ok((router(state.clone()), state))
+    Ok((router(&state), state))
 }
 
 /// The data plane starts with another plan over the view directory of the
@@ -951,7 +968,8 @@ async fn a_restart_with_another_plan_marks_windows_sent_under_the_saved_plans_ke
     let before = views_file_of_another_plan(&installed, "the plan before", alpha * 2.0);
     let old_key = only_match_key(&before);
     assert_ne!(old_key, only_match_key(&installed));
-    let dir = fresh_view_dir("restart-another-plan");
+    let views = common::TestDataPlane::new();
+    let dir = views.view_dir().to_path_buf();
     let first_start_keys = start_then_save(&dir, &before, Ok).unwrap();
     assert_eq!(first_start_keys, []);
     let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
@@ -960,7 +978,6 @@ async fn a_restart_with_another_plan_marks_windows_sent_under_the_saved_plans_ke
     })
     .unwrap();
     assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &old_key).await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Plan A runs. A start with a collector-views file of a third plan C is
@@ -975,7 +992,8 @@ async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
     let plan_a = views_file_of_another_plan(&installed, "plan A", alpha * 2.0);
     let plan_c = views_file_of_another_plan(&installed, "plan C", alpha * 3.0);
     let a_key = only_match_key(&plan_a);
-    let dir = fresh_view_dir("refused-start");
+    let views = common::TestDataPlane::new();
+    let dir = views.view_dir().to_path_buf();
     start_then_save(&dir, &plan_a, Ok).unwrap();
     let refused = start_then_save(&dir, &plan_c, |previous_plan_match_keys| {
         data_plane_with_views_file(&plan, node, &plan_c, previous_plan_match_keys, time_ms)
@@ -991,7 +1009,6 @@ async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
     })
     .unwrap();
     assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &a_key).await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A restart with the same collector views leaves the saved previous
@@ -1008,7 +1025,8 @@ fn a_restart_with_the_same_views_keeps_the_saved_previous_file() {
         window_close_delay_ms: installed.window_close_delay_ms + 1_000,
         ..installed.clone()
     };
-    let dir = fresh_view_dir("restart-same-views");
+    let views = common::TestDataPlane::new();
+    let dir = views.view_dir().to_path_buf();
     start_then_save(&dir, &before, Ok).unwrap();
     let first = start_then_save(&dir, &installed, Ok).unwrap();
     let previous_file = std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap();
@@ -1019,7 +1037,6 @@ fn a_restart_with_the_same_views_keeps_the_saved_previous_file() {
         std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap(),
         previous_file
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// One plan id whose collector views changed (here new collector
@@ -1030,11 +1047,11 @@ fn changed_collector_views_of_one_plan_id_give_the_saved_files_keys() {
     let (plan, _, _, alpha) = plan();
     let installed = collector_views_file(&plan);
     let before = views_file_of_another_plan(&installed, &installed.plan_id, alpha * 2.0);
-    let dir = fresh_view_dir("same-plan-id-new-views");
+    let views = common::TestDataPlane::new();
+    let dir = views.view_dir().to_path_buf();
     start_then_save(&dir, &before, Ok).unwrap();
     let previous_plan_match_keys = start_then_save(&dir, &installed, Ok).unwrap();
     assert_eq!(previous_plan_match_keys, [only_match_key(&before)]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Plan A, then B, then C before the collectors reload: only B's keys are
@@ -1045,13 +1062,13 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
     let plan_c = collector_views_file(&plan);
     let plan_a = views_file_of_another_plan(&plan_c, "plan A", alpha * 2.0);
     let plan_b = views_file_of_another_plan(&plan_c, "plan B", alpha * 3.0);
-    let dir = fresh_view_dir("two-plan-changes");
+    let views = common::TestDataPlane::new();
+    let dir = views.view_dir().to_path_buf();
     start_then_save(&dir, &plan_a, Ok).unwrap();
     start_then_save(&dir, &plan_b, Ok).unwrap();
     let previous_plan_match_keys = start_then_save(&dir, &plan_c, Ok).unwrap();
     assert_ne!(only_match_key(&plan_a), only_match_key(&plan_b));
     assert_eq!(previous_plan_match_keys, [only_match_key(&plan_b)]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Today's collector's capabilities, as `asap-collector --print-capabilities`
@@ -1107,13 +1124,6 @@ fn only_match_key(file: &CollectorViewsFile) -> ViewMatchKey {
     let views = file.views_by_match_key().unwrap();
     assert_eq!(views.len(), 1);
     views[0].0.clone()
-}
-
-/// An empty view directory for the test `name` in this process.
-fn fresh_view_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("asap-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
 }
 
 /// A reinstall removed a view of the kept view's selection whose windows
@@ -1400,7 +1410,7 @@ async fn late_states_with_equal_bytes_both_merge() {
     let whole = samples("a", time_ms - width_ms, time_ms);
 
     // One full holding every sample, the late ones included.
-    let (one_app, _) = collector_data_plane(&plan, node);
+    let (one_app, _one_app_state) = collector_data_plane(&plan, node);
     let mut all = states(alpha, width_ms, time_ms);
     let newest = all
         .iter()
@@ -1479,7 +1489,7 @@ async fn a_gap_leaves_the_window_unanswered() {
     assert!(width_ms <= 10_000, "the newest window is within 10 s");
     let time_ms = query_time_ms();
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock);
     // Windows through 10 s before the newest too, for the earlier query.
     let earlier_ms = time_ms - 10_000;
     let mut emitted = states(alpha, width_ms, earlier_ms);
@@ -1555,7 +1565,7 @@ async fn a_restarted_collector_resynchronizes_with_a_full() {
     // The restarted instance's full is lost: its delta has no base, and
     // its window is incomplete.
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock);
     assert_eq!(
         post(&app, body(&plan, node, width_ms, &before_restart())).await,
         0
@@ -1664,7 +1674,7 @@ async fn a_late_base_answers_as_an_on_time_base() {
     assert!(whole.len() >= 3, "a window of at least three samples");
     let parts = thirds(&whole);
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, state) = collector_data_plane_on(&plan, node, &clock);
     let mut emitted = states(alpha, width_ms, time_ms);
     let newest = emitted
         .iter()
@@ -1696,7 +1706,7 @@ async fn a_corrupt_full_makes_its_window_refused_as_incomplete() {
     let (plan, node, width_ms, alpha) = plan();
     let time_ms = query_time_ms();
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, _state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, _state) = collector_data_plane_on(&plan, node, &clock);
     let mut emitted = states(alpha, width_ms, time_ms);
     let newest = emitted
         .iter()
@@ -1724,11 +1734,9 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
     assert!(width_ms <= 10_000, "the newest window is within 10 s");
     let time_ms = query_time_ms();
     let earlier_ms = time_ms - 10_000;
-    let dir =
-        std::env::temp_dir().join(format!("asap-collector-incomplete-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let mut state = common::TestDataPlane::new();
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    let app = collector_data_plane_in(&mut state, &plan, node, &clock);
     let mut emitted = states(alpha, width_ms, earlier_ms);
     emitted.extend(
         states(alpha, width_ms, time_ms)
@@ -1748,16 +1756,14 @@ async fn an_incomplete_window_stays_incomplete_after_a_restart() {
     assert_ne!(status, StatusCode::OK);
     let (status, _, before) = common::get(&app, &earlier).await;
     assert_eq!(status, StatusCode::OK, "{before}");
-    drop((app, state));
 
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    let app = collector_data_plane_in(&mut state, &plan, node, &clock);
     assert!(metric(&state, "asap_view_windows_loaded_total") > 0.0);
     let (status, _, after) = common::get(&app, &earlier).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(after, before);
     let (status, _, body_text) = common::get(&app, &newest).await;
     assert_ne!(status, StatusCode::OK, "still incomplete: {body_text}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The plan of `quantile_over_time(0.99, data{job="<job>"}[5m])` for both

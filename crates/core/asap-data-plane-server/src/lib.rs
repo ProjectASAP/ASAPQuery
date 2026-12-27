@@ -16,7 +16,7 @@
 //! query requests through the [`asap_query_engine::QueryEngine`] and send what
 //! the plan does not answer to their protocol's server (or refuse it with
 //! `--no-forward`). The plan is installed in one step, the ingest engine
-//! first, then the query engine ([`engine::EngineHandle::spawn`]).
+//! first, then the query engine ([`DataPlane::with_options`]).
 //!
 //! Forward mode (`--raw-store-url`, [`asap_ingest_engine::RawForwarder`]): every accepted Remote
 //! Write request is also delivered to a raw store (VictoriaMetrics), which
@@ -37,7 +37,7 @@ mod test_support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use asap_ingest_engine::IngestError;
+use asap_ingest_engine::{IngestError, PrecomputeThreads};
 use asap_query_clickhouse_http::ClickHouseHttpFallback;
 use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::extract::{RawQuery, State};
@@ -51,10 +51,39 @@ use engine::{EngineHandle, EngineOptions};
 /// default `--query.timeout` of two minutes.
 pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// A data plane: the installed engines and what the routes serve them
+/// with. It owns the engine's threads, which cannot exit on their own (the
+/// ingest coordinator and its shards hold each other's channel senders):
+/// there is one `DataPlane` per engine, it is not `Clone`, and dropping it
+/// stops the threads without waiting ([`Self::stop`]); a caller that needs
+/// the view files closed calls [`Self::stop_and_wait`]. The routes
+/// ([`router`]) and tasks get [`EngineHandle`]s, which cannot stop the
+/// threads or keep them running.
+///
+/// A handle cannot stop the engine:
+///
+/// ```compile_fail
+/// fn stop(engine: &asap_data_plane_server::engine::EngineHandle) {
+///     engine.stop();
+/// }
+/// ```
+///
+/// and there is one owner:
+///
+/// ```compile_fail
+/// use asap_data_plane_server::DataPlane;
+/// fn second_owner(state: DataPlane) -> (DataPlane, DataPlane) {
+///     (state.clone(), state)
+/// }
+/// ```
 pub struct DataPlane {
     /// The installed plan's queries, in root order.
     pub queries: Vec<String>,
+    /// A handle to the engine, cloned into the routes and tasks.
     pub engine: EngineHandle,
+    /// The owner of the engine's threads; dropped with the data plane, it
+    /// stops them.
+    threads: PrecomputeThreads,
     /// The Remote Write request limits; the OTLP routes take the same
     /// sizes ([`Self::otlp_limits`]).
     pub limits: asap_ingest_prometheus_remote_write::Limits,
@@ -92,10 +121,11 @@ impl DataPlane {
         prometheus_url: String,
         options: EngineOptions,
     ) -> anyhow::Result<Self> {
-        let (engine, queries) = EngineHandle::spawn(plan_json, options)?;
+        let (engine, threads, queries) = EngineHandle::spawn(plan_json, options)?;
         Ok(Self {
             queries,
             engine,
+            threads,
             limits: asap_ingest_prometheus_remote_write::Limits::default(),
             otlp_label_options: asap_ingest_otlp::LabelOptions::default(),
             prometheus_fallback: PrometheusHttpFallback::new(
@@ -134,7 +164,7 @@ impl DataPlane {
         if self.engine.query_engine().no_forward() {
             anyhow::bail!("--raw-store-url proxies unplanned queries, which --no-forward refuses");
         }
-        self.prometheus_fallback = self.prometheus_fallback.clone().with_base_url(&options.url);
+        self.prometheus_fallback = self.prometheus_fallback.with_base_url(&options.url);
         self.raw_forward = Some(Arc::new(asap_ingest_engine::RawForwarder::start(options)?));
         Ok(self)
     }
@@ -160,39 +190,60 @@ impl DataPlane {
     /// Bounds each forwarded query by `timeout`, from sending the request to
     /// reading the whole response (default [`DEFAULT_FORWARD_TIMEOUT`]).
     pub fn with_forward_timeout(mut self, timeout: Duration) -> Self {
-        self.prometheus_fallback = self.prometheus_fallback.clone().with_timeout(timeout);
+        self.prometheus_fallback = self.prometheus_fallback.with_timeout(timeout);
         self
+    }
+
+    /// Stops the engine without waiting: samples, collector states and
+    /// barriers are refused (503) from now on, and the threads exit once
+    /// precompute has committed the windows queued, the persist threads
+    /// have written and synced them, and the view-cache monitor has seen
+    /// the stop (within about a second); the view files stay open until
+    /// then ([`PrecomputeThreads::stop`]). Dropping the data plane does
+    /// the same. Queries are still answered.
+    pub fn stop(&self) {
+        self.threads.stop();
+    }
+
+    /// Stops the engine and waits up to `timeout` for its threads to exit.
+    /// True when every committed window was written and synced, so the
+    /// view files are closed and the view directory may be removed or
+    /// reopened; false on timeout or a failed thread
+    /// ([`PrecomputeThreads::stop_and_wait`]). It takes the data plane, so
+    /// nothing writes to the engine after it.
+    pub fn stop_and_wait(self, timeout: Duration) -> bool {
+        self.threads.stop_and_wait(timeout)
     }
 }
 
-impl Drop for DataPlane {
-    /// Stops the engine ([`EngineHandle::stop`]); its threads never exit
-    /// on their own, as each holds a sender of another's channel. Nothing
-    /// waits: the threads exit after the drop returns, once precompute has
-    /// committed the windows queued, the persist threads have written and
-    /// synced them, and the view-cache monitor has seen the engine stop
-    /// (within about a second), so the view files stay open until then. A
-    /// caller that needs them closed (to remove the view directory, say)
-    /// calls [`EngineHandle::stop`] and [`EngineHandle::wait_stopped`]
-    /// before dropping the data plane.
-    fn drop(&mut self) {
-        self.engine.stop();
-    }
+/// What the server's own routes read: handles, not the data plane, so
+/// the routes cannot keep the engine running.
+struct ServerRoutes {
+    queries: Vec<String>,
+    engine: EngineHandle,
+    raw_forward: Option<Arc<asap_ingest_engine::RawForwarder>>,
 }
 
 /// The data plane's routes: each adapter's router over the engine handle it
 /// needs, and the server's own (status, `/metrics`, the event-time barrier,
-/// readiness).
-pub fn router(state: Arc<DataPlane>) -> Router {
+/// readiness). They hold handles only: the routes keep answering after
+/// `state` is dropped, but writes are then refused (503), as the engine has
+/// stopped.
+pub fn router(state: &DataPlane) -> Router {
     let ingest = state.engine.ingest();
     let query_engine = state.engine.query_engine();
     let forward_mode = state.raw_forward.is_some();
+    let server_routes = Arc::new(ServerRoutes {
+        queries: state.queries.clone(),
+        engine: state.engine.clone(),
+        raw_forward: state.raw_forward.clone(),
+    });
     let router = Router::new()
         .route("/api/v1/status/asap", get(status))
         .route("/metrics", get(metrics))
         .route("/api/v1/precompute/watermark", post(watermark))
         .route("/-/ready", get(ready))
-        .with_state(state.clone())
+        .with_state(server_routes)
         .merge(asap_ingest_prometheus_remote_write::router(
             ingest.clone(),
             state.limits.clone(),
@@ -242,7 +293,7 @@ pub fn router(state: Arc<DataPlane>) -> Router {
 /// Answers `{"barrier_ms": B}`, the barrier in force (`T` capped at the wall
 /// clock, or a higher earlier barrier); 400 `bad_data` with the reason when
 /// `time_ms` is missing or not an integer.
-async fn watermark(State(state): State<Arc<DataPlane>>, RawQuery(query): RawQuery) -> Response {
+async fn watermark(State(state): State<Arc<ServerRoutes>>, RawQuery(query): RawQuery) -> Response {
     let time_ms = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(name, _)| name == "time_ms")
         .map(|(_, value)| value.into_owned());
@@ -286,7 +337,7 @@ async fn watermark(State(state): State<Arc<DataPlane>>, RawQuery(query): RawQuer
 
 /// Ready while the engine's ingest and precompute threads run; a stopped
 /// engine never ingests again, so the data plane must be restarted.
-async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
+async fn ready(State(state): State<Arc<ServerRoutes>>) -> StatusCode {
     if state.engine.is_running() {
         StatusCode::OK
     } else {
@@ -298,7 +349,7 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
 /// queries), the watermark (`null` before the first sample), ingestion's
 /// sample and window counters, the samples queued for it, the windows
 /// closed and not yet refreshed, and whether it runs.
-async fn status(State(state): State<Arc<DataPlane>>) -> Response {
+async fn status(State(state): State<Arc<ServerRoutes>>) -> Response {
     let body = serde_json::json!({
         "plan_id": state.engine.plan_id(),
         "queries": state.queries,
@@ -320,7 +371,7 @@ async fn status(State(state): State<Arc<DataPlane>>) -> Response {
 /// thread CPU and wall time, query latency, counters, backlogs, watermark
 /// lag, bytes held and each thread's CPU time
 /// ([`asap_self_instrumentation::render_metrics`]).
-async fn metrics(State(state): State<Arc<DataPlane>>) -> Response {
+async fn metrics(State(state): State<Arc<ServerRoutes>>) -> Response {
     let mut text = state.engine.render_metrics();
     if let Some(forwarder) = &state.raw_forward {
         forwarder.render(&mut text);

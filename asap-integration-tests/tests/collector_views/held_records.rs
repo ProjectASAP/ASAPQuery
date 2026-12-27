@@ -11,8 +11,8 @@ use serde_json::Value;
 use super::common;
 use super::common::collector_states::{body, metric, post, State};
 use super::{
-    answer, close_wait_ms, collector_data_plane_on, fresh_view_dir, plan, plan_for, query_time_ms,
-    record, samples, states, thirds,
+    answer, close_wait_ms, collector_data_plane_in, collector_data_plane_on, plan, plan_for,
+    query_time_ms, record, samples, states, thirds,
 };
 
 /// The width of the plan's wider level of the chain (`SummaryMergeWindows`).
@@ -43,7 +43,7 @@ async fn on_time_answer(
     requests: &[Vec<State>],
 ) -> Value {
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, _state) = collector_data_plane_on(plan, node, &clock, None);
+    let (app, _state) = collector_data_plane_on(plan, node, &clock);
     for states in requests {
         assert_eq!(post(&app, body(plan, node, width_ms, states)).await, 0);
     }
@@ -98,7 +98,7 @@ async fn a_repaired_window_answers_as_on_time_through_the_level_reading_it() {
     .await;
 
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, _state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, _state) = collector_data_plane_on(&plan, node, &clock);
     assert_eq!(post(&app, body(&plan, node, width_ms, &through_w)).await, 0);
     assert_eq!(post(&app, body(&plan, node, width_ms, &[delta])).await, 0);
     clock.set(time_ms + 1_000 + close_wait_ms());
@@ -157,7 +157,7 @@ async fn a_window_committed_with_a_held_record_is_refused_until_its_base_comes()
     let (request, base, expected) =
         window_committed_with_a_held_record(&plan, node, width_ms, alpha, time_ms).await;
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, _state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, _state) = collector_data_plane_on(&plan, node, &clock);
     assert_eq!(post(&app, body(&plan, node, width_ms, &request)).await, 0);
     common::barrier(&app, 0).await;
     let (status, refused) = answer(&app, time_ms).await;
@@ -176,18 +176,16 @@ async fn a_window_committed_with_a_held_record_is_refused_after_a_restart() {
     let time_ms = query_time_ms();
     let (request, _base, _) =
         window_committed_with_a_held_record(&plan, node, width_ms, alpha, time_ms).await;
-    let dir = fresh_view_dir("held-record-restart");
+    let mut state = common::TestDataPlane::new();
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    let app = collector_data_plane_in(&mut state, &plan, node, &clock);
     assert_eq!(post(&app, body(&plan, node, width_ms, &request)).await, 0);
     common::barrier(&app, 0).await;
-    drop((app, state));
 
-    let (app, state) = collector_data_plane_on(&plan, node, &clock, Some(&dir));
+    let app = collector_data_plane_in(&mut state, &plan, node, &clock);
     assert!(metric(&state, "asap_view_windows_loaded_total") > 0.0);
     let (status, answer) = answer(&app, time_ms).await;
     assert_ne!(status, StatusCode::OK, "{answer}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A delta held after its window and the wider level reading it are
@@ -219,7 +217,7 @@ async fn a_record_held_after_its_levels_commit_is_refused_until_its_base_comes()
     let expected = on_time_answer(&plan, node, width_ms, time_ms, &in_order).await;
 
     let clock = WallClock::manual(time_ms + 1_000);
-    let (app, _state) = collector_data_plane_on(&plan, node, &clock, None);
+    let (app, _state) = collector_data_plane_on(&plan, node, &clock);
     assert_eq!(post(&app, body(&plan, node, width_ms, &emitted)).await, 0);
     clock.set(time_ms + 1_000 + close_wait_ms());
     common::barrier(&app, 0).await;

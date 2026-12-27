@@ -240,3 +240,93 @@ pub fn no_forward_options() -> EngineOptions {
         ..EngineOptions::default()
     }
 }
+
+/// How long [`TestDataPlane`] waits for an engine to write its committed
+/// windows and stop.
+#[allow(dead_code)]
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A data plane under test and its temporary view directory: the one way
+/// a test gives a data plane a view directory (`tests/view_dirs.rs` checks
+/// it). The directory is created first ([`Self::view_dir`]); a data plane
+/// built over it runs from [`Self::start`], which first stops the one
+/// running there, if any, and waits for it, so a restart never opens the
+/// files while the earlier engine still writes them. Dropped at the end of the test, it stops the engine,
+/// waits for its threads to write every committed window and exit, then
+/// removes the directory, in that order, so no late write recreates it.
+/// Derefs to the running data plane.
+#[allow(dead_code)]
+pub struct TestDataPlane {
+    data_plane: Option<DataPlane>,
+    /// Taken only by the drop, which removes it.
+    view_dir: Option<tempfile::TempDir>,
+}
+
+#[allow(dead_code)]
+impl TestDataPlane {
+    /// A new empty view directory, with no data plane running yet.
+    pub fn new() -> Self {
+        Self {
+            data_plane: None,
+            view_dir: Some(
+                tempfile::Builder::new()
+                    .prefix("asap-test-views-")
+                    .tempdir()
+                    .unwrap(),
+            ),
+        }
+    }
+
+    /// The view directory, to build a data plane over.
+    pub fn view_dir(&self) -> &Path {
+        self.view_dir.as_ref().expect("the view directory").path()
+    }
+
+    /// Runs `data_plane` (built over [`Self::view_dir`]) until the test
+    /// ends or another starts. The one running before, if any, is stopped
+    /// and waited for first ([`Self::stop_and_wait`]; it must succeed).
+    pub fn start(&mut self, data_plane: DataPlane) -> &DataPlane {
+        if self.data_plane.is_some() {
+            assert!(self.stop_and_wait(), "the data plane did not stop");
+        }
+        self.data_plane.insert(data_plane)
+    }
+
+    /// Stops the running data plane and waits for its threads to exit
+    /// ([`DataPlane::stop_and_wait`]): true when every committed window was
+    /// written and synced. The view directory then holds every file the
+    /// engine wrote, and nothing writes to it any more.
+    pub fn stop_and_wait(&mut self) -> bool {
+        let data_plane = self.data_plane.take().expect("a running data plane");
+        data_plane.stop_and_wait(STOP_TIMEOUT)
+    }
+}
+
+impl std::ops::Deref for TestDataPlane {
+    type Target = DataPlane;
+    fn deref(&self) -> &DataPlane {
+        self.data_plane.as_ref().expect("a running data plane")
+    }
+}
+
+impl Drop for TestDataPlane {
+    fn drop(&mut self) {
+        let stopped = self
+            .data_plane
+            .take()
+            .map(|data_plane| data_plane.stop_and_wait(STOP_TIMEOUT));
+        let view_dir = self.view_dir.take().expect("the view directory");
+        let path = view_dir.path().to_path_buf();
+        let removed = view_dir.close();
+        if std::thread::panicking() {
+            return;
+        }
+        assert_ne!(
+            stopped,
+            Some(false),
+            "the data plane under test did not stop"
+        );
+        removed.unwrap();
+        assert!(!path.exists(), "{} left behind", path.display());
+    }
+}

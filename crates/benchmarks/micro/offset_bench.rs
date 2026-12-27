@@ -84,7 +84,7 @@ async fn main() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     for minute in 0..END_S / 60 {
         let timeseries = (0..series)
             .map(|i| TimeSeries {

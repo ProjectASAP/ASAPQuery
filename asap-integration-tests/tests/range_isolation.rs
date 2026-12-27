@@ -144,14 +144,13 @@ async fn range_requests_do_not_hold_up_instant_queries_or_writes() {
             std::process::exit(101);
         }
     });
-    let dir = std::env::temp_dir().join(format!("range-isolation-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let mut state = common::TestDataPlane::new();
     let options = EngineOptions {
         clock: WallClock::stopped(),
         no_forward: true,
         query_threads: std::env::var("RANGE_ISOLATION_QUERY_THREADS")
             .map_or(8, |n| n.parse().unwrap()),
-        view_dir: Some(dir.clone()),
+        view_dir: Some(state.view_dir().to_path_buf()),
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -159,9 +158,9 @@ async fn range_requests_do_not_hold_up_instant_queries_or_writes() {
         },
         ..EngineOptions::default()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan(), "http://127.0.0.1:1".into(), options).unwrap());
-    let app = router(state.clone());
+    let app = router(
+        state.start(DataPlane::with_options(plan(), "http://127.0.0.1:1".into(), options).unwrap()),
+    );
     // Two hours of samples, a minute per request. Over the second hour a
     // dashboard refreshes the range panel after each minute, as the users
     // do: the result cache then holds every step but the newest, and the
@@ -225,7 +224,6 @@ async fn range_requests_do_not_hold_up_instant_queries_or_writes() {
         ranges.len(),
         median_max(ranges).0
     );
-    let _ = std::fs::remove_dir_all(&dir);
     let _ = done.send(());
     // On two runtime workers, ranges built on them starve everything else;
     // built off them, an instant query or a write waits at most briefly.

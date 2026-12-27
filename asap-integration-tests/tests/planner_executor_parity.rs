@@ -30,7 +30,6 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
@@ -185,15 +184,6 @@ enum Views {
     EveryReadCold,
 }
 
-/// A fresh directory for the view files of one data plane under test,
-/// removed when dropped.
-fn fresh_view_dir() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("asap-parity-views-")
-        .tempdir()
-        .unwrap()
-}
-
 /// The most files this test binary keeps open: 1024, the default soft
 /// limit on many hosts. CI runners allow 65536, which hides a data plane
 /// under test that leaves its files open after its case.
@@ -216,48 +206,19 @@ fn limit_open_files() {
     });
 }
 
-/// A data plane under test: its routes, its state and its view directory.
-/// Dropped at the end of its case, it stops the engine, whose threads
-/// would otherwise keep running with the view files open, drops the routes
-/// and the state, and then removes the view directory.
+/// A data plane under test: its routes, and the data plane with its view
+/// directory ([`common::TestDataPlane`]), which at the end of its case
+/// stops the engine, whose threads would otherwise keep running with the
+/// view files open, waits for them, and then removes the view directory.
 struct DataPlaneUnderTest {
-    app: ManuallyDrop<Router>,
-    state: ManuallyDrop<Arc<DataPlane>>,
-    view_dir: Option<tempfile::TempDir>,
+    app: Router,
+    state: common::TestDataPlane,
 }
 
 impl std::ops::Deref for DataPlaneUnderTest {
     type Target = Router;
     fn deref(&self) -> &Router {
         &self.app
-    }
-}
-
-impl Drop for DataPlaneUnderTest {
-    fn drop(&mut self) {
-        // `wait_stopped` waits only for an engine told to stop.
-        self.state.engine.stop();
-        let stopped = self
-            .state
-            .engine
-            .wait_stopped(std::time::Duration::from_secs(60));
-        // SAFETY: dropped once, here, and not used after.
-        unsafe {
-            ManuallyDrop::drop(&mut self.app);
-            ManuallyDrop::drop(&mut self.state);
-        }
-        let view_dir = self.view_dir.take().map(|dir| {
-            let path = dir.path().to_path_buf();
-            (dir.close(), path)
-        });
-        if std::thread::panicking() {
-            return;
-        }
-        assert!(stopped, "the data plane under test did not stop");
-        if let Some((removed, path)) = view_dir {
-            removed.unwrap();
-            assert!(!path.exists(), "{} left behind", path.display());
-        }
     }
 }
 
@@ -302,13 +263,14 @@ async fn data_plane_over(
     views: Views,
 ) -> DataPlaneUnderTest {
     limit_open_files();
+    let mut state = common::TestDataPlane::new();
     let (view_dir, view_cache_max_bytes) = match views {
         Views::InMemory => (None, None),
-        Views::EveryReadCold => (Some(fresh_view_dir()), Some(0)),
+        Views::EveryReadCold => (Some(state.view_dir().to_path_buf()), Some(0)),
     };
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        view_dir: view_dir.as_ref().map(|dir| dir.path().to_path_buf()),
+        view_dir,
         view_cache_max_bytes,
         // Two persist threads, not one per core, for each data plane.
         persist_threads: 2,
@@ -329,15 +291,16 @@ async fn data_plane_over(
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
+    let app = router(
+        state.start(
+            DataPlane::with_options(
+                serde_json::to_string(plan).unwrap(),
+                "http://127.0.0.1:1".into(),
+                options,
+            )
+            .unwrap(),
+        ),
     );
-    let app = router(state.clone());
     let mut by_minute: BTreeMap<i64, BTreeMap<&Labels, Vec<Sample>>> = BTreeMap::new();
     for point in points {
         by_minute
@@ -372,11 +335,7 @@ async fn data_plane_over(
         common::barrier_status(app.clone(), EVALUATION_MS).await,
         StatusCode::OK
     );
-    DataPlaneUnderTest {
-        app: ManuallyDrop::new(app),
-        state: ManuallyDrop::new(state),
-        view_dir,
-    }
+    DataPlaneUnderTest { app, state }
 }
 
 /// The data plane's answer to `query` at the evaluation time, or its error.

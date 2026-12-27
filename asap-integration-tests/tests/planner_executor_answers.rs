@@ -75,7 +75,7 @@ async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, Arc<DataPlane
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     write_points(&app, &state, points).await;
     common::barrier(&app, EVALUATION_MS).await;
     (app, state)

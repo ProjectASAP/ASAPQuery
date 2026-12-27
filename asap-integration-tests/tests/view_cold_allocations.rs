@@ -9,7 +9,6 @@ mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
@@ -83,16 +82,12 @@ fn plan() -> String {
     serde_json::to_string(&plan_workload(&workload, &common::inputs(false)).unwrap().0).unwrap()
 }
 
-fn data_plane(
-    plan: &str,
-    view_dir: Option<std::path::PathBuf>,
-    tiered: bool,
-) -> (Router, Arc<DataPlane>) {
+fn data_plane(plan: &str, view_dir: Option<&std::path::Path>, tiered: bool) -> DataPlane {
     let options = EngineOptions {
         clock: WallClock::stopped(),
         no_forward: true,
         result_cache: false,
-        view_dir,
+        view_dir: view_dir.map(std::path::Path::to_path_buf),
         // Tiered: nothing cached, every window read from its (sealed,
         // mapped) segment; one window per segment.
         view_cache_max_bytes: tiered.then_some(0),
@@ -109,10 +104,7 @@ fn data_plane(
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
-    (router(state.clone()), state)
+    DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap()
 }
 
 async fn write(app: &Router) {
@@ -207,16 +199,16 @@ fn metric(state: &DataPlane, name: &str) -> f64 {
 async fn a_cold_query_allocates_only_its_accumulators() {
     let plan = plan();
     // The control keeps every window decoded: what they take in memory.
-    let (control, control_state) = data_plane(&plan, None, false);
+    let control_state = data_plane(&plan, None, false);
+    let control = router(&control_state);
     write(&control).await;
     let decoded_bytes = metric(&control_state, "asap_view_bytes") as usize;
     let expected = answer(&control).await;
     assert_eq!(expected.len(), SERIES);
     drop((control, control_state));
 
-    let dir = std::env::temp_dir().join(format!("asap-cold-allocations-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let (app, state) = data_plane(&plan, Some(dir.clone()), true);
+    let mut state = common::TestDataPlane::new();
+    let app = router(state.start(data_plane(&plan, Some(state.view_dir()), true)));
     write(&app).await;
     // Warm-up: the first read maps the segments and builds their texts.
     answer(&app).await;
@@ -238,5 +230,4 @@ async fn a_cold_query_allocates_only_its_accumulators() {
         allocated * 10 <= decoded_bytes,
         "the cold query allocated {allocated} bytes at once; the windows take {decoded_bytes} decoded"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -168,7 +168,7 @@ async fn main() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
 
     let labels: Vec<Vec<Label>> = metrics
         .iter()

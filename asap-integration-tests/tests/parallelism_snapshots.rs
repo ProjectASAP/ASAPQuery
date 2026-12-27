@@ -41,8 +41,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asap_data_plane_server::engine::{EngineHandle, EngineOptions, PrecomputeMode};
+use asap_data_plane_server::engine::{EngineOptions, PrecomputeMode};
 use asap_data_plane_server::planning::{plan_workload, DeploymentInputs};
+use asap_data_plane_server::DataPlane;
 use asap_executor::planner::plan::parallelism_plan::{
     BuildTiming, DataParallelism, IngestParallelism,
 };
@@ -239,16 +240,21 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
     let log = InstallLog::default();
     let subscriber = tracing_subscriber::registry().with(log.clone());
     let spawned = tracing::subscriber::with_default(subscriber, || {
-        EngineHandle::spawn(serde_json::to_string(plan).unwrap(), options)
+        DataPlane::with_options(
+            serde_json::to_string(plan).unwrap(),
+            "http://127.0.0.1:1".into(),
+            options,
+        )
     });
     let mut out = String::new();
-    let handle = match spawned {
-        Ok((handle, _)) => handle,
+    let state = match spawned {
+        Ok(state) => state,
         Err(error) => {
             writeln!(out, "install refused: {error:#}").unwrap();
             return out;
         }
     };
+    let handle = state.engine.clone();
 
     // The refresh groups as the engine runs them, in its order.
     let metrics = handle.ingest().metrics();
@@ -380,8 +386,7 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
         )
         .unwrap();
     }
-    handle.stop();
-    assert!(handle.wait_stopped(Duration::from_secs(30)));
+    assert!(state.stop_and_wait(Duration::from_secs(30)));
     out
 }
 

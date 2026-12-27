@@ -109,7 +109,7 @@ async fn main() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let labels: Vec<Vec<Label>> = metrics
         .iter()
         .flat_map(|metric| (0..series).map(move |i| (metric, i)))

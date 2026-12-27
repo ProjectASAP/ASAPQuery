@@ -170,7 +170,7 @@ fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<Da
         )
         .unwrap(),
     );
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 async fn write(app: &Router, body: Vec<u8>) -> StatusCode {
@@ -205,20 +205,21 @@ async fn view_files_checked(
     slow: Vec<SlowRefresh>,
     check_task_inputs: bool,
 ) -> (BTreeMap<String, Vec<u8>>, u64, bool) {
-    let dir = std::env::temp_dir().join(format!(
-        "precompute-pool-{}-{threads}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    let (app, state) = data_plane(
-        plan,
-        EngineOptions {
-            slow_refreshes: slow,
-            check_task_inputs,
-            ..options(threads, Some(dir.clone()))
-        },
+    let mut state = common::TestDataPlane::new();
+    let dir = state.view_dir().to_path_buf();
+    state.start(
+        DataPlane::with_options(
+            serde_json::to_string(plan).unwrap(),
+            "http://127.0.0.1:1".into(),
+            EngineOptions {
+                slow_refreshes: slow,
+                check_task_inputs,
+                ..options(threads, Some(dir.clone()))
+            },
+        )
+        .unwrap(),
     );
+    let app = router(&state);
     for (minute, body) in requests(plan, SERIES, START_MS, END_MS)
         .into_iter()
         .enumerate()
@@ -257,16 +258,7 @@ async fn view_files_checked(
             );
         }
     }
-    state.engine.stop();
-    let _ = std::fs::remove_dir_all(&dir);
     (files, failed, split)
-}
-
-fn rand_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
 }
 
 /// Every public workload plan without a KLL sketch stores byte-identical

@@ -65,7 +65,7 @@ async fn queries_are_answered_while_a_refresh_runs() {
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
 
     write(&app, 0, 20, 1.0).await;
     assert_eq!(
