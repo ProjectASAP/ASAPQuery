@@ -916,6 +916,22 @@ pub struct CachedViewWindows {
     pub retained: u64,
 }
 
+/// The rows a top-k over `partitions` partitions outputs: k per partition
+/// (an upper bound when a partition holds fewer than k items). The one
+/// rule for every candidate of a top-k's memo group, the exact
+/// `Aggregate([TopK])` and the heavy-hitter `SummaryEstimate` readout
+/// alike. Stage 3 costs a consumer over the most rows any candidate of its
+/// input group outputs; through an operator that passes rows on (a
+/// `Project`), that is the top-k group's most, which `plan_cost` charges
+/// only when every candidate outputs the same rows. Example: `count(topk(2,
+/// sum by (job) (m)))` counts 2 rows, read from the exact top-k or from
+/// the heavy-hitter readout.
+fn top_k_rows(partitions: u64, k: u64) -> Result<u64, AnalyticalCostError> {
+    partitions
+        .checked_mul(k)
+        .ok_or(AnalyticalCostError::Overflow)
+}
+
 /// The time between two outputs of a node running `payload` that keeps
 /// rows, which its retention is divided by: a chain's tumbling window,
 /// else `window_ms` (the window it maintains), else one second of
@@ -2116,7 +2132,16 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
             } => {
                 let group_count = groups(reduction.expect_value())?;
                 let keys = grouping_key_count(reduction.expect_value());
-                let out = edge(group_count)?;
+                // One accumulator per group; a top-k outputs its ranked
+                // rows, k per group, as the heavy-hitter readout of the same
+                // group does ([`top_k_rows`]).
+                let groups_edge = edge(group_count)?;
+                let out = match measures.as_slice() {
+                    [Slot::Value(AggIntent::TopK { k: Slot::Value(k) })] => {
+                        edge(top_k_rows(group_count, *k as u64)?)?
+                    }
+                    _ => groups_edge,
+                };
                 let held = input.rows.div_ceil(group_count.max(1));
                 // Each output row folds its group's share of the source
                 // rows read; its values are proven non-negative when every
@@ -2233,7 +2258,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                         operations_per_row: operations_per_row.ceil() as u64,
                     },
                     OperatorStatistics::HashAggregate {
-                        edges: unary(out),
+                        edges: unary(groups_edge),
                         group_count,
                         key_bytes: keys.checked_mul(16).ok_or(AnalyticalCostError::Overflow)?,
                         accumulator_bytes_per_group: measures
@@ -3231,12 +3256,8 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 | SketchStatistic::PartialKeySum { .. }
                 | SketchStatistic::Sample => 1,
             };
-            let out = edge(
-                input
-                    .rows
-                    .checked_mul(per_group)
-                    .ok_or(AnalyticalCostError::Overflow)?,
-            )?;
+            // One state per group: a top-k readout outputs `top_k_rows`.
+            let out = edge(top_k_rows(input.rows, per_group)?)?;
             (
                 out,
                 Ok(charged(
