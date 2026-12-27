@@ -13,7 +13,7 @@ the collector contract. Embedding the planner from another project is in the
 - [Repository layout](repo-layout.md): folders, crates and names.
 - [Build and test](build-and-test.md): toolchain, tests, CI.
 - [Testing](testing.md): which test catches what, and how to update snapshots.
-- [Invariants](invariants.md): accuracy guarantee, plan versioning, layering.
+- [Invariants](invariants.md): accuracy guarantee, plan versioning, layering, one owner per long-lived thread group.
 - [Contributing](contributing.md): from issue to merged pull request.
 - [Planner](planner/index.md): the planner's contracts, IR references and snapshots.
 - How-tos: [add a summary](howtos/add-a-summary.md), [add a workload](howtos/add-a-workload.md), [add a connector](howtos/add-a-connector.md), [add an ingest adapter](howtos/add-an-ingest-adapter.md), [extend the mapping](howtos/extend-the-mapping.md) (also the guide for adding a planner rule).
