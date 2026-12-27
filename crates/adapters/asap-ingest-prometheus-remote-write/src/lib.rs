@@ -391,9 +391,12 @@ impl<B: SampleBuilder> Interner<B> {
 }
 
 /// Parses and validates the labels encoded in `key`, and interns them
-/// with `intern`. A label with an empty value is dropped before
-/// validation: in Prometheus an empty value is the same as no label, so
-/// `{job=""}` and `{}` are one series.
+/// with `intern`. As in Prometheus, validation sees the labels as sent
+/// (its Remote Write handler checks the label set before its TSDB
+/// appender drops empty values): a name may not repeat, even with one
+/// value empty, and `__name__` must be present with a value. Then a label
+/// with an empty value is dropped, as Prometheus treats it as no label,
+/// so `{job=""}` and `{}` are one series.
 fn parse_labels<S>(
     key: &[u8],
     intern: impl FnOnce(&[(&str, &str)]) -> S,
@@ -417,18 +420,20 @@ fn parse_labels<S>(
                 _ => {}
             }
         }
-        if !text.is_empty() {
-            pairs.push((name, text));
-        }
+        pairs.push((name, text));
     }
     let mut names: Vec<&str> = pairs.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
     if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
         return Err(RemoteWriteError::DuplicateLabel(pair[0].to_string()));
     }
-    if !names.contains(&"__name__") {
+    if !pairs
+        .iter()
+        .any(|(name, text)| *name == "__name__" && !text.is_empty())
+    {
         return Err(RemoteWriteError::MissingMetricName);
     }
+    pairs.retain(|(_, text)| !text.is_empty());
     Ok(intern(&pairs))
 }
 
@@ -516,26 +521,32 @@ mod tests {
     }
 
     /// Decodes a snappy-compressed Remote Write v1 body into a
-    /// `WriteRequest`, as [`Decoder::decode`] validates it: every series
-    /// must name its metric and carry each label once.
+    /// `WriteRequest`, as [`Decoder::decode`] validates it: on the labels
+    /// as sent, every series must carry each label name once and a
+    /// non-empty `__name__`. Labels with empty values are then dropped.
     fn decode(body: &[u8], limits: &Limits) -> Result<WriteRequest, RemoteWriteError> {
         let mut buffer = Vec::new();
         let decoded = decompress_into(body, limits, &mut buffer)?;
-        let request =
+        let mut request =
             WriteRequest::decode(decoded).map_err(|e| RemoteWriteError::Protobuf(e.to_string()))?;
         let samples: usize = request.timeseries.iter().map(|s| s.samples.len()).sum();
         if samples > limits.max_samples {
             return Err(RemoteWriteError::TooManySamples(limits.max_samples));
         }
-        for series in &request.timeseries {
+        for series in &mut request.timeseries {
             let mut names: Vec<&str> = series.labels.iter().map(|l| l.name.as_str()).collect();
             names.sort_unstable();
             if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
                 return Err(RemoteWriteError::DuplicateLabel(pair[0].to_string()));
             }
-            if !names.contains(&"__name__") {
+            if !series
+                .labels
+                .iter()
+                .any(|l| l.name == "__name__" && !l.value.is_empty())
+            {
                 return Err(RemoteWriteError::MissingMetricName);
             }
+            series.labels.retain(|l| !l.value.is_empty());
         }
         Ok(request)
     }
@@ -695,13 +706,18 @@ mod tests {
                 series(&[("job", "b"), ("__name__", "m_rw_test")], &[(3, -1.0)]),
                 series(&[("__name__", "m_rw_test"), ("job", "a")], &[(4, f64::NAN)]),
                 series(&[("__name__", "m_rw_test"), ("job", "c")], &[]),
+                series(
+                    &[("__name__", "m_rw_test"), ("job", "c"), ("zone", "")],
+                    &[(5, 4.0)],
+                ),
             ],
         };
         let body = encode(&request);
+        let full = decode(&body, &limits).unwrap();
         let mut decoder = Decoder::new(Labeled::default());
         for _ in 0..2 {
             let got = decoder.labeled(&body, &limits).unwrap();
-            let expected: Vec<(BTreeMap<String, String>, i64, u64)> = request
+            let expected: Vec<(BTreeMap<String, String>, i64, u64)> = full
                 .timeseries
                 .iter()
                 .flat_map(|s| {
@@ -717,9 +733,11 @@ mod tests {
                 .collect();
             assert_eq!(got, expected);
         }
-        // Each series interned once: the second request, and the repeated
-        // series in the first, are cache hits.
-        assert_eq!(decoder.interner.builder.series.len(), 3);
+        // Each encoded label set interned once: the second request, and the
+        // repeated series in the first, are cache hits. (`job="c"` with and
+        // without `zone=""` are two encodings of one label set: the cache
+        // keys each, and the builder gets the same labels for both.)
+        assert_eq!(decoder.interner.builder.series.len(), 4);
         let unnamed = WriteRequest {
             timeseries: vec![series(&[("job", "api")], &[(1, 1.0)])],
         };
