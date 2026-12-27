@@ -222,6 +222,10 @@ DOC_PATHS_ELSEWHERE = {
     # them.
     "docs/design/planner/concepts/memo-groups-properties-requirements.md": "missing (follow-up)",
 }
+# Source files whose docs/ paths are made-up test inputs, not references.
+DOC_PATHS_AS_TEST_INPUTS = (
+    "scripts/ci/test_check_docker_context.py",  # paths it matches ignore rules against
+)
 
 DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
 
@@ -229,7 +233,7 @@ DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
 def check_doc_paths_in_sources():
     problems = []
     for path in tracked("*.rs", "*.py", "*.sh", "*.toml", "*.yml", "*.yaml", "*.js", "*.mjs"):
-        if path.startswith("docs/"):
+        if path.startswith("docs/") or path in DOC_PATHS_AS_TEST_INPUTS:
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             for number, line in enumerate(f, 1):

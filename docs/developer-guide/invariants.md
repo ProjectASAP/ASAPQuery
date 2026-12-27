@@ -34,5 +34,5 @@ at install, before any part of it runs.
 - The data plane uses the planner only through `asap-types`,
   `asap-executor` and, in the server and binaries, the `asap-planner` facade.
 
-- Checked by: `crate_graph` and `scripts/ci/verify_metricsql_external_consumer.sh`
+- Checked by: `crate_graph` and `scripts/ci/verify_planner_external_consumer.sh`
   ([Crate graph](architecture/crate-graph.md)).
