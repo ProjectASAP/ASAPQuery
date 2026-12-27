@@ -59,7 +59,8 @@ fn plan_without_raw_samples(
 
 /// A data plane running `plan` with `--no-forward`, its windows refreshed
 /// from `points` written by Remote Write, one request per second, and
-/// closed by the barrier at `EVALUATION_MS`.
+/// closed by the barrier at `EVALUATION_MS`. The caller keeps the data
+/// plane while it queries: dropping it stops the query workers.
 async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, DataPlane) {
     let options = EngineOptions {
         no_forward: true,
@@ -314,7 +315,7 @@ async fn ddsketch_windows_over_a_gauge_reporting_zero_answer_within_alpha() {
     let (points, windows) = data_samples(8, 1_100, 100, |s, step| {
         (s + 1) as f64 * [0.0, 3.0, 5.0][(step % 3) as usize]
     });
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     assert_p99s_within_alpha(&answer(&app, query).await, &windows, 0.05, average);
 }
 
@@ -351,7 +352,7 @@ async fn ddsketch_windows_over_signed_samples_answer_within_alpha() {
             scale * [-9.0, -8.0, -5.0, -1.0][(step % 4) as usize]
         }
     });
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     let max = |p99s: &[f64]| p99s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     // Accuracy guarantees ignored: the selected sketch's own α bounds it.
     let alpha = ddsketch_alpha(&plan);
@@ -375,7 +376,7 @@ async fn ddsketch_quantiles_interpolate_between_samples() {
     // first pane after startup is never built).
     let (points, windows) = data_samples(8, 11, 10_000, |s, step| (s + 1) as f64 * step as f64);
     assert!(windows.values().flatten().all(|window| window.len() == 10));
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     let answers = answer(&app, query).await;
     assert_eq!(answers.len(), windows.len(), "{answers:?}");
     for (labels, value) in &answers {
@@ -453,7 +454,7 @@ fn topk_workload(query: &str) -> PlanningWorkload {
 async fn topk_answers_carry_the_chosen_series_labels() {
     let query = "topk by (region) (2, sum_over_time(data[1m]))";
     let plan = plan_without_raw_samples(&topk_workload(query), true);
-    let (app, _) = run(&plan, &topk_samples()).await;
+    let (app, _data_plane) = run(&plan, &topk_samples()).await;
     let series = |instance: &str, region: &str, service: &str| {
         labels(&[
             ("instance", instance),
@@ -487,7 +488,7 @@ async fn every_topk_form_answers_whole_series() {
         ("bottomk(3, sum_over_time(data[1m]))", 3),
     ] {
         let plan = plan_without_raw_samples(&topk_workload(query), true);
-        let (app, _) = run(&plan, &topk_samples()).await;
+        let (app, _data_plane) = run(&plan, &topk_samples()).await;
         let answered = answer(&app, query).await;
         assert_eq!(answered.len(), expected, "{query}: {answered:?}");
         for (labels, _) in &answered {
@@ -548,7 +549,7 @@ async fn counter_topk_planned_without_guarantees_answers_exactly() {
         ))
         .unwrap();
         let plan = plan_without_raw_samples(&workload, true);
-        let (app, _) = run(&plan, &counter_samples()).await;
+        let (app, _data_plane) = run(&plan, &counter_samples()).await;
         let answered = answer(&app, &query).await;
         let expected: Vec<(Labels, f64)> = (3..=12)
             .map(|job| {
@@ -649,7 +650,7 @@ async fn jointly_planned_quantiles_answer_within_alpha() {
         "failure_probability": 0.01, "accuracy_scope": "per_value"}}"#;
     let plan = plan_without_raw_samples(&joint_workload(&queries, accuracy), false);
     let (points, windows) = grouped_series_samples();
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
 
     let per_series = answer(&app, queries[0]).await;
     assert_eq!(per_series.len(), 6, "{per_series:?}");
@@ -724,7 +725,7 @@ async fn quantile_ratio_of_a_gauge_declared_non_negative_answers_within_bound() 
         .count();
     assert_eq!(ddsketch_builds, 1, "one DDSketch read by both quantiles");
     let (points, windows) = grouped_series_samples();
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     let answers = answer(&app, QUANTILE_RATIO).await;
     assert_eq!(answers.len(), 6, "{answers:?}");
     for (labels, value) in &answers {
@@ -774,7 +775,7 @@ async fn jointly_planned_fine_and_coarse_sums_answer_exactly() {
     ];
     let plan = plan_without_raw_samples(&joint_workload(&queries, "{}"), false);
     let (points, windows) = grouped_series_samples();
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     let fine = answer(&app, queries[0]).await;
     assert_eq!(fine.len(), 6, "{fine:?}");
     for (labels, value) in &fine {
@@ -856,7 +857,7 @@ async fn sums_over_two_window_widths_answer_exactly() {
             });
         }
     }
-    let (app, _) = run(&plan, &points).await;
+    let (app, _data_plane) = run(&plan, &points).await;
     for (query, _, seconds) in queries {
         let answered = answer(&app, query).await;
         let values: Vec<f64> = answered.iter().map(|(_, v)| *v).collect();
@@ -990,8 +991,8 @@ async fn answer_from_latest_samples_as_a_raw_scan(
         .unwrap_or_else(|e| panic!("{query}: {e}"))
         .0;
     assert!(!keeps_latest_samples(&raw_scan), "{query}");
-    let (stored_app, _) = run(&stored, &points()).await;
-    let (raw_scan_app, _) = run(&raw_scan, &points()).await;
+    let (stored_app, _stored) = run(&stored, &points()).await;
+    let (raw_scan_app, _raw_scan) = run(&raw_scan, &points()).await;
     let answered = answer(&stored_app, query).await;
     assert_eq!(answered, answer(&raw_scan_app, query).await, "{query}");
     answered
@@ -1148,8 +1149,8 @@ async fn a_mean_over_time_from_one_running_mean_state_answers_as_a_raw_scan() {
         .unwrap();
     let raw_scan = plan_workload(&workload, &raw_scan_inputs).unwrap().0;
     assert!(!keeps_running_means(&raw_scan));
-    let (stored_app, _) = run(&stored, &points).await;
-    let (raw_scan_app, _) = run(&raw_scan, &points).await;
+    let (stored_app, _stored) = run(&stored, &points).await;
+    let (raw_scan_app, _raw_scan) = run(&raw_scan, &points).await;
     let answered = answer(&stored_app, query).await;
     let expected = answer(&raw_scan_app, query).await;
     assert_eq!(answered.len(), 3, "{answered:?}");
@@ -1229,7 +1230,7 @@ async fn nan_samples_answer_as_prometheus() {
         ))
         .unwrap();
         let plan = plan_without_raw_samples(&workload, false);
-        let (app, _) = run(&plan, &points).await;
+        let (app, _data_plane) = run(&plan, &points).await;
         let answered = answer(&app, query).await;
         assert_eq!(answered.len(), expected.len(), "{query}: {answered:?}");
         for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
