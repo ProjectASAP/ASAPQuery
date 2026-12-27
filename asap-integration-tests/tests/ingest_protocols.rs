@@ -281,6 +281,40 @@ async fn rejects_malformed_bodies() {
     assert_eq!(state.engine.stats().samples_accepted, 0);
 }
 
+/// A Remote Write series is validated as sent, before empty label values
+/// are dropped, as Prometheus' receiver does: an empty `__name__`, and an
+/// empty value next to a full one for the same name, are refused with 400
+/// and ingest nothing.
+#[tokio::test]
+async fn refuses_invalid_series_before_dropping_empty_values() {
+    let (state, app) = data_plane();
+    for labels in [
+        &[("__name__", ""), ("job", "api")][..],
+        &[("__name__", ""), ("__name__", "data")][..],
+        &[("__name__", "data"), ("job", ""), ("job", "api")][..],
+    ] {
+        let request = WriteRequest {
+            timeseries: vec![TimeSeries {
+                labels: labels
+                    .iter()
+                    .map(|&(name, value)| Label {
+                        name: name.into(),
+                        value: value.into(),
+                    })
+                    .collect(),
+                samples: vec![Sample {
+                    timestamp: 1000,
+                    value: 1.0,
+                }],
+            }],
+        };
+        let body = asap_ingest_prometheus_remote_write::encode(&request);
+        let (status, reply) = post(&app, "/api/v1/write", None, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{labels:?}: {reply}");
+    }
+    assert_eq!(state.engine.stats().samples_accepted, 0);
+}
+
 /// An empty label value is no label, as in Prometheus: Remote Write
 /// series `up{instance="a"}` and `up{instance="a", job=""}` with the same
 /// samples are one series, so `count(up)` answers 1, not 2.

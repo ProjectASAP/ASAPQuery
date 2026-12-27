@@ -326,6 +326,24 @@ mod tests {
             decoder.decode(&encode(&unnamed), &limits).err(),
             Some(RemoteWriteError::MissingMetricName.into())
         );
+        // Validated as sent, before empty values are dropped.
+        let empty_name = WriteRequest {
+            timeseries: vec![series(&[("__name__", ""), ("job", "api")], &[(1, 1.0)])],
+        };
+        assert_eq!(
+            decoder.decode(&encode(&empty_name), &limits).err(),
+            Some(RemoteWriteError::MissingMetricName.into())
+        );
+        let empty_and_full = WriteRequest {
+            timeseries: vec![series(
+                &[("__name__", "up"), ("job", ""), ("job", "api")],
+                &[(1, 1.0)],
+            )],
+        };
+        assert_eq!(
+            decoder.decode(&encode(&empty_and_full), &limits).err(),
+            Some(RemoteWriteError::DuplicateLabel("job".into()).into())
+        );
         let garbage = zstd::encode_all(&[0xffu8; 8][..], 0).unwrap();
         assert!(matches!(
             decoder.decode(&garbage, &limits),

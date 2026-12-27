@@ -569,8 +569,7 @@ mod tests {
     }
 
     /// An empty label value is no label, as in Prometheus: `{job=""}` and
-    /// `{}` are one series. The empty pair is dropped before the duplicate
-    /// check, so `job=""` next to `job="api"` is not a duplicate.
+    /// `{}` are one series.
     #[test]
     fn an_empty_label_value_is_no_label() {
         let limits = Limits::default();
@@ -579,10 +578,6 @@ mod tests {
                 series(&[("__name__", "up"), ("instance", "a")], &[(1_000, 1.0)]),
                 series(
                     &[("__name__", "up"), ("instance", "a"), ("job", "")],
-                    &[(1_000, 1.0)],
-                ),
-                series(
-                    &[("__name__", "up"), ("job", ""), ("job", "api")],
                     &[(1_000, 1.0)],
                 ),
             ],
@@ -594,12 +589,43 @@ mod tests {
         let up_a: Labels = [("__name__", "up"), ("instance", "a")]
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .into();
-        let up_api: Labels = [("__name__", "up"), ("job", "api")]
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .into();
         assert_eq!(labeled[0].0, up_a);
         assert_eq!(labeled[1].0, up_a);
-        assert_eq!(labeled[2].0, up_api);
+    }
+
+    /// Validation sees the labels as sent, before empty values are
+    /// dropped, as in Prometheus: its Remote Write handler checks the label
+    /// set (a valid metric name, no repeated name) and only its TSDB
+    /// appender drops empty values. So `job=""` next to `job="api"` is a
+    /// repeated name, and so is an empty `__name__` next to a full one.
+    #[test]
+    fn validation_runs_before_empty_values_are_dropped() {
+        let limits = Limits::default();
+        for (labels, error) in [
+            (
+                &[("__name__", "up"), ("job", ""), ("job", "api")][..],
+                RemoteWriteError::DuplicateLabel("job".into()),
+            ),
+            (
+                &[("__name__", ""), ("__name__", "up")][..],
+                RemoteWriteError::DuplicateLabel("__name__".into()),
+            ),
+        ] {
+            let body = encode(&WriteRequest {
+                timeseries: vec![series(labels, &[(1_000, 1.0)])],
+            });
+            assert_eq!(decode(&body, &limits).err().as_ref(), Some(&error));
+            assert_eq!(
+                crate::decode_samples(&body, &limits).err().as_ref(),
+                Some(&error)
+            );
+            assert_eq!(
+                Decoder::new(Labeled::default())
+                    .labeled(&body, &limits)
+                    .err(),
+                Some(error)
+            );
+        }
     }
 
     /// Bodies that are not snappy or not Remote Write protobuf are rejected.
@@ -637,6 +663,20 @@ mod tests {
         assert_eq!(
             decode(&encode(&duplicate), &limits),
             Err(RemoteWriteError::DuplicateLabel("job".into()))
+        );
+        // An empty metric name is no metric name.
+        let empty_name = WriteRequest {
+            timeseries: vec![series(&[("__name__", ""), ("job", "api")], &[(1, 1.0)])],
+        };
+        assert_eq!(
+            decode(&encode(&empty_name), &limits),
+            Err(RemoteWriteError::MissingMetricName)
+        );
+        assert_eq!(
+            Decoder::new(Labeled::default())
+                .labeled(&encode(&empty_name), &limits)
+                .err(),
+            Some(RemoteWriteError::MissingMetricName)
         );
     }
 
