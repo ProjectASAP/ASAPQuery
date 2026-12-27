@@ -19,11 +19,19 @@ const INSTALLED_FILE_NAME: &str = "collector-views.json";
 /// The name of the previous collector-views file in the view directory.
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
 
-/// The collector-views file at `path`.
+/// The collector-views file at `path`, checked as the collector checks it
+/// ([`CollectorViewsFile::views_by_match_key`]: a valid or empty sub-DAG, no
+/// metric dropped that no view reads, no two views of one match key), with
+/// or without a view directory.
 pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    let file: CollectorViewsFile =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    file.views_by_match_key()
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("checking {}", path.display()))?;
+    Ok(file)
 }
 
 /// The match keys of the collector views installed before `installed` in

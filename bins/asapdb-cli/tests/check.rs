@@ -194,6 +194,38 @@ fn a_plan_with_nothing_on_the_collector_starts_the_server() {
     assert_eq!(saved, file);
 }
 
+/// [`a_plan_with_nothing_on_the_collector_starts_the_server`]'s file edited
+/// to mark its metric dropped: no view reads `http_requests_total`, so its
+/// samples would be lost. The server refuses it with views kept in memory
+/// only (`--no-view-persistence`, no view directory to compare with), and
+/// `check` refuses it alike.
+#[test]
+fn a_file_dropping_a_metric_no_view_reads_is_refused_without_view_persistence() {
+    let dir = scratch("drops-a-metric");
+    let _removed = RemovedOnDrop(dir.clone());
+    let plan = plan_file_of(&dir, OTHER_WORKLOAD);
+    let views = collector_views_file(&dir, &plan);
+    edit_json(&views, |file| {
+        file["backend_reads_raw"]["http_requests_total"] = false.into();
+    });
+    let args = [
+        "--plan",
+        plan.to_str().unwrap(),
+        "--no-view-persistence",
+        "--collector-views",
+        views.to_str().unwrap(),
+    ];
+    let server = server_refusal(&args);
+    assert!(
+        server.contains("marks metric http_requests_total false")
+            && server.contains("--emit-collector-views"),
+        "{server}"
+    );
+    let check = cli(&[&["check"], &args[..]].concat());
+    assert!(!check.status.success());
+    assert_eq!(error_of(&check), server);
+}
+
 /// A workload whose queries are not the plan's is refused, as the server
 /// refuses its `--workload`.
 #[test]
@@ -504,7 +536,7 @@ fn check_and_the_server_refuse_a_command_line_alike() {
                 "--collector-views".into(),
                 duplicated.to_str().unwrap().into(),
             ],
-            "reading the views of the installed collector-views file",
+            "could not be told apart",
         ),
         (
             "--no-forward with a query the data plane cannot run",

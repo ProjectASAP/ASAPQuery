@@ -154,7 +154,8 @@ impl std::fmt::Display for CollectorViewsFileError {
             Self::RawDroppedWithoutView { metric } => write!(
                 f,
                 "backend_reads_raw marks metric {metric} false, but no collector view reads it: \
-                 its samples would be dropped"
+                 its samples would be dropped. Regenerate the file with `asapdb-cli plan \
+                 --emit-collector-views`, or mark {metric} true"
             ),
         }
     }
