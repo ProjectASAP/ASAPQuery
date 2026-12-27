@@ -876,11 +876,7 @@ fn mergeable_exact_operators_equal_one_copy_when_split() {
             }
         );
     }
-    for name in [
-        "increase per series",
-        "rate per series",
-        "counter state per series",
-    ] {
+    for name in ["increase per series", "rate per series"] {
         assert_eq!(expect(name, BySeries), Concatenate, "{name}");
         assert_eq!(
             expect(name, ByTime),
@@ -890,6 +886,17 @@ fn mergeable_exact_operators_equal_one_copy_when_split() {
             "{name}"
         );
     }
+    // The counter state keeps what a merge of consecutive time ranges
+    // needs (#978): its copies' states, merged, give the single copy's
+    // increase, resets on the copy boundaries included.
+    assert_eq!(expect("counter state per series", BySeries), Concatenate);
+    assert_eq!(
+        expect("counter state per series", ByTime),
+        Merge {
+            class: MergeClass::Algebraic,
+            final_step: FinalStep::SummaryMerge,
+        }
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,58 +1039,6 @@ fn not_mergeable_operators_differ_when_split() {
             }
         }
     }
-}
-
-// A counter state split by time is classified `NotMergeable`
-// (order-sensitive), so its copies' states, merged anyway, must not give
-// the single copy's increase. They do: the executor's `SummaryMerge` joins
-// the states of consecutive time ranges with the reset between them, as
-// the capability table's `DisjointInTime` merge rule allows. Either the
-// classification is too strict here or the merge is not meant to be used.
-#[test]
-#[ignore = "inconsistency: mergeability refuses counter states split by time \
-            (OrderSensitive), but the executor's SummaryMerge of the copies' states \
-            equals the single copy's increase, resets on copy boundaries included; see #978"]
-fn counter_states_classified_not_mergeable_by_time_differ_when_split() {
-    let case = Case {
-        name: "counter state per series",
-        input: Input::Series,
-        build: |child| {
-            summary(
-                range(child),
-                exact(ExactKind::Counter, ExactParams::Counter),
-                value_update(),
-                Reduction::PerEntity,
-            )
-        },
-        readout: increase_readout,
-    };
-    let classified = classify(&case, PartitionKey::ByTime);
-    assert_eq!(
-        classified,
-        Mergeability::NotMergeable {
-            reason: NotMergeableReason::OrderSensitive
-        }
-    );
-    // What the executor does with the merge the classification refuses.
-    let merge = Mergeability::Merge {
-        class: MergeClass::Algebraic,
-        final_step: FinalStep::SummaryMerge,
-    };
-    let mut equal = true;
-    for seed in SEEDS {
-        let samples = samples(seed);
-        for copies in [2, 4] {
-            let store = store(&samples, PartitionKey::ByTime, copies);
-            let (single, joined) = single_and_joined(&case, &merge, copies, None, &store);
-            equal &= printed(&single) == printed(&joined);
-        }
-    }
-    assert!(
-        !equal,
-        "the counter states of time partitions merge into the single copy's increase, \
-         though mergeability refuses the merge"
-    );
 }
 
 // ---------------------------------------------------------------------------

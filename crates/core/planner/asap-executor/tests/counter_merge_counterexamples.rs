@@ -2,10 +2,12 @@
 //! copies' counter states, merged by `SummaryMerge`, do not give the single
 //! copy's `increase` (#978).
 //!
-//! `mergeability` refuses a per-series counter state under
+//! `mergeability` refused a per-series counter state under
 //! [`PartitionKey::ByTime`] (`NotMergeable(OrderSensitive)`), while the
 //! executor merged it exactly in `mergeability_consistency`, where every
-//! copy held one contiguous time range in time order. Each test here builds
+//! copy held one contiguous time range in time order. The search found no
+//! counter-example the definition allows, so the per-series counter state now merges
+//! by time (`Merge { Algebraic, SummaryMerge }`). Each test here builds
 //! the same counter state as that test (`Scan -> TimeRange(Range) ->
 //! SummaryAgg(Counter, PerEntity) -> FinalizeExactAccumulator(Increase)`)
 //! over all samples (the single copy) and over each copy of one split, and
@@ -22,7 +24,8 @@
 //! counter-examples are the splits it forbids: copies whose time ranges
 //! interleave (dealt round-robin or by arrival, or late samples merged into
 //! their window) and a cut between two samples at one timestamp. They stay
-//! here as passing tests that assert the difference.
+//! here as passing tests that assert the difference ([`PartitionKey::ByTime`]
+//! says why they are not by-time splits).
 //!
 //! These results are for a per-series state (`PerEntity`). A grouped
 //! counter state (`by (job)`, one state over several series' samples) is
@@ -36,7 +39,7 @@ use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::Value;
 use asap_executor::Batch;
 use planner_types::ir::operator::{
-    mergeability, Mergeability, NotMergeableReason, PartitionKey, Reduction, Source,
+    mergeability, FinalStep, MergeClass, Mergeability, PartitionKey, Reduction, Source,
 };
 use planner_types::ir::schema::{DataType, Field, Schema};
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode};
@@ -317,20 +320,18 @@ fn merges_exactly_by_seed(make: impl Fn(&mut Rng) -> Split) -> Vec<bool> {
         .collect()
 }
 
-// The classification these tests probe: a counter state, per series or by
-// job, is refused under a by-time split.
+// The classification these tests probe: a per-series counter state
+// merges under a by-time split (#978).
 #[test]
-fn a_counter_state_is_classified_order_sensitive_by_time() {
-    for reduction in [Reduction::PerEntity, Reduction::by(vec![JOB_COLUMN])] {
-        let state = counter_state("all", reduction.clone());
-        assert_eq!(
-            mergeability(&state.operator, &state.schema, PartitionKey::ByTime),
-            Mergeability::NotMergeable {
-                reason: NotMergeableReason::OrderSensitive
-            },
-            "{reduction:?}"
-        );
-    }
+fn a_per_series_counter_state_is_classified_mergeable_by_time() {
+    let state = counter_state("all", Reduction::PerEntity);
+    assert_eq!(
+        mergeability(&state.operator, &state.schema, PartitionKey::ByTime),
+        Mergeability::Merge {
+            class: MergeClass::Algebraic,
+            final_step: FinalStep::SummaryMerge,
+        }
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -547,8 +548,7 @@ fn copies_dealt_by_arrival_break_the_merge_when_the_counter_resets() {
 // reset. Copy 0 then sees each reset against the sample before the late
 // one and adds the wrong value. This is the merge the data plane avoids by
 // computing a counter's window again from raw samples when late samples
-// come (`asap-parallelism`'s `holds_order_sensitive_state`, which reads
-// this classification).
+// come (`holds_order_sensitive_state`, which reads the state's kind).
 #[test]
 fn late_samples_merged_into_their_window_break_the_merge() {
     let equal = merges_exactly_by_seed(|rng| {

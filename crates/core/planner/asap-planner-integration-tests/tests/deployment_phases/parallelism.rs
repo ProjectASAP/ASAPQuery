@@ -9,7 +9,10 @@ use asap_planner::{
     ParallelismInputs, PhysicalASAPNodeId,
 };
 use asap_types::ir::operator::parallel_execution::computes_each_series_alone;
-use asap_types::ir::operator::{mergeability, Mergeability, NotMergeableReason, PartitionKey};
+use asap_types::ir::operator::{
+    mergeability, FinalStep, MergeClass, Mergeability, NotMergeableReason, PartitionKey,
+};
+use asap_types::ir::schema::holds_order_sensitive_state;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::shareable_at_query_time;
 
@@ -283,6 +286,56 @@ fn an_order_sensitive_view_is_cut_into_a_task_of_its_own() {
     );
     assert_eq!(
         tasks[1].data_parallelism,
+        DataParallelism::BySeries { copies: 4 }
+    );
+}
+
+/// A counter's rate alone (#978): its counter-state views merge by time,
+/// yet their task is still built when the window closes, because the
+/// late-sample guard reads the state's kind (`holds_order_sensitive_state`),
+/// not mergeability by time (see `PartitionKey::ByTime`). Had it kept
+/// reading mergeability, this task would be built as samples arrive, and
+/// the ingest engine would refuse the plan at install.
+#[test]
+fn a_counter_state_merges_by_time_but_is_still_computed_again_on_late_data() {
+    let plan = plan(&["rate(data_total[30s])"], &["data_total"]);
+    let views = plan.materialized_views().unwrap();
+    assert!(!views.is_empty());
+    for view in &views {
+        let node = plan
+            .dag
+            .nodes
+            .iter()
+            .find(|node| node.id == view.node_id)
+            .unwrap();
+        assert!(
+            holds_order_sensitive_state(&node.output_schema),
+            "{:?}",
+            node.payload
+        );
+        assert_eq!(
+            mergeability(&node.payload, &node.output_schema, PartitionKey::ByTime),
+            Mergeability::Merge {
+                class: MergeClass::Algebraic,
+                final_step: FinalStep::SummaryMerge,
+            },
+            "{:?}",
+            node.payload
+        );
+    }
+    let [task] = plan_parallelism(&plan, &four_threads())
+        .unwrap()
+        .ingest
+        .tasks
+        .try_into()
+        .unwrap();
+    assert_eq!(task.built, BuildTiming::WhenWindowCloses);
+    assert_eq!(
+        task.reason,
+        "not a candidate to build as samples arrive: order-sensitive, computed again on late data"
+    );
+    assert_eq!(
+        task.data_parallelism,
         DataParallelism::BySeries { copies: 4 }
     );
 }
