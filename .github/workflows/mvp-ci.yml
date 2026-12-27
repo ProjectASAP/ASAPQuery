@@ -69,8 +69,9 @@ jobs:
 
       # Links in every tracked Markdown file (published pages stay inside the
       # published docs), quoted examples, the asap_planner flags, docs paths
-      # named in source files, the plan wire version in the docs and old
-      # product names.
+      # named in source files, the plan wire version in the docs, old
+      # product names, and the commands, flags and paths the coding-agent
+      # prompts (docs/prompts/) name.
       - name: Check docs
         working-directory: AsapDB
         run: |
@@ -111,6 +112,9 @@ jobs:
           # shellcheck disable=SC2086 # the excludes are separate words
           cargo clippy --workspace $PLANNER_EXCLUDES --all-targets --locked -- -D warnings
 
+      # Includes asapdb-cli's tests/user_guide.rs, which plans the user
+      # guide's example queries and workloads and checks the pages' tables
+      # and quoted error messages against the planner.
       - name: Test data plane
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"

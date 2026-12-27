@@ -23,6 +23,11 @@
    (it is `asapdb`), and docs/ and deployment/ never call the product
    "ASAPQuery-backend" except in a link or reference to that old
    repository (`ProjectASAP/ASAPQuery-backend`, its URL or `#N`).
+7. Coding-agent prompts (docs/prompts/*.md), which an agent runs as
+   written: every `asapdb-cli <subcommand>` they name has a section in
+   docs/cli-reference/index.md, every flag given to it (or to
+   `asapdb-server`) is in that section, and every repository path they
+   name exists.
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -44,6 +49,10 @@ PUBLISHED = (
 REQUIRED_INCLUDES = (
     "docs/library-user-guide/plan-a-workload.md",
     "docs/developer-guide/planner/lower-a-query.md",
+    # Their example files are planned by bins/asapdb-cli/tests/user_guide.rs.
+    "docs/user-guide/accuracy-and-cost.md",
+    "docs/user-guide/workload/supported-queries.md",
+    "docs/user-guide/workload/writing-a-workload.md",
 )
 HREF = re.compile(r"""<a\s[^>]*href=(?:"([^"]+)"|'([^']+)')""")
 
@@ -241,6 +250,7 @@ DOC_PATHS_ELSEWHERE = {
 # Source files whose docs/ paths are made-up test inputs, not references.
 DOC_PATHS_AS_TEST_INPUTS = (
     "scripts/ci/test_check_docker_context.py",  # paths it matches ignore rules against
+    "scripts/ci/test_check_docs.py",  # prompts the prompt check's tests feed it
 )
 
 DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
@@ -327,6 +337,64 @@ def check_old_names():
     return problems
 
 
+PROMPTS = "docs/prompts/"
+CLI_REFERENCE = "docs/cli-reference/index.md"
+# A command a prompt runs, with what follows it up to the end of its code
+# span or line.
+PROMPT_COMMAND = re.compile(r"\b(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)")
+PROMPT_FLAG = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
+# A repository path: a top-level folder of the repository, then a file
+# with an extension.
+PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|crates)/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+)\b")
+
+
+def cli_sections(reference):
+    """Each `## `<command>`` section of the CLI reference: its flags."""
+    sections = {}
+    for name, body in re.findall(r"^## `([^`]+)`\n(.*?)(?=^## |\Z)", reference, re.S | re.M):
+        sections[name] = set(re.findall(r"`(--[a-z][a-z-]*)", body))
+    return sections
+
+
+def prompt_problems(path, text, reference, exists=os.path.exists):
+    """The commands, flags and paths `text` (the prompt at `path`) names
+    that the CLI reference or the repository lacks, as problems."""
+    sections = cli_sections(reference)
+    problems = []
+    # Logical lines: a line ending in `\` continues on the next one.
+    logical = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if logical and logical[-1][1].endswith("\\"):
+            logical[-1] = (logical[-1][0], logical[-1][1][:-1] + " " + line.strip())
+        else:
+            logical.append((number, line))
+    for number, line in logical:
+        for command, rest in PROMPT_COMMAND.findall(line):
+            if command == "asapdb-cli":
+                # The command alone, as in "if `asapdb-cli` is not built".
+                continue
+            if command not in sections:
+                problems.append(f"{path}:{number}: `{command}` has no section in {CLI_REFERENCE}")
+                continue
+            for flag in PROMPT_FLAG.findall(rest):
+                if flag not in sections[command]:
+                    problems.append(f"{path}:{number}: `{command}` has no flag {flag} in {CLI_REFERENCE}")
+        for named in PROMPT_PATH.findall(line):
+            if not exists(named):
+                problems.append(f"{path}:{number}: names {named}, which does not exist")
+    return problems
+
+
+def check_prompts():
+    with open(CLI_REFERENCE, encoding="utf-8") as f:
+        reference = f.read()
+    problems = []
+    for path in tracked(PROMPTS + "*"):
+        with open(path, encoding="utf-8") as f:
+            problems += prompt_problems(path, f.read(), reference)
+    return problems
+
+
 def main():
     problems = (
         check_links()
@@ -335,6 +403,7 @@ def main():
         + check_doc_paths_in_sources()
         + check_wire_version()
         + check_old_names()
+        + check_prompts()
     )
     for problem in problems:
         print(problem)

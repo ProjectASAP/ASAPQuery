@@ -22,7 +22,8 @@ Using AsapDB takes four steps:
 - [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.
 - Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md), [cost](concepts/cost.md), and the [glossary](concepts/glossary.md).
-- Write your workload: [writing a workload](workload/writing-a-workload.md), [limits in v1](workload/v1-limits.md).
+- Write your workload: [writing a workload](workload/writing-a-workload.md), [supported queries](workload/supported-queries.md), [limits in v1](workload/v1-limits.md).
+- [Accuracy and cost](accuracy-and-cost.md): what an accuracy target means, and how memory buys accuracy.
 - [Plan Viewer](plan-viewer.md): see the plan AsapDB picks for a workload, and why.
 - [Load data](load-data.md): every ingest path and what happens to each sample.
 - [Query AsapDB](query.md): the query APIs, Grafana, and who answered.
