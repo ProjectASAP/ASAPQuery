@@ -48,6 +48,10 @@ NOT_UNITS = ("README.md", ".gitignore")
 CONVENTIONS = {
     "tools/planner/dag-viewer/*/tables.json": "dag-viewer/server.py reads the tables.json next to a SQL workload",
     "tools/planner/dag-viewer/cost-inputs/*.json": "dag-viewer/server.py reads cost-inputs/<cost model>.json",
+    "tools/planner/planner-bench/results/*.jsonl": "past runs' output (raw/ from cluster.sh, analysis/ from analyze.py and compare_pruning.py); planner-bench/README.md links results/",
+    "tools/planner/planner-bench/results/*.csv": "past runs' output (raw/ from cluster.sh, analysis/ from analyze.py and compare_pruning.py); planner-bench/README.md links results/",
+    "tools/planner/planner-bench/results/*.md": "past runs' output (raw/ from cluster.sh, analysis/ from analyze.py and compare_pruning.py); planner-bench/README.md links results/",
+    "tools/planner/planner-bench/results/*.png": "past runs' output (raw/ from cluster.sh, analysis/ from analyze.py and compare_pruning.py); planner-bench/README.md links results/",
 }
 # Files allowed to have no caller, each with the reason. Keep it empty: a
 # file nothing calls is deleted or gets a doc.

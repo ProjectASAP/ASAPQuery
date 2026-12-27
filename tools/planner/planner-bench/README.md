@@ -6,9 +6,16 @@ Each job plans one workload with the `planner_bench` binary
 (`crates/core/planner/asap-planner-cli/src/bin/planner_bench.rs`), which
 prints one JSON line per run.
 
-Past results are in ASAPBench, under
-[`docs/figures/planner-bench/`](https://github.com/ProjectASAP/ASAPBench/tree/main/docs/figures/planner-bench)
-(added by ProjectASAP/ASAPBench#336; the link resolves once it merges).
+Past results are in [`results/`](results/), one folder per run; start with
+each run's `summary.md` or `pruning.md`:
+
+| Folder | What it measured |
+|---|---|
+| [`sql-2026-11-19/`](results/sql-2026-11-19/) | One full run: 1563 jobs (scaling ladders up to 1024 queries, one-factor-at-a-time sweeps, random configs; three seeds) on four nodes |
+| [`sql-2026-12-01-pruning/`](results/sql-2026-12-01-pruning/) | The same 1563 jobs with search-space pruning on and off, on eight nodes (four per setting); `analysis/pruning_on/` and `analysis/pruning_off/` were each made by running `analyze.py` over that setting's node files only, and `compare_pruning.py` wrote `pruning.csv` and `pruning.md` |
+
+The numbers describe the planner at the commit each run used, not today's
+planner.
 
 | Script | Does |
 |---|---|
