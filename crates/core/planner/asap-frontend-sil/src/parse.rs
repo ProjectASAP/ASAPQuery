@@ -1366,23 +1366,3 @@ pub(crate) fn result_column_names(sql: &str) -> Vec<Option<String>> {
         })
         .collect()
 }
-
-/// `sql` cut at its first top-level `ORDER BY` or `LIMIT`.
-pub(crate) fn without_order_by_and_limit(sql: &str) -> String {
-    let toks = tokens(sql);
-    let mut depth = 0i32;
-    for (i, token) in toks.iter().enumerate() {
-        if token.is(sql, "(") {
-            depth += 1;
-        } else if token.is(sql, ")") {
-            depth -= 1;
-        } else if depth == 0
-            && (token.is_word(sql, "LIMIT")
-                || (token.is_word(sql, "ORDER")
-                    && toks.get(i + 1).is_some_and(|t| t.is_word(sql, "BY"))))
-        {
-            return sql[..token.range.start].trim_end().to_string();
-        }
-    }
-    sql.to_string()
-}

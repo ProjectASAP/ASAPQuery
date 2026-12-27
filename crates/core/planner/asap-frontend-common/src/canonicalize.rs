@@ -4,6 +4,13 @@
 //! sub-DAG sharing (hash-consing, `Memo::find_or_add_group`) can match
 //! them by structural equality, whichever front end produced them.
 //!
+//! **Invariant: a rewrite keeps the rewritten node's columns** (their names,
+//! types and order). So a SQL plan's output schema is its `SELECT` list, in
+//! its order, and every consumer's column positions stay valid. The one
+//! exception is a ranking over an open label set (a PromQL `sum without`),
+//! whose labels no `Project` can list: it is promoted only where nothing
+//! reads its columns by position, and its answers are read by label name.
+//!
 //! ## Heavy-hitter promotion
 //!
 //! An additive-ranked "order by the aggregate, take the top k" is a
@@ -12,15 +19,17 @@
 //! to the canonical
 //!
 //! ```text
-//! Aggregate { reduction: Reduce(<partition>), measures: [TopK{k}],
-//!             child: Aggregate { measures: [Count | Sum], … } }
+//! Project { <the Limit's columns>,
+//!   Aggregate { reduction: Reduce(<partition>), measures: [TopK{k}],
+//!               child: Aggregate { measures: [Count | Sum], … } } }
 //! ```
 //!
 //! Count supplies unit weights and Sum supplies value weights. Because the
 //! match is positional, aliases do not affect it. Other ranked expressions
-//! retain Sort + Limit. The promotion changes the node's columns, so it
-//! applies only where no consumer reads them by position: at the root or
-//! in a branch of a `Concat` that is not read so either.
+//! retain Sort + Limit. The `TopK`'s own columns are its ranked rows'
+//! (partition keys, ranked value, item identity); the `Project` above it
+//! restores the `Limit`'s, with their names and in their order. Over an
+//! open label set there is no `Project` (see the invariant above).
 //!
 //! SQL's per-partition top-k, `WHERE rn <= k` over `ROW_NUMBER() OVER
 //! (PARTITION BY p ORDER BY o)` under a SELECT list that drops `rn`, is
@@ -64,10 +73,10 @@ pub(crate) fn canonicalize(
 /// The nodes under `root` some consumer reads by column position: every
 /// input of an operator other than `Concat`, and the branches of a `Concat`
 /// itself read so (a branch gives the whole output of a `Concat` that is
-/// the answer). A rewrite that changes a node's columns, as heavy-hitter
-/// promotion does, applies only to a node outside this set, whose columns
-/// are the query's answer: rewritten under a positional reader, a column
-/// index would name another column.
+/// the answer). The one rewrite that changes a node's columns, promoting a
+/// ranking over an open label set, applies only to a node outside this
+/// set: rewritten under a positional reader, a column index would name
+/// another column.
 fn read_by_position(root: &Rc<OperatorNode>) -> HashSet<*const OperatorNode> {
     let nodes = OperatorNode::reachable(root);
     let is_concat = |node: &OperatorNode| matches!(node.non_asap(), Some(NonASAPOp::Concat { .. }));
@@ -128,8 +137,8 @@ fn canon(
         Rc::clone(node)
     };
 
-    let columns_may_change = !read_by_position.contains(&Rc::as_ptr(node));
-    let current = apply_local_rules(current, columns_may_change, cache, read_by_position)?;
+    let read_by_position_here = read_by_position.contains(&Rc::as_ptr(node));
+    let current = apply_local_rules(current, read_by_position_here, cache, read_by_position)?;
 
     cache.insert(Rc::as_ptr(node), Rc::clone(&current));
     Ok(current)
@@ -139,22 +148,21 @@ fn canon(
 /// canonical) until none matches. A `Filter` with several subquery
 /// conjuncts sheds one per round. Each rule removes one window, one
 /// `Limit{Sort}` idiom or one subquery conjunct, so the loop terminates.
-/// Heavy-hitter promotion changes the node's columns, so it applies only
-/// when `columns_may_change` (no consumer reads them by position).
+/// Every rule keeps the node's columns (names, types and order), but for
+/// promoting a ranking over an open label set, which applies only when
+/// nothing reads the node by position (`read_by_position_here` false).
 fn apply_local_rules(
     mut current: Rc<OperatorNode>,
-    columns_may_change: bool,
+    read_by_position_here: bool,
     cache: &mut NodeToCanonicalNodeCache,
     read_by_position: &HashSet<*const OperatorNode>,
 ) -> Result<Rc<OperatorNode>, SchemaDerivationError> {
     loop {
-        let promoted = || match columns_may_change {
-            true => try_promote_additive_top_ranking(&current),
-            false => Ok(None),
-        };
         let next = if let Some(next) = try_rewrite_row_number_top_k(&current)? {
             next
-        } else if let Some(next) = promoted()? {
+        } else if let Some(next) =
+            try_promote_additive_top_ranking(&current, read_by_position_here)?
+        {
             next
         } else if let Some(next) = try_lower_subquery_conjunct(&current, cache, read_by_position)? {
             next
@@ -169,9 +177,12 @@ fn apply_local_rules(
 /// Recognise an additive-ranked
 /// `Limit { Sort { [Project] Aggregate([Count | Sum]) } }` and rewrite it to
 /// the canonical heavy-hitter `Aggregate([TopK])` over the explicit inner
-/// aggregate. Returns `None` when the shape does not match.
+/// aggregate, under a `Project` restoring the `Limit`'s columns (over an
+/// open label set: without one, and only when not `read_by_position`).
+/// Returns `None` when the shape does not match.
 fn try_promote_additive_top_ranking(
     node: &OperatorNode,
+    read_by_position: bool,
 ) -> Result<Option<Rc<OperatorNode>>, SchemaDerivationError> {
     // Limit k, no offset (an OFFSET means "not the top k").
     let Some(NonASAPOp::Limit {
@@ -284,14 +295,67 @@ fn try_promote_additive_top_ranking(
     // Outer heavy-hitter `TopK`, grouped by the ranking's partition (empty for
     // a global `ORDER BY … LIMIT k`; the `by` labels for a partitioned `topk
     // by`), over the unchanged inner additive aggregate.
-    OperatorNode::new_shared(asap_types::ir::Operator::NonASAP(NonASAPOp::Aggregate {
-        reduction: Slot::Value(Reduction::by(partition)),
-        measures: vec![Slot::Value(AggIntent::TopK { k: k.clone() })],
-        // One empty name per measure keeps the default `topk_{k}`.
-        output_names: vec![String::new()],
-        filters: vec![],
-        having: None,
-        child: Rc::clone(agg_node),
+    let partition_keys = partition.len();
+    let top_k =
+        OperatorNode::new_shared(asap_types::ir::Operator::NonASAP(NonASAPOp::Aggregate {
+            reduction: Slot::Value(Reduction::by(partition)),
+            measures: vec![Slot::Value(AggIntent::TopK { k: k.clone() })],
+            // One empty name per measure keeps the default `topk_{k}`.
+            output_names: vec![String::new()],
+            filters: vec![],
+            having: None,
+            child: Rc::clone(agg_node),
+        }))?;
+    // Over an open label set (PromQL's `sum without`), a `Project` would
+    // drop the labels it does not list, so the `TopK` keeps its own columns:
+    // promoted only where nothing reads them by position.
+    if !node.schema.closed {
+        return Ok((!read_by_position).then_some(top_k));
+    }
+    // The `TopK`'s columns are its ranked rows' (partition keys, ranked
+    // value, item identity), not the `Limit`'s; a `Project` restores the
+    // `Limit`'s, so the rewrite keeps the node's columns.
+    let top_k_column = |column: usize| match column == ranked_col {
+        true => Some(partition_keys),
+        false => {
+            let name = &agg_node.schema.fields.get(column)?.name;
+            top_k
+                .schema
+                .fields
+                .iter()
+                .position(|field| &field.name == name)
+        }
+    };
+    let selected: Vec<ScalarExpr> = match sort_child.non_asap() {
+        Some(NonASAPOp::Project { cols, .. }) => {
+            cols.iter().map(|item| item.expr.clone()).collect()
+        }
+        _ => (0..agg_node.schema.fields.len())
+            .map(ScalarExpr::Column)
+            .collect(),
+    };
+    let mut unmapped = false;
+    let cols = selected
+        .iter()
+        .zip(&node.schema.fields)
+        .map(|(expr, field)| ProjectItem {
+            alias: Some(field.name.clone()),
+            expr: expr.map_columns(&mut |column| {
+                top_k_column(column).unwrap_or_else(|| {
+                    unmapped = true;
+                    column
+                })
+            }),
+        })
+        .collect();
+    // A column the ranked rows do not carry (a PromQL sample's non-label
+    // column): the rewrite would lose it, so the ranking stays generic.
+    if unmapped {
+        return Ok(None);
+    }
+    OperatorNode::new_shared(asap_types::ir::Operator::NonASAP(NonASAPOp::Project {
+        cols,
+        child: top_k,
     }))
     .map(Some)
 }
@@ -438,10 +502,16 @@ fn try_rewrite_row_number_top_k(
             })?;
             limit(GroupKeys::by(partition), order, selected)?
         }
-        _ => new(NonASAPOp::Project {
-            cols: kept,
-            child: limit(partition_by.clone(), order_by.clone(), Rc::clone(ranked))?,
-        })?,
+        _ => {
+            let ranking = limit(partition_by.clone(), order_by.clone(), Rc::clone(ranked))?;
+            // Below this node, where the rules applied at it do not reach:
+            // promoted here, as `canon` promotes every node it visits.
+            let ranking = try_promote_additive_top_ranking(&ranking, true)?.unwrap_or(ranking);
+            new(NonASAPOp::Project {
+                cols: kept,
+                child: ranking,
+            })?
+        }
     };
     Ok(Some(rewritten))
 }
@@ -656,10 +726,25 @@ mod tests {
         }
     }
 
+    /// The `TopK` under a promotion's restoring `Project`, if `n` is one.
+    fn promoted_top_k(n: &OperatorNode) -> Option<&Rc<OperatorNode>> {
+        let Some(NonASAPOp::Project { child, .. }) = n.non_asap() else {
+            return None;
+        };
+        let Some(NonASAPOp::Aggregate { measures, .. }) = child.non_asap() else {
+            return None;
+        };
+        matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })]).then_some(child)
+    }
+
+    /// Whether `n` is a promoted top 5 over a count: `Project{TopK{Count}}`.
     fn is_topk_over_count(n: &OperatorNode) -> bool {
+        let Some(top_k) = promoted_top_k(n) else {
+            return false;
+        };
         let Some(NonASAPOp::Aggregate {
             measures, child, ..
-        }) = n.non_asap()
+        }) = top_k.non_asap()
         else {
             return false;
         };
@@ -674,6 +759,27 @@ mod tests {
         // Limit 5 { Sort DESC by count-col (1) { Aggregate[Count] by [1] } }.
         let q = limit(5, 0, sort(desc(1), count_by_service()));
         assert!(is_topk_over_count(&canonicalize(q).unwrap()));
+    }
+
+    /// The promoted ranking answers the `Limit`'s columns: `(service,
+    /// count)` with their names, though the `TopK` under the restoring
+    /// `Project` ranks the count first. With and without a renaming
+    /// projection under the `Sort`.
+    #[test]
+    fn promotion_keeps_the_limits_columns() {
+        for q in [
+            limit(5, 0, sort(desc(1), count_by_service())),
+            limit(5, 0, sort(desc(1), passthrough_project(count_by_service()))),
+        ] {
+            let out = canonicalize(Rc::clone(&q)).unwrap();
+            assert!(is_topk_over_count(&out), "{out:?}");
+            assert_eq!(out.schema.fields, q.schema.fields);
+            let top_k = promoted_top_k(&out).unwrap();
+            assert_eq!(
+                top_k.schema.fields[0].name, "topk_5",
+                "the TopK ranks first"
+            );
+        }
     }
 
     // A heavy-hitter sketch ranks every row; a count that only counts some
@@ -720,7 +826,8 @@ mod tests {
         // than copying it.
         let agg = count_by_service();
         let out = canonicalize(limit(5, 0, sort(desc(1), Rc::clone(&agg)))).unwrap();
-        let Some(NonASAPOp::Aggregate { child, .. }) = out.non_asap() else {
+        let top_k = promoted_top_k(&out).expect("a promoted TopK");
+        let Some(NonASAPOp::Aggregate { child, .. }) = top_k.non_asap() else {
             panic!("expected TopK aggregate");
         };
         assert!(Rc::ptr_eq(child, &agg));
@@ -749,11 +856,11 @@ mod tests {
     }
 
     /// `SELECT service FROM (SELECT service, COUNT(*) … ORDER BY 2 DESC
-    /// LIMIT 5)`: the outer projection reads `service` by position, so the
-    /// top-k under it stays `Limit{Sort}`; promoted, its column 0 would be
-    /// the ranked value.
+    /// LIMIT 5)`: the outer projection reads `service` by position, and the
+    /// promoted top-k under it keeps its columns, so `service` is still
+    /// its column 0.
     #[test]
-    fn does_not_promote_a_ranking_read_by_position() {
+    fn a_ranking_read_by_position_keeps_its_columns() {
         let ranking = limit(5, 0, sort(desc(1), count_by_service()));
         let q = node(NonASAPOp::Project {
             cols: vec![ProjectItem {
@@ -763,7 +870,12 @@ mod tests {
             child: Rc::clone(&ranking),
         });
         let out = canonicalize(Rc::clone(&q)).unwrap();
-        assert!(Rc::ptr_eq(&out, &q), "left as the same Project{{Limit}}");
+        assert_eq!(out.schema.fields, q.schema.fields);
+        let Some(NonASAPOp::Project { child, .. }) = out.non_asap() else {
+            panic!("the outer Project stays, got {out:?}");
+        };
+        assert!(is_topk_over_count(child), "{child:?}");
+        assert_eq!(child.schema.fields, ranking.schema.fields);
     }
 
     #[test]
@@ -850,7 +962,7 @@ mod tests {
         let out = canonicalize(limit(5, 0, sort(desc(1), sum))).unwrap();
         let Some(NonASAPOp::Aggregate {
             measures, child, ..
-        }) = out.non_asap()
+        }) = promoted_top_k(&out).and_then(|top_k| top_k.non_asap())
         else {
             panic!("expected weighted TopK aggregate");
         };
@@ -1038,13 +1150,16 @@ mod tests {
     #[test]
     fn rownumber_count_topk_becomes_a_partitioned_heavy_hitter() {
         let agg = grouped(count());
-        let out = canonicalize(rownumber_topk(Rc::clone(&agg))).unwrap();
+        let original = rownumber_topk(Rc::clone(&agg));
+        let out = canonicalize(Rc::clone(&original)).unwrap();
+        assert_eq!(out.schema.fields, original.schema.fields);
+        let top_k = promoted_top_k(&out).expect("a promoted TopK");
         let Some(NonASAPOp::Aggregate {
             reduction,
             measures,
             child,
             ..
-        }) = out.non_asap()
+        }) = top_k.non_asap()
         else {
             panic!("expected an outer Aggregate([TopK]), got {out:?}");
         };
@@ -1128,9 +1243,10 @@ mod tests {
 
     /// A SELECT list without the partition column (`SELECT service, c`)
     /// still keeps 5 rows per region: the projection stays above the
-    /// per-partition `Limit{Sort}` over the aggregate.
+    /// per-partition ranking over the aggregate, promoted with its columns
+    /// kept.
     #[test]
-    fn rownumber_topk_selecting_fewer_columns_keeps_them_above_the_limit() {
+    fn rownumber_topk_selecting_fewer_columns_keeps_them_above_the_ranking() {
         let original = select(
             &[0, 2],
             filter_le_5(3, select(&[0, 1, 2, 3], rownumber_window(grouped(count())))),
@@ -1140,7 +1256,7 @@ mod tests {
         let Some(NonASAPOp::Project { child, .. }) = out.non_asap() else {
             panic!("expected the SELECT list on top, got {out:?}");
         };
-        assert_partitioned_sort_limit(child, 5, 1);
+        assert!(is_topk_over_count(child), "{child:?}");
         assert!(!reaches_window(&out));
         assert_idempotent(&out);
     }
@@ -1162,7 +1278,7 @@ mod tests {
         };
         let top_1 = canonicalize(with(CompareOpKind::Eq, 1)).unwrap();
         assert!(matches!(
-            measures(&top_1),
+            measures(promoted_top_k(&top_1).expect("a promoted TopK")),
             [Slot::Value(AggIntent::TopK { k: Slot::Value(1) })]
         ));
         for (op, k) in [
@@ -1176,28 +1292,37 @@ mod tests {
     }
 
     /// Under a consumer reading its columns by position (`SELECT service
-    /// FROM (<per-region top 5>)`), the ROW_NUMBER top-k becomes the
-    /// per-partition `Limit{Sort}` with the same columns, not promoted.
+    /// FROM (<per-region top 5>)`), the ROW_NUMBER top-k is promoted with
+    /// its columns kept, so the consumer still reads `service`.
     #[test]
-    fn rownumber_topk_read_by_position_is_not_promoted() {
+    fn rownumber_topk_read_by_position_keeps_its_columns() {
         let original = select(&[0], rownumber_topk(grouped(count())));
         let out = canonicalize(Rc::clone(&original)).unwrap();
-        assert_eq!(out.schema, original.schema);
+        assert_eq!(out.schema.fields, original.schema.fields);
         let Some(NonASAPOp::Project { child, .. }) = out.non_asap() else {
             panic!("the outer SELECT stays, got {out:?}");
         };
-        assert_partitioned_sort_limit(child, 5, 1);
+        assert!(is_topk_over_count(child), "{child:?}");
+        assert!(!reaches_window(&out));
         assert_idempotent(&out);
     }
 
-    /// A `Concat` read by position passes that on to its branches: a
-    /// promotable branch under `Project{Concat}` stays `Limit{Sort}`.
+    /// A `Concat` read by position reads its branches so too: a promotable
+    /// branch under `Project{Concat}` is promoted with its columns kept.
     #[test]
-    fn concat_branches_read_through_a_positional_reader_are_not_promoted() {
+    fn concat_branches_read_through_a_positional_reader_keep_their_columns() {
         let branch = limit(5, 0, sort(desc(1), count_by_service()));
         let q = passthrough_project(concat(vec![Rc::clone(&branch), count_by_service()]));
         let out = canonicalize(Rc::clone(&q)).unwrap();
-        assert!(Rc::ptr_eq(&out, &q));
+        assert_eq!(out.schema.fields, q.schema.fields);
+        let Some(NonASAPOp::Project { child: concat, .. }) = out.non_asap() else {
+            panic!("the outer Project stays, got {out:?}");
+        };
+        let Some(NonASAPOp::Concat { children, .. }) = concat.non_asap() else {
+            panic!("the Concat stays, got {concat:?}");
+        };
+        assert!(is_topk_over_count(&children[0]), "{:?}", children[0]);
+        assert_eq!(children[0].schema.fields, branch.schema.fields);
     }
 
     /// Without an enclosing SELECT dropping it, `rn` is an output column:
@@ -1439,15 +1564,15 @@ mod tests {
 
     #[test]
     fn lifted_subquery_is_canonicalized() {
-        // The subquery is a count-ranked `Limit{Sort}`. The join reads its
-        // columns, so it is not promoted (that would change them); once
-        // lifted into the join it is canonical, so a second pass finds
-        // nothing to do.
+        // The subquery is a count-ranked `Limit{Sort}`. Lifted into the
+        // join, it is promoted with its columns kept (the join reads them),
+        // and a second pass finds nothing to do.
         let sub = limit(5, 0, sort(desc(1), count_by_service()));
         let q = filter_of(exists(Rc::clone(&sub), false), scan());
         let out = canonicalize(q).unwrap();
         let (_, _, _, r) = join_parts(&out);
-        assert!(Rc::ptr_eq(r, &sub));
+        assert!(is_topk_over_count(r), "{r:?}");
+        assert_eq!(r.schema.fields, sub.schema.fields);
         assert_idempotent(&out);
     }
 }

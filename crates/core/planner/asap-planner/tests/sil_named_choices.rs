@@ -188,8 +188,8 @@ async fn a_named_choice_is_one_query_per_alternative() {
     assert_eq!(
         p.free_variables,
         [
-            upstream_free_variable("ddos.U#0", "user", 100, 0, 1),
-            upstream_free_variable("ddos.U#1", "user", 100, 1, 1),
+            upstream_free_variable("ddos.U#0", "user", 100, 0, 0),
+            upstream_free_variable("ddos.U#1", "user", 100, 1, 0),
         ]
     );
     for index in [0, 1] {

@@ -345,6 +345,17 @@ fn top_k_parts(root: &OperatorNode) -> Option<(usize, &OperatorNode)> {
 /// (`GROUP BY host, user`) or over filtered rows (`WHERE dst = 'db'`) is
 /// not.
 fn binds_heaviest_values(root: &OperatorNode, output_position: usize) -> bool {
+    // A SQL top-k answers its select list through the `Project` above it:
+    // the binder's column is the `TopK`'s column that the `Project` reads.
+    let (root, output_position) = match root.non_asap() {
+        Some(NonASAPOp::Project { cols, child, .. }) if top_k_parts(child).is_some() => {
+            match cols.get(output_position).map(|item| &item.expr) {
+                Some(ScalarExpr::Column(column)) => (child.as_ref(), *column),
+                _ => return false,
+            }
+        }
+        _ => (root, output_position),
+    };
     let Some((0, ranked)) = top_k_parts(root) else {
         return false;
     };
@@ -411,60 +422,6 @@ fn unique_column(root: &OperatorNode, name: &str) -> Option<usize> {
         .iter()
         .enumerate()
         .filter(|(_, field)| field.name == name);
-    let (position, _) = matches.next()?;
-    matches.next().is_none().then_some(position)
-}
-
-/// The column of `root`'s result that holds the select item named `name`;
-/// `None` (the binder is refused) unless exactly one column does. A plan
-/// that is not a top-k keeps the select list's names. A top-k does not
-/// (its key columns are named by the inner aggregate's input): the item is
-/// found in `unranked` (the query without ORDER BY / LIMIT, whose select
-/// list reads the same inner aggregate), traced to that aggregate's column,
-/// and that column found in the top-k's result: a key by its name, the
-/// ranked measure as the ranked value.
-fn binder_column(
-    root: &OperatorNode,
-    unranked: Option<&OperatorNode>,
-    name: &str,
-) -> Option<usize> {
-    let Some((ranked_value, inner)) = top_k_parts(root) else {
-        return unique_column(root, name);
-    };
-    let unranked = unranked?;
-    let item = unique_column(unranked, name)?;
-    let (aggregate, column) = match unranked.non_asap()? {
-        NonASAPOp::Project { cols, child, .. } => match cols.get(item)?.expr {
-            ScalarExpr::Column(column) => (child.as_ref(), column),
-            _ => return None,
-        },
-        NonASAPOp::Aggregate { .. } => (unranked, item),
-        _ => return None,
-    };
-    let names = |node: &OperatorNode| -> Vec<String> {
-        node.schema.fields.iter().map(|f| f.name.clone()).collect()
-    };
-    if names(aggregate) != names(inner) {
-        return None;
-    }
-    let keys = match inner.non_asap()? {
-        NonASAPOp::Aggregate { reduction, .. } => reduction
-            .expect_value()
-            .group_keys()
-            .map_or(0, |keys| keys.keys().len()),
-        _ => return None,
-    };
-    if column >= keys {
-        // The one measure past the keys is the ranked one.
-        return (column == keys).then_some(ranked_value);
-    }
-    let key_name = &inner.schema.fields[column].name;
-    let mut matches = root
-        .schema
-        .fields
-        .iter()
-        .enumerate()
-        .filter(|(position, field)| *position != ranked_value && &field.name == key_name);
     let (position, _) = matches.next()?;
     matches.next().is_none().then_some(position)
 }

@@ -14,9 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use asap_frontend_sil::sql_without_order_by_and_limit;
 use asap_frontend_sil::{FreeVariablePosition, Intent, IntentQuery};
-use asap_frontend_sql::lower_sql;
 use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::free_variable_join_commutes_with_window;
@@ -32,9 +30,9 @@ use asap_types::workload::{
 };
 
 use super::{
-    binder_column, binds_heaviest_values, named_alternative, program_language,
-    promql_lowering_workload, repeating_entry, top_k_parts, IntentError, IntentPlanningOptions,
-    IntentRound, IntentRoundQuery,
+    binds_heaviest_values, named_alternative, program_language, promql_lowering_workload,
+    repeating_entry, unique_column, IntentError, IntentPlanningOptions, IntentRound,
+    IntentRoundQuery,
 };
 use crate::{PlanError, SqlCatalog};
 use asap_types::workload::parsed_workload::ParsedWorkload;
@@ -344,19 +342,6 @@ pub async fn lower_intents_with_free_variables(
                     true => Vec::new(),
                     false => query.result_column_names(),
                 };
-                // The binder's columns are found in its root with query
-                // parameters, whose top-k (if any) is the written one. A
-                // top-k result keeps no select aliases; the query unranked
-                // (same select list over the same inner aggregate) gives
-                // them.
-                let unranked = match top_k_parts(&with_parameters) {
-                    Some(_) if !promql => {
-                        lower_sql(&sql_without_order_by_and_limit(&text), catalog)
-                            .await
-                            .ok()
-                    }
-                    _ => None,
-                };
                 let fields = &with_parameters.schema.fields;
                 // A PromQL result has no select list: its label (Utf8)
                 // columns, in order, are what binders bind.
@@ -367,11 +352,12 @@ pub async fn lower_intents_with_free_variables(
                     let Some(variable) = variable else { continue };
                     let output_position = match names.get(select_position).cloned().flatten() {
                         _ if promql => label_columns.get(select_position).copied(),
-                        Some(name) => binder_column(&with_parameters, unranked.as_deref(), &name),
+                        // The plan's columns are its select list's, with
+                        // their names.
+                        Some(name) => unique_column(&with_parameters, &name),
                         // An unnamed item is bound only when it is the one
                         // column of a one-item select list (`SELECT max(x)`).
-                        None => (names.len() == 1 && fields.len() == 1 && unranked.is_none())
-                            .then_some(0),
+                        None => (names.len() == 1 && fields.len() == 1).then_some(0),
                     }
                     .ok_or_else(|| IntentError::BindingColumnNotFound {
                         query_id: query_id.clone(),
