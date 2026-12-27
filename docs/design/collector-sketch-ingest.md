@@ -351,6 +351,10 @@ own serde:
   nodes, edges or roots): the file has no collector views, every metric
   is marked `true` in `backend_reads_raw`, and the collector and the data
   plane start with it. A `dag` with nodes but no roots is refused.
+- No metric is dropped without a view: both sides refuse a file that marks
+  a metric `false` in `backend_reads_raw` when no `Scan` of `dag` reads it
+  (`CollectorViewsFile::materialized_views`, the one check both load the
+  file with). With an empty `dag`, every metric must be `true`.
 - `backend_reads_raw` lists every metric a `Scan` of the plan reads.
 - `window_close_delay_ms` is the capabilities' value, copied unchanged;
   it is required.
