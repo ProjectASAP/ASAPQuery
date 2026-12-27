@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
-use asap_ingest_engine::{RawForwardOptions, RawForwardThread, RawForwarder};
 use asap_ingest_engine::{IngestionOptions, WallClock};
+use asap_ingest_engine::{RawForwardOptions, RawForwardThread, RawForwarder};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
 use axum::body::{Body, Bytes};
@@ -580,7 +580,8 @@ async fn stopping_delivers_the_queued_bodies() {
         raw.writes.lock().unwrap().len() == 1
     })
     .await;
-    let stopped = tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(10)));
+    let stopped =
+        tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(10)));
     tokio::time::sleep(Duration::from_millis(100)).await;
     *raw.answer.lock().unwrap() = Answer::Accept;
     raw.release.notify_one();
@@ -615,7 +616,11 @@ async fn stopping_abandons_what_a_silent_raw_store_holds_at_the_timeout() {
         tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_millis(500)))
             .await
             .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
     assert!(stopped);
     let status = forwarder.status();
     assert_eq!(status["abandoned_requests"], 2, "{status}");
@@ -633,8 +638,10 @@ async fn a_stopped_forwarder_takes_no_bodies() {
     let (_raw, url) = mock(Answer::Accept).await;
     let thread = RawForwardThread::start(forward_to(&url)).unwrap();
     let forwarder = thread.handle().clone();
-    assert!(tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(5)))
-        .await
-        .unwrap());
+    assert!(
+        tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(5)))
+            .await
+            .unwrap()
+    );
     assert!(forwarder.reserve(10).is_none());
 }

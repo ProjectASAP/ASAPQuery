@@ -669,7 +669,8 @@ mod query_engine_tests {
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
     ) -> (
         EngineHandle,
-        (asap_ingest_engine::EngineThreads, asap_query_engine::QueryThreads),
+        asap_ingest_engine::EngineThreads,
+        asap_query_engine::QueryThreads,
     ) {
         let plan_json = serde_json::to_string(plan).unwrap();
         let (engine, engine_threads, query_threads, _) =
@@ -679,14 +680,14 @@ mod query_engine_tests {
             .try_ingest(test_support::samples(30_000, 1.0))
             .unwrap();
         engine.advance_watermark(30_000).await.unwrap();
-        (engine, (engine_threads, query_threads))
+        (engine, engine_threads, query_threads)
     }
 
     /// A planned query is answered from its views, and its text is matched
     /// trimmed; another text is unmatched, and forwarded without a reason.
     #[tokio::test]
     async fn answers_a_planned_query_and_leaves_others_unmatched() {
-        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _engine_threads, _query_threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let Ok(answer) = query_engine.instant(&format!(" {QUERY} "), 30_000).await else {
             panic!("not answered");
@@ -705,7 +706,7 @@ mod query_engine_tests {
     /// ready; a range with such a step is not ready either.
     #[tokio::test]
     async fn a_window_not_stored_yet_is_not_ready() {
-        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _engine_threads, _query_threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let outcome = query_engine.instant(QUERY, 60_000).await;
         let Err(reason @ NotAnswered::NotReady(_)) = outcome else {
@@ -747,7 +748,7 @@ mod query_engine_tests {
     /// forwarded.
     #[tokio::test]
     async fn a_query_the_engine_cannot_run_is_an_engine_error() {
-        let (engine, _threads) = engine(&unexecutable_plan()).await;
+        let (engine, _engine_threads, _query_threads) = engine(&unexecutable_plan()).await;
         let query_engine = engine.query_engine();
         let outcome = query_engine.instant(QUERY, 30_000).await;
         let Err(reason @ NotAnswered::EngineError(_)) = outcome else {
@@ -801,7 +802,7 @@ mod query_engine_tests {
     /// unmatched.
     #[tokio::test]
     async fn answers_a_query_request_by_language() {
-        let (engine, _threads) = engine(&one_query_plan(QUERY, false)).await;
+        let (engine, _engine_threads, _query_threads) = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
         let request = |language, time_ms| QueryRequest {
             language,
