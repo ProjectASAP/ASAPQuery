@@ -24,7 +24,8 @@
 //! q1 and q2 within 5% per answered group.
 //!
 //! Rows of `[0, FEED_S)` (default 330 s, 6.6 M rows) are generated up
-//! front, then sent unpaced in 250 ms requests, encoded ahead on their own
+//! front; the few that repeat an earlier row's series and millisecond are
+//! dropped (see [`drop_repeated_samples`]). The rest are sent unpaced in 250 ms requests, encoded ahead on their own
 //! thread (`encoder`, not counted as engine CPU). An event-time barrier at
 //! `FEED_S` closes the windows, then `ROUNDS` rounds (default 3) run 10 s
 //! apart, the last at `FEED_S`.
@@ -77,6 +78,34 @@ const MAX_ERROR: f64 = 0.05;
 const LABELS: [&str; 6] = [
     "dst_ip", "dst_port", "proto", "src_ip", "src_p16", "src_p24",
 ];
+
+/// Drops every row whose label set and millisecond repeat an earlier
+/// row's, and returns how many it dropped. The generator emits 20 rows per
+/// millisecond, so a few rows (286 of `[0, 330 s)`) land on a series and
+/// timestamp already taken. The store keeps one sample per series and
+/// timestamp, so feeding them would leave the bytes a query should sum
+/// ambiguous; without them, every fed row is one sample, and the exact
+/// answers sum exactly the rows fed. `rows` must be in time order.
+fn drop_repeated_samples(rows: &mut Vec<Packet>) -> usize {
+    let before = rows.len();
+    let mut millisecond = i64::MIN;
+    // The label sets of `millisecond`'s rows so far: every label is a
+    // function of these fields.
+    let mut series: Vec<(u32, u32, u16, u8)> = Vec::new();
+    rows.retain(|p| {
+        if p.ts_ms != millisecond {
+            millisecond = p.ts_ms;
+            series.clear();
+        }
+        let labels = (p.src, p.dst, p.dport, p.proto);
+        let repeated = series.contains(&labels);
+        if !repeated {
+            series.push(labels);
+        }
+        !repeated
+    });
+    before - rows.len()
+}
 
 /// The trailing 5-minute window of every query. The SQL frontend reads it
 /// as `(T - 5 min, T]` whatever its bounds' openness, as `Round::at` does.
@@ -427,12 +456,15 @@ async fn main() {
     let feed_ms = feed_s * 1000;
 
     let generated = Instant::now();
-    let rows = Arc::new(synthetic::Stream::new().rows(feed_s));
+    let mut rows = synthetic::Stream::new().rows(feed_s);
+    let repeated = drop_repeated_samples(&mut rows);
+    let rows = Arc::new(rows);
     let rounds: Vec<Round> = (0..rounds)
         .map(|round| Round::at(&rows, feed_ms - (rounds - 1 - round) * ROUND_MS))
         .collect();
     println!(
-        "rows {} of [0, {feed_s} s) generated and bound in {:.1} s",
+        "rows {} of [0, {feed_s} s) generated ({repeated} dropped that repeat a series' \
+         millisecond) and bound in {:.1} s",
         rows.len(),
         generated.elapsed().as_secs_f64()
     );
