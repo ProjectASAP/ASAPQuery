@@ -23,7 +23,7 @@
    (it is `asapdb`), and docs/ and deployment/ never call the product
    "ASAPQuery-backend" except in a link or reference to that old
    repository (`ProjectASAP/ASAPQuery-backend`, its URL or `#N`).
-7. Coding-agent prompts (docs/prompts/*.md), which an agent runs as
+7. Coding-agent prompts (docs/_includes/prompts/*.txt), which an agent runs as
    written: every `asapdb-cli <subcommand>` they name has a section in
    docs/cli-reference/index.md, every flag given to it (or to
    `asapdb-cli` alone or `asapdb-server`) is in that section, every cargo
@@ -33,7 +33,9 @@
    the whole commands in PROMPT_ALLOWED_COMMANDS. The toolchain and
    default port they state match deployment/Dockerfile, Cargo.toml and the
    CLI reference. In every tracked Markdown file, each flag given to
-   scripts/quickstart.sh is in its `--help`.
+   scripts/quickstart.sh is in its `--help`. A prompt is not a page of its
+   own: a published page quotes it (an include, in the page's coding-agent
+   tip), and no Markdown file links to it.
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -344,7 +346,7 @@ def check_old_names():
     return problems
 
 
-PROMPTS = "docs/prompts/"
+PROMPTS = "docs/_includes/prompts/"
 CLI_REFERENCE = "docs/cli-reference/index.md"
 QUICKSTART = "scripts/quickstart.sh"
 # A command a prompt runs, with what follows it up to the end of its code
@@ -378,12 +380,12 @@ PROMPT_NETWORK = re.compile(
 # them, each compared with the command as written up to the end of its
 # code span or line, so an appended argument fails.
 PROMPT_ALLOWED_COMMANDS = (
-    # write-a-workload.md: the documented build of the command line (it
+    # write-a-workload.txt: the documented build of the command line (it
     # downloads crates, which the prompt says).
     "cargo build --release -p asapdb-cli",
-    # install-check.md: local.
+    # install-check.txt: local.
     "curl --version",
-    # install-check.md: the drop-in probe of the user's own Prometheus.
+    # install-check.txt: the drop-in probe of the user's own Prometheus.
     "curl -fsS --max-time 5 $PROMETHEUS_URL/api/v1/status/buildinfo",
 )
 
@@ -483,6 +485,22 @@ def prompt_problems(path, text, facts):
     return problems
 
 
+def prompt_placement_problems(prompts, pages):
+    """Each prompt in `prompts` that no published page in `pages` (path to
+    text) quotes, and each link in `pages` to a prompt, as problems."""
+    problems = []
+    for prompt in prompts:
+        marker = f"<!-- include: {prompt} -->"
+        if not any(path.startswith(PUBLISHED) and marker in text for path, text in pages.items()):
+            problems.append(f"{prompt}: no published page quotes it (<!-- include: {prompt} --> in its tip)")
+        name = os.path.basename(prompt)
+        for path, text in pages.items():
+            for target in LINK.findall(text) + [m[0] or m[1] for m in HREF.findall(text)]:
+                if os.path.basename(target.split("#")[0]) == name:
+                    problems.append(f"{path}: links to {prompt}; link to the page whose tip quotes it")
+    return problems
+
+
 def check_prompts():
     help_out = subprocess.run(["bash", QUICKSTART, "--help"], capture_output=True, text=True)
     if help_out.returncode != 0:
@@ -504,11 +522,12 @@ def check_prompts():
     for path in prompts:
         with open(path, encoding="utf-8") as f:
             problems += prompt_problems(path, f.read(), facts)
+    pages = {}
     for path in markdown_files():
-        if path not in prompts:
-            with open(path, encoding="utf-8") as f:
-                problems += quickstart_flag_problems(path, f.read(), facts.quickstart_flags)
-    return problems
+        with open(path, encoding="utf-8") as f:
+            pages[path] = f.read()
+        problems += quickstart_flag_problems(path, pages[path], facts.quickstart_flags)
+    return problems + prompt_placement_problems(prompts, pages)
 
 
 def main():
