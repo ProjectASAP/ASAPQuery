@@ -278,17 +278,19 @@ fn data_workload() -> serde_json::Value {
 /// so the planner cannot build views for them, and they read the 5 minutes
 /// of raw rows at query time. Planned as repeating queries with the values
 /// written in, they would be answered from views built at ingestion.
-fn plan(q2_q3: &[(String, bool)], rounds: usize) -> String {
+/// `q2_q3` holds each distinct text, whether it is exact, and how many
+/// rounds run it.
+fn plan(q2_q3: &[(String, bool, usize)]) -> String {
     let accuracy = |exact: bool| {
-        let max_error = if exact { 0.0 } else { 0.05 };
+        let max_error = if exact { 0.0 } else { MAX_ERROR };
         serde_json::json!({"accuracy": {"max_error": max_error, "failure_probability": max_error}})
     };
     let batch: Vec<_> = q2_q3
         .iter()
-        .map(|(query, exact)| {
+        .map(|(query, exact, invocations)| {
             serde_json::json!({
                 "query": query, "requirements": accuracy(*exact), "predictability": "ad_hoc",
-                "invocations": rounds, "execute_at": null,
+                "invocations": invocations, "execute_at": null,
             })
         })
         .collect();
@@ -469,11 +471,12 @@ async fn main() {
         generated.elapsed().as_secs_f64()
     );
 
-    let mut q2_q3 = Vec::new();
+    let mut q2_q3: Vec<(String, bool, usize)> = Vec::new();
     for round in &rounds {
-        for query in [(q2(&round.p16), false), (q3(&round.p24), true)] {
-            if !q2_q3.contains(&query) {
-                q2_q3.push(query);
+        for (query, exact) in [(q2(&round.p16), false), (q3(&round.p24), true)] {
+            match q2_q3.iter_mut().find(|(text, _, _)| *text == query) {
+                Some((_, _, invocations)) => *invocations += 1,
+                None => q2_q3.push((query, exact, 1)),
             }
         }
     }
@@ -489,12 +492,7 @@ async fn main() {
         ..EngineOptions::default()
     };
     let state = Arc::new(
-        DataPlane::with_options(
-            plan(&q2_q3, rounds.len()),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
+        DataPlane::with_options(plan(&q2_q3), "http://127.0.0.1:1".into(), options).unwrap(),
     );
     let app = router(state.clone());
 
