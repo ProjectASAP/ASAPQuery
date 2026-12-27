@@ -19,6 +19,10 @@
 4. Every docs/**.md path named in a source file (code comments, scripts,
    workflows) exists.
 5. Every `"wire_version": N` in the docs is INSTALLABLE_PLAN_WIRE_VERSION.
+6. Old product names: no tracked file names the Docker image `asap-backend`
+   (it is `asapdb`), and docs/ and deployment/ never call the product
+   "ASAPQuery-backend" except in a link or reference to that old
+   repository (`ProjectASAP/ASAPQuery-backend`, its URL or `#N`).
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -261,6 +265,46 @@ def check_wire_version():
     return problems
 
 
+OLD_IMAGE_NAME = re.compile(r"(?<![\w-])asap-backend(?![\w-])", re.I)
+# "ASAPQuery-backend" not after `ProjectASAP/` (its GitHub URL or `#N`).
+OLD_PRODUCT_NAME = re.compile(r"(?<!ProjectASAP/)(?<![\w-])ASAPQuery-backend(?![\w-])")
+# A Markdown link to the old repository may name it in its text.
+OLD_REPOSITORY_LINK = re.compile(r"\[[^\]]*\]\([^)]*ProjectASAP/ASAPQuery-backend[^)]*\)")
+OLD_PRODUCT_NAME_FOLDERS = ("docs/", "deployment/")
+# This check and its tests spell the old names.
+OLD_NAME_CHECKERS = ("scripts/ci/check_docs.py", "scripts/ci/test_check_docs.py")
+
+
+def old_name_problems(path, text):
+    """The old names one file uses, as problems."""
+    problems = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if OLD_IMAGE_NAME.search(line):
+            problems.append(f"{path}:{number}: names the image asap-backend; it is asapdb")
+        if path.startswith(OLD_PRODUCT_NAME_FOLDERS) and OLD_PRODUCT_NAME.search(
+            OLD_REPOSITORY_LINK.sub("", line)
+        ):
+            problems.append(
+                f"{path}:{number}: calls the product ASAPQuery-backend; say AsapDB or the data plane "
+                "(links to the old repository name it ProjectASAP/ASAPQuery-backend)"
+            )
+    return problems
+
+
+def check_old_names():
+    problems = []
+    for path in tracked():
+        if path in OLD_NAME_CHECKERS:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except UnicodeDecodeError:
+            continue
+        problems += old_name_problems(path, text)
+    return problems
+
+
 def main():
     problems = (
         check_links()
@@ -268,6 +312,7 @@ def main():
         + check_includes()
         + check_doc_paths_in_sources()
         + check_wire_version()
+        + check_old_names()
     )
     for problem in problems:
         print(problem)

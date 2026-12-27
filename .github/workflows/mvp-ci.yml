@@ -69,10 +69,13 @@ jobs:
 
       # Links in every tracked Markdown file (published pages stay inside the
       # published docs), quoted examples, the asap_planner flags, docs paths
-      # named in source files and the plan wire version in the docs.
+      # named in source files, the plan wire version in the docs and old
+      # product names.
       - name: Check docs
         working-directory: ASAPQuery
-        run: python3 scripts/ci/check_docs.py
+        run: |
+          (cd scripts/ci && python3 -m unittest test_check_docs)
+          python3 scripts/ci/check_docs.py
 
       - name: Check workspace formatting
         working-directory: ASAPQuery

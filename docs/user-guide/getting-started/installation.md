@@ -8,7 +8,7 @@ There is no published image yet. Build one from the repository root; it
 holds both executables:
 
 ```sh
-docker build -f deployment/Dockerfile -t asap-backend .
+docker build -f deployment/Dockerfile -t asapdb .
 ```
 
 `deployment/docker-compose.yml` uses that image to plan a workload and

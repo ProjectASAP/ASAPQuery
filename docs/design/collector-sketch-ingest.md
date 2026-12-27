@@ -681,7 +681,7 @@ no extra commit wait (states arrive within a second of the window's end).
   view's first states.
 - **No states.** A window that closes with no state (a feed gap, or a
   stopped collector) is stored
-  empty, as ASAPQuery-backend stores an idle window it builds itself, so a
+  empty, as the data plane stores an idle window it builds itself, so a
   query over the gap answers from the samples there were; states or
   late states coming later merge into it (decision 20).
 - **Order.** A window that gets its first states after a later window of

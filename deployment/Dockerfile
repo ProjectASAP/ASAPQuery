@@ -3,8 +3,8 @@
 # and asapdb-server (serves a plan: ingestion and query routes). Build from the
 # repository root:
 #
-#   docker build -f deployment/Dockerfile -t asap-backend .
-#   docker run --rm asap-backend asapdb-server --help
+#   docker build -f deployment/Dockerfile -t asapdb .
+#   docker run --rm asapdb asapdb-server --help
 #
 # deployment/docker-compose.yml plans a workload and serves the plan.
 FROM rust:1.99.0-slim-bookworm AS build
