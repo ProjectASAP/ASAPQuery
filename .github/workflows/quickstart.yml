@@ -1,6 +1,6 @@
 name: Quickstart script
 
-# scripts/quickstart.sh end to end, as a user runs it from the install page.
+# scripts/quickstart.sh end to end, as a user runs it from the quickstart page.
 # Its own workflow, so the paths filter keeps the release build off PRs that
 # cannot change what the script does.
 on:
@@ -10,7 +10,7 @@ on:
       - scripts/quickstart.sh
       - scripts/ci/test_quickstart.sh
       - deployment/**
-      - docs/prompts/**
+      - docs/_includes/**
       - docs/examples/planner-layering-example1.json
       - bins/**
       - crates/**
@@ -25,7 +25,7 @@ on:
       - scripts/quickstart.sh
       - scripts/ci/test_quickstart.sh
       - deployment/**
-      - docs/prompts/**
+      - docs/_includes/**
       - docs/examples/planner-layering-example1.json
       - bins/**
       - crates/**

@@ -71,7 +71,7 @@ jobs:
       # published docs), quoted examples, the asap_planner flags, docs paths
       # named in source files, the plan wire version in the docs, old
       # product names, and the commands, flags and paths the coding-agent
-      # prompts (docs/prompts/) name.
+      # prompts (docs/_includes/prompts/) name.
       - name: Check docs
         working-directory: AsapDB
         run: |

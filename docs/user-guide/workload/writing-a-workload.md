@@ -8,11 +8,12 @@ your data ([Workload](../concepts/workload.md)). Every field is listed in
 the [workload file format](../../api-reference/formats/workload-file.md);
 this page walks through writing one.
 
-## Write it with a coding agent
+<details class="tip" markdown>
+<summary>Using a coding agent (Claude Code, Codex, OpenCode)? Paste this prompt; it drafts the workload from your dashboards and rule files into a new directory.</summary>
 
-A coding agent (Claude Code, Codex, OpenCode, …) can draft the file from
-your Grafana dashboards and Prometheus rule files. Start it in your AsapDB
-checkout, give it this prompt, and add the paths of your files.
+A coding agent can draft the file from your Grafana dashboards and
+Prometheus rule files. Start it in your AsapDB checkout, give it this
+prompt, and add the paths of your files.
 
 Before you do, know what it does:
 
@@ -24,7 +25,7 @@ Before you do, know what it does:
 - If `asapdb-cli` is not built, building it (`cargo build`) downloads Rust
   crates from crates.io; the prompt tells the agent to ask you first.
 
-<!-- include: docs/prompts/write-a-workload.md -->
+<!-- include: docs/_includes/prompts/write-a-workload.txt -->
 ```text
 You are helping me write an AsapDB workload file: the queries AsapDB should
 answer fast, how accurate each answer must be, and what is known about the
@@ -94,9 +95,11 @@ Steps:
 ```
 <!-- end include -->
 
-The agent asks you about accuracy and about your metrics; the rest of this
-page explains the same choices, so you can check its answers. CI checks
+The agent asks you about accuracy and about your metrics; the guide below
+explains the same choices, so you can check its answers. CI checks
 that every `asapdb-cli` command, flag and file the prompt names exists.
+
+</details>
 
 ## A minimal workload
 
