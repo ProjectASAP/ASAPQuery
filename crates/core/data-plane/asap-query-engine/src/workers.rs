@@ -16,7 +16,7 @@ use asap_storage_engine::Snapshots;
 use tokio::sync::oneshot;
 
 use crate::Answer;
-use crate::{CompiledQueries, QueryRunError, Snapshot};
+use crate::{CompiledQueries, QueryRunError, ResultColumn, Snapshot};
 
 type Reply<T> = oneshot::Sender<Result<T, QueryRunError>>;
 
@@ -67,6 +67,15 @@ impl InstalledQueries {
             AnswerSource::Planned { plan, root } if plan == self.plan => Ok(root),
             AnswerSource::Planned { .. } => Err(QueryRunError::PlanChanged),
         }
+    }
+
+    /// The columns of `source`'s answer rows, in its output schema's order
+    /// ([`CompiledQueries::result_columns`]).
+    pub(crate) fn result_columns(
+        &self,
+        source: &AnswerSource,
+    ) -> Result<Vec<ResultColumn>, QueryRunError> {
+        self.compiled.result_columns(self.root(source)?)
     }
 
     /// Answers `query`, resolved to `source`, at `time_ms`: from the result

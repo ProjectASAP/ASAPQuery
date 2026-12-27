@@ -325,6 +325,38 @@ impl CompiledQueries {
         }
     }
 
+    /// The columns of the query planned at `root`'s answer rows, in its
+    /// output schema's order (a SQL query's `SELECT` order): each text
+    /// column but the series identity, and the value column
+    /// ([`value_column`]).
+    pub(crate) fn result_columns(
+        &self,
+        root: PhysicalASAPNodeId,
+    ) -> Result<Vec<ResultColumn>, QueryRunError> {
+        use asap_executor::planner::ir::schema::{DataType, FieldDataType};
+        let root = self.root(root)?;
+        let schema = self.runs[&root]
+            .compiled
+            .output_schema(root as u64)
+            .map_err(|e| QueryRunError::Execution(e.to_string()))?;
+        let value_index = value_column(&schema)?;
+        let text = FieldDataType::Plain(DataType::Utf8);
+        Ok(schema
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                if index == value_index {
+                    Some(ResultColumn::Value(field.name.clone()))
+                } else if field.dtype == text && field.name != PROMQL_SERIES_IDENTITY {
+                    Some(ResultColumn::Label(field.name.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect())
+    }
+
     /// The result cache's answer at `time_ms` of the query planned at
     /// `root`, if it keeps one that `snapshot`'s views have not revised.
     pub(crate) fn cached(
@@ -675,6 +707,17 @@ fn slots_read(
         .filter(|v| read.contains(&v.node_id))
         .cloned()
         .collect()
+}
+
+/// A column of a query's answer rows ([`CompiledQueries::result_columns`]),
+/// by its name in the output schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResultColumn {
+    /// A text column: each row's label of this name, `''` where the row
+    /// has none ([`result_samples`] keeps no empty label).
+    Label(String),
+    /// The value column.
+    Value(String),
 }
 
 /// The column holding a result row's value: the one `Float64` column, or,

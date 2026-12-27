@@ -7,8 +7,8 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::{
     Answer, AnswerSource, EngineQueryResult, InstantVector, InstantVectorElement, LabelSet,
-    QueryEngineError, QueryEval, QueryRequest, QueryResult, RangeVector, RangeVectorElement,
-    Sample, MAX_RANGE_STEPS,
+    QueryEngineError, QueryEval, QueryLanguage, QueryRequest, QueryResult, RangeVector,
+    RangeVectorElement, ResultColumn, Sample, Table, TableValue, MAX_RANGE_STEPS,
 };
 use asap_executor::runtime::Limits;
 use asap_installed_plan::{InstallError, InstalledPlan};
@@ -128,7 +128,10 @@ impl ExecutorQueryEngine {
     /// One query's answer, resolved by [`crate::QueryEngine`] to `source`: not
     /// ready before the install, for another plan, or while its data is
     /// not stored yet. A range whose step is not positive, or with more
-    /// than [`MAX_RANGE_STEPS`] steps after its start, is an error.
+    /// than [`MAX_RANGE_STEPS`] steps after its start, is an error. An
+    /// instant SQL query is answered as a table whose columns are its
+    /// root's output schema, in `SELECT` order ([`table`]); any other
+    /// instant query as an instant vector.
     pub(crate) async fn execute(
         &self,
         source: &AnswerSource,
@@ -156,10 +159,16 @@ impl ExecutorQueryEngine {
             return Ok(EngineQueryResult::NotReady);
         };
         let result = match request.eval {
-            QueryEval::Instant { time_ms } => workers
-                .instant(source, &request.query, time_ms)
-                .await
-                .map(|answer| QueryResult::Vector(instant_vector(time_ms, &answer))),
+            QueryEval::Instant { time_ms } => {
+                let answer = workers.instant(source, &request.query, time_ms).await;
+                match request.language {
+                    QueryLanguage::SQL(_) => answer.and_then(|answer| {
+                        let columns = workers.result_columns(source)?;
+                        Ok(QueryResult::Table(table(&columns, &answer)))
+                    }),
+                    _ => answer.map(|answer| QueryResult::Vector(instant_vector(time_ms, &answer))),
+                }
+            }
             QueryEval::Range {
                 start_ms,
                 end_ms,
@@ -229,6 +238,31 @@ fn instant_vector(time_ms: i64, answer: &Answer) -> InstantVector {
     }
 }
 
+/// `answer` as a SQL result set: one row per answer row, one cell per
+/// column of `columns` in its order (the query's `SELECT` order), whether or
+/// not any row carries that label.
+fn table(columns: &[ResultColumn], answer: &Answer) -> Table {
+    let rows = answer
+        .iter()
+        .map(|sample| {
+            columns
+                .iter()
+                .map(|column| match column {
+                    ResultColumn::Label(name) => {
+                        TableValue::String(sample.labels.get(name).cloned().unwrap_or_default())
+                    }
+                    ResultColumn::Value(_) => TableValue::Float(sample.value),
+                })
+                .collect()
+        })
+        .collect();
+    let columns = columns
+        .iter()
+        .map(|(ResultColumn::Label(name) | ResultColumn::Value(name))| name.clone())
+        .collect();
+    Table { columns, rows }
+}
+
 /// Each series' value at each step it has one, series sorted by labels.
 fn range_vector(steps: &[(i64, Answer)]) -> RangeVector {
     let mut series: BTreeMap<&LabelSet, Vec<Sample>> = BTreeMap::new();
@@ -256,10 +290,46 @@ mod tests {
     use std::sync::Arc;
 
     use crate::test_planning::one_query_plan;
-    use crate::QueryLanguage;
     use asap_installed_plan::PlanId;
 
     use super::*;
+
+    /// A SQL answer's cells follow the columns' order, not the labels'
+    /// names, with the value wherever its column is; a label no row
+    /// carries is an empty cell in every row.
+    #[test]
+    fn a_table_follows_the_column_order() {
+        let sample = |labels: &[(&str, &str)], value| crate::ResultSample {
+            labels: Arc::new(
+                labels
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect(),
+            ),
+            value,
+        };
+        let answer: Answer = Arc::new(vec![
+            sample(&[("host", "h0"), ("user", "u0")], 3.0),
+            sample(&[("user", "u1")], 4.0),
+        ]);
+        let columns = [
+            ResultColumn::Value("count".into()),
+            ResultColumn::Label("user".into()),
+            ResultColumn::Label("host".into()),
+            ResultColumn::Label("zone".into()),
+        ];
+        let text = |cell: &str| TableValue::String(cell.into());
+        assert_eq!(
+            table(&columns, &answer),
+            Table {
+                columns: vec!["count".into(), "user".into(), "host".into(), "zone".into()],
+                rows: vec![
+                    vec![TableValue::Float(3.0), text("u0"), text("h0"), text("")],
+                    vec![TableValue::Float(4.0), text("u1"), text(""), text("")],
+                ],
+            }
+        );
+    }
 
     const QUERY: &str = "sum_over_time(data[10s])";
 
