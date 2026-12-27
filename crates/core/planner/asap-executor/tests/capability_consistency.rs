@@ -333,6 +333,18 @@ fn compiled_readout(
     readout: StatisticKind,
     shape: Shape,
 ) -> Result<(DataType, Vec<Value>), String> {
+    compiled_readout_declared(algorithm, parameters, readout, shape, None)
+}
+
+/// [`compiled_readout`], with the estimate's value column declared
+/// `declared` in the plan when given (a hand-edited plan).
+fn compiled_readout_declared(
+    algorithm: SketchAlgorithm,
+    parameters: &SketchParams,
+    readout: StatisticKind,
+    shape: Shape,
+    declared: Option<DataType>,
+) -> Result<(DataType, Vec<Value>), String> {
     let table = Source::Table {
         table_ref: "t".into(),
     };
@@ -379,6 +391,18 @@ fn compiled_readout(
         .iter()
         .position(|n| std::rc::Rc::ptr_eq(n, &estimate))
         .expect("the root is exported") as u64;
+    if let Some(declared) = declared {
+        let node = dag
+            .nodes
+            .iter_mut()
+            .find(|node| node.id as u64 == root)
+            .expect("the root node");
+        node.output_schema
+            .fields
+            .last_mut()
+            .expect("a value column")
+            .dtype = FieldDataType::Plain(declared);
+    }
     let compiled = compile(&dag, &[], &[root]).map_err(|e| e.to_string())?;
     let value_type = match estimate.schema.fields.last().map(|f| &f.dtype) {
         Some(FieldDataType::Plain(dtype)) => dtype.clone(),
@@ -513,36 +537,183 @@ fn declared_readouts_that_do_not_bind_yet() {
     }
 }
 
-// An evaluation reads each declared readout as the type its statistic's
-// `output_type` gives, as a column and as a series sample: the operator
-// takes the type from the one definition, not from the summary type.
+// A plan whose estimate declares a type its statistic's `output_type` does
+// not give for its build (a hand-edited plan) does not compile: a global
+// count declared Float64 or Utf8.
 #[test]
-fn every_declared_readout_evaluates_to_its_output_type() {
-    for supported in supported_summary_families() {
-        let family = FieldDataType::Sketch(supported.summary_type);
-        let state = Arc::new(Schema::new(vec![Field::new(
-            "state",
-            family.clone(),
-            false,
-        )]));
-        for readout in &supported.readouts {
-            if *readout == StatisticKind::TopK {
-                continue; // a keyed evaluation, typed by the IR's top-k schema
-            }
-            for value in [ReadoutValue::Column, ReadoutValue::SeriesSample] {
-                let evaluation = asap_executor::operators::Operator::sketch_evaluation(
-                    state.clone(),
-                    0,
-                    statistic(*readout),
-                    value,
-                )
-                .unwrap_or_else(|error| panic!("{family:?} {readout:?} {value:?}: {error}"));
-                assert_eq!(
-                    evaluation.schema().fields[0].dtype,
-                    FieldDataType::Plain(statistic(*readout).output_type(value)),
-                    "{family:?} {readout:?} {value:?}"
-                );
-            }
-        }
+fn a_count_declared_another_type_does_not_compile() {
+    let parameters = checked_parameters(SketchAlgorithm::UnivMon)[0];
+    for declared in [DataType::Float64, DataType::Utf8] {
+        let error = compiled_readout_declared(
+            SketchAlgorithm::UnivMon,
+            parameters,
+            StatisticKind::Total,
+            Shape::Global,
+            Some(declared.clone()),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("a count declared {declared:?} compiled"));
+        assert!(error.contains("native output type differs"), "{error}");
     }
+}
+
+// `count without (host)` over a UnivMon per series keeps a computed series
+// identity but is a grouped build, not a per-series one, so its count is an
+// Int64 column. Then, as PromQL lowers `count without (host) (…) * 1.5 >
+// 3.5`, the product reads it cast to Float64 and is compared with a float:
+// compiled and run, job `a` counts 3 samples (4.5, kept) and `b` 2 (3.0,
+// dropped).
+#[test]
+fn a_grouped_promql_count_is_int64_and_takes_float_arithmetic() {
+    use planner_types::ir::operator::GroupKeys;
+    use planner_types::ir::scalar::{ArithmeticOpKind, CompareOpKind, ScalarValue};
+    use planner_types::ir::schema::PROMQL_SERIES_IDENTITY;
+    use planner_types::ir::{ExprSemantics, Predicate, ProjectItem, ScalarExpr};
+    let schema = Schema {
+        closed: true,
+        ..Schema::with_time_index(
+            vec![
+                Field::plain("job", DataType::Utf8, false),
+                Field::plain("host", DataType::Utf8, false),
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain(PROMQL_SERIES_IDENTITY, DataType::Utf8, false),
+            ],
+            2,
+            vec![],
+        )
+    };
+    let samples = [
+        ("a", "h1", 1.0),
+        ("a", "h1", 2.0),
+        ("a", "h2", 3.0),
+        ("b", "h1", 1.0),
+        ("b", "h2", 1.0),
+    ];
+    let table = Source::Table {
+        table_ref: "m".into(),
+    };
+    let node = |operator| OperatorNode::new_shared(operator).unwrap_or_else(|e| panic!("{e}"));
+    let scan = node(Operator::NonASAP(NonASAPOp::Scan {
+        source: table.clone(),
+        predicates: vec![],
+        schema: schema.clone(),
+    }));
+    let range = node(Operator::NonASAP(NonASAPOp::TimeRange {
+        range: Slot::Value(Duration::from_millis(10_000)),
+        kind: TimeRangeKind::Range,
+        child: scan,
+    }));
+    let state = node(Operator::ASAP(ASAPOp::SummaryAgg {
+        child: range,
+        summary_type: FieldDataType::Sketch(SketchAlgorithm::UnivMon),
+        input: SummaryUpdate {
+            item: Some(SummaryInputExpr::Column(ColumnRef::Named("value".into()))),
+            weight: SummaryInputExpr::Constant(1.0),
+        },
+        reduction: Reduction::Reduce(GroupKeys::without(vec![1])),
+        filter: None,
+    }));
+    let count = node(Operator::ASAP(ASAPOp::SummaryEstimate {
+        summary_input: state,
+        query: statistic(StatisticKind::Total),
+    }));
+    let value = count
+        .schema
+        .fields
+        .iter()
+        .position(|field| field.is_plain() && field.name == "count")
+        .expect("the count column");
+    assert_eq!(
+        count.schema.fields[value].dtype,
+        FieldDataType::Plain(DataType::Int64),
+        "a grouped build's count is a column value"
+    );
+    let scaled = node(Operator::NonASAP(NonASAPOp::Project {
+        cols: (0..count.schema.fields.len())
+            .map(|i| ProjectItem {
+                alias: Some(count.schema.fields[i].name.clone()),
+                expr: match i == value {
+                    true => ScalarExpr::Arithmetic {
+                        op: ArithmeticOpKind::Mul,
+                        left: Box::new(ScalarExpr::Cast {
+                            expr: Box::new(ScalarExpr::Column(i)),
+                            to: DataType::Float64,
+                            try_cast: false,
+                        }),
+                        right: Box::new(ScalarExpr::Literal(ScalarValue::Float64(1.5))),
+                        semantics: ExprSemantics::Promql,
+                    },
+                    false => ScalarExpr::Column(i),
+                },
+            })
+            .collect(),
+        child: count,
+    }));
+    let kept = node(Operator::NonASAP(NonASAPOp::Filter {
+        pred: Predicate(ScalarExpr::Compare {
+            left: Box::new(ScalarExpr::Column(value)),
+            op: CompareOpKind::Gt,
+            right: Box::new(ScalarExpr::Literal(ScalarValue::Float64(3.5))),
+            semantics: ExprSemantics::Promql,
+        }),
+        child: scaled,
+    }));
+    let (mut dag, nodes) =
+        planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
+            QueryRoot::Operator(kept.clone()),
+        ])
+        .unwrap();
+    asap_executor::physical_planner::test_support::set_build_parameters(
+        &mut dag.nodes,
+        Some(checked_parameters(SketchAlgorithm::UnivMon).last().unwrap()),
+    );
+    let root = nodes
+        .iter()
+        .position(|n| std::rc::Rc::ptr_eq(n, &kept))
+        .expect("the root is exported") as u64;
+    let compiled = compile(&dag, &[], &[root]).unwrap_or_else(|e| panic!("compile: {e}"));
+    let schema = Arc::new(schema);
+    let rows = samples
+        .iter()
+        .enumerate()
+        .map(|(t, (job, host, value))| {
+            vec![
+                Value::Utf8((*job).into()),
+                Value::Utf8((*host).into()),
+                Value::Timestamp((t as i64 + 1) * 1_000),
+                Value::Float64(*value),
+                Value::Utf8(format!("{{\"job\":\"{job}\",\"host\":\"{host}\"}}").into()),
+            ]
+        })
+        .collect();
+    let batch = Batch::try_new(schema.clone(), rows).unwrap();
+    let store = InMemoryDataStore::default()
+        .with_raw_data(table, schema, vec![batch])
+        .unwrap();
+    let bound = compiled.instantiate(Arc::new(store)).unwrap();
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: 10_000,
+        },
+        Limits::default(),
+    )
+    .unwrap();
+    let rows = block_on(async {
+        let mut stream = bound.execute(&[root], context)?.remove(0);
+        let mut rows = Vec::new();
+        while let Some(batch) = stream.next().await {
+            rows.extend(batch?.to_rows());
+        }
+        Ok::<_, asap_executor::Error>(rows)
+    })
+    .unwrap_or_else(|e| panic!("run: {e}"));
+    let values: Vec<f64> = rows
+        .iter()
+        .map(|row| match &row[value] {
+            Value::Float64(scaled) => *scaled,
+            other => panic!("a Float64 product, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(values, [4.5], "{rows:?}");
 }

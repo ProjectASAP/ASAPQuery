@@ -12,6 +12,7 @@ use crate::{
     Batch, Error,
 };
 use planner_types::ir::operator::asap::evaluated_rows_kind;
+use planner_types::ir::operator::input::OperatorInput;
 use planner_types::ir::operator::tumbling_window_chain::CoverLevel;
 use planner_types::ir::operator::{AggIntent, GroupKeys, Reduction as PlannerReduction};
 use planner_types::ir::scalar::{ColumnRef, CompareOpKind};
@@ -1176,10 +1177,7 @@ fn compile_internal(
                     summary_input,
                     query,
                 }) if !matches!(query, SketchStatistic::TopK { .. }) => {
-                    let value = summary_input
-                        .summary_build()
-                        .map_or(ReadoutValue::Column, |build| build.readout_value());
-                    compile_estimate(node, &schemas, value)
+                    compile_estimate(node, &schemas, summary_input.readout_value())
                 }
                 _ => compile_node(node, &schemas, over_relation),
             }
@@ -1380,16 +1378,15 @@ pub fn compile_node(
         .with_output_schema(Arc::new(node.output_schema.clone()))
 }
 
-/// Compile a `SummaryEstimate` of a sketch statistic other than top-k,
-/// whose states are read as `value`
-/// (`ASAPOp::readout_value` of the build under the IR node's summary
-/// input): its value is typed
-/// by the statistic's one definition (`SketchStatistic::output_type`), the
-/// type the Planner gave it. A top-k is compiled by [`compile_node`].
-pub fn compile_estimate(
+/// Compile a `SummaryEstimate` of a sketch statistic other than top-k
+/// whose states are read as `read_as` (`OperatorInput::readout_value` of
+/// the IR node's summary input): its value is typed by the statistic's one
+/// definition (`SketchStatistic::output_type`), the type the Planner gave
+/// it.
+fn compile_estimate(
     node: &PhysicalASAPDAGNode,
     inputs: &[SchemaRef],
-    value: ReadoutValue,
+    read_as: ReadoutValue,
 ) -> Result<Operator, Error> {
     let (Payload::ASAP(ASAPOp::SummaryEstimate { query, .. }), [input]) = (&node.payload, inputs)
     else {
@@ -1402,8 +1399,13 @@ pub fn compile_estimate(
     }
     crate::summaries::capability::validate_schema(input)?;
     // The evaluation's value replaces the state column in place.
-    Operator::sketch_evaluation(input.clone(), summary_column(input)?, query.clone(), value)?
-        .with_output_schema(Arc::new(node.output_schema.clone()))
+    Operator::sketch_evaluation(
+        input.clone(),
+        summary_column(input)?,
+        query.clone(),
+        read_as,
+    )?
+    .with_output_schema(Arc::new(node.output_schema.clone()))
 }
 
 /// `over_relation`: whether the node reads a SQL relation's rows (or
@@ -1854,10 +1856,23 @@ fn bind_operation(
                     Arc::new(node.output_schema.clone()),
                 );
             }
-            Err(invalid(
-                "a sketch readout depends on the build it reads: compile it with \
-                 `compile_estimate`",
-            ))
+            // A readout typed alike whichever build it reads (a quantile, a
+            // norm, an entropy) needs no build; it is recorded as read into
+            // a column. A count's type depends on the build, which only
+            // `compile` reads, from the IR.
+            if query.output_type(ReadoutValue::Column)
+                != query.output_type(ReadoutValue::SeriesSample)
+            {
+                return Err(invalid(
+                    "a count's type depends on the build it reads: compile its plan with `compile`",
+                ));
+            }
+            Operator::sketch_evaluation(
+                input.clone(),
+                summary_column(input)?,
+                query.clone(),
+                ReadoutValue::Column,
+            )
         }
         _ => Err(invalid(
             "physical operation has no native binding; the deployment runtime must execute it",

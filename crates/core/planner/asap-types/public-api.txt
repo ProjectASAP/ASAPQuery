@@ -565,8 +565,6 @@ pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::input: a
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::operator::asap::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
-impl<C> asap_types::ir::operator::asap::ASAPOp<C>
-pub fn asap_types::ir::operator::asap::ASAPOp<C>::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub const asap_types::ir::operator::asap::UNIMPLEMENTED_ASAP_OP: &str
@@ -585,11 +583,13 @@ pub fn asap_types::ir::operator::free_variable_join::free_variable_key_columns<C
 pub mod asap_types::ir::operator::input
 pub trait asap_types::ir::operator::input::OperatorInput: core::marker::Sized + core::clone::Clone
 pub fn asap_types::ir::operator::input::OperatorInput::operator(&self) -> asap_types::ir::operator::node::Operator<Self>
+pub fn asap_types::ir::operator::input::OperatorInput::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 pub fn asap_types::ir::operator::input::OperatorInput::result_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn asap_types::ir::operator::input::OperatorInput::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
 pub fn asap_types::ir::operator::input::OperatorInput::schema(&self) -> &asap_types::ir::schema::Schema
 impl asap_types::ir::operator::input::OperatorInput for alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::operator(&self) -> asap_types::ir::operator::node::Operator<Self>
+pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::result_kind(&self) -> asap_types::ir::operator::node::OperatorResultKind
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::scanned_sources(&self) -> alloc::collections::btree::set::BTreeSet<asap_types::ir::operator::arguments::Source>
 pub fn alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>::schema(&self) -> &asap_types::ir::schema::Schema
@@ -1618,8 +1618,6 @@ pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::input: asap_types::summa
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::reduction: asap_types::ir::operator::arguments::Reduction
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::summary_type: asap_types::ir::schema::FieldDataType
 pub asap_types::ir::ASAPOp::SummaryTumblingWindowChain::tumbling_window_width_ms: u64
-impl<C> asap_types::ir::operator::asap::ASAPOp<C>
-pub fn asap_types::ir::operator::asap::ASAPOp<C>::readout_value(&self) -> asap_types::summary_type::ReadoutValue
 impl<I: asap_types::ir::operator::input::OperatorInput> asap_types::ir::operator::asap::ASAPOp<I>
 pub fn asap_types::ir::operator::asap::ASAPOp<I>::produced_state(&self) -> core::option::Option<&asap_types::ir::schema::FieldDataType>
 pub enum asap_types::ir::ExprSemantics

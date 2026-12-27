@@ -3,7 +3,7 @@
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::{
     operators::{Operator, RowWeight},
-    physical_planner::{compile_estimate, compile_node, CompiledPhysicalDAG},
+    physical_planner::{compile_node, CompiledPhysicalDAG},
     runtime::{Limits, RunContext, Scope},
     values::{SchemaRef, Value},
     Batch,
@@ -131,20 +131,6 @@ fn summary_agg(update: SummaryUpdate, filter: Option<Predicate<usize>>) -> Physi
     build
 }
 
-fn estimate(id: usize, query: SketchStatistic, dtype: DataType) -> PhysicalASAPDAGNode {
-    node(
-        id,
-        Payload::ASAP(ASAPOp::SummaryEstimate {
-            summary_input: 1,
-            query,
-        }),
-        schema(vec![
-            Field::plain("job", DataType::Utf8, false),
-            Field::plain("value", dtype, false),
-        ]),
-    )
-}
-
 fn point(item: &str) -> SketchStatistic {
     SketchStatistic::PointCount {
         key: ColumnRef::Named("service".into()),
@@ -220,12 +206,8 @@ fn try_run_with(
         201
     };
     // A grouped build's point count is read into an Int64 column.
-    let read = compile_estimate(
-        &estimate(3, point(item), DataType::Int64),
-        std::slice::from_ref(&state),
-        ReadoutValue::Column,
-    )
-    .unwrap();
+    let read =
+        Operator::sketch_evaluation(state.clone(), 1, point(item), ReadoutValue::Column).unwrap();
     operators.insert(300, (vec![merged], read));
     let compiled = CompiledPhysicalDAG::from_operators(operators, vec![300]).unwrap();
     let dag = compiled
@@ -450,9 +432,10 @@ fn invalid_weight_values_fail_the_build() {
 // HydraCms's point is the median of its shared rows' Count-Min estimates.
 // With two rows the median averages them, so a group's point need not be a
 // whole number (Count-Min's own point, a minimum over integer counters,
-// is). It is read rounded into its Int64 column, not refused.
+// is). It is read floored into its Int64 column, not refused: every row
+// overestimates, so the floor is still at least the lower middle row's.
 #[test]
-fn a_point_that_averages_two_rows_is_read_rounded() {
+fn a_point_that_averages_two_rows_is_read_floored() {
     let parameters = SketchParams::Hydra(HydraParams::HydraCms {
         width: 64,
         depth: 3,
@@ -485,7 +468,7 @@ fn a_point_that_averages_two_rows_is_read_rounded() {
     for job in &jobs {
         let point = grid.point(&group(job), "x").unwrap();
         halves += usize::from(point.fract() == 0.5);
-        assert_eq!(points[job], point.round(), "{job}: kernel point {point}");
+        assert_eq!(points[job], point.floor(), "{job}: kernel point {point}");
     }
     assert!(halves > 0, "no job's point averages two rows to a half");
 }
@@ -502,13 +485,9 @@ fn group_total_is_rejected_until_sketchlib_offers_it() {
         key: ColumnRef::SampleValue,
         value: None,
     };
-    let error = compile_estimate(
-        &estimate(3, total, DataType::Int64),
-        &[state],
-        ReadoutValue::Column,
-    )
-    .err()
-    .expect("group total");
+    let error = Operator::sketch_evaluation(state, 1, total, ReadoutValue::Column)
+        .err()
+        .expect("group total");
     assert!(
         error
             .to_string()

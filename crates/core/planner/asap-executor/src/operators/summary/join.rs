@@ -19,8 +19,8 @@ impl Operator {
     /// count of the row's item, `Rank` the count of values above the row's
     /// threshold (the state's count minus its rank there). The output is
     /// the outer row, then the estimate: a count read into a column
-    /// ([`ReadoutValue::count_type`]), rounded like a sketch evaluation's
-    /// ([`whole_estimate`]).
+    /// ([`ReadoutValue::count_type`]), made whole as a sketch evaluation's
+    /// is ([`whole_estimate`]).
     pub fn summary_join(
         inner: SchemaRef,
         outer: SchemaRef,
@@ -188,7 +188,11 @@ pub(in crate::operators) fn execute<'a>(
                     }
                 }
             };
-            values.push(Value::Int64(whole_estimate(estimate, states.family())?));
+            values.push(Value::Int64(whole_estimate(
+                estimate,
+                *query,
+                states.family(),
+            )?));
         }
         let batch = Batch::try_new(operator.output.clone(), rows)?;
         let _reservation = context.reserve(batch.memory_bytes())?;
@@ -251,6 +255,12 @@ mod tests {
     /// threshold (`Rank`) in the state of the row's host: each output row's
     /// count, in binding order.
     fn counts_above(states: Batch, bound: Batch) -> Result<Vec<f64>, Error> {
+        join_counts(states, bound, StatisticKind::Rank)
+    }
+
+    /// The per-binding readout `query` of each binding row's parameter
+    /// (column 1) in the state of its host: each output row's count.
+    fn join_counts(states: Batch, bound: Batch, query: StatisticKind) -> Result<Vec<f64>, Error> {
         let inner = states.schema().clone();
         let outer = bound.schema().clone();
         let mut fields = outer.fields.clone();
@@ -259,7 +269,7 @@ mod tests {
             inner.clone(),
             outer.clone(),
             vec![(0, 0)],
-            StatisticKind::Rank,
+            query,
             1,
             Arc::new(Schema::new(fields)),
         )?;
@@ -333,6 +343,51 @@ mod tests {
             .unwrap();
             assert_eq!(counts, [5.0], "{ranked_last}");
         }
+    }
+
+    /// An item frequency is a count of unit or weighted updates that a
+    /// frequency sketch never underestimates, so a fractional one (a
+    /// weighted Count-Min's 2.5) reads its floor; a negative one is not a
+    /// count and is refused.
+    #[test]
+    fn an_item_frequency_reads_its_floor_and_a_negative_one_is_refused() {
+        let family = SummaryFamilyType::Sketch(SketchAlgorithm::CountMinSketch);
+        let states = |weight: f64| {
+            let mut cms = crate::summary_kernels::CountMinSketchAccumulator::new(3, 64).unwrap();
+            cms.update("x", weight);
+            let schema = Arc::new(Schema::new(vec![
+                SummaryField::plain("host", DataType::Utf8, false),
+                SummaryField::new("state", family.clone(), false),
+            ]));
+            Batch::try_new(
+                schema,
+                vec![vec![
+                    Value::Utf8("a".into()),
+                    Value::Summary {
+                        family: family.clone(),
+                        state: Arc::new(cms),
+                    },
+                ]],
+            )
+            .unwrap()
+        };
+        let bound = || {
+            let schema = Arc::new(Schema::new(vec![
+                SummaryField::plain("host", DataType::Utf8, false),
+                SummaryField::plain("item", DataType::Utf8, false),
+            ]));
+            Batch::try_new(
+                schema,
+                vec![vec![Value::Utf8("a".into()), Value::Utf8("x".into())]],
+            )
+            .unwrap()
+        };
+        let counts = join_counts(states(2.5), bound(), StatisticKind::ItemFrequency).unwrap();
+        assert_eq!(counts, [2.0]);
+        let error = join_counts(states(-3.0), bound(), StatisticKind::ItemFrequency)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a count"), "{error}");
     }
 
     /// Two states for one key: which one a binding row reads is ambiguous,

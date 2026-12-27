@@ -361,18 +361,21 @@ impl SketchStatistic {
     }
 
     /// The type of the value a `SummaryEstimate` of this statistic reads
-    /// from a state, as `value`: the one definition, which the IR's output
-    /// schema and the executor's evaluation both use. It depends on the
-    /// statistic, not on the summary type that answers it: a `Total` is a
-    /// count whether a Count-Min, a UnivMon or a KLL answers it.
+    /// from a state, read as `read_as`: the one definition, which the IR's
+    /// output schema and the executor's evaluation both use. It depends on
+    /// the statistic, not on the summary type that answers it: a `Total` is
+    /// a count whether a Count-Min, a UnivMon or a KLL answers it.
     ///
     /// Example: `PointCount` (a `Total`) is Int64 for `SELECT COUNT(*) FROM
     /// t` ([`ReadoutValue::Column`]) and Float64 per series
     /// ([`ReadoutValue::SeriesSample`]).
-    pub fn output_type(&self, value: ReadoutValue) -> DataType {
+    ///
+    /// A top-k reads rows, not one value: the IR's top-k schema types them,
+    /// and `Utf8` here is only the type of its item.
+    pub fn output_type(&self, read_as: ReadoutValue) -> DataType {
         match self {
             Self::Cardinality | Self::PointCount { .. } | Self::PartialKeySum { .. } => {
-                value.count_type()
+                read_as.count_type()
             }
             Self::Quantile { .. }
             | Self::FrequencyL2
@@ -388,7 +391,7 @@ impl SketchStatistic {
 
 /// What a summary readout's value becomes, which decides its type
 /// ([`SketchStatistic::output_type`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReadoutValue {
     /// A PromQL sample of one series: the readout of a per-entity build
     /// (`Reduction::PerEntity`). PromQL has one number type, so a count is

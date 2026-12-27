@@ -329,7 +329,7 @@ mod tests {
 
     // With an even number of shared rows the point is the mean of the two
     // middle rows' Count-Min estimates, so it need not be a whole number:
-    // an Int64 readout rounds it (`whole_estimate`) instead of refusing it.
+    // an Int64 readout floors it (`whole_estimate`) instead of refusing it.
     #[test]
     fn a_point_over_two_rows_can_be_a_half() {
         let mut grid = HydraCms::new(2, 2, 64, 3).unwrap();

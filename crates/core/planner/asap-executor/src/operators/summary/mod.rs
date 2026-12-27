@@ -340,22 +340,22 @@ impl Operator {
             output: schema(fields),
         })
     }
-    /// Read `statistic` from each state in column `state` of `input`, as
-    /// `value`: the value replaces the state column, typed by the
+    /// Read `statistic` from each state in column `state` of `input`, read
+    /// as `read_as`: the value replaces the state column, typed by the
     /// statistic's one definition
     /// ([`SketchStatistic::output_type`](planner_types::summary_type::SketchStatistic::output_type)).
-    /// A count read into a column (Int64) is the estimate rounded to the
-    /// nearest whole number ([`whole_estimate`]).
+    /// A count read into a column (Int64) is the estimate made whole
+    /// ([`whole_estimate`]).
     pub fn sketch_evaluation(
         input: SchemaRef,
         state: usize,
         statistic: planner_types::summary_type::SketchStatistic,
-        value: planner_types::summary_type::ReadoutValue,
+        read_as: planner_types::summary_type::ReadoutValue,
     ) -> Result<Self, Error> {
         let family = &field(&input, state)?.dtype;
         crate::capability::validate_native_family(family)?;
         crate::capability::validate_sketch_evaluation(family, &statistic)?;
-        let result_type = statistic.output_type(value);
+        let result_type = statistic.output_type(read_as);
         if !matches!(result_type, DataType::Float64 | DataType::Int64) {
             return Err(invalid("a sketch evaluation reads a number"));
         }
@@ -365,6 +365,7 @@ impl Operator {
             kind: Kind::Evaluation {
                 state,
                 query: SummaryEvaluation::Sketch(statistic),
+                read_as: Some(read_as),
             },
             inputs: vec![input],
             output: schema(fields),
@@ -400,6 +401,7 @@ impl Operator {
             kind: Kind::Evaluation {
                 state,
                 query: SummaryEvaluation::Exact(evaluation),
+                read_as: None,
             },
             inputs: vec![input],
             output: schema(fields),
@@ -443,6 +445,7 @@ impl Operator {
         let Kind::Evaluation {
             state,
             query: SummaryEvaluation::Exact(evaluation),
+            ..
         } = &self.kind
         else {
             return Err(invalid("a whole exact value requires an exact evaluation"));
@@ -461,20 +464,37 @@ impl Operator {
     }
 }
 
-/// A count estimate read into an Int64 column: rounded to the nearest whole
-/// number. A Count-Min's point or total is a minimum over integer counters,
-/// already whole. A distinct count, and HydraCms's point (the median of its
-/// rows' Count-Min estimates, which averages the two middle ones when the
-/// rows are even in number), are not; their error bounds already exceed
-/// the ±0.5 rounding adds. A rounded value outside 0..2^53 is refused.
-pub(super) fn whole_estimate(value: f64, family: &SummaryFamilyType) -> Result<i64, Error> {
-    let rounded = value.round();
-    if !(0.0..9.007_199_254_740_992e15).contains(&rounded) {
+/// A count estimate of `kind` read into an Int64 column, made whole.
+///
+/// - A `Total` or an item's frequency (`ItemFrequency`) is floored. A
+///   frequency sketch never underestimates it: a Count-Min's point or total
+///   is a minimum over integer counters, already whole, and HydraCms's point
+///   is the median of its rows' Count-Min estimates, each an overestimate
+///   (with an even number of rows the median averages the two middle ones,
+///   and the floor of that is at least the lower one). The floor keeps the
+///   estimate at or above the true count and within its bound.
+/// - Any other count (a distinct count, the values above a threshold) has
+///   an error on either side and is rounded to the nearest whole number: its
+///   error grows from `b` to at most `b + 0.5`.
+///
+/// A value that is not a finite number in 0..2^53 once made whole is refused.
+pub(super) fn whole_estimate(
+    value: f64,
+    kind: planner_types::summary_type::StatisticKind,
+    family: &SummaryFamilyType,
+) -> Result<i64, Error> {
+    use planner_types::summary_type::StatisticKind;
+    let whole = match kind {
+        StatisticKind::Total | StatisticKind::ItemFrequency => value.floor(),
+        _ => value.round(),
+    };
+    if !(0.0..9.007_199_254_740_992e15).contains(&whole) {
         return Err(Error::Operator(format!(
-            "{family:?} count estimate {value} is not a whole number below 2^53"
+            "{family:?} {kind:?} estimate {value} is not a count in 0..2^53: it is negative, \
+             too large or not a number"
         )));
     }
-    Ok(rounded as i64)
+    Ok(whole as i64)
 }
 
 pub(super) fn execute<'a>(
@@ -569,7 +589,7 @@ pub(super) fn execute<'a>(
         Kind::KeyedEvaluation { state, k } => Ok(input
             .map(move |batch| keyed_evaluation(&*batch?, *state, *k, &output))
             .boxed_local()),
-        Kind::Evaluation { state, query } => Ok(input
+        Kind::Evaluation { state, query, .. } => Ok(input
             .map(move |batch| evaluate_states(&*batch?, *state, query, range_ms, &output))
             .boxed_local()),
         _ => unreachable!(),
@@ -1616,7 +1636,11 @@ fn evaluate_states(
                 // A filtered or NULL-only group's quantile is SQL NULL.
                 if let Some(value) = value {
                     if integral {
-                        Some(Value::Int64(whole_estimate(value, states.family())?))
+                        Some(Value::Int64(whole_estimate(
+                            value,
+                            query.kind(),
+                            states.family(),
+                        )?))
                     } else {
                         Some(Value::Float64(value))
                     }
@@ -1740,6 +1764,36 @@ fn keyed_weight(value: &Value) -> Result<f64, Error> {
 mod tests {
     use super::*;
     use planner_types::ir::schema::{Field, FieldDataType, Schema};
+
+    // A `Total` or an item's frequency is floored, any other count rounded;
+    // a value outside 0..2^53 once made whole, or not a number, is refused.
+    #[test]
+    fn whole_estimate_floors_frequencies_rounds_other_counts_and_refuses_the_rest() {
+        use planner_types::summary_type::{SketchAlgorithm, StatisticKind};
+        let family = SummaryFamilyType::Sketch(SketchAlgorithm::HydraCountMinSketch);
+        let whole = |value: f64, kind| whole_estimate(value, kind, &family);
+        const TWO_TO_53: f64 = 9_007_199_254_740_992.0;
+        for kind in [StatisticKind::Total, StatisticKind::ItemFrequency] {
+            assert_eq!(whole(22.5, kind).unwrap(), 22);
+            assert_eq!(whole(22.0, kind).unwrap(), 22);
+            assert_eq!(whole(0.4, kind).unwrap(), 0);
+            assert!(whole(-0.4, kind).is_err());
+        }
+        assert_eq!(whole(22.5, StatisticKind::Distinct).unwrap(), 23);
+        assert_eq!(whole(22.4, StatisticKind::Rank).unwrap(), 22);
+        assert_eq!(whole(-0.4, StatisticKind::Distinct).unwrap(), 0);
+        for kind in [StatisticKind::Total, StatisticKind::Distinct] {
+            assert_eq!(whole(-0.0, kind).unwrap(), 0);
+            assert_eq!(whole(TWO_TO_53 - 1.0, kind).unwrap(), (1 << 53) - 1);
+            for refused in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, TWO_TO_53] {
+                let error = whole(refused, kind).unwrap_err().to_string();
+                assert!(
+                    error.contains("not a count in 0..2^53"),
+                    "{refused}: {error}"
+                );
+            }
+        }
+    }
 
     fn table_of(rows: Vec<Vec<Value>>, dtypes: &[DataType]) -> GroupTable {
         let schema = Arc::new(Schema {

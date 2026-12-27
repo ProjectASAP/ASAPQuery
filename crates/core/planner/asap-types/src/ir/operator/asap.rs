@@ -165,24 +165,6 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
 }
 
 impl<C> ASAPOp<C> {
-    /// What a readout of this build's states becomes
-    /// ([`SketchStatistic::output_type`]): a series sample for a per-entity
-    /// build (`Reduction::PerEntity`, a PromQL per-series build), a column
-    /// value for any other build. Read it from [`summary_build`] of a state.
-    pub fn readout_value(&self) -> ReadoutValue {
-        match self {
-            ASAPOp::SummaryAgg {
-                reduction: Reduction::PerEntity,
-                ..
-            }
-            | ASAPOp::SummaryTumblingWindowChain {
-                reduction: Reduction::PerEntity,
-                ..
-            } => ReadoutValue::SeriesSample,
-            _ => ReadoutValue::Column,
-        }
-    }
-
     pub(crate) fn children(&self) -> Vec<&C> {
         use ASAPOp::*;
         match self {
@@ -398,9 +380,7 @@ impl<I: OperatorInput> ASAPOp<I> {
                 };
                 // The one definition of the value's type, which the
                 // executor's evaluation also uses.
-                let value = summary_build(summary_input)
-                    .map_or(ReadoutValue::Column, |build| build.readout_value());
-                let dtype = query.output_type(value);
+                let dtype = query.output_type(summary_input.readout_value());
                 if let SketchStatistic::TopK { .. } = query {
                     if let Some(schema) = topk_estimate_schema(summary_input) {
                         return Ok(schema);

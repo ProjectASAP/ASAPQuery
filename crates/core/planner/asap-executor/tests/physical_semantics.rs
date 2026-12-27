@@ -1616,17 +1616,7 @@ fn filtered_summary_build_keeps_empty_groups() {
                 ("value", FieldDataType::Plain(result), nullable),
             ],
         );
-        let read = match &read.payload {
-            PhysicalASAPOperatorPayload::ASAP(ASAPOp::SummaryEstimate { .. }) => {
-                asap_executor::physical_planner::compile_estimate(
-                    &read,
-                    &[build.schema()],
-                    planner_types::summary_type::ReadoutValue::Column,
-                )
-            }
-            _ => compile_node(&read, &[build.schema()], true),
-        }
-        .unwrap();
+        let read = compile_node(&read, &[build.schema()], true).unwrap();
         let mut dag = PhysicalDAG::default();
         dag.add(
             0,
@@ -2296,21 +2286,76 @@ fn float_text_matches_go_format_float() {
     }
 }
 
-/// A sketch readout's value is typed by its statistic's `output_type` for
-/// the build it reads. A SQL distinct count (a column) is Int64 and a
-/// per-series one Float64, and both survive serialization. A type the
-/// definition does not give for that build is refused: a column's count
-/// as Float64, a quantile as Int64, a count as Utf8.
+/// A compiled sketch evaluation records what its value is read as, so a
+/// round trip is exact: a SQL distinct count (a column) stays Int64 and a
+/// per-series one Float64. A serialized evaluation whose output type
+/// differs from its statistic's `output_type` for the recorded read, or
+/// that records none, is refused.
 #[test]
-fn a_sketch_readout_takes_its_type_from_its_statistic() {
-    use asap_executor::physical_planner::compile_estimate;
+fn a_sketch_evaluation_round_trips_with_what_it_is_read_as() {
+    use planner_types::summary_type::{ReadoutValue, SketchAlgorithm, SketchStatistic};
+    let state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
+        Field::plain("g", DataType::Utf8, false),
+        Field::new("state", FieldDataType::Sketch(SketchAlgorithm::HLL), false),
+    ]));
+    let distinct = |read_as| {
+        Operator::sketch_evaluation(state.clone(), 1, SketchStatistic::Cardinality, read_as)
+            .unwrap()
+    };
+    for (read_as, dtype) in [
+        (ReadoutValue::Column, DataType::Int64),
+        (ReadoutValue::SeriesSample, DataType::Float64),
+    ] {
+        let operator = round_trip(distinct(read_as));
+        assert_eq!(
+            operator.schema().fields[1].dtype,
+            FieldDataType::Plain(dtype)
+        );
+    }
+    // The column count's JSON, edited.
+    let column = serde_json::to_value(distinct(ReadoutValue::Column)).unwrap();
+    let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = column.clone();
+        edit(&mut json);
+        serde_json::from_value::<Operator>(json)
+    };
+    assert!(with(&|_| {}).is_ok());
+    for dtype in ["float64", "utf8"] {
+        let error = with(&|json| {
+            json["output"]["fields"][1]["dtype"] = serde_json::json!({ "Plain": dtype });
+        })
+        .err()
+        .unwrap_or_else(|| panic!("a column count declared {dtype} was accepted"));
+        assert!(
+            error.to_string().contains("native output type differs"),
+            "{dtype}: {error}"
+        );
+    }
+    let kind = column["kind"]
+        .as_object()
+        .and_then(|kind| kind.keys().next().cloned())
+        .unwrap();
+    let error = with(&|json| {
+        json["kind"][&kind]
+            .as_object_mut()
+            .unwrap()
+            .remove("read_as");
+    })
+    .err()
+    .expect("an evaluation without its read was accepted");
+    assert!(error.to_string().contains("read as"), "{error}");
+}
+
+/// A readout typed alike whichever build it reads (a quantile) compiles as
+/// one node, and a type its statistic does not give is refused; a count,
+/// whose type depends on the build, compiles only within its plan.
+#[test]
+fn a_sketch_readout_compiled_alone_takes_its_statistics_type() {
+    use asap_executor::physical_planner::compile_node;
     use planner_types::ir::scalar::ColumnRef;
     use planner_types::ir::ASAPOp;
-    use planner_types::summary_type::{ReadoutValue, SketchAlgorithm, SketchStatistic};
-    let compiled = |algorithm: SketchAlgorithm,
-                    query: SketchStatistic,
-                    dtype: DataType,
-                    value: ReadoutValue| {
+    use planner_types::summary_type::{SketchAlgorithm, SketchStatistic};
+    let compiled = |algorithm: SketchAlgorithm, query: SketchStatistic, dtype: DataType| {
         let state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
             Field::plain("g", DataType::Utf8, false),
             Field::new("state", FieldDataType::Sketch(algorithm), false),
@@ -2325,55 +2370,28 @@ fn a_sketch_readout_takes_its_type_from_its_statistic() {
                 ("value", FieldDataType::Plain(dtype), false),
             ],
         );
-        compile_estimate(&read, &[state], value)
+        compile_node(&read, &[state], true)
     };
+    let median = SketchStatistic::Quantile { q: 0.5 };
+    assert!(compiled(SketchAlgorithm::KLL, median.clone(), DataType::Float64).is_ok());
+    for dtype in [DataType::Int64, DataType::Utf8] {
+        let error = compiled(SketchAlgorithm::KLL, median.clone(), dtype.clone())
+            .err()
+            .unwrap_or_else(|| panic!("a quantile declared {dtype:?} was accepted"));
+        assert!(
+            error.to_string().contains("native output type differs"),
+            "{dtype:?}: {error}"
+        );
+    }
     let total = SketchStatistic::PointCount {
         key: ColumnRef::SampleValue,
         value: None,
     };
-    for (dtype, value) in [
-        (DataType::Int64, ReadoutValue::Column),
-        (DataType::Float64, ReadoutValue::SeriesSample),
-    ] {
-        let operator = compiled(
-            SketchAlgorithm::HLL,
-            SketchStatistic::Cardinality,
-            dtype.clone(),
-            value,
-        )
-        .unwrap_or_else(|error| panic!("{value:?}: {error}"));
-        let operator = round_trip(operator);
-        assert_eq!(
-            operator.schema().fields[1].dtype,
-            FieldDataType::Plain(dtype)
-        );
-    }
-    for (algorithm, query, dtype, value) in [
-        (
-            SketchAlgorithm::HLL,
-            SketchStatistic::Cardinality,
-            DataType::Float64,
-            ReadoutValue::Column,
-        ),
-        (
-            SketchAlgorithm::KLL,
-            SketchStatistic::Quantile { q: 0.5 },
-            DataType::Int64,
-            ReadoutValue::Column,
-        ),
-        (
-            SketchAlgorithm::CountMinSketch,
-            total.clone(),
-            DataType::Utf8,
-            ReadoutValue::Column,
-        ),
-    ] {
-        let error = compiled(algorithm, query.clone(), dtype.clone(), value)
-            .err()
-            .unwrap_or_else(|| panic!("{query:?} as {dtype:?} accepted"));
-        assert!(
-            error.to_string().contains("native output type differs"),
-            "{query:?} as {dtype:?}: {error}"
-        );
-    }
+    let error = compiled(SketchAlgorithm::CountMinSketch, total, DataType::Int64)
+        .err()
+        .expect("a count compiled without its build");
+    assert!(
+        error.to_string().contains("depends on the build"),
+        "{error}"
+    );
 }

@@ -315,27 +315,17 @@ impl TryFrom<UncheckedOperator> for Operator {
             Kind::Evaluation {
                 state,
                 query: SummaryEvaluation::Exact(evaluation),
+                read_as: None,
             } => Operator::exact_evaluation(input(0)?, state, evaluation)?,
             Kind::Evaluation {
                 state,
                 query: SummaryEvaluation::Sketch(statistic),
-            } => {
-                // A compiled operator does not keep the build its states
-                // came from; its output says what its value was read as.
-                // Any other output type fails `with_output_schema` below.
-                use planner_types::summary_type::ReadoutValue;
-                let value = match output.fields.get(state) {
-                    Some(field)
-                        if field.dtype
-                            == SummaryFamilyType::Plain(
-                                statistic.output_type(ReadoutValue::SeriesSample),
-                            ) =>
-                    {
-                        ReadoutValue::SeriesSample
-                    }
-                    _ => ReadoutValue::Column,
-                };
-                Operator::sketch_evaluation(input(0)?, state, statistic, value)?
+                read_as: Some(read_as),
+            } => Operator::sketch_evaluation(input(0)?, state, statistic, read_as)?,
+            Kind::Evaluation { .. } => {
+                return Err(invalid(
+                    "a sketch evaluation records what its value is read as, an exact one does not",
+                ))
             }
             Kind::SummaryJoin {
                 state,

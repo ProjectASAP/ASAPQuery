@@ -417,7 +417,6 @@ pub fn asap_executor::physical_planner::CompiledPhysicalDAG::roots(&self) -> &[a
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::row_source(&self, asap_executor::plan::NodeId) -> core::option::Option<asap_executor::plan::NodeId>
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::validate(&self) -> core::result::Result<(), asap_executor::Error>
 pub fn asap_executor::physical_planner::compile(&asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::plan::materialized_view::MaterializedView], &[asap_executor::plan::NodeId]) -> core::result::Result<asap_executor::physical_planner::CompiledPhysicalDAG, asap_executor::Error>
-pub fn asap_executor::physical_planner::compile_estimate(&asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode, &[asap_executor::values::SchemaRef], asap_types::summary_type::capability::ReadoutValue) -> core::result::Result<asap_executor::operators::Operator, asap_executor::Error>
 pub fn asap_executor::physical_planner::compile_node(&asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode, &[asap_executor::values::SchemaRef], bool) -> core::result::Result<asap_executor::operators::Operator, asap_executor::Error>
 pub fn asap_executor::physical_planner::equijoin_keys(&asap_types::ir::scalar::Predicate, &asap_types::ir::schema::Schema, &asap_types::ir::schema::Schema) -> core::result::Result<alloc::vec::Vec<(usize, usize)>, asap_executor::Error>
 pub mod asap_executor::plan
