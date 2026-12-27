@@ -117,7 +117,7 @@ must move into `parameters`.
 `Scan` is identified by its source name. Two deployments with different data
 under one name must not share a store.
 
-# ASAPQuery-backend part
+# Data plane part
 
 ## Interface
 
