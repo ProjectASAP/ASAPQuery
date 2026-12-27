@@ -413,12 +413,17 @@ impl SummaryTypeCapability {
     /// `IncreaseAccumulator::merge_pair`); an instant rate reads the
     /// window's last two samples. Every other state merges its inputs in
     /// any order: a latest sample keeps the later one, and sums, counts,
-    /// means, minima, maxima and sketches commute. Such a state does not
-    /// merge across a time partition
-    /// ([`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)),
-    /// while its per-series states concatenate across a by-series one. The
-    /// exact accumulators that do are those that track a counter's increase
+    /// means, minima, maxima and sketches commute. The exact accumulators
+    /// that do are those that track a counter's increase
     /// ([`ExactKind::tracks_counter_increase`]).
+    ///
+    /// Such a state's inputs must not interleave in time: a counter state
+    /// merges across a by-time partition, and an instant rate, which has no
+    /// merge, is
+    /// [`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)
+    /// there.
+    /// [`PartitionKey::ByTime`](crate::ir::operator::mergeability::PartitionKey::ByTime)
+    /// says what such a partition holds and how late samples are guarded.
     pub fn needs_inputs_consecutive_in_time(summary_type: &FieldDataType) -> bool {
         match summary_type {
             FieldDataType::ExactAggregate(kind, _) => kind.tracks_counter_increase(),

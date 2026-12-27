@@ -548,7 +548,7 @@ fn copies_dealt_by_arrival_break_the_merge_when_the_counter_resets() {
 // reset. Copy 0 then sees each reset against the sample before the late
 // one and adds the wrong value. This is the merge the data plane avoids by
 // computing a counter's window again from raw samples when late samples
-// come (`holds_order_sensitive_state`, which reads the state's kind).
+// come (`needs_consecutive_samples`, which reads the state's kind).
 #[test]
 fn late_samples_merged_into_their_window_break_the_merge() {
     let equal = merges_exactly_by_seed(|rng| {

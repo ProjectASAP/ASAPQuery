@@ -1566,8 +1566,8 @@ pub fn asap_types::ir::schema::Schema::summary_state_type(&self) -> core::option
 pub fn asap_types::ir::schema::Schema::with_time_index(alloc::vec::Vec<asap_types::ir::schema::Field>, asap_types::ir::schema::ColumnId, alloc::vec::Vec<alloc::vec::Vec<asap_types::ir::schema::ColumnId>>) -> Self
 pub const asap_types::ir::schema::PROMQL_SERIES_IDENTITY: &str
 pub fn asap_types::ir::schema::aggregate_output_schema(&asap_types::ir::schema::Schema, &asap_types::ir::operator::arguments::Reduction, &[asap_types::ir::operator::agg_intent::AggIntent], &[alloc::string::String]) -> core::result::Result<asap_types::ir::schema::Schema, asap_types::ir::schema::error::SchemaDerivationError>
-pub fn asap_types::ir::schema::holds_order_sensitive_state(&asap_types::ir::schema::Schema) -> bool
 pub fn asap_types::ir::schema::is_label_set_column(&asap_types::ir::schema::Field) -> bool
+pub fn asap_types::ir::schema::needs_consecutive_samples(&asap_types::ir::schema::Schema) -> bool
 pub type asap_types::ir::schema::ColumnId = usize
 pub enum asap_types::ir::ASAPOp<C>
 pub asap_types::ir::ASAPOp::EvaluatePopulation

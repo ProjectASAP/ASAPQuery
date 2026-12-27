@@ -62,7 +62,7 @@ fn schema_without_fields_is_rejected() {
 #[test]
 fn counter_and_irate_states_are_order_sensitive_and_no_other_is() {
     let holds =
-        |dtype| holds_order_sensitive_state(&Schema::new(vec![Field::new("state", dtype, false)]));
+        |dtype| needs_consecutive_samples(&Schema::new(vec![Field::new("state", dtype, false)]));
     let exact = |kind, params| FieldDataType::ExactAggregate(kind, params);
     assert!(holds(exact(ExactKind::Counter, ExactParams::Counter)));
     assert!(holds(exact(ExactKind::IRate, ExactParams::IRate)));

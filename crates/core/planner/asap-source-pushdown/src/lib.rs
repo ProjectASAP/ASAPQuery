@@ -29,7 +29,7 @@ use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::kind::OperatorKind;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
-use asap_types::ir::schema::{holds_order_sensitive_state, FieldDataType};
+use asap_types::ir::schema::{needs_consecutive_samples, FieldDataType};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, ScalarExpr};
 use asap_types::plan::installable_plan::{InstallablePlan, InstallablePlanError};
 use asap_types::plan::physical_asap_dag::{
@@ -93,7 +93,7 @@ pub fn assign_to_source(
     let mut reasons: BTreeMap<PhysicalASAPNodeId, NotAssigned> = BTreeMap::new();
     for id in index.bottom_up() {
         let node = index.node(id);
-        let reason = holds_order_sensitive_state(&node.output_schema)
+        let reason = needs_consecutive_samples(&node.output_schema)
             .then_some(NotAssigned::OrderSensitive)
             .or_else(|| {
                 within_capabilities(node, &index, capabilities)

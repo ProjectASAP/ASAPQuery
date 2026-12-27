@@ -12,7 +12,7 @@ use asap_types::ir::operator::parallel_execution::computes_each_series_alone;
 use asap_types::ir::operator::{
     mergeability, FinalStep, MergeClass, Mergeability, NotMergeableReason, PartitionKey,
 };
-use asap_types::ir::schema::holds_order_sensitive_state;
+use asap_types::ir::schema::needs_consecutive_samples;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::shareable_at_query_time;
 
@@ -292,7 +292,7 @@ fn an_order_sensitive_view_is_cut_into_a_task_of_its_own() {
 
 /// A counter's rate alone (#978): its counter-state views merge by time,
 /// yet their task is still built when the window closes, because the
-/// late-sample guard reads the state's kind (`holds_order_sensitive_state`),
+/// late-sample guard reads the state's kind (`needs_consecutive_samples`),
 /// not mergeability by time (see `PartitionKey::ByTime`). Had it kept
 /// reading mergeability, this task would be built as samples arrive, and
 /// the ingest engine would refuse the plan at install.
@@ -309,7 +309,7 @@ fn a_counter_state_merges_by_time_but_is_still_computed_again_on_late_data() {
             .find(|node| node.id == view.node_id)
             .unwrap();
         assert!(
-            holds_order_sensitive_state(&node.output_schema),
+            needs_consecutive_samples(&node.output_schema),
             "{:?}",
             node.payload
         );
