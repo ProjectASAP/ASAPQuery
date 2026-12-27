@@ -331,12 +331,48 @@ struct Shared {
     raw_compress_queued: AtomicUsize,
 }
 
-/// Marks the engine stopped when its thread exits, panics included.
-struct RunningGuard(Arc<AtomicBool>);
+/// Marks the engine stopped when its thread exits, panics included; the
+/// precompute thread's guard then also reports a clean exit
+/// ([`Self::exited_cleanly`]). Both happen in this one drop, the flag
+/// first, so whoever gets the report (`PrecomputeThreads::stop_and_wait`)
+/// finds the engine not running.
+struct RunningGuard {
+    running: Arc<AtomicBool>,
+    /// Sent `()` after `running` clears, when set.
+    exited: Option<Sender<()>>,
+}
+
+impl RunningGuard {
+    fn new(running: Arc<AtomicBool>) -> Self {
+        Self {
+            running,
+            exited: None,
+        }
+    }
+
+    /// Reports on `exited` that the thread exited cleanly, once the drop
+    /// has cleared the running flag.
+    fn exited_cleanly(&mut self, exited: Sender<()>) {
+        self.exited = Some(exited);
+    }
+}
+
+/// For unit tests: how long, in ms, every engine thread's guard waits
+/// before it clears the running flag, so an exit reported before the flag
+/// clears would be seen.
+#[cfg(test)]
+static GUARD_DROP_DELAY_MS: AtomicU64 = AtomicU64::new(0);
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        #[cfg(test)]
+        std::thread::sleep(std::time::Duration::from_millis(
+            GUARD_DROP_DELAY_MS.load(Ordering::SeqCst),
+        ));
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(exited) = self.exited.take() {
+            let _ = exited.send(());
+        }
     }
 }
 
@@ -748,7 +784,7 @@ impl InstalledPrecompute {
             let to_compress = to_compress.clone();
             let (coordinator, raw_data) = (commands.clone(), raw_data.clone());
             let shard_shared = shared.clone();
-            let guard = RunningGuard(running.clone());
+            let guard = RunningGuard::new(running.clone());
             let delay = std::time::Duration::from_millis(if index == 0 {
                 0
             } else {
@@ -803,7 +839,7 @@ impl InstalledPrecompute {
                     }
                 }
             })?;
-        let ingest_guard = RunningGuard(running.clone());
+        let ingest_guard = RunningGuard::new(running.clone());
         let ingest_shared = shared.clone();
         let coordinator_shards = shards.clone();
         let collector = Arc::new(collector);
@@ -849,7 +885,7 @@ impl InstalledPrecompute {
                 panic_in_combine_of_window_end_ms: options.panic_in_combine_of_window_end_ms,
                 collector: collector.clone(),
             },
-            RunningGuard(running),
+            RunningGuard::new(running),
             &shared,
         )?;
         let handle = Self {
@@ -2003,7 +2039,7 @@ fn spawn_precompute(
     std::thread::Builder::new()
         .name("precompute".into())
         .spawn(move || {
-            let _guard = guard;
+            let mut guard = guard;
             let _closing = ClosesSlots(slots.clone());
             let committed = serve_precompute(
                 &precompute,
@@ -2017,7 +2053,7 @@ fn spawn_precompute(
             );
             let written = persist.is_none_or(PersistPool::finish);
             if committed && written {
-                let _ = exiting.send(());
+                guard.exited_cleanly(exiting);
             }
         })?;
     Ok(exited)
@@ -3165,7 +3201,7 @@ mod tests {
     #[test]
     fn running_guard_clears_on_panic() {
         let running = Arc::new(AtomicBool::new(true));
-        let guard = RunningGuard(running.clone());
+        let guard = RunningGuard::new(running.clone());
         let thread = std::thread::spawn(move || {
             let _guard = guard;
             panic!("engine bug");
@@ -3371,6 +3407,52 @@ mod tests {
         assert!(running.stats().windows_refreshed > 0);
         assert!(threads.stop_and_wait(std::time::Duration::from_secs(10)));
         assert!(!running.is_running());
+    }
+
+    /// A clean stop is reported only after the running flag clears: right
+    /// after `stop_and_wait` returns true, `is_running` is false, even when
+    /// every engine thread's guard waits 300 ms before it clears the flag.
+    /// (The report used to be sent before the guards cleared the flag, so
+    /// the check right after could see the engine running; the wait makes
+    /// that window wide enough to fail every time. Other tests' engines
+    /// that stop meanwhile only stop later.)
+    #[tokio::test]
+    async fn is_running_is_false_once_stop_and_wait_returns() {
+        let engine = engine();
+        let installed = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), false);
+        let threads = engine.install(&installed).unwrap();
+        let running = threads.handle().clone();
+        assert_eq!(running.try_ingest(samples(20)), Ok(None));
+        running.advance_watermark(20_000).await.unwrap();
+        GUARD_DROP_DELAY_MS.store(300, Ordering::SeqCst);
+        let stopped = threads.stop_and_wait(std::time::Duration::from_secs(10));
+        GUARD_DROP_DELAY_MS.store(0, Ordering::SeqCst);
+        assert!(stopped);
+        assert!(!running.is_running());
+    }
+
+    /// A guard told of a clean exit clears the running flag before it
+    /// reports the exit.
+    #[test]
+    fn running_guard_clears_the_flag_before_reporting_the_exit() {
+        let running = Arc::new(AtomicBool::new(true));
+        let (exiting, exited) = channel::<()>();
+        let mut guard = RunningGuard::new(running.clone());
+        guard.exited_cleanly(exiting);
+        let seen = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                exited.recv().unwrap();
+                running.load(Ordering::SeqCst)
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            running.load(Ordering::SeqCst),
+            "not reported before the drop"
+        );
+        drop(guard);
+        assert!(!seen.join().unwrap(), "the exit was reported while running");
     }
 
     /// Dropping the owner stops the threads while handles to them are still
