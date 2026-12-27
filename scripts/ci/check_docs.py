@@ -26,8 +26,11 @@
 7. Coding-agent prompts (docs/prompts/*.md), which an agent runs as
    written: every `asapdb-cli <subcommand>` they name has a section in
    docs/cli-reference/index.md, every flag given to it (or to
-   `asapdb-server`) is in that section, and every repository path they
-   name exists.
+   `asapdb-cli` alone or `asapdb-server`) is in that section, every cargo
+   package they name is a workspace package, every repository path they
+   name exists, no cargo command but the documented build is given, and
+   no command that reaches the network (curl, wget, pip install, git
+   clone, ...) is named.
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -340,12 +343,25 @@ def check_old_names():
 PROMPTS = "docs/prompts/"
 CLI_REFERENCE = "docs/cli-reference/index.md"
 # A command a prompt runs, with what follows it up to the end of its code
-# span or line.
+# span or line: `asapdb-cli <subcommand>`, `asapdb-cli` alone (its own
+# flags) or `asapdb-server`.
 PROMPT_COMMAND = re.compile(r"\b(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)")
-PROMPT_FLAG = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
+# A whole flag token, so `--report_json` is not read as `--report`.
+PROMPT_FLAG = re.compile(r"(?<![\w-])--[A-Za-z0-9][\w-]*")
 # A repository path: a top-level folder of the repository, then a file
 # with an extension.
 PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|crates)/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+)\b")
+PROMPT_CARGO = re.compile(r"\bcargo\s+[a-z][^`\n]*")
+PROMPT_CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
+# The cargo commands a prompt may give, each written exactly so: the
+# documented build of the command line (it downloads crates, which the
+# prompt says). Every other cargo command is refused.
+PROMPT_ALLOWED_CARGO = ("cargo build --release -p asapdb-cli",)
+# Commands that reach the network, which a prompt must not give.
+PROMPT_NETWORK = re.compile(
+    r"\b(curl|wget|pip3? install|pipx|npm (?:install|i)|npx|yarn|git (?:clone|fetch|pull|push)"
+    r"|gh|ssh|scp|rsync|docker (?:pull|push|run|login)|apt(?:-get)?|brew|go (?:get|install))\b"
+)
 
 
 def cli_sections(reference):
@@ -356,9 +372,23 @@ def cli_sections(reference):
     return sections
 
 
-def prompt_problems(path, text, reference, exists=os.path.exists):
-    """The commands, flags and paths `text` (the prompt at `path`) names
-    that the CLI reference or the repository lacks, as problems."""
+def workspace_packages():
+    """The package names of the tracked Cargo.toml files."""
+    names = set()
+    for path in tracked("Cargo.toml", "*/Cargo.toml"):
+        with open(path, encoding="utf-8") as f:
+            package = re.search(r"^\[package\]\n(.*?)(?=^\[|\Z)", f.read(), re.S | re.M)
+        if package:
+            name = re.search(r'^name\s*=\s*"([^"]+)"', package.group(1), re.M)
+            if name:
+                names.add(name.group(1))
+    return names
+
+
+def prompt_problems(path, text, reference, packages, exists=os.path.exists):
+    """The commands, flags, packages and paths `text` (the prompt at `path`)
+    names that the CLI reference or the repository lacks, and the network
+    commands it gives, as problems."""
     sections = cli_sections(reference)
     problems = []
     # Logical lines: a line ending in `\` continues on the next one.
@@ -369,31 +399,38 @@ def prompt_problems(path, text, reference, exists=os.path.exists):
         else:
             logical.append((number, line))
     for number, line in logical:
+        where = f"{path}:{number}"
         for command, rest in PROMPT_COMMAND.findall(line):
-            if command == "asapdb-cli":
-                # The command alone, as in "if `asapdb-cli` is not built".
-                continue
             if command not in sections:
-                problems.append(f"{path}:{number}: `{command}` has no section in {CLI_REFERENCE}")
+                problems.append(f"{where}: `{command}` has no section in {CLI_REFERENCE}")
                 continue
             for flag in PROMPT_FLAG.findall(rest):
                 if flag not in sections[command]:
-                    problems.append(f"{path}:{number}: `{command}` has no flag {flag} in {CLI_REFERENCE}")
+                    problems.append(f"{where}: `{command}` has no flag {flag} in {CLI_REFERENCE}")
+        for cargo in PROMPT_CARGO.findall(line):
+            cargo = " ".join(cargo.split()).rstrip(".,;:")
+            for package in PROMPT_CARGO_PACKAGE.findall(cargo):
+                if package not in packages:
+                    problems.append(f"{where}: `{cargo}` names package {package}, which the workspace lacks")
+            if cargo not in PROMPT_ALLOWED_CARGO:
+                problems.append(f"{where}: `{cargo}` is not an allowed cargo command ({PROMPT_ALLOWED_CARGO})")
+        for network in PROMPT_NETWORK.findall(line):
+            problems.append(f"{where}: names `{network}`, a command that reaches the network")
         for named in PROMPT_PATH.findall(line):
             if not exists(named):
-                problems.append(f"{path}:{number}: names {named}, which does not exist")
+                problems.append(f"{where}: names {named}, which does not exist")
     return problems
 
 
 def check_prompts():
     with open(CLI_REFERENCE, encoding="utf-8") as f:
         reference = f.read()
+    packages = workspace_packages()
     problems = []
     for path in tracked(PROMPTS + "*"):
         with open(path, encoding="utf-8") as f:
-            problems += prompt_problems(path, f.read(), reference)
+            problems += prompt_problems(path, f.read(), reference, packages)
     return problems
-
 
 def main():
     problems = (

@@ -3,16 +3,18 @@
 Which PromQL and SQL patterns AsapDB answers, and the error type of each.
 
 Every query on this page is planned by `asapdb-cli plan` and can be
-answered exactly (`max_error: 0`). The **Approximate with** column says
+answered exactly (`"max_error": 0` with `"failure_probability": 0`; for
+the SQL rows, see [SQL window boundaries](#sql-window-boundaries)). The **Approximate with** column says
 which [error metric](../concepts/accuracy-targets.md) AsapDB can trade
 accuracy in for that query, and the sketch it keeps to do so:
 
-- **relative**: within ε times the true value (DDSketch for quantiles,
-  KMV for distinct counts);
+- **relative**: within ε times the true value (DDSketch for quantiles;
+  for distinct counts KMV, a sketch that keeps the k smallest hashes of the
+  values it sees);
 - **rank**: for a quantile, the returned value's rank is within ε·n of the
   requested rank (KLL);
 - **—**: AsapDB answered the query exactly whatever the target's metric
-  (absolute, relative or rank): no sketch was cheaper.
+  (absolute, relative or rank): no sketch was cheaper, or none applies.
 
 Whether a sketch is chosen depends on cost. On small data an exact answer
 is often cheaper, and AsapDB picks it even when the target allows error.
@@ -31,6 +33,8 @@ sources: 1,000,000 series each, sampled every 100 ms.
     "request_latency_seconds": {"series_count": 1000000, "sample_interval": 100,
                                 "metric_type": "gauge",
                                 "column_signs": {"value": "non_negative"},
+                                "column_magnitudes": {"value": {"min_abs": 0.001,
+                                                                "max_abs": 10.0}},
                                 "distinct_values_per_label": {"job": 10, "instance": 1000}},
     "http_request_duration_seconds_bucket": {"series_count": 1000000, "sample_interval": 100,
                                              "metric_type": "histogram"},
@@ -125,6 +129,23 @@ The examples read this table:
 Each query covers a trailing window ending now, written
 `WHERE time BETWEEN DATEADD(s, -60, NOW()) AND NOW()` or
 `time >= DATEADD(s, -60, NOW()) AND time < NOW()`.
+
+### SQL window boundaries
+
+AsapDB reads every SQL trailing window as `(now - 60 s, now]`, so that the
+summaries it keeps for each window can answer it. A sample stamped exactly
+on a bound can therefore be counted differently from ClickHouse: one
+exactly at `now - 60 s` is left out for `>=` and `BETWEEN`, and one
+exactly at `now` is counted for `< NOW()`. Those boundary samples are not
+covered by the accuracy target, even an exact one, and `asapdb-cli plan
+--report` lists the note `trailing_window_boundary_rows` under
+`accuracy_notes` for each such query. Every SQL row below carries it.
+
+To keep each bound exactly as written, set `"exact_bounds": true` in the
+query's `requirements`. The note goes away, but the window no longer lines
+up with the summaries AsapDB keeps for each window, so the plan costs
+more: for every SQL example below, the exact plan with `exact_bounds`
+costs more than without it.
 
 | Query shape | Example (ClickHouse SQL) | Approximate with |
 |---|---|---|

@@ -16,7 +16,9 @@
     "sources": {
       "request_latency_seconds": {"series_count": 1000, "sample_interval": 100,
                                   "metric_type": "gauge",
-                                  "column_signs": {"value": "non_negative"}}
+                                  "column_signs": {"value": "non_negative"},
+                                  "column_magnitudes": {"value": {"min_abs": 0.001,
+                                                                  "max_abs": 10.0}}}
     }
   }
 }

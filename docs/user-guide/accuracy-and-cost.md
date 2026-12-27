@@ -8,23 +8,40 @@ Each query in your workload has an accuracy target, its
 `requirements.accuracy` ([Accuracy targets](concepts/accuracy-targets.md)):
 
 - **The error bound, `max_error` (ε).** How far the answer may be from the
-  true one. `0` asks for the exact answer.
-- **The failure probability, `failure_probability` (δ).** How often the
-  error may exceed ε. `0.01` means at most 1 answer in 100.
+  true one.
+- **The failure probability, `failure_probability` (δ).** The largest
+  chance that the error exceeds ε: `0.01` means at least 99 evaluations out
+  of 100 are within ε. Leaving it out sets no requirement on how often the
+  bound may fail.
 - **The error metric, `accuracy_metric`.** What ε is measured in:
   `absolute` (in the value's own units), `relative` (a fraction of the true
   value: 0.01 is within 1 %) or `rank` (for a quantile, how far the
   returned value's rank may be from the requested one, as a fraction of
   the values). Without it, any metric that keeps the error within ε is
   accepted.
+- **What the target covers, `accuracy_scope`.** A query's answer can hold
+  many values, such as one per series or per group.
+    - `whole_result`, the default: every value of one evaluation is within
+      ε at the same time, with probability at least 1 − δ. AsapDB splits δ
+      over the values, so a result of many series needs each value to fail
+      less often, and a bigger sketch, than one value would.
+    - `per_value`: each value is within ε with probability at least 1 − δ
+      on its own; nothing is promised about all values at once.
+    - `{"groups_with_record_share_at_least": 0.05}`: only the groups
+      holding at least 5 % of the records are covered, together.
 
 ```json
 "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01,
                               "accuracy_metric": "relative"}}
 ```
 
-This p99 latency must be within 1 % of the true p99, in at least 99
-answers out of 100.
+For a p99 latency query, this asks that in at least 99 evaluations out of
+100, every p99 the query returns is within 1 % of the true p99.
+
+**To ask for the exact answer**, write both bounds as zero:
+`{"max_error": 0.0, "failure_probability": 0.0}`. A `max_error` of 0
+without `failure_probability` is not exact. Leaving out `accuracy`
+altogether also asks for the exact answer.
 
 ## Exact or approximate
 
@@ -43,7 +60,9 @@ keeping the samples costs less than a sketch, the answer is exact.
 
 A smaller ε needs a bigger sketch. This workload asks for the p99 of
 1,000 latency series sampled every 100 ms, over the last 5 minutes, every
-minute, within 5 % relative error:
+minute, within 5 % relative error. It declares that the latencies are
+never negative and lie between 1 ms and 10 s (`column_magnitudes`), which
+sizes the DDSketch:
 
 <!-- include: docs/examples/user-guide/p99-latency-workload.json -->
 ```json
@@ -65,7 +84,9 @@ minute, within 5 % relative error:
     "sources": {
       "request_latency_seconds": {"series_count": 1000, "sample_interval": 100,
                                   "metric_type": "gauge",
-                                  "column_signs": {"value": "non_negative"}}
+                                  "column_signs": {"value": "non_negative"},
+                                  "column_magnitudes": {"value": {"min_abs": 0.001,
+                                                                  "max_abs": 10.0}}}
     }
   }
 }
@@ -77,8 +98,8 @@ other targets (`failure_probability` stays `0.01`), gives:
 
 | `accuracy_metric` | `max_error` | Sketch kept | Average memory | Peak memory | Cost per second |
 |---|---|---|---|---|---|
-| `relative` | 0.05 | DDSketch | 4.9 MB | 7.4 MB | 1.78 |
-| `relative` | 0.01 | DDSketch | 18.1 MB | 26.3 MB | 3.43 |
+| `relative` | 0.05 | DDSketch | 3.2 MB | 5.1 MB | 1.58 |
+| `relative` | 0.01 | DDSketch | 9.8 MB | 14.7 MB | 2.41 |
 | `rank` | 0.05 | KLL | 11.9 MB | 17.5 MB | 3.32 |
 | `rank` | 0.01 | KLL | 22.3 MB | 34.2 MB | 4.99 |
 | `rank` | 0.001 | none (raw samples) | 0.1 MB | 24.0 MB | 5.40 |
@@ -88,7 +109,7 @@ Memory is in MB (10^6 bytes), from the report's `predicted_usage`:
 `average_memory_bytes` is the memory held over time, and
 `peak_memory_bytes` the most held at once, including a query's working
 memory. The cost is the report's `cost_per_second`, a ranking of plans
-under the built-in prices rather than a bill ([Cost](concepts/cost.md)).
+under the built-in costs rather than a bill ([Cost](concepts/cost.md)).
 CI plans this workload at each target and fails if the table differs
 (`bins/asapdb-cli/tests/user_guide.rs`).
 
