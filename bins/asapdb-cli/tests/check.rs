@@ -147,6 +147,53 @@ fn a_plan_the_server_installs_is_accepted() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A plan the source phase pushes nothing of ([`OTHER_WORKLOAD`] with raw
+/// data kept: no node goes to the collector) gets a collector-views file
+/// with an empty sub-DAG. The server starts with it (`serve`, as its `main`
+/// runs it) and `check` accepts it; the collector builds no view, the data
+/// plane reads every metric raw, and the server saves the file in the view
+/// directory.
+#[test]
+fn a_plan_with_nothing_on_the_collector_starts_the_server() {
+    use asap_collector_contract::views_file::CollectorViewsFile;
+    use clap::Parser;
+    let dir = scratch("nothing-on-the-collector");
+    let _removed = RemovedOnDrop(dir.clone());
+    let plan = plan_file_of(&dir, OTHER_WORKLOAD);
+    let views = collector_views_file(&dir, &plan);
+    let file: CollectorViewsFile =
+        serde_json::from_str(&std::fs::read_to_string(&views).unwrap()).unwrap();
+    assert!(file.dag.nodes.is_empty() && file.dag.roots.is_empty());
+    assert_eq!(file.views_by_match_key(), Ok(Vec::new()));
+    assert!(asap_ingest_engine::CollectorViewOptions::from(&file)
+        .views
+        .is_empty());
+    assert!(!file.backend_reads_raw.is_empty());
+    assert!(file.backend_reads_raw.values().all(|read_raw| *read_raw));
+    let view_dir = dir.join("views");
+    let args = [
+        "--plan",
+        plan.to_str().unwrap(),
+        "--view-dir",
+        view_dir.to_str().unwrap(),
+        "--collector-views",
+        views.to_str().unwrap(),
+    ];
+    let output = cli(&[&["check"], &args[..]].concat());
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let parsed = ServerCommandLine::try_parse_from(
+        std::iter::once("asapdb-server").chain(args.iter().copied()),
+    )
+    .expect("the server parses the flags");
+    let started = serve(&parsed.args).expect("the server starts");
+    started.state.engine.stop();
+    let saved: CollectorViewsFile = serde_json::from_str(
+        &std::fs::read_to_string(view_dir.join("collector-views.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved, file);
+}
+
 /// A workload whose queries are not the plan's is refused, as the server
 /// refuses its `--workload`.
 #[test]
@@ -579,11 +626,10 @@ fn corpus_workloads() -> Vec<PathBuf> {
 /// For every corpus workload, planned by `asapdb-cli plan` for this backend
 /// keeping raw data and not, the collector-views file `--emit-collector-views`
 /// writes is the golden one in `tests/data/collector-views-corpus/`
-/// (`<workload>-raw-<true|false>.json`). A case with no golden file must not
-/// produce a file: the cases that do not plan, or whose collector views are
-/// refused, are left out (listed in the stack's pull requests), so a planner
-/// change that makes one of them succeed, or makes a pinned one fail, shows
-/// here. `UPDATE_COLLECTOR_VIEWS_GOLDEN=1` rewrites the golden files.
+/// (`<workload>-raw-<true|false>.json`). Every case plans and writes a file;
+/// a plan the source phase pushes nothing of writes a file with an empty
+/// sub-DAG (no collector views). `UPDATE_COLLECTOR_VIEWS_GOLDEN=1` rewrites
+/// the golden files.
 #[test]
 fn corpus_collector_views_files_match_their_golden_files() {
     let dir = scratch("collector-views-corpus");
@@ -593,8 +639,9 @@ fn corpus_collector_views_files_match_their_golden_files() {
     let without_raw_data = dir.join("without-raw-data.json");
     std::fs::write(&without_raw_data, r#"{"raw_data_retained": false}"#).unwrap();
     let update = std::env::var("UPDATE_COLLECTOR_VIEWS_GOLDEN").as_deref() == Ok("1");
-    let (mut pinned, mut left_out) = (0, Vec::new());
-    for workload in corpus_workloads() {
+    let workloads = corpus_workloads();
+    let mut pinned = 0;
+    for workload in &workloads {
         for raw_data_retained in [true, false] {
             let stem = workload.file_stem().unwrap().to_str().unwrap();
             let case = format!("{stem}-raw-{raw_data_retained}");
@@ -615,37 +662,33 @@ fn corpus_collector_views_files_match_their_golden_files() {
             }
             let capabilities = repo(COLLECTOR_CAPABILITIES);
             let output = cli(&plan_args);
-            let output = if output.status.success() {
-                cli(&[
-                    "plan",
-                    "--plan",
-                    plan.to_str().unwrap(),
-                    "--collector-capabilities",
-                    capabilities.to_str().unwrap(),
-                    "--emit-collector-views",
-                    views.to_str().unwrap(),
-                ])
-            } else {
-                output
-            };
+            assert!(
+                output.status.success(),
+                "{case}: plan: {}",
+                text(&output.stderr)
+            );
+            let output = cli(&[
+                "plan",
+                "--plan",
+                plan.to_str().unwrap(),
+                "--collector-capabilities",
+                capabilities.to_str().unwrap(),
+                "--emit-collector-views",
+                views.to_str().unwrap(),
+            ]);
+            assert!(
+                output.status.success(),
+                "{case}: --emit-collector-views: {}",
+                text(&output.stderr)
+            );
             let golden = golden_dir.join(format!("{case}.json"));
-            if output.status.success() {
-                assert!(
-                    update || golden.exists(),
-                    "{case}: written, but no golden file"
-                );
-                assert_matches_golden(&std::fs::read(&views).unwrap(), &golden);
-                pinned += 1;
-            } else {
-                let why = text(&output.stderr);
-                assert!(!golden.exists(), "{case}: pinned, but refused now: {why}");
-                left_out.push(format!(
-                    "{case}: {}",
-                    why.lines().last().unwrap_or_default()
-                ));
-            }
+            assert!(
+                update || golden.exists(),
+                "{case}: written, but no golden file"
+            );
+            assert_matches_golden(&std::fs::read(&views).unwrap(), &golden);
+            pinned += 1;
         }
     }
-    eprintln!("{pinned} pinned; left out:\n{}", left_out.join("\n"));
-    assert!(pinned > 0);
+    assert_eq!(pinned, 2 * workloads.len());
 }

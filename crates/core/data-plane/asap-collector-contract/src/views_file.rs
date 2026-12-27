@@ -69,9 +69,21 @@ impl CollectorViewsFile {
     }
 
     /// Each materialized view of `dag` with its match key, sorted by node
-    /// id. Errs when `dag` is not a valid installable DAG, or when two
-    /// views share a match key ([`distinct_match_keys`]).
+    /// id. An empty `dag` (no nodes, edges or roots: the source phase
+    /// pushed nothing to the source) has no views. Errs when `dag` is
+    /// otherwise not a valid installable DAG (one with nodes but no roots
+    /// among them), or when two views share a match key
+    /// ([`distinct_match_keys`]).
     pub fn views_by_match_key(&self) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, String> {
+        let PhysicalASAPDAG {
+            nodes,
+            edges,
+            roots,
+            scalar_roots,
+        } = &self.dag;
+        if nodes.is_empty() && edges.is_empty() && roots.is_empty() && scalar_roots.is_empty() {
+            return Ok(Vec::new());
+        }
         let views = self
             .dag
             .materialized_views()
@@ -139,6 +151,48 @@ mod tests {
             }
         );
         assert!(file.views_by_match_key().is_ok());
+    }
+
+    /// The golden file with its sub-DAG emptied, as the source phase writes
+    /// it when nothing is pushed to the source.
+    fn file_with_empty_dag() -> CollectorViewsFile {
+        let mut file: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        file.dag = PhysicalASAPDAG {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            roots: Vec::new(),
+            scalar_roots: Vec::new(),
+        };
+        file
+    }
+
+    /// A file whose sub-DAG is empty (nothing pushed to the source) has no
+    /// views, and is not an error.
+    #[test]
+    fn views_by_match_key_gives_no_views_for_an_empty_dag() {
+        assert_eq!(file_with_empty_dag().views_by_match_key(), Ok(Vec::new()));
+    }
+
+    /// A sub-DAG with nodes but no roots is not what the source phase
+    /// writes: `views_by_match_key` still refuses it.
+    #[test]
+    fn views_by_match_key_refuses_nodes_without_roots() {
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let mut file = file_with_empty_dag();
+        file.dag.nodes = golden.dag.nodes.clone();
+        file.dag.edges = golden.dag.edges.clone();
+        let err = file.views_by_match_key().unwrap_err();
+        assert!(err.contains("no query roots"), "{err}");
+    }
+
+    /// A sub-DAG with a root but no nodes names a missing node:
+    /// `views_by_match_key` refuses it.
+    #[test]
+    fn views_by_match_key_refuses_a_root_without_nodes() {
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let mut file = file_with_empty_dag();
+        file.dag.roots = golden.dag.roots.clone();
+        assert!(file.views_by_match_key().is_err());
     }
 
     /// A file whose sub-DAG has its view twice (a second node of the same

@@ -347,6 +347,10 @@ own serde:
 
 - `dag.roots` are the collector views: the backend ingests exactly these
   nodes' results, and nothing else in `dag` leaves the collector.
+- When the planner pushes no node to the collector, `dag` is empty (no
+  nodes, edges or roots): the file has no collector views, every metric
+  is marked `true` in `backend_reads_raw`, and the collector and the data
+  plane start with it. A `dag` with nodes but no roots is refused.
 - `backend_reads_raw` lists every metric a `Scan` of the plan reads.
 - `window_close_delay_ms` is the capabilities' value, copied unchanged;
   it is required.
