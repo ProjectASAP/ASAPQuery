@@ -16,12 +16,15 @@
 //!
 //! The `raw-forward` thread has one owner ([`RawForwardThread`]), which
 //! stops it; the routes hold [`RawForwarder`] handles, which queue bodies
-//! but neither stop the thread nor keep it running.
+//! but neither stop the thread nor keep it running. A stop with a deadline
+//! tries each body still queued once more until then; what is left at the
+//! deadline is abandoned, logged and counted.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -63,6 +66,8 @@ struct Counters {
     retried: AtomicU64,
     dropped: AtomicU64,
     refused: AtomicU64,
+    abandoned: AtomicU64,
+    abandoned_bytes: AtomicU64,
 }
 
 struct Shared {
@@ -70,9 +75,12 @@ struct Shared {
     queue: Mutex<VecDeque<Bytes>>,
     ready: Notify,
     counters: Counters,
-    /// Notified once by the owner: the thread ends its runtime, which
-    /// abandons the deliveries in flight.
-    stop: Notify,
+    /// Set once by the owner's stop: no body is taken any more, and the
+    /// workers try each queued body once until the queue is empty or this
+    /// instant passes.
+    stop_deadline: OnceLock<Instant>,
+    /// Notified once by the owner, after it set `stop_deadline`.
+    stop_requested: Notify,
 }
 
 /// A handle to the `raw-forward` thread: queues accepted Remote Write
@@ -87,9 +95,9 @@ pub struct RawForwarder {
 
 /// The owner of the `raw-forward` thread, which delivers the bodies the
 /// [`RawForwarder`] handles queue: exactly one per forwarder, and not
-/// `Clone`. Dropped, it stops the thread without waiting;
-/// [`Self::stop_and_wait`] also waits until it has exited. Bodies still
-/// queued or in flight then are not delivered.
+/// `Clone`. Dropped, it stops the thread without waiting, abandoning the
+/// bodies still queued or in flight; [`Self::stop_and_wait`] first tries
+/// each of them once within its timeout.
 ///
 /// A handle cannot stop the thread:
 ///
@@ -112,6 +120,10 @@ pub struct RawForwardThread {
     handle: RawForwarder,
     /// `None` once [`Self::stop_and_wait`] has taken it.
     thread: Option<JoinHandle<()>>,
+    /// Gets `()` when the thread is about to exit; disconnected without it
+    /// when the thread panicked. In a mutex only so that the owner is
+    /// `Sync`, as the data plane holding it is shared by reference.
+    exited: Mutex<Receiver<()>>,
 }
 
 /// Room reserved in the queue for one body; released unless committed.
@@ -160,33 +172,60 @@ impl RawForwardThread {
             queue: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
             counters: Counters::default(),
-            stop: Notify::new(),
+            stop_deadline: OnceLock::new(),
+            stop_requested: Notify::new(),
         });
         let worker_shared = shared.clone();
+        let (exiting, exited) = channel::<()>();
         let thread = std::thread::Builder::new()
             .name("raw-forward".into())
             .spawn(move || {
+                let shared = worker_shared;
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .expect("a current-thread runtime");
-                runtime.block_on(async move {
+                runtime.block_on(async {
                     let client = reqwest::Client::builder()
-                        .timeout(worker_shared.options.timeout)
+                        .timeout(shared.options.timeout)
                         .build()
                         .expect("reqwest client with only a timeout set");
-                    for _ in 0..worker_shared.options.concurrency.max(1) {
-                        tokio::spawn(deliver(worker_shared.clone(), client.clone()));
-                    }
-                    // The workers never end on their own; dropping the
-                    // runtime after the stop cancels them, a delivery in
-                    // flight (or waiting to retry) included.
-                    worker_shared.stop.notified().await;
+                    let workers: Vec<_> = (0..shared.options.concurrency.max(1))
+                        .map(|_| tokio::spawn(deliver(shared.clone(), client.clone())))
+                        .collect();
+                    shared.stop_requested.notified().await;
+                    let deadline = *shared.stop_deadline.get().expect("set before the notify");
+                    // Wakes the idle workers, which then see the stop.
+                    shared.ready.notify_waiters();
+                    let flushed = async {
+                        for worker in workers {
+                            let _ = worker.await;
+                        }
+                    };
+                    let _ = tokio::time::timeout_at(deadline.into(), flushed).await;
                 });
+                // Cancels the workers still delivering at the deadline,
+                // without waiting for a DNS lookup on the blocking pool.
+                runtime.shutdown_background();
+                let untried =
+                    std::mem::take(&mut *shared.queue.lock().unwrap_or_else(|e| e.into_inner()));
+                for body in untried {
+                    shared.settle(body.len() as u64, false);
+                }
+                let abandoned = shared.counters.abandoned.load(Ordering::Relaxed);
+                if abandoned > 0 {
+                    tracing::warn!(
+                        requests = abandoned,
+                        bytes = shared.counters.abandoned_bytes.load(Ordering::Relaxed),
+                        "raw-forward stopped; Remote Write bodies not delivered to the raw store"
+                    );
+                }
+                let _ = exiting.send(());
             })?;
         Ok(Self {
             handle: RawForwarder { shared },
             thread: Some(thread),
+            exited: Mutex::new(exited),
         })
     }
 
@@ -195,44 +234,70 @@ impl RawForwardThread {
         &self.handle
     }
 
-    /// Tells the thread to stop. A second call does nothing more.
-    fn stop(&self) {
+    /// Tells the thread to stop by `deadline`: handles take no more
+    /// bodies, and the workers try each queued body once until then. Only
+    /// the first call's deadline counts.
+    fn stop(&self, deadline: Instant) {
+        let shared = &self.handle.shared;
+        let _ = shared.stop_deadline.set(deadline);
         // A stored permit: the thread sees it even if it is not waiting yet.
-        self.handle.shared.stop.notify_one();
+        shared.stop_requested.notify_one();
     }
 
-    /// Stops the thread ([`Self::stop`]) and waits up to `timeout` for it
-    /// to exit. True then: the `raw-forward` thread no longer runs. False
-    /// on timeout or when the thread panicked. It takes the owner, so it
-    /// runs once.
+    /// Stops the thread ([`Self::stop`]), giving the queued bodies until
+    /// shortly before `timeout`, and waits up to `timeout` for it to exit.
+    /// True then: the `raw-forward` thread no longer runs. False on timeout
+    /// or when the thread panicked. It takes the owner, so it runs once.
     pub fn stop_and_wait(mut self, timeout: Duration) -> bool {
-        self.stop();
-        let Some(thread) = self.thread.take() else {
-            return true;
-        };
         let deadline = Instant::now() + timeout;
-        while !thread.is_finished() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        thread.join().is_ok()
+        self.stop(deadline - EXIT_MARGIN.min(timeout));
+        let exited = self
+            .exited
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_ok();
+        let thread = self.thread.take().expect("taken only here");
+        // Once it has reported, the thread only returns.
+        exited && thread.join().is_ok()
     }
 }
 
+/// How long before its deadline [`RawForwardThread::stop_and_wait`] stops
+/// trying the queued bodies, so the thread can cancel the deliveries left
+/// and exit in time.
+const EXIT_MARGIN: Duration = Duration::from_millis(50);
+
 impl Drop for RawForwardThread {
-    /// Stops the thread ([`Self::stop`]) without waiting.
+    /// Stops the thread ([`Self::stop`]) at once and without waiting.
     fn drop(&mut self) {
-        self.stop();
+        self.stop(Instant::now());
+    }
+}
+
+impl Shared {
+    /// Counts a queued body of `bytes` out of the queue: delivered (or
+    /// dropped as rejected) when `done`, abandoned otherwise.
+    fn settle(&self, bytes: u64, done: bool) {
+        let c = &self.counters;
+        c.queued_bytes.fetch_sub(bytes, Ordering::SeqCst);
+        c.queued_requests.fetch_sub(1, Ordering::SeqCst);
+        if !done {
+            c.abandoned.fetch_add(1, Ordering::Relaxed);
+            c.abandoned_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
     }
 }
 
 impl RawForwarder {
-    /// Reserves room for a body of `bytes`; `None` (and the refusal is
-    /// counted) when the queue is full. An empty queue always takes one
-    /// body, so a bound smaller than one request cannot refuse it forever.
+    /// Reserves room for a body of `bytes`; `None` once the owner has
+    /// stopped the thread, and when the queue is full (that refusal is
+    /// counted). An empty queue always takes one body, so a bound smaller
+    /// than one request cannot refuse it forever.
     pub fn reserve(&self, bytes: u64) -> Option<Reservation<'_>> {
+        if self.shared.stop_deadline.get().is_some() {
+            return None;
+        }
         let counters = &self.shared.counters;
         let max = self.shared.options.max_queued_bytes;
         let mut current = counters.queued_bytes.load(Ordering::SeqCst);
@@ -277,6 +342,8 @@ impl RawForwarder {
             "retried_attempts": c.retried.load(Ordering::Relaxed),
             "dropped_requests": c.dropped.load(Ordering::Relaxed),
             "refused_writes": c.refused.load(Ordering::Relaxed),
+            "abandoned_requests": c.abandoned.load(Ordering::Relaxed),
+            "abandoned_bytes": c.abandoned_bytes.load(Ordering::Relaxed),
         })
     }
 
@@ -301,6 +368,7 @@ impl RawForwarder {
         for (outcome, value) in [
             ("delivered", load(&c.delivered)),
             ("dropped", load(&c.dropped)),
+            ("abandoned", load(&c.abandoned)),
         ] {
             let _ = writeln!(
                 out,
@@ -319,6 +387,11 @@ impl RawForwarder {
                 load(&c.delivered_bytes),
             ),
             (
+                "asap_raw_forward_abandoned_bytes_total",
+                "Remote Write bytes not delivered because the forwarder stopped first.",
+                load(&c.abandoned_bytes),
+            ),
+            (
                 "asap_raw_forward_refused_writes_total",
                 "Remote Write requests refused with 503 because the forward queue was full.",
                 load(&c.refused),
@@ -333,22 +406,15 @@ impl RawForwarder {
 }
 
 /// One delivery worker: takes the oldest queued body and delivers it,
-/// retrying until the raw store accepts or rejects it.
+/// retrying until the raw store accepts or rejects it. After the owner's
+/// stop it tries each body once and returns once the queue is empty.
 async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
     let url = format!("{}/api/v1/write", shared.options.url);
-    loop {
-        let body = loop {
-            let next = shared
-                .queue
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pop_front();
-            match next {
-                Some(body) => break body,
-                // Woken by a commit, or by the permit one left while every
-                // worker was busy.
-                None => shared.ready.notified().await,
-            }
+    while let Some(body) = next_body(&shared).await {
+        let mut taken = Taken {
+            shared: &shared,
+            bytes: body.len() as u64,
+            done: false,
         };
         let mut backoff = Duration::from_millis(100);
         loop {
@@ -385,19 +451,50 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 }
             };
             if !retry {
+                taken.done = true;
+                break;
+            }
+            if shared.stop_deadline.get().is_some() {
                 break;
             }
             shared.counters.retried.fetch_add(1, Ordering::Relaxed);
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(5));
         }
-        shared
-            .counters
-            .queued_bytes
-            .fetch_sub(body.len() as u64, Ordering::SeqCst);
-        shared
-            .counters
-            .queued_requests
-            .fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The oldest queued body; `None` once the owner has stopped the thread
+/// and the queue is empty.
+async fn next_body(shared: &Shared) -> Option<Bytes> {
+    loop {
+        // Enabled before the checks, so neither a commit nor the stop's
+        // wake-up between them and the wait is missed.
+        let mut ready = std::pin::pin!(shared.ready.notified());
+        ready.as_mut().enable();
+        let next = shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        if next.is_some() || shared.stop_deadline.get().is_some() {
+            return next;
+        }
+        ready.await;
+    }
+}
+
+/// A body a worker took from the queue. Dropped, it leaves the queue's
+/// counters, as delivered or rejected when `done` is set and as abandoned
+/// otherwise: also when the thread cancels its delivery at the deadline.
+struct Taken<'a> {
+    shared: &'a Shared,
+    bytes: u64,
+    done: bool,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        self.shared.settle(self.bytes, self.done);
     }
 }

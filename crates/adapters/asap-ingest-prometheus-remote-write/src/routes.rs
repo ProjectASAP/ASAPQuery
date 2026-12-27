@@ -73,7 +73,7 @@ async fn write(State(state): State<Arc<WriteState>>, body: Bytes) -> Response {
                     None => {
                         return (
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "the raw store's forward queue is full",
+                            "the raw store's forward queue is full or has stopped",
                         )
                             .into_response()
                     }
