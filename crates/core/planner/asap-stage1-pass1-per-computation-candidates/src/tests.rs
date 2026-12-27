@@ -16,12 +16,12 @@ mod update_weights;
 use asap_types::ir::Slot;
 use std::fmt::Write as _;
 
+use asap_memo::test_support::memo_builders::{group, groups_where, scan_group};
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{SketchAlgorithm, SummaryUpdate};
-use asap_types::test_support::memo_builders::{group, groups_where, scan_group};
 use std::time::Duration;
 
 /// A compact printout of every group and its candidates: the expression's

@@ -9,6 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use asap_accuracy::NoMeasuredGuarantees;
+use asap_memo::{
+    BindingTime, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
+    OriginOfCandidateForMemoGroup,
+};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::{AggIntent, Reduction};
@@ -16,10 +20,6 @@ use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::{
     ASAPOp, FreeVariableId, NonASAPOp, Operator, OperatorNode, ScalarExpr, Slot, TimeRangeKind,
-};
-use asap_types::stages::{
-    BindingTime, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
-    OriginOfCandidateForMemoGroup,
 };
 use asap_types::summary_type::{ExactKind, SketchAlgorithm};
 use asap_types::test_support::free_variables::free_variable_relation;

@@ -541,7 +541,7 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
                 .collect(),
         );
         let roots = lower_promql_roots(&w).unwrap();
-        asap_stage0_memo::memo_of_queries(
+        asap_memo::Memo::from_queries(
             &roots,
             &[None, None],
             w.data_workload.as_ref().unwrap(),
@@ -549,13 +549,13 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
         )
         .unwrap()
     };
-    let root_groups = |memo: &asap_types::stages::Memo| {
+    let root_groups = |memo: &asap_memo::Memo| {
         memo.output_groups()
             .into_iter()
             .map(|(_, group)| group)
             .collect::<Vec<_>>()
     };
-    let count = |memo: &asap_types::stages::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
+    let count = |memo: &asap_memo::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
         memo.groups()
             .iter()
             .filter(|group| matches!(&group.expression, asap_types::ir::Operator::NonASAP(op) if keep(op)))

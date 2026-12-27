@@ -18,8 +18,8 @@ use asap_accuracy::{
     inputs_read_value_by_value, query_roots_with_target, ranks_by_estimate,
     takes_each_value_from_one_input, tolerated_limit, ErrorContract, ErrorMetricsOfMemo,
 };
+use asap_memo::{CandidateForMemoGroupId, MemoGroupId};
 use asap_types::accuracy::{AccuracyMetric, FailureProbabilityBound};
-use asap_types::stages::{CandidateForMemoGroupId, MemoGroupId};
 
 use super::equivalent_contexts::SharedVariables;
 use super::model::SelectionInputs;

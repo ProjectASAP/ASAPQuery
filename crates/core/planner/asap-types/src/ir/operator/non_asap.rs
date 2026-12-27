@@ -314,7 +314,7 @@ impl<C> NonASAPOp<C> {
     /// [`map_parts`](NonASAPOp::map_parts) visits them. Every other field is
     /// cloned. `f` may change the reference type, e.g. from
     /// `Rc<OperatorNode>` to a node id.
-    pub(crate) fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> NonASAPOp<D> {
+    pub fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> NonASAPOp<D> {
         self.map_parts(&mut |column| column, &mut f)
     }
 
@@ -631,7 +631,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
     /// function the IR accepts is deterministic (no `random()`; unregistered
     /// SQL functions are rejected) and that a deployment's
     /// `AggIntent::Extension` returns the same rows for the same input.
-    pub(crate) fn is_shareable_when_equal(&self) -> bool {
+    pub fn is_shareable_when_equal(&self) -> bool {
         use NonASAPOp::*;
         match self {
             Limit {
@@ -700,7 +700,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
 
     /// Output schema derived from this operator's parameters and its
     /// children's (already derived) schemas.
-    pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
+    pub fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         use NonASAPOp::*;
         Ok(match self {
             Scan { schema, .. } | Values { schema, .. } | FreeVariableRelation { schema, .. } => {
@@ -1065,7 +1065,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
     }
 
     /// The output category derived from this operator and its children.
-    pub(crate) fn output_kind(&self) -> OperatorResultKind {
+    pub fn output_kind(&self) -> OperatorResultKind {
         use NonASAPOp::*;
         match self {
             Scan { source, .. } => match source {
@@ -1131,7 +1131,7 @@ impl<I: OperatorInput> NonASAPOp<I> {
 
     /// Local producer/consumer contract checks that need only this operator
     /// and its children's output categories.
-    pub(crate) fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
+    pub fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
         use NonASAPOp::*;
         let no_state = |node: &I, what: &str| {
             if node.result_kind() == OperatorResultKind::State {
@@ -1607,9 +1607,7 @@ fn is_zero(value: &u64) -> bool {
 }
 
 /// The values of an aggregate's `measures`, or the first free variable among them.
-pub(crate) fn measure_values(
-    measures: &[Slot<AggIntent>],
-) -> Result<Vec<AggIntent>, &FreeVariableId> {
+pub fn measure_values(measures: &[Slot<AggIntent>]) -> Result<Vec<AggIntent>, &FreeVariableId> {
     measures
         .iter()
         .map(|measure| match measure {

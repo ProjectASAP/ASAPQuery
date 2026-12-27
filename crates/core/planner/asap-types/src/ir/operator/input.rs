@@ -71,7 +71,7 @@ impl OperatorInput for Rc<OperatorNode> {
 /// An input of a rule: a real input `I`, or a build the rule constructs
 /// only while it derives.
 #[derive(Clone)]
-pub(crate) enum InputOrTemporaryBuild<I> {
+pub enum InputOrTemporaryBuild<I> {
     Input(I),
     TemporaryBuild(Rc<TemporaryBuild<I>>),
 }
@@ -81,7 +81,7 @@ pub(crate) enum InputOrTemporaryBuild<I> {
 /// states stands for): an operator over `I`s with its derived schema and
 /// kind. Never stored in the memo. A rule never builds one over another
 /// rule's temporary build, so the type does not nest.
-pub(crate) struct TemporaryBuild<I> {
+pub struct TemporaryBuild<I> {
     operator: Operator<InputOrTemporaryBuild<I>>,
     schema: Schema,
     result_kind: OperatorResultKind,
@@ -90,7 +90,7 @@ pub(crate) struct TemporaryBuild<I> {
 impl<I: OperatorInput> InputOrTemporaryBuild<I> {
     /// A non-ASAP `operator` with its derived schema and kind. Only non-ASAP
     /// rules derive it, which build no input themselves.
-    pub(crate) fn build(
+    pub fn build(
         operator: NonASAPOp<InputOrTemporaryBuild<I>>,
     ) -> Result<Self, SchemaDerivationError> {
         let schema = operator.output_schema()?;
@@ -98,10 +98,7 @@ impl<I: OperatorInput> InputOrTemporaryBuild<I> {
     }
 
     /// `operator` with `schema` and its derived kind.
-    pub(crate) fn with_schema(
-        operator: Operator<InputOrTemporaryBuild<I>>,
-        schema: Schema,
-    ) -> Self {
+    pub fn with_schema(operator: Operator<InputOrTemporaryBuild<I>>, schema: Schema) -> Self {
         let result_kind = operator.output_kind();
         Self::TemporaryBuild(Rc::new(TemporaryBuild {
             operator,

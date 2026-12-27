@@ -134,7 +134,7 @@ pub(crate) fn exact_topk_unique_keys<I: OperatorInput>(
 /// The name of a top-k aggregate's ranked value column: the aggregate's
 /// first output name if it gives a non-empty one, else `topk_{k}`, or
 /// `topk_{free_variable}` when `k` is a free variable.
-pub(crate) fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> String {
+pub fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> String {
     output_names
         .first()
         .filter(|name| !name.is_empty())

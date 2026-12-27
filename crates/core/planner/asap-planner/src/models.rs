@@ -3,8 +3,8 @@
 
 use asap_accuracy::{AccuracyEvidence, NoMeasuredGuarantees};
 use asap_cost::CostInputs;
+use asap_memo::FreeVariableServing;
 use asap_types::deployment_capabilities::DeploymentCapabilities;
-use asap_types::stages::FreeVariableServing;
 
 static DEFAULT_COST_INPUTS: std::sync::LazyLock<CostInputs> =
     std::sync::LazyLock::new(CostInputs::default);

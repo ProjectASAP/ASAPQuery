@@ -1,0 +1,32 @@
+[package]
+name = "asap-memo"
+autotests = false
+version = "0.1.0"
+edition = "2021"
+
+# The planner's memo and the types one planning stage hands the next: the
+# memo groups and candidates (Stage 0 copies the queries in with
+# `Memo::from_queries`, Stage 1 adds candidates), Stage 1's and Stage 2's
+# outputs and what each stage pruned. Planner-internal working state: only
+# planner crates depend on it, so stage crates share these types without
+# depending on each other. The plan contract other components read is in
+# asap-types.
+[dependencies]
+asap-types = { path = "../asap-types" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[features]
+# Exposes `test_support` (the memo builders and fixtures) to other crates'
+# tests.
+test-support = []
+
+[dev-dependencies]
+# The crate's own integration tests use the `test-support` helpers.
+asap-memo = { path = ".", features = ["test-support"] }
+asap-types = { path = "../asap-types", features = ["test-support"] }
+serde_json = "1"
+
+[[test]]
+name = "memo"
+path = "tests/main.rs"

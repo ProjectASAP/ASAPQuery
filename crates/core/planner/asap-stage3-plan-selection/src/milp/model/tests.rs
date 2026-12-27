@@ -4,6 +4,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use asap_memo::test_support::memo_builders::{
+    group, own_candidate, quantile_over_time_readouts, query, scan_group, sketch_state,
+    try_candidate, with_series,
+};
+use asap_memo::test_support::memo_fixtures;
+use asap_memo::test_support::memo_fixtures::arithmetic;
+use asap_memo::{
+    CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalRequirements,
+    Memo, MemoGroupId, MemoQuery, OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates,
+    PhysicalCandidate, PhysicalEdge, PhysicalEdgeId, RequiredAccuracy,
+};
 use asap_types::accuracy::{
     AccuracyMetric, AccuracyScope, AccuracyTarget, FailureProbabilityBound,
 };
@@ -22,20 +33,9 @@ use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator};
 use asap_types::ir::{QueryRoot, ScalarExpr};
 use asap_types::plan::PhysicalCandidateId;
 use asap_types::plan::{Lifetime, PhysicalProperties, StorageMedium, ValueSign};
-use asap_types::stages::{
-    CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalRequirements,
-    Memo, MemoGroupId, MemoQuery, OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates,
-    PhysicalCandidate, PhysicalEdge, PhysicalEdgeId, RequiredAccuracy,
-};
 use asap_types::summary_type::{
     ExactKind, ExactParams, SketchAlgorithm, SketchParams, SketchStatistic, SummaryUpdate,
 };
-use asap_types::test_support::memo_builders::{
-    group, own_candidate, quantile_over_time_readouts, query, scan_group, sketch_state,
-    try_candidate, with_series,
-};
-use asap_types::test_support::memo_fixtures;
-use asap_types::test_support::memo_fixtures::arithmetic;
 use asap_types::workload::{DataWorkload, SourceFacts};
 use asap_types::workload::{
     Predictability, Query, QueryRecurrence, QueryRequirements, RepeatedDemand, RepetitionInterval,
@@ -1325,7 +1325,7 @@ fn queries_differing_in_exact_only_groups_with_a_materialized_answer(
     let every_20s = |index: usize| {
         matches!(
             selectable.context(selectable.executions()[index].context),
-            asap_types::stages::ExecutionContext::Evaluation { grid } if grid.period_ms == 20_000
+            asap_memo::ExecutionContext::Evaluation { grid } if grid.period_ms == 20_000
         )
     };
     for (index, cost) in costs.per_execution.iter_mut().enumerate() {
@@ -1354,7 +1354,7 @@ fn contexts_whose_queries_read_different_groups_are_not_copies() {
     let first_answering = selectable.executions()[selectable.answering()[0].1[0]];
     assert!(matches!(
         selectable.context(first_answering.context),
-        asap_types::stages::ExecutionContext::Materialized(_)
+        asap_memo::ExecutionContext::Materialized(_)
     ));
     let inputs = SelectionInputs {
         physical: &physical,
@@ -1774,7 +1774,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
     let every_20s = |index: usize| {
         matches!(
             selectable.context(executions[index].context),
-            asap_types::stages::ExecutionContext::Evaluation { grid } if grid.period_ms == 20_000
+            asap_memo::ExecutionContext::Evaluation { grid } if grid.period_ms == 20_000
         )
     };
     for (index, cost) in costs.per_execution.iter_mut().enumerate() {
@@ -1902,7 +1902,7 @@ fn contexts_whose_small_edge_costs_differ_by_rounding_are_copies() {
     let every_300s = |index: usize| {
         matches!(
             selectable.context(executions[index].context),
-            asap_types::stages::ExecutionContext::Evaluation { grid } if grid.period_ms == 300_000
+            asap_memo::ExecutionContext::Evaluation { grid } if grid.period_ms == 300_000
         )
     };
     for (index, cost) in costs.per_execution.iter_mut().enumerate() {
@@ -1972,7 +1972,7 @@ fn a_left_out_execution_does_not_set_the_tolerance_of_context_copies() {
     let every_300s = |index: usize| {
         matches!(
             selectable.context(executions[index].context),
-            asap_types::stages::ExecutionContext::Evaluation { grid } if grid.period_ms == 300_000
+            asap_memo::ExecutionContext::Evaluation { grid } if grid.period_ms == 300_000
         )
     };
     for (index, cost) in costs.per_execution.iter_mut().enumerate() {
@@ -2244,7 +2244,7 @@ fn k_allocates_a_ratio_s_error_among_its_readouts() {
         let (selectable, mut costs) = selection_inputs(&physical, &entries, &w, &[], &[]);
         // Each cost in the 20 s context is half the 10 s one's.
         for (index, cost) in costs.per_execution.iter_mut().enumerate() {
-            if let asap_types::stages::ExecutionContext::Evaluation { grid } =
+            if let asap_memo::ExecutionContext::Evaluation { grid } =
                 selectable.context(selectable.executions()[index].context)
             {
                 if grid.period_ms == 20_000 {
@@ -2406,7 +2406,7 @@ fn contexts_whose_queries_split_their_failure_probability_differently_are_not_co
     let entries = [every(10_000), every(20_000)];
     let (selectable, mut costs) = selection_inputs(&physical, &entries, &w, &[], &[]);
     for (index, cost) in costs.per_execution.iter_mut().enumerate() {
-        if let asap_types::stages::ExecutionContext::Evaluation { grid } =
+        if let asap_memo::ExecutionContext::Evaluation { grid } =
             selectable.context(selectable.executions()[index].context)
         {
             if grid.period_ms == 20_000 {
@@ -3101,7 +3101,7 @@ fn contexts_whose_queries_differ_only_in_values_not_split_by_k_are_copies() {
         let entries = [every(10_000), every(20_000)];
         let (selectable, mut costs) = selection_inputs(&physical, &entries, &w, &[], &[]);
         for (index, cost) in costs.per_execution.iter_mut().enumerate() {
-            if let asap_types::stages::ExecutionContext::Evaluation { grid } =
+            if let asap_memo::ExecutionContext::Evaluation { grid } =
                 selectable.context(selectable.executions()[index].context)
             {
                 if grid.period_ms == 20_000 {

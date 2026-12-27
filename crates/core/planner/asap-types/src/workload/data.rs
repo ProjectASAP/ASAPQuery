@@ -306,7 +306,7 @@ impl SourceFacts {
     /// either alone when the other is unknown; `None` when neither is
     /// declared. Example: 6 groups of rows sampled every minute hold at
     /// most 6 × 16 = 96 rows in 15 minutes.
-    pub(crate) fn max_rows_in_window(&self, window_ms: u64) -> Option<u64> {
+    pub fn max_rows_in_window(&self, window_ms: u64) -> Option<u64> {
         let by_rate = self
             .series_count
             .zip(self.sample_interval)
@@ -569,7 +569,7 @@ impl DataWorkload {
 /// [`DataWorkload::series_facts`] over `sources`, a data workload's
 /// [`DataWorkload::sources`]: the facts of the source a PromQL selector over
 /// `series` reads, and that series' own type.
-pub(crate) fn series_facts<'a>(
+pub fn series_facts<'a>(
     sources: &'a BTreeMap<String, SourceFacts>,
     series: &str,
 ) -> Option<(&'a SourceFacts, Option<PrometheusMetricType>)> {

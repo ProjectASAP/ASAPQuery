@@ -105,7 +105,7 @@ impl CounterReadout {
 
     /// The aggregate this readout computes: `AggIntent::Rate` or
     /// `AggIntent::Increase`.
-    pub(crate) fn measure(self) -> crate::ir::operator::AggIntent {
+    pub fn measure(self) -> crate::ir::operator::AggIntent {
         use crate::ir::operator::AggIntent;
         match self {
             Self::Rate => AggIntent::Rate,
@@ -122,7 +122,7 @@ impl ExactKind {
     /// `ExactKind::Sum.measure(Some(2), None)` to `AggIntent::Sum { col:
     /// Some(2) }`. `None` when the readout does not fit the kind: a
     /// `Counter` needs one, any other kind takes none.
-    pub(crate) fn measure(
+    pub fn measure(
         self,
         column: Option<crate::ir::schema::ColumnId>,
         counter_readout: Option<CounterReadout>,

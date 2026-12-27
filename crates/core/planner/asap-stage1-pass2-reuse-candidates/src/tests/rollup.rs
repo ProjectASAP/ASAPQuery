@@ -5,12 +5,12 @@ mod filters;
 mod finest_common_group;
 mod measures;
 
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, Predicate, TimeRangeKind};
-use asap_types::stages::{Memo, MemoGroupId};
-use asap_types::test_support::memo_builders::*;
 use std::time::Duration;
 
 /// The instant vector `x` over `scan`: its latest sample per series.

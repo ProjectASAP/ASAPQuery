@@ -33,8 +33,8 @@ use asap_cost::{
     close_together, refresh_queue, request_fixed_cost, requests_per_second, ClusterLimits,
     CostInputs,
 };
+use asap_memo::MemoGroupId;
 use asap_types::plan::materialized_view::RefreshWindow;
-use asap_types::stages::MemoGroupId;
 use asap_types::workload::{DataWorkload, GroupLatencyBound};
 
 use super::super::accuracy::AccuracyRules;

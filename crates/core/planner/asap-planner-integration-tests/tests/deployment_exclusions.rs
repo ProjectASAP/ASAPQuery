@@ -8,6 +8,7 @@
 //! deleted); the counts of pruned candidates are the probe's.
 
 use asap_frontend_sil::parse_intents;
+use asap_memo::{PruneReason, SearchSpacePruning};
 use asap_planner::intent::{lower_intents_with_free_variables, IntentPlanningOptions};
 use asap_planner::{
     optimize, CandidateExclusion, CounterSemanticsSupport, DeploymentCapabilities,
@@ -27,7 +28,6 @@ use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode};
 use asap_types::plan::PhysicalProperties;
-use asap_types::stages::{PruneReason, SearchSpacePruning};
 use asap_types::summary_type::ExactKind;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{DataWorkload, PlanningWorkload};

@@ -1,15 +1,15 @@
 //! Step 2: top-k reuse.
 
+use asap_memo::{Memo, OriginOfCandidateForMemoGroup};
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator};
-use asap_types::stages::{Memo, OriginOfCandidateForMemoGroup};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
+use asap_memo::test_support::memo_builders::*;
 
 /// `topk(5, x)` reads `topk(10, x)`'s ranked rows: the 5 highest of the 10
 /// highest are the 5 highest.

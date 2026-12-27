@@ -8,7 +8,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use asap_accuracy::ErrorMetricsOfMemo;
-use asap_stage0_memo::memo_of_queries;
+use asap_memo::{
+    CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
+    OriginOfCandidateForMemoGroup,
+};
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::operator::arguments::JoinKind;
@@ -17,10 +20,6 @@ use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot};
-use asap_types::stages::{
-    CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
-    OriginOfCandidateForMemoGroup,
-};
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, StatisticKind};
 use asap_types::test_support::free_variables::free_variable_relation;
 use asap_types::workload::{FreeVariable, FreeVariableDomain};
@@ -297,7 +296,7 @@ fn a_sum_over_bound_rows_scales_the_absolute_error_by_max_rows() {
     };
     let contract_of_root =
         |root: Rc<OperatorNode>, free_variables: &[asap_types::workload::FreeVariable]| {
-            let memo = memo_of_queries(
+            let memo = Memo::from_queries(
                 &[QueryRoot::Operator(root)],
                 &[Some(absolute(0.01))],
                 &data(),

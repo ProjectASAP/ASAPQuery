@@ -3,10 +3,10 @@
 
 use crate::rules::candidates::add_candidate_if_output_matches;
 use crate::Pass2RuleError;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::operator::{AggIntent, Reduction};
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
 /// To each top-k group (`Aggregate` of one `TopK` measure, partitioned `by`
 /// keys, without filters or `HAVING`) another top-k group over the same

@@ -7,15 +7,15 @@ use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::Slot;
 
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::{ASAPOp, ExprSemantics, NonASAPOp, Operator, Predicate};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::summary_type::{ExactKind, SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::aggregate;
-use asap_types::test_support::memo_fixtures::{compare, range};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::aggregate;
+use asap_memo::test_support::memo_fixtures::{compare, range};
 
 use super::{flows, instant};
 

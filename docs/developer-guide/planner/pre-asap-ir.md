@@ -146,7 +146,7 @@ yet — and calls `asap_frontend_common::resolve_root`, which does three things 
 The result is `Rc<OperatorNode>`. `lower_sql` / `lower_sql_dialect` and
 `lower_metricsql` return it; `lower_promql_query_workload` returns a `QueryRoot` per query.
 
-Workload search then runs structural CSE (Stage 0's `memo_of_queries` in `crates/core/planner/asap-stage0-memo/src/lib.rs`, hash-consing each operator into a `Memo` group through `Memo::find_or_add_group` and `crates/core/planner/asap-types/src/stages/logical/memo/hash_consing/mod.rs`) once
+Workload search then runs structural CSE (Stage 0's `Memo::from_queries` in `crates/core/planner/asap-memo/src/logical/memo/from_queries.rs`, hash-consing each operator into a `Memo` group through `Memo::find_or_add_group` and `crates/core/planner/asap-memo/src/logical/memo/hash_consing/mod.rs`) once
 across every root: bottom-up hash-consing where the structural hash is only a filter and the
 typed `PartialEq` decides sharing, following scalar references like any other input, and
 gated by `NonASAPOp::is_shareable_when_equal` for non-ASAP producers.

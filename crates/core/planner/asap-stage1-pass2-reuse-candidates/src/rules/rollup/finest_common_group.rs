@@ -6,14 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::rules::candidates::add_candidate_if_output_matches;
 use crate::Pass2RuleError;
+use asap_memo::{listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::operator::arguments::SourceColumn;
 use asap_types::ir::operator::Reduction;
 use asap_types::ir::properties::selection::Constraint;
 use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{
-    listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
-};
 
 use super::member::{column_of, Member};
 

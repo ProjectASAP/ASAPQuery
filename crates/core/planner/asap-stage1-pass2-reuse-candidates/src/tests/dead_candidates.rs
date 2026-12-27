@@ -1,17 +1,17 @@
 //! Steps 4 and 5: dead-candidate elimination and Pass 2's pruned list.
 use std::collections::BTreeSet;
 
+use asap_memo::{CandidateForMemoGroupId, Memo, RootPruneReason};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{CandidateForMemoGroupId, Memo, RootPruneReason};
 use asap_types::summary_type::parameter_list;
 use asap_types::summary_type::{SketchAlgorithm, SketchParams};
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::{arithmetic, range};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::{arithmetic, range};
 
 /// The concepts doc example "ratio of quantiles":
 /// `quantile_over_time(0.99, m[5m]) / quantile_over_time(0.5, m[5m])`,

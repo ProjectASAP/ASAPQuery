@@ -154,7 +154,7 @@ for `OneEvaluation`.
 
 > **Note.** The code no longer has `PhysicalPropertiesAssignment`,
 > `apply_physical_properties` or the test helpers named below: each Stage 2
-> [`PhysicalCandidate`](../../../../crates/core/planner/asap-types/src/stages/physical/candidate.rs)
+> [`PhysicalCandidate`](../../../../crates/core/planner/asap-memo/src/physical/candidate.rs)
 > carries its own `PhysicalProperties`, and
 > `producer_satisfies_physical_requirements` (same file) checks timing and
 > lifetime on each physical edge. The rest of this section describes the

@@ -32,7 +32,7 @@ flowchart TD
 
 **Stage 0** is everything before an implementation choice: each query's
 frontend lowers it into one logical root, and hash-consing
-(`memo_of_queries`) merges the roots' equal sub-expressions into memo groups.
+(`Memo::from_queries`) merges the roots' equal sub-expressions into memo groups.
 Its output is the `Memo` with no candidates (`PlanningRun::stage0_memo`,
 `RunUntil::Stage0`). The frontend crates and `stage0-memo` are its two steps.
 
@@ -84,12 +84,12 @@ Planner-owned semantics.
 One chain of the current public types, from the queries to an executed
 plan. Each stage is a function of the previous stage's output; the facade
 (`asap_planner::run_planning`, `crates/core/planner/asap-planner/src/run.rs`) calls them in
-turn. The stage-boundary types are in `asap_types::stages`
-(`crates/core/planner/asap-types/src/stages/`).
+turn. The stage-boundary types are in `asap_memo`
+(`crates/core/planner/asap-memo/src/`).
 
 ```text
 Vec<QueryRoot>                                  frontends (Stage 0, lowering)
-  │ asap_stage0_memo::memo_of_queries(roots, accuracy_targets, data)
+  │ asap_memo::Memo::from_queries(roots, accuracy_targets, data)
   ▼
 Memo (MemoGroups, no candidates)                Stage 0, hash-consing
   │ asap_stage1_pass1_per_computation_candidates::pass1_memo(memo, exclusions)
@@ -126,12 +126,12 @@ each root's batches
 
 | Type | What it holds | Where |
 |---|---|---|
-| `Memo` | The memo groups, each query's root over them (`MemoQuery`) and each group's candidates; one type for Stage 0 and Stage 1 | `types/src/stages/logical/memo/mod.rs` |
-| `MemoGroup` | One distinct logical sub-expression: its expression, its group properties, the groups that read it, the queries that reach it and its candidates | `types/src/stages/logical/group/mod.rs` |
-| `CandidateForMemoGroup` | One way to implement a group: `expression`, `logical_properties` (θ), `input_requirements`, `fused_groups`, `origin` (`OriginOfCandidateForMemoGroup`) | `types/src/stages/logical/candidate/mod.rs` |
-| `LogicalASAPMemoCandidates` | Pass 2's memo, its logical edges (`LogicalEdge`), the pruned logical candidates, each group's evaluation grid and, per query, the groups it may read only exactly | `types/src/stages/logical/memo_candidates.rs` |
-| `SearchSpacePruning` | Which exact search-space pruning rules run (today `threshold_theta`, read by Pass 2); set through `PlanSearchSettings::search_space_pruning`, default every rule | `types/src/stages/search_space_pruning.rs` |
-| `PhysicalASAPMemoCandidates` | The logical candidates, every `PhysicalCandidate` (`logical_candidate_id`, `PhysicalProperties`: `ExecutionTiming` and `Lifetime`), the physical edges (`PhysicalEdge`) and the pruned alternatives (`PrunedCandidate<PhysicalCandidate>`) | `types/src/stages/physical/` |
+| `Memo` | The memo groups, each query's root over them (`MemoQuery`) and each group's candidates; one type for Stage 0 and Stage 1 | `memo/src/logical/memo/mod.rs` |
+| `MemoGroup` | One distinct logical sub-expression: its expression, its group properties, the groups that read it, the queries that reach it and its candidates | `memo/src/logical/group/mod.rs` |
+| `CandidateForMemoGroup` | One way to implement a group: `expression`, `logical_properties` (θ), `input_requirements`, `fused_groups`, `origin` (`OriginOfCandidateForMemoGroup`) | `memo/src/logical/candidate/mod.rs` |
+| `LogicalASAPMemoCandidates` | Pass 2's memo, its logical edges (`LogicalEdge`), the pruned logical candidates, each group's evaluation grid and, per query, the groups it may read only exactly | `memo/src/logical/memo_candidates.rs` |
+| `SearchSpacePruning` | Which exact search-space pruning rules run (today `threshold_theta`, read by Pass 2); set through `PlanSearchSettings::search_space_pruning`, default every rule | `memo/src/search_space_pruning.rs` |
+| `PhysicalASAPMemoCandidates` | The logical candidates, every `PhysicalCandidate` (`logical_candidate_id`, `PhysicalProperties`: `ExecutionTiming` and `Lifetime`), the physical edges (`PhysicalEdge`) and the pruned alternatives (`PrunedCandidate<PhysicalCandidate>`) | `memo/src/physical/` |
 | `Selection` | Stage 3's report: `accepted_accuracy_per_query`, `pruned_candidates`, the selected plan's cost per second and latency, the MILP's size and times | `stage3-plan-selection/src/report.rs` |
 | `RetentionShare` | Stage 3's internal MILP variable for $h_v$, how long a candidate kept across evaluations retains its output, as a share of its longest need; not public | `stage3-plan-selection/src/milp/retention.rs` |
 | `PhysicalASAPDAG` | The selected plan: nodes with their timing, lifetime and `retention_ms`, edges, one root per query; `plan_id()` is its content id | `types/src/plan/physical_asap_dag.rs` |

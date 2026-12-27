@@ -24,10 +24,10 @@ use std::time::Instant;
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
 use asap_cost::{AnswerCache, KeptQueryTimeResults};
+use asap_memo::{PhysicalASAPMemoCandidates, PhysicalEdgeId};
 use asap_types::accuracy::FailureProbabilityBound;
 use asap_types::ir::operator::Source;
 use asap_types::plan::PhysicalCandidateId;
-use asap_types::stages::{PhysicalASAPMemoCandidates, PhysicalEdgeId};
 use asap_types::workload::QueryWorkloadEntry;
 
 use super::accuracy::{accuracy_constraints, AccuracyRules, AccuracyVariables, ErrorModel};

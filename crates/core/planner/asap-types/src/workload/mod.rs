@@ -14,7 +14,7 @@ mod planning;
 mod query;
 
 pub use assumed_data_fact::{AssumedDataFact, DataFactAssumption};
-pub(crate) use data::series_facts;
+pub use data::series_facts;
 pub use data::{
     DataArrival, DataWorkload, DistinctSeriesInWindow, LabelSetDistinctValues,
     PrometheusMetricType, Rate, SourceFacts, StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,

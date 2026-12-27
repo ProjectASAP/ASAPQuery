@@ -192,7 +192,7 @@ impl<C> ASAPOp<C> {
 
     /// `f` may change the reference type, e.g. from `Rc<OperatorNode>` to a
     /// node id.
-    pub(crate) fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> ASAPOp<D> {
+    pub fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> ASAPOp<D> {
         use ASAPOp::*;
         match self {
             SummaryAgg {
@@ -357,7 +357,7 @@ impl<I: OperatorInput> ASAPOp<I> {
     /// planning may retain a more specific schema (evaluation column naming)
     /// through [`OperatorNode::with_schema`]; all structural metadata must
     /// still agree with this derivation.
-    pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
+    pub fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         use ASAPOp::*;
         Ok(match self {
             SummaryAgg {
@@ -535,7 +535,7 @@ impl<I: OperatorInput> ASAPOp<I> {
         })
     }
 
-    pub(crate) fn output_kind(&self) -> OperatorResultKind {
+    pub fn output_kind(&self) -> OperatorResultKind {
         use ASAPOp::*;
         match self {
             SummaryAgg { .. }
@@ -558,7 +558,7 @@ impl<I: OperatorInput> ASAPOp<I> {
     }
 
     /// Local input-contract checks.
-    pub(crate) fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
+    pub fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
         use ASAPOp::*;
         let needs_state = |node: &I, what: &str| {
             if node.result_kind() != OperatorResultKind::State {
@@ -914,7 +914,7 @@ fn rolled_up_build<I: OperatorInput>(
 /// of its columns comes from: the reduction's output columns, its one
 /// measure's value column replaced by the state
 /// (`OutputColumnSource::Measure`).
-pub(crate) fn summary_agg_layout(
+pub fn summary_agg_layout(
     child: &Schema,
     summary_type: &FieldDataType,
     reduction: &Reduction,
@@ -983,7 +983,7 @@ fn chain_schema(
 /// `CounterReadout::Rate` computes `Aggregate(Rate)` over `m[5m]`.
 ///
 /// [`ExactKind::measure`]: crate::summary_type::ExactKind::measure
-pub(crate) fn finalized_aggregate<J: OperatorInput>(
+pub fn finalized_aggregate<J: OperatorInput>(
     build: &ASAPOp<J>,
     counter_readout: Option<CounterReadout>,
 ) -> Result<Option<NonASAPOp<J>>, SchemaDerivationError> {

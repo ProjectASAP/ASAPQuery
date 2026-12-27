@@ -3,10 +3,10 @@
 //! value keep a readout's error bounded, and a subquery's resolution is the
 //! evaluation grid of the groups below it.
 use crate::planning_common::{promql_pass2, promql_pass2_over};
+use asap_memo::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::ir::operator::asap::summary_type_of_operator;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use serde_json::{json, Value};
 
 /// Pass 2's output for `query` at `accuracy`.
@@ -88,7 +88,7 @@ fn chain_widths(logical: &LogicalASAPMemoCandidates) -> Vec<u64> {
 
 /// Whether `group` is a wider chain level: a chain group whose every
 /// candidate merges a narrower chain's windows.
-fn is_wider_level(group: &asap_types::stages::MemoGroup) -> bool {
+fn is_wider_level(group: &asap_memo::MemoGroup) -> bool {
     !group.candidates.is_empty()
         && group.candidates.iter().all(|candidate| {
             matches!(

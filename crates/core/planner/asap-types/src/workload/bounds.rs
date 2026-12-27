@@ -173,7 +173,7 @@ pub fn values_per_result(
 
 /// The smaller of two upper bounds, either alone when the other is
 /// unknown: `(Some(300), Some(96))` gives 96, `(None, Some(96))` 96.
-pub(crate) fn smaller_known(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+pub fn smaller_known(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -259,7 +259,7 @@ pub fn declared_sign(data: &DataWorkload, source: &str, column: &str) -> ValueSi
 /// [`declared_sign`] from the facts and series type
 /// [`DataWorkload::series_facts`] finds for the source, for a caller that
 /// holds only the sources: `Unknown` when there are none.
-pub(crate) fn declared_column_sign(
+pub fn declared_column_sign(
     series_facts: Option<(&SourceFacts, Option<PrometheusMetricType>)>,
     column: &str,
 ) -> ValueSign {
@@ -322,7 +322,7 @@ pub fn declared_value_magnitude_range<'a>(
 /// items counted holds for each series of the family. `None` when one of
 /// them declares none, or the sum overflows. E.g. `events` bounded at
 /// 9,636 and `clicks` at 1,000 give 10,636.
-pub(crate) fn declared_max_distinct_per_evaluation<'a>(
+pub fn declared_max_distinct_per_evaluation<'a>(
     sources: &BTreeMap<String, SourceFacts>,
     scanned: impl IntoIterator<Item = &'a str>,
 ) -> Option<u64> {

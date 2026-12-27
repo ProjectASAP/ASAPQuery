@@ -2,18 +2,18 @@ use crate::computation_targets::ways_to_compute_intent;
 use crate::summary_realization::{
     realize_keyed_additive_summary_input, summarised_input, summary_candidates,
 };
+use asap_memo::test_support::memo_builders::{group, scan_group};
+use asap_memo::test_support::memo_fixtures::scan;
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::{ColumnRef, CompareOpKind, ScalarValue};
 use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::Slot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate, ScalarExpr};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{
     SketchAlgorithm, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
 };
-use asap_types::test_support::memo_builders::{group, scan_group};
-use asap_types::test_support::memo_fixtures::scan;
 use asap_types::workload::DataWorkload;
 
 /// A quantile outside [0, 1] is answered -Inf or +Inf: it gets no summary,

@@ -7,7 +7,3 @@
 pub mod forwarders;
 /// Building and reading IR with free variables in tests.
 pub mod free_variables;
-/// Memo builders the stage and accuracy crates' tests share.
-pub mod memo_builders;
-/// Operator expressions the memo builders and tests share.
-pub mod memo_fixtures;
