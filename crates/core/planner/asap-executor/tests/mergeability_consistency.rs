@@ -24,10 +24,15 @@
 //! classification and the final step are read, not written in the case, so
 //! a reclassified operator is checked against its new final step.
 
-use asap_executor::physical_planner::{compile, test_support::set_build_parameters};
+use asap_executor::physical_planner::{
+    compile,
+    test_support::{set_build_parameters, views_at},
+};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
+use asap_executor::summary_kernels::datasketches_kll::DatasketchesKLLAccumulator;
 use asap_executor::values::{Batch, Value};
+use asap_executor::AggregateCore;
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{
     mergeability, AggIntent, FinalAggregate, FinalStep, GroupKeys, MergeClass, Mergeability,
@@ -1185,13 +1190,25 @@ fn within_bound(
 /// The readout of `statistic` from the state `state` gives: a
 /// `SummaryEstimate` where the executor declares the readout; a
 /// Count-Min item's count from the kernel of the merged state, as the
-/// keyed evaluation reads it.
+/// keyed evaluation reads it. With `stored`, each of its builds reads its
+/// state as a stored view instead of building one over `store`.
 fn sketch_readout(
     case: &SketchCase,
     statistic: &SketchStatistic,
     state: Rc<OperatorNode>,
+    stored: &[(Rc<OperatorNode>, StoredState)],
     store: &Arc<InMemoryDataStore>,
 ) -> f64 {
+    if !stored.is_empty() {
+        let estimate = node(Operator::ASAP(ASAPOp::SummaryEstimate {
+            summary_input: state,
+            query: statistic.clone(),
+        }));
+        return match run_over_stored_states(&estimate, &case.parameters, stored).as_slice() {
+            [row] => number(row.last().unwrap()).unwrap(),
+            other => panic!("one estimate: {other:?}"),
+        };
+    }
     if let SketchStatistic::PointCount { value: Some(_), .. } = statistic {
         let rows = run(&state, Some(&case.parameters), store);
         let [row] = rows.as_slice() else {
@@ -1213,20 +1230,107 @@ fn sketch_readout(
     }
 }
 
+/// A summary state the test builds itself and binds at a build node.
+type StoredState = Arc<dyn AggregateCore>;
+
+/// The KLL states of the single copy (over every sample's value) and of
+/// each copy (over its partition under `key`), each with its compaction
+/// coin seeded from `seed` and, for a copy, the copy's index. The
+/// executor's KLL seeds its coin from the thread's RNG, so a bound miss
+/// would not reproduce from the test's seed.
+fn seeded_kll_states(
+    k: u32,
+    samples: &[Sample],
+    key: PartitionKey,
+    copies: usize,
+    seed: u64,
+) -> (StoredState, Vec<StoredState>) {
+    let k = u16::try_from(k).expect("a listed k fits a u16");
+    let state = |seed: u64, copy: Option<usize>| -> StoredState {
+        let values = samples
+            .iter()
+            .filter(|s| copy.is_none_or(|copy| copy_of(s, key, copies) == copy))
+            .map(|s| s.value);
+        Arc::new(DatasketchesKLLAccumulator::seeded(k, seed, values))
+    };
+    let copy_states = (0..copies)
+        .map(|i| state(seed.wrapping_add(i as u64 + 1), Some(i)))
+        .collect();
+    (state(seed, None), copy_states)
+}
+
+/// The rows of `root` at [`EVALUATION_MS`], compiled with sketch θ
+/// `parameters`, with each build of `stored` a materialized view holding
+/// its one global state (the store holds nothing else).
+fn run_over_stored_states(
+    root: &Rc<OperatorNode>,
+    parameters: &SketchParams,
+    stored: &[(Rc<OperatorNode>, StoredState)],
+) -> Vec<Vec<Value>> {
+    let (mut dag, nodes) =
+        planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
+            QueryRoot::Operator(root.clone()),
+        ])
+        .unwrap_or_else(|e| panic!("export: {e}"));
+    set_build_parameters(&mut dag.nodes, Some(parameters));
+    let id_of = |target: &Rc<OperatorNode>| {
+        nodes
+            .iter()
+            .position(|n| Rc::ptr_eq(n, target))
+            .expect("the node is exported") as u64
+    };
+    let view_ids: Vec<_> = stored.iter().map(|(build, _)| id_of(build)).collect();
+    let views = views_at(&mut dag, &view_ids).unwrap_or_else(|e| panic!("views: {e}"));
+    let id = id_of(root);
+    let compiled = compile(&dag, &views, &[id]).unwrap_or_else(|e| panic!("compile: {e}"));
+    let mut store = InMemoryDataStore::default();
+    for (view, (build, state)) in views.iter().zip(stored) {
+        let schema = compiled.output_schema(view.node_id as _).unwrap();
+        let row = vec![Value::Summary {
+            family: build.schema.fields.last().unwrap().dtype.clone(),
+            state: state.clone(),
+        }];
+        let batch = Batch::try_new(schema, vec![row]).unwrap();
+        store
+            .append_materialized_view(view, (0, EVALUATION_MS), vec![batch])
+            .unwrap();
+    }
+    let bound = compiled.instantiate(Arc::new(store)).unwrap();
+    let context = RunContext::new(
+        Scope::Query {
+            evaluation_time_ms: EVALUATION_MS,
+        },
+        Limits::default(),
+    )
+    .unwrap();
+    block_on(async {
+        let mut stream = bound.execute(&[id], context).unwrap().remove(0);
+        let mut rows = Vec::new();
+        while let Some(batch) = stream.next().await {
+            rows.extend(batch.unwrap_or_else(|e| panic!("run: {e}")).to_rows());
+        }
+        rows
+    })
+}
+
 // Holistic statistics through mergeable sketches (KLL and DDSketch
 // quantiles, an HLL distinct count, Count-Min item counts): a global build
 // is classified `Merge { MergeableSummary, SummaryMerge }` under both
 // partition keys, and the `SummaryMerge` of the copies' states answers
 // within the error bound the capability table declares for a merged state
-// (as one state built over the union), as the single copy does.
+// (as one state built over the union), as the single copy does. The KLL
+// states are built by the test with seeded compaction coins and read by the
+// executor as stored views, so a bound miss reproduces from the seed.
 #[test]
 fn mergeable_sketches_stay_within_their_bound_when_split() {
     for case in sketch_cases() {
         let family = FieldDataType::Sketch(case.algorithm);
         let capability = SummaryTypeCapability::of(&family);
+        // Over the range of every sample, so a build can also be a stored
+        // view (a view reads a raw-data window).
         let build = |child| {
             summary(
-                child,
+                range(child),
                 family.clone(),
                 (case.update)(),
                 Reduction::by(vec![]),
@@ -1254,19 +1358,31 @@ fn mergeable_sketches_stay_within_their_bound_when_split() {
                     let samples = samples(seed);
                     for copies in COPY_COUNTS {
                         let store = store(&samples, key, copies);
-                        let single = sketch_readout(
-                            &case,
-                            statistic,
-                            build(scan(Input::Relation, None)),
-                            &store,
-                        );
+                        let single_build = build(scan(Input::Relation, None));
+                        let copy_builds: Vec<_> = (0..copies)
+                            .map(|i| build(scan(Input::Relation, Some(i))))
+                            .collect();
+                        // A KLL's states are seeded and stored; every other
+                        // sketch's are built by the executor.
+                        let (single_stored, copies_stored) = match case.parameters {
+                            SketchParams::Kll { k } => {
+                                let (single, copy_states) =
+                                    seeded_kll_states(k, &samples, key, copies, seed);
+                                (
+                                    vec![(single_build.clone(), single)],
+                                    copy_builds.iter().cloned().zip(copy_states).collect(),
+                                )
+                            }
+                            _ => (vec![], vec![]),
+                        };
+                        let single =
+                            sketch_readout(&case, statistic, single_build, &single_stored, &store);
                         let merged = node(Operator::ASAP(ASAPOp::SummaryMerge {
-                            children: (0..copies)
-                                .map(|i| build(scan(Input::Relation, Some(i))))
-                                .collect(),
+                            children: copy_builds.clone(),
                             group_by: None,
                         }));
-                        let joined = sketch_readout(&case, statistic, merged, &store);
+                        let joined =
+                            sketch_readout(&case, statistic, merged, &copies_stored, &store);
                         for (which, estimate) in [("single", single), ("merged", joined)] {
                             assert!(
                                 within_bound(&case, statistic, estimate, &samples),
