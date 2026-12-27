@@ -170,12 +170,15 @@ impl WindowLatency {
     }
 }
 
-/// Rows of some runs' raw reads: how many were in the reads' time ranges,
-/// and how many the reads returned after the store kept only the series
-/// the `Scan`'s label predicates select.
+/// Rows of some runs' raw reads since the plan was installed (a new
+/// install starts from zero): how many were in the reads' time ranges, and
+/// how many the reads returned after the store kept only the series the
+/// `Scan`'s label predicates select.
 #[derive(Debug, Default)]
 pub struct RawReadCounts {
     pub reads: AtomicU64,
+    /// Rows in the reads' time ranges; for an ingestion run split by
+    /// series, of its part of the series only.
     pub rows_in_time_range: AtomicU64,
     pub rows_returned: AtomicU64,
 }

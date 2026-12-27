@@ -6,30 +6,31 @@
 //! returns the rows of the series holding one of them only, so the
 //! executor converts and filters those rather than every series' rows.
 //!
-//! Recognized, per conjunct of the predicates (a `BoolAnd` is flattened),
-//! on a label column of the read's schema (a `Utf8` column other than the
-//! series identity) compared with `Utf8` literals:
-//! - `label = 'v'` (either side),
-//! - `label IN ('v1', .., 'vn')`,
-//! - `label = 'v1' OR .. OR label = 'vn'` on one label (the planner's
-//!   rollup compensation form), an `IN` among the disjuncts included.
+//! A conjunct of the predicates is pushed down when the planner's own
+//! reading of it ([`constraint_of`], which the cost model's kept-row share
+//! also uses) is `Constraint::In` of `Utf8` values on a label column
+//! ([`column_kind`]): `label = 'v'`, `label IN (..)`, or an `OR` of these on
+//! one label. Every other conjunct (`!=`, `NOT IN`, regular expressions,
+//! `LIKE`, ranges, functions, other columns, an `OR` over several labels) is
+//! left to the executor. Conjuncts on one label intersect.
 //!
-//! Every other conjunct (`NOT IN`, `!=`, regular expressions, `LIKE`,
-//! ranges, functions of a label, other columns, an `OR` over several
-//! labels) is ignored: the executor applies it. A conjunct allowing the
-//! empty value is ignored too, as a series lacking the label reads it as
-//! `''`. Conjuncts on one label intersect.
+//! A series lacking a label reads it as `''`, as the executor's label
+//! column does, so `label = ''` selects the series without the label: the
+//! same rows the executor keeps, and the rows the cost model counts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use asap_executor::planner::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
+use asap_executor::planner::ir::properties::selection::{constraint_of, Constraint};
+use asap_executor::planner::ir::scalar::expr_ir::ScalarValue;
 use asap_executor::planner::ir::scalar::ScalarExpr;
-use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
+use asap_executor::planner::ir::schema::Schema;
 
 use crate::series_ids::Series;
+use crate::store::{column_kind, ColumnKind};
 
 /// The values each restricted label may take; a series is selected when
-/// every restricted label holds one of its values.
+/// every restricted label holds one of its values (`''` when it lacks the
+/// label).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct LabelSelection {
     values_by_label: BTreeMap<String, BTreeSet<String>>,
@@ -37,123 +38,60 @@ pub(crate) struct LabelSelection {
 
 impl LabelSelection {
     /// The selection `predicates` (over `schema`) imply; `None` when no
-    /// conjunct is recognized (every series is read).
+    /// conjunct is pushed down (every series is read).
     pub(crate) fn from_predicates(schema: &Schema, predicates: &[ScalarExpr<()>]) -> Option<Self> {
         let mut values_by_label: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut conjuncts: Vec<&ScalarExpr<()>> = predicates.iter().collect();
-        while let Some(conjunct) = conjuncts.pop() {
-            if let ScalarExpr::BoolAnd(nested) = conjunct {
-                conjuncts.extend(nested);
-                continue;
-            }
+        for conjunct in predicates.iter().flat_map(|p| p.conjuncts()) {
             let Some((label, values)) = label_values(schema, conjunct) else {
                 continue;
             };
-            match values_by_label.get_mut(label) {
+            match values_by_label.get_mut(&label) {
                 Some(kept) => kept.retain(|value| values.contains(value)),
                 None => {
-                    values_by_label.insert(label.to_string(), values);
+                    values_by_label.insert(label, values);
                 }
             }
         }
         (!values_by_label.is_empty()).then_some(Self { values_by_label })
     }
 
-    /// Whether `series` holds one of the values of every restricted label.
+    /// Whether every restricted label of `series` (`''` when it lacks the
+    /// label) is one of its values.
     pub(crate) fn holds(&self, series: &Series) -> bool {
-        self.values_by_label.iter().all(|(label, values)| {
-            series
-                .get(label)
-                .is_some_and(|value| values.contains(value))
-        })
+        self.values_by_label
+            .iter()
+            .all(|(label, values)| values.contains(series.get(label).map_or("", String::as_str)))
     }
 }
 
-/// The label `conjunct` restricts and the values it allows, when it is
-/// one of the recognized forms and allows no empty value.
-fn label_values<'a>(
-    schema: &'a Schema,
-    conjunct: &ScalarExpr<()>,
-) -> Option<(&'a str, BTreeSet<String>)> {
-    let (label, values) = match conjunct {
-        ScalarExpr::BoolOr(disjuncts) => {
-            let mut label = None;
-            let mut values = BTreeSet::new();
-            for disjunct in disjuncts {
-                let (one_label, one_values) = equality_or_in(schema, disjunct)?;
-                if label.is_some_and(|label| label != one_label) {
-                    return None;
-                }
-                label = Some(one_label);
-                values.extend(one_values);
-            }
-            (label?, values)
-        }
-        other => equality_or_in(schema, other)?,
+/// The label `conjunct` restricts and the values it allows: a
+/// `Constraint::In` of `Utf8` values on a label column.
+fn label_values(schema: &Schema, conjunct: &ScalarExpr<()>) -> Option<(String, BTreeSet<String>)> {
+    let (column, Constraint::In(values)) = constraint_of(conjunct)? else {
+        return None;
     };
-    (!values.contains("")).then_some((label, values))
-}
-
-/// `label = 'v'` (either side) or `label IN ('v1', ..)`.
-fn equality_or_in<'a>(
-    schema: &'a Schema,
-    expr: &ScalarExpr<()>,
-) -> Option<(&'a str, BTreeSet<String>)> {
-    match expr {
-        ScalarExpr::Compare {
-            left,
-            op: CompareOpKind::Eq,
-            right,
-            ..
-        } => {
-            let (column, literal) = match (&**left, &**right) {
-                (ScalarExpr::Column(column), literal) | (literal, ScalarExpr::Column(column)) => {
-                    (*column, literal)
-                }
-                _ => return None,
-            };
-            Some((
-                label_column(schema, column)?,
-                BTreeSet::from([text(literal)?]),
-            ))
-        }
-        ScalarExpr::InList {
-            expr,
-            list,
-            negated: false,
-        } => {
-            let ScalarExpr::Column(column) = &**expr else {
-                return None;
-            };
-            let values = list.iter().map(text).collect::<Option<BTreeSet<_>>>()?;
-            Some((label_column(schema, *column)?, values))
-        }
-        _ => None,
+    if column >= schema.fields.len() {
+        return None;
     }
-}
-
-/// The name of `schema`'s column `index` when it holds a label: text,
-/// neither the time column nor the series identity.
-fn label_column(schema: &Schema, index: usize) -> Option<&str> {
-    let field = schema.fields.get(index)?;
-    (Some(index) != schema.time_index
-        && field.name != PROMQL_SERIES_IDENTITY
-        && field.dtype == FieldDataType::Plain(DataType::Utf8))
-    .then_some(field.name.as_str())
-}
-
-fn text(literal: &ScalarExpr<()>) -> Option<String> {
-    match literal {
-        ScalarExpr::Literal(ScalarValue::Utf8(value)) => Some(value.clone()),
-        _ => None,
-    }
+    let Some(ColumnKind::Label(label)) = column_kind(schema, column) else {
+        return None;
+    };
+    let values = values
+        .into_iter()
+        .map(|value| match value {
+            ScalarValue::Utf8(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Option<BTreeSet<String>>>()?;
+    Some((label, values))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asap_executor::planner::ir::scalar::expr_ir::CompareOpKind;
     use asap_executor::planner::ir::scalar::ExprSemantics;
-    use asap_executor::planner::ir::schema::Field;
+    use asap_executor::planner::ir::schema::{DataType, Field, PROMQL_SERIES_IDENTITY};
 
     use crate::series_ids::intern_pairs;
 
@@ -309,8 +247,7 @@ mod tests {
     /// Nothing is recognized from `NOT IN`, `!=`, `NOT`, regular
     /// expressions, `LIKE`, ranges, a function of a label, a label against
     /// another column or a non-text literal, the value, time or series
-    /// identity column, an `OR` over two labels or with another form, or
-    /// a value the missing label reads as (`''`).
+    /// identity column, or an `OR` over two labels or with another form.
     #[test]
     fn ignores_every_other_form() {
         let ignored = [
@@ -348,8 +285,6 @@ mod tests {
                 compare(col(HOST), CompareOpKind::Regex, text("b.*")),
             ]),
             ScalarExpr::IsNotNull(Box::new(col(HOST))),
-            eq(HOST, ""),
-            in_list(HOST, &["a", ""], false),
         ];
         for predicate in ignored {
             assert_eq!(
@@ -362,7 +297,8 @@ mod tests {
     }
 
     /// A series is selected when each restricted label holds one of its
-    /// values; a series lacking a restricted label is not.
+    /// values; a series lacking a restricted label reads it as `''`, so it is
+    /// selected only when `''` is allowed. Values compare case-sensitively.
     #[test]
     fn holds_series_matching_every_restricted_label() {
         let chosen = selection(&[("host", &["a", "b"]), ("user", &["u"])]);
@@ -377,5 +313,22 @@ mod tests {
         assert!(!chosen.holds(series(&[("host", "a"), ("user", "v")])));
         assert!(!chosen.holds(series(&[("host", "a")])));
         assert!(!selection(&[("host", NONE)]).holds(series(&[("host", "a")])));
+        assert!(!selection(&[("host", &["A"])]).holds(series(&[("host", "a")])));
+        let empty_or_a = selection(&[("host", &["", "a"])]);
+        assert!(empty_or_a.holds(series(&[("user", "u")])));
+        assert!(empty_or_a.holds(series(&[("host", "a")])));
+        assert!(!empty_or_a.holds(series(&[("host", "b")])));
+    }
+
+    /// `label = ''` and an `IN` holding `''` are pushed down: they select the
+    /// series lacking the label (and, for the `IN`, those holding a listed
+    /// value), as the executor keeps their rows.
+    #[test]
+    fn pushes_down_the_value_a_missing_label_reads_as() {
+        assert_eq!(select(&[eq(HOST, "")]), Some(selection(&[("host", &[""])])));
+        assert_eq!(
+            select(&[in_list(HOST, &["a", ""], false)]),
+            Some(selection(&[("host", &["", "a"])]))
+        );
     }
 }

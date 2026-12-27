@@ -883,10 +883,15 @@ impl RawData {
         }
         chunks.extend(decoded.into_iter().map(|chunk| (chunk, false)));
         // The series the `Scan`'s label predicates select, each judged once
-        // per read; `None`: every series.
-        let selection = LabelSelection::from_predicates(request.schema, request.predicates)
-            .map(|selection| SeriesVerdicts::new(Arc::new(selection)));
+        // per read; `None`: every series. With shared conversions, the
+        // selection's id in `reads`, found once per read.
+        let selection =
+            LabelSelection::from_predicates(request.schema, request.predicates).map(|selection| {
+                let id = reads.map(|reads| reads.selection_id(&selection));
+                (SeriesVerdicts::new(selection), id)
+            });
         let convert = |chunk: &Chunk| -> Result<Batch, Error> {
+            #[cfg(test)]
             if let Some(reads) = reads {
                 reads.conversions.fetch_add(1, Ordering::Relaxed);
             }
@@ -931,12 +936,12 @@ impl RawData {
             let shared = reads.filter(|_| cached && Arc::ptr_eq(stored, &chunk));
             let batch = match (&selection, shared) {
                 (None, _) => Some(whole(&chunk, shared)?),
-                (Some(verdicts), Some(reads)) => {
-                    reads.get_or_select(stored, request.schema, &verdicts.selection, || {
+                (Some((verdicts, Some(id))), Some(reads)) => {
+                    reads.get_or_select(stored, request.schema, *id, || {
                         select(stored, verdicts, shared)
                     })?
                 }
-                (Some(verdicts), None) => select(&chunk, verdicts, None)?,
+                (Some((verdicts, _)), _) => select(&chunk, verdicts, None)?,
             };
             batches.extend(batch);
         }
@@ -947,16 +952,17 @@ impl RawData {
     }
 }
 
-/// Each series' verdict under one label selection, by series id (dense):
-/// a series is judged once per read, however many chunks hold it.
+/// Each series' verdict under one label selection: a series is judged once
+/// per read, however many chunks hold it. Holds only the series the read
+/// meets, so its size follows the read, not the series ever interned.
 struct SeriesVerdicts {
-    selection: Arc<LabelSelection>,
-    /// By series id: 0 not judged yet, 1 selected, 2 not.
-    by_id: std::cell::RefCell<Vec<u8>>,
+    selection: LabelSelection,
+    /// By series id: whether the selection keeps it.
+    by_id: std::cell::RefCell<ahash::HashMap<u32, bool>>,
 }
 
 impl SeriesVerdicts {
-    fn new(selection: Arc<LabelSelection>) -> Self {
+    fn new(selection: LabelSelection) -> Self {
         Self {
             selection,
             by_id: Default::default(),
@@ -964,21 +970,17 @@ impl SeriesVerdicts {
     }
 
     fn keeps(&self, series: &Series) -> bool {
-        let mut by_id = self.by_id.borrow_mut();
-        let id = series.id as usize;
-        if by_id.len() <= id {
-            by_id.resize(id + 1, 0);
-        }
-        if by_id[id] == 0 {
-            by_id[id] = if self.selection.holds(series) { 1 } else { 2 };
-        }
-        by_id[id] == 1
+        *self
+            .by_id
+            .borrow_mut()
+            .entry(series.id)
+            .or_insert_with(|| self.selection.holds(series))
     }
 }
 
-/// One raw read's batches, and the rows of the read's series in its time
-/// range before the `Scan`'s label predicates selected some: without a
-/// recognized predicate, the rows returned.
+/// One raw read's batches, and the rows in its time range (of the run's
+/// series partition, when it has one) before the `Scan`'s label predicates
+/// selected some: without a pushed-down predicate, the rows returned.
 #[derive(Debug, Default)]
 struct RawRead {
     batches: Vec<Batch>,
@@ -1044,39 +1046,51 @@ pub struct RawReads {
     /// chunk, request schema and selection, sharded as `shards`: `None`
     /// when it holds none of them. Never mixed with whole conversions.
     selected: Vec<Mutex<SelectedChunks>>,
+    /// Each label selection read so far, by its id in `selected`'s keys:
+    /// a read hashes its selection once, not once per chunk.
+    selection_ids: Mutex<HashMap<LabelSelection, u32>>,
     /// Chunks (whole or cut) converted to batches.
+    #[cfg(test)]
     conversions: AtomicU64,
 }
 
 type ConvertedChunks = HashMap<(usize, usize), (Arc<Chunk>, SchemaRef, Batch)>;
 
-type SelectedChunks =
-    HashMap<(usize, usize, Arc<LabelSelection>), (Arc<Chunk>, SchemaRef, Option<Batch>)>;
+type SelectedChunks = HashMap<(usize, usize, u32), (Arc<Chunk>, SchemaRef, Option<Batch>)>;
 
 impl Default for RawReads {
     fn default() -> Self {
         Self {
             shards: (0..64).map(|_| Mutex::default()).collect(),
             selected: (0..64).map(|_| Mutex::default()).collect(),
+            selection_ids: Mutex::default(),
+            #[cfg(test)]
             conversions: AtomicU64::new(0),
         }
     }
 }
 
 impl RawReads {
-    /// `chunk`'s rows of the series `selection` selects, converted by
-    /// `cut` on the first read.
+    /// The id of `selection` among the selections read through `self`.
+    fn selection_id(&self, selection: &LabelSelection) -> u32 {
+        let mut ids = self.selection_ids.lock().unwrap_or_else(|e| e.into_inner());
+        let next = ids.len() as u32;
+        *ids.entry(selection.clone()).or_insert(next)
+    }
+
+    /// `chunk`'s rows of the series selection `selection_id` selects,
+    /// converted by `cut` on the first read.
     fn get_or_select(
         &self,
         chunk: &Arc<Chunk>,
         schema: &SchemaRef,
-        selection: &Arc<LabelSelection>,
+        selection_id: u32,
         cut: impl FnOnce() -> Result<Option<Batch>, Error>,
     ) -> Result<Option<Batch>, Error> {
         let key = (
             Arc::as_ptr(chunk) as usize,
             Arc::as_ptr(schema) as usize,
-            selection.clone(),
+            selection_id,
         );
         let shard = &self.selected[(key.0 >> 4) % self.selected.len()];
         if let Some((_, _, batch)) = shard.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
@@ -3514,6 +3528,11 @@ mod tests {
                 vec![ScalarExpr::BoolOr(vec![job_is("b"), job_is("c")])],
                 vec!["b", "c"],
             ),
+            // The series without a `job` reads it as `''`.
+            (vec![job_is("")], vec![""]),
+            (vec![label_in(3, &["a", ""], false)], vec!["a", ""]),
+            // Values compare case-sensitively: no series holds `A`.
+            (vec![job_is("A")], vec!["A"]),
         ];
         for stage in ["open", "sealed", "compressed"] {
             match stage {
@@ -3544,10 +3563,9 @@ mod tests {
         }
     }
 
-    /// Predicates the store does not recognize (`!=`, `NOT IN`, regular
-    /// expressions, negated regular expressions, a value the missing label
-    /// reads as) read every series, as without predicates: the executor
-    /// applies them.
+    /// Predicates the store does not push down (`!=`, `NOT IN`, regular
+    /// expressions, negated regular expressions) read every series, as
+    /// without predicates: the executor applies them.
     #[test]
     fn unrecognized_predicates_read_every_series() {
         let schema = schema();
@@ -3561,8 +3579,6 @@ mod tests {
             label_in(3, &["a"], true),
             compare_label(3, CompareOpKind::Regex, "a|b"),
             compare_label(3, CompareOpKind::NotRegex, "a"),
-            job_is(""),
-            label_in(3, &["a", ""], false),
         ] {
             let (rows, _, in_range) = read_with(
                 &raw,
@@ -3611,9 +3627,11 @@ mod tests {
     }
 
     /// Series with more than 64 labels, restricted on the labels past the
-    /// 64th: the selected series' rows exactly.
+    /// 64th: the selected series' rows exactly. Guards against a selection
+    /// that tracks restricted labels in a 64-bit mask (a filtered read of
+    /// the replaced backend lost rows that way).
     #[test]
-    fn selects_by_labels_past_the_64th() {
+    fn selects_on_label_columns_past_the_64th() {
         const LABELS: usize = 70;
         let name = |label: usize| format!("l{label:02}");
         let mut fields = vec![
@@ -3675,6 +3693,156 @@ mod tests {
         let expected = filtered(expected, column(65), &["v3"]);
         assert!(!expected.is_empty());
         assert_eq!(sorted(rows), sorted(expected));
+    }
+
+    /// `__name__` as a label column: a predicate on it selects every series
+    /// of the metric, or none for another name.
+    #[test]
+    fn a_predicate_on_the_metric_name_selects_by_it() {
+        let schema = Arc::new(Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain("__name__", DataType::Utf8, false),
+                Field::plain("job", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        ));
+        let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        for request in &samples() {
+            raw.append(request);
+        }
+        let read = |predicates: &[ScalarExpr<()>]| {
+            read_with(&raw, "m_store_test", &schema, None, predicates, None, None).0
+        };
+        let all = read(&[]);
+        assert_eq!(read(&[label_is(2, "m_store_test")]).len(), all.len());
+        assert!(read(&[label_is(2, "other")]).is_empty());
+        assert_eq!(
+            sorted(read(&[label_is(2, "m_store_test"), label_is(3, "a")])),
+            sorted(filtered(all, 3, &["a"]))
+        );
+    }
+
+    /// Random conjunctions of `=`, `IN`, `!=`, `NOT IN` and `OR`s (on one
+    /// label or several) over labels some series lack, with values
+    /// including `''` and another case: the executor's filter over the
+    /// pushed-down read keeps exactly what it keeps over the full read.
+    #[test]
+    fn executor_filtering_of_a_selected_read_equals_that_of_the_full_read() {
+        use asap_executor::expressions::CompiledExpression;
+        use asap_executor::planner::ir::OperatorNode;
+
+        let schema = Arc::new(Schema::with_time_index(
+            vec![
+                Field::plain("ts", DataType::Timestamp, false),
+                Field::plain("value", DataType::Float64, false),
+                Field::plain(PROMQL_SERIES_IDENTITY, DataType::Utf8, false),
+                Field::plain("job", DataType::Utf8, false),
+                Field::plain("zone", DataType::Utf8, false),
+                Field::plain("i", DataType::Utf8, false),
+            ],
+            0,
+            vec![],
+        ));
+        // Series over every combination of `job` in {a, b, '', absent} and
+        // `zone` in {x, absent}.
+        let mut series: Vec<&'static Series> = Vec::new();
+        for (index, job) in ["a", "b", "", "-"].iter().enumerate() {
+            for zone in ["x", "-"] {
+                let i = format!("{index}{zone}");
+                let mut pairs = vec![("__name__", "m_store_prop"), ("i", i.as_str())];
+                if *job != "-" {
+                    pairs.push(("job", job));
+                }
+                if zone != "-" {
+                    pairs.push(("zone", zone));
+                }
+                series.push(intern_pairs(&pairs));
+            }
+        }
+        let mut raw = RawData::for_metrics(&["m_store_prop".to_string()], 5_000);
+        for t in (0..12_000).step_by(1_000) {
+            let request: Vec<RawSample> = series
+                .iter()
+                .enumerate()
+                .map(|(index, labels)| RawSample {
+                    labels,
+                    timestamp_ms: t + index as i64,
+                    value: index as f64,
+                })
+                .collect();
+            raw.append(&request);
+        }
+        raw.seal_through(5_000);
+        // A small deterministic generator (xorshift).
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        const VALUES: [&str; 5] = ["a", "b", "", "x", "A"];
+        let atom = |next: &mut dyn FnMut(u64) -> u64| {
+            let column = 3 + next(3) as usize;
+            let value = VALUES[next(5) as usize];
+            match next(4) {
+                0 => label_is(column, value),
+                1 => compare_label(column, CompareOpKind::Ne, value),
+                2 => label_in(column, &[value, VALUES[next(5) as usize]], false),
+                _ => label_in(column, &[value], true),
+            }
+        };
+        let compile = |predicate: &ScalarExpr<()>| {
+            let planned = predicate
+                .map_operator_refs(&mut |_| -> std::rc::Rc<OperatorNode> { unreachable!() });
+            CompiledExpression::compile(&planned, &schema).unwrap()
+        };
+        let keep = |predicates: &[CompiledExpression], rows: Vec<Vec<Value>>| -> Vec<String> {
+            sorted(
+                rows.into_iter()
+                    .filter(|row| {
+                        predicates
+                            .iter()
+                            .all(|p| matches!(p.evaluate(row).unwrap(), Value::Bool(true)))
+                    })
+                    .collect(),
+            )
+        };
+        let (all, _, _) = read_with(&raw, "m_store_prop", &schema, None, &[], None, None);
+        let shared = RawReads::default();
+        let mut pushed_down = 0;
+        for case in 0..500 {
+            let conjuncts = 1 + next(3);
+            let predicates: Vec<ScalarExpr<()>> = (0..conjuncts)
+                .map(|_| match next(3) {
+                    0 => ScalarExpr::BoolOr(vec![atom(&mut next), atom(&mut next)]),
+                    _ => atom(&mut next),
+                })
+                .collect();
+            let reads = (case % 2 == 0).then_some(&shared);
+            let (rows, _, _) = read_with(
+                &raw,
+                "m_store_prop",
+                &schema,
+                None,
+                &predicates,
+                reads,
+                None,
+            );
+            if rows.len() < all.len() {
+                pushed_down += 1;
+            }
+            let compiled: Vec<CompiledExpression> = predicates.iter().map(compile).collect();
+            assert_eq!(
+                keep(&compiled, rows),
+                keep(&compiled, all.clone()),
+                "{predicates:?}"
+            );
+        }
+        assert!(pushed_down > 100, "only {pushed_down} cases pushed down");
     }
 
     /// A chunk holding none of the selected series yields no batch.

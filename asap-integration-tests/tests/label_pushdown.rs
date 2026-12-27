@@ -3,43 +3,58 @@
 //! window closes) and in query runs (raw data read at query time), and
 //! `EngineOptions::label_pushdown = false` (`--no-label-pushdown`) reads
 //! every series. The answers are the same either way: the executor applies
-//! every predicate.
+//! every predicate. The data planes run several ingest shards, so each read
+//! takes the union of the shards' raw data.
 
 mod common;
 
 use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
-use asap_data_plane_server::planning::plan_workload;
+use asap_data_plane_server::planning::{plan_workload, SqlTable};
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use axum::Router;
+use http_body_util::BodyExt;
 use serde_json::Value;
+use tower::ServiceExt;
 
-/// Four jobs of four series each.
-const JOBS: [&str; 4] = ["a", "b", "c", "d"];
+/// Five groups of four series each: four jobs, and series without a
+/// `job` label (`""`).
+const JOBS: [&str; 5] = ["a", "b", "c", "d", ""];
 const PER_JOB: usize = 4;
 
 /// What a query's matchers select, for the rows its raw reads return.
 #[derive(Clone, Copy, Debug)]
 enum Selects {
-    /// One job of four: a quarter of the rows.
-    OneJob,
+    /// One group of five: a fifth of the rows.
+    OneGroup,
     /// No series: no row.
     Nothing,
     /// A matcher the store leaves to the executor (regular expression,
-    /// negation): at most every row.
+    /// negation): every row.
     LeftToTheExecutor,
 }
 
-const QUERIES: [(&str, Selects); 5] = [
+const QUERIES: [(&str, Selects); 7] = [
     (
         r#"sum by (instance) (sum_over_time(data{job="a"}[1m]))"#,
-        Selects::OneJob,
+        Selects::OneGroup,
+    ),
+    // The series without a `job` read it as `""`.
+    (
+        r#"sum by (instance) (sum_over_time(data{job=""}[1m]))"#,
+        Selects::OneGroup,
     ),
     (
         r#"sum by (instance) (sum_over_time(data{zone="x"}[1m]))"#,
+        Selects::Nothing,
+    ),
+    // Values compare case-sensitively.
+    (
+        r#"sum by (instance) (sum_over_time(data{job="A"}[1m]))"#,
         Selects::Nothing,
     ),
     (
@@ -80,6 +95,7 @@ fn data_plane(plan: String, label_pushdown: bool) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         view_dir: None,
         label_pushdown,
+        ingest_threads: 4,
         ..common::no_forward_options()
     };
     let state =
@@ -97,12 +113,15 @@ async fn write(app: &Router, to_s: i64) {
                 name: name.into(),
                 value,
             };
+            let mut labels = vec![
+                label("__name__", "data".into()),
+                label("instance", format!("i{i}")),
+            ];
+            if !job.is_empty() {
+                labels.push(label("job", job.to_string()));
+            }
             timeseries.push(TimeSeries {
-                labels: vec![
-                    label("__name__", "data".into()),
-                    label("instance", format!("i{i}")),
-                    label("job", job.to_string()),
-                ],
+                labels,
                 samples: (1..=to_s)
                     .map(|s| Sample {
                         timestamp: s * 1000,
@@ -141,11 +160,25 @@ fn sorted_result(body: &Value) -> Vec<String> {
     series
 }
 
+/// Checks one data plane's raw read counters against what its query selects.
+fn check_rows(state: &DataPlane, label_pushdown: bool, selects: Selects, what: &str) {
+    let (in_range, returned) = raw_read_rows(state);
+    assert!(in_range > 0.0, "{what}: no raw reads");
+    match (label_pushdown, selects) {
+        (false, _) | (true, Selects::LeftToTheExecutor) => {
+            assert_eq!(returned, in_range, "{what}")
+        }
+        (true, Selects::OneGroup) => assert_eq!(returned * JOBS.len() as f64, in_range, "{what}"),
+        (true, Selects::Nothing) => assert_eq!(returned, 0.0, "{what}"),
+    }
+}
+
 /// For each query, with views built at ingestion and with raw data read at
 /// query time: without pushdown the raw reads return every row in their
-/// time ranges; with it, a quarter for one job, none for a label no series
-/// holds, and at most every row for matchers left to the executor. The
-/// answers are the same with and without pushdown.
+/// time ranges; with it, a fifth for one group, none for a value no series
+/// holds, and every row for matchers left to the executor (so `=~`, `!=`
+/// and `!~` are not pushed down). The answers are the same with and
+/// without pushdown.
 #[tokio::test(flavor = "multi_thread")]
 async fn raw_reads_return_the_selected_series_with_the_same_answers() {
     for (query, selects) in QUERIES {
@@ -160,18 +193,7 @@ async fn raw_reads_return_the_selected_series_with_the_same_answers() {
                 write(&app, 120).await;
                 let (status, _, body) = common::get(&app, &common::instant_uri(query, 120)).await;
                 assert_eq!(status, StatusCode::OK, "{what}: {body}");
-                let (in_range, returned) = raw_read_rows(&state);
-                assert!(in_range > 0.0, "{what}: no raw reads");
-                match (label_pushdown, selects) {
-                    (false, _) => assert_eq!(returned, in_range, "{what}"),
-                    (true, Selects::OneJob) => {
-                        assert_eq!(returned * JOBS.len() as f64, in_range, "{what}")
-                    }
-                    (true, Selects::Nothing) => assert_eq!(returned, 0.0, "{what}"),
-                    (true, Selects::LeftToTheExecutor) => {
-                        assert!(returned <= in_range, "{what}")
-                    }
-                }
+                check_rows(&state, label_pushdown, selects, &what);
                 state.engine.stop();
                 answers.push(sorted_result(&body));
             }
@@ -181,10 +203,66 @@ async fn raw_reads_return_the_selected_series_with_the_same_answers() {
             );
             let series = answers[0].len();
             match selects {
-                Selects::OneJob => assert_eq!(series, PER_JOB, "{query}: {answers:?}"),
+                Selects::OneGroup => assert_eq!(series, PER_JOB, "{query}: {answers:?}"),
                 Selects::Nothing => assert_eq!(series, 0, "{query}: {answers:?}"),
                 Selects::LeftToTheExecutor => assert!(series > 0, "{query}: {answers:?}"),
             }
         }
     }
+}
+
+/// The SQL `WHERE job = 'a'` over the table `data` (label columns
+/// `instance` and `job`), raw data read at query time: the read returns job
+/// `a`'s rows only with pushdown, every row without, and the answers are
+/// the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_where_on_a_label_column_reads_the_selected_series() {
+    let query = "SELECT instance, SUM(value) FROM data WHERE job = 'a' \
+                 AND time BETWEEN DATEADD(s, -60, NOW()) AND NOW() GROUP BY instance";
+    let series = JOBS.len() * PER_JOB;
+    let workload = serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": {"sql": "clickhouse_sql"}, "repeating_queries": [{
+            "query": query,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": series as f64}},
+          "sources": {"data": {"series_count": series, "sample_interval": 1000,
+            "metric_type": "gauge"}}},
+    }))
+    .unwrap();
+    let tables: Vec<SqlTable> = serde_json::from_value(serde_json::json!([
+        {"name": "data", "time_column": "time", "label_columns": ["instance", "job"]}
+    ]))
+    .unwrap();
+    let mut inputs = common::inputs(true);
+    inputs.sql_tables = tables;
+    let plan = serde_json::to_string(&plan_workload(&workload, &inputs).unwrap().0).unwrap();
+    let mut answers = Vec::new();
+    for label_pushdown in [false, true] {
+        let what = format!("SQL, pushdown {label_pushdown}");
+        let (app, state) = data_plane(plan.clone(), label_pushdown);
+        write(&app, 120).await;
+        // The query at evaluation time 120 s: `NOW()` written as that time.
+        let at_120_s = query.replace("NOW()", "'1970-01-01 00:02:00'");
+        let request = Request::post("/clickhouse/query?default_format=TSV")
+            .body(Body::from(at_120_s))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        check_rows(&state, label_pushdown, Selects::OneGroup, &what);
+        state.engine.stop();
+        let mut rows: Vec<&str> = body.lines().collect();
+        rows.sort();
+        assert_eq!(rows.len(), PER_JOB, "{what}: {body}");
+        answers.push(rows.join("\n"));
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "SQL answers with and without pushdown"
+    );
 }
