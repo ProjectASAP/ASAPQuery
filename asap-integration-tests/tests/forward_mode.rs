@@ -638,10 +638,18 @@ async fn a_stopped_forwarder_takes_no_bodies() {
     let (_raw, url) = mock(Answer::Accept).await;
     let thread = RawForwardThread::start(forward_to(&url)).unwrap();
     let forwarder = thread.handle().clone();
+    let started = Instant::now();
     assert!(
         tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(5)))
             .await
             .unwrap()
+    );
+    // The idle workers wake at the stop; without that wake-up the stop
+    // waits for its deadline, about 5 s.
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
     );
     assert!(forwarder.reserve(10).is_none());
 }
