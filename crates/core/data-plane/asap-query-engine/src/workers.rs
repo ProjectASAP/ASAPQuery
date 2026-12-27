@@ -275,8 +275,10 @@ pub struct QueryThreads {
     /// queued behind the queries sent before.
     worker_messages: Sender<WorkerMessage>,
     workers: Vec<JoinHandle<()>>,
-    /// Gets `()` from each worker as it exits; disconnected early when one
-    /// panicked outside a query run. In a mutex only so that the owner is
+    /// Gets `()` from each worker as it exits. A worker that panicked
+    /// outside a query run drops its sender without sending; as each worker
+    /// holds its own sender, a receive then fails only once all the other
+    /// workers have exited too. In a mutex only so that the owner is
     /// `Sync`, as the data plane holding it is shared by reference.
     exited: Mutex<Receiver<()>>,
 }
