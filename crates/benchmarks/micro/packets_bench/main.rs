@@ -15,11 +15,13 @@
 //! peak RSS.
 //!
 //! The data plane has no intent loop and answers planned query texts only,
-//! so the bench computes each round's bindings exactly from the rows,
-//! plans q2 and q3 with those values written in, and reports whether the
-//! data plane's q1 and q2 answers name the same values. q2 and q3 are
-//! planned as ad-hoc queries, so they read raw rows at query time, as the
-//! evaluation's query-at-a-time plan of the intent does (see [`plan`]).
+//! so the bench computes each round's bindings and every query's exact
+//! answer from the rows, and plans q2 and q3 with the bound values written
+//! in. q2 and q3 are planned as ad-hoc queries, so they read raw rows at
+//! query time, as the evaluation's query-at-a-time plan of the intent does
+//! (see [`plan`]). After the rounds it asserts that every answer meets its
+//! accuracy target against the exact answer (see [`check`]): q3 exactly,
+//! q1 and q2 within 5% per answered group.
 //!
 //! Rows of `[0, FEED_S)` (default 330 s, 6.6 M rows) are generated up
 //! front, then sent unpaced in 250 ms requests, encoded ahead on their own
@@ -28,8 +30,10 @@
 //! apart, the last at `FEED_S`.
 //!
 //! Environment: `THREADS` sets the ingest shards and query workers
-//! (default 16); `ANSWERS_OUT=path` writes every round's answers as JSON
-//! lines, to compare runs.
+//! (default 16). The rounds run one query at a time, and each query runs
+//! on one worker, so `THREADS` speeds up ingestion, not the rounds.
+//! `ANSWERS_OUT=path` writes every round's answers as JSON lines, to
+//! compare runs.
 //!
 //! `cargo run --release -p asap-data-plane-server --example packets_bench -- [FEED_S] [ROUNDS]`
 
@@ -66,6 +70,9 @@ const ROUND_MS: i64 = 10_000;
 const WINDOW_MS: i64 = 300_000;
 const P16_BOUND: usize = 5;
 const P24_BOUND: usize = 10;
+const IP_BOUND: usize = 10;
+/// q1's and q2's accuracy target: at most this relative error.
+const MAX_ERROR: f64 = 0.05;
 /// The table's text columns, each a label of a packet's series today.
 const LABELS: [&str; 6] = [
     "dst_ip", "dst_port", "proto", "src_ip", "src_p16", "src_p24",
@@ -93,7 +100,7 @@ fn q2(p16: &[u32]) -> String {
 fn q3(p24: &[u32]) -> String {
     format!(
         "SELECT src_ip, sum(value) AS b FROM packets WHERE src_p24 IN ({}) AND {WINDOW} \
-         GROUP BY src_ip ORDER BY b DESC LIMIT 10",
+         GROUP BY src_ip ORDER BY b DESC LIMIT {IP_BOUND}",
         in_list(p24)
     )
 }
@@ -106,40 +113,110 @@ fn in_list(values: &[u32]) -> String {
         .join(", ")
 }
 
-/// One round: its evaluation time (ms since the stream's epoch) and the
-/// values q1 and q2 bind there, computed exactly from the rows.
+/// One round: its evaluation time (ms since the stream's epoch), the
+/// values q1 and q2 bind there, and each query's exact bytes per group,
+/// all computed from the rows.
 struct Round {
     time_ms: i64,
     p16: Vec<u32>,
     p24: Vec<u32>,
+    /// Bytes per `src_p16`, q1's groups.
+    q1_bytes: HashMap<u32, u64>,
+    /// Bytes per `src_p24` of the bound `p16`, q2's groups.
+    q2_bytes: HashMap<u32, u64>,
+    /// Bytes per `src_ip` of the bound `p24`, q3's groups.
+    q3_bytes: HashMap<u32, u64>,
 }
 
 impl Round {
     fn at(rows: &[Packet], time_ms: i64) -> Self {
-        // (T - 5 min, T], as the queries read it (`WINDOW`).
-        let start = rows.partition_point(|p| p.ts_ms <= time_ms - WINDOW_MS);
-        let end = rows.partition_point(|p| p.ts_ms <= time_ms);
-        let window = &rows[start..end];
-        let p16 = top(window, P16_BOUND, |p| Some(p.src_p16()));
-        let p24 = top(window, P24_BOUND, |p| {
-            p16.contains(&p.src_p16()).then(|| p.src_p24())
-        });
-        Self { time_ms, p16, p24 }
+        let window = window(rows, time_ms);
+        let q1_bytes = bytes_by(window, |p| Some(p.src_p16()));
+        let p16 = top(&q1_bytes, P16_BOUND);
+        let q2_bytes = bytes_by(window, |p| p16.contains(&p.src_p16()).then(|| p.src_p24()));
+        let p24 = top(&q2_bytes, P24_BOUND);
+        let q3_bytes = bytes_by(window, |p| p24.contains(&p.src_p24()).then_some(p.src));
+        Self {
+            time_ms,
+            p16,
+            p24,
+            q1_bytes,
+            q2_bytes,
+            q3_bytes,
+        }
     }
 }
 
-/// The `k` keys with the most bytes (ties by key), over the rows `key`
-/// keeps.
-fn top(rows: &[Packet], k: usize, key: impl Fn(&Packet) -> Option<u32>) -> Vec<u32> {
+/// The rows of `(T - 5 min, T]`, as the queries read it (`WINDOW`).
+fn window(rows: &[Packet], time_ms: i64) -> &[Packet] {
+    let start = rows.partition_point(|p| p.ts_ms <= time_ms - WINDOW_MS);
+    let end = rows.partition_point(|p| p.ts_ms <= time_ms);
+    &rows[start..end]
+}
+
+/// Bytes per key, over the rows `key` keeps.
+fn bytes_by(rows: &[Packet], key: impl Fn(&Packet) -> Option<u32>) -> HashMap<u32, u64> {
     let mut bytes: HashMap<u32, u64> = HashMap::new();
     for p in rows {
         if let Some(key) = key(p) {
             *bytes.entry(key).or_default() += u64::from(p.bytes);
         }
     }
-    let mut ranked: Vec<(u32, u64)> = bytes.into_iter().collect();
+    bytes
+}
+
+/// The `k` keys with the most bytes (ties by key).
+fn top(bytes: &HashMap<u32, u64>, k: usize) -> Vec<u32> {
+    let mut ranked: Vec<(u32, u64)> = bytes.iter().map(|(&key, &b)| (key, b)).collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     ranked.into_iter().take(k).map(|(key, _)| key).collect()
+}
+
+/// Checks a top-`k` answer (TSV rows `key, bytes`) against the exact
+/// bytes of every group. It must have `k` rows (or one per group, if
+/// fewer), and each row's bytes must be within `MAX_ERROR` of its group's
+/// exact bytes, or equal to them if `exact`. An exact answer must also be
+/// the exact top `k`: its bytes the `k` largest, so a tie at the `k`-th
+/// place may name either group.
+fn check(
+    answer: &[String],
+    exact_bytes: &HashMap<u32, u64>,
+    k: usize,
+    exact: bool,
+) -> Result<(), String> {
+    let max_error = if exact { 0.0 } else { MAX_ERROR };
+    let mut answered = Vec::new();
+    for row in answer {
+        let parsed = row
+            .split_once('\t')
+            .and_then(|(key, bytes)| Some((key.parse::<u32>().ok()?, bytes.parse::<f64>().ok()?)));
+        let Some((key, bytes)) = parsed else {
+            return Err(format!("row {row:?} is not `key, bytes`"));
+        };
+        let Some(&expected) = exact_bytes.get(&key) else {
+            return Err(format!("{key} is not a group of the window"));
+        };
+        if (bytes - expected as f64).abs() > max_error * expected as f64 {
+            return Err(format!("{key}: {bytes} bytes, exact {expected}"));
+        }
+        answered.push(bytes);
+    }
+    let rows = k.min(exact_bytes.len());
+    if answered.len() != rows {
+        return Err(format!("{} rows, expected {rows}", answered.len()));
+    }
+    if exact {
+        let mut largest: Vec<u64> = exact_bytes.values().copied().collect();
+        largest.sort_unstable_by(|a, b| b.cmp(a));
+        answered.sort_by(|a, b| b.total_cmp(a));
+        if answered.iter().zip(&largest).any(|(a, e)| *a != *e as f64) {
+            return Err(format!(
+                "bytes {answered:?}, the exact top {k} {:?}",
+                &largest[..rows]
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The planner's facts about the stream (5-minute statistics of x1).
@@ -476,6 +553,7 @@ async fn main() {
         .ok()
         .map(|path| std::fs::File::create(path).unwrap());
     let mut round_ms = Vec::new();
+    let mut failures = Vec::new();
     for (index, round) in rounds.iter().enumerate() {
         let time_ms = EPOCH_MS + round.time_ms;
         let cpu_before: f64 = thread_cpu_seconds().values().sum();
@@ -505,11 +583,30 @@ async fn main() {
             bound(&round.p16, &results[0].1),
             bound(&round.p24, &results[1].1),
         );
+        let checks = [
+            ("q1", &round.q1_bytes, P16_BOUND, false),
+            ("q2", &round.q2_bytes, P24_BOUND, false),
+            ("q3", &round.q3_bytes, IP_BOUND, true),
+        ]
+        .into_iter()
+        .zip(&results)
+        .map(|((name, exact_bytes, k, exact), (_, answer))| {
+            let target = if exact { "exact" } else { "within 5%" };
+            match check(answer, exact_bytes, k, exact) {
+                Ok(()) => format!("{name} {target}: true"),
+                Err(error) => {
+                    failures.push(format!("round {index} {name}: {error}"));
+                    format!("{name} {target}: false")
+                }
+            }
+        })
+        .collect::<Vec<_>>();
         println!(
             "round {index} at +{} s: {elapsed_ms:.1} ms, cpu {cpu:.2} s; {}; q1 binds the \
-             exact /16s: {q1_binds}, q2 the exact /24s: {q2_binds}",
+             exact /16s: {q1_binds}, q2 the exact /24s: {q2_binds}; {}",
             round.time_ms / 1000,
-            latencies.join("; ")
+            latencies.join("; "),
+            checks.join(", ")
         );
         if let Some(file) = answers.as_mut() {
             for (name, rows) in &results {
@@ -531,4 +628,9 @@ async fn main() {
         round_ms.join(",")
     );
     state.engine.stop();
+    assert!(
+        failures.is_empty(),
+        "answers that miss their accuracy target:\n{}",
+        failures.join("\n")
+    );
 }
