@@ -1099,3 +1099,28 @@ async fn a_count_filtered_on_its_group_key_keeps_the_groups_no_row_passes() {
         }
     }
 }
+
+/// A plan's answer columns are its query's `SELECT` list, in its order and
+/// with its names, whatever the planner rewrites the query into: `ORDER BY
+/// … DESC LIMIT k` over a count becomes a heavy-hitter top-k, whose own
+/// columns are the ranked value first, yet the plan answers
+/// `(service, events)`, as written. Exact and approximate alike.
+#[tokio::test]
+async fn a_top_k_plan_answers_in_select_order() {
+    let query = "SELECT service, COUNT(latency) AS events FROM http \
+                 WHERE ts >= now() - INTERVAL '5 minutes' \
+                 GROUP BY service ORDER BY events DESC LIMIT 2";
+    let deployment = DeploymentCapabilities::default();
+    for accuracy in [EXACT, APPROXIMATE] {
+        let plan = plan_for(&[query], accuracy, MINUTE_MS as u64, &deployment).await;
+        let root = plan.dag.roots[0];
+        let node = plan.dag.nodes.iter().find(|node| node.id == root).unwrap();
+        let names: Vec<&str> = node
+            .output_schema
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(names, ["service", "events"], "{accuracy}");
+    }
+}
