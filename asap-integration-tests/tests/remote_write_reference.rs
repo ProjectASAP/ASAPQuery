@@ -12,7 +12,8 @@ use asap_ingest_prometheus_remote_write::decode_samples;
 use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError};
 
 /// The decoder before its speed-ups, verbatim but for returning the
-/// interned `&'static Series`.
+/// interned `&'static Series` and for dropping a label with an empty value
+/// (as Prometheus does, and the decoder now does).
 mod reference {
     use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError};
     use asap_storage_engine::RawSample;
@@ -178,7 +179,9 @@ mod reference {
                     _ => {}
                 }
             }
-            pairs.push((name, text));
+            if !text.is_empty() {
+                pairs.push((name, text));
+            }
         }
         let mut names: Vec<&str> = pairs.iter().map(|(name, _)| *name).collect();
         names.sort_unstable();

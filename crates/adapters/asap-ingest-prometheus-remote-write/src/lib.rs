@@ -391,7 +391,9 @@ impl<B: SampleBuilder> Interner<B> {
 }
 
 /// Parses and validates the labels encoded in `key`, and interns them
-/// with `intern`.
+/// with `intern`. A label with an empty value is dropped before
+/// validation: in Prometheus an empty value is the same as no label, so
+/// `{job=""}` and `{}` are one series.
 fn parse_labels<S>(
     key: &[u8],
     intern: impl FnOnce(&[(&str, &str)]) -> S,
@@ -415,7 +417,9 @@ fn parse_labels<S>(
                 _ => {}
             }
         }
-        pairs.push((name, text));
+        if !text.is_empty() {
+            pairs.push((name, text));
+        }
     }
     let mut names: Vec<&str> = pairs.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
