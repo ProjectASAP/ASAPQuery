@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 
 use asap_executor::runtime::{RunContext, Scope};
-use asap_executor::values::{Batch, SchemaRef};
+use asap_executor::values::SchemaRef;
+use asap_executor::Batch;
 use futures::TryStreamExt;
 use planner_types::ir::{OperatorNode, QueryRoot};
 use std::rc::Rc;

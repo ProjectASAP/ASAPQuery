@@ -10,7 +10,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_self_instrumentation::Metrics;
 
 use crate::persist::ViewFiles;

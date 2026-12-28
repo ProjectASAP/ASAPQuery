@@ -40,7 +40,8 @@ use asap_executor::planner::plan::physical_asap_dag::{
     shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPNodeId, QueryRun,
 };
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_self_instrumentation::QueryMetrics;
 use asap_storage_engine::{RawReads, Snapshots, ViewStore};
 use futures::executor::block_on;

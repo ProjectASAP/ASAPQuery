@@ -16,7 +16,7 @@ use asap_executor::planner::ir::schema::PROMQL_SERIES_IDENTITY;
 use asap_executor::planner::ir::NonASAPOp;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPOperatorPayload as Payload;
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, BatchColumn};
+use asap_executor::{Batch, BatchColumn};
 use asap_planner::{
     plan_installable, DeploymentCapabilities, FrontendInput, PlanningModels, PlanningWorkload,
     UserInput,

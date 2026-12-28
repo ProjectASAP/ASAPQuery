@@ -13,7 +13,8 @@ use asap_accuracy::NoMeasuredGuarantees;
 use asap_executor::physical_planner::compile;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{BoundFreeVariableRelations, InMemoryDataStore};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_frontend_sil::parse_intents;
 use asap_planner::intent::IntentPlanningMode;
 use asap_planner::{

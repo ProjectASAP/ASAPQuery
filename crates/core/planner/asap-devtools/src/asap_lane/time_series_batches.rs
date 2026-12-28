@@ -15,7 +15,8 @@ use asap_executor::arrow::array::{
     ArrayRef, DictionaryArray, Float64Array, StringArray, TimestampMillisecondArray, UInt32Array,
 };
 use asap_executor::arrow::datatypes::UInt32Type;
-use asap_executor::values::{Batch, BatchColumn, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::{Batch, BatchColumn};
 use asap_planner::PhysicalASAPDAG;
 use asap_types::ir::operator::Source;
 use asap_types::ir::schema::{DataType, FieldDataType, PROMQL_SERIES_IDENTITY};

@@ -213,9 +213,9 @@ fn key_comparator(
     use arrow::array::{AsArray, DynComparator};
     use arrow::datatypes::Float64Type;
     if matches!(dtype, DataType::Map { .. }) {
-        let depth = crate::values::arrow_columns::ColumnDepth::BatchColumn;
-        let left = crate::values::arrow_columns::decode(left.as_ref(), dtype, depth);
-        let right = crate::values::arrow_columns::decode(right.as_ref(), dtype, depth);
+        let depth = crate::arrow_columns::ColumnDepth::BatchColumn;
+        let left = crate::arrow_columns::decode(left.as_ref(), dtype, depth);
+        let right = crate::arrow_columns::decode(right.as_ref(), dtype, depth);
         let key = key.clone();
         return Ok(Box::new(move |i, j| compare_key(&left[i], &right[j], &key)));
     }
@@ -311,7 +311,7 @@ impl<'b> KeptKeyValues<'b> {
         for ((index, key), slot) in self.keys.iter().enumerate().zip(values) {
             let dtype = plain(self.batch.schema(), key.column)?.0;
             let array = self.batch.column(key.column);
-            *slot = match crate::values::arrow_columns::decode_cell(array.as_ref(), dtype, row) {
+            *slot = match crate::arrow_columns::decode_cell(array.as_ref(), dtype, row) {
                 Some(value) => value,
                 None => {
                     let column = match &mut self.decoded[index] {

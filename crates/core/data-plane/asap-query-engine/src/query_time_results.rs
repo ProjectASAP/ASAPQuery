@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_storage_engine::ViewStore;
 
 /// One query-time result's state.

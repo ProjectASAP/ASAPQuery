@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::time_series;
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_planner::{
     plan_installable, AbsoluteWindow, CandidateExclusion, CostInputs, DeploymentCapabilities,
     ExecutionTiming, FrontendInput, IngestionRefresh, InstallablePlan, OperatorKind,

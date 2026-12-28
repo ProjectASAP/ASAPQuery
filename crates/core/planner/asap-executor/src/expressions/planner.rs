@@ -291,7 +291,7 @@ pub(super) fn evaluate(
                 // The identity's text less its `__name__` pair, copied
                 // without decoding the labels.
                 return Ok(Value::Utf8(
-                    crate::physical_planner::promql_rows::series_identity_retain(
+                    crate::series_identity::series_identity_retain(
                         &encoded,
                         |label| label != "__name__",
                         true,

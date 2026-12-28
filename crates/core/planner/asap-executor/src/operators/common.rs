@@ -134,10 +134,10 @@ pub(super) async fn collect_batch(
 /// Each value of plain column `column` of `batch`.
 pub(super) fn decoded(batch: &Batch, column: usize) -> Result<Vec<Value>, Error> {
     let (dtype, _) = plain(batch.schema(), column)?;
-    Ok(crate::values::arrow_columns::decode(
+    Ok(crate::arrow_columns::decode(
         batch.column(column).as_ref(),
         dtype,
-        crate::values::arrow_columns::ColumnDepth::BatchColumn,
+        crate::arrow_columns::ColumnDepth::BatchColumn,
     ))
 }
 

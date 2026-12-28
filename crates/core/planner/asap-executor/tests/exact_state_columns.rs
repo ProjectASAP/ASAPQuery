@@ -7,7 +7,8 @@ use asap_executor::planner::ir::schema::{DataType, Field, FieldDataType, Schema}
 use asap_executor::planner::summary_type::{CounterReadout, ExactKind, ExactParams};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::summary_kernels::exact::ExactEvaluation;
-use asap_executor::values::{Batch, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::Batch;
 use futures::{executor::block_on, StreamExt};
 use planner_types::stages::Lifetime;
 use std::sync::Arc;

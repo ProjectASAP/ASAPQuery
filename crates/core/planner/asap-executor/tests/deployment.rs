@@ -238,7 +238,8 @@ fn heap_sketch_states_load_as_dag_summary_values() {
     use asap_executor::{
         planner::ir::schema::{Field, Schema},
         summary_kernels::weighted_frequency::WeightedFrequency,
-        values::{Batch, Value},
+        values::Value,
+        Batch,
     };
     for algorithm in [
         SketchAlgorithm::CountMinSketchWithHeap,

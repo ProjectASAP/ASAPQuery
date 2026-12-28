@@ -42,7 +42,7 @@ use asap_executor::planner::plan::parallelism_plan::{
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
 use asap_executor::runtime::Limits;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_installed_plan::{InstallError, InstalledPlan};
 use asap_self_instrumentation::{Metrics, PushMetrics, Timer};
 use asap_storage_engine::{

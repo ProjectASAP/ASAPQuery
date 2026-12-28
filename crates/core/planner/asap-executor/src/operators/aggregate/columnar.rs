@@ -2,18 +2,17 @@
 //! numbers each row's group, and each measure keeps one running state per
 //! group, updated in row order. The result equals reducing each group's
 //! rows in input order (the row-at-a-time operator).
-use super::running::{
-    compensated_sum_value, extremum_replaces, float_extremum_replaces, integer_sum_value,
-    RunningAvg,
-};
-use super::{kahan_inc, percentile_cont, quantile, Reduction};
+use super::sum_and_extremum::{extremum_replaces, float_extremum_replaces, integer_sum_value};
+use super::{percentile_cont, Reduction};
+use crate::arrow_columns::float64_array;
+use crate::arrow_columns::{self, ColumnDepth};
 use crate::operators::common::{row_chunks, Workspace};
 use crate::operators::group_table::GroupTable;
 use crate::operators::{Kind, Operator};
 use crate::runtime::{Cooperative, Input, RunContext};
-use crate::values::arrow_columns::float64_array;
-use crate::values::arrow_columns::{self, ColumnDepth};
-use crate::values::{Batch, SchemaRef, Value};
+use crate::summaries::float_reductions::{compensated_sum_value, kahan_inc, quantile, RunningAvg};
+use crate::values::{SchemaRef, Value};
+use crate::Batch;
 use crate::Error;
 use ahash::{AHashMap as HashMap, AHashSet as HashSet};
 use arrow::array::{Array, ArrayRef, BooleanArray, Float64Array, Int64Array};

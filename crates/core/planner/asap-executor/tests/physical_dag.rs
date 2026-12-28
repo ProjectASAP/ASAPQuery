@@ -4,7 +4,8 @@ use asap_executor::{
     operators::{Expression, Operator, Reduction, SortKey},
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::Source;

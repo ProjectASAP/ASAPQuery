@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_executor::Error;
 
 /// One view's window, by the end of its range and its revision.

@@ -3,12 +3,13 @@
 //! A node without a native lowering fails compilation; the deployment runtime
 //! must execute it.
 use crate::operators::{RowWeight, SummaryEvaluation};
+use crate::series_identity::SERIES_IDENTITY_COLUMN;
 use crate::summary_kernels::exact::ExactEvaluation;
 use crate::{
     operators::{Expression, Operator, Reduction, SortKey},
     plan::{Boundedness, Emission, NodeId, PhysicalDAG, PhysicalOperator, PlanProperties},
-    values::{Batch, SchemaRef},
-    Error,
+    values::SchemaRef,
+    Batch, Error,
 };
 use planner_types::ir::operator::asap::evaluated_rows_kind;
 use planner_types::ir::operator::tumbling_window_chain::CoverLevel;
@@ -56,6 +57,7 @@ mod lowering;
 mod promql_series;
 mod relational;
 mod scalar_refs;
+mod several_operators;
 mod time_window;
 use time_window::{
     anchored_range_window, below_time_shifts, counter_window, first_input, node_below_shifts,
@@ -213,7 +215,7 @@ fn compile_internal(
         let node = nodes[&id];
         let auxiliary = helper_id(id, 0)?;
         let output = Arc::new(node.output_schema.clone());
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         if let Some(view) = views_by_node.get(&id) {
             // A chain's rows are read through the `TimeRange`s above it,
             // which select its windows; any other view's state is read for
@@ -312,7 +314,7 @@ fn compile_internal(
                 .iter()
                 .map(|id| Arc::new(nodes[id].output_schema.clone()))
                 .collect::<Vec<_>>();
-            if lowering::lower_to_several_operators(
+            if several_operators::lower_to_several_operators(
                 id,
                 node,
                 &inputs,
@@ -453,10 +455,8 @@ fn compile_internal(
                         "dynamic without grouping requires label-set projection",
                     ));
                 }
-                let identity = named_column(
-                    input,
-                    &ColumnRef::Named(promql_rows::SERIES_IDENTITY_COLUMN.into()),
-                )?;
+                let identity =
+                    named_column(input, &ColumnRef::Named(SERIES_IDENTITY_COLUMN.into()))?;
                 let coordinate = input
                     .time_index
                     .ok_or_else(|| invalid("current-series input lacks timestamp"))?;
@@ -664,7 +664,7 @@ fn compile_internal(
                 if output
                     .fields
                     .iter()
-                    .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
+                    .any(|field| field.name == SERIES_IDENTITY_COLUMN)
                     && !measure.expect_value().keeps_metric_name()
                 {
                     // Range functions drop the metric name, as their
@@ -1309,7 +1309,7 @@ fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode, inputs: &[SchemaRe
     node.output_schema
         .fields
         .iter()
-        .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
+        .any(|field| field.name == SERIES_IDENTITY_COLUMN)
         && match &node.payload {
             Payload::ASAP(ASAPOp::FinalizeExactAccumulator { .. }) => !reads_latest_sample,
             payload => matches!(
@@ -1362,7 +1362,7 @@ pub fn compile_node(
     over_relation: bool,
 ) -> Result<Operator, Error> {
     for schema in inputs {
-        crate::values::validate_schema(schema)?;
+        crate::summaries::capability::validate_schema(schema)?;
     }
     bind_operation(node, inputs, over_relation)?
         .with_output_schema(Arc::new(node.output_schema.clone()))
@@ -1494,10 +1494,7 @@ fn bind_operation(
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let schema = Arc::new(schema.clone());
-        return Operator::source(
-            schema.clone(),
-            vec![crate::values::Batch::try_new(schema, rows)?],
-        );
+        return Operator::source(schema.clone(), vec![crate::Batch::try_new(schema, rows)?]);
     }
     let [input] = inputs else {
         return Err(invalid(
@@ -2186,7 +2183,7 @@ fn resolve_without(
             let expression =
                 if !kept.contains(&i) || !planner_types::ir::schema::is_label_set_column(field) {
                     Expression::Column(i)
-                } else if field.name == promql_rows::SERIES_IDENTITY_COLUMN {
+                } else if field.name == SERIES_IDENTITY_COLUMN {
                     rewrites = true;
                     Expression::LabelIdentity {
                         column: i,

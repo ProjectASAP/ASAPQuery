@@ -1,11 +1,7 @@
-//! Planner nodes that lower to several native operators: helper operators
-//! under helper ids ([`helper_id`]), then the node's own operator under the
-//! node's id. A node one operator implements lowers in `bind_operation`
-//! instead, so [`compile_node`] compiles it too.
-//!
-//! `SELECT x FROM t UNION ALL SELECT x FROM u` over branches whose columns
-//! differ in nullability lowers to one projection per differing branch
-//! (helpers 0, 1) and the union (the node's own operator).
+//! What compiling one Planner node adds to the DAG when it lowers to
+//! several native operators ([`super::several_operators`]): helper
+//! operators under helper ids ([`helper_id`]), then the node's own
+//! operator, and the projections that widen and narrow rows around them.
 use super::*;
 
 /// What compiling one Planner node adds to the DAG: helper operators, then
@@ -17,7 +13,16 @@ pub(super) struct Lowering<'a> {
     next_helper_index: u64,
 }
 
-impl Lowering<'_> {
+impl<'a> Lowering<'a> {
+    /// The lowering of node `id` into `dag`, before any helper is added.
+    pub(super) fn new(id: NodeId, dag: &'a mut CompiledPhysicalDAG) -> Self {
+        Self {
+            id,
+            dag,
+            next_helper_index: 0,
+        }
+    }
+
     /// Add `operator` over `inputs` as the next helper: its id and schema.
     pub(super) fn helper(
         &mut self,
@@ -44,67 +49,6 @@ impl Lowering<'_> {
             operator.with_output_schema(output.clone())?,
         )
     }
-}
-
-/// Compile `node` when it lowers to several operators, adding them to
-/// `dag`: `Ok(false)` for any other node. `inputs` are the node's
-/// producers (`schemas` their outputs), the ones its scalar expressions
-/// read last; `scalar_ref_input_count` counts those.
-pub(super) fn lower_to_several_operators(
-    id: NodeId,
-    node: &PhysicalASAPDAGNode,
-    inputs: &[NodeId],
-    schemas: &[SchemaRef],
-    scalar_ref_input_count: usize,
-    output: &SchemaRef,
-    dag: &mut CompiledPhysicalDAG,
-) -> Result<bool, Error> {
-    let Payload::NonASAP(operator) = &node.payload else {
-        return Ok(false);
-    };
-    let lowering = Lowering {
-        id,
-        dag,
-        next_helper_index: 0,
-    };
-    let reads = super::scalar_refs::ReadInputs {
-        inputs,
-        schemas,
-        scalar_ref_input_count,
-    };
-    match operator {
-        NonASAPOp::Filter { .. } | NonASAPOp::Project { .. } if scalar_ref_input_count > 0 => {
-            super::scalar_refs::bind_scalar_refs(lowering, operator, reads, output)?
-        }
-        NonASAPOp::PromqlVectorFromScalar(expr) => {
-            super::promql_series::vector_from_scalar(lowering, expr, &reads, output)?
-        }
-        _ if scalar_ref_input_count > 0 => {
-            return Err(invalid(
-                "only a Filter, a Project or vector(s) binds a scalar read of another operator",
-            ))
-        }
-        NonASAPOp::SetOp {
-            kind: planner_types::ir::operator::RelationalSetOpKind::Union,
-            all,
-            ..
-        } => super::relational::union(lowering, inputs, schemas, *all, output)?,
-        NonASAPOp::Concat { .. } => {
-            super::relational::union(lowering, inputs, schemas, true, output)?
-        }
-        NonASAPOp::SQLWindowFunc { .. } => {
-            super::relational::sql_window(lowering, operator, inputs, schemas, output)?
-        }
-        NonASAPOp::Sort { keys, .. }
-            if keys
-                .iter()
-                .any(|key| !matches!(key.expr, ScalarExpr::Column(_))) =>
-        {
-            super::relational::sort_by_expressions(lowering, operator, inputs, schemas, output)?
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
 }
 
 /// A projection of `input`'s columns, then `appended`: `count_values`'

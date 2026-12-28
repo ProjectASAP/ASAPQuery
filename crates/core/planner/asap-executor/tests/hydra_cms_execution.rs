@@ -5,7 +5,8 @@ use asap_executor::{
     operators::{Operator, RowWeight},
     physical_planner::{compile_node, CompiledPhysicalDAG},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Reduction};

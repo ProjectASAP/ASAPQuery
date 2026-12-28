@@ -5,7 +5,8 @@ use asap_executor::sources::InMemoryDataStore;
 use asap_executor::{
     physical_planner::{compile, promql_rows},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, Value},
+    values::Value,
+    Batch,
 };
 
 use futures::{executor::block_on, StreamExt};

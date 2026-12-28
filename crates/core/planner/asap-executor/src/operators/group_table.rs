@@ -11,9 +11,10 @@
 //! window.
 //! A group is labelled with its own first row's values, as the row
 //! operators labelled it.
-use crate::values::arrow_columns::text_dictionary_array;
-use crate::values::arrow_columns::{self, ColumnDepth};
-use crate::values::{Batch, Value};
+use crate::arrow_columns::text_dictionary_array;
+use crate::arrow_columns::{self, ColumnDepth};
+use crate::values::Value;
+use crate::Batch;
 use crate::Error;
 use ahash::AHashMap as HashMap;
 use arrow::array::{
@@ -704,7 +705,7 @@ mod tests {
             table.group_ids(&batch).unwrap();
             let groups = (0..table.len() as u32).collect::<Vec<_>>();
             let labels = table.label_arrays(&schema, &groups).unwrap();
-            let floats = crate::values::arrow_columns::float64_array(&*labels[0])
+            let floats = crate::arrow_columns::float64_array(&*labels[0])
                 .unwrap()
                 .values()
                 .iter()

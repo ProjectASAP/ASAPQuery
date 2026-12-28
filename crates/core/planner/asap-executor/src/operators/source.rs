@@ -1,5 +1,5 @@
 use super::*;
-use crate::values::arrow_columns::float64_array;
+use crate::arrow_columns::float64_array;
 impl Operator {
     pub(crate) fn evaluation_time() -> Self {
         Self {
@@ -10,7 +10,7 @@ impl Operator {
     }
 
     pub fn source(output: SchemaRef, batches: Vec<Batch>) -> Result<Self, Error> {
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         if batches.iter().any(|b| b.schema() != &output) {
             return Err(invalid("source schema mismatch"));
         }
@@ -166,9 +166,9 @@ pub(super) fn execute<'a>(
 /// The one-row batch of `output` (one column) holding `value`.
 fn single_value(output: SchemaRef, value: &Value) -> Result<Batch, Error> {
     let (dtype, _) = plain(&output, 0)?;
-    let array = crate::values::arrow_columns::repeat(
+    let array = crate::arrow_columns::repeat(
         dtype,
-        crate::values::arrow_columns::ColumnDepth::BatchColumn,
+        crate::arrow_columns::ColumnDepth::BatchColumn,
         value,
         1,
     )?;

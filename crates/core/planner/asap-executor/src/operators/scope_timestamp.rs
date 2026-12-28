@@ -19,7 +19,7 @@ impl Operator {
         output: SchemaRef,
         window_end: Option<usize>,
     ) -> Result<Self, Error> {
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         let coordinate = output
             .time_index
             .ok_or_else(|| invalid("temporal output requires a time index"))?;

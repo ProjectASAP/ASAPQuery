@@ -15,6 +15,7 @@ mod hydra_cms_execution;
 mod kernel_golden;
 mod kernel_state_round_trip;
 mod keyed_summary_row_weight;
+mod layering;
 mod mergeability_consistency;
 mod multi_level_window_chains;
 mod node_ids;

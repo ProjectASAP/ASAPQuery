@@ -18,9 +18,8 @@ use asap_executor::planner::summary_type::{
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::CountMinSketchAccumulator;
-use asap_executor::values::{
-    family_has_view_layout, Batch, BatchColumn, SchemaRef, StateColumn, Value,
-};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::{family_has_view_layout, Batch, BatchColumn, StateColumn};
 use asap_executor::{AggregateCore, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
 use std::borrow::Cow;

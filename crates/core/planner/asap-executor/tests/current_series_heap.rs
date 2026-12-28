@@ -8,7 +8,8 @@ use asap_executor::{
         CompiledPhysicalDAG,
     },
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, Value},
+    values::Value,
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::accuracy::AccuracyTarget;
