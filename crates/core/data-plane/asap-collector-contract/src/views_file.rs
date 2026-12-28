@@ -253,8 +253,11 @@ mod tests {
                 metric: "data".into()
             })
         );
-        let err = file.views_by_match_key().unwrap_err();
+        let err = file.materialized_views().unwrap_err().to_string();
         assert!(err.contains("metric data false"), "{err}");
+        // The contract is shared by the collector and the data plane: its
+        // message names no tool (the data plane adds how to write the file).
+        assert!(!err.contains("asapdb-cli"), "{err}");
     }
 
     /// The golden file with views, plus a dropped metric no `Scan` of its
@@ -301,11 +304,9 @@ mod tests {
         assert!(file.views_by_match_key().is_err());
     }
 
-    /// A file whose sub-DAG has its view twice (a second node of the same
-    /// definition) has two views of one match key: `views_by_match_key`
-    /// refuses it, naming both nodes.
-    #[test]
-    fn views_by_match_key_refuses_two_views_of_one_key() {
+    /// The golden file with its view twice: a second node of the same
+    /// definition (id 999999), a second edge into it, and a second root.
+    fn file_with_its_view_twice() -> CollectorViewsFile {
         let mut text: serde_json::Value = serde_json::from_str(GOLDEN_FILE).unwrap();
         let dag = &mut text["dag"];
         let root = dag["roots"][0].clone();
@@ -331,11 +332,21 @@ mod tests {
         edge["consumer"] = 999_999.into();
         dag["edges"].as_array_mut().unwrap().push(edge);
         dag["roots"].as_array_mut().unwrap().push(999_999.into());
-        let file: CollectorViewsFile = serde_json::from_value(text).unwrap();
-        let err = file.views_by_match_key().unwrap_err();
+        serde_json::from_value(text).unwrap()
+    }
+
+    /// A file with two views of one match key: a receiver could not tell
+    /// their states apart, so `materialized_views` (the one check the
+    /// collector and the data plane load the file with) refuses it,
+    /// naming both nodes.
+    #[test]
+    fn materialized_views_refuses_two_views_of_one_match_key() {
+        let file = file_with_its_view_twice();
+        let err = file.materialized_views().unwrap_err().to_string();
         assert!(
             err.contains("999999") && err.contains("could not be told apart"),
             "{err}"
         );
+        assert!(file.views_by_match_key().is_err());
     }
 }
