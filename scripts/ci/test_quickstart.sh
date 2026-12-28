@@ -16,16 +16,23 @@ fail() {
 # A recorded pid that is not this checkout's asapdb-server is left alone:
 # another program, or another asapdb-server (one not serving this
 # checkout's $STATE/plan.json).
+# The fake server is a copy of bash, not of sleep: where sleep is a link to
+# a multi-call coreutils binary, a copy named asapdb-server exits at once
+# ("unknown program"), which reads as --uninstall having killed it.
 tmp=$(mktemp -d)
-cp "$(command -v sleep)" "$tmp/asapdb-server"
+cp "$(command -v bash)" "$tmp/asapdb-server"
 for program in sleep "$tmp/asapdb-server"; do
-  "$program" 300 &
+  case "$program" in
+    sleep) sleep 300 & ;;
+    *) "$program" -c 'sleep 300 & wait' & ;;
+  esac
   fake=$!
   mkdir "$STATE"
   printf 'pid=%s\n' "$fake" >"$STATE/started"
   bash "$QS" --uninstall --yes >/dev/null
   kill -0 "$fake" 2>/dev/null || fail "--uninstall killed $program, which it did not start"
   [ ! -e "$STATE" ] || fail "--uninstall left $STATE"
+  pkill -P "$fake" sleep || true
   kill "$fake"
 done
 rm -r "$tmp"
