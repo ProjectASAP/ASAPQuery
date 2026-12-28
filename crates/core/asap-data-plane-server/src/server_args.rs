@@ -118,6 +118,10 @@ pub struct ServerArgs {
     /// quarter of the cores, from 1 to 4.
     #[arg(long, default_value_t = EngineOptions::default().precompute_threads, help_heading = "Threads and parallelism", hide_default_value = true)]
     pub precompute_threads: usize,
+    /// The most views one ingest task computes: views of one refresh window
+    /// beyond it run as further tasks, side by side. Default: no limit.
+    #[arg(long, help_heading = "Threads and parallelism")]
+    pub max_views_per_task: Option<std::num::NonZeroU32>,
     /// Threads that write the view files (each the files of every n-th
     /// refresh group). Default: a quarter of the cores, from 1 to 4.
     #[arg(long, default_value_t = EngineOptions::default().persist_threads, help_heading = "Storage and persistence", hide_default_value = true)]

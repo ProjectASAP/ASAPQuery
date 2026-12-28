@@ -9,7 +9,8 @@
 //! (`tests/parallelism/<case>.txt`):
 //!
 //! - per refresh group as the engine runs it (after splitting off
-//!   order-sensitive views and collector views): its window and views; its
+//!   order-sensitive views, views reading another group's views and
+//!   collector views): its window and views; its
 //!   data parallelism (copies by `series_id % N`, concatenated at window
 //!   close) or none; when it is built (as samples arrive, when the window
 //!   closes, or by the collector) and, when it could not be built as
@@ -598,6 +599,7 @@ fn planned(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: Co
         source_views: collector_views.clone(),
         query_workers: config.query_threads as u32,
         share_one_evaluation_results: config.share_query_time_results,
+        max_views_per_task: None,
     };
     let parallelism = match plan_parallelism(plan, &inputs) {
         Ok(parallelism) => parallelism,

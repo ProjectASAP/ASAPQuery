@@ -125,6 +125,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         max_precompute_backlog: args.max_precompute_backlog,
         ingest_threads: args.ingest_threads,
         precompute_threads: args.precompute_threads,
+        max_views_per_task: args.max_views_per_task,
         persist_threads: args.persist_threads,
         persist_delay_ms: test_persist_delay_ms(),
         max_persist_backlog_bytes: args.max_persist_backlog_bytes,

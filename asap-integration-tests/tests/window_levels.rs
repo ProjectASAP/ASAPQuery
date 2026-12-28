@@ -104,6 +104,8 @@ async fn answer(app: &Router, query: &str, time_s: i64) -> (StatusCode, Value) {
     (status, body)
 }
 
+/// Every answer is exact whether a refresh group runs as the fewest tasks or
+/// with one view per task.
 #[tokio::test(flavor = "multi_thread")]
 async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     let plan = plan();
@@ -143,64 +145,67 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
         retentions.iter().min() < retentions.iter().max(),
         "{retentions:?}"
     );
-    let options = EngineOptions {
-        precompute_threads: 4,
-        ..common::no_forward_options()
-    };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
-    let app = router(state.clone());
-    let timeseries = (0..SERIES)
-        .map(|i| TimeSeries {
-            labels: [
-                ("__name__", "data".to_string()),
-                ("instance", format!("i{i}")),
-                ("job", format!("job{}", i % 3)),
-            ]
-            .into_iter()
-            .map(|(name, value)| Label {
-                name: name.into(),
-                value,
-            })
-            .collect(),
-            samples: (1..=END_S / 15)
-                .map(|step| Sample {
-                    timestamp: step * 15_000,
-                    value: value(i, step * 15),
+    for max_views_per_task in [None, std::num::NonZeroU32::new(1)] {
+        let options = EngineOptions {
+            precompute_threads: 4,
+            max_views_per_task,
+            ..common::no_forward_options()
+        };
+        let state = Arc::new(
+            DataPlane::with_options(
+                serde_json::to_string(&plan).unwrap(),
+                "http://127.0.0.1:1".into(),
+                options,
+            )
+            .unwrap(),
+        );
+        let app = router(state.clone());
+        let timeseries = (0..SERIES)
+            .map(|i| TimeSeries {
+                labels: [
+                    ("__name__", "data".to_string()),
+                    ("instance", format!("i{i}")),
+                    ("job", format!("job{}", i % 3)),
+                ]
+                .into_iter()
+                .map(|(name, value)| Label {
+                    name: name.into(),
+                    value,
                 })
                 .collect(),
-        })
-        .collect();
-    let body = encode(&WriteRequest { timeseries });
-    assert_eq!(
-        post(&app, "/api/v1/write".into(), body).await,
-        StatusCode::NO_CONTENT
-    );
-    let barrier = format!("/api/v1/precompute/watermark?time_ms={}", END_S * 1000);
-    assert_eq!(post(&app, barrier, Vec::new()).await, StatusCode::OK);
-    assert_eq!(
-        state.engine.stats().windows_failed,
-        0,
-        "{:?}",
-        state.engine.stats()
-    );
-    // Every 15 s step the views' retention margin (60 s) covers, on and
-    // off the wider grids.
-    for query in [SUM, MAX] {
-        for time_s in (END_S - 60..=END_S).step_by(15) {
-            let (status, body) = answer(&app, query, time_s).await;
-            assert_eq!(status, StatusCode::OK, "{query} at {time_s}: {body}");
-            assert_eq!(
-                common::per_job(&body),
-                expected(query, time_s),
-                "{query} at {time_s}"
-            );
+                samples: (1..=END_S / 15)
+                    .map(|step| Sample {
+                        timestamp: step * 15_000,
+                        value: value(i, step * 15),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let body = encode(&WriteRequest { timeseries });
+        assert_eq!(
+            post(&app, "/api/v1/write".into(), body).await,
+            StatusCode::NO_CONTENT
+        );
+        let barrier = format!("/api/v1/precompute/watermark?time_ms={}", END_S * 1000);
+        assert_eq!(post(&app, barrier, Vec::new()).await, StatusCode::OK);
+        assert_eq!(
+            state.engine.stats().windows_failed,
+            0,
+            "{:?}",
+            state.engine.stats()
+        );
+        // Every 15 s step the views' retention margin (60 s) covers, on and
+        // off the wider grids.
+        for query in [SUM, MAX] {
+            for time_s in (END_S - 60..=END_S).step_by(15) {
+                let (status, body) = answer(&app, query, time_s).await;
+                assert_eq!(status, StatusCode::OK, "{query} at {time_s}: {body}");
+                assert_eq!(
+                    common::per_job(&body),
+                    expected(query, time_s),
+                    "{query} at {time_s}"
+                );
+            }
         }
     }
 }

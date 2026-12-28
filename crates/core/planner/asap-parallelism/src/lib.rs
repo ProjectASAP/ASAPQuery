@@ -25,6 +25,7 @@
 //! install.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::num::NonZeroU32;
 
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::operator::parallel_execution::{
@@ -66,11 +67,14 @@ pub struct ParallelismInputs {
     /// Whether a query-time `OneEvaluation` node several queries read is
     /// computed once per evaluation time (off: `--no-shared-results`).
     pub share_one_evaluation_results: bool,
+    /// The most views one ingest task computes (`--max-views-per-task`);
+    /// `None`: no limit.
+    pub max_views_per_task: Option<NonZeroU32>,
 }
 
 impl Default for ParallelismInputs {
     /// One thread per pool, every task built when its window closes, no
-    /// source views, query-time nodes shared.
+    /// source views, query-time nodes shared, no limit on a task's views.
     fn default() -> Self {
         Self {
             ingest_shards: 1,
@@ -79,6 +83,7 @@ impl Default for ParallelismInputs {
             source_views: BTreeSet::new(),
             query_workers: 1,
             share_one_evaluation_results: true,
+            max_views_per_task: None,
         }
     }
 }
@@ -117,6 +122,8 @@ pub fn plan_parallelism(
     let groups = plan.ingestion_refresh_groups().map_err(|e| error(&e))?;
     let index = DagIndex::new(dag);
     let groups = split_order_sensitive_views(&index, groups);
+    let groups = split_view_readers(groups);
+    let groups = split_large_groups(groups, inputs.max_views_per_task);
     let groups = split_source_views(groups, &inputs.source_views)?;
     let task_of: HashMap<PhysicalASAPNodeId, usize> = groups
         .iter()
@@ -431,6 +438,77 @@ fn split_order_sensitive_views(
             split.push(part(others));
             split.push(part(sensitive));
         }
+    }
+    split
+}
+
+/// `groups` with each group that mixes views reading another group's views
+/// with views that read none run as two tasks of the same window: one
+/// reader of another group's views would otherwise keep the whole group from
+/// being split by series or built as samples arrive. A view reading a reader
+/// in its own group is a reader too, so the others never wait for the
+/// readers and come first.
+fn split_view_readers(groups: Vec<IngestionRefreshGroup>) -> Vec<IngestionRefreshGroup> {
+    let mut split = Vec::with_capacity(groups.len());
+    for group in groups {
+        let in_group: HashSet<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
+        let mut readers: HashSet<PhysicalASAPNodeId> = HashSet::new();
+        loop {
+            let found = readers.len();
+            for view in &group.views {
+                let mut reads = view.inputs.materialized_views.iter();
+                if reads.any(|id| !in_group.contains(id) || readers.contains(id)) {
+                    readers.insert(view.node_id);
+                }
+            }
+            if readers.len() == found {
+                break;
+            }
+        }
+        let refresh = group.refresh;
+        let (reading, others): (Vec<MaterializedView>, Vec<MaterializedView>) = group
+            .views
+            .into_iter()
+            .partition(|view| readers.contains(&view.node_id));
+        for views in [others, reading] {
+            if !views.is_empty() {
+                split.push(IngestionRefreshGroup { refresh, views });
+            }
+        }
+    }
+    split
+}
+
+/// `groups` with each group of more than `most` views run as several tasks
+/// of the same window. A group whose views read each other stays whole.
+fn split_large_groups(
+    groups: Vec<IngestionRefreshGroup>,
+    most: Option<NonZeroU32>,
+) -> Vec<IngestionRefreshGroup> {
+    let Some(most) = most else {
+        return groups;
+    };
+    let mut split = Vec::with_capacity(groups.len());
+    for group in groups {
+        let ids: HashSet<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
+        let mut reads = group
+            .views
+            .iter()
+            .flat_map(|v| &v.inputs.materialized_views);
+        if reads.any(|id| ids.contains(id)) {
+            split.push(group);
+            continue;
+        }
+        let refresh = group.refresh;
+        split.extend(
+            group
+                .views
+                .chunks(most.get() as usize)
+                .map(|views| IngestionRefreshGroup {
+                    refresh,
+                    views: views.to_vec(),
+                }),
+        );
     }
     split
 }

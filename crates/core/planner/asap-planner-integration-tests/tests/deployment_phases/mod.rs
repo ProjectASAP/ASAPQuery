@@ -48,6 +48,7 @@ fn sixteen_cores() -> ParallelismInputs {
         source_views: BTreeSet::new(),
         query_workers: 16,
         share_one_evaluation_results: true,
+        max_views_per_task: None,
     }
 }
 

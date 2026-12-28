@@ -18,10 +18,16 @@ use asap_types::plan::physical_asap_dag::shareable_at_query_time;
 
 use super::{data_plane_capabilities, plan_workload};
 
-/// The plan of PromQL `queries`, each evaluated every 10 s, over
-/// `metrics` (`*_total` counters, the others gauges) of 16 series
-/// sampled every second, for a deployment that keeps no raw data.
+/// [`plan_every`] with every query evaluated every 10 s.
 fn plan(queries: &[&str], metrics: &[&str]) -> InstallablePlan {
+    let queries: Vec<(&str, u64)> = queries.iter().map(|&query| (query, 10_000)).collect();
+    plan_every(&queries, metrics)
+}
+
+/// The plan of PromQL `queries`, each with its evaluation interval (ms),
+/// over `metrics` (`*_total` counters, the others gauges) of 16 series
+/// sampled every second, for a deployment that keeps no raw data.
+fn plan_every(queries: &[(&str, u64)], metrics: &[&str]) -> InstallablePlan {
     let sources: serde_json::Map<String, serde_json::Value> = metrics
         .iter()
         .map(|metric| {
@@ -37,10 +43,10 @@ fn plan(queries: &[&str], metrics: &[&str]) -> InstallablePlan {
         .collect();
     let queries: Vec<serde_json::Value> = queries
         .iter()
-        .map(|query| {
+        .map(|(query, interval)| {
             serde_json::json!({
                 "query": query,
-                "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+                "demand": {"fixed_interval_at": {"interval": interval, "evaluation_phase": 0}},
                 "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.01,
                     "accuracy_scope": "whole_result"}},
                 "predictability": {"predictable": {"known_at": null}},
@@ -68,6 +74,7 @@ fn four_threads() -> ParallelismInputs {
         source_views: BTreeSet::new(),
         query_workers: 4,
         share_one_evaluation_results: true,
+        max_views_per_task: None,
     }
 }
 
@@ -397,4 +404,85 @@ fn a_per_entity_build_concatenates_by_series() {
             reason: NotMergeableReason::OrderSensitive
         }
     ));
+}
+
+/// `sum_over_time(a[1h])` every minute keeps 5-minute views of `a` merged
+/// from its 1-minute views; `sum_over_time(b[5m])` every 5 minutes keeps a
+/// 5-minute view of `b` built from samples, in the same refresh group. The
+/// view of `b` is a task of its own, split by series and built as samples
+/// arrive; only the view of `a` waits for the 1-minute views.
+#[test]
+fn a_view_reading_another_tasks_views_does_not_hold_back_its_group() {
+    let plan = plan_every(
+        &[
+            ("sum_over_time(a[1h])", 60_000),
+            ("sum_over_time(b[5m])", 300_000),
+        ],
+        &["a", "b"],
+    );
+    let groups = plan.ingestion_refresh_groups().unwrap();
+    let mixed = groups.iter().find(|group| {
+        let reads = |reads: bool| {
+            let mut views = group.views.iter();
+            views.any(|view| view.inputs.materialized_views.is_empty() != reads)
+        };
+        reads(true) && reads(false)
+    });
+    let mixed = mixed.expect("one group mixes views of both kinds");
+    let tasks = plan_parallelism(&plan, &four_threads())
+        .unwrap()
+        .ingest
+        .tasks;
+    for view in &mixed.views {
+        let task = tasks
+            .iter()
+            .find(|task| task.views == [view.node_id])
+            .unwrap_or_else(|| panic!("view {} alone in a task: {tasks:?}", view.node_id));
+        if view.inputs.materialized_views.is_empty() {
+            assert_eq!(
+                task.data_parallelism,
+                DataParallelism::BySeries { copies: 4 }
+            );
+            assert_eq!(task.built, BuildTiming::AsSamplesArrive);
+            assert!(task.waits_for.is_empty(), "{task:?}");
+        } else {
+            assert_eq!(task.data_parallelism, DataParallelism::None);
+            assert_eq!(task.built, BuildTiming::WhenWindowCloses);
+            assert!(!task.waits_for.is_empty(), "{task:?}");
+        }
+    }
+}
+
+/// Three views of one refresh window with at most two views per task: two
+/// tasks that together compute each view once, both split by series.
+#[test]
+fn a_group_of_more_views_than_the_limit_is_several_tasks() {
+    let plan = plan(
+        &[
+            "max_over_time(a[1m])",
+            "max_over_time(b[1m])",
+            "max_over_time(c[1m])",
+        ],
+        &["a", "b", "c"],
+    );
+    let whole = plan_parallelism(&plan, &four_threads())
+        .unwrap()
+        .ingest
+        .tasks;
+    let inputs = ParallelismInputs {
+        max_views_per_task: std::num::NonZeroU32::new(2),
+        ..four_threads()
+    };
+    let limited = plan_parallelism(&plan, &inputs).unwrap().ingest.tasks;
+    let [task] = whole.as_slice() else {
+        panic!("{whole:?}");
+    };
+    let sizes: Vec<usize> = limited.iter().map(|task| task.views.len()).collect();
+    assert_eq!(sizes, [2, 1]);
+    let views: Vec<PhysicalASAPNodeId> = limited.iter().flat_map(|t| t.views.clone()).collect();
+    assert_eq!(views, task.views);
+    for part in &limited {
+        assert_eq!(part.data_parallelism, task.data_parallelism);
+        assert_eq!(part.built, task.built);
+    }
 }
