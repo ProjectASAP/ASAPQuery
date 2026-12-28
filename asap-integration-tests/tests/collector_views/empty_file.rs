@@ -15,8 +15,8 @@ use axum::http::StatusCode;
 use serde_json::Value;
 
 use super::{
-    collector_views_file, common, data_plane, fresh_view_dir, no_forward, only_match_key, plan,
-    query_time_ms, samples, JOBS, RANGE_MS,
+    collector_views_file, common, data_plane, fresh_view_dir, match_keys, no_forward,
+    only_match_key, plan, query_time_ms, samples, JOBS, RANGE_MS,
 };
 
 /// `file` with an empty sub-DAG and every metric read raw: the file of a
@@ -43,11 +43,11 @@ fn switching_to_an_empty_collector_views_file_keeps_the_previous_keys() {
     let with_view = collector_views_file(&plan);
     let empty = with_empty_dag(&with_view);
     let dir = fresh_view_dir("switch-to-empty");
-    start_then_save(&dir, &with_view, Ok).unwrap();
-    let previous_plan_match_keys = start_then_save(&dir, &empty, Ok).unwrap();
+    start_then_save(&dir, &with_view, &match_keys(&with_view), Ok).unwrap();
+    let previous_plan_match_keys = start_then_save(&dir, &empty, &match_keys(&empty), Ok).unwrap();
     assert_eq!(previous_plan_match_keys, [only_match_key(&with_view)]);
     assert_eq!(
-        start_then_save(&dir, &empty, Ok).unwrap(),
+        start_then_save(&dir, &empty, &match_keys(&empty), Ok).unwrap(),
         previous_plan_match_keys
     );
     let _ = std::fs::remove_dir_all(&dir);
