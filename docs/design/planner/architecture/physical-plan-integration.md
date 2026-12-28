@@ -129,7 +129,7 @@ already exists. Until lowering introduces an explicit physical operator,
 statistics contract, validation rule, and resource formula for an operation,
 a candidate containing it is unavailable.
 
-Materialization choice (Stage 2, #509) affects the physical DAG but does not
+Materialization choice (Stage 2, ProjectASAP/ASAPPlanner#509) affects the physical DAG but does not
 replace it: it determines when build, update, evaluation, merge, subtract, or
 delete nodes execute. The physical operators still determine how each execution
 consumes CPU, memory, and I/O.
@@ -440,7 +440,7 @@ Version 6 (current) exports one node per operator: retained exact operators are
 `Relational` nodes, not embedded sub-DAGs.
 
 Post-ASAP DAG wire version 7 adds a per-measure row predicate to the aggregate
-operators (#466): `filters` on the exact aggregate value operation, parallel to
+operators (ProjectASAP/ASAPPlanner#466): `filters` on the exact aggregate value operation, parallel to
 its measures, and `filter` on `SummaryAgg`, gating which rows update the
 summary state. The version bump makes an older reader fail loudly instead of
 taking a filtered aggregate as unfiltered. Pass 1 sets `SummaryAgg.filter` for a filtered

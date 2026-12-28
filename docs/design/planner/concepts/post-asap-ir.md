@@ -143,10 +143,10 @@ not definitions of the operator.
 
 Operator nodes carry no physical properties: the logical DAG has no timing
 or lifetime.
-Materialization ([#509 §Materialization](../proposals/planner-layering.md#materialization))
+Materialization ([ProjectASAP/ASAPPlanner#509 §Materialization](../proposals/planner-layering.md#materialization))
 decides, for each sub-DAG, whether its output is materialized, and if so with which
 [`PhysicalProperties`](../../../../crates/core/planner/asap-types/src/stages/physical/properties/mod.rs): a
-timing and a `Lifetime` (#1200). The lifetime is `None` (discarded after its
+timing and a `Lifetime` (ProjectASAP/ASAPPlanner#1200). The lifetime is `None` (discarded after its
 reader), `OneEvaluation(medium)` (materialized until every reader of one evaluation
 finishes) or `AcrossEvaluations(medium)` (materialized for later evaluations), with
 `StorageMedium::Memory` or `StorageMedium::Disk`; an ingestion-time output cannot be materialized
@@ -163,10 +163,10 @@ for `OneEvaluation`.
 A `PhysicalPropertiesAssignment` records,
 per sub-DAG, the properties of its materialized output, named by the node whose output
 would be materialized. Any node may be named: a summary state, a population, or, as in
-#509 Example 4, the tumbling windows a query reads. `set(node, properties)`
+ProjectASAP/ASAPPlanner#509 Example 4, the tumbling windows a query reads. `set(node, properties)`
 lists one; an entry whose lifetime is `None` fixes only the node's timing, and every
 sub-DAG the assignment does not list is not materialized. Stage 2 chooses the
-assignment. Operator nodes carry no timing or lifetime (#1200): physical
+assignment. Operator nodes carry no timing or lifetime (ProjectASAP/ASAPPlanner#1200): physical
 stages read them from the assignment.
 `apply_physical_properties(root, &assignment)` then completes it into a timing and a
 lifetime for every node, top-down, and returns the completed assignment:
@@ -244,7 +244,7 @@ that is not materialized outside query time
 (`PhysicalASAPDAGValidationError::PhysicalProperties`). Ingestion
 work cannot depend on a future query result. The
 deployment executes the plan as given and does not change its lifetime
-or timing ([#509 Assumption 8](../proposals/planner-layering.md#assumptions)); it must
+or timing ([ProjectASAP/ASAPPlanner#509 Assumption 8](../proposals/planner-layering.md#assumptions)); it must
 separately check that it has an implementation and a valid data source for
 each placement.
 
@@ -285,7 +285,7 @@ An ingestion execution can compute a window before the query and store its state
 a query execution can construct the same state on demand. These are placements
 of the same computation, not separate summary semantics.
 
-This follows the evidence-dependent candidate contract from #455. Missing
+This follows the evidence-dependent candidate contract from ProjectASAP/ASAPPlanner#455. Missing
 population or margin evidence is exported as symbolic unknown terms, rather than
 erasing a constructible summary. The deployment runtime inspects these
 requirements and supplies applicable evidence before selection and installation.

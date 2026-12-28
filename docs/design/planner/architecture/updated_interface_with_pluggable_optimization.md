@@ -104,7 +104,7 @@ pub struct QueryPlan {
 built them with each node's timing and lifetime, and with the weight
 proofs Stage 3 made applied; `PlanOutput::physical_asap_dag()` exports them. Physical ASAP-aware optimization decides per
 sub-DAG whether to materialize, and whether at ingestion or query time, from
-#604 on.
+ProjectASAP/ASAPPlanner#604 on.
 
 ---
 
@@ -120,7 +120,7 @@ The `Stage1ToStage3Pass` described below is used by default.
 [planner-layering.md](../proposals/planner-layering.md) through the facade's
 `run_planning` and is registered under the name `stage1-to-stage3`. It replaced `MajorPass`, the
 legacy replacement search; the coverage this gives up until Pass 2 is
-tracked in #580.
+tracked in ProjectASAP/ASAPPlanner#580.
 
 | Step | Call |
 |---|---|

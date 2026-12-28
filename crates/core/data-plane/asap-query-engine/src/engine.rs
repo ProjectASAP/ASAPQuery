@@ -368,7 +368,7 @@ mod tests {
         )
     }
 
-    /// #509 Example 1 with raw data kept, installed as plan 1 with the
+    /// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept, installed as plan 1 with the
     /// planner's parallelism plan for `inputs`: `sum by (job)
     /// (rate(m[1m]))` and `topk by (job) (10, sum_over_time(m[1m]))`, both
     /// reading one query-time `OneEvaluation` `TimeRange` over the scan of

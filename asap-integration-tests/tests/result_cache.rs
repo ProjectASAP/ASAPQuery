@@ -41,7 +41,7 @@ fn views_plan_json() -> String {
     serde_json::to_string(&plan).unwrap()
 }
 
-/// #509 Example 1 with raw data kept: its queries read raw samples at
+/// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept: its queries read raw samples at
 /// query time.
 const RAW_QUERY: &str = "sum by (job) (rate(http_requests_total[1m]))";
 

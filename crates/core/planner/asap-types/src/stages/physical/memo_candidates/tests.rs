@@ -402,7 +402,7 @@ fn delivers_on_grid_and_off_it(
     )
 }
 
-/// Case (a) of #1264: SQL `SELECT count(*) FROM metrics` reads no time, but
+/// Case (a) of ProjectASAP/ASAPPlanner#1264: SQL `SELECT count(*) FROM metrics` reads no time, but
 /// rows keep arriving, so its result is never final. Computed at query time
 /// and stored, it is a snapshot of its own evaluation time and delivers on
 /// its own grid only. Kept up to date at ingestion time it delivers on
@@ -460,7 +460,7 @@ fn an_ingestion_time_view_without_a_window_delivers_on_every_context() {
     }
 }
 
-/// Case (b) of #1264: in `max_over_time((rate(latency[5m] @ end()))[10m:1m]
+/// Case (b) of ProjectASAP/ASAPPlanner#1264: in `max_over_time((rate(latency[5m] @ end()))[10m:1m]
 /// @ T)`, `@ T` pins only the subquery's own time; the inner `@ end()`
 /// still moves with the request. Even over data at rest, a stored result
 /// delivers on its own grid only.
@@ -492,13 +492,13 @@ fn a_result_reading_no_source_delivers_on_every_context() {
     }
 }
 
-/// Case (c) of #1264: `sum_over_time(latency[5m] @ T)` reads the fixed
+/// Case (c) of ProjectASAP/ASAPPlanner#1264: `sum_over_time(latency[5m] @ T)` reads the fixed
 /// window `(T - 5m, T]`, which does not move with the evaluation time.
 /// Over data at rest, or kept up to date at ingestion time, it delivers on
 /// every context. Computed at query time over arriving rows it is final
 /// only from T on (no row arrives out of order), and no context says
 /// whether its times are past T, so it delivers on its own grid only
-/// (#1298).
+/// (ProjectASAP/ASAPPlanner#1298).
 #[test]
 fn a_window_pinned_by_at_t_delivers_on_every_context_once_nothing_changes_it() {
     let at_rest = finality_examples(DataArrival::AtRest);

@@ -12,7 +12,7 @@
 //! Scope boundaries: `Join` / `SetOp` sides and the operators referenced from
 //! scalar positions (`scalar(v)`, subqueries) are each bound as a root in
 //! their own scope. A `BinaryOp` side is too, but additionally inherits the
-//! label names its enclosing scope references (issue #52): the `job` in
+//! label names its enclosing scope references (issue ProjectASAP/ASAPPlanner#52): the `job` in
 //! `sum by (job)(a or b)` appears in neither side's own matchers.
 
 use asap_types::ir::schema::aggregate_schema::aggregate_output_schema;
@@ -162,7 +162,7 @@ fn resolve_root_with_inherited(
 }
 
 /// Bind `tree` as a root in its own scope, inheriting from `enclosing` the
-/// label names `tree` does not reference itself (issue #52).
+/// label names `tree` does not reference itself (issue ProjectASAP/ASAPPlanner#52).
 fn resolve_nested_root(
     tree: &UnresolvedOp,
     enclosing: &Schema,
@@ -653,7 +653,7 @@ fn resolve(tree: &UnresolvedOp, usage_derived_schema: &Schema) -> Result<Bound, 
         } => {
             // The two sides may scan different metrics with different label
             // sets, so each resolves against its OWN bound schema — but still
-            // sees the label names the enclosing scope references (issue #52).
+            // sees the label names the enclosing scope references (issue ProjectASAP/ASAPPlanner#52).
             // The inherited set is computed over the whole `BinaryOp`, so one
             // side's own labels are not conjured into the other.
             let own = collect_referenced_columns(tree);
@@ -736,7 +736,7 @@ fn resolve_group_keys(
 }
 
 /// Resolve PromQL aggregation grouping keys with the language's absent-label
-/// semantics (issue #53): a key not present in the input is dropped rather
+/// semantics (issue ProjectASAP/ASAPPlanner#53): a key not present in the input is dropped rather
 /// than rejected when it is provably absent from every row.
 ///
 /// - In a **closed** schema every row carries the key's empty value, so
@@ -836,7 +836,7 @@ fn labels_removed_by_without(input: &OperatorNode) -> Vec<&str> {
 /// Resolve a name-based reduction over `input`. Uses
 /// [`resolve_group_keys_promql`] rather than the strict
 /// [`resolve_group_keys`]: a key provably absent from every row is dropped
-/// rather than rejected — `sum(sum by (group) (m)) by (job)` (issue #53).
+/// rather than rejected — `sum(sum by (group) (m)) by (job)` (issue ProjectASAP/ASAPPlanner#53).
 /// SQL `GROUP BY` keys are always present, so the lenient path is a no-op
 /// difference there.
 fn resolve_reduction(
@@ -1188,7 +1188,7 @@ mod tests {
     }
 
     // `sum by (job)(a or b)`: each `BinaryOp` side binds in its own scope but
-    // inherits the enclosing aggregate's group key (issue #52).
+    // inherits the enclosing aggregate's group key (issue ProjectASAP/ASAPPlanner#52).
     #[test]
     fn binary_op_sides_inherit_enclosing_group_keys() {
         let unresolved = UnresolvedOp::Aggregate {
@@ -1348,7 +1348,7 @@ mod tests {
         assert_eq!(resolved.schema.fields.len(), lhs.schema.fields.len());
     }
 
-    // PromQL grouping drops a key provably absent from a closed input (#53):
+    // PromQL grouping drops a key provably absent from a closed input (ProjectASAP/ASAPPlanner#53):
     // `sum(sum by (group)(m)) by (job)`.
     #[test]
     fn nested_aggregate_drops_absent_promql_group_key() {
@@ -1390,7 +1390,7 @@ mod tests {
     #[test]
     fn group_keys_promql_drops_absent_key_in_closed_schema() {
         // The output of a nested cross-series aggregate: closed `[group, sum]`.
-        // `by (job)` — `job` is provably absent → dropped, not rejected (#53).
+        // `by (job)` — `job` is provably absent → dropped, not rejected (ProjectASAP/ASAPPlanner#53).
         let s = Schema {
             fields: vec![
                 Field::plain("group", DataType::Utf8, true),

@@ -18,9 +18,9 @@ not rebuild operator choices from PromQL text or construct operators itself.
 ## Inventory
 
 Surveyed: a deployment runtime's PromQL query path.
-Planner base: `split/462-f-physical-planner` (#475).
+Planner base: `split/462-f-physical-planner` (ProjectASAP/ASAPPlanner#475).
 
-`Fallback` below names the legacy wrapper node of that base. #543 removed it:
+`Fallback` below names the legacy wrapper node of that base. ProjectASAP/ASAPPlanner#543 removed it:
 those shapes are ordinary operator nodes now, and the Planner has no
 execution fallback.
 
@@ -31,7 +31,7 @@ Status values:
 - **Missing**: `compile` rejects this computation.
 - **Runtime**: not computation, or owned by the runtime.
 
-| # | Runtime site | Computation | Planner node | Status at #475 | Notes |
+| # | Runtime site | Computation | Planner node | Status at ProjectASAP/ASAPPlanner#475 | Notes |
 |---|---|---|---|---|---|
 | 1 | `query_time.rs` `Lower::lower`, `compile_logical` | PromQL AST → `QueryTimeOperator` DAG for a native query | `Fallback { QueryExpr }` sub-DAGs plus value payloads | Missing | `compile` lowers `Fallback` only as a raw `Scan` source. |
 | 2 | `QueryTimeOperator::Aggregate` (sum/min/max/avg/count) | Grouped value aggregation | `Value::Exact(Aggregate)`; `SummaryAgg{ExactAggregate, Reduce}` over finalized values | Supported | Also `promql_values::compile_aggregate`. |
@@ -65,7 +65,7 @@ Status values:
 | 30 | `query_time.rs` `selected_query_time_nodes`, `selected_native_expression`, `selected_aggregate_operator` | Recover operator identity from original PromQL text | Payload variants (`ExactKind::Min`/`Max`, `AggIntent`) | Supported | Payloads already carry the identity. These witnesses are needed only while row 1 remains. |
 | 31 | Scan, ExactSubquery, CandidateExactSubquery, CurrentSeries ingest, ReadMaterialization, ExternalExact | Storage reads and external engines | Input slots | Runtime | |
 
-Totals at #475: 11 Supported, 4 Partial, 14 Missing, 2 Runtime.
+Totals at ProjectASAP/ASAPPlanner#475: 11 Supported, 4 Partial, 14 Missing, 2 Runtime.
 
 ## Covered after this change
 
@@ -202,7 +202,7 @@ section below): `histogram_quantiles(x_bucket, "q", 0.5, 0.9)` answers one
 series per φ, `{q="0.5"}` and `{q="0.9"}`. Nested aggregation, such as
 `sum(histogram_quantile(…))`, does not compile: the outer aggregate looks for
 a value column named `value`, while the quantile's is named
-`histogram_quantile`. It is tracked in issue #911.
+`histogram_quantile`. It is tracked in issue ProjectASAP/ASAPPlanner#911.
 
 Totals after this change: 21 Supported, 5 Partial, 3 Missing, 2 Runtime.
 
@@ -280,7 +280,7 @@ In order of runtime usage:
 4. Row 20: summary join, subtract, and delete.
 
 `fill`, `fill_left`, and `fill_right` matching modifiers are rejected by the
-frontend (#494); they are never silently ignored.
+frontend (ProjectASAP/ASAPPlanner#494); they are never silently ignored.
 
 ## Additional scalar and persistence coverage
 

@@ -10,7 +10,7 @@
 //! LICENSE NOTE: o11y-bench is AGPL-3.0, unlike this repo's other vendored
 //! corpora (MIT/Apache-2.0). Whether copying these short query fixtures
 //! verbatim into a differently-licensed test suite is fine as-is is an open
-//! question — tracked in issue #135, not resolved by this file's existence.
+//! question — tracked in issue ProjectASAP/ASAPPlanner#135, not resolved by this file's existence.
 //!
 //! We *lower* (parse → the canonical DAG), we do not execute. Totality: every query
 //! returns `Ok` or a clean `LoweringError` and never panics. Given the corpus

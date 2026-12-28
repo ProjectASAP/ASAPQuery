@@ -1,5 +1,5 @@
 //! Golden values for every summary kernel before it moves out of
-//! `asap-executor` (#1506): on fixed inputs, the serialized state after a
+//! `asap-executor` (ProjectASAP/ASAPPlanner#1506): on fixed inputs, the serialized state after a
 //! build and after a merge, and the estimates, bit for bit. A state is pinned
 //! as `<length>:<FNV-1a 64>` of its bytes; an estimate as its shortest
 //! round-trip decimal. Public API only, through the `kernels` alias, so the

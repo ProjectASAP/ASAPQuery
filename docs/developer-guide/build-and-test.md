@@ -42,6 +42,7 @@ tests):
 python3 -m pip install py-mini-racer==0.6.0
 (cd tools/planner/dag-viewer && python3 -m unittest test_viewer test_server)
 (cd tools/planner/calibration_gate && python3 -m unittest test_calibration_gate)
+(cd tools/planner/clickhouse && python3 -m unittest test_extract_functions)
 node --test tools/planner/dag-viewer/stages.test.mjs tools/planner/dag-viewer/memo.test.mjs
 bash scripts/ci/verify_planner_external_consumer.sh   # a crate outside the workspace uses the planner by git tag
 python3 scripts/ci/verify_metricsql_vendored_baseline.py
@@ -81,7 +82,8 @@ See [Benchmarks](performance/benchmarks.md) and [Profiling](performance/profilin
 On every pull request (`.github/workflows/mvp-ci.yml`): `cargo fmt`,
 `cargo check`, `cargo clippy` with warnings denied, `cargo test`, the
 eval harness's Python unit tests, the docs check
-(`python3 scripts/ci/check_docs.py`) and the library guide's example
+(`python3 scripts/ci/check_docs.py`), the tool callers check
+(`python3 scripts/ci/check_tool_callers.py`) and the library guide's example
 (`cargo run -p asap-examples --example plan_a_workload`). Which test
 catches what is in [Testing](testing.md). The Public API workflow checks the
 `public-api.txt` snapshots on every non-draft pull request.

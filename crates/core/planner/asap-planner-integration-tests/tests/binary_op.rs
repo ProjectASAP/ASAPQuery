@@ -281,7 +281,7 @@ fn q36_unary_negation_is_a_negative_projection() {
     assert!(matches!(&cols[1].expr, ScalarExpr::Negative { .. }));
 }
 
-// #36 — negation nested inside an aggregate argument (issue #27 nesting):
+// #36 — negation nested inside an aggregate argument (issue ProjectASAP/ASAPPlanner#27 nesting):
 //   `sum(-m)` → Aggregate{Sum} over the negating projection.
 #[test]
 fn q36_sum_of_negation_nests() {

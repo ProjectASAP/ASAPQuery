@@ -31,12 +31,29 @@ When the benchmark's source files change:
 ```sh
 python3 tools/planner/metrics_observability/extract_promql.py \
   <benchmark-root>/metrics_observability \
-  crates/core/planner/asap-frontend-promql/tests/lowering_corpora/metrics_observability
+  crates/core/planner/asap-frontend-promql/tests/lowering_corpora/metrics_observability \
+  --cluster-monitoring-dir <subfolder> --generated-logs-dir <subfolder>
 ```
+
+One fixture per source:
+
+| Fixture | Source under `<benchmark-root>/metrics_observability/queries/` |
+|---|---|
+| `cluster_monitoring_logs.txt`, `_dashboards.txt`, `_rules.txt` | one monitored cluster's query logs, Grafana dashboards and rule files (the `--cluster-monitoring-dir` subfolder) |
+| `generated_query_logs.txt` | generated query logs (the `--generated-logs-dir` subfolder) |
+| `grafana_dashboards.txt` | `grafana_dashboards/` (public Grafana dashboards) |
+| `kubernetes_mixin_alerts.txt`, `_dashboards.txt`, `_rules.txt` | `kubernetes-mixin/` |
+| `promset.txt` | `kaggle_promeset/` (CSV query lists) |
+
+Without the two options, those four fixtures are left as they are.
 
 The output is deterministic, so the diff of the fixtures shows what changed.
 
-`summarize_misses.py` groups `POST_ASAP_MISS` lines by coarse root shape.
-It read the output of the corpus test `metrics_observability.rs`, which was
-deleted when each planning stage became its own crate; no current test
-prints those lines.
+## Who reads the fixtures
+
+`crates/core/planner/asap-frontend-promql/tests/lowering_corpora/metrics_observability/metrics_observability_corpus.rs`
+lowers every query in them through the PromQL frontend. No query may panic
+(a panic names the query), and each file's counts (lowered, Grafana
+variable entries, no metric name, rejected by the frontend, refused by the
+parser) are pinned: 3004 of the 5132 queries lower today. Regenerating the
+fixtures or changing what lowers updates that table.

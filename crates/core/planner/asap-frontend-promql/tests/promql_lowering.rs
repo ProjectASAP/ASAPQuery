@@ -637,7 +637,7 @@ fn topk_over_count_is_heavy_hitter_topk() {
     assert!(matches!(child.expect_non_asap(), NonASAPOp::Scan { .. }));
 }
 
-/// Issue #1303: a counter ranking keeps its `TopK` aggregate, and every
+/// Issue ProjectASAP/ASAPPlanner#1303: a counter ranking keeps its `TopK` aggregate, and every
 /// aggregate it lowers to names each measure (the executor rejects a
 /// mismatch at install time).
 #[test]
@@ -730,7 +730,7 @@ fn topk_over_avg_is_generic_sort_limit() {
     assert_eq!(keys.len(), 1);
     assert!(!keys[0].ascending, "topk ranks descending");
     // `by (host)` is per-group ranking → it rides on `Sort.partition_by`
-    // (positional), not a `Partition` node (issue #12). `host` is col 2 in
+    // (positional), not a `Partition` node (issue ProjectASAP/ASAPPlanner#12). `host` is col 2 in
     // the per-series avg schema [ts, value, host].
     assert_eq!(partition_by, &vec![2]);
     // Underneath: the label-preserving windowed avg aggregate (by: []), no
@@ -1021,7 +1021,7 @@ fn scan_columns(e: &OperatorNode) -> Vec<String> {
     }
 }
 
-// ── without(...) grouping (issue #39) ───────────────────────────────────────────
+// ── without(...) grouping (issue ProjectASAP/ASAPPlanner#39) ───────────────────────────────────────────
 
 #[test]
 fn without_grouping_lowers_to_the_exclusion_form() {
@@ -1295,9 +1295,9 @@ fn batch_rejects_non_promql_language() {
     ));
 }
 
-// ── #12: one home per grouping concept (the canonical `Partition` node is removed) ──
+// ── ProjectASAP/ASAPPlanner#12: one home per grouping concept (the canonical `Partition` node is removed) ──
 //
-// `Partition` and `Aggregate.by` were two ways to express grouping. #12 collapses
+// `Partition` and `Aggregate.by` were two ways to express grouping. ProjectASAP/ASAPPlanner#12 collapses
 // them: a reducing GROUP BY → `Aggregate.by`; per-group *ranking* (split without
 // reduce) → `Sort.partition_by`; parallel sharding → a deployment's own
 // physical stage. There is no longer a canonical `Partition` node. These
@@ -1365,8 +1365,8 @@ fn topk_over_bare_selector_by_label_ranks_per_group() {
     // `topk(3, http_requests_total) by (job)` — top-3 series per `job`. A bare
     // instant selector ranks its OWN samples; it must not be wrapped in an
     // implicit cross-series `Sum`, which would collapse the `job` partition
-    // label before `Sort.partition_by` resolves it (issue #30 — follow-up to the
-    // Partition→Sort.partition_by reframe in #12). Expected:
+    // label before `Sort.partition_by` resolves it (issue ProjectASAP/ASAPPlanner#30 — follow-up to the
+    // Partition→Sort.partition_by reframe in ProjectASAP/ASAPPlanner#12). Expected:
     //   Limit{3} → Sort{value desc, partition_by:[job]} → Scan
     let q = lower("topk(3, http_requests_total) by (job)");
     let NonASAPOp::Limit {
@@ -1429,7 +1429,7 @@ fn topk_over_bare_selector_ranks_raw_data_samples() {
     assert!(!has_intent(&q, |i| matches!(i, AggIntent::Sum { .. })));
 }
 
-// ── Issue #109: histogram_quantiles fans out into one branch per φ ──────────
+// ── Issue ProjectASAP/ASAPPlanner#109: histogram_quantiles fans out into one branch per φ ──────────
 
 /// The `(label value, intent)` of each `histogram_quantiles` branch.
 fn quantile_branches(q: &OperatorNode) -> Vec<(String, AggIntent)> {

@@ -64,12 +64,12 @@ Shared data workload, except Pattern A's `arrival` is `Mixed`.
 | Each query has an exact and a KLL option | `stage1_logical_asap_optimization_a_pass1_offers_exact_and_kll_per_query` | passes |
 | Five independent KLLs, each read by one query, all the same size | `stage1_logical_asap_optimization_a_keeps_five_independent_klls` | passes |
 | The identical-expression rule shares only raw input (scan, range, shift) and keeps the unshared candidate | `stage1_logical_asap_optimization_a_identical_expression_rule_shares_only_raw_input` | passes |
-| One EH of KLLs over ≥ 5 y is read by all five queries; each has its own merge feeding a p99 estimate | `stage1_logical_asap_optimization_a_window_composition_adds_one_eh_for_all_five` | ignored: #628, #634 |
-| The EH candidate coexists with the five independent KLLs | `stage1_logical_asap_optimization_a_keeps_independent_and_shared_window_summaries` | ignored: #628, #634 |
-| Every pair of queries shares a window summary in some candidate | `stage1_logical_asap_optimization_a_window_composition_groups_every_pair` | ignored: #628, #634 |
+| One EH of KLLs over ≥ 5 y is read by all five queries; each has its own merge feeding a p99 estimate | `stage1_logical_asap_optimization_a_window_composition_adds_one_eh_for_all_five` | ignored: ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634 |
+| The EH candidate coexists with the five independent KLLs | `stage1_logical_asap_optimization_a_keeps_independent_and_shared_window_summaries` | ignored: ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634 |
+| Every pair of queries shares a window summary in some candidate | `stage1_logical_asap_optimization_a_window_composition_groups_every_pair` | ignored: ProjectASAP/ASAPPlanner#628, ProjectASAP/ASAPPlanner#634 |
 | One selected id, the rest explained; the selected plan is the cheapest valid one | `stage3_plan_selection_a_selects_cheapest_valid` | passes |
 | Each node of a valid candidate is charged once per consuming query while `Lifetime::None`, once when materialized | `stage3_plan_selection_a_charges_each_node_per_consuming_query` | passes |
-| For the same per-computation choices, sharing the scan costs no more than separate scans | `stage3_plan_selection_a_shared_scan_is_not_costlier` | ignored: #632 (see ambiguity 7) |
+| For the same per-computation choices, sharing the scan costs no more than separate scans | `stage3_plan_selection_a_shared_scan_is_not_costlier` | ignored: ProjectASAP/ASAPPlanner#632 (see ambiguity 7) |
 
 ### Pattern B
 
@@ -77,10 +77,10 @@ Shared data workload, except Pattern A's `arrival` is `Mixed`.
 |---|---|---|
 | The query lowers to scan → range 5m → quantile, no summary | `stage0_query_language_frontends_b_lowers_to_one_range_quantile` | passes |
 | Exact and KLL options | `stage1_logical_asap_optimization_b_pass1_offers_exact_and_kll` | passes |
-| Each summary option appears with no window, a 5-min sliding window with a 1-min slide, and 1-min tumbling windows | `stage1_logical_asap_optimization_b_window_composition_adds_sliding_and_tumbling_per_option` | ignored: sliding (#522) |
+| Each summary option appears with no window, a 5-min sliding window with a 1-min slide, and 1-min tumbling windows | `stage1_logical_asap_optimization_b_window_composition_adds_sliding_and_tumbling_per_option` | ignored: sliding (ProjectASAP/ASAPPlanner#522) |
 | Each summary option appears with no window and as 1-min tumbling windows, 5 merged before the estimate | `stage1_logical_asap_optimization_b_window_composition_adds_tumbling_per_mergeable_option` | passes |
 | Window parameters are legal: L divides W; s divides L and the evaluation interval; a tumbling length divides W and the interval | `stage1_logical_asap_optimization_b_window_parameters_are_legal` | passes |
-| Sliding with L = W has no merge; tumbling merges before the estimate | `stage1_logical_asap_optimization_b_merge_only_where_the_window_form_needs_it` | ignored: sliding (#522) |
+| Sliding with L = W has no merge; tumbling merges before the estimate | `stage1_logical_asap_optimization_b_merge_only_where_the_window_form_needs_it` | ignored: sliding (ProjectASAP/ASAPPlanner#522) |
 | A window form that merges uses a mergeable summary (KLL, DDSketch), in both patterns | `stage1_logical_asap_optimization_window_merges_use_mergeable_summaries` | passes |
 | One selected, cheapest valid, each node charged once per consuming query | `stage3_plan_selection_b_selects_cheapest_valid` | passes |
 | Tumbling windows rebuilt at query time cost the whole build plus the merge; whole-window KLL is selected | `stage3_plan_selection_b_tumbling_windows_rebuilt_at_query_time_add_the_merge` | passes |
@@ -120,7 +120,7 @@ and the `SummaryEstimate`.
    any time shift, a time shift is free, and a 1-y range over a shared 5-y
    scan keeps one year of rows. A shared scan that is not materialized is
    still charged once per query at the longest window it serves, so sharing
-   it costs more than separate scans, and the invariant test waits on #632.
+   it costs more than separate scans, and the invariant test waits on ProjectASAP/ASAPPlanner#632.
 8. **Identical-expression sharing.** Not mentioned by the doc. The planner
    shares the `latency_ms` scan and the 2-y time shift read by q4 and q5
    (the shift sits below the range).

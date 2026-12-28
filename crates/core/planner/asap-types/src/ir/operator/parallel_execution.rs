@@ -27,7 +27,7 @@ use crate::ir::{ASAPOp, NonASAPOp, Operator};
 /// are partitioned by), a `Filter`, and a per-entity summary build.
 /// Mergeability also concatenates other operators (`TimeRange`, a
 /// per-series `Aggregate`, `SummaryMergeWindows`, …); those stay unsplit
-/// (#1020).
+/// (ProjectASAP/ASAPQuery-backend#1020).
 pub fn computes_each_series_alone<C>(operator: &Operator<C>, schema: &Schema) -> bool {
     let listed = match operator {
         Operator::NonASAP(NonASAPOp::Scan {
@@ -55,7 +55,7 @@ pub fn computes_each_series_alone<C>(operator: &Operator<C>, schema: &Schema) ->
 /// classified. Mergeability does not answer this (a split into whole
 /// windows is not its by-time partition). `SummaryMergeWindows` is among the
 /// operators not classified, so a window chain's wider levels run one
-/// window at a time (#1016).
+/// window at a time (ProjectASAP/ASAPQuery-backend#1016).
 pub fn carries_state_across_windows<C>(operator: &Operator<C>) -> bool {
     match operator {
         Operator::NonASAP(_) => false,

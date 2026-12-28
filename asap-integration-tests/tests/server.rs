@@ -41,7 +41,7 @@ async fn serve(app: Router) -> String {
     url
 }
 
-/// A data plane for #509 Example 1 that forwards to `prometheus_url`.
+/// A data plane for ProjectASAP/ASAPPlanner#509 Example 1 that forwards to `prometheus_url`.
 fn data_plane(prometheus_url: String) -> Arc<DataPlane> {
     Arc::new(DataPlane::new(common::plan_json("example1", true), prometheus_url, 0).unwrap())
 }

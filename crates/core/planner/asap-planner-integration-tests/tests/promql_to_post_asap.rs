@@ -1,4 +1,4 @@
-//! End-to-end query-string → post-ASAP IR pin (issue #98).
+//! End-to-end query-string → post-ASAP IR pin (issue ProjectASAP/ASAPPlanner#98).
 //!
 //! Drives the full pipeline — PromQL text → non-ASAP `OperatorNode`
 //! (`lower_promql`) → post-ASAP `OperatorNode` DAG (a Stage 1 logical

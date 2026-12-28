@@ -1,4 +1,4 @@
-//! One native UnivMon build supplies the three statistics of #509 Example 2:
+//! One native UnivMon build supplies the three statistics of ProjectASAP/ASAPPlanner#509 Example 2:
 //! a distinct count, an entropy and an L2 norm of one identity column.
 use asap_executor::{
     operators::{Operator, SummaryEvaluation},

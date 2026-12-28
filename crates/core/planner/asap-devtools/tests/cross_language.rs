@@ -1,4 +1,4 @@
-//! Cross-language pre-ASAP-IR equivalence (issue #34).
+//! Cross-language pre-ASAP-IR equivalence (issue ProjectASAP/ASAPPlanner#34).
 //!
 //! Semantically equivalent SQL and PromQL queries must lower to the **same
 //! canonical intent algebra**, so a post-ASAP binding rule matching on
@@ -9,7 +9,7 @@
 //!
 //! A literal `lower_sql(S) == lower_promql(P)` cannot hold — the two count
 //! *different* things (SQL rows vs. time-series samples over a window) and read
-//! from different sources, so their leaves differ by design (#25). What must
+//! from different sources, so their leaves differ by design (ProjectASAP/ASAPPlanner#25). What must
 //! match is the **shape above the leaf**: an outer `Aggregate([TopK{k}])` over an
 //! explicit inner `Aggregate([Count])`.
 
@@ -68,7 +68,7 @@ fn heavy_hitter(qe: &OperatorNode) -> Option<(usize, GroupKeys)> {
         return None;
     };
     // The child must be the explicit inner Count (not a raw Scan) — this is the
-    // structural unification #25 asked for.
+    // structural unification ProjectASAP/ASAPPlanner#25 asked for.
     let Some(NonASAPOp::Aggregate {
         measures: inner, ..
     }) = child.non_asap()
@@ -104,7 +104,7 @@ async fn sql_and_promql_heavy_hitter_share_the_canonical_shape() {
 
 #[tokio::test]
 async fn sql_aliased_and_inline_count_topk_are_identical() {
-    // #20: aliasing the COUNT in the ORDER BY must not change the canonical shape.
+    // ProjectASAP/ASAPPlanner#20: aliasing the COUNT in the ORDER BY must not change the canonical shape.
     let inline = sql(
         "SELECT service, COUNT(*) FROM metrics GROUP BY service ORDER BY COUNT(*) DESC LIMIT 5",
     )
@@ -136,7 +136,7 @@ async fn value_ranked_sum_and_raw_values_stay_generic() {
 
 #[tokio::test]
 async fn ascending_count_ranked_topk_stays_generic_in_both_languages() {
-    // The symmetric bottom-k case (issue #38): ranking by a count but taking the
+    // The symmetric bottom-k case (issue ProjectASAP/ASAPPlanner#38): ranking by a count but taking the
     // *bottom* k is NOT a frequency heavy-hitter — the shared decision rule
     // The Top-K operator's additive-ranking rule requires descending. Both front ends must
     // make the same call: SQL `ORDER BY COUNT(*) ASC LIMIT k` and PromQL

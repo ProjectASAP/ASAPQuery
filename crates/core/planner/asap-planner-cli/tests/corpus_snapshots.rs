@@ -1,10 +1,10 @@
-//! Planner snapshots over real-world query corpora (#941).
+//! Planner snapshots over real-world query corpora (ProjectASAP/ASAPPlanner#941).
 //!
 //! The planner has no reference answer, so these tests pin its output
 //! instead: each corpus query's selected plan (default search) is compared
 //! with the committed one, and any change fails until the snapshot is
 //! regenerated and the change explained in the PR. That includes a plan
-//! that changes at the committed plan's cost (#1541): the nightly workflow
+//! that changes at the committed plan's cost (ProjectASAP/ASAPPlanner#1541): the nightly workflow
 //! sets `STRICT_SNAPSHOTS=1`, and any difference fails. Without it, as on a
 //! local run, a changed plan whose cost equals the committed plan's
 //! (relative difference at most 1e-9), with the same accuracy, warnings and
@@ -487,7 +487,7 @@ fn equal_cost_plans_pass() {
 }
 
 /// In strict mode (the nightly workflow) any changed snapshot fails, even
-/// one selecting a different plan at the committed plan's cost (#1541):
+/// one selecting a different plan at the committed plan's cost (ProjectASAP/ASAPPlanner#1541):
 /// committed `k = 1404`, selected `k = 2863` at the same cost.
 #[test]
 fn equal_cost_plan_changes_fail_when_strict() {

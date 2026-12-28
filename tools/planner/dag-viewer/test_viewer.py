@@ -23,9 +23,9 @@ import server
 
 HERE = Path(__file__).resolve().parent
 WORKLOADS = HERE / "workloads"
-# #509 Example 1: two PromQL panels over one metric, accuracy guarantees enforced.
+# ProjectASAP/ASAPPlanner#509 Example 1: two PromQL panels over one metric, accuracy guarantees enforced.
 EXAMPLE1 = WORKLOADS / "planner-layering" / "example1.json"
-# #509 Example 3a: five p99 reports over historical intervals; the plan
+# ProjectASAP/ASAPPlanner#509 Example 3a: five p99 reports over historical intervals; the plan
 # shares one tumbling-window chain among the five queries.
 EXAMPLE3A = WORKLOADS / "planner-layering" / "example3a.json"
 # The document asap_planner writes for test-fixtures/p90-workload.json under
@@ -34,7 +34,7 @@ EXAMPLE3A = WORKLOADS / "planner-layering" / "example3a.json"
 # tumbling-window chain; Pass 2 prunes G4's four smallest KLL sketches
 # (memo.js tests).
 P90_KLL = HERE / "test-fixtures" / "p90-kll.json"
-# #1005's ratio-of-quantiles query.
+# ProjectASAP/ASAPPlanner#1005's ratio-of-quantiles query.
 RATIO_OF_QUANTILES = HERE / "memo-examples" / "promql" / "ratio-of-quantiles-5m.json"
 # Standalone scalar queries at positions 0, 2 and 4 (first, middle, last):
 # scalar(sum(m)), sum(n), time(), sum by (job) (k), 1 + 2.
@@ -1006,7 +1006,7 @@ class AppTests(unittest.TestCase):
         self.assertIn("G0: children and parents must name groups", js.eval("__els.queries.innerHTML"))
 
     def test_the_real_memo_example(self):
-        """On the memo asap_planner writes for #1005's ratio-of-quantiles
+        """On the memo asap_planner writes for ProjectASAP/ASAPPlanner#1005's ratio-of-quantiles
         query, each tab counts the groups and candidates of its step."""
         doc = planned(json.loads(RATIO_OF_QUANTILES.read_text()))
         js = self.page("?doc=r.json", {"r.json": json.dumps(doc)})

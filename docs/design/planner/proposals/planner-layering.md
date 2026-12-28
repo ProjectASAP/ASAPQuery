@@ -1190,7 +1190,7 @@ the `DataWorkload`. Typical outcomes:
 A shared summary is materialized once for all its consumers. See Example 4.
 
 The planner implements a subset of these options today. In code each option
-is a timing and a lifetime (`PhysicalProperties`, #1200): materialized at
+is a timing and a lifetime (`PhysicalProperties`, ProjectASAP/ASAPPlanner#1200): materialized at
 ingestion time is ingestion time with lifetime `AcrossEvaluations`;
 materialized at query time is query time with lifetime `OneEvaluation`
 (reused within one evaluation) or `AcrossEvaluations` (materialized for later

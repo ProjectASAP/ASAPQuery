@@ -325,7 +325,7 @@ fn kll_state_bytes_grow_with_the_samples_it_sees() {
 }
 
 /// Plan selection prices each state the executor builds per group at
-/// what the executor charges for it (#947). Each family is built
+/// what the executor charges for it (ProjectASAP/ASAPPlanner#947). Each family is built
 /// through the executor's factory and fed `n` rows shaped as the
 /// pricing assumes: signed values over [`DDSKETCH_ASSUMED_MAGNITUDE_RANGE`]
 /// (signed latency-like values for DDSketch), label values of

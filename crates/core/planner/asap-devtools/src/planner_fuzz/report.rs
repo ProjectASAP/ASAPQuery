@@ -945,7 +945,7 @@ fn write_draft(
             text.push_str(
                 " Note: the witness's `Filter` on a group key keeps its input's accuracy \
                  guarantee, which Stage 1's guarantee composition does not give a filter over \
-                 approximate rows (#689); the gap may be there as much as in the missing \
+                 approximate rows (ProjectASAP/ASAPPlanner#689); the gap may be there as much as in the missing \
                  candidate rule.",
             );
         }

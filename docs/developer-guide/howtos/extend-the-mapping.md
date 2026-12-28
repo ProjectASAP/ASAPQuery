@@ -145,6 +145,7 @@ tests (`analyze_corpora`, `variant_coverage`) show the coverage change.
       explained: run the `planner_layering_example*` tests and
       `asap_planner --workload
       tools/planner/dag-viewer/workloads/planner-layering/example1.json --run-until stage3`
-      (and `example2.json`, with `--sql-catalog-table` for each table in
-      `tables.json`, `example3a.json` and `example3b.json`).
+      (and `planner-layering/example2.json`, with `--sql-catalog-table` for
+      each table in `tables.json`, `planner-layering/example3a.json` and
+      `planner-layering/example3b.json`).
 - [ ] The design, developer and user docs that name what changed are updated.

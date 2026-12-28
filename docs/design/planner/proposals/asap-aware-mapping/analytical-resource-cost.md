@@ -29,7 +29,7 @@ The physical-resource estimator itself is independent of the arrival mode.
 One planner adapter lowered work into it before it was removed:
 `PhysicalPlanCostModel` compared complete at-rest plans. Continuously-ingesting, `Mixed` and `Unknown`
 comparisons are unavailable; costing summary maintenance over arriving data
-belongs to Stage 2 materialization (#509). Evidence from one arrival mode must
+belongs to Stage 2 materialization (ProjectASAP/ASAPPlanner#509). Evidence from one arrival mode must
 not be reused for another.
 
 The adapter replaces dimensionless plan-node counts with estimates
@@ -735,7 +735,7 @@ input.
 
 ## Summary operator formulas
 
-Stage 2 materialization (#509) decides whether a summary is built at ingestion
+Stage 2 materialization (ProjectASAP/ASAPPlanner#509) decides whether a summary is built at ingestion
 or at query time, and Stage 3 prices that choice. The formulas below give
 per-operation work and state size.
 
@@ -988,7 +988,7 @@ candidate supplied to `CandidateLogicalASAPDAGs::global_selection`. Logical rewr
 lowered recursively. Summary candidates participate only after the deployment
 has bound their complete `SummaryExpr` DAG; there is no optimistic generic
 summary fallback. Choosing between a maintained summary and raw recomputation
-belongs to Stage 2 materialization (#509).
+belongs to Stage 2 materialization (ProjectASAP/ASAPPlanner#509).
 
 Before applying the following arithmetic, callers validate exact equality of
 the raw and selected alternative's `ComparisonScope`, and use the same

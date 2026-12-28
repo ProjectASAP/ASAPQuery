@@ -253,7 +253,7 @@ fn try_promote_additive_top_ranking(
         return Ok(None);
     };
     // A heavy-hitter sketch ranks the raw update stream; a filtered measure
-    // counts only part of it, and no binding rule applies the filter (#466).
+    // counts only part of it, and no binding rule applies the filter (ProjectASAP/ASAPPlanner#466).
     if asap_types::ir::operator::non_asap::any_measure_filtered(filters) {
         return Ok(None);
     }
@@ -265,7 +265,7 @@ fn try_promote_additive_top_ranking(
     }
     // The heavy-hitter decision — descending, over a measure with a realised
     // heavy-hitter sketch — is the shared rule both front ends consult (issue
-    // #38). An ascending additive-ranked limit (bottom-k) stays generic.
+    // ProjectASAP/ASAPPlanner#38). An ascending additive-ranked limit (bottom-k) stays generic.
     if !topk::Ranking::from_aggregate(ranked_agg.expect_value()).is_supported(!ascending) {
         return Ok(None);
     }
@@ -677,7 +677,7 @@ mod tests {
     }
 
     // A heavy-hitter sketch ranks every row; a count that only counts some
-    // rows (#466) is not that, so the generic Sort + Limit stays. Covers an
+    // rows (ProjectASAP/ASAPPlanner#466) is not that, so the generic Sort + Limit stays. Covers an
     // explicit `FILTER (WHERE latency > 1)` and the `IsNotNull` filter of
     // `COUNT(col)` over a nullable column.
     #[test]
@@ -782,7 +782,7 @@ mod tests {
     #[test]
     fn does_not_promote_ascending_sort() {
         // Ascending = bottom-k: the Top-K ranking rule rejects it (needs
-        // descending), so it stays a generic Sort+Limit (issue #38).
+        // descending), so it stays a generic Sort+Limit (issue ProjectASAP/ASAPPlanner#38).
         let q = limit(5, 0, sort(key(1, true), count_by_service()));
         assert!(!is_topk_over_count(&canonicalize(q).unwrap()));
     }
@@ -897,7 +897,7 @@ mod tests {
         }
     }
 
-    // ── ROW_NUMBER() partitioned top-k (issue #24) ──────────────────────────
+    // ── ROW_NUMBER() partitioned top-k (issue ProjectASAP/ASAPPlanner#24) ──────────────────────────
 
     /// A scan with `[ts, service, region, value]`.
     fn scan4() -> Rc<OperatorNode> {

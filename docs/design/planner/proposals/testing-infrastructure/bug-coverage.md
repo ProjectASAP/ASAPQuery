@@ -1,6 +1,6 @@
-# Would the proposed tests have caught the #1207 stack bugs?
+# Would the proposed tests have caught the ProjectASAP/ASAPPlanner#1207 stack bugs?
 
-Source: "#1207 Stack Bug Ledger" (108 bugs, PRs 1–9, as of 2026-11-12).
+Source: "ProjectASAP/ASAPPlanner#1207 Stack Bug Ledger" (108 bugs, PRs 1–9, as of 2026-11-12).
 Test IDs refer to [the testing infrastructure proposal](README.md). Classification is a judgement from
 each bug's title, example and cause; nothing was run.
 
@@ -50,7 +50,7 @@ an execution oracle (deferred); ~12 out of scope or not caught.
 - Order dependence → T15: `1234-C12`.
 - Same-group assertions (T3): `1268` (NaN literal, only if a case has
   one), `951-scans`, `1232-F2`.
-- `1252` is a regression of #902: a committed fuzz seed or golden catches
+- `1252` is a regression of ProjectASAP/ASAPPlanner#902: a committed fuzz seed or golden catches
   it.
 - T24 (rule removal) also flags a rule that never fires on production
   input.

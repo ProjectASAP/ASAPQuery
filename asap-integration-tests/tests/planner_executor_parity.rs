@@ -1,10 +1,10 @@
 //! The data plane answers exactly what the Planner's executor answers for
 //! the same installed plan and the same raw samples, on public PromQL
-//! workloads: the #509 examples (`docs/examples/`) and ASAPPlanner's mixed and
+//! workloads: the ProjectASAP/ASAPPlanner#509 examples (`docs/examples/`) and the planner's mixed and
 //! sketch-plan workloads (`tests/workloads/`, copied unchanged from
-//! ASAPPlanner's `tools/dag-viewer/workloads/random-mixed-seed-862/`,
-//! `crates/devtools/tests/sketch_plan_snapshots/workloads/` (as
-//! `sketch-plan-*.json`) and `tools/dag-viewer/memo-examples/promql/`
+//! `tools/planner/dag-viewer/workloads/random-mixed-seed-862/`,
+//! `crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/`
+//! (as `sketch-plan-*.json`) and `tools/planner/dag-viewer/memo-examples/promql/`
 //! (`rangeheavy-t5-q05-q09-1h.json`)), plus the demo's dashboard workload
 //! (`dashboard.json`).
 //!

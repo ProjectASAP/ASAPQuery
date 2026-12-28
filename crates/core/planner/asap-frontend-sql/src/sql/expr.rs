@@ -204,7 +204,7 @@ impl SqlLowerer<'_> {
 
             // `NOW()` / `CURRENT_TIMESTAMP` read the SQL statement evaluation
             // time. Keep this timestamp-typed leaf distinct from PromQL's
-            // Float64 Unix-seconds `EvalTimestamp`. Issue #184.
+            // Float64 Unix-seconds `EvalTimestamp`. Issue ProjectASAP/ASAPPlanner#184.
             Expr::ScalarFunction(sf)
                 if sf.args.is_empty()
                     && matches!(

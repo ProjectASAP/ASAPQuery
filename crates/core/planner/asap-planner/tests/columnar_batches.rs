@@ -1,5 +1,5 @@
-//! A runtime's samples reach the executor as Arrow columns (issue #762):
-//! the planner-layering #509 Example 4b plan, one tumbling window built by the
+//! A runtime's samples reach the executor as Arrow columns (issue ProjectASAP/ASAPPlanner#762):
+//! the planner-layering ProjectASAP/ASAPPlanner#509 Example 4b plan, one tumbling window built by the
 //! executor from a time series' raw data whose batch the runtime built as
 //! Arrow columns, each series' identity stored once, through the public
 //! batch API only.

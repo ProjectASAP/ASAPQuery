@@ -31,7 +31,7 @@ Measured file (one per case), JSON:
 query's position in the workload. A missing `wall_ms_per_window` is not
 checked.
 
-Resource rows (issue #1472), from optional sections of the measured file:
+Resource rows (issue ProjectASAP/ASAPPlanner#1472), from optional sections of the measured file:
 
     {
       "elapsed_ms": 1200000,

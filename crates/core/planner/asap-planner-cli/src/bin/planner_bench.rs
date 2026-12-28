@@ -15,6 +15,9 @@
 // `--search-space-pruning` switches pruning rules as `asap_planner` does
 // (default: every rule on). `--plan-out` writes the selected
 // `PhysicalASAPDAG` as JSON, to compare plans across settings offline.
+//
+// `tools/planner/planner-bench/` generates SQL workloads, runs this binary
+// over them on several hosts and analyzes the results; its README says how.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

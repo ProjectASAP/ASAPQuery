@@ -3,7 +3,7 @@
 //! execute ([`plan_installable`]).
 //!
 //! The runtime writes the returned [`InstallablePlan`] as its plan file and
-//! executes its DAG with the executor, as given (#509 Assumption 8). The
+//! executes its DAG with the executor, as given (ProjectASAP/ASAPPlanner#509 Assumption 8). The
 //! plan file holds only what the DAG cannot derive: the DAG, with the
 //! `retention_ms` of each materialized view and each query-time `Scan` on
 //! its node, and the query texts.

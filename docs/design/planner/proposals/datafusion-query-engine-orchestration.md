@@ -19,8 +19,8 @@ Three conflicts fix contracts that two tracks implement in parallel. They are ex
 | Conflict | Engine-boundaries doc | This proposal | Proposed resolution | Blocks |
 |---|---|---|---|---|
 | Batches | `QueryEngine::execute(&AnswerSource, &QueryRequest)` takes one query, and the dispatcher handles queries one at a time | Batches of queries (D2, D10) | Add `execute_batch` to `QueryEngine` and `dispatch_batch` to `QueryDispatcher`; `execute` is a batch of one | E1, W0 |
-| View key | Decisions 43/44: `(ViewDefinitionId, ViewInputDataScope)`. The later comment on #935 proposes `(PlanId, PhysicalASAPNodeId, window)`, because `definition_id` omits θ, window width and selection | `(definition_id, selection)` (D4), which is wrong for the same reason | `(PlanId, PhysicalASAPNodeId, window)`; update both docs | E5a, W3 |
-| Sketch kernels | The ingest engine builds states with the executor's kernel factory (I7) | Port the kernels into the new crate (D5); the executor is deleted | Move the kernels into a shared crate first (E2), and have both engines use it | E2, E5a, #935 step 8 |
+| View key | Decisions 43/44: `(ViewDefinitionId, ViewInputDataScope)`. The later comment on ProjectASAP/ASAPQuery#935 proposes `(PlanId, PhysicalASAPNodeId, window)`, because `definition_id` omits θ, window width and selection | `(definition_id, selection)` (D4), which is wrong for the same reason | `(PlanId, PhysicalASAPNodeId, window)`; update both docs | E5a, W3 |
+| Sketch kernels | The ingest engine builds states with the executor's kernel factory (I7) | Port the kernels into the new crate (D5); the executor is deleted | Move the kernels into a shared crate first (E2), and have both engines use it | E2, E5a, ProjectASAP/ASAPQuery#935 step 8 |
 
 ### Smaller conflicts
 

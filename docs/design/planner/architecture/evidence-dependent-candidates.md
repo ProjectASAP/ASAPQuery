@@ -109,7 +109,7 @@ a logical preference, not a finite cost claim.
 
 These examples use PromQL lowering, the built-in strategies and cost model,
 an approximate accuracy target, and **no external accuracy evidence**. “Before”
-means `main` immediately before this PR (which already includes #449); “after”
+means `main` immediately before this PR (which already includes ProjectASAP/ASAPPlanner#449); “after”
 means this PR. They describe logical planning, not a query executed by a
 runtime.
 
@@ -117,7 +117,7 @@ runtime.
 |---|---|---|
 | `count by(job)(up)` with an ε/δ target | Hydra's shared CMS/CountSketch alternatives are absent: missing shared-grid bounds make the strategy decline the target. | Both Hydra alternatives remain in `CandidateLogicalASAPDAGs` with symbolic unknown bound/probability terms. `has_missing_accuracy_evidence()` is true; default `global_selection()` does not choose either as a certified answer. |
 | `entropy_over_time(m[5m])` with an ε target | The uncalibrated frequency evaluation has no `SummaryEstimate` candidate. | Its `SummaryEstimate` remains inspectable with `guarantee: None`. Default selection still skips it, so candidate visibility is not an accuracy certificate. |
-| `quantile_over_time(0.9,data[5m]) / quantile_over_time(0.5,data[5m])` with an ε target | The uncertified direct DDSketch ratio is **already** visible because of #449. | Still visible with `guarantee: None`, and still skipped by default selection. This is a regression/control example, not a new candidate introduced by this PR. |
+| `quantile_over_time(0.9,data[5m]) / quantile_over_time(0.5,data[5m])` with an ε target | The uncertified direct DDSketch ratio is **already** visible because of ProjectASAP/ASAPPlanner#449. | Still visible with `guarantee: None`, and still skipped by default selection. This is a regression/control example, not a new candidate introduced by this PR. |
 
 For the first two rows, the observable change is the alternative set delivered
 to an integrating runtime. It may inspect or reject those alternatives; no

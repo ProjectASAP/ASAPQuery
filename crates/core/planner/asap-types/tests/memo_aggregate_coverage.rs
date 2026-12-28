@@ -388,7 +388,7 @@ fn a_merge_over_a_chains_windows_covers_the_direct_build() {
 /// '2026-11-01' AND ts >= now() - INTERVAL '5' MINUTE`) and the window make
 /// no one interval: the window stays unlifted below the build, in the
 /// direct build's coverage and in its chain's windows' alike, so the merge
-/// over the windows is valid and covers the direct build (issue #1648):
+/// over the windows is valid and covers the direct build (issue ProjectASAP/ASAPPlanner#1648):
 ///
 /// ```text
 /// G1 Scan latency;  G2 Filter(ts > 2026-11-01)(G1)
@@ -736,13 +736,13 @@ fn a_cover_under_an_offset_covers_its_range_that_much_earlier() {
     assert_eq!(coverage(&memo, an_hour_back), coverage(&memo, direct));
 }
 
-/// Known limitation (#1494): `sum(rate(latency{job="api"}[5m]))` from the
+/// Known limitation (ProjectASAP/ASAPPlanner#1494): `sum(rate(latency{job="api"}[5m]))` from the
 /// scan (the matcher below `rate`, never lifted) and from
 /// `sum by (job) (rate(latency[5m]))` filtered to `job = "api"` (the
 /// filter lifted) aggregate the same rows but get different coverages, so
 /// one stored state gets two keys.
 #[test]
-#[ignore = "known limitation: #1494"]
+#[ignore = "known limitation: ProjectASAP/ASAPPlanner#1494"]
 fn known_limitation_1494_coverage_does_not_depend_on_where_the_filter_sits() {
     use asap_types::test_support::memo_fixtures::aggregate;
     let mut memo = Memo::new(&DataWorkload::default());

@@ -1,4 +1,4 @@
-"""Tests for calibration_gate.py's resource rows (issue #1472): per view
+"""Tests for calibration_gate.py's resource rows (issue ProjectASAP/ASAPPlanner#1472): per view
 bytes per window, writes, disk at the peak, cold reads and memory, and the
 plan's totals, against a deployment's measured file.
 
@@ -180,7 +180,7 @@ class ResourceRows(unittest.TestCase):
         self.assertIn("not checked", line(lines, "view 3 disk peak B"))
 
     def test_bytes_rows_read_stored_size(self):
-        """K10 (#1486). A view's measured bytes per window are what its files
+        """K10 (ProjectASAP/ASAPPlanner#1486). A view's measured bytes per window are what its files
         hold, so the row compares them with the report's
         `stored_bytes_per_window` when the report has it (a tenth of the
         decoded 440 KB here: measured 44 KB passes), and with

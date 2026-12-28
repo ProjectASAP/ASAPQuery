@@ -1,4 +1,4 @@
-# Common sub-DAG sharing: rule-based vs. cost-based framework (issue #237)
+# Common sub-DAG sharing: rule-based vs. cost-based framework (issue ProjectASAP/ASAPPlanner#237)
 
 > **Status: historical.** This document describes the legacy replacement
 > search (strategies, `CandidateLogicalASAPDAGs` as a Rust type, cost-model
@@ -19,14 +19,14 @@ state or independent execution is a separate planning decision.
 `share_common_sub_dags` (now Stage 0's
 [`memo_of_queries`](../../../../crates/core/planner/asap-stage0-memo/src/lib.rs), hash-consing through
 `Memo::find_or_add_group`)
-(issue #223 stages 1-2, PR #235) already *detects* every structurally-identical,
+(issue ProjectASAP/ASAPPlanner#223 stages 1-2, PR ProjectASAP/ASAPPlanner#235) already *detects* every structurally-identical,
 legally-shareable (`Schema::unique_keys`-gated) sub-DAG and shares it
 **unconditionally** — there is no cost gate on top of legality. This document
 decides the framework for stage 4, "wire workload-level CSE credit into
 `CostModel`" — turning "these two sub-DAGs are the same computation" into
 "and it's actually worth maintaining one shared summary for them."
 
-## The two textbook framings (as posed in #237)
+## The two textbook framings (as posed in ProjectASAP/ASAPPlanner#237)
 
 | Framework | Mechanism | CSE policy |
 |---|---|---|
@@ -62,7 +62,7 @@ cost comparison does, without needing a separately hardcoded cheap-threshold
 carve-out — a cheap-to-recompute candidate naturally loses the comparison on
 its own.
 
-This decision does not need search infrastructure of its own. Issue #252's
+This decision does not need search infrastructure of its own. Issue ProjectASAP/ASAPPlanner#252's
 MEMO-based search engine (`CandidateLogicalASAPDAGs`/`TargetSubDAGCandidates` in `replacement.rs`) already
 enumerates and ranks the larger, workload-wide candidate space. The choice
 between sharing and recomputing one already-detected CSE candidate is binary,
@@ -127,6 +127,6 @@ either or both, same as `size_params` already lets a deployment override
 
 This decision, and `cse_share_decision`'s wiring into `CandidateLogicalASAPDAGs::cost_sorted`
 (originally into `implement_workload_with`, before `bind.rs` was retired —
-see above), close out #223's stage 4 and #212's original "add CSE" tracking
+see above), close out ProjectASAP/ASAPPlanner#223's stage 4 and ProjectASAP/ASAPPlanner#212's original "add CSE" tracking
 issue. Stage 3 (`dag_export::structural_hash` unification) landed separately
-in PR #244.
+in PR ProjectASAP/ASAPPlanner#244.
