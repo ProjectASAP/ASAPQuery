@@ -28,9 +28,12 @@ pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let file: CollectorViewsFile =
         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    file.views_by_match_key()
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("checking {}", path.display()))?;
+    file.views_by_match_key().with_context(|| {
+        format!(
+            "checking {} (`asapdb-cli plan --emit-collector-views` writes the file from a plan)",
+            path.display()
+        )
+    })?;
     Ok(file)
 }
 
@@ -118,7 +121,6 @@ pub fn start_then_save<T>(
 fn match_keys(file: &CollectorViewsFile, what: &str) -> anyhow::Result<Vec<ViewMatchKey>> {
     let views = file
         .views_by_match_key()
-        .map_err(anyhow::Error::msg)
         .with_context(|| format!("reading the views of {what}"))?;
     Ok(views.into_iter().map(|(key, _)| key).collect())
 }

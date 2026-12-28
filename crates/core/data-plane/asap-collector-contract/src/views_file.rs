@@ -14,7 +14,11 @@ use asap_types::plan::INSTALLABLE_PLAN_WIRE_VERSION;
 use serde::{Deserialize, Serialize};
 
 use crate::prometheus_labels::promoted_resource_attributes;
-use crate::view_match::{distinct_match_keys, ViewMatchKey};
+use crate::view_match::{distinct_match_keys, SharedMatchKey, ViewMatchKey};
+
+/// Each collector view's match key and node id, sorted by node id
+/// ([`CollectorViewsFile::views_by_match_key`]).
+type ViewsByMatchKey = Vec<(ViewMatchKey, PhysicalASAPNodeId)>;
 
 /// `collector-views.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -84,7 +88,25 @@ impl CollectorViewsFile {
     ///   `backend_reads_raw` (its raw samples are dropped) must be read by a
     ///   `Scan` of `dag`, which validation makes reach a view. So with an
     ///   empty `dag` every metric is read raw.
+    /// - No two views have one match key ([`distinct_match_keys`]): a
+    ///   receiver could not tell their states apart.
     pub fn materialized_views(&self) -> Result<Vec<MaterializedView>, CollectorViewsFileError> {
+        self.checked_views().map(|(views, _)| views)
+    }
+
+    /// Each collector view's match key and node id, sorted by node id, of a
+    /// file that passes [`Self::materialized_views`]' check.
+    pub fn views_by_match_key(
+        &self,
+    ) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, CollectorViewsFileError> {
+        self.checked_views().map(|(_, keys)| keys)
+    }
+
+    /// The views of [`Self::materialized_views`] and their match keys
+    /// sorted by node id, once the file passes the check.
+    fn checked_views(
+        &self,
+    ) -> Result<(Vec<MaterializedView>, ViewsByMatchKey), CollectorViewsFileError> {
         let views = if self.dag.is_empty() {
             Vec::new()
         } else {
@@ -113,23 +135,14 @@ impl CollectorViewsFile {
                 metric: metric.clone(),
             });
         }
-        Ok(views)
-    }
-
-    /// Each collector view ([`Self::materialized_views`]) with its match
-    /// key, sorted by node id. Errs when the file fails that check, or when
-    /// two views share a match key ([`distinct_match_keys`]).
-    pub fn views_by_match_key(&self) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, String> {
-        let views = self
-            .materialized_views()
-            .map_err(|error| error.to_string())?;
-        distinct_match_keys(
+        let keys = distinct_match_keys(
             views
                 .iter()
                 .map(|view| (ViewMatchKey::of_view(view), view.node_id))
                 .collect(),
         )
-        .map_err(|shared| shared.to_string())
+        .map_err(CollectorViewsFileError::SharedMatchKey)?;
+        Ok((views, keys))
     }
 }
 
@@ -145,6 +158,9 @@ pub enum CollectorViewsFileError {
         /// The metric's name.
         metric: String,
     },
+    /// Two views of `dag` have one match key: a receiver could not tell
+    /// their states apart.
+    SharedMatchKey(SharedMatchKey),
 }
 
 impl std::fmt::Display for CollectorViewsFileError {
@@ -154,9 +170,10 @@ impl std::fmt::Display for CollectorViewsFileError {
             Self::RawDroppedWithoutView { metric } => write!(
                 f,
                 "backend_reads_raw marks metric {metric} false, but no collector view reads it: \
-                 its samples would be dropped. Regenerate the file with `asapdb-cli plan \
-                 --emit-collector-views`, or mark {metric} true"
+                 its samples would be dropped. Write the file again from its plan, or mark \
+                 {metric} true"
             ),
+            Self::SharedMatchKey(shared) => shared.fmt(f),
         }
     }
 }
@@ -165,6 +182,7 @@ impl std::error::Error for CollectorViewsFileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidDag(error) => Some(error),
+            Self::SharedMatchKey(shared) => Some(shared),
             Self::RawDroppedWithoutView { .. } => None,
         }
     }
@@ -290,7 +308,7 @@ mod tests {
         let mut file = file_with_empty_dag();
         file.dag.nodes = golden.dag.nodes.clone();
         file.dag.edges = golden.dag.edges.clone();
-        let err = file.views_by_match_key().unwrap_err();
+        let err = file.views_by_match_key().unwrap_err().to_string();
         assert!(err.contains("no query roots"), "{err}");
     }
 
@@ -342,6 +360,14 @@ mod tests {
     #[test]
     fn materialized_views_refuses_two_views_of_one_match_key() {
         let file = file_with_its_view_twice();
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        assert_eq!(
+            file.materialized_views(),
+            Err(CollectorViewsFileError::SharedMatchKey(SharedMatchKey {
+                first: golden.dag.roots[0],
+                second: 999_999,
+            }))
+        );
         let err = file.materialized_views().unwrap_err().to_string();
         assert!(
             err.contains("999999") && err.contains("could not be told apart"),

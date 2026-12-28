@@ -121,9 +121,11 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
             &capabilities,
             &args.otlp_promote_resource_attributes,
         );
-        // The data plane refuses views it cannot tell apart: check before
-        // the collector gets the file.
-        file.views_by_match_key().map_err(anyhow::Error::msg)?;
+        // The one check the collector and the data plane load the file with
+        // (a valid or empty sub-DAG, no metric dropped that no view reads,
+        // no two views of one match key): run it before either gets the
+        // file.
+        file.materialized_views()?;
         let text = serde_json::to_string_pretty(&file)?;
         std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
         for (node, reason) in &not_assigned {

@@ -1323,7 +1323,7 @@ fn two_collector_views_of_one_match_key_are_not_written() {
     dag["edges"].as_array_mut().unwrap().push(copy_edge);
     dag["roots"] = serde_json::json!([chain, chain_copy]);
     file.dag = serde_json::from_value(dag).unwrap();
-    let err = file.views_by_match_key().unwrap_err();
+    let err = file.materialized_views().unwrap_err().to_string();
     assert!(
         err.contains(&format!("collector views {chain} and {chain_copy}")),
         "{err}"

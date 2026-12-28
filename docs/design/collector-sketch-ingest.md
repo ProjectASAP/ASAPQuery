@@ -355,6 +355,9 @@ own serde:
   a metric `false` in `backend_reads_raw` when no `Scan` of `dag` reads it
   (`CollectorViewsFile::materialized_views`, the one check both load the
   file with). With an empty `dag`, every metric must be `true`.
+- No two views have one match key (view state key and selection): a
+  receiver could not tell their states apart, so the same check refuses
+  such a file on both sides.
 - `backend_reads_raw` lists every metric a `Scan` of the plan reads.
 - `window_close_delay_ms` is the capabilities' value, copied unchanged;
   it is required.
