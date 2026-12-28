@@ -1251,7 +1251,7 @@ fn at_time(query: &str, time_ms: i64) -> String {
     query.replace("NOW()", &datetime)
 }
 
-/// A SQL answer row: its text cells, then its value.
+/// A SQL answer row: its text cells, in order, and its value.
 type SqlRow = (Vec<String>, f64);
 
 /// `rows` sorted by cells, then value.
@@ -1260,15 +1260,55 @@ fn sorted(mut rows: Vec<SqlRow>) -> Vec<SqlRow> {
     rows
 }
 
-/// TabSeparated `body`: each line's cells, the last its value, in order.
-fn tab_separated_rows(body: &[u8]) -> Vec<SqlRow> {
+/// A planned SQL query's answer columns, in `SELECT` order (the plan's
+/// output schema): its text columns, by name, and where its value column
+/// is among all of them.
+struct SqlColumns {
+    labels: Vec<String>,
+    value_at: usize,
+}
+
+/// The answer columns of the plan's query `index` ([`SqlColumns`]).
+fn sql_columns(plan: &InstallablePlan, index: usize) -> SqlColumns {
+    let root = plan.dag.roots[index];
+    let node = plan.dag.nodes.iter().find(|node| node.id == root).unwrap();
+    let fields = &node.output_schema.fields;
+    // The engine's rule: the one `Float64` column, or, with none, the one
+    // `Int64` column.
+    let positions = |dtype: DataType| -> Vec<usize> {
+        let dtype = FieldDataType::Plain(dtype);
+        (0..fields.len())
+            .filter(|&index| fields[index].dtype == dtype)
+            .collect()
+    };
+    let value_at = match (
+        positions(DataType::Float64).as_slice(),
+        positions(DataType::Int64).as_slice(),
+    ) {
+        ([value], _) | ([], [value]) => *value,
+        _ => panic!("no one value column: {fields:?}"),
+    };
+    let labels = fields
+        .iter()
+        .filter(|field| field.dtype == FieldDataType::Plain(DataType::Utf8))
+        .map(|field| field.name.clone())
+        .collect();
+    SqlColumns { labels, value_at }
+}
+
+/// TabSeparated `body`: each line's cells but the value, in order, and
+/// its value, the cell at `value_at`.
+fn tab_separated_rows(body: &[u8], value_at: usize) -> Vec<SqlRow> {
     let text = std::str::from_utf8(body).unwrap();
     text.lines()
         .map(|line| {
             let mut cells: Vec<String> = line.split('\t').map(str::to_string).collect();
-            let value = match cells.pop().unwrap().as_str() {
+            assert!(value_at < cells.len(), "no value at {value_at}: {line:?}");
+            let value = match cells.remove(value_at).as_str() {
                 "nan" => f64::NAN,
-                value => value.parse().unwrap(),
+                value => value
+                    .parse()
+                    .unwrap_or_else(|_| panic!("no value at {value_at}: {line:?}")),
             };
             (cells, value)
         })
@@ -1301,8 +1341,9 @@ async fn clickhouse_response(
 }
 
 /// The data plane's answer to the ClickHouse SQL `query` on
-/// `/clickhouse/query`, its rows in order, or its error.
-async fn served_sql(app: &Router, query: &str) -> Result<Vec<SqlRow>, String> {
+/// `/clickhouse/query`, its rows in order (each its value, the cell at
+/// `value_at`, and its other cells), or its error.
+async fn served_sql(app: &Router, query: &str, value_at: usize) -> Result<Vec<SqlRow>, String> {
     let request = Request::post("/clickhouse/query")
         .body(Body::from(query.to_string()))
         .unwrap();
@@ -1311,16 +1352,23 @@ async fn served_sql(app: &Router, query: &str) -> Result<Vec<SqlRow>, String> {
         return Err(String::from_utf8_lossy(&body).into_owned());
     }
     assert_eq!(execution.as_deref(), Some("plan"));
-    Ok(tab_separated_rows(&body))
+    Ok(tab_separated_rows(&body, value_at))
 }
 
-/// [`answers`] as SQL rows: the label values in label-name order, as the
-/// ClickHouse route writes them.
-fn sql_rows(answers: &[Answer]) -> Vec<SqlRow> {
+/// [`answers`] as SQL rows with `columns`: each text column's label (empty
+/// when the answer has none), in `SELECT` order, and the value.
+fn sql_rows(answers: &[Answer], columns: &SqlColumns) -> Vec<SqlRow> {
     sorted(
         answers
             .iter()
-            .map(|(labels, value)| (labels.values().cloned().collect(), *value))
+            .map(|(labels, value)| {
+                let cells = columns
+                    .labels
+                    .iter()
+                    .map(|name| labels.get(name).cloned().unwrap_or_default())
+                    .collect();
+                (cells, *value)
+            })
             .collect(),
     )
 }
@@ -1372,9 +1420,10 @@ async fn clickhouse_sql_queries_answer_what_the_planner_executor_answers() {
         );
         let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
         let tolerance = tolerance(&plan);
-        for (query, expected) in plan.query_texts.iter().zip(&expected) {
+        for (index, (query, expected)) in plan.query_texts.iter().zip(&expected).enumerate() {
+            let columns = sql_columns(&plan, index);
             for (time_ms, expected) in times.iter().zip(expected) {
-                let served = served_sql(&app, &at_time(query, *time_ms)).await;
+                let served = served_sql(&app, &at_time(query, *time_ms), columns.value_at).await;
                 let descending = |rows: &[SqlRow]| rows.windows(2).all(|w| w[0].1 >= w[1].1);
                 match (expected, &served) {
                     (Ok(expected), Ok(served))
@@ -1382,7 +1431,7 @@ async fn clickhouse_sql_queries_answer_what_the_planner_executor_answers() {
                             && (!query.contains("DESC") || descending(served))
                             && same_sql_rows(
                                 &sorted(served.clone()),
-                                &sql_rows(expected),
+                                &sql_rows(expected, &columns),
                                 tolerance,
                             ) =>
                     {
@@ -1445,7 +1494,7 @@ async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
     let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
     let row = |l1: &str, distinct: f64| (vec![l1.to_string()], distinct);
     assert_eq!(
-        served_sql(&app, &at_time(query, EVALUATION_MS)).await,
+        served_sql(&app, &at_time(query, EVALUATION_MS), 1).await,
         Ok(vec![row("a", 4.0), row("b", 3.0)])
     );
 }
@@ -1467,7 +1516,8 @@ async fn a_planned_window_is_open_at_its_start_and_closed_at_its_end() {
     let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
     let query = "SELECT COUNT(value) FROM cpu_usage \
                  WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()";
-    let served = served_sql(&app, &at_time(query, EVALUATION_MS)).await;
+    // `COUNT(value)`, the one column.
+    let served = served_sql(&app, &at_time(query, EVALUATION_MS), 0).await;
     let in_window = |from_ms: i64, to_ms: i64| {
         points
             .iter()
@@ -1502,7 +1552,7 @@ async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {
     let points = sql_points(start_ms, 500);
     let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
     let query = at_time(&plan.query_texts[0], EVALUATION_MS);
-    assert_eq!(served_sql(&app, &query).await, Ok(vec![(vec![], 100.0)]));
+    assert_eq!(served_sql(&app, &query, 0).await, Ok(vec![(vec![], 100.0)]));
     let moved = query.replace("21:00:00", "21:00:01");
     assert_ne!(moved, query);
     let refused = |request: Request<Body>| {
@@ -1593,11 +1643,20 @@ async fn clickhouse_sql_queries_answer_what_clickhouse_answers() {
     ))
     .await;
     let mut mismatches = Vec::new();
-    for (entry, query) in workload.query_workload.entries().zip(&plan.query_texts) {
+    for (index, (entry, query)) in workload
+        .query_workload
+        .entries()
+        .zip(&plan.query_texts)
+        .enumerate()
+    {
+        let value_at = sql_columns(&plan, index).value_at;
         let request = at_time(query, EVALUATION_MS);
-        let served = served_sql(&app, &request).await;
+        let served = served_sql(&app, &request, value_at).await;
         let clickhouse_query = request.replace("FROM cpu_usage", "FROM asap_sql_parity.cpu_usage");
-        let clickhouse = compared(query, tab_separated_rows(&run(clickhouse_query).await));
+        let clickhouse = compared(
+            query,
+            tab_separated_rows(&run(clickhouse_query).await, value_at),
+        );
         let served = served.map(|rows| compared(query, rows));
         let relative = match entry.requirements.accuracy.max_error {
             error if error > 0.0 => error,

@@ -7,7 +7,6 @@
 
 #![warn(unreachable_pub)]
 
-use std::collections::BTreeSet;
 use std::io::Write as _;
 
 use asap_query_engine::{
@@ -115,54 +114,35 @@ pub(crate) fn is_tab_separated(format: &str) -> bool {
         .any(|name| format.eq_ignore_ascii_case(name))
 }
 
-/// A result a TabSeparated body cannot hold (a range or a scalar).
+/// A result a TabSeparated body cannot hold: anything but a table.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("a ClickHouse response cannot hold a {0} result")]
+#[error("a ClickHouse response cannot hold {0} result")]
 pub(crate) struct UnsupportedResult(&'static str);
 
-/// `result` in ClickHouse's default format, TabSeparated: one line per row,
-/// values separated by tabs, with `\`, tab, newline, carriage return and
-/// NUL escaped. A table
-/// writes its rows; an instant vector one row per series: its label values
-/// (every label any series has, by name; empty where it has none), then its
-/// value.
+/// `result`, a table, in ClickHouse's default format, TabSeparated: one
+/// line per row, its cells in column order (the query engine answers a SQL
+/// query as a table whose columns are its output schema, in `SELECT`
+/// order) separated by tabs, with `\`, tab, newline, carriage return and
+/// NUL escaped.
 pub(crate) fn tab_separated(result: &QueryResult) -> Result<Vec<u8>, UnsupportedResult> {
+    let table = match result {
+        QueryResult::Table(table) => table,
+        QueryResult::Vector(_) => return Err(UnsupportedResult("an instant vector")),
+        QueryResult::Matrix(_) => return Err(UnsupportedResult("a range")),
+        QueryResult::Scalar(_) => return Err(UnsupportedResult("a scalar")),
+    };
     let mut body = Vec::new();
-    match result {
-        QueryResult::Table(table) => {
-            for row in &table.rows {
-                for (index, cell) in row.iter().enumerate() {
-                    if index > 0 {
-                        body.push(b'\t');
-                    }
-                    match cell {
-                        TableValue::String(text) => write_escaped(&mut body, text),
-                        TableValue::Float(value) => write_float(&mut body, *value),
-                    }
-                }
-                body.push(b'\n');
+    for row in &table.rows {
+        for (index, cell) in row.iter().enumerate() {
+            if index > 0 {
+                body.push(b'\t');
+            }
+            match cell {
+                TableValue::String(text) => write_escaped(&mut body, text),
+                TableValue::Float(value) => write_float(&mut body, *value),
             }
         }
-        QueryResult::Vector(vector) => {
-            let names: BTreeSet<&String> = vector
-                .series
-                .iter()
-                .flat_map(|series| series.labels.keys())
-                .collect();
-            for series in &vector.series {
-                for name in &names {
-                    write_escaped(
-                        &mut body,
-                        series.labels.get(*name).map_or("", String::as_str),
-                    );
-                    body.push(b'\t');
-                }
-                write_float(&mut body, series.value);
-                body.push(b'\n');
-            }
-        }
-        QueryResult::Matrix(_) => return Err(UnsupportedResult("range")),
-        QueryResult::Scalar(_) => return Err(UnsupportedResult("scalar")),
+        body.push(b'\n');
     }
     Ok(body)
 }
@@ -266,69 +246,65 @@ mod tests {
         assert_eq!(MissingQuery.to_string(), "missing parameter \"query\"");
     }
 
-    /// ASAPQuery's `test_format_success_response`: one row per series, its
-    /// label values then its value.
+    /// ASAPQuery's `test_format_success_response`: one line per row, its
+    /// cells in column order.
     #[test]
-    fn writes_an_instant_vector_as_rows() {
-        let series = |host: &str, value| InstantVectorElement {
-            labels: LabelSet::from([("hostname".to_string(), host.to_string())]),
-            value,
-        };
-        let result = QueryResult::Vector(InstantVector {
-            timestamp_ms: 1000,
-            series: vec![series("host1", 91.0), series("host2", 77.5)],
+    fn writes_a_table_as_rows() {
+        let row =
+            |host: &str, value| vec![TableValue::String(host.into()), TableValue::Float(value)];
+        let result = QueryResult::Table(Table {
+            columns: vec!["hostname".into(), "value".into()],
+            rows: vec![row("host1", 91.0), row("host2", 77.5)],
         });
         assert_eq!(tab_separated(&result).unwrap(), b"host1\t91\nhost2\t77.5\n");
     }
 
-    /// A table writes its rows in column order, with values escaped and
-    /// floats as ClickHouse writes them; a series lacking a label another
-    /// has gets an empty value there.
+    /// Cells are written in column order, whatever it is (an aggregate
+    /// first, labels not sorted by name), with values escaped, empty
+    /// strings kept as empty cells, and floats as ClickHouse writes them.
     #[test]
     fn writes_tables_and_escapes_values() {
         let table = QueryResult::Table(Table {
-            columns: vec!["job".into(), "p99".into()],
+            columns: vec!["p99".into(), "user".into(), "host".into()],
             rows: vec![
                 vec![
-                    TableValue::String("a\tb\\c\nd".into()),
                     TableValue::Float(0.25),
+                    TableValue::String("a\tb\\c\nd".into()),
+                    TableValue::String("".into()),
                 ],
-                vec![TableValue::String("e".into()), TableValue::Float(f64::NAN)],
                 vec![
-                    TableValue::String("f".into()),
+                    TableValue::Float(f64::NAN),
+                    TableValue::String("e".into()),
+                    TableValue::String("h".into()),
+                ],
+                vec![
                     TableValue::Float(f64::NEG_INFINITY),
+                    TableValue::String("".into()),
+                    TableValue::String("".into()),
                 ],
             ],
         });
         assert_eq!(
             tab_separated(&table).unwrap(),
-            b"a\\tb\\\\c\\nd\t0.25\ne\tnan\nf\t-inf\n"
+            b"0.25\ta\\tb\\\\c\\nd\t\nnan\te\th\n-inf\t\t\n"
         );
-        let labels = |pairs: &[(&str, &str)]| -> LabelSet {
-            pairs
-                .iter()
-                .map(|(n, v)| (n.to_string(), v.to_string()))
-                .collect()
-        };
-        let vector = QueryResult::Vector(InstantVector {
-            timestamp_ms: 0,
-            series: vec![
-                InstantVectorElement {
-                    labels: labels(&[("a", "1"), ("b", "2")]),
-                    value: 1.0,
-                },
-                InstantVectorElement {
-                    labels: labels(&[("b", "3")]),
-                    value: 2.0,
-                },
-            ],
-        });
-        assert_eq!(tab_separated(&vector).unwrap(), b"1\t2\t1\n\t3\t2\n");
     }
 
-    /// Ranges and scalars have no ClickHouse form (ASAPQuery answered 501).
+    /// Ranges and scalars have no ClickHouse form (ASAPQuery answered 501),
+    /// nor does an instant vector, whose labels carry no column order.
     #[test]
-    fn refuses_ranges_and_scalars() {
+    fn refuses_vectors_ranges_and_scalars() {
+        let vector = QueryResult::Vector(InstantVector {
+            timestamp_ms: 0,
+            series: vec![InstantVectorElement {
+                labels: LabelSet::from([("host".to_string(), "h".to_string())]),
+                value: 1.0,
+            }],
+        });
+        assert_eq!(
+            tab_separated(&vector).unwrap_err().to_string(),
+            "a ClickHouse response cannot hold an instant vector result"
+        );
         let range = QueryResult::Matrix(RangeVector { series: vec![] });
         assert_eq!(
             tab_separated(&range).unwrap_err().to_string(),

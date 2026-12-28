@@ -6,6 +6,9 @@
 //! label (read as `''`), `NOT IN`, and lists combined with other
 //! predicates.
 //!
+//! The answers' columns are the queries' `SELECT` lists, in their order,
+//! even for a group-by column no answer row has a value for.
+//!
 //! Every query is planned for a deployment that keeps raw samples, so it
 //! is answered from a raw scan, and asked on the ClickHouse route at the
 //! evaluation time.
@@ -184,30 +187,16 @@ fn at_evaluation(query: &str) -> String {
 /// evaluation time, answered from the plan: count per user (TabSeparated
 /// rows `user\tcount`).
 async fn per_user(app: &Router, query: &str) -> BTreeMap<String, f64> {
-    let request = Request::post("/clickhouse/query")
-        .body(Body::from(at_evaluation(query)))
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let execution = response
-        .headers()
-        .get(EXECUTION_HEADER)
-        .map(|value| value.to_str().unwrap().to_string());
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8(body.to_vec()).unwrap();
-    assert_eq!(status, StatusCode::OK, "{query}: {text}");
-    assert_eq!(execution.as_deref(), Some("plan"), "{query}");
-    let answer: BTreeMap<String, f64> = text
-        .lines()
-        .map(|line| {
-            let (user, count) = line
-                .rsplit_once('\t')
-                .unwrap_or_else(|| panic!("{query}: not `user\\tcount`: {text:?}"));
-            (user.to_string(), count.parse().unwrap())
+    let rows = answer_rows(app, query).await;
+    let answer: BTreeMap<String, f64> = rows
+        .iter()
+        .map(|row| match row.as_slice() {
+            [user, count] => (user.clone(), count.parse().unwrap()),
+            _ => panic!("{query}: not `user\\tcount`: {rows:?}"),
         })
         .collect();
     // A user answered twice would collapse into one entry.
-    assert_eq!(answer.len(), text.lines().count(), "{query}: {text:?}");
+    assert_eq!(answer.len(), rows.len(), "{query}: {rows:?}");
     answer
 }
 
@@ -302,10 +291,142 @@ fn value(host: &str, user: &str) -> f64 {
 /// `user IN ('')` keeps exactly the rows without a `user` label, whose
 /// group reads `''`: one row, with an empty `user` cell and its count.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "see #992"]
 async fn a_list_keeping_only_rows_without_the_label_keeps_its_column() {
     let filters: Vec<(String, Keep)> = vec![("user IN ('')".into(), |_, u| u.is_empty())];
     assert_exactly_kept(&filters).await;
+}
+
+/// The answer's columns are the query's `SELECT` list, in its order: not
+/// sorted by name (`user, host`), with the aggregate first
+/// (`COUNT(value), user`), and with a group-by column no answer row has a
+/// value for (`user` under `user IN ('')`, empty on every row), all planned
+/// in one workload.
+#[tokio::test(flavor = "multi_thread")]
+async fn columns_come_in_select_order() {
+    let window = "time BETWEEN DATEADD(s, -100, NOW()) AND NOW()";
+    // Each query, the rows it keeps, its group's label cells in `SELECT`
+    // order, and where its count goes among them.
+    type Group = fn(&str, &str) -> Vec<String>;
+    let cases: Vec<(String, Keep, Group, usize)> = vec![
+        (
+            format!(
+                "SELECT user, host, COUNT(value) FROM {TABLE} \
+                 WHERE {window} GROUP BY user, host"
+            ),
+            |_, _| true,
+            |host, user| vec![user.into(), host.into()],
+            2,
+        ),
+        (
+            format!("SELECT COUNT(value), user FROM {TABLE} WHERE {window} GROUP BY user"),
+            |_, _| true,
+            |_, user| vec![user.into()],
+            0,
+        ),
+        (
+            format!(
+                "SELECT host, user, COUNT(value) FROM {TABLE} \
+                 WHERE user IN ('') AND {window} GROUP BY host, user"
+            ),
+            |_, u| u.is_empty(),
+            |host, user| vec![host.into(), user.into()],
+            2,
+        ),
+    ];
+    let queries: Vec<String> = cases.iter().map(|case| case.0.clone()).collect();
+    let plan = planned(&queries);
+    let app = data_plane(&plan).await;
+    assert_eq!(plan.query_texts, queries);
+    for (query, keep, group, count_at) in &cases {
+        let mut counts: BTreeMap<Vec<String>, f64> = BTreeMap::new();
+        for (host, user, ts, _) in rows() {
+            if ts > EVALUATION_MS - 100_000 && ts <= EVALUATION_MS && keep(host, user) {
+                *counts.entry(group(host, user)).or_insert(0.0) += 1.0;
+            }
+        }
+        let mut expected: Vec<Vec<String>> = counts
+            .into_iter()
+            .map(|(mut cells, count)| {
+                cells.insert(*count_at, count.to_string());
+                cells
+            })
+            .collect();
+        let mut served = answer_rows(&app, query).await;
+        served.sort();
+        expected.sort();
+        assert_eq!(served, expected, "{query}");
+    }
+}
+
+/// The data plane's answer to `query` on `/clickhouse/query` at the
+/// evaluation time, answered from the plan: each TabSeparated row's cells.
+async fn answer_rows(app: &Router, query: &str) -> Vec<Vec<String>> {
+    let request = Request::post("/clickhouse/query")
+        .body(Body::from(at_evaluation(query)))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let execution = response
+        .headers()
+        .get(EXECUTION_HEADER)
+        .map(|value| value.to_str().unwrap().to_string());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{query}: {text}");
+    assert_eq!(execution.as_deref(), Some("plan"), "{query}");
+    text.lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect()
+}
+
+/// An alias and an expression in the `SELECT` list answer under their
+/// names' positions: `SELECT user AS u, COUNT(value) * 2 AS doubled`
+/// answers each user, then twice its count.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_alias_and_an_expression_answer_in_select_order() {
+    let query = format!(
+        "SELECT user AS u, COUNT(value) * 2 AS doubled FROM {TABLE} \
+         WHERE time BETWEEN DATEADD(s, -100, NOW()) AND NOW() GROUP BY user"
+    );
+    let plan = planned(std::slice::from_ref(&query));
+    let app = data_plane(&plan).await;
+    let mut expected: Vec<Vec<String>> = exact(|_, _| true)
+        .into_iter()
+        .map(|(user, count)| vec![user, (2.0 * count).to_string()])
+        .collect();
+    let mut served = answer_rows(&app, &query).await;
+    served.sort();
+    expected.sort();
+    assert_eq!(served, expected);
+}
+
+/// A query whose `SELECT` list has a column that is neither text nor its
+/// one value (`SELECT user, COUNT(value), SUM(value)`: the `Float64` sum is
+/// the value, the `Int64` count is neither) is not answered from the plan,
+/// which would drop that column: under `--no-forward` it is refused with
+/// why (with a ClickHouse server, forwarded to it).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_column_the_answer_rows_do_not_carry_is_not_answered_from_the_plan() {
+    let query = format!(
+        "SELECT user, COUNT(value), SUM(value) FROM {TABLE} \
+         WHERE time BETWEEN DATEADD(s, -100, NOW()) AND NOW() GROUP BY user"
+    );
+    let plan = planned(std::slice::from_ref(&query));
+    let app = data_plane(&plan).await;
+    let request = Request::post("/clickhouse/query")
+        .body(Body::from(at_evaluation(&query)))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let execution = response
+        .headers()
+        .get(EXECUTION_HEADER)
+        .map(|value| value.to_str().unwrap().to_string());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(execution.as_deref(), Some("refused"), "{status}: {text}");
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
+    assert!(text.contains("neither text nor the value column"), "{text}");
 }
 
 /// Plans one query per filter ([`query`]) together, answers each, and
