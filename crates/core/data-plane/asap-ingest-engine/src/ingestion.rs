@@ -53,7 +53,7 @@ use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::operator::parallel_execution::{
     carries_state_across_windows, computes_each_series_alone,
 };
-use asap_executor::planner::ir::schema::holds_order_sensitive_state;
+use asap_executor::planner::ir::schema::needs_consecutive_samples;
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
     ViewRetention,
@@ -223,7 +223,7 @@ struct RefreshGroupRun {
     /// For each of its views, the groups that read it.
     readers: Vec<Vec<usize>>,
     /// Its windows are computed again, not merged, when late samples come
-    /// ([`holds_order_sensitive_state`]).
+    /// ([`needs_consecutive_samples`]).
     recomputes: bool,
     /// Its runs scan raw samples, not only other groups' views.
     scans_raw: bool,
@@ -486,7 +486,7 @@ impl Ingestion {
             let recomputes = ids.iter().any(|&id| {
                 compiled
                     .output_schema(id as u64)
-                    .is_ok_and(|schema| holds_order_sensitive_state(&schema))
+                    .is_ok_and(|schema| needs_consecutive_samples(&schema))
             });
             // What the planner checked before building a task as samples
             // arrive, or splitting it by series, checked again on the
@@ -1828,7 +1828,7 @@ impl Precompute {
     ///   the window's: the window ends as if the samples had come on time
     ///   when every state's merge is a fold of its samples;
     /// - **computed again**: for a group whose states depend on the order
-    ///   of their samples ([`holds_order_sensitive_state`]), and every group reading a
+    ///   of their samples ([`needs_consecutive_samples`]), and every group reading a
     ///   window computed again, its run over the views as they now stand
     ///   and `raw_data`, which is then the raw data whole (late samples
     ///   included), replacing the window ([`ViewStore::replace_window`]).

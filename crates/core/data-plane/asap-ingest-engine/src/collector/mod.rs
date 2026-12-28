@@ -341,8 +341,7 @@ impl CollectorViews {
                     .snapshot_accumulator();
             // An order-sensitive state (a counter's, an instant rate's) is
             // not merged from collector partials.
-            if asap_executor::planner::ir::schema::holds_order_sensitive_state(&node.output_schema)
-            {
+            if asap_executor::planner::ir::schema::needs_consecutive_samples(&node.output_schema) {
                 return Err(fail(format!(
                     "its {summary_type:?} state depends on sample order"
                 )));
