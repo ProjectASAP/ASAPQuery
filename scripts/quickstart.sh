@@ -58,7 +58,7 @@ EOF
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 if [ ! -f "$ROOT/Cargo.toml" ] || [ ! -f "$ROOT/deployment/Dockerfile" ]; then
-  printf 'error: %s is not an ASAPQuery checkout\n' "$ROOT" >&2
+  printf 'error: %s is not an AsapDB checkout\n' "$ROOT" >&2
   exit 1
 fi
 STATE="$ROOT/.asapdb-quickstart"

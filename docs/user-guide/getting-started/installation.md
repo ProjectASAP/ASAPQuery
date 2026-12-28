@@ -14,7 +14,7 @@ mode, fill in `PROMETHEUS_URL`; otherwise delete that line.
 <!-- include: docs/_includes/prompts/install-check.txt -->
 ```text
 You are checking whether this machine can install and run AsapDB, from a
-checkout of github.com/ProjectASAP/ASAPQuery. Run only read-only checks:
+checkout of github.com/ProjectASAP/AsapDB. Run only read-only checks:
 do not install, build, start, stop, write or change anything, and do not
 use sudo. Collect only system facts: the OS, tool versions and locations,
 free disk and memory, listening ports and Prometheus's build info. Do not

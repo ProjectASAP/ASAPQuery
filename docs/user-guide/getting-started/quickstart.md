@@ -18,7 +18,7 @@ delete that line.
 <!-- include: docs/_includes/prompts/install-check.txt -->
 ```text
 You are checking whether this machine can install and run AsapDB, from a
-checkout of github.com/ProjectASAP/ASAPQuery. Run only read-only checks:
+checkout of github.com/ProjectASAP/AsapDB. Run only read-only checks:
 do not install, build, start, stop, write or change anything, and do not
 use sudo. Collect only system facts: the OS, tool versions and locations,
 free disk and memory, listening ports and Prometheus's build info. Do not
@@ -111,7 +111,7 @@ The work is split three ways:
 - **The read-only prompt** above, which your coding agent runs: it checks
   the machine and reports whether it can build and run AsapDB, without
   installing or changing anything.
-- **[`scripts/quickstart.sh`](https://github.com/ProjectASAP/ASAPQuery/blob/main/scripts/quickstart.sh)**,
+- **[`scripts/quickstart.sh`](https://github.com/ProjectASAP/AsapDB/blob/main/scripts/quickstart.sh)**,
   which you run yourself. It does the steps on this page (or the
   [Drop-in quickstart](drop-in-quickstart.md)'s), asking before each one,
   the same way every time ([The quickstart script](#the-quickstart-script)).
