@@ -18,8 +18,8 @@
 
 </div>
 
-AsapDB is the database for the agentic era. AsapDB intelligently uses data
-summaries to answer queries from agents. AsapDB delivers:
+AsapDB intelligently uses data summaries to answer queries from agents.
+AsapDB delivers:
 
 - 100x latency reduction for various complex aggregate queries such as quantiles
 - Lower CPU and memory usage during querying
