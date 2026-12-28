@@ -293,6 +293,71 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// SIGTERM while a range query is in flight: the servers stop only once the
+/// engine has drained, and the query workers only once the servers have
+/// answered, so the query still gets its full answer. Its request's last
+/// byte is sent only after the drain is logged, so it is still in flight
+/// when the drain ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_query_in_flight_at_sigterm_gets_its_full_answer() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Setup {
+        dir,
+        plan,
+        view_dir,
+        start_s,
+    } = setup("in-flight-range");
+    let log = dir.join("log");
+    let client = reqwest::Client::new();
+    let port = free_port();
+    let mut server = start(&plan, &view_dir, port, start_s, 400, 30, &log);
+    wait_ready(&client, port).await;
+    write_and_answer(&client, port, start_s).await;
+    // Steps the result cache does not hold (the answer above is at 60 s),
+    // so each runs on a query worker.
+    let form = format!(
+        "query={}&start={}&end={}&step=10",
+        form_urlencoded::byte_serialize(SUM.as_bytes()).collect::<String>(),
+        start_s + 30,
+        start_s + 50
+    );
+    let mut request = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let head = format!(
+        "POST /api/v1/query_range HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+        form.len()
+    );
+    let (form, last_byte) = form.as_bytes().split_at(form.len() - 1);
+    request.write_all(head.as_bytes()).await.unwrap();
+    request.write_all(form).await.unwrap();
+
+    sigterm(&server);
+    let started = Instant::now();
+    while !std::fs::read_to_string(&log)
+        .unwrap()
+        .contains("every refreshed window is written and synced")
+    {
+        assert!(started.elapsed() < Duration::from_secs(30), "no drain");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    request.write_all(last_byte).await.unwrap();
+    let mut response = String::new();
+    request.read_to_string(&mut response).await.unwrap();
+    let status = wait_exit(&mut server, Duration::from_secs(30));
+    assert!(status.success(), "{status}");
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{response}");
+    let body: Value = serde_json::from_str(body).unwrap();
+    let series = body["data"]["result"].as_array().unwrap();
+    assert_eq!(series.len(), 2, "{body}");
+    for one in series {
+        assert_eq!(one["values"].as_array().unwrap().len(), 3, "{body}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// When the queued windows cannot be written within the shutdown timeout,
 /// the binary still stops its servers, says the windows are lost and exits
 /// 1.

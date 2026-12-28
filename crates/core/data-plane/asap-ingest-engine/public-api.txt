@@ -42,7 +42,7 @@ pub struct asap_ingest_engine::EngineThreads
 impl asap_ingest_engine::EngineThreads
 pub fn asap_ingest_engine::EngineThreads::handle(&self) -> &asap_ingest_engine::InstalledPrecompute
 pub fn asap_ingest_engine::EngineThreads::stop(&self)
-pub fn asap_ingest_engine::EngineThreads::stop_and_wait(self, core::time::Duration) -> bool
+pub fn asap_ingest_engine::EngineThreads::stop_and_wait(&self, core::time::Duration) -> bool
 impl core::ops::drop::Drop for asap_ingest_engine::EngineThreads
 pub fn asap_ingest_engine::EngineThreads::drop(&mut self)
 pub struct asap_ingest_engine::IngestEngine
@@ -115,15 +115,19 @@ pub asap_ingest_engine::RawForwardOptions::timeout: core::time::Duration
 pub asap_ingest_engine::RawForwardOptions::url: alloc::string::String
 impl asap_ingest_engine::RawForwardOptions
 pub fn asap_ingest_engine::RawForwardOptions::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct asap_ingest_engine::RawForwardThread
+impl asap_ingest_engine::RawForwardThread
+pub fn asap_ingest_engine::RawForwardThread::handle(&self) -> &asap_ingest_engine::RawForwarder
+pub fn asap_ingest_engine::RawForwardThread::start(asap_ingest_engine::RawForwardOptions) -> core::io::error::Result<Self>
+pub fn asap_ingest_engine::RawForwardThread::stop_and_wait(self, core::time::Duration) -> bool
+impl core::ops::drop::Drop for asap_ingest_engine::RawForwardThread
+pub fn asap_ingest_engine::RawForwardThread::drop(&mut self)
 pub struct asap_ingest_engine::RawForwarder
 impl asap_ingest_engine::RawForwarder
 pub fn asap_ingest_engine::RawForwarder::render(&self, &mut alloc::string::String)
 pub fn asap_ingest_engine::RawForwarder::reserve(&self, u64) -> core::option::Option<asap_ingest_engine::Reservation<'_>>
-pub fn asap_ingest_engine::RawForwarder::start(asap_ingest_engine::RawForwardOptions) -> core::io::error::Result<Self>
 pub fn asap_ingest_engine::RawForwarder::status(&self) -> serde_json::value::Value
 pub fn asap_ingest_engine::RawForwarder::url(&self) -> &str
-impl core::ops::drop::Drop for asap_ingest_engine::RawForwarder
-pub fn asap_ingest_engine::RawForwarder::drop(&mut self)
 pub struct asap_ingest_engine::Reservation<'a>
 impl asap_ingest_engine::Reservation<'_>
 pub fn asap_ingest_engine::Reservation<'_>::commit(self, bytes::bytes::Bytes)

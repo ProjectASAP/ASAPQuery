@@ -1,10 +1,12 @@
-//! The engine's lifecycle invariant (developer-guide/invariants.md): its
-//! long-lived threads have exactly one owner, the `DataPlane`, and the
-//! owner stops them. Dropping the data plane ends its engine's threads even
-//! while the routes and cloned handles are still alive; stopping and
-//! waiting leaves every committed window on disk, so the view directory
-//! can be removed. Alone in its test binary, so the only engine threads in
-//! the process are the ones it starts.
+//! The data plane's lifecycle invariant (developer-guide/invariants.md):
+//! its long-lived thread groups (the engine's threads, the `query-N`
+//! workers and the `raw-forward` thread) have exactly one owner, the
+//! `DataPlane`, and the owner stops them. Dropping the data plane ends
+//! them even while the routes and cloned handles are still alive;
+//! stopping and waiting leaves every committed window on disk, so the view
+//! directory can be removed, and returns only once the query workers and
+//! the forwarder have exited. Alone in its test binary, so the only such
+//! threads in the process are the ones it starts.
 #![cfg(target_os = "linux")]
 
 use std::sync::{Mutex, MutexGuard};
@@ -13,7 +15,7 @@ use std::time::{Duration, Instant};
 use asap_data_plane_server::engine::{EngineOptions, PrecomputeMode};
 use asap_data_plane_server::planning::test_support::one_query_plan;
 use asap_data_plane_server::{router, DataPlane};
-use asap_ingest_engine::{IngestError, IngestionOptions, WallClock};
+use asap_ingest_engine::{IngestError, IngestionOptions, RawForwardOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -29,25 +31,50 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// This process's threads whose name starts with one of `prefixes`.
+fn threads_named(prefixes: &[&str]) -> usize {
+    std::fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
+        .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+        .count()
+}
+
 /// This process's threads that belong to an engine: the ingest
 /// coordinator and shards, `raw-compress`, precompute, persist and the
 /// view-cache monitor.
 fn engine_threads() -> usize {
-    std::fs::read_dir("/proc/self/task")
-        .unwrap()
-        .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
-        .filter(|name| {
-            [
-                "ingest",
-                "raw-compress",
-                "precompute",
-                "persist",
-                "view-cache",
-            ]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-        })
-        .count()
+    threads_named(&[
+        "ingest",
+        "raw-compress",
+        "precompute",
+        "persist",
+        "view-cache",
+    ])
+}
+
+/// The `query-N` workers running in this process.
+fn query_workers() -> usize {
+    threads_named(&["query-"])
+}
+
+/// The `raw-forward` threads running in this process.
+fn forwarders() -> usize {
+    threads_named(&["raw-forward"])
+}
+
+/// `count()` once two reads 50 ms apart agree: a new thread sets its name
+/// itself after it starts, so a count right after a spawn can miss it.
+fn settled(count: impl Fn() -> usize) -> usize {
+    let mut last = count();
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = count();
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
 }
 
 /// Whether the engine threads are gone within `timeout`.
@@ -248,4 +275,122 @@ fn stop_and_wait_writes_the_backlog_and_closes_the_view_files() {
     dir.close().unwrap();
     std::thread::sleep(Duration::from_millis(200));
     assert!(!path.exists(), "{} recreated", path.display());
+}
+
+/// Asserts that [`QUERY`] at `time_s` is answered (200) within `timeout`:
+/// the windows a write closes are committed after it is acknowledged.
+fn answered_within(
+    runtime: &tokio::runtime::Runtime,
+    app: &axum::Router,
+    time_s: i64,
+    timeout: Duration,
+) {
+    let start = Instant::now();
+    loop {
+        let (status, body) = answer(runtime, app, time_s);
+        if status == StatusCode::OK {
+            return;
+        }
+        assert!(start.elapsed() < timeout, "{status}: {body}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A data plane with one planned query, no view directory, forwarding
+/// every accepted Remote Write body to a raw store that refuses
+/// connections, so the forwarder keeps retrying.
+fn forwarding_data_plane() -> DataPlane {
+    let plan = one_query_plan(QUERY, false);
+    let options = EngineOptions {
+        clock: WallClock::stopped(),
+        ingestion: IngestionOptions {
+            allowed_lateness_ms: 0,
+            stream_start_ms: Some(0),
+            ..IngestionOptions::default()
+        },
+        ..EngineOptions::default()
+    };
+    DataPlane::with_options(
+        serde_json::to_string(&plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .unwrap()
+    .with_raw_forward(RawForwardOptions::new("http://127.0.0.1:1"))
+    .unwrap()
+}
+
+/// After `stop_and_wait` returns true, no `query-*` or `raw-forward`
+/// thread is alive, although the routes, an engine handle and a forwarder
+/// handle still are, and the forwarder was retrying a body. A query that
+/// needs a worker, through the held routes, is then refused rather than
+/// left waiting.
+#[test]
+fn stop_and_wait_ends_the_query_workers_and_the_forwarder_while_handles_live() {
+    let _serial = one_at_a_time();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let state = forwarding_data_plane();
+    let app = router(&state);
+    let engine = state.engine.clone();
+    let forwarder = state.raw_forward.clone();
+    assert!(settled(query_workers) > 0);
+    assert_eq!(settled(forwarders), 1);
+    write(&runtime, &app, 0, 25);
+    answered_within(&runtime, &app, 20, Duration::from_secs(5));
+
+    assert!(state.stop_and_wait(Duration::from_secs(10)));
+    assert_eq!(query_workers(), 0);
+    assert_eq!(forwarders(), 0);
+    // At 10 s, which the result cache does not hold, so it needs a worker.
+    // Asked of the query engine: the routes would forward the failed query.
+    let refused = runtime.block_on(engine.query_engine().instant(QUERY, 10_000));
+    let reason = format!("{:?}", refused.err());
+    assert!(
+        reason.contains("the data plane that owns the query workers was dropped"),
+        "{reason}"
+    );
+    drop((app, engine, forwarder));
+}
+
+/// Dropping a handle (the routes, an engine handle, the query engine, a
+/// forwarder handle) stops no thread group: the query workers, the
+/// forwarder and the engine keep running and serving. Dropping the owner
+/// stops all three, even while a second router is still held.
+#[test]
+fn dropping_a_handle_never_stops_a_thread_group() {
+    let _serial = one_at_a_time();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let state = forwarding_data_plane();
+    let (workers, engine) = (settled(query_workers), settled(engine_threads));
+    assert!(workers > 0 && engine > 0);
+    assert_eq!(settled(forwarders), 1);
+    let app = router(&state);
+    write(&runtime, &app, 0, 25);
+    drop((
+        app,
+        state.engine.clone(),
+        state.engine.query_engine().clone(),
+        state.raw_forward.clone(),
+    ));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(query_workers(), workers);
+    assert_eq!(forwarders(), 1);
+    assert_eq!(engine_threads(), engine);
+    let app = router(&state);
+    answered_within(&runtime, &app, 20, Duration::from_secs(5));
+    write(&runtime, &app, 25, 30);
+
+    drop(state);
+    let ended = Instant::now();
+    while query_workers() + forwarders() + engine_threads() > 0 {
+        assert!(
+            ended.elapsed() < Duration::from_secs(5),
+            "{} query workers, {} forwarders, {} engine threads left",
+            query_workers(),
+            forwarders(),
+            engine_threads()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(app);
 }

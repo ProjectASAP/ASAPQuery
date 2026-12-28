@@ -17,7 +17,7 @@ use asap_storage_engine::Snapshots;
 use crate::QueryTimeResults;
 
 use crate::result_cache::ResultCache;
-use crate::workers::InstalledQueries;
+use crate::workers::{InstalledQueries, QueryThreads};
 use crate::CompiledQueries;
 
 /// How the query engine compiles and runs the plan's queries. How many
@@ -115,7 +115,7 @@ impl ExecutorQueryEngine {
         Ok(compiled)
     }
 
-    fn start(&self, plan: &InstalledPlan) -> anyhow::Result<InstalledQueries> {
+    fn start(&self, plan: &InstalledPlan) -> anyhow::Result<(InstalledQueries, QueryThreads)> {
         let compiled = self.compile(plan)?;
         Ok(InstalledQueries::start(
             plan.id,
@@ -202,16 +202,17 @@ impl ExecutorQueryEngine {
         }
     }
 
-    /// Compiles `plan`'s queries and starts the workers. v1 installs one
-    /// plan: a second is refused and the first stays.
-    pub(crate) fn install(&self, plan: InstalledPlan) -> Result<(), InstallError> {
+    /// Compiles `plan`'s queries and starts the workers, and returns their
+    /// owner. v1 installs one plan: a second is refused and the first
+    /// stays.
+    pub(crate) fn install(&self, plan: InstalledPlan) -> Result<QueryThreads, InstallError> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         self.refuse_a_second_plan()?;
-        let workers = self
+        let (workers, threads) = self
             .start(&plan)
             .map_err(|error| InstallError::new(format!("{error:#}")))?;
         let _ = self.installed.set(workers);
-        Ok(())
+        Ok(threads)
     }
 }
 
@@ -306,7 +307,7 @@ mod tests {
             plan: plan.clone(),
             parallelism: parallelism.clone(),
         };
-        assert_eq!(engine.install(installed(1)), Ok(()));
+        let threads = engine.install(installed(1)).unwrap();
         assert!(engine.install(installed(2)).is_err());
         // The query's measurements are found by its text, trimmed.
         let compiled = engine.installed().unwrap().compiled();
@@ -349,6 +350,26 @@ mod tests {
             "{}",
             refused.message
         );
+        // Only the owner stops the workers. A query sent to them before the
+        // stop is still answered; one sent after it, through the handle the
+        // engine holds, gets an error instead of waiting.
+        let handle = engine.installed().unwrap().clone();
+        let planned = source(1);
+        let queued = engine.execute(&planned, &instant);
+        tokio::pin!(queued);
+        // The first poll sends the query to the workers.
+        let _ = futures::poll!(queued.as_mut());
+        assert!(threads.stop_and_wait(std::time::Duration::from_secs(5)));
+        assert_eq!(queued.await, Ok(EngineQueryResult::NotReady));
+        let stopped = engine.execute(&source(1), &instant).await.unwrap_err();
+        assert!(
+            stopped
+                .message
+                .contains("the data plane that owns the query workers was dropped"),
+            "{}",
+            stopped.message
+        );
+        drop(handle);
     }
 
     /// An engine with no plan, with the result cache off.
@@ -404,7 +425,7 @@ mod tests {
         installed.parallelism.query.range_steps_in_flight = 2;
         let shared = installed.parallelism.query.tasks[0].output;
         let sharing_on = engine();
-        sharing_on.install(installed).unwrap();
+        let _on = sharing_on.install(installed).unwrap();
         let queries = sharing_on.installed().unwrap();
         assert_eq!((queries.workers(), queries.range_steps_in_flight()), (3, 2));
         assert_eq!(
@@ -417,7 +438,7 @@ mod tests {
             ..sharing
         };
         let sharing_off = engine();
-        sharing_off.install(example1(&off)).unwrap();
+        let _off = sharing_off.install(example1(&off)).unwrap();
         let queries = sharing_off.installed().unwrap();
         assert!(queries.compiled().shared_nodes().is_empty());
         assert_eq!((queries.workers(), queries.range_steps_in_flight()), (1, 1));
@@ -516,7 +537,7 @@ mod tests {
             let installing = std::panic::AssertUnwindSafe(|| engine().install(installed));
             match std::panic::catch_unwind(installing) {
                 Err(_) => wrong.push(format!("{case}: the install panicked")),
-                Ok(Ok(())) => wrong.push(format!("{case}: installed")),
+                Ok(Ok(_)) => wrong.push(format!("{case}: installed")),
                 Ok(Err(error)) if !error.message.contains(refusal) => {
                     wrong.push(format!("{case}: refused for another reason: {error}"))
                 }

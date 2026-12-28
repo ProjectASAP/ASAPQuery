@@ -562,10 +562,11 @@ pub struct EngineThreads {
     handle: InstalledPrecompute,
     /// Gets `()` when the precompute thread exits having committed every
     /// window queued and the persist threads wrote and synced each; is
-    /// disconnected without it when the thread failed or panicked. In a
-    /// mutex only so that the owner is `Sync`, as the data plane holding it
-    /// is shared by reference across threads.
-    precompute_exited: Mutex<Receiver<()>>,
+    /// disconnected without it when the thread failed or panicked. `None`
+    /// once [`Self::stop_and_wait`] has got the `()`. In a mutex so that the
+    /// owner is `Sync`, as the data plane holding it is shared by reference
+    /// across threads.
+    precompute_exited: Mutex<Option<Receiver<()>>>,
 }
 
 impl EngineThreads {
@@ -597,14 +598,21 @@ impl EngineThreads {
     /// It does not wait for every thread: the ingest coordinator, the
     /// shards, `raw-compress`, the precompute workers and the view-cache
     /// monitor exit on their own shortly after (none of them writes the
-    /// view directory). It takes the owner, so it runs once.
-    pub fn stop_and_wait(self, timeout: std::time::Duration) -> bool {
+    /// view directory). Once it has returned true, it returns true at once.
+    pub fn stop_and_wait(&self, timeout: std::time::Duration) -> bool {
         self.handle.stop();
-        let exited = self
+        let mut precompute_exited = self
             .precompute_exited
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        exited.recv_timeout(timeout).is_ok()
+        let Some(exited) = precompute_exited.as_ref() else {
+            return true;
+        };
+        let clean_exit = exited.recv_timeout(timeout).is_ok();
+        if clean_exit {
+            *precompute_exited = None;
+        }
+        clean_exit
     }
 }
 
@@ -916,7 +924,7 @@ impl InstalledPrecompute {
         };
         Ok(EngineThreads {
             handle,
-            precompute_exited: Mutex::new(precompute_exited),
+            precompute_exited: Mutex::new(Some(precompute_exited)),
         })
     }
 

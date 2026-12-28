@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
-use asap_ingest_engine::RawForwardOptions;
 use asap_ingest_engine::{IngestionOptions, WallClock};
+use asap_ingest_engine::{RawForwardOptions, RawForwardThread, RawForwarder};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
 use axum::body::{Body, Bytes};
@@ -551,4 +551,149 @@ async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
     })
     .await;
     assert_eq!(raw.accepted.lock().unwrap()[0], Bytes::from(sent));
+}
+
+/// Queues each of `bodies` on `forwarder`, as the Remote Write route does.
+fn queue(forwarder: &RawForwarder, bodies: &[Vec<u8>]) {
+    for body in bodies {
+        forwarder
+            .reserve(body.len() as u64)
+            .expect("room in the queue")
+            .commit(Bytes::from(body.clone()));
+    }
+}
+
+/// Stopping the forwarder delivers the bodies still queued: with the
+/// raw store holding the first request (one delivery at a time), two more
+/// wait in the queue; once the store answers again, the stop delivers all
+/// three before it returns.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_delivers_the_queued_bodies() {
+    let (raw, url) = mock(Answer::Hang).await;
+    let mut options = forward_to(&url);
+    options.concurrency = 1;
+    let thread = RawForwardThread::start(options).unwrap();
+    let forwarder = thread.handle().clone();
+    let bodies = [body(1..=10), body(11..=20), body(21..=30)];
+    queue(&forwarder, &bodies);
+    wait_for("the first body in flight", || {
+        raw.writes.lock().unwrap().len() == 1
+    })
+    .await;
+    let stopped =
+        tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(10)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    *raw.answer.lock().unwrap() = Answer::Accept;
+    raw.release.notify_one();
+    assert!(stopped.await.unwrap());
+    let accepted: Vec<Bytes> = bodies.into_iter().map(Bytes::from).collect();
+    assert_eq!(raw.accepted.lock().unwrap().clone(), accepted);
+    assert_eq!(forwarder.status()["queued_bytes"], 0);
+    assert_eq!(forwarder.status()["abandoned_requests"], 0);
+}
+
+/// Stopping is bounded by its timeout even when the raw store accepts
+/// connections and never answers: the bodies queued and in flight are
+/// abandoned, counted, and no longer counted as queued.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_abandons_what_a_silent_raw_store_holds_at_the_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let held = tokio::spawn(async move {
+        let mut connections = Vec::new();
+        loop {
+            connections.push(listener.accept().await.unwrap().0);
+        }
+    });
+    let mut options = RawForwardOptions::new(&url);
+    options.concurrency = 1;
+    let thread = RawForwardThread::start(options).unwrap();
+    let forwarder = thread.handle().clone();
+    let bodies = [body(1..=10), body(11..=20)];
+    queue(&forwarder, &bodies);
+    let started = Instant::now();
+    let stopped =
+        tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_millis(500)))
+            .await
+            .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(stopped);
+    let status = forwarder.status();
+    assert_eq!(status["abandoned_requests"], 2, "{status}");
+    let bytes: usize = bodies.iter().map(Vec::len).sum();
+    assert_eq!(status["abandoned_bytes"], bytes, "{status}");
+    assert_eq!(status["queued_bytes"], 0, "{status}");
+    assert_eq!(status["queued_requests"], 0, "{status}");
+    held.abort();
+}
+
+/// Once its owner has stopped the forwarder, a handle takes no more
+/// bodies: they would never be delivered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_forwarder_takes_no_bodies() {
+    let (_raw, url) = mock(Answer::Accept).await;
+    let thread = RawForwardThread::start(forward_to(&url)).unwrap();
+    let forwarder = thread.handle().clone();
+    let started = Instant::now();
+    assert!(
+        tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(5)))
+            .await
+            .unwrap()
+    );
+    // The idle workers wake at the stop; without that wake-up the stop
+    // waits for its deadline, about 5 s.
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(forwarder.reserve(10).is_none());
+}
+
+/// A stop ends a worker's retry backoff: with one delivery at a time and
+/// the raw store refusing every body with 503, the worker is sleeping
+/// 3.2 s between attempts on the first body when the stop arrives with a
+/// 1 s timeout. It tries that body once more and each queued body once
+/// before the deadline, instead of sleeping through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_the_retry_backoff_and_tries_the_queued_bodies() {
+    let (raw, url) = mock(Answer::Fail(StatusCode::SERVICE_UNAVAILABLE, usize::MAX)).await;
+    let mut options = forward_to(&url);
+    options.concurrency = 1;
+    let thread = RawForwardThread::start(options).unwrap();
+    let forwarder = thread.handle().clone();
+    let bodies = [body(1..=10), body(11..=20), body(21..=30)];
+    queue(&forwarder, &bodies);
+    // The sixth failure starts the sixth backoff: 100 ms doubled five
+    // times, 3.2 s.
+    wait_for("six failed attempts", || {
+        forwarder.status()["retried_attempts"].as_u64() >= Some(6)
+    })
+    .await;
+    let attempts_before_stop = raw.writes.lock().unwrap().len();
+    assert_eq!(attempts_before_stop, 6);
+    let started = Instant::now();
+    let stopped = tokio::task::spawn_blocking(move || thread.stop_and_wait(Duration::from_secs(1)))
+        .await
+        .unwrap();
+    assert!(stopped);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    let tried: Vec<Bytes> = raw.writes.lock().unwrap()[attempts_before_stop..]
+        .iter()
+        .map(|(body, _)| body.clone())
+        .collect();
+    let expected: Vec<Bytes> = bodies.iter().cloned().map(Bytes::from).collect();
+    assert_eq!(tried, expected);
+    let status = forwarder.status();
+    assert_eq!(status["abandoned_requests"], 3, "{status}");
+    assert_eq!(status["queued_bytes"], 0, "{status}");
+    assert_eq!(status["queued_requests"], 0, "{status}");
 }

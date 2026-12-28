@@ -22,7 +22,7 @@ use crate::{Decoder, Limits, RemoteWriteError};
 struct WriteState {
     ingest: InstalledPrecompute,
     limits: Limits,
-    raw_forward: Option<Arc<RawForwarder>>,
+    raw_forward: Option<RawForwarder>,
 }
 
 /// `POST /api/v1/write` over `ingest`, bodies over
@@ -31,7 +31,7 @@ struct WriteState {
 pub fn router(
     ingest: InstalledPrecompute,
     limits: Limits,
-    raw_forward: Option<Arc<RawForwarder>>,
+    raw_forward: Option<RawForwarder>,
 ) -> Router {
     // axum refuses bodies over 2 MB by default; Remote Write allows up to
     // `max_compressed_bytes` and answers larger bodies with 413.
@@ -73,7 +73,7 @@ async fn write(State(state): State<Arc<WriteState>>, body: Bytes) -> Response {
                     None => {
                         return (
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "the raw store's forward queue is full",
+                            "the raw store's forward queue is full or has stopped",
                         )
                             .into_response()
                     }

@@ -164,12 +164,13 @@ pub asap_data_plane_server::DataPlane::engine: asap_data_plane_server::engine::E
 pub asap_data_plane_server::DataPlane::limits: asap_ingest_prometheus_remote_write::Limits
 pub asap_data_plane_server::DataPlane::otlp_label_options: asap_ingest_otlp::LabelOptions
 pub asap_data_plane_server::DataPlane::queries: alloc::vec::Vec<alloc::string::String>
-pub asap_data_plane_server::DataPlane::raw_forward: core::option::Option<alloc::rcs::arc::Arc<asap_ingest_engine::raw_forward::RawForwarder>>
+pub asap_data_plane_server::DataPlane::raw_forward: core::option::Option<asap_ingest_engine::raw_forward::RawForwarder>
 impl asap_data_plane_server::DataPlane
 pub fn asap_data_plane_server::DataPlane::new(alloc::string::String, alloc::string::String, u64) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::otlp_limits(&self) -> asap_ingest_otlp::Limits
 pub fn asap_data_plane_server::DataPlane::stop(&self)
 pub fn asap_data_plane_server::DataPlane::stop_and_wait(self, core::time::Duration) -> bool
+pub fn asap_data_plane_server::DataPlane::wait_for_engine(&self, core::time::Duration) -> bool
 pub fn asap_data_plane_server::DataPlane::with_clickhouse_fallback(self, asap_query_clickhouse_http::fallback::ClickHouseHttpFallback) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::with_forward_timeout(self, core::time::Duration) -> Self
 pub fn asap_data_plane_server::DataPlane::with_options(alloc::string::String, alloc::string::String, asap_data_plane_server::engine::EngineOptions) -> anyhow::Result<Self>
