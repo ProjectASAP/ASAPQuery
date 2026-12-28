@@ -147,7 +147,7 @@ impl ViewStore {
 }
 ```
 
-From ASAPPlanner's `crates/types/src/plan/materialized_view/mod.rs` today
+From the planner types crate, `crates/core/planner/asap-types/src/plan/materialized_view/mod.rs`, today
 (comments shortened):
 
 ```rust
