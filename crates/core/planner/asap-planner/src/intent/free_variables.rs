@@ -30,8 +30,8 @@ use asap_types::workload::{
 };
 
 use super::{
-    binds_heaviest_values, named_alternative, program_language, promql_lowering_workload,
-    repeating_entry, unique_column, IntentError, IntentPlanningOptions, IntentRound,
+    binds_heaviest_values, column_position_by_name, named_alternative, program_language,
+    promql_lowering_workload, repeating_entry, IntentError, IntentPlanningOptions, IntentRound,
     IntentRoundQuery,
 };
 use crate::{PlanError, SqlCatalog};
@@ -354,7 +354,7 @@ pub async fn lower_intents_with_free_variables(
                         _ if promql => label_columns.get(select_position).copied(),
                         // The plan's columns are its select list's, with
                         // their names.
-                        Some(name) => unique_column(&with_parameters, &name),
+                        Some(name) => column_position_by_name(&with_parameters, &name),
                         // An unnamed item is bound only when it is the one
                         // column of a one-item select list (`SELECT max(x)`).
                         None => (names.len() == 1 && fields.len() == 1).then_some(0),

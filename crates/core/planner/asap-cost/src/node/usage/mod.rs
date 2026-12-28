@@ -53,7 +53,7 @@ use asap_types::ir::operator::{
 };
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarExpr};
-use asap_types::ir::schema::{ColumnId, Field, FieldDataType, Schema};
+use asap_types::ir::schema::{topk, ColumnId, Field, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload as Payload,
@@ -914,22 +914,6 @@ pub struct CachedViewWindows {
     /// one), all on disk; its disk also holds the file slack
     /// (`ViewWindowCache::file_span_ms`, `retention_margin_ms`).
     pub retained: u64,
-}
-
-/// The rows a top-k over `partitions` partitions outputs: k per partition
-/// (an upper bound when a partition holds fewer than k items). The one
-/// rule for every candidate of a top-k's memo group, the exact
-/// `Aggregate([TopK])` and the heavy-hitter `SummaryEstimate` readout
-/// alike. Stage 3 costs a consumer over the most rows any candidate of its
-/// input group outputs; through an operator that passes rows on (a
-/// `Project`), that is the top-k group's most, which `plan_cost` charges
-/// only when every candidate outputs the same rows. Example: `count(topk(2,
-/// sum by (job) (m)))` counts 2 rows, read from the exact top-k or from
-/// the heavy-hitter readout.
-fn top_k_rows(partitions: u64, k: u64) -> Result<u64, AnalyticalCostError> {
-    partitions
-        .checked_mul(k)
-        .ok_or(AnalyticalCostError::Overflow)
 }
 
 /// The time between two outputs of a node running `payload` that keeps
@@ -2134,12 +2118,21 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 let keys = grouping_key_count(reduction.expect_value());
                 // One accumulator per group; a top-k outputs its ranked
                 // rows, k per group, as the heavy-hitter readout of the same
-                // group does ([`top_k_rows`]).
+                // group does ([`topk::output_rows`]). The one rule for every
+                // candidate of a top-k's memo group: Stage 3 costs a consumer
+                // over the most rows any candidate of its input group
+                // outputs; through an operator that passes rows on (a
+                // `Project`), that is the top-k group's most, which
+                // `plan_cost` charges only when every candidate outputs the
+                // same rows. Example: `count(topk(2, sum by (job) (m)))`
+                // counts 2 rows, read from the exact top-k or from the
+                // heavy-hitter readout.
                 let groups_edge = edge(group_count)?;
                 let out = match measures.as_slice() {
-                    [Slot::Value(AggIntent::TopK { k: Slot::Value(k) })] => {
-                        edge(top_k_rows(group_count, *k as u64)?)?
-                    }
+                    [Slot::Value(AggIntent::TopK { k: Slot::Value(k) })] => edge(
+                        topk::output_rows(group_count, *k as u64)
+                            .ok_or(AnalyticalCostError::Overflow)?,
+                    )?,
                     _ => groups_edge,
                 };
                 let held = input.rows.div_ceil(group_count.max(1));
@@ -3256,8 +3249,11 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
                 | SketchStatistic::PartialKeySum { .. }
                 | SketchStatistic::Sample => 1,
             };
-            // One state per group: a top-k readout outputs `top_k_rows`.
-            let out = edge(top_k_rows(input.rows, per_group)?)?;
+            // One state per group: a top-k readout outputs
+            // `topk::output_rows`, as the exact top-k does.
+            let out = edge(
+                topk::output_rows(input.rows, per_group).ok_or(AnalyticalCostError::Overflow)?,
+            )?;
             (
                 out,
                 Ok(charged(

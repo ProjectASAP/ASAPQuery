@@ -66,7 +66,7 @@ pub(crate) fn canonicalize(
     canon(
         &root,
         &mut NodeToCanonicalNodeCache::new(),
-        &read_by_position(&root),
+        &nodes_read_by_position(&root),
     )
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn canonicalize(
 /// ranking over an open label set, applies only to a node outside this
 /// set: rewritten under a positional reader, a column index would name
 /// another column.
-fn read_by_position(root: &Rc<OperatorNode>) -> HashSet<*const OperatorNode> {
+fn nodes_read_by_position(root: &Rc<OperatorNode>) -> HashSet<*const OperatorNode> {
     let nodes = OperatorNode::reachable(root);
     let is_concat = |node: &OperatorNode| matches!(node.non_asap(), Some(NonASAPOp::Concat { .. }));
     let mut read: HashSet<*const OperatorNode> = nodes
@@ -106,10 +106,20 @@ fn read_by_position(root: &Rc<OperatorNode>) -> HashSet<*const OperatorNode> {
 /// it from callers.
 type NodeToCanonicalNodeCache = HashMap<*const OperatorNode, Rc<OperatorNode>>;
 
+/// How the consumers of a node read its columns.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ColumnAccess {
+    /// A consumer reads this node's columns by index, so a rewrite must keep
+    /// them and their order.
+    ByPosition,
+    /// Consumers read this node's columns by name.
+    ByName,
+}
+
 fn canon(
     node: &Rc<OperatorNode>,
     cache: &mut NodeToCanonicalNodeCache,
-    read_by_position: &HashSet<*const OperatorNode>,
+    nodes_read_by_position: &HashSet<*const OperatorNode>,
 ) -> Result<Rc<OperatorNode>, SchemaDerivationError> {
     if let Some(done) = cache.get(&Rc::as_ptr(node)) {
         return Ok(Rc::clone(done));
@@ -121,7 +131,7 @@ fn canon(
     let mut rebuilt: Vec<(*const OperatorNode, Rc<OperatorNode>)> = Vec::new();
     let mut changed = false;
     for child in node.operator.children() {
-        let new = canon(child, cache, read_by_position)?;
+        let new = canon(child, cache, nodes_read_by_position)?;
         changed |= !Rc::ptr_eq(&new, child);
         rebuilt.push((Rc::as_ptr(child), new));
     }
@@ -137,8 +147,12 @@ fn canon(
         Rc::clone(node)
     };
 
-    let read_by_position_here = read_by_position.contains(&Rc::as_ptr(node));
-    let current = apply_local_rules(current, read_by_position_here, cache, read_by_position)?;
+    let consumer_reads = if nodes_read_by_position.contains(&Rc::as_ptr(node)) {
+        ColumnAccess::ByPosition
+    } else {
+        ColumnAccess::ByName
+    };
+    let current = apply_local_rules(current, consumer_reads, cache, nodes_read_by_position)?;
 
     cache.insert(Rc::as_ptr(node), Rc::clone(&current));
     Ok(current)
@@ -150,21 +164,21 @@ fn canon(
 /// `Limit{Sort}` idiom or one subquery conjunct, so the loop terminates.
 /// Every rule keeps the node's columns (names, types and order), but for
 /// promoting a ranking over an open label set, which applies only when
-/// nothing reads the node by position (`read_by_position_here` false).
+/// its consumers read it by name (`consumer_reads` is `ByName`).
 fn apply_local_rules(
     mut current: Rc<OperatorNode>,
-    read_by_position_here: bool,
+    consumer_reads: ColumnAccess,
     cache: &mut NodeToCanonicalNodeCache,
-    read_by_position: &HashSet<*const OperatorNode>,
+    nodes_read_by_position: &HashSet<*const OperatorNode>,
 ) -> Result<Rc<OperatorNode>, SchemaDerivationError> {
     loop {
         let next = if let Some(next) = try_rewrite_row_number_top_k(&current)? {
             next
-        } else if let Some(next) =
-            try_promote_additive_top_ranking(&current, read_by_position_here)?
-        {
+        } else if let Some(next) = rewrite_limit_sort_as_top_k(&current, consumer_reads)? {
             next
-        } else if let Some(next) = try_lower_subquery_conjunct(&current, cache, read_by_position)? {
+        } else if let Some(next) =
+            try_lower_subquery_conjunct(&current, cache, nodes_read_by_position)?
+        {
             next
         } else {
             break;
@@ -178,11 +192,11 @@ fn apply_local_rules(
 /// `Limit { Sort { [Project] Aggregate([Count | Sum]) } }` and rewrite it to
 /// the canonical heavy-hitter `Aggregate([TopK])` over the explicit inner
 /// aggregate, under a `Project` restoring the `Limit`'s columns (over an
-/// open label set: without one, and only when not `read_by_position`).
+/// open label set: without one, and only when `consumer_reads` is `ByName`).
 /// Returns `None` when the shape does not match.
-fn try_promote_additive_top_ranking(
+fn rewrite_limit_sort_as_top_k(
     node: &OperatorNode,
-    read_by_position: bool,
+    consumer_reads: ColumnAccess,
 ) -> Result<Option<Rc<OperatorNode>>, SchemaDerivationError> {
     // Limit k, no offset (an OFFSET means "not the top k").
     let Some(NonASAPOp::Limit {
@@ -320,7 +334,7 @@ fn try_promote_additive_top_ranking(
     // drop the labels it does not list, so the `TopK` keeps its own columns:
     // promoted only where nothing reads them by position.
     if !node.schema.closed {
-        return Ok((!read_by_position).then_some(top_k));
+        return Ok((consumer_reads == ColumnAccess::ByName).then_some(top_k));
     }
     // The `TopK`'s columns are its ranked rows' (partition keys, ranked
     // value, item identity), not the `Limit`'s; a `Project` restores the
@@ -508,7 +522,8 @@ fn try_rewrite_row_number_top_k(
             let ranking = limit(partition_by.clone(), order_by.clone(), Rc::clone(ranked))?;
             // Below this node, where the rules applied at it do not reach:
             // promoted here, as `canon` promotes every node it visits.
-            let ranking = try_promote_additive_top_ranking(&ranking, true)?.unwrap_or(ranking);
+            let ranking =
+                rewrite_limit_sort_as_top_k(&ranking, ColumnAccess::ByPosition)?.unwrap_or(ranking);
             new(NonASAPOp::Project {
                 cols: kept,
                 child: ranking,
@@ -549,7 +564,7 @@ fn is_join_conjunct(conjunct: &ScalarExpr) -> bool {
 fn try_lower_subquery_conjunct(
     node: &OperatorNode,
     cache: &mut NodeToCanonicalNodeCache,
-    read_by_position: &HashSet<*const OperatorNode>,
+    nodes_read_by_position: &HashSet<*const OperatorNode>,
 ) -> Result<Option<Rc<OperatorNode>>, SchemaDerivationError> {
     let Some(NonASAPOp::Filter {
         pred: Predicate(pred),
@@ -593,7 +608,7 @@ fn try_lower_subquery_conjunct(
         kind,
         pred: join_pred,
         left: Rc::clone(child),
-        right: canon(subquery, cache, read_by_position)?,
+        right: canon(subquery, cache, nodes_read_by_position)?,
     }))?;
     let mut rest: Vec<ScalarExpr> = conjuncts
         .iter()

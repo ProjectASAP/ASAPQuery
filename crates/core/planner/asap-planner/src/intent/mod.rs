@@ -413,9 +413,9 @@ fn reads_every_row(node: &OperatorNode) -> bool {
     }
 }
 
-/// The one column of `root`'s result named `name`; `None` when none or
-/// several are.
-fn unique_column(root: &OperatorNode, name: &str) -> Option<usize> {
+/// The position of the one column of `root`'s result named `name`; `None`
+/// when none or several are.
+fn column_position_by_name(root: &OperatorNode, name: &str) -> Option<usize> {
     let mut matches = root
         .schema
         .fields

@@ -1500,6 +1500,7 @@ pub asap_types::ir::schema::series_identity::SeriesIdentityError::InvalidRealize
 pub asap_types::ir::schema::series_identity::SeriesIdentityError::NotApplicable(alloc::string::String)
 pub fn asap_types::ir::schema::series_identity::with_promql_series_identity(&alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>) -> core::result::Result<alloc::rcs::rc::Rc<asap_types::ir::operator::node::OperatorNode>, asap_types::ir::schema::series_identity::SeriesIdentityError>
 pub mod asap_types::ir::schema::topk
+pub fn asap_types::ir::schema::topk::output_rows(u64, u64) -> core::option::Option<u64>
 pub fn asap_types::ir::schema::topk::ranked_column<I: asap_types::ir::operator::input::OperatorInput>(&I) -> core::result::Result<asap_types::ir::schema::ColumnId, asap_types::ir::scalar::column_resolution::ResolveError>
 pub fn asap_types::ir::schema::topk::ranked_row_projection<I: asap_types::ir::operator::input::OperatorInput>(&I, &asap_types::ir::operator::arguments::Reduction, &str) -> core::result::Result<alloc::vec::Vec<asap_types::ir::scalar::ProjectItem<I>>, asap_types::ir::schema::error::SchemaDerivationError>
 pub fn asap_types::ir::schema::topk::series_identity_item(&asap_types::ir::schema::Schema, &[asap_types::ir::schema::ColumnId]) -> asap_types::summary_type::SummaryInputExpr
