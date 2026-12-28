@@ -518,9 +518,15 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(refused, "40 requests admitted while the precompute waited");
+    // The slow backlog drains, and its windows are written, before the
+    // view directory is removed.
+    state.engine.stop();
+    assert!(state
+        .engine
+        .wait_stopped(std::time::Duration::from_secs(120)));
     drop(app);
     drop(state);
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A barrier that comes while the coordinator waits for another
