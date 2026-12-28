@@ -33,7 +33,8 @@ use super::mergeability_consistency::{
     Rng, EVALUATION_MS, STEP_MS,
 };
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use planner_types::ir::operator::{
     mergeability, Mergeability, NotMergeableReason, PartitionKey, Reduction, Source,
 };
