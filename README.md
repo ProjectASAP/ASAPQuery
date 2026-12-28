@@ -39,38 +39,10 @@ Works with
 
 ## Quick start
 
-You need Docker with Compose, and Rust for the sample-data generator.
-
-**1. Start AsapDB** with the bundled
-[example workload](docs/examples/planner-layering-example1.json) of two
-PromQL queries. The first run builds the image.
-
-```sh
-git clone https://github.com/ProjectASAP/AsapDB
-cd AsapDB
-docker compose -f deployment/docker-compose.yml up --build -d
-```
-
-**2. Send sample data** for 90 seconds:
-
-```sh
-cargo run --release -p asap-examples --example remote_write_load -- \
-  127.0.0.1:8088 http_requests_total 0 20 1 90 $(($(date +%s) * 1000)) 1
-```
-
-**3. Ask a planned query** right after:
-
-```sh
-curl -sG -i http://localhost:8088/api/v1/query \
-  --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))'
-```
-
-`x-asap-execution: plan` in the reply means AsapDB answered from its plan;
-`forwarded` means the query went to Prometheus.
-
-Next: [use it with your own Prometheus and Grafana](docs/user-guide/getting-started/drop-in-quickstart.md),
-[build from source](docs/user-guide/getting-started/installation.md), or
-read the [step-by-step quickstart](docs/user-guide/getting-started/quickstart.md).
+Follow the [quickstart](docs/user-guide/getting-started/quickstart.md) to run
+AsapDB on your laptop, or the
+[drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md)
+to put it in front of your own Prometheus and Grafana.
 
 ## Documentation
 
