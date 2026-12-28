@@ -27,7 +27,6 @@
 Exits 1 and lists each problem when a check fails.
 """
 
-import glob
 import os
 import re
 import subprocess
@@ -55,7 +54,9 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
 def tracked(*patterns):
-    out = subprocess.run(["git", "ls-files", "--", *patterns], capture_output=True, text=True, check=True)
+    out = subprocess.run(
+        ["git", "ls-files", "--", *patterns], capture_output=True, text=True, check=True
+    )
     return sorted(f for f in out.stdout.split("\n") if f and os.path.isfile(f))
 
 
@@ -150,16 +151,20 @@ def check_links():
                 if not os.path.exists(resolved):
                     problems.append(f"{path}:{number}: {target} does not exist")
                     continue
-                if published(path) and not published(resolved + ("/" if os.path.isdir(resolved) else "")):
+                if published(path) and not published(
+                    resolved + ("/" if os.path.isdir(resolved) else "")
+                ):
                     problems.append(
                         f"{path}:{number}: {target} leaves the published docs; use "
-                        f"https://github.com/ProjectASAP/ASAPQuery/"
+                        f"https://github.com/ProjectASAP/AsapDB/"
                         f"{'tree' if os.path.isdir(resolved) else 'blob'}/main/{resolved}"
                     )
                     continue
                 if anchor and resolved.endswith(".md") and os.path.isfile(resolved):
                     if anchor not in anchors_of(resolved):
-                        problems.append(f"{path}:{number}: {target}: no heading #{anchor}")
+                        problems.append(
+                            f"{path}:{number}: {target}: no heading #{anchor}"
+                        )
     return problems
 
 
@@ -178,7 +183,10 @@ def check_asap_planner_flags():
     if not section:
         return [f"{reference}: no `asap_planner` section"]
     documented = set(re.findall(r"`(--[a-z][a-z-]*)", section.group(1)))
-    problems = [f"{reference}: asap_planner flag {flag} is not documented" for flag in sorted(flags - documented)]
+    problems = [
+        f"{reference}: asap_planner flag {flag} is not documented"
+        for flag in sorted(flags - documented)
+    ]
     problems += [
         f"{reference}: asap_planner section names {flag}, which {source}'s USAGE lacks"
         for flag in sorted(documented - flags)
@@ -203,14 +211,18 @@ def check_includes():
             continue
         found = INCLUDE.findall(text)
         if len(found) != len(markers):
-            problems.append(f"{path}: an include marker is not followed by one code block and <!-- end include -->")
+            problems.append(
+                f"{path}: an include marker is not followed by one code block and <!-- end include -->"
+            )
         for source, quoted in found:
             if not os.path.isfile(source):
                 problems.append(f"{path}: included file {source} does not exist")
                 continue
             with open(source, encoding="utf-8") as f:
                 if f.read() != quoted:
-                    problems.append(f"{path}: the code block quoting {source} differs from the file")
+                    problems.append(
+                        f"{path}: the code block quoting {source} differs from the file"
+                    )
     return problems
 
 
@@ -236,14 +248,18 @@ DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
 
 def check_doc_paths_in_sources():
     problems = []
-    for path in tracked("*.rs", "*.py", "*.sh", "*.toml", "*.yml", "*.yaml", "*.js", "*.mjs"):
+    for path in tracked(
+        "*.rs", "*.py", "*.sh", "*.toml", "*.yml", "*.yaml", "*.js", "*.mjs"
+    ):
         if path.startswith("docs/") or path in DOC_PATHS_AS_TEST_INPUTS:
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             for number, line in enumerate(f, 1):
                 for doc in DOC_PATH.findall(line):
                     if not os.path.isfile(doc) and doc not in DOC_PATHS_ELSEWHERE:
-                        problems.append(f"{path}:{number}: names {doc}, which does not exist")
+                        problems.append(
+                            f"{path}:{number}: names {doc}, which does not exist"
+                        )
     return problems
 
 
@@ -261,7 +277,9 @@ def check_wire_version():
             for number, line in enumerate(f, 1):
                 for found in re.findall(r'"wire_version":\s*(\d+)', line):
                     if found != m.group(1):
-                        problems.append(f"{path}:{number}: wire_version {found}, but {source} says {m.group(1)}")
+                        problems.append(
+                            f"{path}:{number}: wire_version {found}, but {source} says {m.group(1)}"
+                        )
     return problems
 
 
@@ -269,7 +287,9 @@ OLD_IMAGE_NAME = re.compile(r"(?<![\w-])asap-backend(?![\w-])", re.I)
 # "ASAPQuery-backend" not after `ProjectASAP/` (its GitHub URL or `#N`).
 OLD_PRODUCT_NAME = re.compile(r"(?<!ProjectASAP/)(?<![\w-])ASAPQuery-backend(?![\w-])")
 # A Markdown link to the old repository may name it in its text.
-OLD_REPOSITORY_LINK = re.compile(r"\[[^\]]*\]\([^)]*ProjectASAP/ASAPQuery-backend[^)]*\)")
+OLD_REPOSITORY_LINK = re.compile(
+    r"\[[^\]]*\]\([^)]*ProjectASAP/ASAPQuery-backend[^)]*\)"
+)
 OLD_PRODUCT_NAME_FOLDERS = ("docs/", "deployment/")
 # This check and its tests spell the old names.
 OLD_NAME_CHECKERS = ("scripts/ci/check_docs.py", "scripts/ci/test_check_docs.py")
@@ -280,7 +300,9 @@ def old_name_problems(path, text):
     problems = []
     for number, line in enumerate(text.split("\n"), 1):
         if OLD_IMAGE_NAME.search(line):
-            problems.append(f"{path}:{number}: names the image asap-backend; it is asapdb")
+            problems.append(
+                f"{path}:{number}: names the image asap-backend; it is asapdb"
+            )
         if path.startswith(OLD_PRODUCT_NAME_FOLDERS) and OLD_PRODUCT_NAME.search(
             OLD_REPOSITORY_LINK.sub("", line)
         ):

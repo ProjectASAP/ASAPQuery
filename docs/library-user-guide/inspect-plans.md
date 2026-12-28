@@ -88,7 +88,7 @@ plan is the best over all of them.
 ## Plan a workload file
 
 The example below plans the checked-in
-[range-heavy workload](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
+[range-heavy workload](https://github.com/ProjectASAP/AsapDB/blob/main/tools/planner/dag-viewer/memo-examples/promql/rangeheavy-t8-t5-1h.json)
 with raw data retained and AWS Fargate costs:
 
 ```sh
@@ -209,4 +209,4 @@ unless its workload set says `"accuracy_guarantees": "enforced"`; run
 `asap_planner` yourself to plan with them enforced.
 
 For the document format and the viewer's code, see
-[`tools/planner/dag-viewer/README.md`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/README.md).
+[`tools/planner/dag-viewer/README.md`](https://github.com/ProjectASAP/AsapDB/blob/main/tools/planner/dag-viewer/README.md).

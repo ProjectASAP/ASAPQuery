@@ -15,7 +15,7 @@ Each page ends with what to change, or how to file an issue with a repro bundle.
 
 When the symptom pages above do not fix the problem, file an issue with what a contributor needs to reproduce it.
 
-Open an issue at <https://github.com/ProjectASAP/ASAPQuery/issues> with:
+Open an issue at <https://github.com/ProjectASAP/AsapDB/issues> with:
 
 - the workload file and the plan file (`plan.json`), and
   `asapdb-cli plan --report report.json` for the same workload;

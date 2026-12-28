@@ -10,7 +10,7 @@ in [Writing a workload](../../user-guide/workload/writing-a-workload.md).
 ## Example
 
 The bundled
-[Example 1](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json): two PromQL
+[Example 1](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/planner-layering-example1.json): two PromQL
 queries asked every 10 s, the first exact, the second within 1 % with
 probability 99.9 %.
 

@@ -117,7 +117,7 @@ When a task's states are built is a separate attribute, `BuildTiming`:
 `WhenWindowCloses` (from the stored raw samples), or `BySource` (by the
 collector, before ingest).
 `asapdb-cli parallelism --format text|json|html` prints a plan's
-parallelism. [Parallel precompute](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/parallel-precompute.md)
+parallelism. [Parallel precompute](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/parallel-precompute.md)
 describes the ingest side in detail.
 
 ## Life of a data point
@@ -193,7 +193,7 @@ group, format version and executor state format it was written for; any
 other segment is set aside, never read. At startup the segments are
 indexed from their record heads, a torn tail is cut off, and a window a
 view already stores is not refreshed again. Details:
-[tiered view storage](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/tiered-view-storage.md).
+[tiered view storage](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/tiered-view-storage.md).
 
 On SIGTERM or SIGINT, ingest routes and barriers answer 503, every
 refreshed window still queued is written and synced, and the HTTP servers
@@ -403,7 +403,7 @@ does.
 ## Relation to ASAPQuery's engine boundaries
 
 The boundary types follow ASAPQuery's
-[engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/legacy-asapquery-dec-24-2026/.design_docs/asapplanner-engine-boundaries.md),
+[engine boundaries design](https://github.com/ProjectASAP/AsapDB/blob/legacy-asapquery-dec-24-2026/.design_docs/asapplanner-engine-boundaries.md),
 with the same names (`QueryRequest`, `QueryResult`, `FallbackClient`,
 `IngestEngine`, `QueryEngine`), so ASAPQuery's protocol adapters can move
 here against the same types. Where they differ: the query engine runs

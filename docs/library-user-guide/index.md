@@ -27,7 +27,7 @@ it by git, pinned to a release tag:
 
 ```toml
 [dependencies]
-asap-planner = { git = "https://github.com/ProjectASAP/ASAPQuery", tag = "vX.Y.Z" }
+asap-planner = { git = "https://github.com/ProjectASAP/AsapDB", tag = "vX.Y.Z" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```

@@ -128,4 +128,4 @@ async lower_sql_dialect(query: &str, catalog: &SqlCatalog,
 | `ElasticSQL` | Returns `UnsupportedDialect` |
 
 The catalog is required and describes your tables. For a complete schema-building
-example, see `lineitem_catalog` in [the planner's end-to-end tests](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-planner/tests/e2e_plan.rs).
+example, see `lineitem_catalog` in [the planner's end-to-end tests](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-planner/tests/e2e_plan.rs).

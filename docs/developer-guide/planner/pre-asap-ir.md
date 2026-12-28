@@ -1,13 +1,13 @@
 # Pre-ASAP IR
 
-This is the detailed node reference. Start with the [Pre-ASAP IR concept](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/concepts/pre-asap-ir.md) for purpose and the compact catalog.
+This is the detailed node reference. Start with the [Pre-ASAP IR concept](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/concepts/pre-asap-ir.md) for purpose and the compact catalog.
 
 ASAPPlanner has **one operator IR before and after ASAP optimization**, defined in
 `crates/core/planner/asap-types/src/ir/`. "Pre-ASAP" is not a separate type: it is this IR as a front end
 emits it, before any ASAP operator has been introduced. This document covers what every
 plan shares — the node, the schema, scalar expressions, how front ends produce the DAG, and
 the catalog of ordinary (`NonASAPOp`) operators. The ASAP operators, execution timing and
-the exported wire form are described in the [Post-ASAP IR](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/concepts/post-asap-ir.md)
+the exported wire form are described in the [Post-ASAP IR](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/concepts/post-asap-ir.md)
 document; the two do not repeat each other.
 
 The goal of the pre-ASAP form is to represent operations from different query languages in a single representation, and make it easier to analyze how/where ASAP primitives can be used.
@@ -157,7 +157,7 @@ gated by `NonASAPOp::is_shareable_when_equal` for non-ASAP producers.
 unresolved `ColumnRef` resolves to a positional `ColumnId` within one schema. A
 front end binds a qualified `table.column` with its own `Scope` while it
 lowers; the IR keeps no qualifier. The design, including how the same position selects a runtime value, is
-in [Schema and physical data for ASAP primitives](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/proposals/asap-primitive-schema.md#3-proposed-schema-design).
+in [Schema and physical data for ASAP primitives](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/proposals/asap-primitive-schema.md#3-proposed-schema-design).
 
 ## Node index
 
@@ -612,7 +612,7 @@ up > 1
 - `operator` — a `BinaryOperator { kind, vector_match, checked_relative_division, checked_finite_division }`:
   - `kind` — `BinaryOpKind::Arithmetic(..)`, `Compare(..)` or `Set(..)` (PromQL `and`/`or`/`unless`).
   - `vector_match` — PromQL vector-matching modifiers (`on`/`ignoring`, `group_left`/`group_right`); `None` outside PromQL and the only supported value today.
-  - `checked_relative_division` / `checked_finite_division` — typed division guards set by summary planning, never by a front end (see [physical-plan integration](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/physical-plan-integration.md#conditional-temporal-average-lowering)).
+  - `checked_relative_division` / `checked_finite_division` — typed division guards set by summary planning, never by a front end (see [physical-plan integration](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/architecture/physical-plan-integration.md#conditional-temporal-average-lowering)).
 - `return_bool` — the PromQL `bool` modifier: a comparison returns `0`/`1` instead of filtering. Valid only for comparison operators.
 - `lhs` — the left operand.
 - `rhs` — the right operand.
