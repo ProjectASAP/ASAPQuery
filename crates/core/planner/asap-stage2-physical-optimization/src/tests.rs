@@ -6,13 +6,13 @@ mod candidates;
 mod edges;
 mod pruning;
 
-use asap_types::deployment_capabilities::DeploymentCapabilities;
-use asap_types::ir::properties::ExecutionTiming;
-use asap_types::plan::{Lifetime, PhysicalCandidateId, PhysicalProperties};
-use asap_types::stages::{
+use asap_memo::{
     CandidateForMemoGroupId, LogicalASAPMemoCandidates, PhysicalASAPMemoCandidates, PruneReason,
     SearchSpacePruning,
 };
+use asap_types::deployment_capabilities::DeploymentCapabilities;
+use asap_types::ir::properties::ExecutionTiming;
+use asap_types::plan::{Lifetime, PhysicalCandidateId, PhysicalProperties};
 use asap_types::workload::DataWorkload;
 
 use crate::generate_physical_asap_memo_candidates;

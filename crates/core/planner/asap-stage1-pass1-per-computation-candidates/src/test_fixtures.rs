@@ -1,13 +1,13 @@
 //! Fixtures this crate's own tests share, beside the memo builders of
-//! `asap_types::test_support::memo_builders` (`group`, `scan_group`,
+//! `asap_memo::test_support::memo_builders` (`group`, `scan_group`,
 //! `query`), so no test calls another stage crate.
 
+use asap_memo::test_support::memo_builders::group;
+use asap_memo::test_support::memo_fixtures::aggregate_with;
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::Predicate;
-use asap_types::stages::{Memo, MemoGroupId};
-use asap_types::test_support::memo_builders::group;
-use asap_types::test_support::memo_fixtures::aggregate_with;
 
 /// The group of an `Aggregate` of `measures` (unnamed, unfiltered) over
 /// `child`, grouped by `reduction`, with `having`.

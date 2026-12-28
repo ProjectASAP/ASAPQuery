@@ -443,7 +443,9 @@ Elasticsearch's Query DSL is outside v1.
 
 1. **Boundary types live in this repository**, each in the crate that owns
    its contract; the plan types both the planner and the engines read are
-   the planner's (`asap-types`).
+   the planner's (`asap-types`, `plan`). The planner's internal working
+   state, the memo and the candidates one stage hands the next, is in
+   `asap-memo`, which no data-plane crate or the executor depends on.
 2. **A trait is added with its second implementation.** `FallbackClient`
    has two; the engines and stores have one each, so they are concrete
    types.

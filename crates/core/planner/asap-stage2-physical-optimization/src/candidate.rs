@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use asap_memo::{CandidateForMemoGroupId, Memo, PruneReason};
 use asap_types::deployment_capabilities::{CandidateDescription, DeploymentExclusion};
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -16,7 +17,6 @@ use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
 };
 use asap_types::plan::{Lifetime, PhysicalProperties, StorageMedium};
-use asap_types::stages::{CandidateForMemoGroupId, Memo, PruneReason};
 use asap_types::workload::bounds::source_name;
 use asap_types::workload::{AssumedDataFact, DataFactAssumption, DataWorkload};
 

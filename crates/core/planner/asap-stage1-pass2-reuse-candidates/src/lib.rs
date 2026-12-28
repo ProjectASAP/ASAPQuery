@@ -2,7 +2,7 @@
 //! rules over memo groups, the readouts' required accuracy, dead-candidate
 //! elimination and the logical edges. Its entry,
 //! [`generate_logical_asap_memo_candidates`], extends Pass 1's memo into
-//! the [`LogicalASAPMemoCandidates`](asap_types::stages::LogicalASAPMemoCandidates)
+//! the [`LogicalASAPMemoCandidates`](asap_memo::LogicalASAPMemoCandidates)
 //! Stage 2 expands, e.g. `sum by (job)` and `sum by (job, instance)` of one
 //! count reading one state.
 //!
@@ -31,11 +31,11 @@ mod threshold_theta;
 use std::collections::BTreeSet;
 
 use asap_accuracy::{AccuracyEvidence, ErrorMetricsOfMemo};
-use asap_types::deployment_capabilities::DeploymentExclusion;
-use asap_types::stages::{
+use asap_memo::{
     CandidateError, CandidateForMemoGroupId, FreeVariableServing, LogicalASAPMemoCandidates,
     LogicalEdge, Memo, MemoGroupError, PrunedLogicalCandidate, SearchSpacePruning,
 };
+use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::workload::QueryWorkloadEntry;
 use dead_candidates::eliminate_dead_candidates;
 use edges::candidate_edges;

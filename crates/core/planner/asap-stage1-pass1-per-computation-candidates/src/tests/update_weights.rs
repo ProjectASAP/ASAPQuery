@@ -1,14 +1,14 @@
 use super::{selector, state_group, sum};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
+use asap_memo::test_support::memo_builders::{groups_where, query};
+use asap_memo::Memo;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::Memo;
 use asap_types::summary_type::{ExactKind, SketchAlgorithm, SummaryInputExpr};
-use asap_types::test_support::memo_builders::{groups_where, query};
 use asap_types::workload::DataWorkload;
 
 /// A Count-Min count adds one per row (bounded by the row count); a sum's

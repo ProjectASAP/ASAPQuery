@@ -30,6 +30,7 @@ use crate::{
     AnswerCache, CalibrationFit, CostInputs, CostModel, NodeCost, NodeCostSource, OperatorKind,
     ResourceUsage, ViewWindowCache, MEASURED_COST_SOURCE, MIXED_COST_SOURCE,
 };
+use asap_memo::anchor_is_evaluation_time;
 use asap_types::ir::operator::tumbling_window_chain::CoverLevel;
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -41,7 +42,6 @@ use asap_types::plan::physical_asap_dag::{
 };
 use asap_types::plan::time_window::{read_back_ms, windows_readers_need, TimeIndexedPlan};
 use asap_types::plan::{Lifetime, StorageMedium};
-use asap_types::stages::anchor_is_evaluation_time;
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
     greatest_common_divisor, AssumedDataFact, DataWorkload, FreeVariable, QueryWorkloadEntry,

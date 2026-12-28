@@ -24,10 +24,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asap_cost::CostInputs;
+use asap_memo::SearchSpacePruning;
 use asap_planner::{run_planning_until, PlanSearchSettings, PlanningModels, RunUntil};
 use asap_planner_cli::planning_stages::{lower_sql_roots, sql_catalog};
 use asap_types::deployment_capabilities::DeploymentCapabilities;
-use asap_types::stages::SearchSpacePruning;
 use asap_types::workload::PlanningWorkload;
 use serde_json::json;
 

@@ -125,7 +125,7 @@ impl PhysicalASAPDAGNode {
 }
 
 /// A view's aggregate coverage
-/// ([`AggregateCoverage`](crate::stages::AggregateCoverage), `docs/design/planner/proposals/asap-primitive-schema.md`
+/// (`asap_memo::AggregateCoverage`, `docs/design/planner/proposals/asap-primitive-schema.md`
 /// §4.2): what it computes and which rows went in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,7 +134,7 @@ pub struct ViewCoverage {
     /// coverage's `AggregateDefinition` with every input group expanded
     /// recursively to its expression, down to the `Scan`s, holding no
     /// memo group or plan node ids, canonically serialized and hashed
-    /// (`stages::view_coverage`).
+    /// (`asap_memo::view_coverage`).
     /// Equal across plans and processes that compute the same thing,
     /// whatever the selection, and different when they do not (a rollup to
     /// a coarser grouping computes something else and has its own). Inside
@@ -147,9 +147,9 @@ pub struct ViewCoverage {
     pub(crate) selection: Vec<SelectionBox>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl ViewCoverage {
-    /// The coverage of definition `definition_id` over `selection`.
+    /// The coverage of definition `definition_id` over `selection`; the
+    /// memo builds it (`asap_memo::view_coverage`).
     pub fn new(definition_id: String, selection: Vec<SelectionBox>) -> Self {
         Self {
             definition_id,

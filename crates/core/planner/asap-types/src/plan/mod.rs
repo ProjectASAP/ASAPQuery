@@ -8,7 +8,7 @@
 //! timing and [`Lifetime`], stored on a [`StorageMedium`]), its logical
 //! properties ([`LogicalProperties`]: θ), the [`EvaluationGrid`] a result is
 //! evaluated or stored on, and the [`ValueSign`] of a column.
-pub(crate) mod content_id;
+mod content_id;
 mod evaluation_grid;
 pub mod installable_plan;
 mod logical_properties;
@@ -20,6 +20,7 @@ mod physical_properties;
 pub mod time_window;
 mod value_sign;
 
+pub use content_id::content_id;
 pub use evaluation_grid::EvaluationGrid;
 pub use logical_properties::LogicalProperties;
 pub use physical_candidate_id::PhysicalCandidateId;

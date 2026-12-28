@@ -80,7 +80,7 @@ rule-firing coverage (which rules no test exercises) and mutation testing
 
 Logic: front ends (`asap-frontend-promql`, `asap-frontend-sql`,
 `asap-frontend-metricsql`, `asap-frontend-common::canonicalize`) and
-`asap-stage0-memo::memo_of_queries`.
+`asap-memo::Memo::from_queries`.
 
 - **T1 Lowering golden**
   - Tests: each query lowers to the expected memo.
@@ -114,7 +114,7 @@ Logic: front ends (`asap-frontend-promql`, `asap-frontend-sql`,
     `scanned_sources` have 1 each.
   - Blocked by: as T1.
 
-### `asap-types::stages::logical::memo` (`Memo::find_or_add_group`, `Memo::add_candidate`)
+### `asap-memo::logical::memo` (`Memo::find_or_add_group`, `Memo::add_candidate`)
 
 Invariants checked inside the memo, so every test that builds a memo
 exercises them.

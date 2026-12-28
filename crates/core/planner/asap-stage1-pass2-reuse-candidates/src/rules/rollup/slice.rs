@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use crate::rules::candidates::add_candidates_per_input_parameters;
 use crate::Pass2RuleError;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
 use super::compensation::{compensation, conjunction, selecting_columns};
 use super::member::Member;

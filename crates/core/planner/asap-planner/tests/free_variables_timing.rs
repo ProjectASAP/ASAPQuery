@@ -16,6 +16,11 @@ use asap_executor::sources::{BoundFreeVariableRelations, InMemoryDataStore};
 use asap_executor::values::Value;
 use asap_executor::Batch;
 use asap_frontend_sil::parse_intents;
+use asap_memo::{
+    BindingTime, FreeVariableServing, LogicalASAPMemoCandidates, MemoGroupId,
+    OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates, PhysicalCandidate, PruneReason,
+    SearchSpacePruning,
+};
 use asap_planner::intent::IntentPlanningMode;
 use asap_planner::{
     optimize, OptimizationInput, OptimizationInputError, OptimizeError, PlanningModels,
@@ -31,11 +36,6 @@ use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, FreeVariableId, NonASAPOp, Operator, QueryRoot};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
-use asap_types::stages::{
-    BindingTime, FreeVariableServing, LogicalASAPMemoCandidates, MemoGroupId,
-    OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates, PhysicalCandidate, PruneReason,
-    SearchSpacePruning,
-};
 use asap_types::summary_type::{SketchAlgorithm, StatisticKind};
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
@@ -496,8 +496,8 @@ async fn on_demand_free_variables_keeps_no_lift_candidate() {
 /// Each group of `memo` named by its expression, each child group by its
 /// own name, so a group two memos both hold has one name in both however
 /// each numbered its groups.
-fn group_names(memo: &asap_types::stages::Memo) -> Vec<String> {
-    fn name(group: usize, memo: &asap_types::stages::Memo, names: &mut [Option<String>]) -> String {
+fn group_names(memo: &asap_memo::Memo) -> Vec<String> {
+    fn name(group: usize, memo: &asap_memo::Memo, names: &mut [Option<String>]) -> String {
         if let Some(name) = &names[group] {
             return name.clone();
         }

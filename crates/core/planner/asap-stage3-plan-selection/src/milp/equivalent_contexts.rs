@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use asap_memo::{ExecutionContextId, MemoGroupId, PhysicalEdgeId};
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::plan::PhysicalCandidateId;
-use asap_types::stages::{ExecutionContextId, MemoGroupId, PhysicalEdgeId};
 
 use super::accuracy::{AccuracyRules, RootLimits};
 use super::model::SelectionInputs;

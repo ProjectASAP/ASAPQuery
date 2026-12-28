@@ -17,7 +17,7 @@ shared logical node records an opportunity for reuse; selecting maintained
 state or independent execution is a separate planning decision.
 
 `share_common_sub_dags` (now Stage 0's
-[`memo_of_queries`](../../../../crates/core/planner/asap-stage0-memo/src/lib.rs), hash-consing through
+[`Memo::from_queries`](../../../../crates/core/planner/asap-memo/src/logical/memo/from_queries.rs), hash-consing through
 `Memo::find_or_add_group`)
 (issue ProjectASAP/ASAPPlanner#223 stages 1-2, PR ProjectASAP/ASAPPlanner#235) already *detects* every structurally-identical,
 legally-shareable (`Schema::unique_keys`-gated) sub-DAG and shares it
@@ -77,8 +77,8 @@ same way a real cost-based optimizer would.
 
 ## Layering constraint
 
-`share_common_sub_dags` (now `memo_of_queries` in `asap_stage0_memo`, with
-`Memo::find_or_add_group` in `asap_types::stages`) lives in `asap-types::pre_asap` — a lower layer that
+`share_common_sub_dags` (now `Memo::from_queries` in `asap_memo`, with
+`Memo::find_or_add_group` in `asap_memo`) lives in `asap-types::pre_asap` — a lower layer that
 `asap-aware-mapping` (which owns `CostModel`) depends on, never the reverse.
 Detection therefore cannot consult cost even if it wanted to. This is why
 stage 1/2's detection stays unconditional (correctly, as a legality-only

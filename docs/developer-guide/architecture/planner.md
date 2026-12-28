@@ -9,7 +9,7 @@ other.
 | Step | Crate | Produces |
 |---|---|---|
 | Stage 0: frontends | `asap-frontend-promql`, `asap-frontend-metricsql`, `asap-frontend-sql`, `asap-frontend-sil` | Each query lowered to the [Pre-ASAP IR](../planner/pre-asap-ir.md) (exact operators only) |
-| Stage 0: memo | `asap-stage0-memo` | The workload's distinct sub-expressions, hash-consed into memo groups |
+| Stage 0: memo | `asap-memo` (`Memo::from_queries`) | The workload's distinct sub-expressions, hash-consed into memo groups |
 | Stage 1, Pass 1 | `asap-stage1-pass1-per-computation-candidates` | Each computation's candidates: exact, exact accumulators and summaries |
 | Stage 1, Pass 2 | `asap-stage1-pass2-reuse-candidates` | Candidates that reuse other groups' results (sharing, roll-up, tumbling-window chains) |
 | Stage 2 | `asap-stage2-physical-optimization` | Physical candidates: when each node runs and how long its result is kept |
@@ -20,6 +20,7 @@ other.
 The models are shared by the stages: `asap-accuracy` (which candidates
 meet an accuracy target) and `asap-cost` (what a node and a plan cost).
 `asap-types` holds the IR and plan types and depends on no workspace crate;
+`asap-memo` holds the memo and the types one stage hands the next;
 `asap-executor` runs a plan and is what the data plane executes plans with.
 
 Read next:

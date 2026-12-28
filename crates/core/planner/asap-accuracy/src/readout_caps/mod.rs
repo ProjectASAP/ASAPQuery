@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget, ReadoutValueCounts};
 use asap_types::ir::schema::FieldDataType;
-use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy};
 use asap_types::summary_type::{parameter_list, SketchStatistic, StatisticKind};
 
 use crate::estimate_dependence::{

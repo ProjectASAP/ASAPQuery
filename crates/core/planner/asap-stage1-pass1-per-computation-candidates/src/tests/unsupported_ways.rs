@@ -6,13 +6,13 @@ use crate::candidates::{add_measure_way, Pending, SingleMeasure};
 use crate::computation_targets::HowToComputeAggregateMeasure;
 use crate::test_fixtures::aggregate_group;
 use crate::PerComputationCandidateError;
+use asap_memo::test_support::memo_builders::{group, scan_group};
+use asap_memo::test_support::memo_fixtures::scan;
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::schema::DataType;
 use asap_types::ir::{NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::SketchAlgorithm;
-use asap_types::test_support::memo_builders::{group, scan_group};
-use asap_types::test_support::memo_fixtures::scan;
 use asap_types::workload::DataWorkload;
 
 /// Offers `measure` by `way` to `result_group`, expecting `Unsupported`, and

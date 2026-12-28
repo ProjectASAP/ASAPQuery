@@ -3,16 +3,16 @@ use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::scalar::{CompareOpKind, ScalarValue};
 use asap_types::ir::schema::FieldDataType;
 
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::{ASAPOp, ExprSemantics, NonASAPOp, Operator, Predicate};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::summary_type::parameter_list;
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::state_grouped_by;
-use asap_types::test_support::memo_fixtures::{compare, range};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::state_grouped_by;
+use asap_memo::test_support::memo_fixtures::{compare, range};
 
 /// Concepts doc Example 3: Q1 = `quantile by (host)(latency[5m])`, Q2 =
 /// `quantile by (job)(latency{host="xxx"}[5m])`. Neither is finer, so the

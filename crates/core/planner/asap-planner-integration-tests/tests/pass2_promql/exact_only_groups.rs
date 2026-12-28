@@ -3,10 +3,10 @@
 //! metric its target does not allow, and a dead candidate makes no group
 //! exact-only.
 use crate::planning_common::promql_pass2;
+use asap_memo::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::summary_type::SketchAlgorithm;
 use serde_json::json;
 

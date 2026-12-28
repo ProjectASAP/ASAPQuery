@@ -72,6 +72,9 @@ pub use asap_cost::{
     OperatorKind, RecommendedThreads, RefreshIoWait, ResourceSpeed, ResourceUnitCost, RoleThreads,
 };
 pub use asap_frontend_sql::SqlCatalog;
+// The memo types the facade's public API names (`PlanSearchSettings`,
+// `PlanningModels`), so callers need no direct asap-memo dependency.
+pub use asap_memo::{FreeVariableServing, SearchSpacePruning};
 // The phases after Stage 3, each run on a selected plan: the source phase,
 // then the parallelism phase (and its viewer).
 pub use asap_parallelism::view::{parallelism_view, ParallelismView};

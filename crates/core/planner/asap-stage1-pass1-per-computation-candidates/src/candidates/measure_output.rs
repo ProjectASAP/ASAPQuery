@@ -3,6 +3,7 @@
 //! their readouts, `avg` from its `sum` and `count`, a heap's ranked rows,
 //! and a multi-measure aggregate's measures joined on their group keys.
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::{BinaryOpKind, JoinKind, Reduction};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
@@ -12,7 +13,6 @@ use asap_types::ir::{
     ASAPOp, BinaryOperator, ExprSemantics, NonASAPOp, Operator, OperatorResultKind, Predicate,
     ProjectItem, ScalarExpr,
 };
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{CounterReadout, ExactKind, SketchStatistic, SummaryInputExpr};
 
 use super::pending::{add_candidate, commit_pending, Pending};

@@ -8,10 +8,11 @@ code. For the public types and their rules, read the
 
 ## Crates
 
-One crate per planning stage. A stage crate depends only on `asap-types` and
-the shared models (`asap-accuracy`, `asap-cost`), never on another stage crate
-or on the executor: the types one stage hands the next are in
-`asap_types::stages`, and the planner facade calls each stage in turn. The
+One crate per planning stage. A stage crate depends only on `asap-types`,
+`asap-memo` and the shared models (`asap-accuracy`, `asap-cost`), never on
+another stage crate or on the executor: the types one stage hands the next
+are in `asap_memo`, the planner's internal working state, and the planner
+facade calls each stage in turn. The
 workspace's `crate_graph` test (`asap-integration-tests/tests/crate_graph.rs`)
 checks these edges with `cargo metadata`.
 
@@ -19,11 +20,11 @@ checks these edges with `cargo metadata`.
 | --- | --- |
 | `asap-types` (`crates/core/planner/asap-types`) | Shared vocabulary, by scope: the operator IR by IR section, `ir::operator` (`OperatorNode`, `NonASAPOp`, `ASAPOp`, operator arguments, `AggIntent`), `ir::scalar` (`ScalarExpr`, `ColumnRef`), `ir::schema` (`Schema`, `FieldDataType`), `ir::properties` (`execution_data_state`: execution timing and what an edge carries; `selection`: the selection algebra aggregate coverage is stated in) and `ir::flat`; summary types (`summary_type`: `SketchAlgorithm`, `SketchParams`, `SummaryTypeCapability`); accuracy targets and guarantees (`accuracy`: `AccuracyTarget`, `AccuracyMetric`, `AccuracyGuarantee`); the planner inputs (`workload`); the stage-boundary types (`stages::logical`: the memo, its groups with their aggregate coverage, candidates and logical edges; `stages::physical`: Stage 2's physical candidates with their `PhysicalProperties` (timing and `Lifetime`) and edges; `stages::pruning`); and Stage 3's plan (`plan`: `plan::physical_asap_dag`, `plan::materialized_view`) |
 | `asap-frontend-sql`, `asap-frontend-promql`, `asap-frontend-metricsql` (with `asap-frontend-common`) | Stage 0, the query-language frontends: lower each query into the logical DAG (`QueryRoot`s of `NonASAPOp` nodes, no summaries, no timing) |
-| `asap-stage0-memo` (`crates/core/planner/asap-stage0-memo`) | Stage 0 hash-consing: the memo groups of the workload's query roots (`memo_of_queries`) |
+| `asap-memo` (`crates/core/planner/asap-memo`) | The memo and the types one stage hands the next (planner-internal; only planner crates depend on it): memo groups and candidates, Stage 1's and Stage 2's outputs, what each stage pruned. Stage 0 hash-consing is its constructor: the memo groups of the workload's query roots (`Memo::from_queries`) |
 | `asap-stage1-pass1-per-computation-candidates` (`crates/core/planner/asap-stage1-pass1-per-computation-candidates`) | Stage 1, Pass 1: the initial candidates of each memo group |
 | `asap-stage1-pass2-reuse-candidates` (`crates/core/planner/asap-stage1-pass2-reuse-candidates`) | Stage 1, Pass 2: the reuse rules over memo groups and the logical edges |
 | `asap-accuracy` (`crates/core/planner/asap-accuracy`) | The accuracy model the stages share: the analytical rules (per-algorithm estimators, each operator's error contract, the target comparison `within_limit`), the deployment's measured accuracy (`AccuracyEvidence`) and α^log (`ErrorMetricsOfMemo::edge_meets_logical_requirements`); depends only on `asap-types` |
-| `asap-stage2-physical-optimization` (`crates/core/planner/asap-stage2-physical-optimization`) | Stage 2: each logical candidate's timing and lifetime, the physical edges and the pruned alternatives; depends only on `asap-types` |
+| `asap-stage2-physical-optimization` (`crates/core/planner/asap-stage2-physical-optimization`) | Stage 2: each logical candidate's timing and lifetime, the physical edges and the pruned alternatives; depends only on `asap-types` and `asap-memo` |
 | `asap-cost` (`crates/core/planner/asap-cost`) | The cost model the stages share: resource-usage estimation (the analytical per-operator model, measured operation costs, state byte sizes) and the cost models (`ResourceUsage`, `CostModel`, `CostInputs`); depends only on `asap-types` |
 | `asap-stage3-plan-selection` (`crates/core/planner/asap-stage3-plan-selection`) | Stage 3: `select_plan` over Stage 2's output; costs each candidate and selectable edge with `asap-cost`, selects with the baseline MILP and builds the plan (`PhysicalASAPDAG`) |
 | `asap-planner` (`crates/core/planner/asap-planner`) | The facade: `e2e_plan` runs Stage 0, then the optimization pass (`Stage1ToStage3Pass` by default), which orchestrates Stages 1–3 (`run_planning`); the planning models (`PlanningModels`) and the `OptimizationPass` trait |
@@ -35,7 +36,7 @@ checks these edges with `cargo metadata`.
 asap-types ◄── frontends (Stage 0)
 asap-types ◄── asap-cost (shared cost model) ◄── asap-stage3-plan-selection
 asap-types ◄── asap-accuracy (shared accuracy model) ◄── asap-stage1-pass2-reuse-candidates, asap-stage3-plan-selection
-asap-types ◄── asap-stage0-memo (Stage 0 hash-consing) ◄── asap-planner
+asap-types ◄── asap-memo (the memo; Stage 0 hash-consing is Memo::from_queries) ◄── the stage crates, asap-accuracy, asap-cost, asap-planner
 asap-types ◄── asap-stage1-pass1-per-computation-candidates (Stage 1, Pass 1) ◄── asap-planner
 asap-types ◄── asap-stage1-pass2-reuse-candidates (Stage 1, Pass 2) ◄── asap-planner
 asap-types ◄── asap-stage2-physical-optimization (Stage 2) ◄── asap-planner
@@ -47,7 +48,7 @@ asap-types ◄── asap-executor (Stage 4; no stage crate depends on it)
 
 ```text
 QueryRoots (Stage 0)
-  │  asap_stage0_memo::memo_of_queries → Memo (groups, no candidates), then
+  │  asap_memo::Memo::from_queries → Memo (groups, no candidates), then
   │  asap_stage1_pass1_per_computation_candidates::pass1_memo
   ▼                                                                     Stage 1, Pass 1
 Memo (each group's initial candidates)
@@ -124,7 +125,7 @@ No stage caps the candidates it plans, and neither does `asap_planner`.
 ## Verification
 
 - Unit tests sit beside each module (`cargo nextest run -p
-  asap-stage0-memo -p asap-stage1-pass1-per-computation-candidates -p
+  asap-memo -p asap-stage1-pass1-per-computation-candidates -p
   asap-stage1-pass2-reuse-candidates -p asap-stage2-physical-optimization -p
   asap-stage3-plan-selection -E 'test(<pattern>)'`).
 - `crates/core/planner/asap-stage1-pass1-per-computation-candidates/src/tests.rs` covers

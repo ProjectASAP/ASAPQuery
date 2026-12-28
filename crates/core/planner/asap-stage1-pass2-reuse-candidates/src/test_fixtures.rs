@@ -1,28 +1,28 @@
 //! Fixtures this crate's own tests share, beside the memo builders of
-//! `asap_types::test_support::memo_builders` (groups with the candidates
+//! `asap_memo::test_support::memo_builders` (groups with the candidates
 //! Pass 1 would add, queries), so no test calls another stage crate: the
 //! group builders Pass 2's tests alone use, Pass 2's run and readers of
 //! its output.
 use std::collections::BTreeSet;
 
 use asap_accuracy::{AccuracyEvidence, NoMeasuredGuarantees};
-use asap_types::ir::operator::arguments::Reduction;
-use asap_types::ir::schema::FieldDataType;
-use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{
+use asap_memo::test_support::memo_builders::{candidates_of, group, groups_where};
+use asap_memo::test_support::memo_fixtures;
+use asap_memo::{
     CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId, PrunedLogicalCandidate,
     RequiredAccuracy,
 };
+use asap_types::ir::operator::arguments::Reduction;
+use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::summary_type::ExactKind;
-use asap_types::test_support::memo_builders::{candidates_of, group, groups_where};
-use asap_types::test_support::memo_fixtures;
 use asap_types::workload::{
     Predictability, Query, QueryRecurrence, QueryRequirements, QueryWorkloadEntry, RepeatedDemand,
     RepetitionInterval, TimestampMs,
 };
 
 use crate::generate_logical_asap_memo_candidates;
-use asap_types::stages::SearchSpacePruning;
+use asap_memo::SearchSpacePruning;
 
 /// An exact accumulator state of `kind` over `window` grouped by
 /// `reduction`, read by a `FinalizeExactAccumulator` group (the query
@@ -87,7 +87,7 @@ pub fn pass2_with_evidence(
         evidence,
         &[],
         every_theta,
-        asap_types::stages::FreeVariableServing::default(),
+        asap_memo::FreeVariableServing::default(),
     )
     .unwrap()
 }

@@ -11,9 +11,9 @@
 
 use crate::rules::candidates::{add_candidates_per_input_parameters, add_group_computing_itself};
 use crate::Pass2RuleError;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, Predicate};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
 /// Adds to each group `Filter(p, S)` whose predicate reads only key
 /// columns of `S`, and each candidate `SummaryMerge(W)` of `S` (no

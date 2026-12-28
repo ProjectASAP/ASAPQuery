@@ -5,7 +5,7 @@ the stage code relies on: what each stage's input and output may contain,
 and which component owns each decision. Read the
 [architecture](asap-aware-mapping-architecture.md) first; use the
 [extension guide](../howtos/extend-the-mapping.md) when changing one. Field-level
-details are in the rustdoc (`cargo doc -p asap-stage0-memo -p asap-stage1-pass1-per-computation-candidates -p
+details are in the rustdoc (`cargo doc -p asap-memo -p asap-stage1-pass1-per-computation-candidates -p
 asap-stage1-pass2-reuse-candidates -p asap-stage2-physical-optimization -p asap-stage3-plan-selection -p asap-types
 --no-deps`).
 
@@ -18,7 +18,7 @@ asap-stage1-pass2-reuse-candidates -p asap-stage2-physical-optimization -p asap-
 | Stage 2 (`generate_physical_asap_memo_candidates`) and Stage 3 (`select_plan`, which builds the plan) | the same operators, with a timing and a `Lifetime` on each summary build | every node of the plan timed from the physical candidate it was built from (`selected_physical_candidate`) |
 
 - Structurally equal sub-DAGs are interned before Stage 1
-  (`cse.rs` in `asap_stage0_memo`), so Stage 1 compares nodes by structure and Pass 2
+  (`Memo::from_queries` in `asap_memo`), so Stage 1 compares nodes by structure and Pass 2
   matches readers structurally, never by pointer.
 - Timing is applied with `apply_physical_properties`, which validates
   every data-state edge. A violation is an `ExecutionDataStateError`:

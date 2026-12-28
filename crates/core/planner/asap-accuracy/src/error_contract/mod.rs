@@ -1,6 +1,7 @@
 //! Each operator's error contract: the linear bound $g_c$ on a consumer's
 //! output error from its inputs' errors (concepts doc, section 4).
 
+use asap_memo::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::accuracy::AccuracyMetric;
 use asap_types::ir::operator::arguments::{BinaryOpKind, PromQLVectorSetOpKind};
 use asap_types::ir::operator::{AggIntent, Reduction};
@@ -9,7 +10,6 @@ use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarValue};
 use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, ScalarExpr};
-use asap_types::stages::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::summary_type::{ExactKind, SummaryInputExpr};
 use asap_types::workload::FreeVariableDomain;
 

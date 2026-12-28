@@ -1,8 +1,8 @@
 //! Where an aggregate's `HAVING` sits in the memo: in its own `having` or in
 //! a consumer `Filter` group directly above it.
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::{NonASAPOp, Operator, Predicate};
-use asap_types::stages::{Memo, MemoGroupId};
 
 use crate::expression;
 

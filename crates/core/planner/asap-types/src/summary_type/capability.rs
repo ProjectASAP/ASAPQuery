@@ -497,7 +497,7 @@ impl SummaryTypeCapability {
     /// `asap_sketchlib`'s `experimental` algorithms are not listed: the
     /// planner does not build it with that feature, as `parameter_list`
     /// does not.
-    pub(crate) fn point_counts_may_flip_sign(summary_type: &FieldDataType) -> bool {
+    pub fn point_counts_may_flip_sign(summary_type: &FieldDataType) -> bool {
         use SketchAlgorithm as A;
         let FieldDataType::Sketch(algorithm) = summary_type else {
             return false;

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use asap_cost::{group_latencies, group_latency_ms, plan_cost, LatencyLimit, PlanCost};
 
 use asap_frontend_sil::parse_intents;
+use asap_memo::{FreeVariableServing, MemoGroupId, PhysicalASAPMemoCandidates};
 use asap_planner::intent::{
     lower_intents_with_free_variables, plan_intents, IntentPlanningMode, IntentPlanningOptions,
     IntentsWithFreeVariables,
@@ -38,7 +39,6 @@ use asap_stage3_plan_selection::Selection;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::plan::PhysicalCandidateId;
-use asap_types::stages::{FreeVariableServing, MemoGroupId, PhysicalASAPMemoCandidates};
 use asap_types::workload::{
     DataWorkload, FreeVariable, GroupLatencyBound, QueryRecurrence, QueryWorkloadEntry,
     RepeatedDemand,

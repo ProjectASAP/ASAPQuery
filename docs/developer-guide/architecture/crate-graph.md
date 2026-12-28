@@ -13,13 +13,20 @@ naming rules in [Repository layout](../repo-layout.md#names). A new crate fails 
 | Role | Crates | May depend on (workspace) |
 |---|---|---|
 | Types | `asap-types` | nothing |
-| Shared models | `asap-accuracy`, `asap-cost` | `asap-types` |
+| Memo | `asap-memo` | `asap-types` (its tests: no stage crate, model or facade) |
+| Shared models | `asap-accuracy`, `asap-cost` | `asap-types`, `asap-memo` |
 | Frontend helpers | `asap-frontend-common`, `asap-sql-function-catalog`, `metricsql_common` | `asap-types`, other helpers |
-| Stages | `asap-frontend-promql`, `asap-frontend-sql`, `asap-frontend-sil`, `asap-frontend-metricsql`, `asap-stage0-memo`, `asap-stage1-pass1-per-computation-candidates`, `asap-stage1-pass2-reuse-candidates`, `asap-stage2-physical-optimization`, `asap-stage3-plan-selection`, `asap-source-pushdown`, `asap-parallelism` | the types, shared models and helpers; never another stage |
-| Executor | `asap-executor` | `asap-types` |
+| Stages | `asap-frontend-promql`, `asap-frontend-sql`, `asap-frontend-sil`, `asap-frontend-metricsql`, `asap-stage1-pass1-per-computation-candidates`, `asap-stage1-pass2-reuse-candidates`, `asap-stage2-physical-optimization`, `asap-stage3-plan-selection`, `asap-source-pushdown`, `asap-parallelism` | the types, the memo (not the frontends), shared models and helpers; never another stage |
+| Executor | `asap-executor` | `asap-types`; never `asap-memo`, in tests either |
 | Facade | `asap-planner` | every planner crate but the CLI, devtools and integration tests |
 | CLI | `asap-planner-cli` | every planner crate but devtools and integration tests |
 | Unrestricted | `asap-devtools`, `asap-planner-integration-tests` | every planner crate; nothing depends on them |
+
+`asap-types` is the contract the executor, the data plane and the collector
+read; `asap-memo` is the planner's internal working state, so only planner
+crates (not the executor) depend on it. It is its own crate because stage
+crates never depend on each other, and one stage's output is the next one's
+input.
 
 A stage crate's tests (`[dev-dependencies]`) never use another stage crate
 or the facade, and no crate's tests use `asap-devtools` or

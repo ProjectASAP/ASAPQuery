@@ -260,7 +260,7 @@ snapshot workloads is in the PR body (before and after the caps).
 +    SummaryMergeWindows,
  }
 
- // crates/core/planner/asap-types/src/stages/logical/candidate/mod.rs
+ // crates/core/planner/asap-memo/src/logical/candidate/mod.rs
  pub enum OriginOfCandidateForMemoGroup {
      TumblingWindows,
 +    /// A wider chain level, a cover over levels, or a merge over a cover.

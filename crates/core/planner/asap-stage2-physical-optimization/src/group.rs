@@ -8,12 +8,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use asap_types::ir::operator::arguments::{AtModifier, TimeShift};
-use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{
+use asap_memo::{
     BindingTime, CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo,
     MemoGroup, MemoGroupId,
 };
+use asap_types::ir::operator::arguments::{AtModifier, TimeShift};
+use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 
 /// The candidates of group `group` that Pass 2 kept.
 fn kept_candidates<'a>(

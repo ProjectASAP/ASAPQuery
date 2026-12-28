@@ -38,9 +38,9 @@ use asap_cost::{
     request_overhead_cost_per_second, ClusterObjective, CostInputs, CostModel, LatencyCalibration,
     ResourceUnitCost,
 };
+use asap_memo::{MemoGroupId, PhysicalASAPMemoCandidates, PruneReason, PrunedCandidate};
 use asap_types::deployment_capabilities::FinalResultsCache;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates, PruneReason, PrunedCandidate};
 use asap_types::workload::{DataWorkload, GroupLatencyBound, QueryDependency, QueryWorkloadEntry};
 
 use crate::cost::{execution_costs, execution_quantities, Quantity};
@@ -81,7 +81,7 @@ pub use report::{
 /// `PhysicalASAPDAG` node per selected execution, its inputs from the
 /// selected edges, each node's `selected_physical_candidate` set and each
 /// materialized view node's `view_coverage` from its memo group
-/// (`asap_types::stages::view_coverage`).
+/// (`asap_memo::view_coverage`).
 /// `entries[q]` is query `q`'s workload entry; `latency_targets` the
 /// workload's group latency bounds and which queries start after which
 /// ([`LatencyTargets`]). Cost model 1

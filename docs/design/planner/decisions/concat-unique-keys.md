@@ -75,7 +75,7 @@ Both current `Concat`-constructing call sites, and every consumer of
   test fixtures) — none of them builds a fresh `Concat` with a `Dedup` on top
   that this feature could remove.
 - **Every consumer of `Schema::unique_keys`** in the DAG, to check for a
-  cost beyond "a literal `Dedup` node": `share_common_sub_dags` (now `Memo::find_or_add_group`, `crates/core/planner/asap-types/src/stages/logical/memo/hash_consing/mod.rs`)
+  cost beyond "a literal `Dedup` node": `share_common_sub_dags` (now `Memo::find_or_add_group`, `crates/core/planner/asap-memo/src/logical/memo/hash_consing/mod.rs`)
   (gates CSE producer-sharing on `Schema::has_unique_key()`) and
   `asap_aware_mapping::rollup::is_legal_rollup_source` (gates rollup-source
   legality the same way, on an *`Aggregate`'s* own output schema). Neither
