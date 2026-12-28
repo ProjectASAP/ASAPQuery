@@ -10,7 +10,7 @@ use crate::ir::scalar::ColumnRef;
 use crate::ir::schema::{FieldDataType, Schema};
 use crate::ir::Slot;
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
-use crate::stages::{Lifetime, PhysicalProperties, StorageMedium};
+use crate::plan::{Lifetime, PhysicalProperties, StorageMedium};
 use crate::summary_type::{
     ExactKind, ExactParams, SketchParameterRange, SketchParams, SketchStatistic, StatisticKind,
     SummaryFamily, SummaryTypeCapability, SummaryUpdate,

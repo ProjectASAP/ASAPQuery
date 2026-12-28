@@ -1368,7 +1368,7 @@ pub struct CurrentSeriesInput {
 
 A finalized value's accuracy statement is `AccuracyGuarantee` (`accuracy/guarantee.rs`): a `spec` (`AccuracySpec`) with `accuracy_metric` (which error is measured, e.g. rank error), `error` (the error bound), `failure_probability` (the chance the bound does not hold) and `accuracy_scope` (which output values one statement covers), plus `provenance` (which estimates the bound came from). It describes evaluation and finalized values, and `MaintainPopulation` values (whose population is exact); never sketch or accumulator state. No node type stores it today.
 
-### 6.6 Aggregate coverage (`crates/core/planner/asap-types/src/stages/logical/group/aggregate_coverage.rs`; selection algebra in `crates/core/planner/asap-types/src/ir/properties/selection.rs`; `SourceColumn` in `crates/core/planner/asap-types/src/ir/operator/arguments.rs`; column lineage (`ColumnLineage`, a memo-group property) in `crates/core/planner/asap-types/src/stages/logical/group/column_properties.rs`; the plan's content id in `crates/core/planner/asap-types/src/plan/view_coverage.rs`)
+### 6.6 Aggregate coverage (`crates/core/planner/asap-types/src/stages/logical/group/aggregate_coverage.rs`; selection algebra in `crates/core/planner/asap-types/src/ir/properties/selection.rs`; `SourceColumn` in `crates/core/planner/asap-types/src/ir/operator/arguments.rs`; column lineage (`ColumnLineage`, a memo-group property) in `crates/core/planner/asap-types/src/stages/logical/group/column_properties.rs`; the plan's content id in `crates/core/planner/asap-types/src/stages/view_coverage.rs`)
 
 The code for §4. `AggregateDefinition` is shown in §4.2.2.
 

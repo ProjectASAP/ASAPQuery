@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_executor::planner::stages::ValueSign;
+use asap_executor::planner::plan::ValueSign;
 use asap_executor::planner::workload::bounds::declared_sign;
 use asap_executor::planner::workload::{DataWorkload, PlanningWorkload, PrometheusMetricType};
 use asap_storage_engine::RawSample;

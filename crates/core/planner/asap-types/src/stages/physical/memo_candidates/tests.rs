@@ -2,9 +2,9 @@ use super::*;
 use crate::ir::properties::ExecutionTiming;
 use crate::ir::Slot;
 use crate::ir::{ASAPOp, Operator};
+use crate::plan::{Lifetime, PhysicalProperties};
 use crate::stages::{
-    producer_satisfies_physical_requirements, CandidateForMemoGroupId, ExecutionContext, Lifetime,
-    PhysicalProperties,
+    producer_satisfies_physical_requirements, CandidateForMemoGroupId, ExecutionContext,
 };
 use crate::workload::{DataArrival, DataWorkload};
 
@@ -22,9 +22,9 @@ use crate::summary_type::{SketchAlgorithm, SketchParams, SummaryUpdate};
 
 use crate::ir::{NonASAPOp, TimeRangeKind};
 
-use crate::stages::StorageMedium;
+use crate::plan::StorageMedium;
 
-use crate::stages::EvaluationGrid;
+use crate::plan::EvaluationGrid;
 
 use crate::stages::{
     CandidateForMemoGroup, LogicalASAPMemoCandidates, Memo, MemoGroupId,

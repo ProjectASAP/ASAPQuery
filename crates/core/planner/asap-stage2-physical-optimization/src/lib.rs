@@ -25,9 +25,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use asap_types::deployment_capabilities::DeploymentExclusion;
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::stages::{
     CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId, PhysicalASAPMemoCandidates,
-    PhysicalCandidate, PhysicalCandidateId, PhysicalEdge, PrunedCandidate, SearchSpacePruning,
+    PhysicalCandidate, PhysicalEdge, PrunedCandidate, SearchSpacePruning,
 };
 use asap_types::workload::DataWorkload;
 

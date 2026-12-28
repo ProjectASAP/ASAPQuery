@@ -79,10 +79,11 @@ use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::plan::time_window::{InputRows, TimeIndexedPlan};
+use asap_types::plan::{EvaluationGrid, Lifetime, PhysicalCandidateId};
 use asap_types::stages::{
     anchor_is_evaluation_time, producer_satisfies_physical_requirements, queries_of_context,
-    query_reads, EvaluationGrid, ExecutionContext, ExecutionContextId, Lifetime, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId,
+    query_reads, ExecutionContext, ExecutionContextId, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalEdgeId,
 };
 use asap_types::workload::{
     greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry, RepeatedDemand,

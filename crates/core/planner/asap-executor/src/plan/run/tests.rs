@@ -4,7 +4,7 @@ use super::*;
 use crate::plan::PhysicalOperator;
 use crate::runtime::{Limits, OutputStream, Scope, SharedValue};
 use futures::{executor::block_on, stream, StreamExt};
-use planner_types::stages::StorageMedium;
+use planner_types::plan::StorageMedium;
 use std::cell::Cell;
 
 struct Source {

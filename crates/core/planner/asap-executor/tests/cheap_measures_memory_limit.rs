@@ -10,7 +10,7 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::Error;
 use asap_executor::{Batch, BatchColumn};
 use futures::{executor::block_on, StreamExt};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

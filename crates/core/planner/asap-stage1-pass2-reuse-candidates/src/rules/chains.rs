@@ -15,8 +15,9 @@ use crate::Pass2RuleError;
 use asap_types::ir::operator::arguments::{Reduction, TimeShift};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, Predicate, TimeRangeKind};
+use asap_types::plan::EvaluationGrid;
 use asap_types::stages::{
-    CandidateForMemoGroupId, EvaluationGrid, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
+    CandidateForMemoGroupId, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
 };
 use asap_types::summary_type::{SketchParams, SummaryTypeCapability, SummaryUpdate};
 use asap_types::workload::greatest_common_divisor;

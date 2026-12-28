@@ -81,7 +81,7 @@ pub use report::{
 /// `PhysicalASAPDAG` node per selected execution, its inputs from the
 /// selected edges, each node's `selected_physical_candidate` set and each
 /// materialized view node's `view_coverage` from its memo group
-/// (`asap_types::plan::view_coverage`).
+/// (`asap_types::stages::view_coverage`).
 /// `entries[q]` is query `q`'s workload entry; `latency_targets` the
 /// workload's group latency bounds and which queries start after which
 /// ([`LatencyTargets`]). Cost model 1
@@ -473,7 +473,7 @@ pub fn select_plan(
                 candidate,
                 reason: match costs
                     .short_of_source_rows
-                    .get(&asap_types::stages::PhysicalCandidateId(v))
+                    .get(&asap_types::plan::PhysicalCandidateId(v))
                 {
                     Some(short) => PruneReason::ReadsFewerSourceRowsThanItsRange {
                         rows: short.rows,

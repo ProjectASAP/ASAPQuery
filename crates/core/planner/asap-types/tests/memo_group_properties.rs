@@ -24,7 +24,8 @@ use asap_types::ir::{
     ASAPOp, BinaryOperator, ExprSemantics, NonASAPOp, Operator, OperatorResultKind, Predicate,
     ScalarExpr, TimeRangeKind,
 };
-use asap_types::stages::{Memo, MemoGroupId, ValueSign};
+use asap_types::plan::ValueSign;
+use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{CounterReadout, SketchAlgorithm, SketchStatistic};
 use asap_types::test_support::memo_fixtures::{
     aggregate, filter, range, readout, scan, shift, state,

@@ -1319,7 +1319,7 @@ fn source_data(
             facts.metric_type,
             Some(asap_types::workload::PrometheusMetricType::Counter)
         ),
-        non_positive_values: matches!(value_sign, Some(asap_types::stages::ValueSign::NonPositive)),
+        non_positive_values: matches!(value_sign, Some(asap_types::plan::ValueSign::NonPositive)),
         is_table,
     }
 }

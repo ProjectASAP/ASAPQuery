@@ -40,6 +40,12 @@
 //! (scripts/ci/verify_planner_external_consumer.sh uses `asap-planner` and
 //! `asap-types` by git tag from outside the workspace).
 //!
+//! **Only planner crates use the stage types** ([`stage_type_use_violations`]):
+//! `asap_types::stages` is the planner's internal working state (the memo
+//! and its candidates), so no source file of the executor or of a crate
+//! outside the planner names it; they read the plan contract
+//! (`asap_types::plan`).
+//!
 //! **Data plane → planner** ([`data_plane_to_planner_rule_violated`]): every
 //! data-plane crate may depend on `asap-types` and `asap-executor`
 //! (`asap-installed-plan` and the collector contract on `asap-types` only);
@@ -873,6 +879,128 @@ fn planning_crates_read_no_environment_variables() {
         }
     }
     assert!(readers.is_empty(), "{}", readers.join("\n"));
+}
+
+/// Whether `text` names the planner's stage types module (`stages`, in
+/// `asap_types::stages`) as a path segment: `stages` next to a `::`, such as
+/// `asap_types::stages::Memo`, `planner_types::stages::Lifetime` or
+/// `stages::Memo` after `use asap_types::{plan, stages}`. `planning_stages`
+/// and the word in prose are not.
+fn names_stage_types(text: &str) -> bool {
+    let is_identifier = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices("stages").any(|(start, word)| {
+        let (before, after) = (&text[..start], &text[start + word.len()..]);
+        let separated = !before.chars().next_back().is_some_and(is_identifier)
+            && !after.chars().next().is_some_and(is_identifier);
+        separated && (before.ends_with("::") || after.starts_with("::"))
+    })
+}
+
+/// The workspace crates that may use the stage types (`asap_types::stages`):
+/// the planner's internal working state, which only planning reads. Every
+/// planner crate but the executor, which runs plans and reads only the plan
+/// contract (`asap_types::plan`).
+fn may_use_stage_types(role: Role) -> bool {
+    role.is_planner() && role != Role::PlannerRuntime
+}
+
+/// One message per tracked `.rs` file in `files` (repository-relative path,
+/// text) of a crate of `metadata` that may not use the stage types
+/// ([`may_use_stage_types`]) and names them ([`names_stage_types`]).
+fn stage_type_use_violations(metadata: &Value, files: &[(String, String)]) -> Vec<String> {
+    let root = std::path::Path::new(
+        metadata["workspace_root"]
+            .as_str()
+            .expect("cargo metadata has `workspace_root`"),
+    );
+    let mut violations = Vec::new();
+    for (name, directory) in packages(metadata) {
+        if role_of(name).is_none_or(may_use_stage_types) {
+            continue;
+        }
+        let folder = directory
+            .strip_prefix(root)
+            .expect("a workspace crate is under the workspace root");
+        for (path, text) in files {
+            if std::path::Path::new(path).starts_with(folder) && names_stage_types(text) {
+                violations.push(format!(
+                    "`{path}` in crate `{name}` uses the planner's stage types \
+                     (asap_types::stages): only planner crates do; use the plan contract \
+                     (asap_types::plan)"
+                ));
+            }
+        }
+    }
+    violations
+}
+
+/// No crate outside the planner, and not the executor, uses the stage types:
+/// the executor, the data plane and the collector contract read the plan
+/// contract only (`Lifetime`, `StorageMedium`, `ValueSign`, … are in
+/// `asap_types::plan`). Every tracked `.rs` file of those crates but this
+/// one, whose checker tests name the stage types.
+#[test]
+fn only_planner_crates_use_the_stage_types() {
+    let root = repository_root();
+    let files: Vec<(String, String)> = tracked_files()
+        .into_iter()
+        .filter(|path| {
+            path.ends_with(".rs") && path != "asap-integration-tests/tests/crate_graph.rs"
+        })
+        .map(|path| {
+            let text = std::fs::read_to_string(root.join(&path)).expect("reads a source file");
+            (path, text)
+        })
+        .collect();
+    let violations = stage_type_use_violations(&workspace_metadata(), &files);
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The checker reports the executor and a data-plane crate naming the stage
+/// types, and lets a stage crate name them.
+#[test]
+fn checker_rejects_stage_types_outside_the_planner() {
+    let metadata = serde_json::json!({"workspace_root": "/w", "packages": [
+        {"name": "asap-executor", "manifest_path": "/w/crates/core/planner/asap-executor/Cargo.toml"},
+        {"name": "asap-query-engine",
+         "manifest_path": "/w/crates/core/data-plane/asap-query-engine/Cargo.toml"},
+        {"name": "asap-stage3-plan-selection",
+         "manifest_path": "/w/crates/core/planner/asap-stage3-plan-selection/Cargo.toml"},
+    ]});
+    let file = |path: &str, text: &str| (path.to_string(), text.to_string());
+    let files = [
+        // Forbidden: the executor and an engine naming the stage types.
+        file(
+            "crates/core/planner/asap-executor/src/plan/mod.rs",
+            "use planner_types::stages::Lifetime;",
+        ),
+        file(
+            "crates/core/data-plane/asap-query-engine/src/engine.rs",
+            "use asap_types::{plan, stages};\nfn f(_: stages::Memo) {}",
+        ),
+        // Allowed: the plan contract, a name ending in `stages`, prose, and a stage crate.
+        file(
+            "crates/core/planner/asap-executor/src/runtime/mod.rs",
+            "use planner_types::plan::Lifetime; // the planning stages\nuse x::planning_stages::f;",
+        ),
+        file(
+            "crates/core/planner/asap-stage3-plan-selection/src/lib.rs",
+            "use asap_types::stages::Memo;",
+        ),
+    ];
+    assert_eq!(
+        stage_type_use_violations(&metadata, &files),
+        vec![
+            "`crates/core/planner/asap-executor/src/plan/mod.rs` in crate `asap-executor` uses \
+             the planner's stage types (asap_types::stages): only planner crates do; use the \
+             plan contract (asap_types::plan)"
+                .to_string(),
+            "`crates/core/data-plane/asap-query-engine/src/engine.rs` in crate \
+             `asap-query-engine` uses the planner's stage types (asap_types::stages): only \
+             planner crates do; use the plan contract (asap_types::plan)"
+                .to_string(),
+        ]
+    );
 }
 
 #[test]

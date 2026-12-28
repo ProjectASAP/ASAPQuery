@@ -1613,7 +1613,7 @@ mod columnar_tests {
     use crate::plan::PhysicalDAG;
     use crate::runtime::{Limits, Scope};
     use planner_types::ir::schema::Field;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
 
     /// The row-at-a-time rewrite this operator ran before (the reference).
     fn reference(
@@ -2383,14 +2383,14 @@ mod wide_vector_tests {
                     0,
                     vec![],
                     Operator::source(input.clone(), vec![batch.clone()]).unwrap(),
-                    planner_types::stages::Lifetime::None,
+                    planner_types::plan::Lifetime::None,
                 )
                 .unwrap();
                 dag.add(
                     1,
                     vec![0],
                     operator.clone(),
-                    planner_types::stages::Lifetime::None,
+                    planner_types::plan::Lifetime::None,
                 )
                 .unwrap();
                 futures::executor::block_on(async {

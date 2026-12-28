@@ -17,7 +17,7 @@ use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::Source;
 use planner_types::ir::NonASAPOp;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use planner_types::workload::PlanningWorkload;
 
 /// `queries` (each its text, requested fraction and exclusive choice)

@@ -795,7 +795,7 @@ fn compaction_latency_charges_each_merge_its_family_s_merge_time() {
 fn compaction_latency_is_zero_for_ingestion_time_nodes_holding_no_states() {
     use asap_types::ir::properties::ExecutionDataState;
     use asap_types::ir::NonASAPOp;
-    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::plan::{Lifetime, StorageMedium};
     let query = Query {
         promql: "max_over_time(latency[5m])",
         accuracy_metric: "relative",

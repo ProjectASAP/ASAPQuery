@@ -8,9 +8,10 @@ mod pruning;
 
 use asap_types::deployment_capabilities::DeploymentCapabilities;
 use asap_types::ir::properties::ExecutionTiming;
+use asap_types::plan::{Lifetime, PhysicalCandidateId, PhysicalProperties};
 use asap_types::stages::{
-    CandidateForMemoGroupId, Lifetime, LogicalASAPMemoCandidates, PhysicalASAPMemoCandidates,
-    PhysicalCandidateId, PhysicalProperties, PruneReason, SearchSpacePruning,
+    CandidateForMemoGroupId, LogicalASAPMemoCandidates, PhysicalASAPMemoCandidates, PruneReason,
+    SearchSpacePruning,
 };
 use asap_types::workload::DataWorkload;
 

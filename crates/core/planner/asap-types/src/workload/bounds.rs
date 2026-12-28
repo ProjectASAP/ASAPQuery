@@ -14,7 +14,7 @@ use crate::ir::{
     ASAPOp, NonASAPOp, Operator, OperatorNode, OperatorResultKind, QueryRoot, ScalarExpr,
 };
 use crate::plan::physical_asap_dag::PhysicalASAPOperatorPayload as Payload;
-use crate::stages::ValueSign;
+use crate::plan::ValueSign;
 use crate::summary_type::SketchStatistic;
 use crate::workload::{
     series_facts, DataWorkload, PrometheusMetricType, SourceFacts, ValueMagnitudeRange,

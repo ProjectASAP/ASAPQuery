@@ -16,7 +16,7 @@ use planner_types::ir::schema::{DataType, Schema};
 use planner_types::ir::schema::{Field, FieldDataType};
 use planner_types::ir::ASAPOp;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload};
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use planner_types::summary_type::{
     SketchAlgorithm, SketchStatistic, SummaryInputExpr, SummaryUpdate,
 };

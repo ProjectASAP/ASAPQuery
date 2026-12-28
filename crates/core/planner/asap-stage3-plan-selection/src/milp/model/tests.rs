@@ -20,12 +20,13 @@ use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator};
 use asap_types::ir::{QueryRoot, ScalarExpr};
+use asap_types::plan::PhysicalCandidateId;
+use asap_types::plan::{Lifetime, PhysicalProperties, StorageMedium, ValueSign};
 use asap_types::stages::{
     CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalRequirements,
     Memo, MemoGroupId, MemoQuery, OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates,
-    PhysicalCandidate, PhysicalCandidateId, PhysicalEdge, PhysicalEdgeId, RequiredAccuracy,
+    PhysicalCandidate, PhysicalEdge, PhysicalEdgeId, RequiredAccuracy,
 };
-use asap_types::stages::{Lifetime, PhysicalProperties, StorageMedium, ValueSign};
 use asap_types::summary_type::{
     ExactKind, ExactParams, SketchAlgorithm, SketchParams, SketchStatistic, SummaryUpdate,
 };
@@ -1313,7 +1314,7 @@ fn queries_differing_in_exact_only_groups_with_a_materialized_answer(
         .collect();
     let mut physical = physical(memo, &candidates);
     physical.logical_candidates.evaluation_grid_of_group[quantile.result.0 as usize] =
-        Some(asap_types::stages::EvaluationGrid {
+        Some(asap_types::plan::EvaluationGrid {
             period_ms: 10_000,
             phase_ms: 0,
         });

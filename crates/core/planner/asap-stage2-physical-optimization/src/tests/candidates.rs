@@ -11,7 +11,8 @@ use asap_types::ir::properties::ExecutionTiming::QueryTime;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, PhysicalASAPMemoCandidates, PruneReason, ValueSign};
+use asap_types::plan::ValueSign;
+use asap_types::stages::{Memo, PhysicalASAPMemoCandidates, PruneReason};
 use asap_types::summary_type::{
     EntityIdentity, ExactKind, SketchAlgorithm, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };

@@ -75,7 +75,7 @@ fn groups_reading_free_variables(logical: &LogicalASAPMemoCandidates) -> Vec<usi
 fn alternatives_of(
     physical: &PhysicalASAPMemoCandidates,
     group: usize,
-) -> Vec<asap_types::stages::PhysicalProperties> {
+) -> Vec<asap_types::plan::PhysicalProperties> {
     physical
         .physical_candidates
         .iter()
@@ -340,7 +340,7 @@ async fn a_workload_with_free_variables_plans() {
     assert_eq!(relation.output_state.timing, ExecutionTiming::QueryTime);
     assert!(!matches!(
         relation.lifetime,
-        asap_types::stages::Lifetime::AcrossEvaluations(_)
+        asap_types::plan::Lifetime::AcrossEvaluations(_)
     ));
 }
 

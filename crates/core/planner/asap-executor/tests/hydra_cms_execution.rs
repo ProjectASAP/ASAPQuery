@@ -18,7 +18,7 @@ use planner_types::ir::{ASAPOp, ExprSemantics, Predicate, ScalarExpr};
 use planner_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPOperatorPayload as Payload,
 };
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use planner_types::summary_type::*;
 use std::{collections::BTreeMap, sync::Arc};
 

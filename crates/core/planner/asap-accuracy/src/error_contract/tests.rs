@@ -3,7 +3,7 @@ use asap_types::ir::operator::arguments::{PromQLVectorSetOpKind, Reduction};
 use asap_types::ir::scalar::CompareOpKind;
 use asap_types::ir::schema::{DataType, PROMQL_SERIES_IDENTITY};
 use asap_types::ir::{ExprSemantics, Predicate, ProjectItem};
-use asap_types::stages::ValueSign;
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use asap_types::test_support::memo_fixtures::{
     aggregate, arithmetic, compare, readout, scan, set_operator,

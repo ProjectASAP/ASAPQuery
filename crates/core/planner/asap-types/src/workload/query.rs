@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::accuracy::AccuracyTarget;
 use crate::deployment_capabilities::FinalResultsCache;
 use crate::ir::operator::TimeShift;
-use crate::stages::EvaluationGrid;
+use crate::plan::EvaluationGrid;
 use serde::{Deserialize, Serialize};
 
 use super::data::validate_rate;

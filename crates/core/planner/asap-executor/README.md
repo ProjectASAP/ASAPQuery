@@ -66,7 +66,7 @@ use asap_executor::{
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
 };
-use asap_executor::planner::stages::Lifetime;
+use asap_executor::planner::plan::Lifetime;
 use asap_executor::planner::ir::schema::DataType;
 use futures::{executor::block_on, StreamExt};
 

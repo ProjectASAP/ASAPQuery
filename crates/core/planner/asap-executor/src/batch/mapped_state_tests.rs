@@ -219,7 +219,7 @@ fn merge_with_peak(batches: Vec<Batch>, sealed: bool) -> (Vec<Batch>, usize) {
     use futures::StreamExt;
     let schema = batches[0].schema().clone();
     let mut dag = PhysicalDAG::default();
-    let lifetime = || planner_types::stages::Lifetime::None;
+    let lifetime = || planner_types::plan::Lifetime::None;
     dag.add(
         0,
         vec![],

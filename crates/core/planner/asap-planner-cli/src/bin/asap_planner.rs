@@ -190,10 +190,10 @@ use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::MaterializedView;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::stages::{
     CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalCandidateId, PrunedCandidate,
-    SearchSpacePruning,
+    PhysicalASAPMemoCandidates, PhysicalCandidate, PrunedCandidate, SearchSpacePruning,
 };
 use asap_types::workload::{
     DataArrival, DataWorkload, FreeVariable, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,

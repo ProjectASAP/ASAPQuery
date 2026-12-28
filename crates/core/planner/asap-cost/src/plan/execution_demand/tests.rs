@@ -327,7 +327,7 @@ fn at_end_offset(offset_ms: i64, child: PhysicalASAPNodeId) -> Operator<Physical
 /// `m[5m]` below `@ end() offset <offset_ms>`, the shift a `OneEvaluation`
 /// result read by every query (`roots`).
 fn anchored_dag(offset_ms: i64, roots: Vec<PhysicalASAPNodeId>) -> PhysicalASAPDAG {
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let query_time = ExecutionTiming::QueryTime;
     PhysicalASAPDAG::new(
         vec![
@@ -514,7 +514,7 @@ fn an_ingestion_time_reader_of_raw_rows_kept_at_ingestion_reads_one_batch() {
     use asap_types::ir::operator::Reduction;
     use asap_types::ir::scalar::ColumnRef;
     use asap_types::ir::schema::FieldDataType;
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     use asap_types::workload::{DataWorkload, DurationMs};
     let ingestion = ExecutionTiming::IngestionTime;
@@ -585,8 +585,8 @@ fn a_query_time_node_runs_at_the_steps_a_request_computes() {
         retention_margin_ms: 60_000,
         max_bytes: None,
     });
-    let one_evaluation = Lifetime::OneEvaluation(asap_types::stages::StorageMedium::Memory);
-    let across = Lifetime::AcrossEvaluations(asap_types::stages::StorageMedium::Memory);
+    let one_evaluation = Lifetime::OneEvaluation(asap_types::plan::StorageMedium::Memory);
+    let across = Lifetime::AcrossEvaluations(asap_types::plan::StorageMedium::Memory);
     let rate = |lifetime, answer_cache| {
         executions_per_second(
             ExecutionTiming::QueryTime,

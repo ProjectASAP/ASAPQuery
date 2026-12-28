@@ -172,7 +172,7 @@ pub asap_types::deployment_capabilities::FinalResultsCache::NotCached
 pub struct asap_types::deployment_capabilities::CandidateDescription<'a, C>
 pub asap_types::deployment_capabilities::CandidateDescription::operator: &'a asap_types::ir::operator::node::Operator<C>
 pub asap_types::deployment_capabilities::CandidateDescription::parameters: core::option::Option<&'a asap_types::summary_type::SketchParams>
-pub asap_types::deployment_capabilities::CandidateDescription::physical_properties: asap_types::stages::PhysicalProperties
+pub asap_types::deployment_capabilities::CandidateDescription::physical_properties: asap_types::plan::PhysicalProperties
 pub asap_types::deployment_capabilities::CandidateDescription::read_summary_type: core::option::Option<&'a asap_types::ir::schema::FieldDataType>
 pub struct asap_types::deployment_capabilities::CandidateExclusion
 pub asap_types::deployment_capabilities::CandidateExclusion::aggregate_measure: core::option::Option<alloc::string::String>
@@ -879,7 +879,7 @@ pub asap_types::ir::operator::tumbling_window_chain::CoverOffTheGrid::narrowest_
 pub asap_types::ir::operator::tumbling_window_chain::CoverOffTheGrid::start_ms: i64
 pub fn asap_types::ir::operator::tumbling_window_chain::cover_level_window_ends(i64, i64, &[u64], usize) -> core::result::Result<alloc::vec::Vec<i64>, asap_types::ir::operator::tumbling_window_chain::CoverOffTheGrid>
 pub fn asap_types::ir::operator::tumbling_window_chain::cover_windows(i64, i64, &[u64]) -> core::result::Result<alloc::vec::Vec<(usize, i64)>, asap_types::ir::operator::tumbling_window_chain::CoverOffTheGrid>
-pub fn asap_types::ir::operator::tumbling_window_chain::mean_cover_windows_per_level(u64, asap_types::stages::EvaluationGrid, &[u64]) -> alloc::vec::Vec<f64>
+pub fn asap_types::ir::operator::tumbling_window_chain::mean_cover_windows_per_level(u64, asap_types::plan::EvaluationGrid, &[u64]) -> alloc::vec::Vec<f64>
 pub enum asap_types::ir::operator::AggIntent<C>
 pub asap_types::ir::operator::AggIntent::Absent
 pub asap_types::ir::operator::AggIntent::Absent::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -1985,11 +1985,11 @@ pub asap_types::plan::materialized_view::RefreshWindow::width_ms: u64
 impl asap_types::plan::materialized_view::RefreshWindow
 pub fn asap_types::plan::materialized_view::RefreshWindow::computed_from<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<Self>
 pub fn asap_types::plan::materialized_view::RefreshWindow::of_window(asap_types::plan::time_window::TimeWindow) -> core::option::Option<Self>
-impl core::convert::From<asap_types::plan::materialized_view::RefreshWindow> for asap_types::stages::EvaluationGrid
-pub fn asap_types::stages::EvaluationGrid::from(asap_types::plan::materialized_view::RefreshWindow) -> Self
+impl core::convert::From<asap_types::plan::materialized_view::RefreshWindow> for asap_types::plan::EvaluationGrid
+pub fn asap_types::plan::EvaluationGrid::from(asap_types::plan::materialized_view::RefreshWindow) -> Self
 pub struct asap_types::plan::materialized_view::ViewStateKey
 pub asap_types::plan::materialized_view::ViewStateKey::definition_id: alloc::string::String
-pub asap_types::plan::materialized_view::ViewStateKey::logical_properties: asap_types::stages::LogicalProperties
+pub asap_types::plan::materialized_view::ViewStateKey::logical_properties: asap_types::plan::LogicalProperties
 pub asap_types::plan::materialized_view::ViewStateKey::state_format_version: u32
 pub asap_types::plan::materialized_view::ViewStateKey::window: core::option::Option<asap_types::plan::materialized_view::ViewWindow>
 pub const asap_types::plan::materialized_view::STATE_FORMAT_VERSION: u32
@@ -2054,7 +2054,7 @@ pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::Missing
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::NoRoots
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::PhysicalProperties
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::PhysicalProperties::node: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
-pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::PhysicalProperties::reason: asap_types::stages::PhysicalPropertiesError
+pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::PhysicalProperties::reason: asap_types::plan::PhysicalPropertiesError
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::QueryDependencyInIngestion
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::QueryDependencyInIngestion::consumer: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError::QueryDependencyInIngestion::producer: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
@@ -2110,13 +2110,13 @@ pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGEdge::producer: asap_typ
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGEdge::role: asap_types::plan::physical_asap_dag::EdgeRole
 pub struct asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::id: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
-pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::lifetime: asap_types::stages::Lifetime
+pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::lifetime: asap_types::plan::Lifetime
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::output_schema: asap_types::ir::schema::Schema
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::output_state: asap_types::ir::properties::execution_data_state::ExecutionDataState
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::parameters: core::option::Option<asap_types::summary_type::SketchParams>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::payload: asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::retention_ms: core::option::Option<u64>
-pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::stages::PhysicalCandidateId>
+pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::selected_physical_candidate: core::option::Option<asap_types::plan::PhysicalCandidateId>
 pub asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::view_coverage: core::option::Option<asap_types::plan::physical_asap_dag::ViewCoverage>
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode::is_view(&self) -> bool
@@ -2151,7 +2151,7 @@ pub struct asap_types::plan::time_window::InputTimeAccess
 pub asap_types::plan::time_window::InputTimeAccess::reads: asap_types::plan::time_window::InputRows
 pub asap_types::plan::time_window::InputTimeAccess::shifts_back_ms: i64
 impl asap_types::plan::time_window::InputTimeAccess
-pub fn asap_types::plan::time_window::InputTimeAccess::of<C>(&asap_types::ir::operator::node::Operator<C>, asap_types::ir::properties::execution_data_state::ExecutionTiming, asap_types::stages::Lifetime) -> Self
+pub fn asap_types::plan::time_window::InputTimeAccess::of<C>(&asap_types::ir::operator::node::Operator<C>, asap_types::ir::properties::execution_data_state::ExecutionTiming, asap_types::plan::Lifetime) -> Self
 pub struct asap_types::plan::time_window::TimeWindow
 pub asap_types::plan::time_window::TimeWindow::ends_before_evaluation_ms: u64
 pub asap_types::plan::time_window::TimeWindow::length_ms: u64
@@ -2179,25 +2179,58 @@ pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::operator_of(&self, 
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::readers_of(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
 impl asap_types::plan::time_window::TimeIndexedPlan for asap_types::stages::PhysicalASAPMemoCandidates
 pub type asap_types::stages::PhysicalASAPMemoCandidates::Child = asap_types::stages::MemoGroupId
-pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::stages::PhysicalCandidateId
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::stages::PhysicalCandidateId) -> bool
+pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::PhysicalCandidateId
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::forwards_what_it_reads(&self, Self::Node) -> bool
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::stages::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::stages::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::stages::PhysicalCandidateId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::stages::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::stages::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::stages::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
 pub fn asap_types::plan::time_window::absolute_window_computed_from<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<asap_types::plan::time_window::AbsoluteWindow>
 pub fn asap_types::plan::time_window::read_back_ms<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node, impl core::ops::function::Fn(<P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> u64) -> core::option::Option<u64>
 pub fn asap_types::plan::time_window::shift_back_ms_below<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<u64>
 pub fn asap_types::plan::time_window::shift_ms_below_chain<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<i64>
 pub fn asap_types::plan::time_window::windows_computed_from<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<alloc::vec::Vec<asap_types::plan::time_window::TimeWindow>>
 pub fn asap_types::plan::time_window::windows_readers_need<P: asap_types::plan::time_window::TimeIndexedPlan>(&P, <P as asap_types::plan::time_window::TimeIndexedPlan>::Node) -> core::option::Option<alloc::vec::Vec<(<P as asap_types::plan::time_window::TimeIndexedPlan>::Node, asap_types::plan::time_window::TimeWindow)>>
+pub enum asap_types::plan::Lifetime
+pub asap_types::plan::Lifetime::AcrossEvaluations(asap_types::plan::StorageMedium)
+pub asap_types::plan::Lifetime::None
+pub asap_types::plan::Lifetime::OneEvaluation(asap_types::plan::StorageMedium)
+pub enum asap_types::plan::PhysicalPropertiesError
+pub asap_types::plan::PhysicalPropertiesError::OneEvaluationAtIngestion
+pub enum asap_types::plan::StorageMedium
+pub asap_types::plan::StorageMedium::Disk
+pub asap_types::plan::StorageMedium::Memory
+pub enum asap_types::plan::ValueSign
+pub asap_types::plan::ValueSign::NonNegative
+pub asap_types::plan::ValueSign::NonPositive
+pub asap_types::plan::ValueSign::Unknown
+impl asap_types::plan::ValueSign
+pub fn asap_types::plan::ValueSign::is_one_sign(self) -> bool
 pub struct asap_types::plan::AbsoluteWindow
 pub asap_types::plan::AbsoluteWindow::end_ms: i64
 pub asap_types::plan::AbsoluteWindow::start_ms: i64
 impl asap_types::plan::time_window::AbsoluteWindow
 pub fn asap_types::plan::time_window::AbsoluteWindow::union(self, Self) -> Self
 pub fn asap_types::plan::time_window::AbsoluteWindow::width_ms(&self) -> u64
+pub struct asap_types::plan::EvaluationGrid
+pub asap_types::plan::EvaluationGrid::period_ms: u64
+pub asap_types::plan::EvaluationGrid::phase_ms: u64
+impl core::convert::From<asap_types::plan::materialized_view::RefreshWindow> for asap_types::plan::EvaluationGrid
+pub fn asap_types::plan::EvaluationGrid::from(asap_types::plan::materialized_view::RefreshWindow) -> Self
+pub struct asap_types::plan::LogicalProperties
+impl asap_types::plan::LogicalProperties
+pub fn asap_types::plan::LogicalProperties::of_parameters(core::option::Option<asap_types::summary_type::SketchParams>) -> Self
+pub fn asap_types::plan::LogicalProperties::parameters(&self) -> core::option::Option<&asap_types::summary_type::SketchParams>
+pub struct asap_types::plan::PhysicalCandidateId(pub usize)
+pub struct asap_types::plan::PhysicalProperties
+impl asap_types::plan::PhysicalProperties
+pub fn asap_types::plan::PhysicalProperties::has_one_reader_per_context(&self) -> bool
+pub fn asap_types::plan::PhysicalProperties::is_across_evaluations(&self) -> bool
+pub fn asap_types::plan::PhysicalProperties::is_materialized(&self) -> bool
+pub fn asap_types::plan::PhysicalProperties::lifetime(&self) -> asap_types::plan::Lifetime
+pub fn asap_types::plan::PhysicalProperties::new(asap_types::ir::properties::execution_data_state::ExecutionTiming, asap_types::plan::Lifetime) -> core::result::Result<Self, asap_types::plan::PhysicalPropertiesError>
+pub fn asap_types::plan::PhysicalProperties::timing(&self) -> asap_types::ir::properties::execution_data_state::ExecutionTiming
 pub struct asap_types::plan::TimeWindow
 pub asap_types::plan::TimeWindow::ends_before_evaluation_ms: u64
 pub asap_types::plan::TimeWindow::length_ms: u64
@@ -2206,7 +2239,6 @@ pub fn asap_types::plan::time_window::TimeWindow::bounds_ms(&self, i64) -> (i64,
 pub fn asap_types::plan::time_window::TimeWindow::reaches_back_ms(&self) -> u64
 pub fn asap_types::plan::time_window::TimeWindow::union(self, Self) -> Self
 pub const asap_types::plan::INSTALLABLE_PLAN_WIRE_VERSION: u32
-pub fn asap_types::plan::view_coverage(&asap_types::stages::Memo, asap_types::stages::MemoGroupId) -> core::option::Option<asap_types::plan::physical_asap_dag::ViewCoverage>
 pub mod asap_types::serde_f64
 pub fn asap_types::serde_f64::deserialize<'de, D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<f64, <D as serde_core::de::Deserializer>::Error>
 pub fn asap_types::serde_f64::serialize<S: serde_core::ser::Serializer>(&f64, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
@@ -2239,19 +2271,15 @@ pub asap_types::stages::CoverageError::RegroupedBuild::reason: alloc::string::St
 pub asap_types::stages::CoverageError::SummaryTypeCannotRegroup
 pub enum asap_types::stages::ExecutionContext
 pub asap_types::stages::ExecutionContext::Evaluation
-pub asap_types::stages::ExecutionContext::Evaluation::grid: asap_types::stages::EvaluationGrid
+pub asap_types::stages::ExecutionContext::Evaluation::grid: asap_types::plan::EvaluationGrid
 pub asap_types::stages::ExecutionContext::IngestionPipeline(asap_types::plan::materialized_view::RefreshWindow)
-pub asap_types::stages::ExecutionContext::Materialized(asap_types::stages::PhysicalCandidateId)
+pub asap_types::stages::ExecutionContext::Materialized(asap_types::plan::PhysicalCandidateId)
 impl asap_types::stages::ExecutionContext
 pub const asap_types::stages::ExecutionContext::EVERY_ARRIVING_ROW: Self
 pub fn asap_types::stages::ExecutionContext::is_outside_evaluations(&self) -> bool
 pub enum asap_types::stages::FreeVariableServing
 pub asap_types::stages::FreeVariableServing::QueryTimeOnly
 pub asap_types::stages::FreeVariableServing::StaticStates
-pub enum asap_types::stages::Lifetime
-pub asap_types::stages::Lifetime::AcrossEvaluations(asap_types::stages::StorageMedium)
-pub asap_types::stages::Lifetime::None
-pub asap_types::stages::Lifetime::OneEvaluation(asap_types::stages::StorageMedium)
 pub enum asap_types::stages::LogicalPropertiesError
 pub asap_types::stages::LogicalPropertiesError::ParametersNotInList
 pub asap_types::stages::LogicalPropertiesError::ParametersOnExactOperator
@@ -2272,11 +2300,9 @@ pub asap_types::stages::OriginOfCandidateForMemoGroup::Rollup
 pub asap_types::stages::OriginOfCandidateForMemoGroup::SemiJoinBelowTimeRange
 pub asap_types::stages::OriginOfCandidateForMemoGroup::TopKReuse
 pub asap_types::stages::OriginOfCandidateForMemoGroup::TumblingWindows
-pub enum asap_types::stages::PhysicalPropertiesError
-pub asap_types::stages::PhysicalPropertiesError::OneEvaluationAtIngestion
 pub enum asap_types::stages::PruneReason
 pub asap_types::stages::PruneReason::CountMinWeightsNotProvenNonNegative
-pub asap_types::stages::PruneReason::DominatedBy(asap_types::stages::PhysicalCandidateId)
+pub asap_types::stages::PruneReason::DominatedBy(asap_types::plan::PhysicalCandidateId)
 pub asap_types::stages::PruneReason::ExcludedByDeployment(asap_types::deployment_capabilities::ExclusionSource)
 pub asap_types::stages::PruneReason::InputHasNoBuildableProducer
 pub asap_types::stages::PruneReason::NoIngestionPipeline
@@ -2320,15 +2346,6 @@ pub asap_types::stages::RootPruneReason::ValuesOfUnknownSign::input: usize
 pub asap_types::stages::RootPruneReason::ValuesPerEvaluationUnknown
 pub asap_types::stages::RootPruneReason::ValuesPerEvaluationUnknown::consumer: asap_types::stages::CandidateForMemoGroupId
 pub asap_types::stages::RootPruneReason::ValuesPerEvaluationUnknown::query: usize
-pub enum asap_types::stages::StorageMedium
-pub asap_types::stages::StorageMedium::Disk
-pub asap_types::stages::StorageMedium::Memory
-pub enum asap_types::stages::ValueSign
-pub asap_types::stages::ValueSign::NonNegative
-pub asap_types::stages::ValueSign::NonPositive
-pub asap_types::stages::ValueSign::Unknown
-impl asap_types::stages::ValueSign
-pub fn asap_types::stages::ValueSign::is_one_sign(self) -> bool
 pub struct asap_types::stages::AggregateCoverage
 impl asap_types::stages::AggregateCoverage
 pub fn asap_types::stages::AggregateCoverage::definition(&self) -> &asap_types::stages::AggregateDefinition
@@ -2342,7 +2359,7 @@ pub struct asap_types::stages::CandidateForMemoGroup
 pub asap_types::stages::CandidateForMemoGroup::expression: asap_types::stages::CandidateExpression
 pub asap_types::stages::CandidateForMemoGroup::fused_groups: alloc::vec::Vec<asap_types::stages::MemoGroupId>
 pub asap_types::stages::CandidateForMemoGroup::input_requirements: alloc::vec::Vec<asap_types::stages::LogicalRequirements>
-pub asap_types::stages::CandidateForMemoGroup::logical_properties: asap_types::stages::LogicalProperties
+pub asap_types::stages::CandidateForMemoGroup::logical_properties: asap_types::plan::LogicalProperties
 pub asap_types::stages::CandidateForMemoGroup::origin: asap_types::stages::OriginOfCandidateForMemoGroup
 impl asap_types::stages::CandidateForMemoGroup
 pub fn asap_types::stages::CandidateForMemoGroup::new(asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>, core::option::Option<asap_types::summary_type::SketchParams>, asap_types::stages::OriginOfCandidateForMemoGroup, alloc::vec::Vec<asap_types::stages::MemoGroupId>) -> Self
@@ -2350,17 +2367,12 @@ pub fn asap_types::stages::CandidateForMemoGroup::required_accuracy(&self) -> co
 pub struct asap_types::stages::CandidateForMemoGroupId
 pub asap_types::stages::CandidateForMemoGroupId::group: asap_types::stages::MemoGroupId
 pub asap_types::stages::CandidateForMemoGroupId::index_in_group: usize
-pub struct asap_types::stages::EvaluationGrid
-pub asap_types::stages::EvaluationGrid::period_ms: u64
-pub asap_types::stages::EvaluationGrid::phase_ms: u64
-impl core::convert::From<asap_types::plan::materialized_view::RefreshWindow> for asap_types::stages::EvaluationGrid
-pub fn asap_types::stages::EvaluationGrid::from(asap_types::plan::materialized_view::RefreshWindow) -> Self
 pub struct asap_types::stages::ExecutionContextId(pub usize)
 pub struct asap_types::stages::GroupProperties
 pub asap_types::stages::GroupProperties::aggregate_coverage: core::option::Option<asap_types::stages::AggregateCoverage>
 pub asap_types::stages::GroupProperties::binding_time: asap_types::stages::BindingTime
 pub asap_types::stages::GroupProperties::column_lineage: alloc::vec::Vec<asap_types::stages::ColumnLineage>
-pub asap_types::stages::GroupProperties::column_signs: alloc::vec::Vec<asap_types::stages::ValueSign>
+pub asap_types::stages::GroupProperties::column_signs: alloc::vec::Vec<asap_types::plan::ValueSign>
 pub asap_types::stages::GroupProperties::depends_on_evaluation_time: bool
 pub asap_types::stages::GroupProperties::reads_free_variables: alloc::collections::btree::set::BTreeSet<asap_types::ir::free_variable::FreeVariableId>
 pub asap_types::stages::GroupProperties::result_kind: asap_types::ir::operator::node::OperatorResultKind
@@ -2370,10 +2382,10 @@ pub asap_types::stages::GroupProperties::shareable_when_equal: bool
 impl asap_types::stages::GroupProperties
 pub fn asap_types::stages::GroupProperties::count_min_weights_not_proven_non_negative(&self) -> bool
 pub fn asap_types::stages::GroupProperties::sketch_algorithm_of_state(&self) -> core::option::Option<asap_sketchlib::capability::SketchAlgorithm>
-pub fn asap_types::stages::GroupProperties::state_column_sign(&self) -> core::option::Option<asap_types::stages::ValueSign>
+pub fn asap_types::stages::GroupProperties::state_column_sign(&self) -> core::option::Option<asap_types::plan::ValueSign>
 pub struct asap_types::stages::LogicalASAPMemoCandidates
 pub asap_types::stages::LogicalASAPMemoCandidates::edges: alloc::vec::Vec<asap_types::stages::LogicalEdge>
-pub asap_types::stages::LogicalASAPMemoCandidates::evaluation_grid_of_group: alloc::vec::Vec<core::option::Option<asap_types::stages::EvaluationGrid>>
+pub asap_types::stages::LogicalASAPMemoCandidates::evaluation_grid_of_group: alloc::vec::Vec<core::option::Option<asap_types::plan::EvaluationGrid>>
 pub asap_types::stages::LogicalASAPMemoCandidates::exact_only_groups_of_query: alloc::vec::Vec<alloc::collections::btree::set::BTreeSet<asap_types::stages::MemoGroupId>>
 pub asap_types::stages::LogicalASAPMemoCandidates::failing_logical_edges: alloc::vec::Vec<(asap_types::stages::LogicalEdge, asap_types::stages::RootPruneReason)>
 pub asap_types::stages::LogicalASAPMemoCandidates::memo: asap_types::stages::Memo
@@ -2387,9 +2399,6 @@ pub asap_types::stages::LogicalEdge::consumer_candidate_id: asap_types::stages::
 pub asap_types::stages::LogicalEdge::input_index_of_consumer: usize
 pub asap_types::stages::LogicalEdge::producer_candidate_id: asap_types::stages::CandidateForMemoGroupId
 pub asap_types::stages::LogicalEdge::satisfies_logical_requirement: bool
-pub struct asap_types::stages::LogicalProperties
-impl asap_types::stages::LogicalProperties
-pub fn asap_types::stages::LogicalProperties::parameters(&self) -> core::option::Option<&asap_types::summary_type::SketchParams>
 pub struct asap_types::stages::LogicalRequirements
 pub asap_types::stages::LogicalRequirements::required_accuracy: core::option::Option<asap_types::stages::RequiredAccuracy>
 pub struct asap_types::stages::Memo
@@ -2434,46 +2443,37 @@ pub asap_types::stages::PhysicalASAPMemoCandidates::logical_candidates: asap_typ
 pub asap_types::stages::PhysicalASAPMemoCandidates::physical_candidates: alloc::vec::Vec<asap_types::stages::PhysicalCandidate>
 pub asap_types::stages::PhysicalASAPMemoCandidates::pruned_candidates: alloc::vec::Vec<asap_types::stages::PrunedCandidate<asap_types::stages::PhysicalCandidate>>
 impl asap_types::stages::PhysicalASAPMemoCandidates
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_into(&self, asap_types::stages::PhysicalCandidateId, usize) -> &[asap_types::stages::PhysicalEdgeId]
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_out_of(&self, asap_types::stages::PhysicalCandidateId) -> &[asap_types::stages::PhysicalEdgeId]
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::delivers_on(&self, asap_types::stages::PhysicalCandidateId, &asap_types::stages::ExecutionContext) -> bool
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_into(&self, asap_types::plan::PhysicalCandidateId, usize) -> &[asap_types::stages::PhysicalEdgeId]
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::admissible_edges_out_of(&self, asap_types::plan::PhysicalCandidateId) -> &[asap_types::stages::PhysicalEdgeId]
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::delivers_on(&self, asap_types::plan::PhysicalCandidateId, &asap_types::stages::ExecutionContext) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::edge(&self, asap_types::stages::PhysicalEdgeId) -> &asap_types::stages::PhysicalEdge
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::edges(&self) -> impl core::iter::traits::iterator::Iterator<Item = (asap_types::stages::PhysicalEdgeId, asap_types::stages::PhysicalEdge)> + '_
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_count(&self, asap_types::stages::PhysicalCandidateId) -> usize
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::is_query_time_scan(&self, asap_types::stages::PhysicalCandidateId) -> bool
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_count(&self, asap_types::plan::PhysicalCandidateId) -> usize
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::is_query_time_scan(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::new(asap_types::stages::LogicalASAPMemoCandidates, alloc::vec::Vec<asap_types::stages::PhysicalCandidate>, alloc::vec::Vec<asap_types::stages::PhysicalEdge>, alloc::vec::Vec<asap_types::stages::PrunedCandidate<asap_types::stages::PhysicalCandidate>>) -> Self
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator(&self, asap_types::stages::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::stored_times(&self, asap_types::stages::PhysicalCandidateId) -> core::option::Option<asap_types::stages::EvaluationGrid>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::stored_times(&self, asap_types::plan::PhysicalCandidateId) -> core::option::Option<asap_types::plan::EvaluationGrid>
 impl asap_types::plan::time_window::TimeIndexedPlan for asap_types::stages::PhysicalASAPMemoCandidates
 pub type asap_types::stages::PhysicalASAPMemoCandidates::Child = asap_types::stages::MemoGroupId
-pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::stages::PhysicalCandidateId
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::stages::PhysicalCandidateId) -> bool
+pub type asap_types::stages::PhysicalASAPMemoCandidates::Node = asap_types::plan::PhysicalCandidateId
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::current_time_read_needs_every_row(&self, asap_types::plan::PhysicalCandidateId) -> bool
 pub fn asap_types::stages::PhysicalASAPMemoCandidates::forwards_what_it_reads(&self, Self::Node) -> bool
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::stages::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::stages::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::stages::PhysicalCandidateId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::stages::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
-pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::stages::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::stages::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::input_time_access(&self, asap_types::plan::PhysicalCandidateId) -> asap_types::plan::time_window::InputTimeAccess
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::inputs_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::operator_of(&self, asap_types::plan::PhysicalCandidateId) -> &asap_types::ir::operator::node::Operator<asap_types::stages::MemoGroupId>
+pub fn asap_types::stages::PhysicalASAPMemoCandidates::readers_of(&self, asap_types::plan::PhysicalCandidateId) -> alloc::vec::Vec<asap_types::plan::PhysicalCandidateId>
 pub struct asap_types::stages::PhysicalCandidate
 pub asap_types::stages::PhysicalCandidate::logical_candidate_id: asap_types::stages::CandidateForMemoGroupId
-pub asap_types::stages::PhysicalCandidate::physical_properties: asap_types::stages::PhysicalProperties
-pub struct asap_types::stages::PhysicalCandidateId(pub usize)
+pub asap_types::stages::PhysicalCandidate::physical_properties: asap_types::plan::PhysicalProperties
 pub struct asap_types::stages::PhysicalEdge
-pub asap_types::stages::PhysicalEdge::consumer_candidate_id: asap_types::stages::PhysicalCandidateId
+pub asap_types::stages::PhysicalEdge::consumer_candidate_id: asap_types::plan::PhysicalCandidateId
 pub asap_types::stages::PhysicalEdge::input_index_of_consumer: usize
-pub asap_types::stages::PhysicalEdge::producer_candidate_id: asap_types::stages::PhysicalCandidateId
+pub asap_types::stages::PhysicalEdge::producer_candidate_id: asap_types::plan::PhysicalCandidateId
 pub asap_types::stages::PhysicalEdge::satisfies_logical_requirement: bool
 pub asap_types::stages::PhysicalEdge::satisfies_physical_requirement: bool
 impl asap_types::stages::PhysicalEdge
 pub fn asap_types::stages::PhysicalEdge::is_logically_and_physically_admissible(&self) -> bool
 pub struct asap_types::stages::PhysicalEdgeId(pub usize)
-pub struct asap_types::stages::PhysicalProperties
-impl asap_types::stages::PhysicalProperties
-pub fn asap_types::stages::PhysicalProperties::has_one_reader_per_context(&self) -> bool
-pub fn asap_types::stages::PhysicalProperties::is_across_evaluations(&self) -> bool
-pub fn asap_types::stages::PhysicalProperties::is_materialized(&self) -> bool
-pub fn asap_types::stages::PhysicalProperties::lifetime(&self) -> asap_types::stages::Lifetime
-pub fn asap_types::stages::PhysicalProperties::new(asap_types::ir::properties::execution_data_state::ExecutionTiming, asap_types::stages::Lifetime) -> core::result::Result<Self, asap_types::stages::PhysicalPropertiesError>
-pub fn asap_types::stages::PhysicalProperties::timing(&self) -> asap_types::ir::properties::execution_data_state::ExecutionTiming
 pub struct asap_types::stages::PruneCause
 pub asap_types::stages::PruneCause::root: asap_types::stages::RootPruneReason
 pub asap_types::stages::PruneCause::through_pruned_candidates: alloc::vec::Vec<asap_types::stages::CandidateForMemoGroupId>
@@ -2501,6 +2501,7 @@ pub fn asap_types::stages::producer_satisfies_physical_requirements(&asap_types:
 pub fn asap_types::stages::queries_of_context(u64, impl core::iter::traits::collect::IntoIterator<Item = usize>, &[asap_types::workload::QueryWorkloadEntry]) -> alloc::vec::Vec<usize>
 pub fn asap_types::stages::query_reads<N: core::marker::Copy + core::cmp::Eq + core::hash::Hash>(&[alloc::vec::Vec<N>], impl core::ops::function::Fn(N) -> alloc::vec::Vec<N>, impl core::ops::function::Fn(N) -> core::option::Option<asap_types::ir::operator::arguments::TimeShift>, impl core::ops::function::Fn(N) -> bool, &[asap_types::workload::QueryWorkloadEntry]) -> std::collections::hash::map::HashMap<N, alloc::vec::Vec<(usize, core::option::Option<asap_types::ir::operator::arguments::TimeShift>)>>
 pub fn asap_types::stages::ranked_column_of_group(&asap_types::stages::Memo, asap_types::stages::MemoGroupId) -> core::result::Result<asap_types::ir::schema::ColumnId, asap_types::ir::scalar::column_resolution::ResolveError>
+pub fn asap_types::stages::view_coverage(&asap_types::stages::Memo, asap_types::stages::MemoGroupId) -> core::option::Option<asap_types::plan::physical_asap_dag::ViewCoverage>
 pub mod asap_types::summary_type
 pub use asap_types::summary_type::MergedError
 pub use asap_types::summary_type::SketchAlgorithm
@@ -2720,7 +2721,7 @@ pub asap_types::workload::bounds::KeptValues::row_share: f64
 pub fn asap_types::workload::bounds::declared_distinct_values(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload, &str) -> core::option::Option<u64>
 pub fn asap_types::workload::bounds::declared_non_negative(&asap_types::workload::DataWorkload, &str, &str) -> bool
 pub fn asap_types::workload::bounds::declared_series(&alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload) -> core::option::Option<u64>
-pub fn asap_types::workload::bounds::declared_sign(&asap_types::workload::DataWorkload, &str, &str) -> asap_types::stages::ValueSign
+pub fn asap_types::workload::bounds::declared_sign(&asap_types::workload::DataWorkload, &str, &str) -> asap_types::plan::ValueSign
 pub fn asap_types::workload::bounds::declared_value_magnitude_range<'a>(&asap_types::workload::DataWorkload, impl core::iter::traits::collect::IntoIterator<Item = &'a str>, &str) -> core::option::Option<asap_types::workload::ValueMagnitudeRange>
 pub fn asap_types::workload::bounds::group_count_bound(&asap_types::ir::operator::arguments::GroupKeys, core::option::Option<&asap_types::ir::schema::Schema>, &alloc::collections::btree::set::BTreeSet<&str>, &alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload, u64, &alloc::collections::btree::map::BTreeMap<&str, asap_types::workload::bounds::KeptValues>) -> u64
 pub fn asap_types::workload::bounds::kept_series_share(&alloc::collections::btree::map::BTreeMap<&str, asap_types::workload::bounds::KeptValues>, &alloc::collections::btree::set::BTreeSet<&str>, &asap_types::workload::DataWorkload) -> f64
@@ -2975,7 +2976,7 @@ pub asap_types::workload::QueryWorkloadEntry::range_evaluation: core::option::Op
 pub asap_types::workload::QueryWorkloadEntry::recurrence: asap_types::workload::QueryRecurrence
 pub asap_types::workload::QueryWorkloadEntry::requirements: asap_types::workload::QueryRequirements
 impl asap_types::workload::QueryWorkloadEntry
-pub fn asap_types::workload::QueryWorkloadEntry::evaluation_grid(&self) -> asap_types::stages::EvaluationGrid
+pub fn asap_types::workload::QueryWorkloadEntry::evaluation_grid(&self) -> asap_types::plan::EvaluationGrid
 pub fn asap_types::workload::QueryWorkloadEntry::evaluation_grid_ms(&self) -> u64
 pub fn asap_types::workload::QueryWorkloadEntry::range_span_ms(&self) -> u64
 pub fn asap_types::workload::QueryWorkloadEntry::request_time_grid_ms(&self, asap_types::ir::operator::arguments::TimeShift) -> u64
@@ -3002,7 +3003,7 @@ pub fn asap_types::workload::QueryWorkloadEntry::from(&asap_types::workload::Rep
 pub struct asap_types::workload::RepetitionInterval(pub u32)
 pub struct asap_types::workload::SourceFacts
 pub asap_types::workload::SourceFacts::column_magnitudes: alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::workload::ValueMagnitudeRange>
-pub asap_types::workload::SourceFacts::column_signs: alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::stages::ValueSign>
+pub asap_types::workload::SourceFacts::column_signs: alloc::collections::btree::map::BTreeMap<alloc::string::String, asap_types::plan::ValueSign>
 pub asap_types::workload::SourceFacts::distinct_series_in_window: core::option::Option<asap_types::workload::DistinctSeriesInWindow>
 pub asap_types::workload::SourceFacts::distinct_values_per_label: alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
 pub asap_types::workload::SourceFacts::distinct_values_per_label_set: alloc::vec::Vec<asap_types::workload::LabelSetDistinctValues>

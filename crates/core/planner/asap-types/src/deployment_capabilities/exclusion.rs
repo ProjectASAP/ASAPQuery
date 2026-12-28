@@ -19,7 +19,7 @@ use crate::ir::operator::{AggIntent, OperatorKind};
 use crate::ir::properties::ExecutionTiming;
 use crate::ir::schema::FieldDataType;
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
-use crate::stages::PhysicalProperties;
+use crate::plan::PhysicalProperties;
 use crate::summary_type::{
     SketchAlgorithm, SketchParameterRange, SketchParams, StatisticKind, SummaryFamily,
 };

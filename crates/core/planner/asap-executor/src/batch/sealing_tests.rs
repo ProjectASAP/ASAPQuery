@@ -14,7 +14,7 @@ use arrow::array::{DictionaryArray, UInt32Array};
 use arrow::datatypes::UInt32Type;
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::schema::{DataType, Field, FieldDataType, Schema};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use planner_types::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic};
 use std::sync::Arc;
 

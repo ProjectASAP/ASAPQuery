@@ -113,7 +113,7 @@ mod tests {
     use asap_types::ir::scalar::expr_ir::{ColumnRef, CompareOpKind};
     use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
     use asap_types::ir::{BinaryOperator, NonASAPOp, Operator, ScalarExpr};
-    use asap_types::stages::ValueSign;
+    use asap_types::plan::ValueSign;
     use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
 
     fn node(op: NonASAPOp) -> Rc<OperatorNode> {

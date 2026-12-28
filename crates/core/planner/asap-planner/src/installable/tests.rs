@@ -101,7 +101,7 @@ fn chain_plan(
     use asap_types::ir::schema::FieldDataType;
     use asap_types::ir::{ASAPOp, NonASAPOp, Operator, QueryRoot, TimeRangeKind};
     use asap_types::plan::physical_asap_dag::ViewCoverage;
-    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::plan::{Lifetime, StorageMedium};
     use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     let scan = latency_scan();
     let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
@@ -528,7 +528,7 @@ fn views_over_latency(
 ) -> (PhysicalASAPDAG, Vec<PhysicalASAPNodeId>) {
     use asap_types::ir::QueryRoot;
     use asap_types::plan::physical_asap_dag::ViewCoverage;
-    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::plan::{Lifetime, StorageMedium};
     let (mut dag, nodes) =
         asap_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
             QueryRoot::Operator(root),
