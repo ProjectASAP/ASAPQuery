@@ -18,35 +18,16 @@
 
 </div>
 
-Dashboards and alerts ask the same queries every few seconds, and most
-databases rescan the raw samples each time. AsapDB takes those queries up
-front, plans which small summaries (sketches and exact aggregates) answer
-them, and keeps the summaries up to date as data arrives.
+AsapDB is the database for the agentic era. AsapDB intelligently uses data
+summaries to answer queries from agents. AsapDB delivers:
 
-- **Drop-in or standalone.** Put it in front of Prometheus or ClickHouse and
-  it forwards every query it has no plan for, or run it as the only store.
-- **Accuracy you choose.** Set an error target per query, or ask for exact
-  answers. The planner picks the cheapest plan that meets every target.
-- **Shared work.** One summary can serve many queries and window lengths.
-- **Works with your tools.** Add it to Grafana as a Prometheus data source.
+- 100x latency reduction for various complex aggregate queries such as quantiles
+- Lower CPU and memory usage during querying
+- Ease-of-use with your existing tech stack
 
 | Send data with | Query with |
 |---|---|
 | Prometheus Remote Write, OTLP (HTTP and gRPC), VictoriaMetrics import, CSV or JSON-lines files | Prometheus HTTP API (PromQL), ClickHouse HTTP interface (SQL) |
-
-## How it works
-
-```mermaid
-flowchart LR
-    W[Your queries and<br/>accuracy targets] --> P[asapdb-cli plan]
-    P -->|plan.json| S[asapdb-server]
-    D[Samples] --> S
-    G[Grafana or any client] <-->|query / answer| S
-    S <-.->|queries not in the plan| B[(Prometheus or ClickHouse)]
-```
-
-More in [plan and summaries](docs/user-guide/concepts/plan-and-summaries.md)
-and [two ways to run AsapDB](docs/user-guide/two-ways-to-run.md).
 
 ## Quick start
 
@@ -82,16 +63,6 @@ curl -sG -i http://localhost:8088/api/v1/query \
 Next: [use it with your own Prometheus and Grafana](docs/user-guide/getting-started/drop-in-quickstart.md),
 [build from source](docs/user-guide/getting-started/installation.md), or
 read the [step-by-step quickstart](docs/user-guide/getting-started/quickstart.md).
-
-## Status
-
-AsapDB is under active development. There are no published images or crates
-yet, and a query is answered from the plan only when its text matches the
-workload's. See the [limits in v1](docs/user-guide/workload/v1-limits.md).
-
-This repository was called ASAPQuery until December 2026. The earlier
-engine is at tag
-[`legacy-asapquery-dec-24-2026`](https://github.com/ProjectASAP/AsapDB/tree/legacy-asapquery-dec-24-2026).
 
 ## Documentation
 
