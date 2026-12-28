@@ -12,6 +12,7 @@ use asap_data_plane_server::planning::plan_workload;
 use asap_ingest_engine::{CollectorViewOptions, IngestionOptions, RawMetrics};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use axum::http::StatusCode;
+use serde_json::Value;
 
 use super::{
     collector_views_file, common, data_plane, fresh_view_dir, no_forward, only_match_key, plan,
@@ -125,4 +126,41 @@ async fn an_empty_collector_views_file_answers_as_no_collector() {
         answers.push(of_app);
     }
     assert_eq!(answers[0], answers[1]);
+    // The answers the samples give exactly. Job `JOBS[k]`'s counter grows
+    // by k + 1 a second, one sample a second, so its `rate` over 1m is
+    // k + 1, and its `sum_over_time` over 1m sums the samples of seconds
+    // s − 59 ..= s (s the query time in seconds): (k + 1)(60 s − 1770).
+    assert_eq!(
+        plan.query_texts,
+        [
+            "sum by (job) (rate(http_requests_total[1m]))",
+            "topk by (job) (10, sum_over_time(http_requests_total[1m]))",
+        ]
+    );
+    let s = time_ms / 1000;
+    for (k, job) in JOBS.iter().enumerate() {
+        let per_second = (k + 1) as f64;
+        let exact = [per_second, per_second * (60 * s - 1770) as f64];
+        // `rate` is planned exact (max_error 0); `topk` within 1%.
+        let tolerance = [1e-9, 0.01];
+        for (at, query) in plan.query_texts.iter().enumerate() {
+            let answer = value_of_job(&answers[0][at], job);
+            assert!(
+                (answer - exact[at]).abs() <= tolerance[at] * exact[at],
+                "{query}: job {job}: {answer}, exactly {}",
+                exact[at]
+            );
+        }
+    }
+}
+
+/// The value of the series of `job` in an instant query's `body`.
+fn value_of_job(body: &Value, job: &str) -> f64 {
+    let series = body["data"]["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|series| series["metric"]["job"] == job)
+        .unwrap_or_else(|| panic!("no series of job {job}: {body}"));
+    series["value"][1].as_str().unwrap().parse().unwrap()
 }
