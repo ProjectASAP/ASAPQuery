@@ -18,7 +18,7 @@ The audit covers ASAPQuery's `planner/patterns.rs`, `planner/window.rs`,
 `planner/labels.rs`, `planner/cleanup.rs`, `planner/agg_config.rs`, and
 `planner/sketch.rs`, together with the candidate generation, sketch-property,
 cost, and selection rules under `optimizer/`. The reviewed source is
-<https://github.com/ProjectASAP/ASAPQuery/tree/2586400b3b0436a5414c901ebce07065d20b5223/asap-planner-rs/src>.
+<https://github.com/ProjectASAP/AsapDB/tree/2586400b3b0436a5414c901ebce07065d20b5223/asap-planner-rs/src>.
 
 ## Coverage map
 

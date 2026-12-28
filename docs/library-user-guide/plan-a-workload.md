@@ -2,7 +2,7 @@
 
 Audience: developers embedding ASAPPlanner or supplying deployment models. This is
 a compact reference for the public workflow APIs, not an
-exhaustive symbol reference. [Inspect plans](inspect-plans.md) covers command-line inspection; the [design overview](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/README.md) defines ownership.
+exhaustive symbol reference. [Inspect plans](inspect-plans.md) covers command-line inspection; the [design overview](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/architecture/README.md) defines ownership.
 
 ASAPPlanner's output is the plan selected by its planning [stages](../user-guide/concepts/glossary.md), one
 `PhysicalASAPDAG`: the planner makes the choice. The runtime installs the
@@ -161,8 +161,8 @@ cargo doc -p asap-planner -p asap-types --no-deps --open
 
 ## Source references
 
-- [Frontend PromQL](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-frontend-promql/src/lib.rs), [SQL](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-frontend-sql/src/lib.rs), [MetricsQL](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-frontend-metricsql/src/lib.rs)
-- [Planner facade](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-planner/src/lib.rs), [planning stages](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-planner/src/run.rs), [plan selection and cost models 1–3](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-stage3-plan-selection/src/lib.rs)
-- [Deployment capabilities](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-types/src/deployment_capabilities/mod.rs)
-- [Workload types](https://github.com/ProjectASAP/ASAPQuery/blob/main/crates/core/planner/asap-types/src/workload/mod.rs)
-- [Planner-runtime contract](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/planner/architecture/planner-runtime-contract.md)
+- [Frontend PromQL](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-frontend-promql/src/lib.rs), [SQL](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-frontend-sql/src/lib.rs), [MetricsQL](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-frontend-metricsql/src/lib.rs)
+- [Planner facade](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-planner/src/lib.rs), [planning stages](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-planner/src/run.rs), [plan selection and cost models 1–3](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-stage3-plan-selection/src/lib.rs)
+- [Deployment capabilities](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-types/src/deployment_capabilities/mod.rs)
+- [Workload types](https://github.com/ProjectASAP/AsapDB/blob/main/crates/core/planner/asap-types/src/workload/mod.rs)
+- [Planner-runtime contract](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/architecture/planner-runtime-contract.md)

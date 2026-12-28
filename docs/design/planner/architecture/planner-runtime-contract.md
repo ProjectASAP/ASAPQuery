@@ -146,5 +146,5 @@ in one cost formula.
 - [Post-ASAP IR](../concepts/post-asap-ir.md)
 - [Physical plan integration](physical-plan-integration.md)
 - [Analytical resource cost](../proposals/asap-aware-mapping/analytical-resource-cost.md)
-- [ASAPQuery configuration formulation](https://github.com/ProjectASAP/ASAPQuery/blob/main/.design_docs/sketch-config-optimization-formulation.md)
-- [ASAPQuery optimizer MIP formulation](https://github.com/ProjectASAP/ASAPQuery/blob/main/.design_docs/optimizer-mip-formulation.md)
+- [ASAPQuery configuration formulation](https://github.com/ProjectASAP/AsapDB/blob/legacy-asapquery-dec-24-2026/.design_docs/sketch-config-optimization-formulation.md)
+- [ASAPQuery optimizer MIP formulation](https://github.com/ProjectASAP/AsapDB/blob/legacy-asapquery-dec-24-2026/.design_docs/optimizer-mip-formulation.md)

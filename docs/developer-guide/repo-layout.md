@@ -4,10 +4,14 @@ What each folder of the repository holds and how packages are named. Which
 crate may depend on which is in [Crate graph](architecture/crate-graph.md);
 why the system is split this way is in [Architecture](architecture/overview.md).
 
+This repository was named ASAPQuery until December 2026. "ASAPQuery" in
+comments, design docs and `eval/` means the earlier engine, kept at tag
+`legacy-asapquery-dec-24-2026`.
+
 ## Folder tree
 
 ```text
-ASAPQuery/
+AsapDB/
 ├── Cargo.toml                         # workspace
 ├── bins/                              # binary crates; nothing depends on them
 │   ├── asapdb-server/                 # the server: runs asap-data-plane-server's startup, binds and serves
@@ -72,7 +76,7 @@ ASAPQuery/
 | `crates/benchmarks/` | Micro benchmarks (`micro/`, built as examples of `asap-data-plane-server`) and profiling scripts (`scripts/`) |
 | `asap-integration-tests/` | End-to-end tests, their workloads, and the crate-graph check |
 | `asap-examples/` | Runnable examples (`cargo run -p asap-examples --example <name>`), such as `remote_write_load` and the library guide's `plan_a_workload` |
-| `eval/` | Comparisons with other systems and the live demo; see [eval/README.md](https://github.com/ProjectASAP/ASAPQuery/blob/main/eval/README.md) |
+| `eval/` | Comparisons with other systems and the live demo; see [eval/README.md](https://github.com/ProjectASAP/AsapDB/blob/main/eval/README.md) |
 | `deployment/` | Docker image, Compose file, and `monitoring/` (Prometheus, exporters, Grafana) |
 | `tools/planner/` | The planner's manual developer tools: `dag-viewer/`, `calibration_gate/`, `planner-bench/`, `clickhouse/`, `metrics_observability/` |
 | `scripts/` | `public-api.sh`, and `ci/`: the CI check scripts (planner external-consumer build, vendored MetricsQL parser baseline, docs check) |

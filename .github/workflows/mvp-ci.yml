@@ -35,10 +35,10 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
-      - name: Checkout ASAPQuery
+      - name: Checkout AsapDB
         uses: actions/checkout@v4
         with:
-          path: ASAPQuery
+          path: AsapDB
 
       - name: Install Rust components
         run: rustup component add rustfmt clippy
@@ -46,23 +46,23 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ASAPQuery
+          workspaces: AsapDB
           # The compiled workspace fills the hosted runner before the cache
           # post-step can package `target`; registry/git inputs are sufficient.
           cache-targets: false
 
       - name: Test parallelism viewer script
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: node crates/core/planner/asap-parallelism/src/view/viewer.test.js
 
       - name: Test eval harness scripts
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: python3 -m unittest discover -s eval/harness -p 'test_*.py'
 
       # deployment/Dockerfile.dockerignore keeps every workspace source file
       # in the image's build context.
       - name: Check Docker build context
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: |
           (cd scripts/ci && python3 -m unittest test_check_docker_context)
           python3 scripts/ci/check_docker_context.py
@@ -72,7 +72,7 @@ jobs:
       # named in source files, the plan wire version in the docs and old
       # product names.
       - name: Check docs
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: |
           (cd scripts/ci && python3 -m unittest test_check_docs)
           python3 scripts/ci/check_docs.py
@@ -80,23 +80,23 @@ jobs:
       # Every file under tools/ and scripts/ is named by a workflow, a doc,
       # code or another script; data files by a test, an index or a README.
       - name: Check tool callers
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: |
           python3 -m unittest discover -s scripts/ci -p 'test_*.py'
           python3 scripts/ci/check_tool_callers.py
 
       - name: Check workspace formatting
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: cargo fmt --all -- --check
 
       - name: Check workspace
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: cargo check --workspace --locked
 
       - name: List the planner packages
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         # On its own line, so a failing script fails the step instead of
         # leaving an empty list (which would lint the whole workspace).
         run: |
@@ -106,7 +106,7 @@ jobs:
       - name: Lint data plane
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: |
           # shellcheck disable=SC2086 # the excludes are separate words
           cargo clippy --workspace $PLANNER_EXCLUDES --all-targets --locked -- -D warnings
@@ -114,7 +114,7 @@ jobs:
       - name: Test data plane
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: |
           # shellcheck disable=SC2086 # the excludes are separate words
           cargo test --workspace $PLANNER_EXCLUDES --locked
@@ -124,7 +124,7 @@ jobs:
       - name: Run the library guide example
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        working-directory: ASAPQuery
+        working-directory: AsapDB
         run: cargo run -p asap-examples --example plan_a_workload --locked
 
   # The planner library: what ASAPPlanner's own CI ran, in three parallel

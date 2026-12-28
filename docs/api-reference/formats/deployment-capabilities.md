@@ -30,7 +30,7 @@ each with the statistics it reads from them, e.g.
 when the file leaves it out, the planner uses the summary types the
 Planner's executor builds. To plan for a runtime that builds every summary
 type, pass the ready-to-use
-[`every-summary-family.json`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
+[`every-summary-family.json`](https://github.com/ProjectASAP/AsapDB/blob/main/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
 which lists each one with every statistic it answers.
 
 Besides
@@ -75,4 +75,3 @@ Stage 2 prints each candidate a capability rules out as
 `ExcludedByDeployment(counter_not_extrapolated)`, or
 `ExcludedByDeployment(excluded_candidates[0])` for the first entry of
 `excluded_candidates`. When no plan is left, Stage 3 names those sources.
-
