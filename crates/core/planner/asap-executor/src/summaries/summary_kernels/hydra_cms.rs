@@ -327,6 +327,30 @@ mod tests {
         assert_eq!(grid.point("batch", "checkout").unwrap(), 4.0);
     }
 
+    // With an even number of shared rows the point is the mean of the two
+    // middle rows' Count-Min estimates, so it need not be a whole number:
+    // an Int64 readout floors it (`whole_estimate`) instead of refusing it.
+    #[test]
+    fn a_point_over_two_rows_can_be_a_half() {
+        let mut grid = HydraCms::new(2, 2, 64, 3).unwrap();
+        // Named as a build names the groups `g0`..`g7`.
+        let groups: Vec<String> = (0..8)
+            .map(|i| hydra_group_name(&[crate::values::Value::Utf8(format!("g{i}").into())]))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (i, group) in groups.iter().enumerate() {
+            grid.count(group, "x", i as i32 + 1).unwrap();
+        }
+        let points: Vec<f64> = groups
+            .iter()
+            .map(|group| grid.point(group, "x").unwrap())
+            .collect();
+        assert!(
+            points.iter().any(|point| point.fract() == 0.5),
+            "{points:?}"
+        );
+    }
+
     // Merging grids over a split stream equals the grid over the whole stream.
     #[test]
     fn merge_equals_union_build() {

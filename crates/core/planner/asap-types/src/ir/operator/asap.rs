@@ -20,7 +20,7 @@ use crate::ir::SchemaDerivationError;
 use crate::summary_type::{
     CounterReadout, SketchStatistic, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
-use crate::summary_type::{Readout, SummaryTypeCapability};
+use crate::summary_type::{Readout, ReadoutValue, SummaryTypeCapability};
 
 /// Why an ASAP operator cannot be used yet.
 pub const UNIMPLEMENTED_ASAP_OP: &str =
@@ -365,34 +365,22 @@ impl<I: OperatorInput> ASAPOp<I> {
                 query,
             } => {
                 let input = summary_input.schema();
-                let (name, mut dtype) = match query {
-                    SketchStatistic::Quantile { .. } => ("quantile", DataType::Float64),
-                    SketchStatistic::Cardinality => ("cardinality", DataType::Int64),
-                    SketchStatistic::PointCount { .. } => ("count", DataType::Int64),
-                    SketchStatistic::FrequencyL2 => ("frequency_l2", DataType::Float64),
-                    SketchStatistic::FrequencyEntropy => ("frequency_entropy", DataType::Float64),
-                    SketchStatistic::TopK { .. } => ("topk", DataType::Utf8),
-                    SketchStatistic::Rank { .. } => ("rank", DataType::Float64),
-                    SketchStatistic::GSum => ("gsum", DataType::Float64),
-                    SketchStatistic::Membership { .. } => ("membership", DataType::Bool),
-                    SketchStatistic::PartialKeySum { .. } => ("count", DataType::Int64),
-                    SketchStatistic::Sample => ("sample", DataType::Float64),
+                let name = match query {
+                    SketchStatistic::Quantile { .. } => "quantile",
+                    SketchStatistic::Cardinality => "cardinality",
+                    SketchStatistic::PointCount { .. } => "count",
+                    SketchStatistic::FrequencyL2 => "frequency_l2",
+                    SketchStatistic::FrequencyEntropy => "frequency_entropy",
+                    SketchStatistic::TopK { .. } => "topk",
+                    SketchStatistic::Rank { .. } => "rank",
+                    SketchStatistic::GSum => "gsum",
+                    SketchStatistic::Membership { .. } => "membership",
+                    SketchStatistic::PartialKeySum { .. } => "count",
+                    SketchStatistic::Sample => "sample",
                 };
-                if matches!(
-                    summary_build(summary_input),
-                    Some(
-                        SummaryAgg {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        } | SummaryTumblingWindowChain {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        }
-                    )
-                ) && dtype == DataType::Int64
-                {
-                    dtype = DataType::Float64;
-                }
+                // The one definition of the value's type, which the
+                // executor's evaluation also uses.
+                let dtype = query.output_type(summary_input.readout_value());
                 if let SketchStatistic::TopK { .. } = query {
                     if let Some(schema) = topk_estimate_schema(summary_input) {
                         return Ok(schema);
@@ -514,11 +502,14 @@ impl<I: OperatorInput> ASAPOp<I> {
             }
             SummaryJoin { outer, .. } => {
                 self.validate_inputs()?;
-                // A count of an item, or of values above a threshold.
+                // A count of an item, or of values above a threshold, read
+                // into a column.
                 let mut schema = outer.schema().clone();
-                schema
-                    .fields
-                    .push(Field::plain("count", DataType::Int64, false));
+                schema.fields.push(Field::plain(
+                    "count",
+                    ReadoutValue::Column.count_type(),
+                    false,
+                ));
                 schema.unique_keys.clear();
                 schema
             }

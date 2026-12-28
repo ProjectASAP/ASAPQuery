@@ -7,11 +7,13 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::arguments::Source;
+use super::arguments::{Reduction, Source};
+use super::asap::ASAPOp;
 use super::node::{Operator, OperatorNode, OperatorResultKind};
 use super::non_asap::NonASAPOp;
 use crate::ir::schema::Schema;
 use crate::ir::SchemaDerivationError;
+use crate::summary_type::ReadoutValue;
 
 /// An input of an operator, as the rules read it.
 pub trait OperatorInput: Sized + Clone {
@@ -23,6 +25,28 @@ pub trait OperatorInput: Sized + Clone {
     /// (`Operator::scanned_sources` of its operator): a memo group's stored
     /// `GroupProperties::scanned_sources`, recomputed for a node tree.
     fn scanned_sources(&self) -> BTreeSet<Source>;
+
+    /// What a readout of this input's summary states is read as
+    /// (`SketchStatistic::output_type`): a series sample when they are a
+    /// per-entity build's (`Reduction::PerEntity`, a PromQL per-series
+    /// build), a column value for any other build, or when no build is
+    /// found. The one rule, which the IR's `SummaryEstimate` schema and the
+    /// executor's compile step both apply.
+    fn readout_value(&self) -> ReadoutValue {
+        match super::asap::summary_build(self) {
+            Some(
+                ASAPOp::SummaryAgg {
+                    reduction: Reduction::PerEntity,
+                    ..
+                }
+                | ASAPOp::SummaryTumblingWindowChain {
+                    reduction: Reduction::PerEntity,
+                    ..
+                },
+            ) => ReadoutValue::SeriesSample,
+            _ => ReadoutValue::Column,
+        }
+    }
 }
 
 /// A front-end node tree.
