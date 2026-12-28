@@ -65,7 +65,9 @@ do or what the caller rules out:
   `per_entity_reduction`, `aggregate_measure` (an `Aggregate` measure's
   JSON `kind`, e.g. `"rate"` or `"i_rate"`), `summary_family`,
   `sketch_parameter_range` and `readout` (`{"summary_type": "KLL",
-  "statistic": "Quantile"}`). `aggregate_measure` matches the `Aggregate`
+  "statistic": "Quantile"}`, matching every operator that reads that
+  statistic from that sketch's state, a per-binding readout included).
+  `aggregate_measure` matches the `Aggregate`
   only: to rule out the counter state as well, add `{"summary_family":
   {"exact": "Counter"}}`. An entry that sets no field, or whose fields match
   no operator in common, is refused.
