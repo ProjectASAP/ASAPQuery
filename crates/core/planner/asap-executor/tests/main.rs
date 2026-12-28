@@ -6,6 +6,7 @@ mod common;
 
 mod blocking_resources;
 mod capability_consistency;
+mod counter_merge_counterexamples;
 mod current_series_heap;
 mod current_timestamp;
 mod deployment;

@@ -57,26 +57,26 @@ const SEEDS: [u64; 3] = [7, 1_975, 424_242];
 const COPY_COUNTS: [usize; 3] = [1, 2, 4];
 const SERIES: usize = 12;
 const SAMPLES_PER_SERIES: usize = 240;
-const STEP_MS: i64 = 15_000;
+pub(super) const STEP_MS: i64 = 15_000;
 /// The query's evaluation time: the last sample's timestamp.
-const EVALUATION_MS: i64 = SAMPLES_PER_SERIES as i64 * STEP_MS;
+pub(super) const EVALUATION_MS: i64 = SAMPLES_PER_SERIES as i64 * STEP_MS;
 /// A range that holds every sample: `(0, EVALUATION_MS]`.
 const RANGE_MS: i64 = EVALUATION_MS;
 /// Distinct items; item `n` is drawn with weight about `1 / (n + 1)`.
 const ITEMS: u64 = 2_000;
 
 /// SplitMix64: a tiny deterministic generator, so a failure reproduces.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 }
@@ -146,7 +146,7 @@ fn relation_schema() -> Schema {
 
 /// The time series `series, ts, value`, which the per-series range cases
 /// read: every column but the time and the value is the series' identity.
-fn series_schema() -> Schema {
+pub(super) fn series_schema() -> Schema {
     Schema {
         // Closed: `series` is every label, so it identifies the series.
         closed: true,
@@ -227,7 +227,7 @@ fn store(samples: &[Sample], key: PartitionKey, copies: usize) -> Arc<InMemoryDa
     Arc::new(store)
 }
 
-fn node(operator: Operator) -> Rc<OperatorNode> {
+pub(super) fn node(operator: Operator) -> Rc<OperatorNode> {
     OperatorNode::new_shared(operator).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -241,40 +241,63 @@ fn scan(input: Input, copy: Option<usize>) -> Rc<OperatorNode> {
 
 /// The rows of `root`, compiled with sketch θ `parameters` and run at
 /// [`EVALUATION_MS`] over `store`.
-fn run(
+pub(super) fn run(
     root: &Rc<OperatorNode>,
     parameters: Option<&SketchParams>,
     store: &Arc<InMemoryDataStore>,
 ) -> Vec<Vec<Value>> {
+    try_run(root, parameters, store).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`run`], with a failure to compile or run returned as its message.
+pub(super) fn try_run(
+    root: &Rc<OperatorNode>,
+    parameters: Option<&SketchParams>,
+    store: &Arc<InMemoryDataStore>,
+) -> Result<Vec<Vec<Value>>, String> {
+    try_run_with_lateness(root, parameters, store, None)
+}
+
+/// [`try_run`], with the raw rows declared at most `max_out_of_order_ms`
+/// late when given (`RunContext::with_max_out_of_order_ms`).
+pub(super) fn try_run_with_lateness(
+    root: &Rc<OperatorNode>,
+    parameters: Option<&SketchParams>,
+    store: &Arc<InMemoryDataStore>,
+    max_out_of_order_ms: Option<u64>,
+) -> Result<Vec<Vec<Value>>, String> {
     let (mut dag, nodes) =
         planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
             QueryRoot::Operator(root.clone()),
         ])
-        .unwrap_or_else(|e| panic!("export: {e}"));
+        .map_err(|e| format!("export: {e}"))?;
     set_build_parameters(&mut dag.nodes, parameters);
     let id = nodes
         .iter()
         .position(|n| Rc::ptr_eq(n, root))
         .expect("the root is exported") as u64;
-    let compiled = compile(&dag, &[], &[id]).unwrap_or_else(|e| {
+    let compiled = compile(&dag, &[], &[id]).map_err(|e| {
         let plan = format!("{:?}", root.operator);
-        panic!("compile: {e}\nplan: {}", &plan[..plan.len().min(1500)])
-    });
+        format!("compile: {e}\nplan: {}", &plan[..plan.len().min(1500)])
+    })?;
     let bound = compiled.instantiate(store.clone()).unwrap();
-    let context = RunContext::new(
+    let mut context = RunContext::new(
         Scope::Query {
             evaluation_time_ms: EVALUATION_MS,
         },
         Limits::default(),
     )
     .unwrap();
+    if let Some(max_out_of_order_ms) = max_out_of_order_ms {
+        context = context.with_max_out_of_order_ms(max_out_of_order_ms);
+    }
     block_on(async {
         let mut stream = bound.execute(&[id], context).unwrap().remove(0);
         let mut rows = Vec::new();
         while let Some(batch) = stream.next().await {
-            rows.extend(batch.unwrap_or_else(|e| panic!("run: {e}")).to_rows());
+            rows.extend(batch.map_err(|e| format!("run: {e}"))?.to_rows());
         }
-        rows
+        Ok(rows)
     })
 }
 
@@ -303,7 +326,7 @@ fn finalized(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     }))
 }
 
-fn increase_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
+pub(super) fn increase_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     self::node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: node,
         counter_readout: Some(CounterReadout::Increase),
@@ -487,7 +510,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// Rows as sorted, printed lines: equal multisets print equal.
-fn printed(rows: &[Vec<Value>]) -> Vec<String> {
+pub(super) fn printed(rows: &[Vec<Value>]) -> Vec<String> {
     let text = |value: &Value| match value {
         Value::Utf8(text) => text.to_string(),
         Value::Float64(v) => format!("{v:?}"),
@@ -578,7 +601,7 @@ fn distributive_measures() -> Vec<AggIntent> {
 }
 
 /// The whole range of samples, as a range vector of each series.
-fn range(child: Rc<OperatorNode>) -> Rc<OperatorNode> {
+pub(super) fn range(child: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(Operator::NonASAP(NonASAPOp::TimeRange {
         range: Slot::Value(Duration::from_millis(RANGE_MS as u64)),
         kind: TimeRangeKind::Range,
@@ -599,7 +622,7 @@ fn per_series(child: Rc<OperatorNode>, intent: AggIntent) -> Rc<OperatorNode> {
 }
 
 /// A summary build of `summary_type` over `update`, by `reduction`.
-fn summary(
+pub(super) fn summary(
     child: Rc<OperatorNode>,
     summary_type: FieldDataType,
     update: SummaryUpdate,
@@ -614,11 +637,11 @@ fn summary(
     }))
 }
 
-fn exact(kind: ExactKind, params: ExactParams) -> FieldDataType {
+pub(super) fn exact(kind: ExactKind, params: ExactParams) -> FieldDataType {
     FieldDataType::ExactAggregate(kind, params)
 }
 
-fn value_update() -> SummaryUpdate {
+pub(super) fn value_update() -> SummaryUpdate {
     SummaryUpdate::column(ColumnRef::Named("value".into()))
 }
 
