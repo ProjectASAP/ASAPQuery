@@ -52,9 +52,25 @@ fn promql(q: &str) -> Rc<OperatorNode> {
         .unwrap_or_else(|e| panic!("PromQL {q:?} failed to lower: {e:?}"))
 }
 
+/// `qe`'s ranking: the `TopK` under the `Project` restoring a promoted
+/// ranking's columns, else `qe` itself.
+fn ranking(qe: &OperatorNode) -> &OperatorNode {
+    match qe.non_asap() {
+        Some(NonASAPOp::Project { child, .. })
+            if matches!(child.non_asap(), Some(NonASAPOp::Aggregate { measures, .. })
+                if matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })])) =>
+        {
+            child
+        }
+        _ => qe,
+    }
+}
+
 /// The canonical heavy-hitter shape: an outer `Aggregate([TopK{k}])` (grouped by
-/// `by`) over an inner `Aggregate([Count])`. Returns `(k, outer_by)`.
+/// `by`) over an inner `Aggregate([Count])`, under the `Project` restoring
+/// the query's columns when it has one. Returns `(k, outer_by)`.
 fn heavy_hitter(qe: &OperatorNode) -> Option<(usize, GroupKeys)> {
+    let qe = ranking(qe);
     let Some(NonASAPOp::Aggregate {
         reduction,
         measures,
@@ -104,7 +120,8 @@ async fn sql_and_promql_heavy_hitter_share_the_canonical_shape() {
 
 #[tokio::test]
 async fn sql_aliased_and_inline_count_topk_are_identical() {
-    // #20: aliasing the COUNT in the ORDER BY must not change the canonical shape.
+    // #20: aliasing the COUNT in the ORDER BY must not change the canonical
+    // ranking; only the answer column's name differs.
     let inline = sql(
         "SELECT service, COUNT(*) FROM metrics GROUP BY service ORDER BY COUNT(*) DESC LIMIT 5",
     )
@@ -112,7 +129,8 @@ async fn sql_aliased_and_inline_count_topk_are_identical() {
     let aliased =
         sql("SELECT service, COUNT(*) AS c FROM metrics GROUP BY service ORDER BY c DESC LIMIT 5")
             .await;
-    assert_eq!(inline, aliased);
+    assert_eq!(ranking(&inline), ranking(&aliased));
+    assert_eq!(aliased.schema.fields[1].name, "c");
 }
 
 #[tokio::test]
@@ -169,6 +187,7 @@ async fn ascending_count_ranked_topk_stays_generic_in_both_languages() {
 /// The partitioned heavy-hitter of `qe`: its `k` and the names of the
 /// columns it partitions by, if `qe` is an outer `Aggregate([TopK{k}])`.
 fn partitioned_top_k(qe: &OperatorNode) -> Option<(usize, Vec<String>)> {
+    let qe = ranking(qe);
     let Some(NonASAPOp::Aggregate {
         reduction,
         measures,
@@ -256,21 +275,36 @@ async fn offset_defeats_heavy_hitter_promotion() {
     );
 }
 
-/// Heavy-hitter promotion changes a node's columns, so it applies only to
-/// a ranking nothing reads by position. `topk(5, sum by (job) (m))` at the
-/// root is promoted; under `count(...)`, which reads its columns, it stays
-/// the order-by-value `Limit{Sort}`.
+/// Heavy-hitter promotion keeps a node's columns, so it applies under a
+/// consumer reading them by position too: `topk(5, sum by (job) (m))` is
+/// promoted at the root and under `count(...)`, its columns kept by the
+/// `Project` above the `TopK`. Over an open label set (`sum without`), no
+/// `Project` can keep them, so under `count(...)` it stays the
+/// order-by-value `Limit{Sort}`.
 #[tokio::test]
-async fn a_promql_ranking_read_by_position_stays_a_sort_limit() {
-    let root = promql("topk(5, sum by (job) (http_requests_total))");
+async fn a_promql_ranking_read_by_position_keeps_its_columns() {
+    let ranked = "topk(5, sum by (job) (http_requests_total))";
+    let root = promql(ranked);
     assert!(
-        matches!(root.non_asap(), Some(NonASAPOp::Aggregate { measures, .. })
-            if matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })])),
+        heavy_hitter(&root).is_some() || partitioned_top_k(&root).is_some(),
         "{root:?}"
     );
-    let nested = promql("count(topk(5, sum by (job) (http_requests_total)))");
+    assert!(
+        !std::ptr::eq(ranking(&root), &*root),
+        "a restoring Project: {root:?}"
+    );
+    let nested = promql(&format!("count({ranked})"));
     let Some(NonASAPOp::Aggregate { child, .. }) = nested.non_asap() else {
         panic!("count at the root: {nested:?}");
+    };
+    assert!(
+        !std::ptr::eq(ranking(child), &**child),
+        "promoted under count: {child:?}"
+    );
+    assert_eq!(child.schema.fields, root.schema.fields);
+    let open = promql("count(topk(5, sum without (instance) (http_requests_total)))");
+    let Some(NonASAPOp::Aggregate { child, .. }) = open.non_asap() else {
+        panic!("count at the root: {open:?}");
     };
     assert!(
         matches!(child.non_asap(), Some(NonASAPOp::Limit { .. })),

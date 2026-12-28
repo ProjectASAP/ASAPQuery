@@ -315,9 +315,16 @@ async fn count_ranked_topk_is_heavy_hitter() {
         ),
         "count-ranked topk → heavy-hitter TopK, got {measures:?}"
     );
-    // The inner child is the explicit Count, grouped by service (col 1).
-    let NonASAPOp::Aggregate { child, .. } = op(&qe) else {
-        panic!("expected outer Aggregate, got {qe:?}");
+    // Under the `Project` restoring the query's columns `(service,
+    // count(*))`, the inner child is the explicit Count, grouped by service
+    // (col 1).
+    let NonASAPOp::Project { child: top_k, .. } = op(&qe) else {
+        panic!("expected the restoring Project, got {qe:?}");
+    };
+    let names: Vec<&str> = qe.schema.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["service", "count(*)"]);
+    let NonASAPOp::Aggregate { child, .. } = op(top_k) else {
+        panic!("expected outer Aggregate, got {top_k:?}");
     };
     let (inner_by, inner_measures) = find_aggregate(child).expect("expected inner Count aggregate");
     assert_eq!(inner_by, &vec![1], "inner Count grouped by service → col 1");
@@ -340,10 +347,18 @@ async fn count_ranked_topk_via_alias_is_also_heavy_hitter() {
         "SELECT service, COUNT(*) AS cnt FROM metrics GROUP BY service ORDER BY cnt DESC LIMIT 10",
     )
     .await;
+    // The same ranking under the restoring `Project`; only the answer
+    // column's name differs.
+    let (NonASAPOp::Project { child: inline, .. }, NonASAPOp::Project { child: ranked, .. }) =
+        (op(&inline), op(&aliased))
+    else {
+        panic!("expected restoring Projects, got {inline:?} and {aliased:?}");
+    };
     assert_eq!(
-        inline, aliased,
+        inline, ranked,
         "aliased count-ranked topk must match the inline form"
     );
+    assert_eq!(aliased.schema.fields[1].name, "cnt");
     let (_, measures) = find_aggregate(&aliased).expect("expected an Aggregate");
     assert!(
         matches!(

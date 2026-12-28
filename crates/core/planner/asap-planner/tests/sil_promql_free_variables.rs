@@ -16,10 +16,11 @@ use asap_planner::intent::{
     lower_intents_with_free_variables, IntentError, IntentPlanningMode, IntentPlanningOptions,
 };
 use asap_planner::{plan_installable, FrontendInput, PlanningModels, SqlCatalog, UserInput};
+use asap_types::ir::operator::agg_intent::AggIntent;
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
 use asap_types::ir::schema::{DataType, Field, Schema};
-use asap_types::ir::{FreeVariableId, OperatorNode};
+use asap_types::ir::{FreeVariableId, NonASAPOp, OperatorNode, Slot};
 use asap_types::test_support::free_variables::walk;
 use asap_types::workload::{
     DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, PlanningWorkload,
@@ -167,6 +168,53 @@ async fn a_label_value_set_is_a_semi_join_with_the_free_variable_relation() {
         bound_by: FreeVariableSource::Upstream {
             query_index: 0,
             output_positions: vec![1],
+        },
+    }));
+}
+
+/// A PromQL `topk` ranked by a row count over every row, `topk(100, count
+/// by (host) (requests_total))`, binds `$H` to the hosts with the most
+/// rows: `holds_heaviest_values` is true. Its plan is the promoted top-k,
+/// a `Project` restoring the ranking's columns `[host, count]` over the
+/// heavy-hitter `TopK` (`[topk_100, host]`): `$H` is bound by the
+/// `Project`'s column 0, which reads the `TopK`'s host.
+#[tokio::test]
+async fn a_count_ranked_promql_topk_binds_the_heaviest_values_through_its_project() {
+    let p = with_free_variables(&format!(
+        "q1 EVERY 10s: ($H) := KEYS ~100
+            PROMQL topk(100, count by (host) (requests_total)) REQUIRE EXACT;
+        {Q2_LOGINS}"
+    ))
+    .await;
+    let q1 = query(&p, "q1");
+    let Some(NonASAPOp::Project { child, .. }) = q1.root.non_asap() else {
+        panic!("a Project over the promoted top-k: {:#?}", q1.root);
+    };
+    assert!(
+        matches!(child.non_asap(), Some(NonASAPOp::Aggregate { measures, .. })
+            if matches!(measures.as_slice(), [Slot::Value(AggIntent::TopK { .. })])),
+        "{child:#?}"
+    );
+    let names: Vec<&str> = q1
+        .root
+        .schema
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect();
+    assert_eq!(names, ["host", "count"]);
+    let q2 = query(&p, "q2#0");
+    assert!(free_variables_of(&p, q2).contains(&FreeVariable {
+        id: id("web.H"),
+        domain: FreeVariableDomain::Relation {
+            schema: Schema::new(vec![Field::plain("host", DataType::Utf8, false)]),
+            max_rows: 100,
+            expected_rows: Some(100),
+            holds_heaviest_values: true,
+        },
+        bound_by: FreeVariableSource::Upstream {
+            query_index: 0,
+            output_positions: vec![0],
         },
     }));
 }

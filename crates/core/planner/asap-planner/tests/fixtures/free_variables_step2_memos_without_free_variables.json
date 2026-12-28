@@ -394,6 +394,27 @@
           }
         }
       }
+    },
+    {
+      "NonASAP": {
+        "Project": {
+          "child": 3,
+          "cols": [
+            {
+              "alias": "host",
+              "expr": {
+                "Column": 1
+              }
+            },
+            {
+              "alias": "c",
+              "expr": {
+                "Column": 0
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

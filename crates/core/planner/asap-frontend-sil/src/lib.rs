@@ -267,13 +267,6 @@ pub fn parse_intents(text: &str) -> Result<Vec<Intent>, SilError> {
     parse::parse_program(text)
 }
 
-/// `sql` without its top-level `ORDER BY …` and `LIMIT …` (the clauses that
-/// end a SELECT): the same rows unranked. The planner reads a binder's
-/// select aliases from it, which a top-k plan of the ranked query drops.
-pub fn sql_without_order_by_and_limit(sql: &str) -> String {
-    parse::without_order_by_and_limit(sql)
-}
-
 impl IntentQuery {
     /// The query's text with `$now` as `now()` and each free variable as a query
     /// parameter, numbered from 1 in text order, as in a prepared

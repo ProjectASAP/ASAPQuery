@@ -145,6 +145,14 @@ pub(crate) fn topk_output_name(k: &Slot<usize>, output_names: &[String]) -> Stri
         })
 }
 
+/// The rows a top-k over `partition_count` partitions outputs: `k` per
+/// partition (an upper bound when a partition holds fewer than `k` items),
+/// for the exact `Aggregate([TopK])` and the heavy-hitter readout alike.
+/// `None` on overflow.
+pub fn output_rows(partition_count: u64, k: u64) -> Option<u64> {
+    partition_count.checked_mul(k)
+}
+
 /// Ordered projection of ranked rows: partition keys, ranked value, then
 /// item identity. TopK retains rows; partition keys alone are not unique.
 pub fn ranked_row_projection<I: OperatorInput>(

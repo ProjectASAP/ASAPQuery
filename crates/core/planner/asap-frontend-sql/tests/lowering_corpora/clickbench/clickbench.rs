@@ -228,15 +228,19 @@ async fn distinct_user_counts_are_cardinality_over_user_id() {
 
 /// q13 ranks search phrases by `COUNT(*)` with `ORDER BY c DESC LIMIT 10`;
 /// canonicalization turns that into a `TopK { k: 10 }` over the per-phrase
-/// `Count`, the same shape as PromQL's `topk`.
+/// `Count`, the same shape as PromQL's `topk`, under a `Project` keeping
+/// the query's columns.
 #[tokio::test]
 async fn top_search_phrases_canonicalize_to_top_k() {
     let qe = lower(queries()[12]).await.expect("q13 lowers");
+    let NonASAPOp::Project { child: top_k, .. } = qe.expect_non_asap() else {
+        panic!("q13 expected the restoring Project at the root, got {qe:?}");
+    };
     let NonASAPOp::Aggregate {
         measures, child, ..
-    } = qe.expect_non_asap()
+    } = top_k.expect_non_asap()
     else {
-        panic!("q13 expected a TopK Aggregate at the root, got {qe:?}");
+        panic!("q13 expected a TopK Aggregate under it, got {top_k:?}");
     };
     assert!(
         matches!(

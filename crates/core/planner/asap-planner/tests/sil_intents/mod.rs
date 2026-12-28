@@ -531,9 +531,9 @@ async fn rate_overrides_replace_the_texts_rate() {
     ));
 }
 
-/// A reader of `$Y` reads free variable `t.Y`, which q1 binds from column 1 of its
-/// result (SQL's `ORDER BY c DESC LIMIT 10` is a top-k, whose result is
-/// `[topk_10, host]`); q1 reads no free variable. The upstream is said once, in the
+/// A reader of `$Y` reads free variable `t.Y`, which q1 binds from column 0 of its
+/// result (SQL's `ORDER BY c DESC LIMIT 10` is a top-k, which answers its
+/// select list `[host, c]`); q1 reads no free variable. The upstream is said once, in the
 /// free variable table (a data plane skips q2 on an empty binding).
 #[tokio::test]
 async fn a_free_variable_names_its_binder_column() {
@@ -549,7 +549,7 @@ async fn a_free_variable_names_its_binder_column() {
         free_variable_read_by(&lowered, "q2").bound_by,
         FreeVariableSource::Upstream {
             query_index: 0,
-            output_positions: vec![1]
+            output_positions: vec![0]
         }
     );
     let order: Vec<_> = lowered.intent_rounds[0]
@@ -738,7 +738,7 @@ async fn plan_intents_plans_the_ir_with_free_variables() {
 
 /// The installed plan names each free variable, who binds it and its reader
 /// nodes (the free variable relation leaves); the round query lists the free variables it
-/// reads. `$Y` is column 1 of q1's top-k result `[topk_5, host]`. The ddos
+/// reads. `$Y` is column 0 of q1's top-k result `[host, c]`. The ddos
 /// intent installs three free variables, `ddos.theta` bound by the asker.
 #[tokio::test]
 async fn installed_free_variables_name_their_reader_nodes() {
@@ -760,7 +760,7 @@ async fn installed_free_variables_name_their_reader_nodes() {
                 },
                 bound_by: FreeVariableSource::Upstream {
                     query_index: 0,
-                    output_positions: vec![1]
+                    output_positions: vec![0]
                 },
                 reader_node_ids: free_variable_relation_nodes(&planned.plan.dag, "triage.Y"),
             }],
@@ -1272,10 +1272,9 @@ fn free_variable_column_type(lowered: &IntentsWithFreeVariables, variable: &str)
 const Q2_PACKETS_OF_P: &str =
     "q2: SELECT count(*) AS n FROM packets WHERE src_ip / 256 IN $P REQUIRE EXACT;";
 
-/// An aliased computed group key ranked by a top-k: the result is
-/// `[topk_5, <key>]` and the plan does not keep the alias, so `$P` is
-/// column 1 (the prefix), not column 0 (the byte sums), and its free variable has
-/// the key's type (Int64).
+/// An aliased computed group key ranked by a top-k: the result is its
+/// select list `[p24, b]`, so `$P` is column 0 (the prefix), not column 1
+/// (the byte sums), and its free variable has the key's type (Int64).
 #[tokio::test]
 async fn binder_of_an_aliased_computed_key_in_a_top_k() {
     let lowered = lowered_packets(&format!(
@@ -1285,7 +1284,7 @@ async fn binder_of_an_aliased_computed_key_in_a_top_k() {
     ))
     .await
     .unwrap();
-    assert_eq!(bound_position(&lowered, "q2", "P"), 1);
+    assert_eq!(bound_position(&lowered, "q2", "P"), 0);
     // The network workload's spelling, a cast key, binds the same column.
     let cast = lowered_packets(&format!(
         "q1: ($P, _) := SELECT CAST(src_ip / 256 AS BIGINT) AS p24, sum(bytes) AS b FROM packets
@@ -1294,7 +1293,7 @@ async fn binder_of_an_aliased_computed_key_in_a_top_k() {
     ))
     .await
     .unwrap();
-    assert_eq!(bound_position(&cast, "q2", "P"), 1);
+    assert_eq!(bound_position(&cast, "q2", "P"), 0);
     assert_eq!(free_variable_column_type(&lowered, "P"), DataType::Int64);
 }
 
@@ -1315,7 +1314,7 @@ async fn binder_of_an_aliased_computed_key_without_limit() {
 }
 
 /// An aliased plain key and the ranked measure of a top-k: `$H` (host,
-/// aliased `h`) is column 1, `$C` (the ranked count) column 0.
+/// aliased `h`) is column 0, `$C` (the ranked count) column 1, as selected.
 #[tokio::test]
 async fn binder_of_an_aliased_key_and_the_ranked_measure_in_a_top_k() {
     let lowered = lowered_packets(
@@ -1326,8 +1325,8 @@ async fn binder_of_an_aliased_key_and_the_ranked_measure_in_a_top_k() {
     )
     .await
     .unwrap();
-    assert_eq!(bound_position(&lowered, "q2", "H"), 1);
-    assert_eq!(bound_position(&lowered, "q3", "C"), 0);
+    assert_eq!(bound_position(&lowered, "q2", "H"), 0);
+    assert_eq!(bound_position(&lowered, "q3", "C"), 1);
 }
 
 /// A binder whose column has no name (an unaliased expression) is refused
@@ -1576,9 +1575,9 @@ async fn intent_full_plans_once_under_every_cost_model() {
 }
 
 /// A top-k binder over an aggregate with two measures binds the measure
-/// it names, never the ranked one: a top-k result is `[topk_5, host]`
-/// (the ranked sum at column 0), so `$C` (the count) is either refused or
-/// bound to a column other than 0.
+/// it names, never the ranked one: the result is its select list `[host,
+/// c, s]`, so `$C` (the count) is either refused or bound to column 1, not
+/// the ranked sum's column 2.
 #[tokio::test]
 async fn binder_of_an_unranked_measure_in_a_top_k_is_not_the_ranked_column() {
     let result = lowered_packets(
@@ -1588,10 +1587,10 @@ async fn binder_of_an_unranked_measure_in_a_top_k_is_not_the_ranked_column() {
     )
     .await;
     match result {
-        Ok(lowered) => assert_ne!(
+        Ok(lowered) => assert_eq!(
             bound_position(&lowered, "q2", "C"),
-            0,
-            "$C bound to the ranked sum"
+            1,
+            "$C bound to another column than the count"
         ),
         Err(error) => assert!(
             matches!(error, IntentError::BindingColumnNotFound { ref variable, .. } if variable == "C"),

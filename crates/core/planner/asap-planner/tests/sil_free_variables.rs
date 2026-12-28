@@ -522,8 +522,9 @@ fn a_per_key_threshold_and_a_tuple_in_are_expressible() {
 /// T11. `host IN $Y` lowers to `Join{Semi, auth.host = Y.host, .., Y}`
 /// with no IN-list left, and `Y` is declared as a relation of `[host
 /// Utf8]`, at most 3 rows (q1's LIMIT 3), bound by q1's host column. q1's
-/// result is a top-k, `[c, host]` (M1's binder tests), so that is column 1;
-/// ranked by `count(*)` over every `flows` row, it holds the heaviest hosts.
+/// result is a top-k answering its select list `[host, c]` (M1's binder
+/// tests), so that is column 0; ranked by `count(*)` over every `flows`
+/// row, it holds the heaviest hosts.
 #[tokio::test]
 async fn an_in_list_free_variable_lowers_to_a_semi_join() {
     let p = with_free_variables("triage", &format!("{TRIAGE_Q1}\n{TRIAGE_Q2}")).await;
@@ -553,7 +554,7 @@ async fn an_in_list_free_variable_lowers_to_a_semi_join() {
             },
             bound_by: FreeVariableSource::Upstream {
                 query_index: 0,
-                output_positions: vec![1],
+                output_positions: vec![0],
             },
         }]
     );
@@ -850,9 +851,9 @@ async fn variables_are_scoped_by_intent() {
     assert_eq!(groups_of_kind(&memo(&p), "FreeVariableRelation").len(), 2);
 }
 
-/// T24 (A8). An upstream's output position is the binder column (found
-/// by the select item's name in the plan's result), not the select
-/// position: in a top-k `[c, h]`, `$H` is column 1 and `$C` column 0.
+/// T24 (A8). An upstream's output position is the binder column, found by
+/// the select item's name in the plan's result: a top-k answers its select
+/// list `[h, c]`, so `$H` is column 0 and `$C` column 1.
 #[tokio::test]
 async fn an_upstream_position_is_the_binder_column() {
     let p = with_free_variables(
@@ -863,7 +864,7 @@ async fn an_upstream_position_is_the_binder_column() {
          q3: SELECT count(*) AS n FROM auth WHERE bytes IN $C REQUIRE EXACT;",
     )
     .await;
-    for (reader, position) in [("q2", 1), ("q3", 0)] {
+    for (reader, position) in [("q2", 0), ("q3", 1)] {
         assert_eq!(
             free_variables_of(&p, query(&p, reader))[0].bound_by,
             FreeVariableSource::Upstream {
