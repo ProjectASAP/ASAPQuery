@@ -1,118 +1,131 @@
-[![MVP CI](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/mvp-ci.yml/badge.svg)](https://github.com/ProjectASAP/ASAPQuery/actions/workflows/mvp-ci.yml)
+<div align="center">
 
-# ASAPQuery
+<img src=".github/assets/asapdb-mark.svg" alt="AsapDB logo" width="96">
 
-ASAPQuery is the data plane that executes
-[ASAPPlanner](https://github.com/ProjectASAP/ASAPPlanner)'s plans for PromQL
-and SQL workloads. The Planner decides which summaries to build, how to
-share them and what to materialize; the backend supplies its deployment
-inputs, then runs the selected `PhysicalASAPDAG` as given, with an ingest
-engine (Remote Write, OTLP, files in), a query engine (Prometheus and
-ClickHouse query APIs out) and a storage engine for raw data and
-materialized views.
+# AsapDB
 
-```text
-PlanningWorkload (JSON) ──asapdb-cli──> plan.json (InstallablePlan) + report.json
-                                            │
-             samples in ──> asapdb-server ──> query answers out
+**Fast answers to the PromQL and SQL queries you ask over and over.**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/mvp-ci.yml?branch=main&label=CI)](https://github.com/ProjectASAP/AsapDB/actions/workflows/mvp-ci.yml)
+[![Public API](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/public-api.yml?branch=main&label=public%20API)](https://github.com/ProjectASAP/AsapDB/actions/workflows/public-api.yml)
+[![Planner snapshots](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/corpus-snapshots.yml?branch=main&label=planner%20snapshots)](https://github.com/ProjectASAP/AsapDB/actions/workflows/corpus-snapshots.yml)
+[![License: MIT](https://img.shields.io/github/license/ProjectASAP/AsapDB)](LICENSE)
+
+[Quickstart](docs/user-guide/getting-started/quickstart.md) ·
+[User guide](docs/user-guide/index.md) ·
+[Developer guide](docs/developer-guide/index.md) ·
+[Website](https://projectasap.github.io/)
+
+</div>
+
+Dashboards and alerts ask the same queries every few seconds, and most
+databases rescan the raw samples each time. AsapDB takes those queries up
+front, plans which small summaries (sketches and exact aggregates) answer
+them, and keeps the summaries up to date as data arrives.
+
+- **Drop-in or standalone.** Put it in front of Prometheus or ClickHouse and
+  it forwards every query it has no plan for, or run it as the only store.
+- **Accuracy you choose.** Set an error target per query, or ask for exact
+  answers. The planner picks the cheapest plan that meets every target.
+- **Shared work.** One summary can serve many queries and window lengths.
+- **Works with your tools.** Add it to Grafana as a Prometheus data source.
+
+| Send data with | Query with |
+|---|---|
+| Prometheus Remote Write, OTLP (HTTP and gRPC), VictoriaMetrics import, CSV or JSON-lines files | Prometheus HTTP API (PromQL), ClickHouse HTTP interface (SQL) |
+
+## How it works
+
+```mermaid
+flowchart LR
+    W[Your queries and<br/>accuracy targets] --> P[asapdb-cli plan]
+    P -->|plan.json| S[asapdb-server]
+    D[Samples] --> S
+    G[Grafana or any client] <-->|query / answer| S
+    S <-.->|queries not in the plan| B[(Prometheus or ClickHouse)]
 ```
+
+More in [plan and summaries](docs/user-guide/concepts/plan-and-summaries.md)
+and [two ways to run AsapDB](docs/user-guide/two-ways-to-run.md).
 
 ## Quick start
 
-The full walk-through is the [quickstart](docs/user-guide/getting-started/quickstart.md).
-These steps run the bundled Example 1 workload
-([docs/examples/planner-layering-example1.json](docs/examples/planner-layering-example1.json)).
-Every field of a workload file is in the [workload file format](docs/api-reference/formats/workload-file.md).
+You need Docker with Compose, and Rust for the sample-data generator.
 
-**1. Install.**
-
-```sh
-cargo build --release -p asapdb-server -p asapdb-cli
-# or: docker compose -f deployment/docker-compose.yml up --build   (plans Example 1, serves :8088)
-```
-
-**2. Connect it to your data.**
+**1. Start AsapDB** with the bundled
+[example workload](docs/examples/planner-layering-example1.json) of two
+PromQL queries. The first run builds the image.
 
 ```sh
-target/release/asapdb-cli plan --workload docs/examples/planner-layering-example1.json --out plan.json
-target/release/asapdb-cli check --plan plan.json \
-  --workload docs/examples/planner-layering-example1.json   # the server's flags, checked offline
-target/release/asapdb-server --plan plan.json \
-  --workload docs/examples/planner-layering-example1.json \
-  --prometheus-url http://localhost:9090   # listens on 0.0.0.0:8088; unplanned queries go here
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+docker compose -f deployment/docker-compose.yml up --build -d
 ```
 
-Then send samples: Prometheus `remote_write` to
-`http://localhost:8088/api/v1/write`, OTLP/HTTP to `/v1/metrics` (gRPC with
-`--otlp-grpc-listen 0.0.0.0:4317`), VictoriaMetrics to `/api/v1/import`, or
-a CSV/JSON file at startup with `--ingest-file data.csv` (or to a running
-server with `asapdb-cli import --ingest-file data.csv ...`).
+**2. Send sample data** for 90 seconds:
 
-**3. Run your first query.**
+```sh
+cargo run --release -p asap-examples --example remote_write_load -- \
+  127.0.0.1:8088 http_requests_total 0 20 1 90 $(($(date +%s) * 1000)) 1
+```
+
+**3. Ask a planned query** right after:
 
 ```sh
 curl -sG -i http://localhost:8088/api/v1/query \
   --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))'
-# or, as a table:
-target/release/asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
-target/release/asapdb-cli status   # the installed plan, watermark and sample counts
 ```
 
-`x-asap-execution: plan` means the plan answered; `forwarded` means
-Prometheus did. Add `http://localhost:8088` as a Prometheus data source in
-Grafana; `/metrics` serves the server's own measurements. Every flag:
-[CLI reference](docs/cli-reference/index.md).
+`x-asap-execution: plan` in the reply means AsapDB answered from its plan;
+`forwarded` means the query went to Prometheus.
 
-## Architecture
+Next: [use it with your own Prometheus and Grafana](docs/user-guide/getting-started/drop-in-quickstart.md),
+[build from source](docs/user-guide/getting-started/installation.md), or
+read the [step-by-step quickstart](docs/user-guide/getting-started/quickstart.md).
 
-| Crate | Role |
-|---|---|
-| `bins/asapdb-cli` | `asapdb-cli` executable: `plan` (workload → plan file and collector views file), `parallelism`, `check`; `query`, `import`, `status` against a running server |
-| `bins/asapdb-server` | `asapdb-server` executable: runs `asap-data-plane-server`'s startup, binds and serves |
-| `crates/core/asap-data-plane-server` | the server's flags and startup, wiring, plan install, status, barrier and `/metrics` routes |
-| `crates/core/planner/` | the planner library: the `asap-planner` facade, `asap-types`, `asap-executor`, the frontends, stages 0–3, the accuracy and cost models and the `asap_planner` command line ([crates/core/planner/asap-planner/README.md](crates/core/planner/asap-planner/README.md), [library user guide](docs/library-user-guide/index.md)) |
-| `crates/core/data-plane/asap-ingest-engine` | ingest shards, precompute of views refreshed at ingestion, back-pressure |
-| `crates/core/data-plane/asap-query-engine` | matches queries to the plan, answers them, result cache, fallback |
-| `crates/core/data-plane/asap-storage-engine` | raw samples and views: memory tier, segments, persistence |
-| `crates/core/data-plane/asap-installed-plan` | the plan both engines install (`InstalledPlan`, `PlanId`, `InstallError`) |
-| `crates/adapters/asap-ingest-*` | Prometheus and VictoriaMetrics Remote Write, OTLP (HTTP and gRPC), CSV/JSON files |
-| `crates/adapters/asap-query-*` | Prometheus HTTP API and ClickHouse HTTP routes, with their fallback clients |
-| `crates/asap-self-instrumentation` | the backend's measurements of itself and their `/metrics` text |
-| `asap-integration-tests` | end-to-end tests and the crate-graph check |
-| `asap-examples` | runnable examples, such as the `remote_write_load` generator and the library guide's `plan_a_workload` |
-| `tools/planner` | the planner's manual developer tools (DAG viewer, calibration gate, planner benchmark) |
-| `crates/benchmarks` | micro benchmarks and profiling scripts (not a crate) |
-| `eval` | comparisons with other systems and the live demo ([eval/README.md](eval/README.md)) |
+## Status
 
-## Use the planner as a library
+AsapDB is under active development. There are no published images or crates
+yet, and a query is answered from the plan only when its text matches the
+workload's. See the [limits in v1](docs/user-guide/workload/v1-limits.md).
 
-The planner is also a Rust library you can embed: give it a workload and a
-description of your deployment, get back the plan file. Depend on
-`asap-planner` by git tag and call `asap_planner::plan_installable`; the
-[library user guide](docs/library-user-guide/index.md) shows how, with an
-example CI runs (`cargo run -p asap-examples --example plan_a_workload`).
+This repository was called ASAPQuery until December 2026. The earlier
+engine is at tag
+[`legacy-asapquery-dec-24-2026`](https://github.com/ProjectASAP/AsapDB/tree/legacy-asapquery-dec-24-2026).
 
 ## Documentation
 
-- [User guide](docs/user-guide/index.md): quickstart, workloads, loading data, querying, operating.
-- [Library user guide](docs/library-user-guide/index.md): embedding the planner in your own program.
-- [CLI reference](docs/cli-reference/index.md): every command and flag, generated from the code.
-- [API reference](docs/api-reference/index.md): the HTTP routes and their replies, and the workload, plan and deployment-capabilities file formats.
-- [Developer guide](docs/developer-guide/index.md): architecture, repository layout, testing, how-tos, debugging.
-- [docs/design/](docs/design/): per-feature design records, the planner's in [docs/design/planner/](docs/design/planner/README.md).
+| Guide | For |
+|---|---|
+| [User guide](docs/user-guide/index.md) | Running AsapDB: workloads, loading data, querying, operating |
+| [Library user guide](docs/library-user-guide/index.md) | Embedding the planner in your own Rust program |
+| [CLI reference](docs/cli-reference/index.md) | Every command and flag |
+| [API reference](docs/api-reference/index.md) | HTTP routes and file formats |
+| [Developer guide](docs/developer-guide/index.md) | Architecture, [repository layout](docs/developer-guide/repo-layout.md), testing, how-tos |
+| [Design docs](docs/design/) | Why the system is built this way |
 
-## Development
+## Contributing
+
+Bug reports, questions and pull requests are welcome:
+[open an issue](https://github.com/ProjectASAP/AsapDB/issues) or start with
+[build and test](docs/developer-guide/build-and-test.md). Before you push:
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ulimit -n 65536   # the end-to-end tests open more files than the common default of 1024
 cargo test --workspace --locked
-scripts/public-api.sh            # check each library crate's public API snapshot
-scripts/public-api.sh --update   # rewrite the snapshots after an API change
+scripts/public-api.sh   # needs a one-time scripts/public-api.sh --install
 ```
 
-`scripts/public-api.sh --install` installs the pinned nightly toolchain
-and `cargo-public-api` it needs. The planner is part of this workspace
-(`crates/core/planner/`); the CI checks outside cargo are in
+After an intended API change, `scripts/public-api.sh --update` rewrites the
+snapshots. The CI checks outside cargo are in
 [scripts/ci/README.md](scripts/ci/README.md).
+
+## About
+
+AsapDB is part of [ProjectASAP](https://projectasap.github.io/), a research
+project at Carnegie Mellon University and the University of Maryland.
+Contact us at [contact@projectasap.dev](mailto:contact@projectasap.dev).
+
+AsapDB is released under the [MIT License](LICENSE).
