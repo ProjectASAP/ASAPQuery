@@ -25,34 +25,17 @@ AsapDB delivers:
 - Lower CPU and memory usage during querying
 - Ease-of-use with your existing tech stack
 
-<table align="center">
-<tr>
-<th>Send data with</th>
-<th></th>
-<th>Query with</th>
-</tr>
-<tr>
-<td align="center">
-
-<img alt="Prometheus Remote Write" src="https://img.shields.io/badge/Prometheus_Remote_Write-E6522C?style=for-the-badge&logo=prometheus&logoColor=white"><br>
-<img alt="OTLP over HTTP and gRPC" src="https://img.shields.io/badge/OTLP_%C2%B7_HTTP_%26_gRPC-425CC7?style=for-the-badge&logo=opentelemetry&logoColor=white"><br>
-<img alt="VictoriaMetrics import" src="https://img.shields.io/badge/VictoriaMetrics_import-621773?style=for-the-badge&logo=victoriametrics&logoColor=white"><br>
-<img alt="CSV and JSON-lines files" src="https://img.shields.io/badge/CSV_%26_JSON--lines_files-555555?style=for-the-badge">
-
-</td>
-<td align="center">
-
-➜ <img src=".github/assets/asapdb-mark.svg" alt="AsapDB" width="48" align="absmiddle"> ➜
-
-</td>
-<td align="center">
-
-<img alt="PromQL over the Prometheus HTTP API" src="https://img.shields.io/badge/PromQL_%C2%B7_Prometheus_HTTP_API-E6522C?style=for-the-badge&logo=prometheus&logoColor=white"><br>
-<img alt="SQL over the ClickHouse HTTP interface" src="https://img.shields.io/badge/SQL_%C2%B7_ClickHouse_HTTP-C79A00?style=for-the-badge&logo=clickhouse&logoColor=white">
-
-</td>
-</tr>
-</table>
+<p align="center">
+Works with
+&nbsp;&nbsp;
+<img src="https://cdn.simpleicons.org/prometheus/818b98" alt="" height="20" align="absmiddle"> Prometheus
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://cdn.simpleicons.org/opentelemetry/818b98" alt="" height="20" align="absmiddle"> OpenTelemetry
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://cdn.simpleicons.org/victoriametrics/818b98" alt="" height="20" align="absmiddle"> VictoriaMetrics
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://cdn.simpleicons.org/clickhouse/818b98" alt="" height="20" align="absmiddle"> ClickHouse
+</p>
 
 ## Quick start
 
