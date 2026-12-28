@@ -39,6 +39,14 @@ Works with
 
 ## Quick start
 
+> [!TIP]
+> Using a coding agent (Claude Code, Codex, OpenCode)? The
+> [quickstart](docs/user-guide/getting-started/quickstart.md) opens with a
+> read-only install-check prompt to paste into it; it reads only system
+> facts such as tool versions and free disk, which a hosted agent sends to
+> its model provider. Then `scripts/quickstart.sh` runs the quickstart's steps,
+> asking before each one ([The quickstart script](docs/user-guide/getting-started/quickstart.md#the-quickstart-script)).
+
 Follow the [quickstart](docs/user-guide/getting-started/quickstart.md) to run
 AsapDB on your laptop, or the
 [drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md)

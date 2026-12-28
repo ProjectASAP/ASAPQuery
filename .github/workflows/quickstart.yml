@@ -1,0 +1,131 @@
+name: Quickstart script
+
+# scripts/quickstart.sh end to end, as a user runs it from the quickstart page.
+# Its own workflow, so the paths filter keeps the release build off PRs that
+# cannot change what the script does.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - scripts/quickstart.sh
+      - scripts/ci/test_quickstart.sh
+      - deployment/**
+      - docs/_includes/**
+      - docs/examples/planner-layering-example1.json
+      - bins/**
+      - crates/**
+      - asap-examples/**
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - .github/workflows/quickstart.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/quickstart.sh
+      - scripts/ci/test_quickstart.sh
+      - deployment/**
+      - docs/_includes/**
+      - docs/examples/planner-layering-example1.json
+      - bins/**
+      - crates/**
+      - asap-examples/**
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - .github/workflows/quickstart.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstart-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A source build (Docker in CI would be a second cold release build) on
+  # the script's default path: it builds into .asapdb-quickstart/target, so
+  # --uninstall must remove the build too. Standalone mode, then --uninstall.
+  quickstart:
+    name: Quickstart script
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # A cold release build takes about 15 minutes; the run about 1.
+    timeout-minutes: 45
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint the script
+        run: |
+          shellcheck scripts/quickstart.sh scripts/ci/test_quickstart.sh
+          # It never runs sudo (the word may appear only in messages).
+          if grep -nE '(^|[;&|(]|\$\()[[:space:]]*sudo[[:space:]]' scripts/quickstart.sh; then
+            echo "scripts/quickstart.sh runs sudo"; exit 1
+          fi
+
+      - name: Dry runs, also under bash 3.2
+        run: |
+          for build in docker source; do
+            for mode in standalone drop-in; do
+              bash scripts/quickstart.sh --dry-run --yes --build "$build" --mode "$mode" > /dev/null
+              docker run --rm -v "$PWD:/repo" -w /repo bash:3.2 \
+                bash scripts/quickstart.sh --dry-run --yes --build "$build" --mode "$mode" > /dev/null
+            done
+          done
+          test ! -e .asapdb-quickstart
+          # Bad options fail before doing anything.
+          for bad in "--mode cluster" "--build nix" "--port" "--port 99999" "--bogus"; do
+            # shellcheck disable=SC2086 # each case is separate words
+            if bash scripts/quickstart.sh $bad --yes; then echo "accepted: $bad"; exit 1; fi
+          done
+          test ! -e .asapdb-quickstart
+
+      # What --uninstall stops and removes (a fake pid, an asapdb image and
+      # a container it did not create), and declining a step.
+      - name: Uninstall and decline tests
+        run: bash scripts/ci/test_quickstart.sh
+
+      # Downloads only: the release target lives in .asapdb-quickstart/.
+      - name: Cache Cargo downloads
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+
+      - name: Run the quickstart (source build, standalone)
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          scripts/quickstart.sh --yes --build source --mode standalone --port 18088 2>&1 | tee "$RUNNER_TEMP/quickstart.log"
+          echo "quickstart took $(( $(date +%s) - start )) s"
+          # The plan answered the workload's query with a result; the query
+          # outside the workload was refused.
+          grep -q '^Answered by: plan' "$RUNNER_TEMP/quickstart.log"
+          grep -q '"status":"success","data":{"resultType":"vector","result":\[{' "$RUNNER_TEMP/quickstart.log"
+          grep -q '^Answered by: refused' "$RUNNER_TEMP/quickstart.log"
+
+      - name: A second run refuses
+        run: |
+          if scripts/quickstart.sh --yes --build source --mode standalone --port 18089 > "$RUNNER_TEMP/second.log" 2>&1; then
+            echo "a second run did not refuse"; exit 1
+          fi
+          grep -q 'still running' "$RUNNER_TEMP/second.log"
+          test -x .asapdb-quickstart/target/release/asapdb-server
+
+      - name: Uninstall and check nothing is left
+        run: |
+          scripts/quickstart.sh --uninstall --yes
+          test ! -e .asapdb-quickstart
+          if pgrep -x asapdb-server; then echo "asapdb-server still runs"; exit 1; fi
+          rc=0; curl -s -o /dev/null --max-time 2 http://127.0.0.1:18088/ || rc=$?
+          test "$rc" = 7
+          test -z "$(git status --porcelain --ignored)"
+
+      - name: Upload the quickstart's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-logs
+          path: .asapdb-quickstart/logs/
+          if-no-files-found: ignore

@@ -1,4 +1,6 @@
 /target/
+# scripts/quickstart.sh
+/.asapdb-quickstart/
 __pycache__/
 .claude/
 *.pyc

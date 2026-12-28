@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 const SUPPORTED_QUERIES: &str = "docs/user-guide/workload/supported-queries.md";
 const ACCURACY_AND_COST: &str = "docs/user-guide/accuracy-and-cost.md";
 const WRITING_A_WORKLOAD: &str = "docs/user-guide/workload/writing-a-workload.md";
-const WRITE_A_WORKLOAD_PROMPT: &str = "docs/prompts/write-a-workload.md";
+const WRITE_A_WORKLOAD_PROMPT: &str = "docs/_includes/prompts/write-a-workload.txt";
 /// The data workload the supported-queries tables are planned against.
 const SUPPORTED_QUERIES_DATA: &str = "docs/examples/user-guide/supported-queries-data.json";
 const SQL_TABLES: &str = "docs/examples/user-guide/sql-tables.json";

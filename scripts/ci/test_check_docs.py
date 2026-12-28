@@ -2,7 +2,13 @@
 
 import unittest
 
-from check_docs import old_name_problems, prompt_problems
+from check_docs import (
+    RepoFacts,
+    old_name_problems,
+    prompt_placement_problems,
+    prompt_problems,
+    quickstart_flag_problems,
+)
 
 # Any page under docs/.
 DOC = "docs/user-guide/getting-started/installation.md"
@@ -40,17 +46,24 @@ REFERENCE = """## `asapdb-cli`
 ## `asapdb-server`
 
 | `--plan <PLAN>` |  | The plan |
+| `--listen <LISTEN>` | `0.0.0.0:8088` | The address |
 """
 PACKAGES = {"asapdb-cli", "asapdb-server"}
-PROMPT = "docs/prompts/example.md"
+PROMPT = "docs/_includes/prompts/example.txt"
+
+
+QUICKSTART_FLAGS = {"--build", "--port", "--yes", "-h", "--help"}
+DOCKERFILE = "FROM rust:1.99.0-slim-bookworm AS build\n"
+CARGO_TOML = '[workspace.package]\nedition = "2021"\n'
 
 
 def exists(path):
-    return path == "docs/user-guide/index.md"
+    return path in ("docs/user-guide/index.md", "deployment/Dockerfile", "scripts/quickstart.sh")
 
 
-def problems_of(text):
-    return prompt_problems(PROMPT, text, REFERENCE, PACKAGES, exists)
+def problems_of(text, exists=exists, cargo_toml=CARGO_TOML):
+    facts = RepoFacts(REFERENCE, PACKAGES, QUICKSTART_FLAGS, DOCKERFILE, cargo_toml, exists)
+    return prompt_problems(PROMPT, text, facts)
 
 
 class PromptsTest(unittest.TestCase):
@@ -96,5 +109,108 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("cargo install ripgrep", problems[0])
 
 
+    def test_network_commands_need_an_exact_allowed_command(self):
+        """The allowed commands pass only as written, to the end of their code
+        span: an appended argument fails. Each other network or cargo command
+        fails, including a full path to curl."""
+        allowed = (
+            "Check `curl --version`.\n"
+            "Probe `curl -fsS --max-time 5 $PROMETHEUS_URL/api/v1/status/buildinfo` once.\n"
+            "Build with `cargo build --release -p asapdb-cli`.\n"
+            "Check docker buildx version and cargo --version.\n"
+        )
+        self.assertEqual(problems_of(allowed), [])
+        cases = {
+            "`curl -fsS --max-time 5 $PROMETHEUS_URL/api/v1/status/buildinfo -o out`": "curl",
+            "`cargo build --release -p asapdb-cli --features x`": "cargo",
+            "`/usr/bin/curl https://example.com`": "curl",
+            "`cargo metadata --format-version 1`": "cargo",
+            "`cargo tree`": "cargo",
+            "`cargo add serde`": "cargo",
+            "`docker buildx build -t asapdb .`": "docker buildx build",
+            "`docker build -t asapdb .`": "docker build",
+            "`docker-compose up`": "docker-compose",
+            "`git ls-remote https://example.com/r`": "git ls-remote",
+            "`pipx run x`": "pipx",
+            "`npx something`": "npx",
+            "`yarn add x`": "yarn",
+            "`gh repo clone x`": "gh",
+            "`go install example.com/x`": "go install",
+            "`brew install cmake`": "brew",
+            "`apt-get install cmake`": "apt-get",
+            "`cargo +nightly install x`": "cargo",
+            "`cargo --locked install x`": "cargo",
+            "`podman pull x`": "podman",
+            "`uvx ruff`": "uvx",
+            "`nc -z example.com 80`": "nc",
+        }
+        for text, named in cases.items():
+            problems = problems_of(text)
+            self.assertEqual(len(problems), 1, (text, problems))
+            self.assertIn(named, problems[0])
+
+    def test_commands_run_by_a_path_are_checked(self):
+        """`target/release/asapdb-cli` and `./asapdb-server` are the commands;
+        a cargo `-p asapdb-cli` is a package, not a command."""
+        self.assertEqual(problems_of("Run `target/release/asapdb-cli plan --out p.json`.\n"), [])
+        for text, named in {
+            "Run `target/release/asapdb-cli plan --bogus`.": "--bogus",
+            "Run `./asapdb-server --bogus`.": "--bogus",
+            "Run `target/release/asapdb-cli verify`.": "asapdb-cli verify",
+        }.items():
+            problems = problems_of(text)
+            self.assertEqual(len(problems), 1, (text, problems))
+            self.assertIn(named, problems[0])
+        self.assertEqual(problems_of("Run `cargo build --release -p asapdb-cli`.\n"), [])
+
+    def test_prose_after_a_command_in_backticks_is_not_a_subcommand(self):
+        """`asapdb-cli` in a code span, then prose: no subcommand is read."""
+        self.assertEqual(problems_of("If `asapdb-cli` is not on your PATH, build it.\n"), [])
+
+    def test_quickstart_flags_come_from_its_help(self):
+        """In prompts and on every page, scripts/quickstart.sh's flags are its --help's."""
+        self.assertEqual(problems_of("Next: scripts/quickstart.sh --build source --port 18088 --yes.\n"), [])
+        self.assertEqual(len(problems_of("Next: scripts/quickstart.sh --build source --fast.\n")), 1)
+        page = "Run `scripts/quickstart.sh --yes`.\n\n```sh\nscripts/quickstart.sh --mode fast\n```\n"
+        self.assertEqual(len(quickstart_flag_problems(DOC, page, QUICKSTART_FLAGS)), 1)
+
+    def test_toolchain_and_port_claims_must_hold(self):
+        """The Rust version is the Dockerfile's, the claimed absences hold,
+        and the stated default port is --listen's."""
+        true = (
+            "deployment/Dockerfile builds with Rust 1.99; there is no rust-toolchain file and no\n"
+            "rust-version in Cargo.toml. The port of asapdb-server (its --listen default, 0.0.0.0:8088).\n"
+        )
+        self.assertEqual(problems_of(true), [])
+        self.assertEqual(len(problems_of("deployment/Dockerfile builds with Rust 1.98.\n")), 1)
+        self.assertEqual(len(problems_of("There is no rust-toolchain file.\n", exists=lambda p: True)), 1)
+        self.assertEqual(len(problems_of("no rust-version in Cargo.toml", cargo_toml='rust-version = "1.85"\n')), 1)
+        self.assertEqual(len(problems_of("asapdb-server (its --listen default, 0.0.0.0:9000).\n")), 1)
+
+    def test_a_missing_extensionless_path_fails(self):
+        """Repository paths without an extension are checked too."""
+        self.assertEqual(problems_of("Build from deployment/Dockerfile.\n"), [])
+        self.assertEqual(len(problems_of("Build from deployment/Dockerfile2.\n")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class PromptPlacementTest(unittest.TestCase):
+    """A prompt is quoted in a tip on a published page, never a page of its own."""
+
+    QUOTE = "<!-- include: docs/_includes/prompts/example.txt -->\n```text\nhi\n```\n<!-- end include -->\n"
+
+    def test_a_prompt_quoted_on_a_published_page_passes(self):
+        self.assertEqual(prompt_placement_problems([PROMPT], {DOC: self.QUOTE}), [])
+
+    def test_a_prompt_no_published_page_quotes_fails(self):
+        self.assertEqual(len(prompt_placement_problems([PROMPT], {DOC: "no prompt here\n"})), 1)
+        # A quote outside the published folders does not count.
+        self.assertEqual(len(prompt_placement_problems([PROMPT], {"README.md": self.QUOTE})), 1)
+
+    def test_a_link_to_a_prompt_fails(self):
+        """A reader follows the tip on the page, not a link to the prompt file."""
+        pages = {DOC: self.QUOTE, "README.md": "[prompt](docs/_includes/prompts/example.txt)\n"}
+        self.assertEqual(len(prompt_placement_problems([PROMPT], pages)), 1)
