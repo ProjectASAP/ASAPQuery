@@ -1,29 +1,37 @@
 <div align="center">
 
-<img src=".github/assets/asapdb-mark.svg" alt="AsapDB logo" width="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/asapdb-logo-dark.png">
+  <img src=".github/assets/asapdb-logo-light.png" alt="AsapDB" width="420">
+</picture>
 
-# AsapDB
+<h3>Redesigning the database for the agentic era</h3>
 
-**Redesigning the database for the agentic era**
+AsapDB intelligently uses data summaries to answer queries from agents.
+
+[Website](https://projectasap.github.io/)&nbsp; • &nbsp;
+[User guide](docs/user-guide/index.md)&nbsp; • &nbsp;
+[Developer guide](docs/developer-guide/index.md)&nbsp; • &nbsp;
+[CLI reference](docs/cli-reference/index.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/mvp-ci.yml?branch=main&label=CI)](https://github.com/ProjectASAP/AsapDB/actions/workflows/mvp-ci.yml)
 [![Public API](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/public-api.yml?branch=main&label=public%20API)](https://github.com/ProjectASAP/AsapDB/actions/workflows/public-api.yml)
 [![Planner snapshots](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/corpus-snapshots.yml?branch=main&label=planner%20snapshots)](https://github.com/ProjectASAP/AsapDB/actions/workflows/corpus-snapshots.yml)
 [![License: MIT](https://img.shields.io/github/license/ProjectASAP/AsapDB)](LICENSE)
 
-[Quickstart](docs/user-guide/getting-started/quickstart.md) ·
-[User guide](docs/user-guide/index.md) ·
-[Developer guide](docs/developer-guide/index.md) ·
-[Website](https://projectasap.github.io/)
+---
+
+[![Quick start](https://img.shields.io/badge/Quick%20start%20%E2%86%92-4f2fd0?style=for-the-badge)](#quick-start)
 
 </div>
 
-AsapDB intelligently uses data summaries to answer queries from agents.
-AsapDB delivers:
-
-- 100x latency reduction for various complex aggregate queries such as quantiles
-- Lower CPU and memory usage during querying
-- Ease-of-use with your existing tech stack
+<table>
+<tr>
+<td width="33%" align="center" valign="top"><h3>⚡ Fast</h3>100x latency reduction for various complex aggregate queries such as quantiles</td>
+<td width="33%" align="center" valign="top"><h3>🪶 Light</h3>Lower CPU and memory usage during querying</td>
+<td width="33%" align="center" valign="top"><h3>🔌 Drop-in</h3>Ease-of-use with your existing tech stack</td>
+</tr>
+</table>
 
 <p align="center">
 Works with
@@ -39,10 +47,19 @@ Works with
 
 ## Quick start
 
-Follow the [quickstart](docs/user-guide/getting-started/quickstart.md) to run
-AsapDB on your laptop, or the
-[drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md)
-to put it in front of your own Prometheus and Grafana.
+```sh
+git clone https://github.com/ProjectASAP/AsapDB.git
+cd AsapDB
+docker compose -f deployment/docker-compose.yml up --build
+```
+
+This plans the bundled example workload and serves it on port 8088. Then
+pick a guide:
+
+| I want to… | Start here |
+|---|---|
+| Run AsapDB on my laptop, end to end | [Quickstart](docs/user-guide/getting-started/quickstart.md) |
+| Put it in front of my own Prometheus and Grafana | [Drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md) |
 
 ## Documentation
 
@@ -59,7 +76,10 @@ to put it in front of your own Prometheus and Grafana.
 
 Bug reports, questions and pull requests are welcome:
 [open an issue](https://github.com/ProjectASAP/AsapDB/issues) or start with
-[build and test](docs/developer-guide/build-and-test.md). Before you push:
+[build and test](docs/developer-guide/build-and-test.md).
+
+<details>
+<summary><b>Checks to run before you push</b></summary>
 
 ```sh
 cargo fmt --all -- --check
@@ -72,6 +92,8 @@ scripts/public-api.sh   # needs a one-time scripts/public-api.sh --install
 After an intended API change, `scripts/public-api.sh --update` rewrites the
 snapshots. The CI checks outside cargo are in
 [scripts/ci/README.md](scripts/ci/README.md).
+
+</details>
 
 ## About
 
