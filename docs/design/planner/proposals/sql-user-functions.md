@@ -36,13 +36,13 @@ the sketch.
 - **Sketch**: a small summary that answers an aggregate approximately, e.g.
   *KLL* for quantiles, *UnivMon* for frequency entropy and L2.
 - **Capability table**: the table that lists, per aggregate kind, the
-  sketches that can answer it (`crates/types/src/summary_type/capability.rs`).
+  sketches that can answer it (`crates/core/planner/asap-types/src/summary_type/capability.rs`).
 - **Stage 1, Pass 1**: the planner stage that offers, for each aggregate, an
   exact candidate plus one candidate per sketch the capability table lists.
   **Stage 3** picks the cheapest candidates that meet the accuracy target.
 - **Native function**: a SQL aggregate DataFusion knows, which lowering maps
   to an aggregate kind, e.g. `median(x)` → `Quantile { q: 0.5 }`. Listed in
-  `NATIVE_FUNCTIONS` (`crates/sql-function-catalog`).
+  `NATIVE_FUNCTIONS` (`crates/core/planner/asap-sql-function-catalog`).
 - **ClickHouse builtin**: a ClickHouse aggregate DataFusion does not know.
   Lowering registers a placeholder so DataFusion accepts the name, then maps
   the call to an aggregate kind, e.g. `uniqExact(x)` → `count(DISTINCT x)` →
@@ -77,7 +77,7 @@ Ways a function name reaches an aggregate kind today:
 | Entropy recognizer | one SQL spelling → `FrequencyEntropy` | Rust code |
 | User function | none | not possible |
 
-The entropy recognizer (`crates/frontend-sql/src/frequency.rs`) matches the
+The entropy recognizer (`crates/core/planner/asap-frontend-sql/src/frequency.rs`) matches the
 spelling `-SUM(p * LN(p))` over grouped counts.
 
 **How sidra supports these functions.** Each function is a directory
@@ -96,7 +96,7 @@ including its `WHERE`. When the call is the only aggregate in its `SELECT`,
 the expander drops that `SELECT`'s `FROM`, so the result stays one row.
 
 **`entropy` lowers, with the wrong unit.** `entropy` is a ClickHouse builtin
-since #1581, so sidra's 27 `entropy` queries lower. ClickHouse's `entropy` is
+since ProjectASAP/ASAPPlanner#1581, so sidra's 27 `entropy` queries lower. ClickHouse's `entropy` is
 in bits and sidra's is in nats. A sidra check such as
 `entropy(l_shipmode) BETWEEN 1.92 AND 1.946` expects ln 7 ≈ 1.946 for seven
 equally frequent values, and the plan returns log₂ 7 ≈ 2.81.
@@ -245,7 +245,7 @@ grouped on, and maps to an existing aggregate kind:
 
 1. Add `SqlCatalog::with_function` and the expansion of one-column macros.
    Register sidra's templates in
-   `crates/frontend-sql/tests/lowering_corpora/tpch_rich/tpch_rich.rs` and
+   `crates/core/planner/asap-frontend-sql/tests/lowering_corpora/tpch_rich/tpch_rich.rs` and
    update each workload test's list of expected rejections. This measures how
    many of the 79 one-column queries lower, as exact plans.
 2. Add `asap_frequency_l2`. Register the sketchable bodies for
