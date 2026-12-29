@@ -5,13 +5,17 @@ on:
 permissions: {}
 jobs:
   probe:
-    runs-on: beluga21
+    strategy:
+      matrix:
+        copy: [1, 2]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 5
     steps:
       - name: Look at the machine
         shell: bash
         run: |
           set +e
+          echo "machine: $RUNNER_NAME"
           . /etc/os-release; echo "system: $PRETTY_NAME, $(uname -m)"
           lscpu | grep -E '^(Model name|CPU\(s\)|Thread|Core|Socket|NUMA node\(s\))'
           free -g | sed -n 1,2p
@@ -26,3 +30,4 @@ jobs:
           ls /usr/lib/llvm-*/lib/libclang*.so* 2> /dev/null | wc -l | sed 's/^/libclang files: /'
           docker info --format 'docker {{.ServerVersion}}, cgroup v{{.CgroupVersion}}, running containers {{.ContainersRunning}}'
           echo "docker exit $?"
+          sleep 15
