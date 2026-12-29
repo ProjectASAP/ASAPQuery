@@ -12,6 +12,8 @@
 name: Nightly benchmark
 
 on:
+  push: # temporary, for a first run before the merge
+    branches: [ci/nightly-benchmark]
   schedule:
     - cron: '0 8 * * *'
   workflow_dispatch:
