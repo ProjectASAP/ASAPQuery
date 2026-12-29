@@ -42,11 +42,8 @@ The end state has three main changes:
 - **Engine:** the part of the server that stores samples, builds views and
   computes answers. The engine includes the executor, which runs plans, and the
   storage engine, which keeps samples and views.
-- **Raw store:** an optional VictoriaMetrics database to which the server passes
-  every sample it receives.
 - **Data directory:** the directory where the server keeps its files.
 - **Remote Write:** the HTTP protocol Prometheus uses to send samples.
-
 
 ## Ideal state
 
@@ -81,10 +78,10 @@ other server. `check` reuses a saved plan when `serve` would. `check` exits with
 code 0 when it finds no error. Otherwise, `check` prints the server's error and
 exits with code 1. `check` cannot find a port already in use or a full disk.
 
-`asapdb check asapdb.yaml --connect` also contacts each database that the
-`forward` section names, and fails if one does not answer. `serve` tries the
-same databases at startup, but only logs a warning, because a database that is
-down may come back.
+`asapdb check asapdb.yaml --connect` also contacts the `query_fallback`
+database, and fails if the database does not answer. `serve` tries the same
+database at startup, but only logs a warning, because a database that is down
+may come back.
 
 #### `asapdb plan`: plan a workload and see the result
 
@@ -172,8 +169,8 @@ asapdb query --file <batch file>
 result who answered the query. Queries that arrive together can share work,
 which separate requests cannot.
 
-TODO: link the issue that defines the batch file format and the server endpoint
-for batches.
+[#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will define the batch
+file format and the server endpoint for batches.
 
 `query` exits with code 0 when every query succeeds, with code 1 when any query
 fails, and with code 2 on a usage error.
@@ -186,15 +183,18 @@ fails, and with code 2 on a usage error.
 workload: workload.json
 ```
 
-A typical file also sets the address, the database for other queries, and the
-data directory:
+A typical file also sets the address, where data comes from, the database for
+other queries, and the data directory:
 
 ```yaml
 workload: workload.json
 listen:
   http: 0.0.0.0:8088
-forward:
-  prometheus_url: http://prometheus:9090
+data_sources:
+  - type: prometheus_remote_write
+query_fallback:
+  type: prometheus
+  url: http://prometheus:9090
 storage:
   data_dir: /var/lib/asapdb
 log:
@@ -213,13 +213,13 @@ The file follows four rules:
 - A flag overrides the file. `--workload` without `--plan` also overrides the
   file's `plan`, so the server plans the new workload.
 
-Common settings have their own flags: `--workload`, `--plan`, `--listen`,
-`--prometheus-url`, `--no-forward` and `--data-dir`. Every other setting is
-reachable through `--set`, which takes the setting's name in the file:
+Common settings have their own flags: `--workload`, `--plan`, `--listen`
+and `--data-dir`. Every other setting is reachable through `--set`, which takes
+the setting's name in the file:
 
 ```sh
 asapdb serve asapdb.yaml --set threads.ingest=8 \
-  --set 'ingest.otlp_promote_resource_attributes=[host.name, region]'
+  --set 'query_fallback={type: prometheus, url: http://prometheus:9090}'
 ```
 
 `--set` reads the value as YAML.
@@ -227,13 +227,64 @@ asapdb serve asapdb.yaml --set threads.ingest=8 \
 The [appendix](#appendix-server-flags-to-configuration-keys) lists every
 setting.
 
+#### `data_sources`: where data comes from
+
+`data_sources` lists one or more sources. The server accepts data only from the
+listed sources. The default is `prometheus_remote_write` alone.
+
+| Type | Data arrives through |
+|---|---|
+| `prometheus_remote_write` | `POST /api/v1/write` |
+| `victoriametrics_remote_write` | `POST /api/v1/import` |
+| `otlp` | `POST /v1/metrics`, optionally gRPC |
+| `file` | A CSV or JSON-lines file |
+
+Some types have more settings:
+
+```yaml
+data_sources:
+  - type: otlp
+    grpc_listen: 0.0.0.0:4317
+    promote_resource_attributes: [host.name, region]
+  - type: file
+    path: data.csv
+    format: csv
+    metric: cpu_usage
+    value_col: value
+    label_cols: [host, region]
+    timestamp_col: ts
+```
+
+The server reads a `file` source once, at startup, after the plan is ready. The
+server answers queries while it reads the file. A row that does not parse stops
+the server, as today.
+
+A `clickhouse_http` source, which would accept ClickHouse inserts, is future
+work.
+
+#### `query_fallback`: who answers other queries
+
+`query_fallback` names one database that answers the queries the plan does not
+answer. Without `query_fallback`, the server refuses those queries. One database
+is enough because all queries in a workload share one language.
+
+| Type | Queries |
+|---|---|
+| `prometheus` | PromQL |
+| `victoriametrics` | PromQL |
+| `clickhouse` | SQL |
+
+Each type takes a `url` and a `timeout_seconds`. `clickhouse` also takes a
+`database`.
+
 ### Planning at startup
 
 The server opens its port before it plans. Until the plan is ready, `status`
 reports `planning`, and the server refuses data and queries with HTTP status
 503. Prometheus keeps the refused samples and sends them again.
 
-TODO: link the issue for the code changes that open the port before planning.
+[#1048](https://github.com/ProjectASAP/AsapDB/issues/1048) tracks the code
+changes.
 
 If planning fails, the server exits with the planner's error. The server never
 falls back to an older plan, because an older plan may not answer the new
@@ -247,9 +298,14 @@ A maintainer has chosen each option below.
   keep consistent. A separate small client, without the planner and the engine,
   was postponed because it only saves download size. The client can be split off
   later without changing any subcommand.
-- **Chosen: no file loading.** `import` and `--ingest-file` are removed because
-  their purpose was unclear and the need is low. Keeping either was rejected
-  until a user needs one.
+- **Chosen: a file is a data source.** `type: file` replaces `--ingest-file`, so
+  every source is configured the same way. `asapdb-cli import` is removed because
+  its purpose was unclear.
+- **Chosen: the raw store is removed for now.** Copying samples to another
+  database is a separate job from answering queries.
+- **Chosen: forwarding is off by default.** The legacy ASAPQuery engine had the
+  same default. Today's default forwards to `localhost:9090`, which the user may
+  not run.
 - **Chosen: `serve` can plan.** First use needs one command fewer. Requiring a
   plan file was rejected; users who want a reviewed, fixed plan can still set
   `plan`.
@@ -277,15 +333,32 @@ A maintainer has chosen each option below.
 
 ## Open questions
 
-- **What is the format of a batch file?** A separate issue will decide.
-- **What are the details of the data-plane settings?** The configuration file
-  section still needs each setting's type, default and meaning.
+- **What is the format of a batch file?**
+  [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
+
+## Required behavior changes
+
+- **Query fallback:** the server forwards queries only when `query_fallback` is
+  set. Today, the server forwards to `http://localhost:9090` by default.
+- **Raw store:** the server no longer copies samples to another database.
+  `--raw-store-url` and its two tuning flags are removed.
+- **Data sources:** the server accepts data only from the listed sources. Today,
+  the server accepts every HTTP source.
+- **Planning:** the server plans a workload at startup. Today, the server needs a
+  plan file.
+- **Port:** the server opens its port before planning
+  ([#1048](https://github.com/ProjectASAP/AsapDB/issues/1048)).
+- **Batch queries:** `asapdb query --file` sends many queries in one request
+  ([#1047](https://github.com/ProjectASAP/AsapDB/issues/1047)).
 
 ## Appendix: server flags to configuration keys
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. The 11 `--ingest-...` flags that load a file (`--ingest-file` through
-`--ingest-batch-size`) have no key, because file loading is removed.
+`true`. Four flags have no key:
+
+- `--no-forward`: leaving out `query_fallback` has the same effect.
+- `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
+  the raw store is removed.
 
 **Top level**
 
@@ -317,20 +390,41 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | Flag today | Key |
 |---|---|
 | `--listen` | `http` |
-| `--otlp-grpc-listen` | `otlp_grpc` |
 
-**`forward`**
+**`data_sources`, `type: otlp`**
 
 | Flag today | Key |
 |---|---|
-| `--no-forward` | `enabled` |
-| `--prometheus-url` | `prometheus_url` |
+| `--otlp-grpc-listen` | `grpc_listen` |
+| `--otlp-promote-resource-attributes` | `promote_resource_attributes` |
+
+`asapdb plan` keeps `--otlp-promote-resource-attributes`, which it writes into
+the collector views file.
+
+**`data_sources`, `type: file`**
+
+| Flag today | Key |
+|---|---|
+| `--ingest-file` | `path` |
+| `--ingest-file-advance-watermark` | `advance_watermark` |
+| `--ingest-format` | `format` |
+| `--ingest-metric-name` | `metric` |
+| `--ingest-value-col` | `value_col` |
+| `--ingest-label-cols` | `label_cols` |
+| `--ingest-timestamp-col` | `timestamp_col` |
+| `--ingest-timestamp-unit` | `timestamp_unit` |
+| `--ingest-start-ts-ms` | `start_ts_ms` |
+| `--ingest-ts-step-ms` | `ts_step_ms` |
+| `--ingest-batch-size` | `batch_size` |
+
+**`query_fallback`**
+
+| Flag today | Key |
+|---|---|
+| `--prometheus-url` | `url` |
+| `--clickhouse-url` | `url` |
+| `--clickhouse-database` | `database` |
 | `--forward-timeout-seconds` | `timeout_seconds` |
-| `--clickhouse-url` | `clickhouse_url` |
-| `--clickhouse-database` | `clickhouse_database` |
-| `--raw-store-url` | `raw_store_url` |
-| `--raw-forward-queue-bytes` | `raw_store_queue_bytes` |
-| `--raw-forward-concurrency` | `raw_store_concurrency` |
 
 **`ingest`**
 
@@ -341,10 +435,6 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | `--stream-start-ms` | `stream_start_ms` |
 | `--max-queued-samples` | `max_queued_samples` |
 | `--max-precompute-backlog` | `max_precompute_backlog` |
-| `--otlp-promote-resource-attributes` | `otlp_promote_resource_attributes` |
-
-`asapdb plan` keeps `--otlp-promote-resource-attributes`, which it writes into
-the collector views file.
 
 **`storage`**
 
