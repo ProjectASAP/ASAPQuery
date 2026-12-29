@@ -3,8 +3,9 @@
 
 ASAPBench's use-case script writes one record per use case and trial (`index.json`). This takes the
 median over the trials, compares it with the median of the last nights that ran the same ASAPBench commit
-with the same trials on the same machine, writes a Markdown summary, and fails when AsapDB got worse by
-more than the margin, or when a use case has no result or a query without an answer.
+with the same trials on the same machine, and writes a Markdown summary. It warns when AsapDB got worse by
+more than the margin, and fails when a use case has no result or a query without an answer.
+`nightly_benchmark.html` draws the history.
 
 The reference system is the same version every night: when its numbers move too, the machine changed.
 """
@@ -15,7 +16,7 @@ import os
 import statistics
 import sys
 
-# name in the record, column title, whether higher is better, whether a change can fail the night
+# name in the record, column title, whether higher is better, whether a change is worth a warning
 METRICS = (("insert samples per second", "samples written per second", True, True),
            ("cpu seconds", "CPU seconds", False, True),
            ("peak resident bytes", "peak memory, bytes", False, True),
@@ -75,8 +76,8 @@ def percent(change):
 
 
 def compare(entry, nights, margin, expected, known_unsupported):
-    """The summary's table rows and the reasons for the night to fail."""
-    rows, problems = [], []
+    """The summary's table rows, the reasons for the night to fail, and what got worse."""
+    rows, problems, warnings = [], [], []
     for use_case in expected:
         if use_case not in entry["use_cases"]:
             problems.append(f"{use_case}: no result")
@@ -88,31 +89,32 @@ def compare(entry, nights, margin, expected, known_unsupported):
         for query in result["unsupported"]:
             if query not in known_unsupported:
                 problems.append(f"{use_case}: query {query} is not supported")
-        for metric, title, higher_is_better, can_fail in METRICS:
+        for metric, title, higher_is_better, warn in METRICS:
             value = result["candidate"].get(metric)
             before = usual(nights, use_case, result["arm"], "candidate", metric)
             change = worse_by(value, before, higher_is_better)
             reference = worse_by(result["reference"].get(metric),
                                  usual(nights, use_case, result["arm"], "reference", metric), higher_is_better)
-            regressed = can_fail and change is not None and change > margin
+            regressed = warn and change is not None and change > margin
             if regressed:
-                problems.append(f"{use_case}: {title} is {percent(change)} than usual")
+                warnings.append(f"{use_case}: {title} is {percent(change)} than usual")
             rows.append((use_case, title, value, before, change, reference, regressed))
-    return rows, problems
+    return rows, problems, warnings
 
 
 def number(value):
     return "" if value is None else f"{value:,.0f}" if abs(value) >= 1000 else f"{value:.3g}"
 
 
-def summary(entry, nights, rows, problems, margin):
-    lines = [f"## AsapDB nightly benchmark: {'failed' if problems else 'passed'}", "",
+def summary(entry, nights, rows, problems, warnings, margin):
+    verdict = "failed" if problems else "worse than usual" if warnings else "as usual" if nights else "first night"
+    lines = [f"## AsapDB nightly benchmark: {verdict}", "",
              f"AsapDB `{entry['commit'][:8]}`, ASAPBench `{entry['asapbench_commit'][:8]}`, machine "
              f"{entry['machine']}, median of {entry['trials']} trials.", ""]
     lines.append(f"Usual is the median of the last {len(nights)} comparable nights. A change worse than {margin:.0%} "
-                 "fails the night, except for the 99th percentile." if nights
+                 "gets a warning, except for the 99th percentile." if nights
                  else "No earlier comparable night: this one is the first to compare with.")
-    lines += ["", *[f"- {problem}" for problem in problems], "",
+    lines += ["", *[f"- {line}" for line in problems + warnings], "",
               "| Use case | Measurement | Tonight | Usual | AsapDB | Reference system |", "|---|---|---|---|---|---|"]
     for use_case, title, value, before, change, reference, regressed in rows:
         mark = "**" if regressed else ""
@@ -150,13 +152,15 @@ def main():
     entry = {"date": args.date, "commit": args.commit, "asapbench_commit": args.asapbench_commit,
              "machine": args.machine, "trials": args.trials, "run_url": args.run_url, "use_cases": tonight(records)}
     nights = [night for night in history if comparable(night, entry)][-args.nights:]
-    rows, problems = compare(entry, nights, args.margin, args.expect, set(args.known_unsupported))
+    rows, problems, warnings = compare(entry, nights, args.margin, args.expect, set(args.known_unsupported))
     with open(args.summary, "w") as f:
-        f.write(summary(entry, nights, rows, problems, args.margin))
+        f.write(summary(entry, nights, rows, problems, warnings, args.margin))
     with open(args.history, "w") as f:
         json.dump([*history, entry], f, indent=1)
     for problem in problems:
         print(f"::error title=Nightly benchmark::{problem}")
+    for warning in warnings:
+        print(f"::warning title=Nightly benchmark::{warning}")
     return 1 if problems else 0
 
 

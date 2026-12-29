@@ -36,16 +36,18 @@ class NightlyBenchmarkTest(unittest.TestCase):
         with open(os.path.join(root, "summary.md")) as f:
             return done.returncode, done.stdout, f.read()
 
-    def test_the_first_night_passes_and_a_later_one_fails_only_past_the_margin(self):
+    def test_a_night_worse_by_more_than_the_margin_gets_a_warning_and_passes(self):
         with tempfile.TemporaryDirectory() as root:
             code, _, text = self.night(root, [record(1.0), record(1.1), record(9.0)])
             self.assertEqual(code, 0)
             self.assertIn("No earlier comparable night", text)
-            code, _, _ = self.night(root, [record(1.15)] * 3)
-            self.assertEqual(code, 0)
+            code, out, text = self.night(root, [record(1.15)] * 3)
+            self.assertEqual((code, out), (0, ""))
+            self.assertIn("benchmark: as usual", text)
             code, out, text = self.night(root, [record(1.5)] * 3)
-            self.assertEqual(code, 1)
-            self.assertIn("CPU seconds is 33.3% worse than usual", out)
+            self.assertEqual(code, 0)
+            self.assertIn("::warning title=Nightly benchmark::canary_release: CPU seconds is 33.3% worse", out)
+            self.assertIn("benchmark: worse than usual", text)
             self.assertIn("**33.3% worse**", text)
             with open(os.path.join(root, "history.json")) as f:
                 self.assertEqual(len(json.load(f)), 3)
@@ -53,8 +55,8 @@ class NightlyBenchmarkTest(unittest.TestCase):
     def test_nights_of_another_machine_or_number_of_trials_are_not_compared(self):
         with tempfile.TemporaryDirectory() as root:
             self.night(root, [record(1.0)] * 3)
-            self.assertEqual(self.night(root, [record(5.0)] * 3, machine="m2")[0], 0)
-            self.assertEqual(self.night(root, [record(5.0)] * 2)[0], 0)
+            self.assertEqual(self.night(root, [record(5.0)] * 3, machine="m2")[1], "")
+            self.assertEqual(self.night(root, [record(5.0)] * 2)[1], "")
 
     def test_a_missing_result_trial_or_answer_fails_the_night(self):
         with tempfile.TemporaryDirectory() as root:

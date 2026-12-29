@@ -2,8 +2,9 @@
 # of ASAPBench's use cases (generated data), one per kind of sketch: distinct counts (1), quantiles (4)
 # and top-k (5). Use cases 2 (quantiles over an hour) and 3 (a mix) run only when asked for.
 #
-# The night fails when AsapDB is more than the margin worse than in the last nights, or when a query
-# gets no answer. To measure a branch, run this workflow on it: it is compared with main's nights and
+# The night gets a warning when AsapDB is more than the margin worse than in the last nights, and
+# fails when a query gets no answer. The branch `benchmarks` keeps every night of main and the page
+# that draws them. To measure a branch, run this workflow on it: it is compared with main's nights and
 # does not become one of them.
 #
 # GitHub's machine builds both programs, and our own machine only runs them: it needs Docker, git,
@@ -25,12 +26,11 @@ on:
         description: "How often each use case runs; only nights with the same number are compared"
         default: "3"
       margin:
-        description: "Fail when a measurement is worse than usual by more than this fraction"
+        description: "Warn when a measurement is worse than usual by more than this fraction"
         default: "0.10"
 
 permissions:
   contents: read
-  actions: read # download the previous nights' artifact
 
 defaults:
   run:
@@ -187,6 +187,8 @@ jobs:
     needs: benchmark
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write # push the night to the branch benchmarks
     steps:
       - uses: actions/checkout@v4
         with:
@@ -197,21 +199,16 @@ jobs:
           name: results
           path: ${{ runner.temp }}/nightly
 
-      # The latest finished run on main that has a history, whether it passed or not: a night that
-      # failed is part of the history too.
       - name: Get the earlier nights
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly-benchmark.yml --branch main \
-              --status completed --limit 20 --json databaseId --jq '.[].databaseId'); do
-            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name nightly-benchmark \
-                --dir "$RUNNER_TEMP/earlier-$run" && [ -f "$RUNNER_TEMP/earlier-$run/history.json" ]; then
-              cp "$RUNNER_TEMP/earlier-$run/history.json" "$RUNNER_TEMP/nightly/history.json"
-              echo "History from run $run"
-              break
-            fi
-          done
+          status=0
+          git ls-remote --exit-code --heads origin benchmarks > /dev/null || status=$?
+          case "$status" in
+            0) git fetch --depth 1 origin benchmarks
+               git worktree add --detach "$RUNNER_TEMP/pages" FETCH_HEAD ;;
+            2) git worktree add --orphan -b benchmarks "$RUNNER_TEMP/pages" ;; # the first night
+            *) exit "$status" ;;
+          esac
 
       - name: Compare with the earlier nights
         env:
@@ -222,7 +219,7 @@ jobs:
           while read -r name; do expected+=(--expect "$name"); done < "$RUNNER_TEMP/nightly/expected"
           python3 scripts/ci/nightly_benchmark.py \
             --results "$RUNNER_TEMP/nightly/results/runs/index.json" \
-            --history "$RUNNER_TEMP/nightly/history.json" --summary "$RUNNER_TEMP/nightly/summary.md" \
+            --history "$RUNNER_TEMP/pages/history.json" --summary "$RUNNER_TEMP/nightly/summary.md" \
             --commit "$GITHUB_SHA" --asapbench-commit "$ASAPBENCH_COMMIT" --machine "$MACHINE" \
             --trials "$TRIALS" --margin "$MARGIN" --date "$(date -u +%F)" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -231,11 +228,17 @@ jobs:
           cat "$RUNNER_TEMP/nightly/summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: nightly-benchmark
-          path: |
-            ${{ runner.temp }}/nightly/history.json
-            ${{ runner.temp }}/nightly/summary.md
-          retention-days: 90
+      - name: Add the night to the page
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp scripts/ci/nightly_benchmark.html "$RUNNER_TEMP/pages/index.html"
+          touch "$RUNNER_TEMP/pages/.nojekyll"
+          cd "$RUNNER_TEMP/pages"
+          git add index.html history.json .nojekyll
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Nightly benchmark of $GITHUB_SHA"
+          gh auth setup-git
+          git push origin HEAD:benchmarks
