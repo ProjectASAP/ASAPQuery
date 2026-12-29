@@ -6,7 +6,7 @@
 
 ## 1. Goal
 
-`asap-executor` (`crates/executor`) runs the Planner's physical plans over
+`asap-executor` (`crates/core/planner/asap-executor`) runs the Planner's physical plans over
 Arrow data, both at query time and at ingestion time. It implements every
 operator itself: filter, aggregate, sort, join, the PromQL operators and the
 sketch operators.
@@ -409,7 +409,7 @@ window states instead.
 ## 9. Per-operator mapping
 
 The names below are the `Operator` constructors; their code is in
-`crates/executor/src/operators/`, mostly in a file of the same name (e.g.
+`crates/core/planner/asap-executor/src/operators/`, mostly in a file of the same name (e.g.
 `union`, `scalar` and `absent` are in `source.rs`, `window` in
 `aggregate/`, `evaluate_at` in `time_range.rs`).
 
@@ -516,7 +516,7 @@ executor tests and corpus snapshots pass without edits.
 
 | # | PR | Done when |
 | --- | --- | --- |
-| A1 | Remove memory accounting, yielding and cancellation: `Limits`, budgets, `cooperative.rs`, their checks in operators, and their tests. `RunContext::new` loses its `Limits` argument. File issues in ASAPQuery-backend and sketch-bench for the API break. | Remaining tests unchanged. |
+| A1 | Remove memory accounting, yielding and cancellation: `Limits`, budgets, `cooperative.rs`, their checks in operators, and their tests. `RunContext::new` loses its `Limits` argument. File issues for the data plane (in AsapDB) and sketch-bench for the API break. | Remaining tests unchanged. |
 | A2 | Add `OperatorLogic`, `Operator::open` and `drive`; port `filter`. `drive` feeds inputs in index order: every batch of input 0, `finish(0)`, then input 1. Sources (`Scan`, `UnboundInput`) stay async streams. | Tests unchanged. |
 | A3 | Port the stateless operators (projection, `time_range`, `scope_timestamp`, `bind_scalar_ref`, `unchecked`, `limit`, `series_labels`, `series_sample`). | Tests unchanged. |
 | A4 | Port the grouping operators (aggregate, summary builds and merge, `range_function`, `series_window`, `vector_window`, `current_series`). | Tests unchanged, plus a new test: a KLL sketch built from many mini-batches equals one built from a single batch. |
