@@ -36,13 +36,13 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 <p align="center">
 Supports
 &nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/prometheus/818b98" alt="" height="20" align="absmiddle"> Prometheus
+<img src="https://cdn.simpleicons.org/prometheus" alt="" height="20" align="absmiddle"> Prometheus
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/opentelemetry/818b98" alt="" height="20" align="absmiddle"> OpenTelemetry
+<img src="https://raw.githubusercontent.com/cncf/artwork/main/projects/opentelemetry/icon/color/opentelemetry-icon-color.svg" alt="" height="20" align="absmiddle"> OpenTelemetry
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/victoriametrics/818b98" alt="" height="20" align="absmiddle"> VictoriaMetrics
+<img src="https://cdn.simpleicons.org/victoriametrics/621773/B86BD0" alt="" height="20" align="absmiddle"> VictoriaMetrics
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/clickhouse/818b98" alt="" height="20" align="absmiddle"> ClickHouse
+<img src="https://cdn.simpleicons.org/clickhouse" alt="" height="20" align="absmiddle"> ClickHouse
 </p>
 
 ## Quick start
