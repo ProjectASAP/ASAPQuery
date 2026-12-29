@@ -1,0 +1,171 @@
+# Nightly benchmark of main with ASAPBench: AsapDB against a fixed version of VictoriaMetrics on three
+# of ASAPBench's use cases (generated data), one per kind of sketch: distinct counts (1), quantiles (4)
+# and top-k (5). Use cases 2 (quantiles over an hour) and 3 (a mix) run only when asked for.
+#
+# The night fails when AsapDB is more than the margin worse than in the last nights, or when a query
+# gets no answer. To measure a branch, run this workflow on it: it is compared with main's nights and
+# does not become one of them.
+#
+# It runs on our own machine, and this repository is public: never add a pull_request trigger,
+# which would run a stranger's code on it.
+name: Nightly benchmark
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      use_cases:
+        description: "ASAPBench use cases to run, 1 to 5, separated by spaces"
+        default: "1 4 5"
+      trials:
+        description: "How often each use case runs; only nights with the same number are compared"
+        default: "3"
+      margin:
+        description: "Fail when a measurement is worse than usual by more than this fraction"
+        default: "0.10"
+
+permissions:
+  contents: read
+  actions: read # download the previous nights' artifact
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell leaves out
+
+# One at a time: two benchmarks on one machine would disturb each other.
+concurrency:
+  group: nightly-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    # BENCH_RUNNER is a repository variable: the label of the one machine that runs this. Numbers of
+    # two machines cannot be compared, so the label must name one machine, not both.
+    if: github.repository == 'ProjectASAP/AsapDB' && vars.BENCH_RUNNER != ''
+    runs-on: ${{ vars.BENCH_RUNNER }}
+    timeout-minutes: 240
+    env:
+      # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
+      ASAPBENCH_COMMIT: c44fe26d4b7311794ae65de5104ddcfde768dd28
+      USE_CASES: ${{ inputs.use_cases || '1 4 5' }}
+      TRIALS: ${{ inputs.trials || '3' }}
+      MARGIN: ${{ inputs.margin || '0.10' }}
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Check the machine
+        run: |
+          for tool in docker git python3 cmake make g++ clang; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool is not installed on $RUNNER_NAME"; exit 1; }
+          done
+          docker info > /dev/null
+          df -h "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v4
+        with:
+          path: AsapDB
+          persist-credentials: false
+
+      # clean: false keeps the build folders, so that a night builds only what changed.
+      - uses: actions/checkout@v4
+        with:
+          repository: ProjectASAP/ASAPBench
+          ref: ${{ env.ASAPBENCH_COMMIT }}
+          path: ASAPBench
+          clean: false
+          persist-credentials: false
+
+      - name: Read ASAPBench's Rust version
+        id: rust
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' ASAPBench/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.channel }}
+
+      - name: Build ASAPBench
+        working-directory: ASAPBench
+        run: cargo build --release --locked -p aqpbm-cli --features planeval
+
+      - name: Build AsapDB at this commit
+        working-directory: ASAPBench
+        run: |
+          sed -i "s/^  commit: .*/  commit: $GITHUB_SHA/" systems/asapdb.yaml
+          grep -qx "  commit: $GITHUB_SHA" systems/asapdb.yaml
+          target/release/asapbench system-bench install systems/asapdb.yaml
+
+      # A use case that fails does not stop the others; the comparison reports it.
+      - name: Run the use cases
+        working-directory: ASAPBench
+        run: |
+          mkdir -p "$RUNNER_TEMP/nightly/logs"
+          for use_case in $USE_CASES; do
+            case "$use_case" in
+              1) name=ddos_syn_flood arm=noraw-ignore-eps0.01 ;;
+              2) name=k8s_autoscaling arm=noraw-eps0.01 ;;
+              3) name=video_experience arm=noraw-ignore-eps0.01 ;;
+              4) name=canary_release arm=noraw-eps0.01 ;;
+              5) name=top_clients arm=noraw-ignore-eps0.01 ;;
+              *) echo "::error::there is no use case $use_case"; exit 1 ;;
+            esac
+            echo "$name" >> "$RUNNER_TEMP/nightly/expected"
+            echo "::group::Use case $use_case, $arm"
+            python3 scripts/use_cases/run_use_case_on_systems.py "$use_case" --arm "$arm" --trials "$TRIALS" \
+              --candidate systems/asapdb.yaml --asapbench target/release/asapbench \
+              --runs-root "$RUNNER_TEMP/nightly/runs" --grafana-data "$RUNNER_TEMP/nightly/results" \
+              2>&1 | tee "$RUNNER_TEMP/nightly/logs/use-case-$use_case.log" \
+              || echo "::warning::use case $use_case stopped with an error"
+            echo "::endgroup::"
+          done
+
+      - name: Stop the systems
+        if: always()
+        working-directory: ASAPBench
+        run: |
+          for system in asapdb victoriametrics; do
+            target/release/asapbench system-bench stop "systems/$system.yaml" || true
+          done
+
+      # The latest finished run on main that has a history, whether it passed or not: a night that
+      # failed is part of the history too.
+      - name: Get the earlier nights
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly-benchmark.yml --branch main \
+              --status completed --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name nightly-benchmark \
+                --dir "$RUNNER_TEMP/earlier-$run" && [ -f "$RUNNER_TEMP/earlier-$run/history.json" ]; then
+              cp "$RUNNER_TEMP/earlier-$run/history.json" "$RUNNER_TEMP/nightly/history.json"
+              echo "History from run $run"
+              break
+            fi
+          done
+
+      - name: Compare with the earlier nights
+        run: |
+          status=0
+          expected=()
+          while read -r name; do expected+=(--expect "$name"); done < "$RUNNER_TEMP/nightly/expected"
+          python3 AsapDB/scripts/ci/nightly_benchmark.py \
+            --results "$RUNNER_TEMP/nightly/results/runs/index.json" \
+            --history "$RUNNER_TEMP/nightly/history.json" --summary "$RUNNER_TEMP/nightly/summary.md" \
+            --commit "$GITHUB_SHA" --asapbench-commit "$ASAPBENCH_COMMIT" --machine "$RUNNER_NAME" \
+            --trials "$TRIALS" --margin "$MARGIN" --date "$(date -u +%F)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "${expected[@]}" \
+            --known-unsupported entropy_10s --known-unsupported entropy_bitrate || status=$?
+          cat "$RUNNER_TEMP/nightly/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-benchmark
+          path: |
+            ${{ runner.temp }}/nightly/history.json
+            ${{ runner.temp }}/nightly/summary.md
+            ${{ runner.temp }}/nightly/results/runs/index.json
+            ${{ runner.temp }}/nightly/logs/
+          retention-days: 90
