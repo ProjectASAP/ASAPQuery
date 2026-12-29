@@ -122,11 +122,15 @@ down may come back.
 ```sh
 asapdb plan workload.json                 # print a summary
 asapdb plan workload.json -o plan.json    # also save the plan
+asapdb plan asapdb.yaml                   # plan what `serve` would plan
 ```
 
 The summary lists the views the server would keep, how each query would be
 answered, the predicted cost, and the facts about the data that the planner had
 to assume.
+
+Given `asapdb.yaml`, `plan` uses the file's workload and `planning` settings, so
+the summary matches the plan that `serve` would make.
 
 `plan` keeps today's options for planning inputs and for the JSON cost report
 (`--report`). `plan` also writes the collector views file, because the file is
@@ -191,21 +195,14 @@ the query to another database, or the server refused the query.
 A batch is a file of queries sent to the server in one request:
 
 ```sh
-asapdb query --file queries.json
-```
-
-```json
-[
-  {"query": "sum(rate(http_requests_total[5m]))", "time": 1000},
-  {"query": "rate(http_requests_total[5m])", "start": 0, "end": 600, "step": 15}
-]
+asapdb query --file <batch file>
 ```
 
 `query` prints one result per query, in the file's order, and reports for each
 result who answered the query. Queries that arrive together can share work,
-which separate requests cannot. The file has the format of the batch endpoint
-proposed in [#942](https://github.com/ProjectASAP/AsapDB/issues/942), so batches
-cover PromQL only.
+which separate requests cannot. Batches need the server endpoint proposed in
+[#942](https://github.com/ProjectASAP/AsapDB/issues/942). The format of the
+batch file is left to a separate issue.
 
 `query` exits with code 0 when every query succeeds, with code 1 when any query
 fails, and with code 2 on a usage error.
@@ -367,14 +364,14 @@ executables, and step 5 switches users to the new command.
    same invalid files with the same message. Add `log.level`, `check --connect`
    and the startup warning.
 2. **Plan at startup.** Accept a workload without a plan, then save and reuse
-   the plan. Test a restart with an unchanged workload, a restart with a changed
-   workload, and a planning failure.
+   the plan. Let `plan` read `asapdb.yaml`. Test a restart with an unchanged
+   workload, a restart with a changed workload, and a planning failure.
 3. **Improve the output.** Print the plan summary, and add the three `status`
    states and their exit codes.
 4. **Add batch queries.** Add `query --file` after the endpoint in
-   [#942](https://github.com/ProjectASAP/AsapDB/issues/942) exists. Test that
-   results keep the file's order and that one failing query does not stop the
-   others.
+   [#942](https://github.com/ProjectASAP/AsapDB/issues/942) exists and the
+   batch file format is decided. Test that results keep the file's order and
+   that one failing query does not stop the others.
 5. **Switch to one executable.** Add `asapdb` with all six subcommands. Remove
    `asapdb-server`, `asapdb-cli`, the old server flags, `import`,
    `--ingest-file` and the file reader. Update the Dockerfile, the Compose file,
@@ -395,8 +392,7 @@ default) to `data_dir/views/` before the first start.
 
 ## Decisions
 
-A maintainer has chosen the options marked "Chosen". The options marked
-"Proposed" still need a maintainer's decision.
+A maintainer has chosen each option below.
 
 - **Chosen: one executable.** One executable is simpler to build, install and
   keep consistent. A separate small client, without the planner and the engine,
@@ -411,35 +407,35 @@ A maintainer has chosen the options marked "Chosen". The options marked
 - **Chosen: collector views stay in `plan`.** A separate `collector-views`
   command was rejected because the collector views file is an output of
   planning.
-- **Proposed: `check` is a separate command.** `asapdb --help` then lists
+- **Chosen: `check` is a separate command.** `asapdb --help` then lists
   validation as its own task. `serve --check` would do the same work.
-- **Proposed: `serve` only warns about an unreachable database.** The server can
+- **Chosen: `serve` only warns about an unreachable database.** The server can
   still answer planned queries. Refusing to start, as the legacy ASAPQuery
   engine did, would tie the server's start to another system.
-- **Proposed: tuning settings use `--set`.** One flag per setting would keep
+- **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
-- **Proposed: a batch is a JSON file.** The file is the endpoint's request body,
-  so each query can have its own times. A text file with one query per line
-  would be easier to write, but every query would share one time range.
-- **Proposed: old names get no aliases.** Aliases would keep two sets of names
-  in the docs and tests.
+- **Chosen: old names get no aliases.** Aliases would keep two sets of names in
+  the docs and tests.
+- **Chosen: `plan` accepts `asapdb.yaml`.** Accepting only a workload was
+  rejected because the preview could then differ from the server's plan.
+- **Chosen: `/api/v1/import` is fixed in a separate change.** AsapDB accepts
+  compressed Remote Write data on the path, while VictoriaMetrics accepts [JSON
+  lines](https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/).
+  A user who follows the VictoriaMetrics docs gets an error.
 
 ## Open questions
 
-1. **Should the server open its port before planning finishes?** Opening the
-   port after planning is simpler, but `status` reports `unreachable` while the
-   server plans. Opening the port first needs a fourth state, `planning`, and
-   senders would get errors until planning ends. Recommendation: open the port
-   after planning, and measure planning time on real workloads.
-2. **Should `plan` accept `asapdb.yaml`?** `plan` would then use the same
-   `planning` settings as `serve`, so the preview would match the server's plan.
-   Recommendation: yes, in step 2.
-3. **Should the server's `/api/v1/import` endpoint change?** AsapDB accepts
-   compressed Remote Write data on `/api/v1/import`, while VictoriaMetrics
-   accepts [JSON
-   lines](https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/)
-   on the same path. A user who follows the VictoriaMetrics docs gets an error.
-   Recommendation: fix the endpoint in a separate change.
+**Should the server open its port before planning finishes?** The question
+matters only if planning is slow. Until the port opens, `status` reports
+`unreachable`, dashboards get no answer, and Prometheus queues its samples and
+retries.
+
+- **Open after planning (recommended):** simpler, but a planning server looks
+  the same as a stopped server.
+- **Open before planning:** `status` can report a fourth state, `planning`, but
+  the server must refuse data and queries until the plan is ready.
+
+Planning time on real workloads should be measured before the choice is final.
 
 ## Appendix: server flags to configuration keys
 
