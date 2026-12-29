@@ -28,20 +28,6 @@ The end state has three main changes:
 - **Planning at startup:** `asapdb serve` accepts a workload and plans the
   workload itself. A plan file becomes optional.
 
-## Background
-
-AsapDB answers a known set of queries quickly by computing parts of the answers
-while data arrives. A user goes through three stages:
-
-1. The user describes the queries, and what is known about the data, in a JSON
-   file.
-2. The planner reads the file and decides what to compute and store.
-3. The server follows the planner's decision. Prometheus or another sender
-   writes samples to the server, and dashboards query the server over HTTP.
-
-A server can send a query outside the known set to another database, such as
-Prometheus.
-
 ## Glossary
 
 - **Workload:** the JSON file that lists the queries and describes the data.
@@ -61,23 +47,6 @@ Prometheus.
 - **Data directory:** the directory where the server keeps its files.
 - **Remote Write:** the HTTP protocol Prometheus uses to send samples.
 
-## Users and measures of success
-
-- **Operators** deploy a server and need a configuration they can review, check
-  and keep in version control.
-- **Dashboard and query authors** need to query a server and see whether the
-  server is running.
-- **Developers and researchers** need reproducible plans and every tuning
-  setting.
-
-The design succeeds when:
-
-- A new user gets from a workload to an answered query with the two commands in
-  the TLDR.
-- `asapdb check` finds every error in a configuration that can be found without
-  writing files or contacting other servers.
-- Each setting has one key in the configuration file. Commands that share a
-  setting use the same name.
 
 ## Ideal state
 
@@ -260,31 +229,6 @@ setting.
 
 ### Planning at startup
 
-The configuration names a workload, a plan, or both:
-
-| Given | Server behavior |
-|---|---|
-| Workload only | Plans, then serves |
-| Plan only | Serves the plan |
-| Both | Serves the plan |
-
-When both are given, the workload must contain the plan's queries. The server
-then uses the workload only to reject samples whose sign contradicts the
-workload, such as a negative counter.
-
-A server that plans at startup saves the plan in its data directory. The next
-start reuses the saved plan if the workload, the `planning` settings and the
-AsapDB version are all unchanged. The server compares the contents of the files,
-not their paths. Otherwise, the server plans again. The server logs whether it
-reused the plan or planned again. The plan is saved even when views are kept
-only in memory.
-
-Reuse matters because stored views belong to one plan. When the plan changes,
-the server today sets the old views aside and never reads them again, so new
-views must fill from new data. An unchanged restart must therefore not change
-the plan. A separate proposal, [Identifying stored
-views](stored-view-identity.md), would let a view survive a change of plan.
-
 The server opens its port before it plans. Until the plan is ready, `status`
 reports `planning`, and the server refuses data and queries with HTTP status
 503. Prometheus keeps the refused samples and sends them again.
@@ -294,108 +238,6 @@ TODO: link the issue for the code changes that open the port before planning.
 If planning fails, the server exits with the planner's error. The server never
 falls back to an older plan, because an older plan may not answer the new
 queries.
-
-A deployment with a collector must use a saved plan, because the collector and
-the server must run the same plan. A configuration that sets `collector_views`
-without `plan` is an error.
-
-### File loading
-
-AsapDB has no command or setting that loads a file. Data arrives through Remote
-Write or OpenTelemetry (OTLP). If users need file loading later, a separate
-command should provide it, not a `serve` setting: `serve` with a file leaves
-unclear whether the server answers queries before the file is loaded.
-
-### Developer tools
-
-`asap_planner`, which prints the planner's internal stages, stays a separate
-developer tool.
-
-## Current state
-
-### Commands
-
-Two executables exist, and neither works as a single entry point:
-
-| Task | Command today |
-|---|---|
-| Plan | `asapdb-cli plan --workload W --out P` |
-| Show how a plan runs | `asapdb-cli parallelism --plan P` |
-| Validate | `asapdb-cli check` + server flags |
-| Run | `asapdb-server --plan P` |
-| Status | `asapdb-cli status` |
-| Query | `asapdb-cli query Q` |
-| Import | `asapdb-cli import --ingest-file F` |
-
-The same first use as in the TLDR takes three commands:
-
-```sh
-asapdb-cli plan --workload workload.json --out plan.json
-asapdb-server --plan plan.json --workload workload.json
-asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
-```
-
-### Gaps
-
-- **Users must pick an executable.** `asapdb-cli` already links the planner and
-  the engine, so the separate executables do not make the CLI small.
-- **No configuration file exists.** The server has 54 flags, and `check` repeats
-  all of them.
-- **The server cannot plan.** `--plan` is required. The Docker Compose
-  deployment runs a separate planning container first.
-- **`plan` prints little.** Planning requires `--out`, and predicted costs
-  appear only in a JSON report.
-- **`status` cannot report a stopped server as a state.** `status` fails with an
-  error when the server is unreachable.
-- **Unreachable databases go unnoticed.** At startup, neither the server
-  nor `check` checks that the forwarding databases answer.
-- **The default log hides normal startup.** The server prints only errors unless
-  the user sets `RUST_LOG`.
-- **Some settings have two names.** For example, the server's `--ingest-threads`
-  is `--shards` in `parallelism`.
-- **File loading is confusing.** The server's `--ingest-file` and `asapdb-cli
-  import` load the same files in different ways, and neither can load arbitrary
-  history, because a server may drop old samples.
-- **Queries cannot be sent as a batch.** Each request holds one query.
-
-The server's HTTP endpoints already provide everything that `status` and single
-queries need, except the `planning` state. Batches need a new endpoint.
-
-## Path to the ideal state
-
-Each step can be merged separately. Steps 1 to 4 only add to the current
-executables, and step 5 switches users to the new command.
-
-1. **Add the configuration file.** Define one Rust type for the file, and build
-   today's `ServerArgs` from the type. Test that `check` and `serve` reject the
-   same invalid files with the same message. Add `log.level`, `check --connect`
-   and the startup warning.
-2. **Plan at startup.** Accept a workload without a plan, then save and reuse
-   the plan. Open the port before planning. Let `plan` read `asapdb.yaml`. Test a
-   restart with an unchanged workload, a restart with a changed workload, a
-   planning failure, and requests sent during planning.
-3. **Improve the output.** Print the plan summary, and add the four `status`
-   states and their exit codes.
-4. **Add batch queries.** Add `query --file` after the batch endpoint exists and
-   the batch file format is decided. Test that results keep the file's order and
-   that one failing query does not stop the others.
-5. **Switch to one executable.** Add `asapdb` with all six subcommands. Remove
-   `asapdb-server`, `asapdb-cli`, the old server flags, `import`,
-   `--ingest-file` and the file reader. Update the Dockerfile, the Compose file,
-   the `eval/` scripts, the monitoring configuration, the tests that load files
-   and the user docs in the same change.
-
-Step 5 breaks existing scripts, so step 5 should land before a tagged release.
-Step 4 can land after step 5 if the endpoint is late.
-
-The data directory needs care in step 2. Today, the server treats a view
-directory that contains any file as a restart. After a restart, the server skips
-the first time window of data, even when the user declares when the data starts
-(`--stream-start-ms`). The saved plan must therefore live beside the view
-directory, not inside the directory: `data_dir/plan/` and `data_dir/views/`.
-`data_dir` defaults to `asapdb-data` in the working directory. To keep existing
-views, an operator moves the contents of the old view directory (`asap-views` by
-default) to `data_dir/views/` before the first start.
 
 ## Decisions
 
