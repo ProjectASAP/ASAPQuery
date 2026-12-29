@@ -259,8 +259,8 @@ The server reads a `file` source once, at startup, after the plan is ready. The
 server answers queries while it reads the file. A row that does not parse stops
 the server, as today.
 
-A `clickhouse_http` source, which would accept ClickHouse inserts, is future
-work.
+A `clickhouse_http` source, which would accept ClickHouse inserts, is future work
+([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
 
 #### `query_fallback`: who answers other queries
 
