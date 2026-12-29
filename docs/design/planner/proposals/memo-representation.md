@@ -1,8 +1,8 @@
 # Memo representation: compressing the space of logical DAGs
 
 Brainstorm source of truth. Audience: planner designers. Status: proposal, nothing implemented.
-Related issues: #1160 (summary state as its own group), #1171 (gcd widths only), #1197 (planning
-slowdown), #1201 (producer–consumer formulation).
+Related issues: ProjectASAP/ASAPPlanner#1160 (summary state as its own group), ProjectASAP/ASAPPlanner#1171 (gcd widths only), ProjectASAP/ASAPPlanner#1197 (planning
+slowdown), ProjectASAP/ASAPPlanner#1201 (producer–consumer formulation).
 
 ## Context
 
@@ -18,7 +18,7 @@ it. Any design to do this has three aspects:
 
 There have been three designs:
 
-1. **Pre-memo:** an explicit list of whole DAGs. Nothing is compressed. This was the default until #934 (7bbade26, 2026-10-25); the memo first appeared as an opt-in search in #900 (89a5ada4).
+1. **Pre-memo:** an explicit list of whole DAGs. Nothing is compressed. This was the default until ProjectASAP/ASAPPlanner#934 (7bbade26, 2026-10-25); the memo first appeared as an opt-in search in ProjectASAP/ASAPPlanner#900 (89a5ada4).
 2. **Today:** Memo groups share common sub-expressions. Every other kind of variation is written out as copies.
 3. **Proposed:** Also compress (i) unordered properties that multiply (sketch type × width) and (ii)
    subsumption and sharing (k, ε, window, labels). It also records which rule introduced each
@@ -689,7 +689,7 @@ E.g. top-k adds R, `[Limit(5) <-R]` to T5, `[Limit(10) <-R]` to T10, and consume
 1. Do `topk`, `rollup`, `finer_aggregate` and `scan_labels` really fit `Requirement`, with the
    combine and satisfy rules in (a)?
 2. Where do factored candidates get expanded? (i) Just before Stage 2: small change, but the MILP
-   stays large and #1197 isn't fixed. (ii) Keep them factored into the MILP (#1201): fixes #1197, but
+   stays large and ProjectASAP/ASAPPlanner#1197 isn't fixed. (ii) Keep them factored into the MILP (ProjectASAP/ASAPPlanner#1201): fixes ProjectASAP/ASAPPlanner#1197, but
    a larger change. This also decides where producer options are
    computed: at the end of Stage 1 in (i), while building the MILP in (ii).
 3. Can a producer's cost depend on its consumers (query-time hold time, evaluation alignment)? If
@@ -700,7 +700,7 @@ E.g. top-k adds R, `[Limit(5) <-R]` to T5, `[Limit(10) <-R]` to T10, and consume
    query)? Then step 1 disappears and `assignments` runs on every group, but every rule must
    register its reads.
 7. Is tumbling-window width ordered? The cheapest width that divides every reader's interval and
-   lookback is their gcd (#1171), if a narrower width is never cheaper. Then each producer in Sec 4
+   lookback is their gcd (ProjectASAP/ASAPPlanner#1171), if a narrower width is never cheaper. Then each producer in Sec 4
    has 4 choices, not 122.
 8. Is the order of setting a tree or a DAG? Possible extra parents: `Lifetime` on width (a
    window lives until it leaves the lookback); `ExecutionTiming` on sketch kind (if some sketch can't be built at
@@ -738,7 +738,7 @@ Measured at c7d50717 on p50/p90/p99 of `data[5m]`, ε .01, every 60s, 10k series
 |---|---|
 | Groups after Pass 2 | 127 (5 logical + 122 shared producers) |
 | Candidates per root group | 247 = 4 pass1 + 120 private window chains + 123 shared consumers |
-| Widths enumerated | 60, every divisor of 300s down to 1ms (#1171) |
+| Widths enumerated | 60, every divisor of 300s down to 1ms (ProjectASAP/ASAPPlanner#1171) |
 | Duplicates | cands 1/123 and 124/246 differ only in `guarantee`, which is part of node identity |
 | MILP | 10,041 variables, 5.2s |
 
