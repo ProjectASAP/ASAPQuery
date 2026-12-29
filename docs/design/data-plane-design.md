@@ -1,6 +1,6 @@
 # AsapDB data plane design 
 
-This doc describes the design of the ingest-time precompute engine, the query engine, and the DAG executor contained in `ASAPPlanner/asap-executor`. The ingest-time precompute engine takes a stream of raw data as input, and produces a stream of summaries/materialized views which are stored in a ViewStore (described in `TODO: add link to design doc`). The query engine receives a batch of queries and uses the stored views in the ViewStore as well as raw data in the RawDataStore to efficiently compute query results.
+This doc describes the design of the ingest-time precompute engine, the query engine, and the DAG executor contained in `crates/core/planner/asap-executor`. The ingest-time precompute engine takes a stream of raw data as input, and produces a stream of summaries/materialized views which are stored in a ViewStore (described in `TODO: add link to design doc`). The query engine receives a batch of queries and uses the stored views in the ViewStore as well as raw data in the RawDataStore to efficiently compute query results.
 
 ## Ingest-time precompute engine
 
@@ -81,7 +81,7 @@ Answet to Q2: `TODO: add answer`.
 
 ### Executing DAGs in a single thread
 
-Both the engines need to decide how DAGs are computed in a single thread. This is the concern of the `asap-executor` crate in ASAPPlanner.
+Both the engines need to decide how DAGs are computed in a single thread. This is the concern of the `asap-executor` crate in AsapDB (`crates/core/planner/asap-executor`).
 This design is based on a pull-based model for supporting DAGs where each node's output may flow to multiple consumers.
 
 `TODO: What about nodes taking multiple inputs?`

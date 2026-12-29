@@ -19,6 +19,7 @@ the top.
 | [Planner design docs](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/README.md) | Mixed (each says) | The planner's concepts, architecture, decisions and proposals |
 | [Identifying stored views](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/stored-view-identity.md) | Proposal | One id per stored view (a hash of its sub-DAG) and one way to look it up, also after a replan |
 | [Data plane and demo plan](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/demo-plan.md) | Plan | Ties the three component designs together for the single-server demo |
+| [Data plane design](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/data-plane-design.md) | Draft (open TODOs) | How the ingest-time and query-time engines spread a DAG forest over threads and move data between them |
 
 ## How to propose a design
 
