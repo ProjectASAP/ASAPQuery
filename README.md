@@ -34,7 +34,7 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 </table>
 
 <p align="center">
-Works with
+Supports
 &nbsp;&nbsp;
 <img src="https://cdn.simpleicons.org/prometheus/818b98" alt="" height="20" align="absmiddle"> Prometheus
 &nbsp;&nbsp;&nbsp;&nbsp;
