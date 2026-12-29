@@ -1,0 +1,36 @@
+name: Nightly benchmark probe (temporary)
+on:
+  push:
+    branches: [ci/nightly-benchmark]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      matrix:
+        copy: [1, 2]
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 5
+    env:
+      IMAGE: ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+    steps:
+      - name: Look at Docker
+        shell: bash
+        run: |
+          set +e
+          echo "RESULT machine $RUNNER_NAME, user id $(id -u), groups $(id -Gn)"
+          echo "RESULT security $(docker info --format '{{.SecurityOptions}}')"
+          echo "RESULT driver $(docker info --format '{{.CgroupDriver}} v{{.CgroupVersion}}, root {{.DockerRootDir}}')"
+          echo "RESULT context $(docker context show), socket is the user's: $([ -S "/run/user/$(id -u)/docker.sock" ] && echo yes || echo no)"
+          d=$(mktemp -d -p "$RUNNER_TEMP")
+          for user in "$(id -u):$(id -g)" 0:0; do
+            docker run --rm --user "$user" -v "$d:/x" "$IMAGE" sh -c "touch /x/by-${user%%:*}" > /dev/null 2>&1 \
+              && echo "RESULT as $user: can write, file belongs to $(stat -c %u "$d/by-${user%%:*}")" || echo "RESULT as $user: cannot write"
+          done
+          echo "RESULT host network namespace $(readlink /proc/self/ns/net), in a --network host container $(docker run --rm --network host "$IMAGE" readlink /proc/self/ns/net)"
+          c=$(docker run -d --network host "$IMAGE" sleep 20)
+          pid=$(docker inspect -f '{{.State.Pid}}' "$c")
+          group=/sys/fs/cgroup$(cut -d: -f3 "/proc/$pid/cgroup")
+          echo "RESULT process id $pid, cpu readable: $([ -r "$group/cpu.stat" ] && echo yes || echo no), memory.peak readable: $([ -r "$group/memory.peak" ] && echo yes || echo no), controllers: $(cat "$group/cgroup.controllers")"
+          docker rm -f "$c" > /dev/null
+          rm -rf "$d"
+          sleep 15
