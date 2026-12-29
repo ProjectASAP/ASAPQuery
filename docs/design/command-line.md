@@ -301,6 +301,9 @@ A maintainer has chosen each option below.
 - **Chosen: a file is a data source.** `type: file` replaces `--ingest-file`, so
   every source is configured the same way. `asapdb-cli import` is removed because
   its purpose was unclear.
+- **Chosen: only listed data sources are accepted.** The configuration file then
+  shows exactly where data can come from. Accepting every HTTP source, as today,
+  was rejected because `data_sources` would not show what the server accepts.
 - **Chosen: the raw store is removed for now.** Copying samples to another
   database is a separate job from answering queries.
 - **Chosen: forwarding is off by default.** The legacy ASAPQuery engine had the
