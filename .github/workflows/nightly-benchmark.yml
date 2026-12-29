@@ -6,8 +6,9 @@
 # gets no answer. To measure a branch, run this workflow on it: it is compared with main's nights and
 # does not become one of them.
 #
-# It runs on our own machine, and this repository is public: never add a pull_request trigger,
-# which would run a stranger's code on it.
+# GitHub's machine builds both programs, and our own machine only runs them: it needs Docker, git,
+# Python 3 and curl. This repository is public: never add a pull_request trigger, which would run a
+# stranger's code on our machine.
 name: Nightly benchmark
 
 on:
@@ -38,66 +39,110 @@ concurrency:
   group: nightly-benchmark
   cancel-in-progress: false
 
+env:
+  # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
+  ASAPBENCH_COMMIT: c44fe26d4b7311794ae65de5104ddcfde768dd28
+  USE_CASES: ${{ inputs.use_cases || '1 4 5' }}
+  TRIALS: ${{ inputs.trials || '3' }}
+  MARGIN: ${{ inputs.margin || '0.10' }}
+  # ASAPBench's own setting is target-cpu=native, which is the wrong machine here.
+  RUSTFLAGS: -C target-cpu=x86-64-v3
+
 jobs:
-  benchmark:
-    # BENCH_RUNNER is a repository variable: the label of the one machine that runs this. Numbers of
-    # two machines cannot be compared, so the label must name one machine, not both.
-    if: github.repository == 'ProjectASAP/AsapDB' && vars.BENCH_RUNNER != ''
-    runs-on: ${{ vars.BENCH_RUNNER }}
-    timeout-minutes: 240
+  build:
+    if: github.repository == 'ProjectASAP/AsapDB'
+    # The same system as our machine, which has to run what this one builds.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     env:
-      # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
-      ASAPBENCH_COMMIT: c44fe26d4b7311794ae65de5104ddcfde768dd28
-      USE_CASES: ${{ inputs.use_cases || '1 4 5' }}
-      TRIALS: ${{ inputs.trials || '3' }}
-      MARGIN: ${{ inputs.margin || '0.10' }}
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
     steps:
-      - name: Check the machine
-        run: |
-          for tool in docker git python3 cmake make g++ clang; do
-            command -v "$tool" > /dev/null || { echo "::error::$tool is not installed on $RUNNER_NAME"; exit 1; }
-          done
-          docker info > /dev/null
-          df -h "$GITHUB_WORKSPACE"
-
-      - uses: actions/checkout@v4
-        with:
-          path: AsapDB
-          persist-credentials: false
-
-      # clean: false keeps the build folders, so that a night builds only what changed.
       - uses: actions/checkout@v4
         with:
           repository: ProjectASAP/ASAPBench
           ref: ${{ env.ASAPBENCH_COMMIT }}
-          path: ASAPBench
-          clean: false
           persist-credentials: false
 
       - name: Read ASAPBench's Rust version
         id: rust
-        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' ASAPBench/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.rust.outputs.channel }}
 
+      - uses: actions/cache@v4
+        id: asapbench
+        with:
+          path: target/release/asapbench
+          key: asapbench-${{ env.ASAPBENCH_COMMIT }}-${{ env.RUSTFLAGS }}
+
       - name: Build ASAPBench
-        working-directory: ASAPBench
+        if: steps.asapbench.outputs.cache-hit != 'true'
         run: cargo build --release --locked -p aqpbm-cli --features planeval
 
       - name: Build AsapDB at this commit
-        working-directory: ASAPBench
         run: |
           sed -i "s/^  commit: .*/  commit: $GITHUB_SHA/" systems/asapdb.yaml
           grep -qx "  commit: $GITHUB_SHA" systems/asapdb.yaml
           target/release/asapbench system-bench install systems/asapdb.yaml
 
+      # A tar file, because an artifact does not keep which files are programs.
+      - name: Pack the programs
+        run: |
+          cd system-install/asapdb
+          programs=$(sed -n 's/^\(.*\)_sha256 .*/target\/release\/\1/p' build.txt)
+          cd ../..
+          tar -czf "$RUNNER_TEMP/programs.tar.gz" systems/asapdb.yaml target/release/asapbench \
+            system-install/asapdb/build.txt system-install/asapdb/source \
+            $(printf 'system-install/asapdb/%s ' $programs)
+          ls -lh "$RUNNER_TEMP/programs.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  benchmark:
+    needs: build
+    # BENCH_RUNNER is a repository variable, for a label that names one machine. Without it the night
+    # runs on any of our machines, and is compared only with earlier nights on the same one.
+    runs-on: ${{ vars.BENCH_RUNNER || 'self-hosted' }}
+    timeout-minutes: 180
+    outputs:
+      machine: ${{ steps.machine.outputs.name }}
+    steps:
+      - name: Check the machine
+        id: machine
+        run: |
+          echo "name=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+          for tool in docker git python3 curl; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool is not installed on $RUNNER_NAME"; exit 1; }
+          done
+          docker info > /dev/null
+          echo "load before the benchmark: $(cut -d' ' -f1-3 /proc/loadavg)"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ProjectASAP/ASAPBench
+          ref: ${{ env.ASAPBENCH_COMMIT }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+
+      - name: Unpack the programs
+        run: |
+          tar -xzf "$RUNNER_TEMP/programs/programs.tar.gz"
+          target/release/asapbench system-bench install systems/asapdb.yaml
+
       # A use case that fails does not stop the others; the comparison reports it.
       - name: Run the use cases
-        working-directory: ASAPBench
         run: |
           mkdir -p "$RUNNER_TEMP/nightly/logs"
           for use_case in $USE_CASES; do
@@ -121,11 +166,34 @@ jobs:
 
       - name: Stop the systems
         if: always()
-        working-directory: ASAPBench
         run: |
           for system in asapdb victoriametrics; do
             target/release/asapbench system-bench stop "systems/$system.yaml" || true
           done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            ${{ runner.temp }}/nightly/expected
+            ${{ runner.temp }}/nightly/results/runs/index.json
+            ${{ runner.temp }}/nightly/logs/
+          retention-days: 90
+
+  compare:
+    needs: benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: results
+          path: ${{ runner.temp }}/nightly
 
       # The latest finished run on main that has a history, whether it passed or not: a night that
       # failed is part of the history too.
@@ -144,14 +212,16 @@ jobs:
           done
 
       - name: Compare with the earlier nights
+        env:
+          MACHINE: ${{ needs.benchmark.outputs.machine }}
         run: |
           status=0
           expected=()
           while read -r name; do expected+=(--expect "$name"); done < "$RUNNER_TEMP/nightly/expected"
-          python3 AsapDB/scripts/ci/nightly_benchmark.py \
+          python3 scripts/ci/nightly_benchmark.py \
             --results "$RUNNER_TEMP/nightly/results/runs/index.json" \
             --history "$RUNNER_TEMP/nightly/history.json" --summary "$RUNNER_TEMP/nightly/summary.md" \
-            --commit "$GITHUB_SHA" --asapbench-commit "$ASAPBENCH_COMMIT" --machine "$RUNNER_NAME" \
+            --commit "$GITHUB_SHA" --asapbench-commit "$ASAPBENCH_COMMIT" --machine "$MACHINE" \
             --trials "$TRIALS" --margin "$MARGIN" --date "$(date -u +%F)" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             "${expected[@]}" \
@@ -166,6 +236,4 @@ jobs:
           path: |
             ${{ runner.temp }}/nightly/history.json
             ${{ runner.temp }}/nightly/summary.md
-            ${{ runner.temp }}/nightly/results/runs/index.json
-            ${{ runner.temp }}/nightly/logs/
           retention-days: 90
