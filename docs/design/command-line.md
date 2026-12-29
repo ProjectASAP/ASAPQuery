@@ -164,12 +164,13 @@ asapdb status
 asapdb status --server http://10.0.0.5:8088
 ```
 
-The first line gives one of three states. Each state has its own exit code, so a
+The first line gives one of four states. Each state has its own exit code, so a
 script can use `status` without parsing the text:
 
 | State | Exit code | Meaning |
 |---|---|---|
 | `running` | 0 | Accepts data and queries |
+| `planning` | 5 | Answers HTTP, plan not ready |
 | `not ready` | 3 | Answers HTTP, engine stopped |
 | `unreachable` | 4 | No HTTP answer |
 
@@ -200,9 +201,10 @@ asapdb query --file <batch file>
 
 `query` prints one result per query, in the file's order, and reports for each
 result who answered the query. Queries that arrive together can share work,
-which separate requests cannot. Batches need the server endpoint proposed in
-[#942](https://github.com/ProjectASAP/AsapDB/issues/942). The format of the
-batch file is left to a separate issue.
+which separate requests cannot.
+
+TODO: link the issue that defines the batch file format and the server endpoint
+for batches.
 
 `query` exits with code 0 when every query succeeds, with code 1 when any query
 fails, and with code 2 on a usage error.
@@ -283,6 +285,12 @@ views must fill from new data. An unchanged restart must therefore not change
 the plan. A separate proposal, [Identifying stored
 views](stored-view-identity.md), would let a view survive a change of plan.
 
+The server opens its port before it plans. Until the plan is ready, `status`
+reports `planning`, and the server refuses data and queries with HTTP status
+503. Prometheus keeps the refused samples and sends them again.
+
+TODO: link the issue for the code changes that open the port before planning.
+
 If planning fails, the server exits with the planner's error. The server never
 falls back to an older plan, because an older plan may not answer the new
 queries.
@@ -351,8 +359,7 @@ asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
 - **Queries cannot be sent as a batch.** Each request holds one query.
 
 The server's HTTP endpoints already provide everything that `status` and single
-queries need. Batches need the new endpoint in
-[#942](https://github.com/ProjectASAP/AsapDB/issues/942).
+queries need, except the `planning` state. Batches need a new endpoint.
 
 ## Path to the ideal state
 
@@ -364,13 +371,13 @@ executables, and step 5 switches users to the new command.
    same invalid files with the same message. Add `log.level`, `check --connect`
    and the startup warning.
 2. **Plan at startup.** Accept a workload without a plan, then save and reuse
-   the plan. Let `plan` read `asapdb.yaml`. Test a restart with an unchanged
-   workload, a restart with a changed workload, and a planning failure.
-3. **Improve the output.** Print the plan summary, and add the three `status`
+   the plan. Open the port before planning. Let `plan` read `asapdb.yaml`. Test a
+   restart with an unchanged workload, a restart with a changed workload, a
+   planning failure, and requests sent during planning.
+3. **Improve the output.** Print the plan summary, and add the four `status`
    states and their exit codes.
-4. **Add batch queries.** Add `query --file` after the endpoint in
-   [#942](https://github.com/ProjectASAP/AsapDB/issues/942) exists and the
-   batch file format is decided. Test that results keep the file's order and
+4. **Add batch queries.** Add `query --file` after the batch endpoint exists and
+   the batch file format is decided. Test that results keep the file's order and
    that one failing query does not stop the others.
 5. **Switch to one executable.** Add `asapdb` with all six subcommands. Remove
    `asapdb-server`, `asapdb-cli`, the old server flags, `import`,
@@ -404,6 +411,9 @@ A maintainer has chosen each option below.
 - **Chosen: `serve` can plan.** First use needs one command fewer. Requiring a
   plan file was rejected; users who want a reviewed, fixed plan can still set
   `plan`.
+- **Chosen: the port opens before planning.** Users can then tell a planning
+  server from a stopped one. Opening the port after planning is simpler, but was
+  rejected because `status` would report `unreachable` while the server plans.
 - **Chosen: collector views stay in `plan`.** A separate `collector-views`
   command was rejected because the collector views file is an output of
   planning.
@@ -425,17 +435,9 @@ A maintainer has chosen each option below.
 
 ## Open questions
 
-**Should the server open its port before planning finishes?** The question
-matters only if planning is slow. Until the port opens, `status` reports
-`unreachable`, dashboards get no answer, and Prometheus queues its samples and
-retries.
-
-- **Open after planning (recommended):** simpler, but a planning server looks
-  the same as a stopped server.
-- **Open before planning:** `status` can report a fourth state, `planning`, but
-  the server must refuse data and queries until the plan is ready.
-
-Planning time on real workloads should be measured before the choice is final.
+- **What is the format of a batch file?** A separate issue will decide.
+- **What are the details of the data-plane settings?** The configuration file
+  section still needs each setting's type, default and meaning.
 
 ## Appendix: server flags to configuration keys
 
