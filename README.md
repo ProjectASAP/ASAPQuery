@@ -53,13 +53,16 @@ cd AsapDB
 docker compose -f deployment/docker-compose.yml up --build
 ```
 
-This plans the bundled example workload and serves it on port 8088. Then
-pick a guide:
+There are two ways to run AsapDB:
 
-| I want to… | Start here |
-|---|---|
-| Run AsapDB on my laptop, end to end | [Quickstart](docs/user-guide/getting-started/quickstart.md) |
-| Put it in front of my own Prometheus and Grafana | [Drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md) |
+- **Standalone**: AsapDB is your database. Send it data, tell it your queries,
+  and it keeps the summaries that answer them. If you want to run AsapDB
+  standalone, follow the
+  [standalone quickstart](docs/user-guide/getting-started/quickstart.md).
+- **Drop-in**: Keep Prometheus or ClickHouse. AsapDB sits in front, answers your
+  workload fast, and forwards everything else. If you want to run AsapDB as a
+  drop-in, follow the
+  [drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md).
 
 ## Documentation
 
