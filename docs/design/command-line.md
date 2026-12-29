@@ -121,6 +121,11 @@ other server. `check` reuses a saved plan when `serve` would. `check` exits with
 code 0 when it finds no error. Otherwise, `check` prints the server's error and
 exits with code 1. `check` cannot find a port already in use or a full disk.
 
+`asapdb check asapdb.yaml --connect` also contacts each database that the
+`forward` section names, and fails if one does not answer. `serve` tries the
+same databases at startup, but only logs a warning, because a database that is
+down may come back.
+
 #### `asapdb plan`: plan a workload and see the result
 
 ```sh
@@ -174,8 +179,8 @@ script can use `status` without parsing the text:
 | `unreachable` | 4 | No HTTP answer |
 
 Any other failure, such as an answer from a server that is not AsapDB, exits
-with code 1. A usage error exits with code 2. `query` and `import` exit with code
-0 on success, and with code 1 or 2 in the same two cases.
+with code 1. A usage error exits with code 2. `query` and `import` exit with
+code 0 on success, and with code 1 or 2 in the same two cases.
 
 For a reachable server, `status` also prints the plan's id and queries, the
 watermark, and how many samples were accepted or dropped.
@@ -245,7 +250,12 @@ forward:
   prometheus_url: http://prometheus:9090
 storage:
   data_dir: /var/lib/asapdb
+log:
+  level: info
 ```
+
+`log.level` defaults to `info`, so a new user sees the plan and the listening
+address. The `RUST_LOG` environment variable overrides `log.level`.
 
 The file follows four rules:
 
@@ -370,6 +380,10 @@ asapdb-cli query 'sum by (job) (rate(http_requests_total[1m]))'
   appear only in a JSON report.
 - **`status` cannot report a stopped server as a state.** `status` fails with an
   error when the server is unreachable.
+- **Unreachable databases go unnoticed.** At startup, neither the server
+  nor `check` checks that the forwarding databases answer.
+- **The default log hides normal startup.** The server prints only errors unless
+  the user sets `RUST_LOG`.
 - **Some settings have two names.** For example, the server's `--ingest-threads`
   is `--shards` in `parallelism`.
 - **Two code paths load files.** The server's `--ingest-file` and `asapdb-cli
@@ -391,7 +405,8 @@ executables, and step 6 switches users to the new command.
    reject a dependency from the client library on the planner or the engine.
 2. **Add the configuration file.** Define one Rust type for the file, and build
    today's `ServerArgs` from the type. Test that `check` and `serve` reject the
-   same invalid files with the same message.
+   same invalid files with the same message. Add `log.level`, `check --connect`
+   and the startup warning.
 3. **Plan at startup.** Accept a workload without a plan, then save and reuse
    the plan. Test a restart with an unchanged workload, a restart with a changed
    workload, and a planning failure.
@@ -439,6 +454,9 @@ A maintainer has chosen the options marked "Chosen". The options marked
   but would keep two implementations.
 - **Proposed: `check` is a separate command.** `asapdb --help` then lists
   validation as its own task. `serve --check` would do the same work.
+- **Proposed: `serve` only warns about an unreachable database.** The server can
+  still answer planned queries. Refusing to start, as the legacy ASAPQuery
+  engine did, would tie the server's start to another system.
 - **Proposed: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
 - **Proposed: both executables must have the same version.** A mismatched pair
@@ -482,6 +500,12 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | `--workload` | `workload` |
 | `--collector-views` | `collector_views` |
 | `--shutdown-timeout-seconds` | `shutdown_timeout_seconds` |
+
+**`log`** (new)
+
+| Today | Key |
+|---|---|
+| `RUST_LOG` | `level` |
 
 **`planning`** (new for the server; flags of `asapdb-cli plan` today)
 
