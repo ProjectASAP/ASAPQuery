@@ -2783,6 +2783,7 @@ pub asap_types::workload::SourceFacts::distinct_series_in_window: core::option::
 pub asap_types::workload::SourceFacts::distinct_values_per_label: alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
 pub asap_types::workload::SourceFacts::distinct_values_per_label_set: alloc::vec::Vec<asap_types::workload::LabelSetDistinctValues>
 pub asap_types::workload::SourceFacts::max_distinct_per_evaluation: core::option::Option<u64>
+pub asap_types::workload::SourceFacts::max_distinct_per_group_per_evaluation: alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
 pub asap_types::workload::SourceFacts::metric_type: core::option::Option<asap_types::workload::PrometheusMetricType>
 pub asap_types::workload::SourceFacts::rows_held: core::option::Option<u64>
 pub asap_types::workload::SourceFacts::sample_interval: core::option::Option<asap_types::workload::DurationMs>

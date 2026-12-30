@@ -111,6 +111,7 @@ Each source's facts are optional; an unknown fact is never taken as zero.
 | `distinct_values_per_label` | Distinct values per label or column, e.g. `{"job": 25}` |
 | `distinct_values_per_label_set` | Distinct combinations of dependent labels, e.g. `[{"labels": ["service", "endpoint"], "distinct_values": 625}]` |
 | `rows_held` | Rows the source holds at rest |
+| `max_distinct_per_group_per_evaluation` | At most how many distinct items one group counts per evaluation, by grouping label or column, e.g. `{"host": 7200}` when no host has more than 7,200 distinct values in the longest window any query reads. It lets a distinct count per host use an HLL that is still exact |
 | `stream_norms`, `max_distinct_per_evaluation`, `zipf_exponent_per_label`, `distinct_series_in_window` | Further statistics some summaries' error bounds read |
 
 ### How the planner uses the facts

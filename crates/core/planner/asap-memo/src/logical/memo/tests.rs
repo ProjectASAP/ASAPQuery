@@ -580,6 +580,85 @@ fn max_distinct_per_evaluation_sums_the_scanned_sources_bounds() {
     assert_eq!(memo.max_distinct_per_evaluation(both), Some(10_000));
 }
 
+/// A distinct count's per-group bound comes from the label its groups are
+/// keyed by: over `flows` declaring at most 7,200 distinct items per
+/// `host`, a state by `host` (or by `host` and `dst`) counts at most 7,200
+/// per state; by `dst` alone, over everything, or over a self-join of
+/// `flows` (whose paired rows the bound says nothing about), no bound.
+#[test]
+fn max_distinct_per_evaluation_reads_the_grouping_keys_bound() {
+    use asap_types::ir::schema::DataType;
+    let data = asap_types::workload::DataWorkload {
+        sources: [(
+            "flows".to_string(),
+            asap_types::workload::SourceFacts {
+                max_distinct_per_group_per_evaluation: [("host".to_string(), 7_200)].into(),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let mut memo = Memo::new(&data);
+    // `flows(ts, value, host, dst)`, a SQL table (which a join reads).
+    let field = |name: &str, dtype| asap_types::ir::schema::Field::plain(name, dtype, false);
+    let flows = memo
+        .find_or_add_group(Operator::NonASAP(NonASAPOp::Scan {
+            source: Source::Table {
+                table_ref: "flows".into(),
+            },
+            predicates: vec![],
+            schema: asap_types::ir::schema::Schema::with_time_index(
+                vec![
+                    field("ts", DataType::Timestamp),
+                    field("value", DataType::Float64),
+                    field("host", DataType::Utf8),
+                    field("dst", DataType::Utf8),
+                ],
+                0,
+                vec![],
+            ),
+        }))
+        .unwrap();
+    let position = |memo: &Memo, group: MemoGroupId, name: &str| {
+        memo.groups()[group.0 as usize]
+            .group_properties
+            .schema
+            .fields
+            .iter()
+            .position(|field| field.name == name)
+            .unwrap()
+    };
+    let (host, dst) = (
+        position(&memo, flows, "host"),
+        position(&memo, flows, "dst"),
+    );
+    let hll = FieldDataType::Sketch(SketchAlgorithm::HLL);
+    let bound_by = |memo: &mut Memo, keys: Vec<usize>, input: MemoGroupId| {
+        let state = memo
+            .find_or_add_group(state_grouped_by(hll.clone(), Reduction::by(keys), input))
+            .unwrap();
+        memo.max_distinct_per_evaluation(state)
+    };
+    assert_eq!(bound_by(&mut memo, vec![host], flows), Some(7_200));
+    assert_eq!(bound_by(&mut memo, vec![host, dst], flows), Some(7_200));
+    assert_eq!(bound_by(&mut memo, vec![dst], flows), None);
+    assert_eq!(bound_by(&mut memo, vec![], flows), None);
+    // A self-join pairs each host's rows with every row: grouped by the
+    // left side's `host`, a state counts the right side's `dst` values too.
+    let self_join = memo
+        .find_or_add_group(Operator::NonASAP(NonASAPOp::Join {
+            kind: asap_types::ir::operator::arguments::JoinKind::Cross,
+            pred: asap_types::ir::Predicate(asap_types::ir::ScalarExpr::Literal(
+                asap_types::ir::scalar::ScalarValue::Boolean(true),
+            )),
+            left: flows,
+            right: flows,
+        }))
+        .unwrap();
+    assert_eq!(bound_by(&mut memo, vec![host], self_join), None);
+}
+
 /// A readout of a state grouped by a computed key or a time has no bound
 /// from the facts: over `latency` with 1000 series and 20 declared jobs,
 /// grouped by `date_trunc('minute', ts)` it returns one value per minute

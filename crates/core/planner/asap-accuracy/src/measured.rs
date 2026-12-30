@@ -225,15 +225,16 @@ impl MeasuredAccuracyEntry {
     }
 }
 
-/// Whether θ's theoretical guarantee for `statistic` can be deterministic
-/// (failure probability zero) under the data it requires: then a
-/// measurement never replaces it. Example: DDSketch's relative error α
-/// over values of one sign; a KLL's rank error always has a failure
-/// probability.
-fn has_deterministic_guarantee(
+/// Whether θ's theoretical guarantee for `statistic` is one no measurement
+/// replaces: it can be deterministic (failure probability zero) under the
+/// data it requires, as DDSketch's relative error α over values of one sign,
+/// or it is exact (error zero) over at most `max_distinct` distinct items, as
+/// an HLL's that keeps them all. A KLL's rank error is neither.
+fn has_deterministic_or_exact_guarantee(
     summary_type: &FieldDataType,
     parameters: &SketchParams,
     statistic: &SketchStatistic,
+    max_distinct: Option<u64>,
 ) -> bool {
     guarantee_before_failure_probability_check(
         summary_type,
@@ -241,9 +242,12 @@ fn has_deterministic_guarantee(
         statistic.kind(),
         1.0,
         Some(ValueSign::NonNegative),
-        None,
+        max_distinct,
     )
-    .is_some_and(|guarantee| guarantee.spec.failure_probability == ProbabilityExpr::Zero)
+    .is_some_and(|guarantee| {
+        guarantee.spec.failure_probability == ProbabilityExpr::Zero
+            || guarantee.spec.error.evaluate() == Some(0.0)
+    })
 }
 
 /// Loaders must call [`MeasuredSketchAccuracy::validate`] before handing a
@@ -258,7 +262,8 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
     /// (`max_distinct`, or an undeclared number), below its smallest
     /// recorded failure probability, at
     /// a failure probability that is not positive, and for a θ whose
-    /// theoretical guarantee can be deterministic (DDSketch).
+    /// theoretical guarantee can be deterministic (DDSketch) or is exact over
+    /// `max_distinct` items (HLL).
     fn measured_guarantee(
         &self,
         summary_type: &FieldDataType,
@@ -271,13 +276,13 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
             return None;
         }
         let metric = readout_error_metric(summary_type, statistic.kind())?;
-        // Look the entry up first: the deterministic-guarantee check below
+        // Look the entry up first: the check below
         // computes a theoretical guarantee, so it runs only for a θ that
         // has an entry.
         let entry = self
             .entry(parameters, statistic, metric)
             .filter(|entry| entry.covers(max_distinct))?;
-        if has_deterministic_guarantee(summary_type, parameters, statistic) {
+        if has_deterministic_or_exact_guarantee(summary_type, parameters, statistic, max_distinct) {
             return None;
         }
         let point = entry.point_at_most(failure_probability)?;
