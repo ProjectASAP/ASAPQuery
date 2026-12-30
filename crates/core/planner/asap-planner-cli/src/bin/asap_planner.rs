@@ -212,7 +212,7 @@ use serde_json::{json, Value};
 const USAGE: &str = "usage: asap_planner (--workload <file>)... \
 --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3 [--format text|json] [--verbose] [--out <file>] \
 [--sql-catalog-table <json>]... [--cost-inputs <file>] [--deployment-capabilities <file>] \
-[--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>] [--price-plan <file>] \
+[--measured-accuracy <file>]... [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>] [--price-plan <file>] \
 [--search-space-pruning <rule>=on|off]...";
 
 fn main() {
