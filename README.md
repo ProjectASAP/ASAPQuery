@@ -90,66 +90,6 @@ flowchart LR
 
 [Get started with drop-in deployment →](docs/user-guide/getting-started/drop-in-quickstart.md)
 
-### Run your first query
-
-This example finds the 99th-percentile latency of 10 services from 600,000
-samples. You need Python 3 and the
-[build requirements](docs/user-guide/getting-started/installation.md).
-
-**1. Build AsapDB**
-
-```sh
-git clone https://github.com/ProjectASAP/AsapDB.git
-cd AsapDB
-cargo build --release -p asapdb-server -p asapdb-cli
-export PATH="$PWD/target/release:$PATH"
-```
-
-**2. Register a query workload**
-
-[`workload.json`](docs/examples/first-query/workload.json) holds one PromQL
-query, `quantile_over_time(0.99, request_latency_ms[10m])`, and allows it a 1%
-rank error. Plan it, then start AsapDB with the plan:
-
-```sh
-asapdb-cli plan --workload docs/examples/first-query/workload.json --out plan.json
-asapdb-server --plan plan.json --workload docs/examples/first-query/workload.json \
-  --no-forward --no-view-persistence --stream-start-ms 1767225600000 &
-```
-
-**3. Load a sample dataset**
-
-```sh
-python3 docs/examples/first-query/generate.py > latency.csv
-asapdb-cli import --ingest-file latency.csv --ingest-metric-name request_latency_ms \
-  --ingest-value-col latency_ms --ingest-label-cols service \
-  --ingest-timestamp-col ts --ingest-file-advance-watermark
-```
-
-**4. Run the query and time it**
-
-```sh
-time asapdb-cli query 'quantile_over_time(0.99, request_latency_ms[10m])' --time 1767226200
-```
-
-```text
-execution: plan
-service    time          value
-service-0  1767226200.0  85.572
-service-1  1767226200.0  91.615
-service-2  1767226200.0  98.193
-...
-service-9  1767226200.0  213.77
-
-real    0m0.014s
-```
-
-Your values and time will differ slightly: the summaries are approximate, within
-the 1% rank error the workload allows.
-
-`execution: plan` means AsapDB answered from its summaries, without scanning the
-raw samples. Stop the server with `kill %1`.
-
 ## How It Works
 
 AsapDB automatically determines what information to maintain based on your query
