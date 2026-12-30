@@ -46,6 +46,9 @@ env:
   USE_CASES: ${{ inputs.use_cases || '3 4 5' }}
   TRIALS: ${{ inputs.trials || '3' }}
   MARGIN: ${{ inputs.margin || '0.10' }}
+  # ASAPBench refuses to measure while other programs use more than this share of the machine. Its own
+  # limit is 0.1, which one busy thread out of our machine's eight already exceeds.
+  MAX_CORE_BUSY: ${{ vars.BENCH_MAX_CORE_BUSY || '0.25' }}
   # ASAPBench's own setting is target-cpu=native, which is the wrong machine here.
   RUSTFLAGS: -C target-cpu=x86-64-v3
 
@@ -159,7 +162,7 @@ jobs:
             echo "::group::Use case $use_case, $arm"
             python3 scripts/use_cases/run_use_case_on_systems.py "$use_case" --arm "$arm" --trials "$TRIALS" \
               --candidate systems/asapdb.yaml --asapbench target/release/asapbench \
-              --runs-root "$RUNNER_TEMP/nightly/runs" --grafana-data "$RUNNER_TEMP/nightly/results" \
+              --max-core-busy "$MAX_CORE_BUSY" --runs-root "$RUNNER_TEMP/nightly/runs" --grafana-data "$RUNNER_TEMP/nightly/results" \
               2>&1 | tee "$RUNNER_TEMP/nightly/logs/use-case-$use_case.log" \
               || echo "::warning::use case $use_case stopped with an error"
             echo "::endgroup::"
