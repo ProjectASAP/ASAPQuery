@@ -1,7 +1,7 @@
 ---
 status: accepted
 area: docs
-tracking_issue: 1052
+tracking_issue: 1107
 ---
 
 # Organizing the docs
@@ -10,8 +10,8 @@ Audience: everyone who writes, reviews or looks for docs in this repository.
 
 This RFC says where each kind of doc lives, how a design is proposed and
 recorded, and which docs a code change must update. The discussion was in
-[#1052](https://github.com/ProjectASAP/AsapDB/issues/1052), which also tracks
-the implementation plan. You do not need to read it to follow this document.
+[#1052](https://github.com/ProjectASAP/AsapDB/issues/1052). You do
+not need to read it to follow this document.
 
 ## Problem
 
@@ -184,4 +184,4 @@ reviewer.
   from the ASAPPlanner repository, whose PR numbers can clash with this one's.
 
 The list of PRs is in
-[#1052](https://github.com/ProjectASAP/AsapDB/issues/1052#issuecomment-8231050660).
+[#1107](https://github.com/ProjectASAP/AsapDB/issues/1107).
