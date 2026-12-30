@@ -187,23 +187,6 @@ Bug reports, questions and pull requests are welcome:
 [open an issue](https://github.com/ProjectASAP/AsapDB/issues) or start with
 [build and test](docs/developer-guide/build-and-test.md).
 
-<details>
-<summary><b>Checks to run before you push</b></summary>
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-ulimit -n 65536   # the end-to-end tests open more files than the common default of 1024
-cargo test --workspace --locked
-scripts/public-api.sh   # needs a one-time scripts/public-api.sh --install
-```
-
-After an intended API change, `scripts/public-api.sh --update` rewrites the
-snapshots. The CI checks outside cargo are in
-[scripts/ci/README.md](scripts/ci/README.md).
-
-</details>
-
 ## Contact Us
 
 - **Questions and bug reports:** [open an issue](https://github.com/ProjectASAP/AsapDB/issues)
