@@ -34,6 +34,7 @@ pub use asap_planner::MaterializedView
 pub use asap_planner::MaterializedViewInputs
 pub use asap_planner::MaterializedViewRefresh
 pub use asap_planner::MeasuredOperationCosts
+pub use asap_planner::MeasuredSketchAccuracy
 pub use asap_planner::NodeCostSource
 pub use asap_planner::NotAssigned
 pub use asap_planner::OperatorCost
@@ -221,6 +222,7 @@ pub fn asap_planner::PlanningModels<'a>::builtin() -> asap_planner::PlanningMode
 pub fn asap_planner::PlanningModels<'a>::new(&'a dyn asap_accuracy::evidence::AccuracyEvidence) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_cost_inputs(self, &'a asap_cost::model::CostInputs) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_deployment_capabilities(self, &'a asap_types::deployment_capabilities::DeploymentCapabilities) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_evidence(self, &'a dyn asap_accuracy::evidence::AccuracyEvidence) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_free_variable_serving(self, asap_memo::free_variable_serving::FreeVariableServing) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_ignore_accuracy_guarantees(self, bool) -> Self
 pub struct asap_planner::PlanningReport
