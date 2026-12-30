@@ -74,6 +74,7 @@ pub struct asap_data_plane_server::planning::DeploymentInputs
 pub asap_data_plane_server::planning::DeploymentInputs::cost_inputs: asap_cost::model::CostInputs
 pub asap_data_plane_server::planning::DeploymentInputs::deployment_capabilities: asap_types::deployment_capabilities::DeploymentCapabilities
 pub asap_data_plane_server::planning::DeploymentInputs::ignore_accuracy_guarantees: bool
+pub asap_data_plane_server::planning::DeploymentInputs::measured_accuracy: asap_accuracy::measured::MeasuredSketchAccuracy
 pub asap_data_plane_server::planning::DeploymentInputs::sql_tables: alloc::vec::Vec<asap_data_plane_server::planning::SqlTable>
 impl core::default::Default for asap_data_plane_server::planning::DeploymentInputs
 pub fn asap_data_plane_server::planning::DeploymentInputs::default() -> Self
