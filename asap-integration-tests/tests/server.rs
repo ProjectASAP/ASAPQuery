@@ -7,6 +7,7 @@ use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
+use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::body::{Body, Bytes};
 use axum::extract::RawQuery;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
@@ -240,9 +241,12 @@ async fn forwarded_query_times_out() {
     }
     let url = serve(Router::new().route("/api/v1/query", get(slow))).await;
     let app = router(Arc::new(
-        DataPlane::new(common::plan_json("example1", true), url, 0)
+        DataPlane::new(common::plan_json("example1", true), url.clone(), 0)
             .unwrap()
-            .with_forward_timeout(Duration::from_millis(100)),
+            .with_prometheus_fallback(PrometheusHttpFallback::new(
+                &url,
+                Duration::from_millis(100),
+            )),
     ));
     let (status, _, body) = send(
         &app,

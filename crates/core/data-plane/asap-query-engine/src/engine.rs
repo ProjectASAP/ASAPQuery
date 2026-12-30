@@ -38,7 +38,7 @@ pub struct QueryOptions {
     /// How much longer than the plan's retention views are kept, which
     /// bounds how far back the result cache keeps answers.
     pub view_retention_margin_ms: u64,
-    /// Every answer must come from the plan (`--no-forward`): a plan with a
+    /// Every answer must come from the plan (no `query_fallback`): a plan with a
     /// query the engine cannot run is refused at install, and a query the
     /// plan does not answer is refused, not forwarded.
     pub no_forward: bool,
@@ -77,7 +77,7 @@ impl ExecutorQueryEngine {
 
     /// `plan`'s queries compiled, one run per task of its parallelism
     /// plan; refused when the tasks disagree with the DAG, and under
-    /// `--no-forward` when the engine cannot run one; nothing started.
+    /// `no_forward` when the engine cannot run one; nothing started.
     fn compile(&self, plan: &InstalledPlan) -> anyhow::Result<CompiledQueries> {
         let options = &self.options;
         let views = plan.plan.materialized_views()?;
@@ -113,7 +113,7 @@ impl ExecutorQueryEngine {
                 .map(|(query, reason)| format!("{query:?}: {reason}"))
                 .collect();
             anyhow::bail!(
-                "--no-forward refuses a plan with queries the data plane cannot run: {}",
+                "without a query_fallback, a plan with queries the data plane cannot run is refused: {}",
                 reasons.join("; ")
             );
         }
@@ -188,7 +188,7 @@ impl ExecutorQueryEngine {
 
     /// Whether [`Self::install`] would take `plan`, without starting
     /// anything: no plan installed yet, and its queries compile (and, under
-    /// `--no-forward`, the engine can run every one).
+    /// `no_forward`, the engine can run every one).
     pub(crate) fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
         self.refuse_a_second_plan()?;
         self.compile(plan)

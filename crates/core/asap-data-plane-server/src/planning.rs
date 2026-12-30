@@ -16,6 +16,7 @@ pub mod test_support;
 
 pub use summary::plan_summary;
 
+use anyhow::Context;
 use asap_executor::planner::ir::schema::{DataType, Field, Schema};
 use asap_executor::planner::workload::QueryLanguage;
 pub use asap_installed_plan::backend_capabilities;
@@ -143,6 +144,13 @@ fn write_json(value: &impl serde::Serialize, path: &Path) -> Result<(), PlanErro
         path: path.display().to_string(),
         message: e.to_string(),
     })
+}
+
+/// The JSON file at `path`, parsed as a `T`.
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
 /// Reads a plan written by [`save_plan`] and checks that it is valid and

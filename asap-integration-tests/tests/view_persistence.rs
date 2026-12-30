@@ -384,7 +384,7 @@ async fn a_restart_with_another_plan_file_is_still_a_restart() {
 /// A directory written before the started file existed is a restart when
 /// it holds view files, also when they are set aside at this start: a data
 /// plane without a declared stream start names its files by the plan alone,
-/// as before the file existed, and one upgraded with `--stream-start-ms`
+/// as before the file existed, and one upgraded with `stream_start_ms`
 /// names them differently. The window open at the stop is left missing,
 /// not taken as complete from the samples after the restart.
 #[tokio::test(flavor = "multi_thread")]

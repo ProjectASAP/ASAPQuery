@@ -1,4 +1,4 @@
-//! The precompute task pool (`--precompute-threads`): windows computed on
+//! The precompute task pool (`threads.precompute`): windows computed on
 //! several threads store the views one thread stores; a group's windows
 //! are stored in window order even when a later one finishes first; a
 //! window's run reads only committed views and raw data that does not

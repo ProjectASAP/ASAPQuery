@@ -138,16 +138,16 @@ fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
         .with_context(|| format!("syncing {}", dir.display()))
 }
 
-/// `flag`'s OTLP label options with collector-views `file`: the file's
+/// `setting`'s OTLP label options with collector-views `file`: the file's
 /// promoted resource attributes, which the collector labels its states'
-/// series by, so raw samples are labelled alike. `Err` when `flag` names
+/// series by, so raw samples are labelled alike. `Err` when `setting` names
 /// other attributes (in any order); none means the file's.
 pub fn otlp_label_options(
-    flag: asap_ingest_otlp::LabelOptions,
+    setting: asap_ingest_otlp::LabelOptions,
     file: &CollectorViewsFile,
 ) -> Result<asap_ingest_otlp::LabelOptions, String> {
     let promoted = &file.promote_resource_attributes;
-    let named = &flag.promote_resource_attributes;
+    let named = &setting.promote_resource_attributes;
     let set = |names: &[String]| {
         names
             .iter()
@@ -156,8 +156,8 @@ pub fn otlp_label_options(
     };
     if !named.is_empty() && set(named) != set(promoted) {
         return Err(format!(
-            "--otlp-promote-resource-attributes {named:?} differs from the collector-views \
-             file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
+            "the `otlp` data source's promote_resource_attributes {named:?} differs from the \
+             collector-views file's {promoted:?}: leave the setting out or make it equal"
         ));
     }
     Ok(asap_ingest_otlp::LabelOptions {

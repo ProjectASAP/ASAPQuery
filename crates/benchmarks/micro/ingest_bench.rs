@@ -137,8 +137,7 @@ async fn main() {
             ),
         },
         precompute_mode: std::env::var("PRECOMPUTE_MODE").map_or(PrecomputeMode::Window, |mode| {
-            <PrecomputeMode as clap::ValueEnum>::from_str(&mode, false)
-                .unwrap_or_else(|error| panic!("PRECOMPUTE_MODE: {error}"))
+            serde_yaml::from_str(&mode).unwrap_or_else(|error| panic!("PRECOMPUTE_MODE: {error}"))
         }),
         precompute_threads: std::env::var("PRECOMPUTE_THREADS")
             .ok()

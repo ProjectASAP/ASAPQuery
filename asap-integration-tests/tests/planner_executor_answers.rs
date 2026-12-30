@@ -8,7 +8,7 @@
 //! gauge declared non-negative.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
-//! `--no-forward` (every answer computed from the plan), writes the samples
+//! `no_forward` (every answer computed from the plan), writes the samples
 //! by Remote Write, closes the panes with the event-time barrier, and
 //! checks the answers against the exact ones, as the Planner's own runtime
 //! tests do.
@@ -58,7 +58,7 @@ fn plan_without_raw_samples(
         .0
 }
 
-/// A data plane running `plan` with `--no-forward`, its windows refreshed
+/// A data plane running `plan` with `no_forward`, its windows refreshed
 /// from `points` written by Remote Write, one request per second, and
 /// closed by the barrier at `EVALUATION_MS`.
 async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, Arc<DataPlane>) {

@@ -1,4 +1,4 @@
-//! `--no-forward`: every answer is computed from the plan. A query the plan
+//! `no_forward`: every answer is computed from the plan. A query the plan
 //! cannot answer gets an error with the reason, and Prometheus receives no
 //! query for it.
 
@@ -125,6 +125,9 @@ fn refuses_to_install_a_plan_with_a_query_it_cannot_run() {
     let error = DataPlane::with_options(plan_json.clone(), "http://unused".into(), options(true))
         .err()
         .expect("refused");
-    assert!(error.to_string().contains("--no-forward"), "{error}");
+    assert!(
+        error.to_string().contains("without a query_fallback"),
+        "{error}"
+    );
     assert!(DataPlane::with_options(plan_json, "http://unused".into(), options(false)).is_ok());
 }

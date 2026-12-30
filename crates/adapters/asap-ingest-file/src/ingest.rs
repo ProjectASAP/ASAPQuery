@@ -1,4 +1,4 @@
-//! A file ingested into the installed ingest engine (`--ingest-file`), the
+//! A file ingested into the installed ingest engine (the `file` data source), the
 //! file adapter's counterpart of an ingest route.
 
 use std::time::Duration;

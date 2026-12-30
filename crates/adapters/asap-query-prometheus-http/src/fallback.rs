@@ -41,23 +41,9 @@ impl PrometheusHttpFallback {
     /// A client of the server at `base_url`, each request bounded by
     /// `timeout`, from sending it to reading the whole response.
     pub fn new(base_url: &str, timeout: Duration) -> Self {
-        Self::with_client(base_url, client(timeout))
-    }
-
-    /// The same client, sending to `base_url` instead.
-    pub fn with_base_url(self, base_url: &str) -> Self {
-        Self::with_client(base_url, self.client)
-    }
-
-    /// The same server, each request bounded by `timeout` instead.
-    pub fn with_timeout(self, timeout: Duration) -> Self {
-        Self::with_client(&self.base_url, client(timeout))
-    }
-
-    fn with_client(base_url: &str, client: reqwest::Client) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
-            client,
+            client: client(timeout),
         }
     }
 

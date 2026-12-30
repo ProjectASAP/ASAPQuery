@@ -10,7 +10,7 @@
 //!
 //! Each workload is planned by the control plane twice, for a deployment
 //! that keeps raw samples and for one that does not. The data plane
-//! installs the plan with `--no-forward`, takes the samples by Remote
+//! installs the plan with `no_forward`, takes the samples by Remote
 //! Write, closes the windows with the event-time barrier and answers each
 //! query over HTTP. The reference runs the same plan in process as the
 //! Planner's runtime tests do: every raw sample in an `InMemoryDataStore`,
@@ -264,7 +264,7 @@ impl Drop for DataPlaneUnderTest {
     }
 }
 
-/// The data plane running `plan` with `--no-forward`, fed `points` by
+/// The data plane running `plan` with `no_forward`, fed `points` by
 /// Remote Write (one request per minute of event time) from `start_ms`,
 /// with the barrier at the evaluation time, its result cache on or off,
 /// and its view windows kept as `views` says.
@@ -1558,7 +1558,7 @@ async fn a_planned_window_is_open_at_its_start_and_closed_at_its_end() {
 /// absolute bound on the time column next to a trailing window does not
 /// plan yet, ProjectASAP/ASAPPlanner#1648) matches only a request with
 /// that time; a request for a format other than TabSeparated is not
-/// answered from the plan. The data plane runs with `--no-forward`, so
+/// answered from the plan. The data plane runs with `no_forward`, so
 /// either is refused (501, the reason as text).
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {

@@ -511,7 +511,7 @@ async fn otlp_resource_attributes_give_job_and_instance() {
 }
 
 /// A raw-only data plane (no collector-views file) given
-/// `--otlp-promote-resource-attributes deployment.environment` labels each
+/// `promote_resource_attributes: [deployment.environment]` labels each
 /// series of a resource with it, as Prometheus' `promote_resource_attributes`
 /// does: the planned query sums by it.
 #[tokio::test(flavor = "multi_thread")]
@@ -526,7 +526,7 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
         ..Default::default()
     });
     let options =
-        asap_ingest_otlp::LabelOptions::from_flag(&[" deployment.environment ".to_string()]);
+        asap_ingest_otlp::LabelOptions::from_setting(&[" deployment.environment ".to_string()]);
     let state = Arc::new(
         DataPlane::with_options(
             common::one_query_plan_json(query, SERIES, json!({})),

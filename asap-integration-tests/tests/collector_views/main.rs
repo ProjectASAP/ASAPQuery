@@ -1916,7 +1916,7 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     let promotes = |flag: &[&str]| {
         let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
         asap_data_plane_server::collector_views_file::otlp_label_options(
-            asap_ingest_otlp::LabelOptions::from_flag(&flag),
+            asap_ingest_otlp::LabelOptions::from_setting(&flag),
             &file,
         )
     };
@@ -1933,7 +1933,7 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     ] {
         let error = promotes(flag).unwrap_err().to_string();
         assert!(
-            error.contains("--otlp-promote-resource-attributes")
+            error.contains("promote_resource_attributes")
                 && error.contains("promote_resource_attributes"),
             "{flag:?}: {error}"
         );

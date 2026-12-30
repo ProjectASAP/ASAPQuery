@@ -465,7 +465,7 @@ pub struct Metrics {
     pub precompute_windows: Vec<WindowLatency>,
     /// Wall time the precompute threads spent computing windows.
     pub precompute_busy_ns: AtomicU64,
-    /// Threads computing windows (`--precompute-threads`).
+    /// Threads computing windows (`threads.precompute`).
     pub precompute_threads: AtomicU64,
     /// The watermark, `i64::MIN` before the first.
     pub watermark_ms: AtomicI64,

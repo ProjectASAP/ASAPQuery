@@ -11,12 +11,11 @@ mod explain;
 mod plan;
 mod query;
 mod serve;
+mod server_args;
 mod status;
 
-use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::Context;
 use clap::{Parser, Subcommand};
 
 /// jemalloc, for `serve`: Remote Write decoding and query runs allocate many
@@ -61,20 +60,18 @@ enum Command {
     Query(query::QueryArgs),
 }
 
-/// The JSON file at `path`, parsed as a `T`.
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
-
 /// Exits 1 with the command's error, 2 (clap) on a usage error; `status`
 /// has a code per state.
 fn main() -> anyhow::Result<ExitCode> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    // The server's log is its output; any other command prints a result.
+    if !matches!(command, Command::Serve(_)) {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(std::io::stderr)
+            .init();
+    }
+    match command {
         Command::Serve(args) => serve::run(&args)?,
         Command::Check(args) => check::run(&args)?,
         Command::Plan(args) => plan::run(&args)?,
@@ -162,6 +159,29 @@ mod tests {
                 "{more:?}"
             );
         }
+    }
+
+    /// `serve` takes exactly one of a workload and a plan, `check` at least
+    /// one file.
+    #[test]
+    fn serve_and_check_need_their_inputs() {
+        assert_eq!(refusal(&["serve"]), ErrorKind::MissingRequiredArgument);
+        let both = ["--workload", "w.json", "--plan", "p.json"];
+        for command in ["serve", "check"] {
+            assert_eq!(
+                refusal(&[&[command], &both[..]].concat()),
+                ErrorKind::ArgumentConflict
+            );
+        }
+        assert_eq!(
+            refusal(&["check", "--set", "threads.ingest=1"]),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert!(parse(&["check", "--config", "asapdb.yaml"]).is_ok());
+        assert_eq!(
+            refusal(&["check", "--config", "asapdb.yaml", "--set", "threads"]),
+            ErrorKind::ValueValidation
+        );
     }
 
     /// A range query needs its start, end and step, and has no `--time`.

@@ -1,36 +1,26 @@
-//! `asapdb check`: whether the server starts with a command line, offline.
+//! `asapdb check`: whether the files and settings a server would start from
+//! are valid.
 
-use asap_data_plane_server::server_args::ServerArgs;
-use asap_data_plane_server::startup::check;
+use clap::ArgGroup;
 
-/// Check, without starting a server, whether `asapdb serve` starts with
-/// these flags: the server's own flags, so its exact command line works
-/// here. Runs the server's startup up to binding its ports (the flags'
-/// conflicts, the listen addresses parsed, the `--ingest-file` options and
-/// the file's header and first row, the plan and its workload, the
-/// collector-views file and the ones saved in `--view-dir`, the view
-/// directory, the install into both engines with the parallelism plan and
-/// the dry run under `--run-memory-limit-bytes`), and exits non-zero with
-/// the server's message when it would stop. It does not bind ports, contact
-/// Prometheus, ClickHouse or the raw store, write the view directory, or
-/// read `--ingest-file` past its first row.
+use crate::server_args::ServerArgs;
+
+/// Check that a configuration, a workload or a plan can be parsed and is
+/// valid, with the flags of `asapdb serve`. It does not plan, start the
+/// engine, open the data directory or a `file` source, or contact another
+/// server, so `serve` can still fail, for example when planning fails.
 #[derive(clap::Args, Debug)]
+#[command(group(
+    ArgGroup::new("checked").args(["workload", "plan", "config"]).required(true).multiple(true)
+))]
 pub struct CheckArgs {
     #[command(flatten)]
-    pub server: ServerArgs,
+    server: ServerArgs,
 }
 
-/// `asapdb check`: runs the server's startup and prints the plan it
-/// installed; the server's error when it would stop.
+/// `asapdb check`: `Err` with what is wrong.
 pub fn run(args: &CheckArgs) -> anyhow::Result<()> {
-    let checked = check(&args.server)?;
-    println!(
-        "ok: the server starts with plan {} ({} queries)",
-        checked.plan_id,
-        checked.queries.len()
-    );
-    for query in &checked.queries {
-        println!("  {query}");
-    }
+    args.server.check(args.server.settings()?)?;
+    println!("ok");
     Ok(())
 }

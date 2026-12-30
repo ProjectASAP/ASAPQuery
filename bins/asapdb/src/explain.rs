@@ -4,16 +4,19 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use asap_data_plane_server::engine::ServerThreads;
+use asap_data_plane_server::engine::{PrecomputeMode, ServerThreads};
 use asap_data_plane_server::planning::load_plan;
 use asap_planner::{parallelism_view, plan_parallelism, ParallelismInputs};
 use clap::ValueEnum;
+
+use crate::server_args::SettingsArgs;
 
 /// Print how the engines run a plan: each task (node parallelism), its
 /// data parallelism, merge points and build timing, as text, a text
 /// timeline (the tasks on their threads over schematic time), JSON
 /// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
-/// Without thread flags, the server's defaults on `--cores` cores.
+/// The threads are those of the `threads` settings, or the server's defaults
+/// on `--cores` cores.
 #[derive(clap::Args, Debug)]
 pub struct ExplainArgs {
     /// The plan file (`asapdb plan --out`).
@@ -21,29 +24,10 @@ pub struct ExplainArgs {
     pub plan: PathBuf,
     /// The cores the server's default thread counts are taken from
     /// (default: this host's).
-    #[arg(long, help_heading = "Threads")]
+    #[arg(long, help_heading = "Settings")]
     pub cores: Option<u32>,
-    /// Ingest shards (the server's `--ingest-threads`; default a quarter of
-    /// the cores, at least 1).
-    #[arg(long, help_heading = "Threads")]
-    pub shards: Option<u32>,
-    /// Close-time workers (the server's `--precompute-threads`; default a
-    /// quarter of the cores, 1 to 4).
-    #[arg(long, help_heading = "Threads")]
-    pub close_time_workers: Option<u32>,
-    /// Query workers (the server's `--query-threads`; default one per core).
-    #[arg(long, help_heading = "Threads")]
-    pub query_workers: Option<u32>,
-    /// Whether a task may be built as samples arrive (the server's
-    /// `--precompute-mode push`, its default); `false` builds every task
-    /// when its window closes.
-    #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true",
-        action = clap::ArgAction::Set, help_heading = "Threads")]
-    pub build_as_samples_arrive: bool,
-    /// Compute a query-time OneEvaluation node in every query's run (the
-    /// server's `--no-shared-results`).
-    #[arg(long, help_heading = "Threads")]
-    pub no_shared_results: bool,
+    #[command(flatten)]
+    pub settings: SettingsArgs,
     /// Output format.
     #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
     pub format: ViewFormat,
@@ -73,18 +57,18 @@ pub fn run(args: &ExplainArgs) -> anyhow::Result<()> {
     let cores = args.cores.unwrap_or_else(|| {
         std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
     });
-    // The server's default pools on `cores`, under the thread flags given.
+    // The server's default pools on `cores`, under the settings given.
     let defaults = ServerThreads::defaults_for_cores(cores);
+    let settings = args.settings.settings()?;
+    settings.validate()?;
+    let threads = &settings.threads;
     let inputs = ParallelismInputs {
-        ingest_shards: args.shards.unwrap_or(defaults.ingest).max(1),
-        close_time_workers: args
-            .close_time_workers
-            .unwrap_or(defaults.close_time)
-            .max(1),
-        build_as_samples_arrive: args.build_as_samples_arrive,
+        ingest_shards: threads.ingest.unwrap_or(defaults.ingest).max(1),
+        close_time_workers: threads.precompute.unwrap_or(defaults.close_time).max(1),
+        build_as_samples_arrive: settings.precompute.mode == PrecomputeMode::Push,
         source_views: Default::default(),
-        query_workers: args.query_workers.unwrap_or(defaults.query).max(1),
-        share_one_evaluation_results: !args.no_shared_results,
+        query_workers: threads.query.unwrap_or(defaults.query).max(1),
+        share_one_evaluation_results: settings.query.shared_results,
     };
     let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
     let text = match args.format {

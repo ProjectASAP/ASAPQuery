@@ -1,6 +1,6 @@
 //! `GET`/`POST /api/v1/query` and `/api/v1/query_range`: a planned query
 //! answered by the query engine, anything else forwarded to the Prometheus
-//! server ([`PrometheusHttpFallback`]), or refused under `--no-forward`.
+//! server ([`PrometheusHttpFallback`]), or refused without one.
 
 use std::sync::Arc;
 
@@ -22,16 +22,24 @@ use crate::{InstantQuery, RangeQuery};
 /// server that answers what it does not.
 struct QueryState {
     query_engine: Arc<QueryEngine>,
-    fallback: PrometheusHttpFallback,
+    /// `None`: a query the plan does not answer is refused.
+    fallback: Option<PrometheusHttpFallback>,
 }
 
-/// The Prometheus query routes over `query_engine`, forwarding to
-/// `fallback`. With `proxy_other_paths` (forward mode), any path no route
+impl QueryState {
+    /// Whether every query the plan does not answer is refused.
+    fn refuses(&self) -> bool {
+        self.fallback.is_none() || self.query_engine.no_forward()
+    }
+}
+
+/// The Prometheus query routes over `query_engine`, forwarding what the plan
+/// does not answer to `fallback`, or refusing it without one. With `proxy_other_paths` (forward mode), any path no route
 /// of the merged router serves (labels, series, metadata, the raw store's
 /// UI) is proxied to `fallback` too.
 pub fn router(
     query_engine: Arc<QueryEngine>,
-    fallback: PrometheusHttpFallback,
+    fallback: Option<PrometheusHttpFallback>,
     proxy_other_paths: bool,
 ) -> Router {
     let router = Router::new()
@@ -70,7 +78,7 @@ async fn query(
 ) -> Response {
     let instant = match InstantQuery::parse(query.as_deref(), &body) {
         Ok(Some(instant)) => instant,
-        Ok(None) if state.query_engine.no_forward() => {
+        Ok(None) if state.refuses() => {
             return not_answered(
                 "the request has no query parameter, or names Prometheus' min or max time",
             );
@@ -96,7 +104,11 @@ async fn query(
         }
         Err(reason) => reason,
     };
-    match state.query_engine.fallback(reason, &instant.query, true) {
+    let can_forward = state.fallback.is_some();
+    match state
+        .query_engine
+        .fallback(reason, &instant.query, can_forward)
+    {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -119,7 +131,7 @@ async fn query_range(
 ) -> Response {
     let range = match RangeQuery::parse(query.as_deref(), &body) {
         Ok(Some(range)) => range,
-        Ok(None) if state.query_engine.no_forward() => {
+        Ok(None) if state.refuses() => {
             return not_answered(
                 "the request lacks query, start, end or step, or names Prometheus' min or max time",
             );
@@ -147,7 +159,11 @@ async fn query_range(
         }
         Err(reason) => reason,
     };
-    match state.query_engine.fallback(reason, &range.query, true) {
+    let can_forward = state.fallback.is_some();
+    match state
+        .query_engine
+        .fallback(reason, &range.query, can_forward)
+    {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -193,7 +209,7 @@ async fn answer_range(
     .map_err(|error| failed(format!("building the range response: {error}")))?
 }
 
-/// With `--no-forward`, the answer to a query the plan does not answer: a
+/// Without a server to forward to, the answer to a query the plan does not answer: a
 /// Prometheus `execution` error (422) with `reason`, the reason a
 /// forwarded query's `x-asap-forward-reason` would carry, and
 /// `x-asap-execution: refused`. Prometheus receives no query.
@@ -231,11 +247,10 @@ async fn forward_path(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Response {
-    let upstream = match state
-        .fallback
-        .forward(method, path, query, headers, body)
-        .await
-    {
+    let Some(fallback) = &state.fallback else {
+        return not_answered("there is no server to forward the request to");
+    };
+    let upstream = match fallback.forward(method, path, query, headers, body).await {
         Ok(upstream) => upstream,
         Err(error) => return (StatusCode::BAD_GATEWAY, error.message).into_response(),
     };

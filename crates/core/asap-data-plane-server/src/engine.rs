@@ -27,17 +27,19 @@ use asap_storage_engine::{
 use crate::installer::PlanInstaller;
 
 /// Whether the views of a closed refresh window may be built as samples
-/// arrive (docs/design/parallel-precompute.md): the server's
-/// `--precompute-mode`, an input of the parallelism plan
-/// ([`ParallelismInputs::build_as_samples_arrive`]). The `asapdb serve`
-/// binary defaults to `Push`, the faster for a running server. The library
+/// arrive (docs/design/parallel-precompute.md): the setting
+/// `precompute.mode`, an input of the parallelism plan
+/// ([`ParallelismInputs::build_as_samples_arrive`]). A server's settings
+/// default to `Push`, the faster for a running server. The library
 /// default stays `Window`: it is the reference every test of building as
 /// samples arrive compares against, so tests and other callers get it
 /// unless they ask for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
 pub enum PrecomputeMode {
     /// Every task is built when its window closes, from the raw samples the
-    /// shards buffered for it (`--precompute-mode=window`).
+    /// shards buffered for it.
     #[default]
     Window,
     /// A task the parallelism plan allows is built as samples arrive: each
@@ -48,16 +50,16 @@ pub enum PrecomputeMode {
 }
 
 /// The server's default thread pools on a host with `cores` cores, used
-/// when no thread flag is given (and by `asapdb explain`): a quarter
+/// for the `threads` settings left out (and by `asapdb explain`): a quarter
 /// of the cores (at least 1) for ingest shards, a quarter (1 to 4) for
 /// close-time workers, one query worker per core. 16 cores: 4, 4 and 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServerThreads {
-    /// Ingest shard threads (`--ingest-threads`).
+    /// Ingest shard threads (`threads.ingest`).
     pub ingest: u32,
-    /// Threads building tasks when their window closes (`--precompute-threads`).
+    /// Threads building tasks when their window closes (`threads.precompute`).
     pub close_time: u32,
-    /// Query worker threads (`--query-threads`).
+    /// Query worker threads (`threads.query`).
     pub query: u32,
 }
 
@@ -117,7 +119,7 @@ pub struct EngineOptions {
     pub persist_delay_ms: u64,
     /// Every answer must be computed from the plan: a plan with a query the
     /// query engine cannot run is refused at install, and the data plane
-    /// never forwards a query to Prometheus (`--no-forward`).
+    /// never forwards a query to another database (no `query_fallback`).
     pub no_forward: bool,
     /// The most bytes one ingestion or query run may hold
     /// (`asap_executor::runtime::Limits::max_bytes`).
@@ -232,7 +234,7 @@ pub(crate) const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        // The pool sizes `asapdb explain` assumes without thread flags.
+        // The pool sizes `asapdb explain` assumes without `threads` settings.
         let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
         let pools = ServerThreads::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
         Self {
@@ -761,7 +763,7 @@ mod query_engine_tests {
         );
     }
 
-    /// Under `--no-forward`, a plan with a query the engine cannot run is
+    /// Under `no_forward`, a plan with a query the engine cannot run is
     /// refused before the ingest engine starts: its view directory gets no
     /// start marker and no other plan's segment is set aside.
     #[test]

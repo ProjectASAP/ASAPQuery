@@ -6,13 +6,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_data_plane_server::planning::{
-    load_plan, plan_summary, plan_workload, save_plan, save_report, DeploymentInputs,
+    load_plan, plan_summary, plan_workload, save_plan, save_report,
 };
-use asap_planner::{
-    assign_to_source, InstallablePlan, PlanningWorkload, SourceAssignment, SourceCapabilities,
-};
+use asap_data_plane_server::startup::{check, InputFiles};
+use asap_planner::{assign_to_source, InstallablePlan, SourceAssignment, SourceCapabilities};
 
-use crate::read_json;
+use crate::server_args::SettingsArgs;
 
 /// Plan a workload and print a summary: the views the server would keep, how
 /// it would answer each query, the predicted cost, and what the planner had
@@ -22,7 +21,8 @@ use crate::read_json;
 /// (`--from-plan`).
 #[derive(clap::Args, Debug)]
 pub struct PlanArgs {
-    /// Planner `PlanningWorkload` (JSON).
+    /// The workload file (JSON): the queries to answer and what is known
+    /// about the data.
     #[arg(long, required_unless_present = "from_plan", help_heading = "Inputs")]
     pub workload: Option<PathBuf>,
     /// A plan this command wrote before, in place of planning `--workload`:
@@ -31,7 +31,7 @@ pub struct PlanArgs {
         long,
         requires = "collector_capabilities",
         conflicts_with_all = [
-            "workload", "out", "report", "deployment_capabilities", "cost_inputs",
+            "workload", "out", "report", "config", "set", "deployment_capabilities", "cost_inputs",
             "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
         ], help_heading = "Inputs")]
     pub from_plan: Option<PathBuf>,
@@ -56,28 +56,23 @@ pub struct PlanArgs {
         help_heading = "Collector"
     )]
     pub otlp_promote_resource_attributes: Vec<String>,
-    /// Planner `DeploymentCapabilities` (JSON); defaults to what this
-    /// backend's data plane executes and keeps.
-    #[arg(long, help_heading = "Planning")]
+    #[command(flatten)]
+    pub settings: SettingsArgs,
+    /// The deployment capabilities (`planning.deployment_capabilities`).
+    #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub deployment_capabilities: Option<PathBuf>,
-    /// Planner `CostInputs` (JSON): Stage 3's cost model, resource speed
-    /// and measured operation costs; an omitted field takes the Planner's
-    /// default.
-    #[arg(long, help_heading = "Planning")]
+    /// The cost inputs (`planning.cost_inputs`).
+    #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub cost_inputs: Option<PathBuf>,
-    /// Planner `MeasuredOperationCosts` (JSON) that Stage 3 costs operators
-    /// from, in place of the cost inputs' table; by default every node is
-    /// costed from the Planner's formulas.
-    #[arg(long, help_heading = "Planning")]
+    /// The measured cost of each operation
+    /// (`planning.measured_operation_costs`).
+    #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub measured_operation_costs: Option<PathBuf>,
-    /// Accept every query output regardless of its accuracy guarantee:
-    /// candidates are compared on cost alone; executability checks still
-    /// apply.
-    #[arg(long, help_heading = "Planning")]
+    /// Compare plans on cost alone (`planning.ignore_accuracy_guarantees`).
+    #[arg(long, help_heading = "Settings")]
     pub ignore_accuracy_guarantees: bool,
-    /// The tables a SQL workload reads (JSON): a list of `{"name",
-    /// "time_column", "label_columns"}`, each a stored metric's samples.
-    #[arg(long, help_heading = "Inputs")]
+    /// The tables a SQL workload reads (`planning.sql_tables`).
+    #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub sql_tables: Option<PathBuf>,
     /// Where to write the plan, which `asapdb serve --plan` runs.
     #[arg(short, long, help_heading = "Outputs")]
@@ -137,32 +132,32 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
 /// Plans `workload` as the arguments say, prints the plan's summary and
 /// writes the files asked for.
 fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
-    let workload: PlanningWorkload = read_json(workload)?;
-    let mut inputs = DeploymentInputs::default();
-    if let Some(path) = &args.deployment_capabilities {
-        // The file's fields over this backend's own capabilities: a field it
-        // leaves out keeps the backend's value, not the Planner's default.
-        let mut capabilities =
-            serde_json::to_value(asap_data_plane_server::planning::backend_capabilities())?;
-        let given: serde_json::Value = read_json(path)?;
-        if let (Some(capabilities), Some(given)) = (capabilities.as_object_mut(), given.as_object())
-        {
-            capabilities.extend(given.clone());
+    let mut settings = args.settings.settings()?;
+    let planning = &mut settings.planning;
+    for (setting, flag) in [
+        (
+            &mut planning.deployment_capabilities,
+            &args.deployment_capabilities,
+        ),
+        (&mut planning.cost_inputs, &args.cost_inputs),
+        (
+            &mut planning.measured_operation_costs,
+            &args.measured_operation_costs,
+        ),
+        (&mut planning.sql_tables, &args.sql_tables),
+    ] {
+        if flag.is_some() {
+            setting.clone_from(flag);
         }
-        inputs.deployment_capabilities = serde_json::from_value(capabilities)
-            .with_context(|| format!("parsing {}", path.display()))?;
     }
-    if let Some(path) = &args.cost_inputs {
-        inputs.cost_inputs = read_json(path)?;
-    }
-    if let Some(path) = &args.measured_operation_costs {
-        inputs.cost_inputs.measured_operation_costs = read_json(path)?;
-    }
-    inputs.ignore_accuracy_guarantees = args.ignore_accuracy_guarantees;
-    if let Some(path) = &args.sql_tables {
-        inputs.sql_tables = read_json(path)?;
-    }
-    let (plan, report) = plan_workload(&workload, &inputs)?;
+    planning.ignore_accuracy_guarantees |= args.ignore_accuracy_guarantees;
+    let files = InputFiles {
+        workload: Some(workload.to_owned()),
+        ..InputFiles::default()
+    };
+    let inputs = check(settings, files)?;
+    let workload = inputs.workload.expect("a workload file was given");
+    let (plan, report) = plan_workload(&workload, &inputs.deployment)?;
     print!("{}", plan_summary(&plan, &report)?);
     if let Some(out) = &args.out {
         save_plan(&plan, out)?;

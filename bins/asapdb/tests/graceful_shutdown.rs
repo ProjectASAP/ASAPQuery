@@ -12,13 +12,13 @@ use serde_json::{json, Value};
 
 const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";
 
-/// The binary serving `plan` on `port` over the views in `view_dir`, the
+/// The binary serving `plan` on `port` over the data in `data_dir`, the
 /// stream starting at `stream_start_s`, each window's write delayed by
 /// `persist_delay_ms`, the shutdown taking at most `shutdown_timeout_s`;
 /// its log goes to `log`.
 fn start(
     plan: &Path,
-    view_dir: &Path,
+    data_dir: &Path,
     port: u16,
     stream_start_s: i64,
     persist_delay_ms: u64,
@@ -28,15 +28,18 @@ fn start(
     Command::new(env!("CARGO_BIN_EXE_asapdb"))
         .args(["serve", "--plan"])
         .arg(plan)
-        .arg("--view-dir")
-        .arg(view_dir)
+        .arg("--data-dir")
+        .arg(data_dir)
         .args(["--listen", &format!("127.0.0.1:{port}")])
-        .args(["--no-forward", "--allowed-lateness-ms", "0"])
-        .args(["--stream-start-ms", &(stream_start_s * 1000).to_string()])
-        .args(["--persist-threads", "1"])
         .args([
-            "--shutdown-timeout-seconds",
-            &shutdown_timeout_s.to_string(),
+            "--set".into(),
+            "ingest.allowed_lateness_ms=0".into(),
+            "--set".into(),
+            format!("ingest.stream_start_ms={}", stream_start_s * 1000),
+            "--set".into(),
+            "threads.persist=1".into(),
+            "--set".into(),
+            format!("shutdown_timeout_seconds={shutdown_timeout_s}"),
         ])
         .env("ASAP_TEST_PERSIST_DELAY_MS", persist_delay_ms.to_string())
         .env("RUST_LOG", "info")
@@ -190,13 +193,13 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
     }
 }
 
-/// A plan file, view directory and log under a fresh directory for
+/// A plan file, data directory and log under a fresh directory for
 /// `test`, and the start of a stream near the wall clock (so no sample is
 /// too old or too far ahead; windows are 10 s wide).
 struct Setup {
     dir: PathBuf,
     plan: PathBuf,
-    view_dir: PathBuf,
+    data_dir: PathBuf,
     start_s: i64,
 }
 
@@ -211,7 +214,7 @@ fn setup(test: &str) -> Setup {
         .unwrap()
         .as_secs() as i64;
     Setup {
-        view_dir: dir.join("views"),
+        data_dir: dir.join("data"),
         dir,
         plan,
         start_s: now_s / 10 * 10 - 120,
@@ -250,13 +253,13 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
     let Setup {
         dir,
         plan,
-        view_dir,
+        data_dir,
         start_s,
     } = setup("graceful-shutdown");
     let log = dir.join("log");
     let client = reqwest::Client::new();
     let port = free_port();
-    let mut server = start(&plan, &view_dir, port, start_s, 400, 30, &log);
+    let mut server = start(&plan, &data_dir, port, start_s, 400, 30, &log);
     wait_ready(&client, port).await;
     let before = write_and_answer(&client, port, start_s).await;
 
@@ -283,7 +286,7 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
     );
 
     let port = free_port();
-    let mut server = start(&plan, &view_dir, port, start_s, 0, 30, &dir.join("log2"));
+    let mut server = start(&plan, &data_dir, port, start_s, 0, 30, &dir.join("log2"));
     wait_ready(&client, port).await;
     let (status, after) = query(&client, port, start_s + 60).await;
     server.kill().unwrap();
@@ -301,14 +304,14 @@ async fn sigterm_past_the_shutdown_timeout_exits_1() {
     let Setup {
         dir,
         plan,
-        view_dir,
+        data_dir,
         start_s,
     } = setup("shutdown-timeout");
     let log = dir.join("log");
     let client = reqwest::Client::new();
     let port = free_port();
     // Each window's write takes 3 s; the shutdown may take 1 s.
-    let mut server = start(&plan, &view_dir, port, start_s, 3_000, 1, &log);
+    let mut server = start(&plan, &data_dir, port, start_s, 3_000, 1, &log);
     wait_ready(&client, port).await;
     write_and_answer(&client, port, start_s).await;
 

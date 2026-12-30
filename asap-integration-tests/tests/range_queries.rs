@@ -108,7 +108,7 @@ async fn a_planned_range_query_answers_as_its_steps_do() {
     }
 }
 
-/// With `--no-forward`, an unplanned range query is refused with the
+/// With `no_forward`, an unplanned range query is refused with the
 /// reason, as an instant one is.
 #[tokio::test]
 async fn refuses_an_unplanned_range_query() {

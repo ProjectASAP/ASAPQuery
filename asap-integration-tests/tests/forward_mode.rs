@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
-use asap_data_plane_server::{router, DataPlane};
+use asap_data_plane_server::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
 use asap_ingest_engine::RawForwardOptions;
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
@@ -73,7 +73,9 @@ fn data_plane(raw_store: Option<RawForwardOptions>) -> (Router, Arc<DataPlane>) 
     let state =
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options()).unwrap();
     let state = match raw_store {
-        Some(options) => state.with_raw_forward(options).unwrap(),
+        Some(options) => state
+            .with_raw_forward(options, DEFAULT_FORWARD_TIMEOUT)
+            .unwrap(),
         None => state,
     };
     let state = Arc::new(state);
@@ -491,7 +493,7 @@ async fn rejected_bodies_are_dropped_and_counted() {
     );
 }
 
-/// F8. Forward mode proxies unplanned queries, which `--no-forward` refuses:
+/// F8. Forward mode proxies unplanned queries, which `no_forward` refuses:
 /// the two cannot be combined.
 #[tokio::test(flavor = "multi_thread")]
 async fn forward_mode_refuses_no_forward() {
@@ -504,11 +506,12 @@ async fn forward_mode_refuses_no_forward() {
         },
     )
     .unwrap();
-    let error = match state.with_raw_forward(forward_to("http://127.0.0.1:1")) {
-        Ok(_) => panic!("forward mode accepted --no-forward"),
-        Err(error) => error.to_string(),
-    };
-    assert!(error.contains("--no-forward"), "{error}");
+    let error =
+        match state.with_raw_forward(forward_to("http://127.0.0.1:1"), DEFAULT_FORWARD_TIMEOUT) {
+            Ok(_) => panic!("forward mode accepted no_forward"),
+            Err(error) => error.to_string(),
+        };
+    assert!(error.contains("no_forward"), "{error}");
 }
 
 /// A body holding a sample that breaks its metric's declared sign is
@@ -520,7 +523,7 @@ async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
     let (raw, url) = mock(Answer::Accept).await;
     let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options())
         .unwrap()
-        .with_raw_forward(forward_to(&url))
+        .with_raw_forward(forward_to(&url), DEFAULT_FORWARD_TIMEOUT)
         .unwrap();
     let app = router(Arc::new(state));
     let sent = encode(&WriteRequest {

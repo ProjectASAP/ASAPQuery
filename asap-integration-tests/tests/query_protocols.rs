@@ -385,7 +385,7 @@ async fn a_clickhouse_query_in_the_url_keeps_the_body() {
 
 /// Without a ClickHouse server, a query the plan does not answer is
 /// refused (501, as ASAPQuery answers a query it does not support);
-/// `--no-forward` refuses a ClickHouse server; an unreachable server is
+/// `no_forward` refuses a ClickHouse server; an unreachable server is
 /// 502.
 #[tokio::test]
 async fn protocol_routes_need_their_server() {
@@ -425,7 +425,10 @@ async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
     let received = Received::default();
     let url = upstream(received.clone()).await;
     let state = data_plane()
-        .with_raw_forward(asap_ingest_engine::RawForwardOptions::new(url.clone()))
+        .with_raw_forward(
+            asap_ingest_engine::RawForwardOptions::new(url.clone()),
+            Duration::from_secs(5),
+        )
         .unwrap()
         .with_clickhouse_fallback(ClickHouseHttpFallback::new(
             &url,

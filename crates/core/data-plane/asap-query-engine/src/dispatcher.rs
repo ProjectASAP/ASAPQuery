@@ -61,7 +61,7 @@ pub enum Fallback {
     /// Forwarded to the backend (Prometheus, or the raw store in forward
     /// mode), with why the plan did not answer when it planned the query.
     Forward { reason: Option<String> },
-    /// Refused (`--no-forward`), with why.
+    /// Refused (`no_forward`), with why.
     Refuse { reason: String },
 }
 
@@ -102,7 +102,7 @@ struct Planned {
 pub struct QueryEngine {
     engine: ExecutorQueryEngine,
     plan: OnceLock<Planned>,
-    /// Every answer must come from the plan (`--no-forward`).
+    /// Every answer must come from the plan (`no_forward`).
     no_forward: bool,
 }
 
@@ -142,7 +142,7 @@ impl QueryEngine {
 
     /// How a query the plan did not answer (`reason`) is answered: forwarded
     /// when the route can forward (`can_forward`, it has a server to
-    /// forward to) and `--no-forward` is off, else refused.
+    /// forward to) and `no_forward` is off, else refused.
     pub fn fallback(&self, reason: NotAnswered, query: &str, can_forward: bool) -> Fallback {
         Fallback::new(reason, query, self.no_forward || !can_forward)
     }
@@ -153,7 +153,7 @@ impl QueryEngine {
         Fallback::because(reason, self.no_forward || !can_forward)
     }
 
-    /// Whether every answer must come from the plan (`--no-forward`).
+    /// Whether every answer must come from the plan (`no_forward`).
     pub fn no_forward(&self) -> bool {
         self.no_forward
     }
@@ -278,7 +278,7 @@ mod tests {
     use super::*;
 
     /// An unmatched query is forwarded without a reason; under
-    /// `--no-forward` it is refused, naming it.
+    /// `no_forward` it is refused, naming it.
     #[test]
     fn an_unmatched_query_is_forwarded_or_refused() {
         assert_eq!(
@@ -293,7 +293,7 @@ mod tests {
         );
     }
 
-    /// A query is refused under `--no-forward`, and also when the route has
+    /// A query is refused under `no_forward`, and also when the route has
     /// no server to forward to; forwarded only when neither holds.
     #[test]
     fn the_engine_refuses_under_no_forward_or_without_a_server() {

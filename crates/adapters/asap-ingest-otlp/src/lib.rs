@@ -126,9 +126,9 @@ pub struct LabelOptions {
 }
 
 impl LabelOptions {
-    /// The options of `--otlp-promote-resource-attributes` names: each
+    /// The options of the `otlp` data source's `promote_resource_attributes`: each
     /// trimmed, empty ones left out.
-    pub fn from_flag(names: &[String]) -> Self {
+    pub fn from_setting(names: &[String]) -> Self {
         Self {
             promote_resource_attributes: prometheus_labels::promoted_resource_attributes(names),
         }

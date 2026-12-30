@@ -139,7 +139,7 @@ async fn clickhouse_query(
 /// body (`x-asap-execution: forwarded`, and `x-asap-forward-reason` for a
 /// planned query the plan did not answer); 502 with the reason when the
 /// server cannot be reached or its response cannot be read. Without a
-/// fallback, or under `--no-forward`, the query is refused with the
+/// fallback, or under `no_forward`, the query is refused with the
 /// reason, written by `refuse` (`x-asap-execution: refused`).
 async fn answer_or_forward(
     query_engine: &QueryEngine,

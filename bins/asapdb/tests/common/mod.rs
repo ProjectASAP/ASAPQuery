@@ -1,0 +1,179 @@
+//! What the tests of the `asapdb` executable share: running it, and running
+//! a server of it.
+
+// Each test file uses some of these.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
+
+/// `relative`, a path in the repository.
+pub fn repo(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative)
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// `path` as a command-line argument.
+pub fn arg(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// `asapdb` with `args`, run to its end.
+pub fn asapdb(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_asapdb"))
+        .args(args)
+        .output()
+        .expect("asapdb runs")
+}
+
+/// [`asapdb`], which must exit with `code`; its standard output and error.
+pub fn exits_with(code: i32, args: &[&str]) -> (String, String) {
+    let output = asapdb(args);
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{args:?}\n{stdout}{stderr}"
+    );
+    (stdout, stderr)
+}
+
+/// `dir/plan.json`, planned by `asapdb plan` from the workload file at
+/// `workload`.
+pub fn plan_file(dir: &Path, workload: &Path) -> PathBuf {
+    let plan = dir.join("plan.json");
+    exits_with(0, &["plan", "--workload", arg(workload), "-o", arg(&plan)]);
+    plan
+}
+
+/// An `asapdb serve` process on a port of its own, killed when dropped.
+pub struct Server {
+    child: Child,
+    log: PathBuf,
+}
+
+impl Server {
+    /// Starts `asapdb serve` with `args`, its files and log in `dir`.
+    pub fn start(dir: &Path, args: &[&str]) -> Self {
+        Self::start_with_env(dir, args, &[])
+    }
+
+    /// [`Self::start`] with environment variables.
+    pub fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Self {
+        let log = dir.join("server.log");
+        let file = std::fs::File::create(&log).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_asapdb"))
+            .args(["serve", "--listen", "127.0.0.1:0", "--data-dir"])
+            .arg(dir.join("data"))
+            .args(args)
+            .envs(env.iter().copied())
+            .env("NO_COLOR", "1")
+            .stdout(file.try_clone().unwrap())
+            .stderr(file)
+            .spawn()
+            .unwrap();
+        Self { child, log }
+    }
+
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap()
+    }
+
+    /// Waits until the log has `text`.
+    pub fn wait_for_log(&mut self, text: &str) {
+        let started = Instant::now();
+        while !self.log().contains(text) {
+            let exited = self.child.try_wait().unwrap();
+            assert!(exited.is_none(), "exited ({exited:?}):\n{}", self.log());
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The server's base URL, once its port is open.
+    pub fn url(&mut self) -> String {
+        self.wait_for_log("listening address=");
+        let log = self.log();
+        let address = log.split("listening address=").nth(1).unwrap();
+        format!("http://{}", address.split_whitespace().next().unwrap())
+    }
+
+    /// Waits until the server is ready.
+    pub fn wait_ready(&mut self) {
+        let url = format!("{}/-/ready", self.url());
+        let started = Instant::now();
+        while get(&url).0 != 200 {
+            let exited = self.child.try_wait().unwrap();
+            assert!(exited.is_none(), "exited ({exited:?}):\n{}", self.log());
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The exit code of a server that stops by itself, and its log.
+    pub fn wait_exit(mut self) -> (Option<i32>, String) {
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return (status.code(), self.log());
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Stops the server with SIGTERM; its exit code and its log.
+    pub fn terminate(self) -> (Option<i32>, String) {
+        // SAFETY: the process is this test's child, not yet waited for.
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        self.wait_exit()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `GET url`: the status (0 without an answer) and the body.
+pub fn get(url: &str) -> (u16, String) {
+    request(reqwest::Method::GET, url, Vec::new())
+}
+
+/// A request with `body`: the status (0 without an answer) and the body.
+pub fn request(method: reqwest::Method, url: &str, body: Vec<u8>) -> (u16, String) {
+    let request = reqwest::Client::new().request(method, url).body(body);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            match request.send().await {
+                Ok(response) => (
+                    response.status().as_u16(),
+                    response.text().await.unwrap_or_default(),
+                ),
+                Err(_) => (0, String::new()),
+            }
+        })
+}
