@@ -1256,6 +1256,57 @@ fn the_sharing_summary_names_the_nodes_several_queries_read() {
     assert_rounded(selection);
 }
 
+/// `--summary` prints only the cost, feasibility and sharing summary, equal
+/// to the full document's; a workload no plan fits prints `feasible: false`
+/// with the error and exits 1; before `stage3` the flag is a usage error.
+#[test]
+fn summary_prints_only_cost_feasibility_and_sharing() {
+    let workload = adhoc(&["sum(m)", "max(m)"], exact(), &["m"]);
+    let args = ["--run-until", "stage3"];
+    let full = &document(&workload, &args)["stage3_plan_selection"];
+    assert!(!full["sharing_summary"].as_array().unwrap().is_empty());
+    assert_eq!(
+        document(&workload, &["--run-until", "stage3", "--summary"]),
+        json!({"stage3_plan_selection": {
+            "feasible": true,
+            "cost": {"cost_per_second": full["cost"]["cost_per_second"]},
+            "sharing_summary": full["sharing_summary"],
+        }})
+    );
+
+    // Neither raw data nor a summary to answer from.
+    let nothing = TempFile::json(&json!({
+        "raw_data_retained": false,
+        "query_time_results_retained": false,
+        "supported_summaries": [],
+        "excluded_candidates": [{"operator": "Scan"}],
+    }));
+    let mut args = args.to_vec();
+    args.extend(["--deployment-capabilities", nothing.path()]);
+    let error = document(&workload, &args)["stage3_plan_selection"]["error"].clone();
+    assert!(error.is_string(), "a plan was selected");
+    args.push("--summary");
+    assert_eq!(
+        document(&workload, &args),
+        json!({"stage3_plan_selection": {"feasible": false, "error": error}})
+    );
+
+    let file = TempFile::json(&workload);
+    let output = planner(&[
+        "--workload",
+        file.path(),
+        "--run-until",
+        "stage2",
+        "--summary",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("--summary needs --run-until stage3"),
+        "{stderr}"
+    );
+}
+
 /// The selected plan's `per_node` entries carry the node's operator,
 /// timing and predicted CPU, as `plan_installable`'s predicted usage names
 /// them, and its `cpu_core_seconds_per_second` is their sum: enough to

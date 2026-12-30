@@ -75,6 +75,10 @@
 //     or `all` of them; every rule is on by default. A plan selected with
 //     a rule off costs what it costs with it on; the switch is for
 //     verifying that and measuring what the rule saves.
+//   - `--summary` (needs `--run-until stage3`): prints only the selected
+//     plan's cost, whether there is one and its sharing summary
+//     ([`summary_document`]), for a golden of a plan that may change at
+//     equal cost.
 //
 // With a selected plan, the run also compiles it on the Planner's executor
 // (`asap_planner::check_plan_compiles`) and reports the result: the document's
@@ -204,7 +208,7 @@ const USAGE: &str = "usage: asap_planner (--workload <file>)... \
 --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3 [--format text|json] [--verbose] [--out <file>] \
 [--sql-catalog-table <json>]... [--cost-inputs <file>] [--deployment-capabilities <file>] \
 [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>] [--price-plan <file>] \
-[--search-space-pruning <rule>=on|off]...";
+[--search-space-pruning <rule>=on|off]... [--summary]";
 
 fn main() {
     match run(std::env::args().skip(1).collect()) {
@@ -249,6 +253,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     let mut deployment_capabilities = DeploymentCapabilities::default();
     let mut ignore_accuracy_guarantees = false;
     let mut verbose = false;
+    let mut summary = false;
     let mut plan_file = None;
     let mut report_file = None;
     let mut price_plan = None;
@@ -277,6 +282,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--deployment-capabilities" => deployment_capabilities = read_json(&flag, &value()?)?,
             "--ignore-accuracy-guarantees" => ignore_accuracy_guarantees = true,
             "--verbose" => verbose = true,
+            "--summary" => summary = true,
             "--printing-full-candidates" => {
                 return Err(Failure::Usage(
                     "--printing-full-candidates was renamed to --verbose".into(),
@@ -308,6 +314,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         return Err(Failure::Usage(
             "--plan-file needs --run-until stage3".into(),
         ));
+    }
+    if summary && run_until != RunUntil::Stage3 {
+        return Err(Failure::Usage("--summary needs --run-until stage3".into()));
     }
     if workload_paths.is_empty() {
         return Err(Failure::Usage("--workload is required".into()));
@@ -481,7 +490,22 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     warnings.extend(plan_cost.as_ref().and_then(|cost| {
         large_peak_memory_warning(cost.usage.peak_memory_bytes, &cost_inputs.cost_model)
     }));
-    let text = if json_format {
+    let text = if summary {
+        let selection = result
+            .as_ref()
+            .ok()
+            .and_then(|run| run.run.selection.as_ref().ok());
+        // Bad input, as without `--summary`: no document.
+        if let Err(error @ PlanningStagesError::Validation(_)) = &result {
+            return Err(error.to_string().into());
+        }
+        let document = summary_document(selection, plan_cost.as_ref(), failure.as_deref());
+        if json_format {
+            serde_json::to_string_pretty(&document).map_err(|e| e.to_string())? + "\n"
+        } else {
+            summary_text(&document["stage3_plan_selection"])
+        }
+    } else if json_format {
         let mut document = document_of(
             described,
             &roots,
@@ -608,6 +632,54 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         Some(error) => Err(Failure::Other(error)),
         None => Ok(()),
     }
+}
+
+/// The `--summary` document: `stage3_plan_selection` with only `feasible`
+/// (Stage 3 selected a plan), `error` (why not), and the plan's cost and
+/// `sharing_summary`, under the full document's names. The cost is
+/// `cost.cost_per_second`, or `milp_objective_mean_latency_ms` under cost
+/// model 3, which has no prices.
+fn summary_document(
+    selection: Option<&(PhysicalASAPDAG, Selection)>,
+    plan_cost: Option<&PlanCost>,
+    error: Option<&str>,
+) -> Value {
+    let mut stage3 = json!({ "feasible": selection.is_some() });
+    if let Some((plan, selection)) = selection {
+        match selection.selected_plan_mean_latency_ms {
+            Some(ms) => stage3["milp_objective_mean_latency_ms"] = json!(ms),
+            None => {
+                stage3["cost"] =
+                    json!({ "cost_per_second": plan_cost.map(|cost| cost.cost_per_second) })
+            }
+        }
+        stage3["sharing_summary"] = json!(sharing_summary_json(plan));
+    }
+    if let Some(error) = error {
+        stage3["error"] = json!(error);
+    }
+    rounded_to_5_significant_digits(json!({ "stage3_plan_selection": stage3 }))
+}
+
+/// [`summary_document`]'s section as text, one shared node per line.
+fn summary_text(stage3: &Value) -> String {
+    let mut text = format!("feasible: {}\n", stage3["feasible"]);
+    if let Some(error) = stage3["error"].as_str() {
+        text.push_str(&format!("error: {error}\n"));
+    }
+    if let Some(cost) = stage3.get("cost") {
+        text.push_str(&format!("cost_per_second: {}\n", cost["cost_per_second"]));
+    }
+    if let Some(ms) = stage3.get("milp_objective_mean_latency_ms") {
+        text.push_str(&format!("mean_latency_ms: {ms}\n"));
+    }
+    if let Some(shared) = stage3["sharing_summary"].as_array() {
+        text.push_str(&format!("sharing_summary: {} shared nodes\n", shared.len()));
+        for node in shared {
+            text.push_str(&format!("  {node}\n"));
+        }
+    }
+    text
 }
 
 /// The document for a run that ended with `result` over the frontends'
