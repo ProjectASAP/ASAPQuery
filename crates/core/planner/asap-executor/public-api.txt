@@ -320,8 +320,6 @@ pub fn asap_executor::operators::Operator::aggregate(asap_executor::values::Sche
 pub fn asap_executor::operators::Operator::window(asap_executor::values::SchemaRef, asap_types::ir::operator::agg_intent::AggIntent, usize, usize, alloc::vec::Vec<usize>, core::option::Option<asap_types::plan::time_window::TimeWindow>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::with_measure_filters(self, alloc::vec::Vec<core::option::Option<asap_executor::expressions::Expression>>) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
-pub fn asap_executor::operators::Operator::aligned_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, alloc::vec::Vec<(usize, usize)>, (usize, usize), asap_executor::expressions::binary::BinaryOperator) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::all_groups_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, usize, asap_executor::operators::RowWeight, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::exact_evaluation(asap_executor::values::SchemaRef, usize, asap_executor::summary_kernels::exact::ExactEvaluation) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::keyed_evaluation(asap_executor::values::SchemaRef, usize, usize, asap_executor::values::SchemaRef) -> core::result::Result<Self, asap_executor::Error>
