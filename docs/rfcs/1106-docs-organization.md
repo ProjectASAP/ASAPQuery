@@ -50,23 +50,44 @@ Non-goals: rewriting the user docs, and choosing how the docs site looks.
 docs/
 ├── README.md           entry point, by audience
 ├── user-guide/         using and deploying AsapDB
+│   ├── getting-started/
+│   ├── concepts/
+│   ├── workload/
+│   ├── connectors/
+│   ├── operate/        deployment, configuration, monitoring
+│   └── troubleshooting/
 ├── library-guide/      embedding the planner as a library
-├── reference/          command line, API, configuration and file formats
-├── examples/           files that the docs and tests use
+├── reference/          what is supported, exactly
+│   ├── cli/
+│   ├── api/
+│   ├── configuration/
+│   └── workload/       workload, plan and deployment-capabilities files
+├── examples/           sample workload files that the docs and tests load
 ├── developer-guide/    building, testing and changing the code
+│   ├── planner/
+│   ├── howtos/
+│   ├── debugging/
+│   └── performance/
 ├── architecture/       how the system works and why
+│   ├── README.md
+│   ├── planning-stages.md
+│   ├── ir.md
+│   ├── accuracy-model.md
+│   ├── cost-model.md
+│   ├── planner-runtime-contract.md
+│   └── data-plane.md
 └── rfcs/               proposals and decision history
     ├── README.md       index by status, generated
     ├── template.md
-    └── 1042-unified-cli.md
+    └── 1042-command-line.md
 ```
 
 | Folder | Main readers | Question it answers | Must match |
 |---|---|---|---|
-| `user-guide/` | Users and operators | How do I accomplish a task? | Current release |
-| `library-guide/` | Application developers | How do I embed the planner? | Current release |
-| `reference/` | Users and integrators | What exactly is supported? | Current release |
-| `examples/` | Users and developers | Can I run a concrete example? | Tested examples |
+| `user-guide/` | Users and operators | How do I use AsapDB for a given workload? | Current release |
+| `library-guide/` | Application developers | How do I embed AsapDB inside my application? | Current release |
+| `reference/` | Users and integrators | What API/CLI/configurations are supported? | Current release |
+| `examples/` | Users and developers | Examples of why AsapDB is useful? | Tested examples |
 | `developer-guide/` | Contributors | How do I change and test AsapDB? | Current code |
 | `architecture/` | Contributors, researchers, architects | How does AsapDB work, and why? | Current architecture |
 | `rfcs/` | Contributors and maintainers | What was proposed or decided, and why? | Nothing: it is history |
@@ -82,8 +103,8 @@ maintained.
 
 ### RFCs
 
-Write an RFC for a new component, a changed boundary between components, or a
-real choice between alternatives. Other changes need no RFC.
+RFCs should be written for substantial design changes such as a new planning algorithm, a new execution engine, a new IR inside the planner, etc.
+Deciding whether something is substantial or not is subjective, and at the discretion of the maintainers.
 
 An RFC is one file, `<PR number>-<name>.md`, numbered after the PR that adds it.
 It starts with a header:
@@ -106,7 +127,7 @@ Before an RFC merges, its PR shows its state. After that, its header does.
 | Draft | Draft PR |
 | Proposed | Open PR |
 | Rejected | Closed PR, with the reason in a comment |
-| Accepted, not fully built | Merged, `status: accepted` |
+| Accepted | Merged, `status: accepted` |
 | Built | `status: implemented` |
 | Replaced by another RFC | `status: superseded`, with `superseded_by` |
 | Dropped after it was accepted | `status: abandoned`, with a one-line reason in the RFC |
@@ -118,18 +139,15 @@ other than the author, like any other PR.
 An `accepted` RFC can still be edited. An `implemented` RFC is frozen: only its
 status and links change. The file never moves.
 
-### Workflow: new feature
+### Workflow: new RFC
 
-1. **Propose.** Open a tracking issue and a draft PR with the RFC. Add the PR
-   number to the file name, then mark the PR ready for review.
-2. **Agree.** Discuss the design in the PR. Merge it once it is approved. Task
-   lists go in the tracking issue, not in the RFC.
-3. **Build.** Each code PR updates the user and developer docs for the behavior it
-   adds. If the code departs from the RFC, the same PR edits the RFC and says why.
-4. **Finish.** The last code PR sets `status: implemented`, and updates
-   `architecture/` if the way the system works has changed.
+1. **Propose.** Open a draft PR with the RFC. Add the PR number to the file name.
+2. **Iterate.** Iterate on the RFC with collaborators. During this process you may also end up creating a tracking issue that describes how this design will be implemented.
+3. **Agree.** Once the design is converged on, update it to have `status: accepted`. Mark the PR ready for review. Merge it once it is approved. Update the tracking issue if required.
+4. **Build.** Each code PR updates the user and developer docs for the behavior it adds. If the code departs from the RFC, the same PR edits the RFC and says why.
+5. **Finish.** The last code PR sets `status: implemented`, and updates `architecture/` if the way the system works has changed.
 
-A feature that needs no RFC only has step 3, without the RFC edits.
+A feature that needs no RFC only has step 4, without the RFC edits.
 
 ### Workflow: change to something that exists
 
@@ -143,16 +161,13 @@ A feature that needs no RFC only has step 3, without the RFC edits.
 
 For example, take the single `asapdb` command line, once its RFC is accepted:
 
-- While building it, we find that `asapdb status` needs another state. That PR
-  edits the RFC.
+- While building it, we find that `asapdb status` needs another state. That PR edits the RFC.
 - After it ships, we add a `--quiet` flag. That PR updates only `reference/`.
-- After it ships, we split out a separate client. This reverses the decision to
-  have one executable, so it needs a new RFC.
+- After it ships, we split out a separate client. This reverses the decision to have one executable, so it needs a new RFC.
 
 ### Checks
 
-- `scripts/ci/check_docs.py` checks each RFC's header, and that the index in
-  `rfcs/README.md` is current.
+- `scripts/ci/check_docs.py` checks each RFC's header, and that the index in `rfcs/README.md` is current.
 - The PR template asks which docs were updated, or why none were.
 
 CI cannot tell whether a doc is still true. That is left to the author and the
