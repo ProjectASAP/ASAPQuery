@@ -87,7 +87,7 @@ docs/
 | `user-guide/` | Users and operators | How do I use AsapDB for a given workload? | Current release |
 | `library-guide/` | Application developers | How do I embed AsapDB inside my application? | Current release |
 | `reference/` | Users and integrators | What API/CLI/configurations are supported? | Current release |
-| `examples/` | Users and developers | Examples of why AsapDB is useful? | Tested examples |
+| `examples/` | Users and developers | Example usecases for AsapDB | Tested examples |
 | `developer-guide/` | Contributors | How do I change and test AsapDB? | Current code |
 | `architecture/` | Contributors, researchers, architects | How does AsapDB work, and why? | Current architecture |
 | `rfcs/` | Contributors and maintainers | What was proposed or decided, and why? | Nothing: it is history |
