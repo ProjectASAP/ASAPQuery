@@ -133,6 +133,7 @@ fn chain_plan(
     let root = node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: merged,
         counter_readout: None,
+        variance_readout: None,
     }));
     let (mut dag, nodes) =
         asap_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
@@ -603,6 +604,7 @@ fn finalized(state: Rc<asap_types::ir::OperatorNode>) -> Rc<asap_types::ir::Oper
         asap_types::ir::ASAPOp::FinalizeExactAccumulator {
             child: state,
             counter_readout: None,
+            variance_readout: None,
         },
     ))
 }

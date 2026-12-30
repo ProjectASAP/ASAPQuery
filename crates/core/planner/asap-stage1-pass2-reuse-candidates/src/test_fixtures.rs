@@ -43,6 +43,7 @@ pub fn exact_state(
         Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
             child: state,
             counter_readout: None,
+            variance_readout: None,
         }),
     );
     (state, finalized)

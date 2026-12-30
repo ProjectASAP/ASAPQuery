@@ -197,9 +197,18 @@ pub fn aggregate_output(
         let input_column = measure_input_column(in_schema, intent);
         let in_col = input_column.map_or(&probe, |id| &in_schema.fields[id]);
         let mut out = intent.output_column(in_col);
-        // A global extremum emits NULL for an empty input, even if its input
-        // column is non-nullable. Grouped extrema only emit existing groups.
-        if by.is_empty() && matches!(intent, AggIntent::Min { .. } | AggIntent::Max { .. }) {
+        // A global extremum, standard deviation or variance emits NULL for an
+        // empty input, even if its input column is non-nullable. Grouped
+        // ones only emit existing groups.
+        if by.is_empty()
+            && matches!(
+                intent,
+                AggIntent::Min { .. }
+                    | AggIntent::Max { .. }
+                    | AggIntent::StdDev { .. }
+                    | AggIntent::Variance { .. }
+            )
+        {
             out.nullable = true;
         }
         if let Some((arg, _)) = intent
@@ -724,6 +733,46 @@ mod tests {
             assert_eq!(output.fields[0], input.fields[0]);
             assert_eq!(output.fields[1].name, "value");
             assert_eq!(output.fields[1].dtype, DataType::Float64);
+        }
+    }
+
+    // A global standard deviation or variance is NULL over no rows, as a
+    // global MIN/MAX is, even of a NOT NULL column: SQL `SELECT var_pop(v)
+    // FROM w WHERE v > 100` with no row matching gives one NULL row. A
+    // grouped population one over a NOT NULL column has a value in every
+    // group.
+    #[test]
+    fn a_global_variance_is_nullable_over_a_not_null_column() {
+        let input = Schema::new(vec![
+            col("g", DataType::Utf8, false),
+            col("v", DataType::Float64, false),
+        ]);
+        for measure in [
+            AggIntent::Variance {
+                col: Some(1),
+                population: true,
+            },
+            AggIntent::StdDev {
+                col: Some(1),
+                population: true,
+            },
+        ] {
+            let global = aggregate_output_schema(
+                &input,
+                &Reduction::by(vec![]),
+                std::slice::from_ref(&measure),
+                &[],
+            )
+            .unwrap();
+            assert!(global.fields.last().unwrap().nullable, "{measure:?}");
+            let grouped = aggregate_output_schema(
+                &input,
+                &Reduction::by(vec![0]),
+                std::slice::from_ref(&measure),
+                &[],
+            )
+            .unwrap();
+            assert!(!grouped.fields.last().unwrap().nullable, "{measure:?}");
         }
     }
 

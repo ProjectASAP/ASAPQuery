@@ -4,7 +4,9 @@
 use asap_executor::operators::Operator;
 use asap_executor::plan::PhysicalDAG;
 use asap_executor::planner::ir::schema::{DataType, Field, FieldDataType, Schema};
-use asap_executor::planner::summary_type::{CounterReadout, ExactKind, ExactParams};
+use asap_executor::planner::summary_type::{
+    CounterReadout, ExactKind, ExactParams, VarianceReadout,
+};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::summary_kernels::exact::ExactEvaluation;
 use asap_executor::values::{SchemaRef, Value};
@@ -91,20 +93,34 @@ fn run(operator: Operator, inputs: Vec<Batch>) -> Vec<Batch> {
 // or one of each), row for row.
 #[test]
 fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
-    for (kind, params, counter_readout) in [
-        (ExactKind::Sum, ExactParams::Sum, None),
-        (ExactKind::Count, ExactParams::Count, None),
-        (ExactKind::Min, ExactParams::Min, None),
-        (ExactKind::Max, ExactParams::Max, None),
+    for (kind, params, counter_readout, variance_readout) in [
+        (ExactKind::Sum, ExactParams::Sum, None, None),
+        (ExactKind::Count, ExactParams::Count, None, None),
+        (ExactKind::Min, ExactParams::Min, None, None),
+        (ExactKind::Max, ExactParams::Max, None, None),
         (
             ExactKind::Counter,
             ExactParams::Counter,
             Some(CounterReadout::Increase),
+            None,
         ),
         (
             ExactKind::Counter,
             ExactParams::Counter,
             Some(CounterReadout::Rate),
+            None,
+        ),
+        (
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+            None,
+            Some(VarianceReadout::SampleStdDev),
+        ),
+        (
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+            None,
+            Some(VarianceReadout::PopulationVariance),
         ),
     ] {
         let family = FieldDataType::ExactAggregate(kind, params);
@@ -133,6 +149,7 @@ fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
                 ExactEvaluation {
                     statistic: kind,
                     counter_readout,
+                    variance_readout,
                     lookback_ms: None,
                     offset_ms: 0,
                     anchored_at_ms: None,
@@ -161,7 +178,7 @@ fn exact_records_merge_and_evaluate_as_kernel_objects_do() {
     }
 }
 
-/// An exact SUM, MIN or MAX state takes an Int64 value column (SQL's integer
+/// An exact SUM, MIN, MAX or sum-of-squared-deviations state takes an Int64 value column (SQL's integer
 /// columns), each value as its exact Float64: per series 1+4, 2+5, 3+6.
 #[test]
 fn exact_states_take_int64_values() {
@@ -178,10 +195,17 @@ fn exact_states_take_int64_values() {
         .map(|i: i64| vec![Value::Utf8(format!("s{}", i % 3).into()), Value::Int64(i)])
         .collect();
     let batch = Batch::try_new(schema.clone(), rows).unwrap();
-    for (kind, params, expected) in [
-        (ExactKind::Sum, ExactParams::Sum, [9.0, 5.0, 7.0]),
-        (ExactKind::Min, ExactParams::Min, [3.0, 1.0, 2.0]),
-        (ExactKind::Max, ExactParams::Max, [6.0, 4.0, 5.0]),
+    for (kind, params, variance_readout, expected) in [
+        (ExactKind::Sum, ExactParams::Sum, None, [9.0, 5.0, 7.0]),
+        (ExactKind::Min, ExactParams::Min, None, [3.0, 1.0, 2.0]),
+        (ExactKind::Max, ExactParams::Max, None, [6.0, 4.0, 5.0]),
+        // 3 and 6, 1 and 4, 2 and 5: each a population variance of 2.25.
+        (
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+            Some(VarianceReadout::PopulationVariance),
+            [2.25, 2.25, 2.25],
+        ),
     ] {
         let family = FieldDataType::ExactAggregate(kind, params);
         let build =
@@ -194,6 +218,7 @@ fn exact_states_take_int64_values() {
             ExactEvaluation {
                 statistic: kind,
                 counter_readout: None,
+                variance_readout,
                 lookback_ms: None,
                 offset_ms: 0,
                 anchored_at_ms: None,
@@ -288,6 +313,7 @@ fn int64_sum(windows: &[&[i64]], as_objects: bool) -> Result<Value, String> {
         ExactEvaluation {
             statistic: ExactKind::Sum,
             counter_readout: None,
+            variance_readout: None,
             lookback_ms: None,
             offset_ms: 0,
             anchored_at_ms: None,
@@ -340,4 +366,90 @@ fn exact_int64_sum_is_the_exact_integer_sum() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A sum-of-squared-deviations state skips NULL values and reads as SQL
+/// does: series `a` holds 1, NULL and 3 (sample stddev √2, population
+/// variance 1), `b` only NULL (no value: NULL for both) and `c` one value
+/// (sample stddev NULL, population variance 0).
+#[test]
+fn a_sum_of_squared_deviations_skips_nulls_and_reads_sql_nulls() {
+    let schema: SchemaRef = Arc::new(Schema {
+        fields: vec![
+            field("series", DataType::Utf8),
+            Field {
+                name: "value".into(),
+                dtype: FieldDataType::Plain(DataType::Float64),
+                nullable: true,
+            },
+        ],
+        time_index: None,
+        unique_keys: vec![],
+        closed: false,
+    });
+    let row = |series: &str, value: Option<f64>| {
+        vec![
+            Value::Utf8(series.into()),
+            value.map_or(Value::Null, Value::Float64),
+        ]
+    };
+    let batch = Batch::try_new(
+        schema.clone(),
+        vec![
+            row("a", Some(1.0)),
+            row("a", None),
+            row("b", None),
+            row("a", Some(3.0)),
+            row("c", Some(5.0)),
+        ],
+    )
+    .unwrap();
+    let family = FieldDataType::ExactAggregate(
+        ExactKind::SumOfSquaredDeviations,
+        ExactParams::SumOfSquaredDeviations,
+    );
+    let build = Operator::per_group_summary_build(schema, family, None, 1, None, vec![0]).unwrap();
+    let states = run(build, vec![batch]);
+    for (readout, expected) in [
+        (
+            VarianceReadout::SampleStdDev,
+            [Value::Float64(2f64.sqrt()), Value::Null, Value::Null],
+        ),
+        (
+            VarianceReadout::PopulationVariance,
+            [Value::Float64(1.0), Value::Null, Value::Float64(0.0)],
+        ),
+    ] {
+        let evaluation = Operator::exact_evaluation(
+            states[0].schema().clone(),
+            1,
+            ExactEvaluation {
+                statistic: ExactKind::SumOfSquaredDeviations,
+                counter_readout: None,
+                variance_readout: Some(readout),
+                lookback_ms: None,
+                offset_ms: 0,
+                anchored_at_ms: None,
+            },
+        )
+        .unwrap()
+        // As the Planner types a variance of a nullable column.
+        .with_nullable_value()
+        .unwrap();
+        let mut rows: Vec<(String, Value)> = run(evaluation, states.clone())
+            .iter()
+            .flat_map(|b| b.to_rows())
+            .map(|row| match &row[0] {
+                Value::Utf8(s) => (s.to_string(), row[1].clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let values: Vec<Value> = rows.into_iter().map(|(_, v)| v).collect();
+        assert_eq!(
+            format!("{values:?}"),
+            format!("{expected:?}"),
+            "{readout:?}"
+        );
+    }
 }

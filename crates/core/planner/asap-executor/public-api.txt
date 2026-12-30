@@ -10,7 +10,7 @@ pub fn asap_executor::capability::validate_native_family(&asap_types::ir::schema
 pub fn asap_executor::capability::validate_sketch_evaluation(&asap_types::ir::schema::FieldDataType, &asap_types::summary_type::statistic::SketchStatistic) -> core::result::Result<(), asap_executor::Error>
 pub fn asap_executor::capability::validate_summary_kernel(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>, &asap_types::summary_type::update::SummaryUpdate) -> core::result::Result<(), alloc::string::String>
 pub mod asap_executor::evaluation
-pub fn asap_executor::evaluation::exact_evaluation(impl core::iter::traits::collect::IntoIterator<Item = alloc::rcs::arc::Arc<dyn asap_executor::AggregateCore>>, asap_types::summary_type::parameters::ExactKind, core::option::Option<asap_types::summary_type::parameters::CounterReadout>, core::option::Option<(i64, i64)>, core::option::Option<&[alloc::string::String]>) -> core::result::Result<core::option::Option<f64>, alloc::string::String>
+pub fn asap_executor::evaluation::exact_evaluation(impl core::iter::traits::collect::IntoIterator<Item = alloc::rcs::arc::Arc<dyn asap_executor::AggregateCore>>, asap_types::summary_type::parameters::ExactKind, core::option::Option<asap_types::summary_type::parameters::CounterReadout>, core::option::Option<asap_types::summary_type::parameters::VarianceReadout>, core::option::Option<(i64, i64)>, core::option::Option<&[alloc::string::String]>) -> core::result::Result<core::option::Option<f64>, alloc::string::String>
 pub fn asap_executor::evaluation::insufficient_counter_raw_data_samples(&dyn asap_executor::AggregateCore, asap_types::summary_type::parameters::ExactKind) -> bool
 pub mod asap_executor::expressions
 pub mod asap_executor::expressions::arithmetic
@@ -378,6 +378,8 @@ pub fn asap_executor::operators::Operator::summary_join(asap_executor::values::S
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::vector_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, asap_executor::expressions::binary::BinaryOperator, bool) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
+pub fn asap_executor::operators::Operator::with_nullable_value(self) -> core::result::Result<Self, asap_executor::Error>
+impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::with_whole_exact_value(self) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
@@ -606,7 +608,7 @@ pub struct asap_executor::summary_kernels::exact::ExactAccumulator
 impl asap_executor::summary_kernels::exact::ExactAccumulator
 pub fn asap_executor::summary_kernels::exact::ExactAccumulator::count(&self) -> core::option::Option<u64>
 pub fn asap_executor::summary_kernels::exact::ExactAccumulator::earliest_sample_ms(&self) -> core::option::Option<i64>
-pub fn asap_executor::summary_kernels::exact::ExactAccumulator::evaluation(&self, asap_types::summary_type::parameters::ExactKind, core::option::Option<asap_types::summary_type::parameters::CounterReadout>, core::option::Option<(i64, i64)>, core::option::Option<&[alloc::string::String]>) -> core::result::Result<core::option::Option<f64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
+pub fn asap_executor::summary_kernels::exact::ExactAccumulator::evaluation(&self, asap_types::summary_type::parameters::ExactKind, core::option::Option<asap_types::summary_type::parameters::CounterReadout>, core::option::Option<asap_types::summary_type::parameters::VarianceReadout>, core::option::Option<(i64, i64)>, core::option::Option<&[alloc::string::String]>) -> core::result::Result<core::option::Option<f64>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn asap_executor::summary_kernels::exact::ExactAccumulator::family(&self) -> &asap_types::ir::schema::FieldDataType
 pub fn asap_executor::summary_kernels::exact::ExactAccumulator::is_keyed(&self) -> bool
 pub fn asap_executor::summary_kernels::exact::ExactAccumulator::new(asap_types::ir::schema::FieldDataType, bool) -> core::result::Result<Self, alloc::string::String>
@@ -627,6 +629,7 @@ pub asap_executor::summary_kernels::exact::ExactEvaluation::counter_readout: cor
 pub asap_executor::summary_kernels::exact::ExactEvaluation::lookback_ms: core::option::Option<i64>
 pub asap_executor::summary_kernels::exact::ExactEvaluation::offset_ms: i64
 pub asap_executor::summary_kernels::exact::ExactEvaluation::statistic: asap_types::summary_type::parameters::ExactKind
+pub asap_executor::summary_kernels::exact::ExactEvaluation::variance_readout: core::option::Option<asap_types::summary_type::parameters::VarianceReadout>
 pub mod asap_executor::summary_kernels::hll_registers
 pub enum asap_executor::summary_kernels::hll_registers::HllRegisters
 pub asap_executor::summary_kernels::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)

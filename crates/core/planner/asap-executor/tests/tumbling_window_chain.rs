@@ -16,7 +16,7 @@ use planner_types::ir::schema::FieldDataType;
 use planner_types::ir::Slot;
 use planner_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot, TimeRangeKind};
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
+use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate, VarianceReadout};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -61,6 +61,7 @@ fn finalized_sum(states: Rc<OperatorNode>) -> Rc<OperatorNode> {
     node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: states,
         counter_readout: None,
+        variance_readout: None,
     }))
 }
 
@@ -853,6 +854,130 @@ fn a_chain_built_for_its_readers_reads_a_time_shift_through_a_filter() {
                 "{case}"
             );
             assert_eq!(through_chain, raw_scan, "{case}");
+        }
+    }
+}
+
+/// The sample (`population` false) or population variance per job of the
+/// samples in `(start, end]`, computed directly in two passes.
+fn direct_variances(start: i64, end: i64, population: bool) -> BTreeMap<String, f64> {
+    let mut values: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for (job, t, value) in samples() {
+        if start < t && t <= end {
+            values.entry(job.to_string()).or_default().push(value);
+        }
+    }
+    values
+        .into_iter()
+        .map(|(job, values)| {
+            let n = values.len() as f64;
+            let mean = values.iter().sum::<f64>() / n;
+            let squared_deviations: f64 = values.iter().map(|v| (v - mean) * (v - mean)).sum();
+            let divisor = if population { n } else { n - 1.0 };
+            (job, squared_deviations / divisor)
+        })
+        .collect()
+}
+
+// `stddev` and `stdvar` of the last hour per job, both read from one chain
+// of 10-minute sum-of-squared-deviations windows built at ingestion: at
+// T = 4h the query merges the six windows of `(3h, 4h]` once and reads the
+// sample standard deviation and the population variance from them, equal
+// (to 1e-12) to the two-pass values over the raw samples.
+#[test]
+fn a_sum_of_squared_deviations_chain_built_at_ingestion_answers_stddev_and_stdvar() {
+    let moments = FieldDataType::ExactAggregate(
+        ExactKind::SumOfSquaredDeviations,
+        ExactParams::SumOfSquaredDeviations,
+    );
+    let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+        child: scan(),
+        summary_type: moments,
+        input: SummaryUpdate::column(ColumnRef::SampleValue),
+        reduction: Reduction::by(vec![0]),
+        filter: None,
+        tumbling_window_width_ms: WIDTH_MS as u64,
+    }));
+    let merged = node(Operator::ASAP(ASAPOp::SummaryMerge {
+        children: vec![range(HOUR_MS, chain.clone())],
+        group_by: None,
+    }));
+    let read_as = |readout| {
+        node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
+            child: merged.clone(),
+            counter_readout: None,
+            variance_readout: Some(readout),
+        }))
+    };
+    let stddev = read_as(VarianceReadout::SampleStdDev);
+    let stdvar = read_as(VarianceReadout::PopulationVariance);
+    let (mut dag, nodes) =
+        planner_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
+            QueryRoot::Operator(stddev.clone()),
+            QueryRoot::Operator(stdvar.clone()),
+        ])
+        .unwrap();
+    let chain_id = id_of(&nodes, &chain);
+    dag.nodes
+        .iter_mut()
+        .find(|node| node.id == chain_id)
+        .unwrap()
+        .retention_ms = Some(HOUR_MS as u64);
+    let roots = [id_of(&nodes, &stddev) as u64, id_of(&nodes, &stdvar) as u64];
+    let views = views_at(&mut dag, &[chain_id as u64]).unwrap();
+    let refresh = compile(&dag, &[], &[chain_id as u64]).unwrap();
+    let query = compile(&dag, &views, &roots).unwrap();
+    let mut store = Arc::new(store_with_samples());
+    let schema = Arc::new(
+        dag.nodes
+            .iter()
+            .find(|node| node.id == chain_id)
+            .unwrap()
+            .output_schema
+            .clone(),
+    );
+    for window_end in (1..=4 * HOUR_MS / WIDTH_MS).map(|i| i * WIDTH_MS) {
+        let context = RunContext::new(
+            Scope::Ingestion {
+                window_start_ms: window_end - WIDTH_MS,
+                window_end_ms: window_end,
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        let rows = {
+            let refresh = refresh.instantiate(store.clone()).unwrap();
+            run(&refresh, &[chain_id as u64], context).remove(0)
+        };
+        let batch = Batch::try_new(schema.clone(), rows).unwrap();
+        Arc::get_mut(&mut store)
+            .unwrap()
+            .append_materialized_view(&views[0], (window_end - WIDTH_MS, window_end), vec![batch])
+            .unwrap();
+    }
+    let evaluation_time_ms = 4 * HOUR_MS;
+    let context = RunContext::new(Scope::Query { evaluation_time_ms }, Limits::default()).unwrap();
+    let answers = {
+        let query = query.instantiate(store).unwrap();
+        run(&query, &roots, context)
+    };
+    let start = evaluation_time_ms - HOUR_MS;
+    let sample_stddevs: BTreeMap<String, f64> = direct_variances(start, evaluation_time_ms, false)
+        .into_iter()
+        .map(|(job, variance)| (job, variance.sqrt()))
+        .collect();
+    let population_variances = direct_variances(start, evaluation_time_ms, true);
+    for (answer, expected) in [
+        (sums_of(answers[0].clone()), sample_stddevs),
+        (sums_of(answers[1].clone()), population_variances),
+    ] {
+        assert_eq!(answer.len(), 2, "{answer:?}");
+        for (job, value) in &expected {
+            let read = answer[job];
+            assert!(
+                (read - value).abs() <= 1e-12 * value,
+                "{job}: {read} vs {value}"
+            );
         }
     }
 }

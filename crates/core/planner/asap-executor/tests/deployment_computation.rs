@@ -373,6 +373,7 @@ fn a_latest_sample_state_over_a_free_variable_selection_ends_a_series_at_its_sta
         let finalize = node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
             child: build,
             counter_readout: None,
+            variance_readout: None,
         }));
         planner_types::test_support::forwarders::physical_asap_dag_at_query_time(&finalize).unwrap()
     };

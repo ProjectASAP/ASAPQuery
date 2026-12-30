@@ -69,7 +69,8 @@ macro_rules! impl_clone_accumulator_methods {
 /// NaN; a count counts the value; min and max skip NaN unless every value
 /// is NaN; a counter's rate or increase is NaN when its first or last
 /// sample is, and a NaN between them is never a reset (`IncreaseAccumulator`);
-/// an `irate` over a NaN is NaN.
+/// an `irate` over a NaN is NaN; a variance that sees NaN or an infinity is
+/// NaN.
 pub(crate) fn exact_accumulator_input(
     family: &SummaryFamilyType,
     value: f64,

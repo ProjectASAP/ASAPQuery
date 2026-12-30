@@ -1295,6 +1295,7 @@ fn counter_tumbling_windows_merge_in_any_order() {
                 Some(planner_types::summary_type::CounterReadout::Increase),
                 None,
                 None,
+                None,
             )
             .unwrap()
             .unwrap()
@@ -1400,6 +1401,7 @@ fn empty_exact_summary_extrema_agree_with_ordinary_aggregation() {
                 asap_executor::summary_kernels::exact::ExactEvaluation {
                     statistic: kind,
                     counter_readout: None,
+                    variance_readout: None,
                     lookback_ms: None,
                     offset_ms: 0,
                     anchored_at_ms: None,
@@ -1588,6 +1590,7 @@ fn filtered_summary_build_keeps_empty_groups() {
             ASAPOp::FinalizeExactAccumulator {
                 child: 0,
                 counter_readout: None,
+                variance_readout: None,
             },
             (DataType::Int64, false),
             ["a 1", "b 0", "c 1"],
@@ -2371,6 +2374,7 @@ fn a_sketch_evaluation_round_trips_with_what_it_is_read_as() {
         ExactEvaluation {
             statistic: ExactKind::Count,
             counter_readout: None,
+            variance_readout: None,
             lookback_ms: None,
             offset_ms: 0,
             anchored_at_ms: None,

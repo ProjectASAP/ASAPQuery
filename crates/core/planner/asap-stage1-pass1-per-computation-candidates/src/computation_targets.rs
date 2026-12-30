@@ -41,8 +41,8 @@ use crate::{expression, schema, sized_measure, PerComputationCandidateError};
 pub(crate) enum HowToComputeAggregateMeasure {
     /// One or more exact mergeable accumulator states, by accumulator kind,
     /// finalized and combined into the measure: one state for `sum`,
-    /// `count`, `min`, `max`, `rate`, `irate` and `increase`; `[Sum, Count]`,
-    /// divided, for `avg`.
+    /// `count`, `min`, `max`, `rate`, `irate`, `increase`, `stddev` and
+    /// `stdvar`/`variance`; `[Sum, Count]`, divided, for `avg`.
     ExactAccumulator(Vec<ExactKind>),
     /// A sketch algorithm: its state group gets one build candidate per
     /// configuration of the algorithm's predefined list (`parameter_list`).
@@ -113,6 +113,12 @@ pub(crate) fn ways_to_compute_intent(intent: &AggIntent) -> Vec<HowToComputeAggr
         // and a count state divided (the sum state can be shared with a
         // `sum` of the same input).
         AggIntent::Avg { .. } => vec![ExactKind::Avg],
+        // One state holds the count, mean and squared deviations each
+        // variant reads, so `stddev` and `stdvar` (sample or population)
+        // of the same rows share it; it skips NULLs as they do.
+        AggIntent::StdDev { .. } | AggIntent::Variance { .. } => {
+            vec![ExactKind::SumOfSquaredDeviations]
+        }
         _ => vec![],
     };
     let mut choices = Vec::new();

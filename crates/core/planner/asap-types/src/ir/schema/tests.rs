@@ -74,6 +74,10 @@ fn counter_and_irate_states_are_order_sensitive_and_no_other_is() {
         (ExactKind::Last, ExactParams::Last),
         (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
         (ExactKind::Avg, ExactParams::Avg),
+        (
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+        ),
     ] {
         assert!(!holds(exact(kind, params)), "{kind:?}");
     }

@@ -863,6 +863,7 @@ fn windowed_count_plan(shift_ms: Option<i64>) -> PhysicalASAPDAG {
         PhysicalASAPOperatorPayload::ASAP(ASAPOp::FinalizeExactAccumulator {
             child: 3,
             counter_readout: None,
+            variance_readout: None,
         }),
         &value,
         ExecutionDataState::QUERY_ROWS,

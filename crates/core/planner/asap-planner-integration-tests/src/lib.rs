@@ -371,6 +371,7 @@ pub mod planning {
             ExactKind::Last,
             ExactKind::LastOrStaleMarker,
             ExactKind::Avg,
+            ExactKind::SumOfSquaredDeviations,
         ];
         for kind in &exact {
             match kind {
@@ -382,7 +383,8 @@ pub mod planning {
                 | ExactKind::IRate
                 | ExactKind::Last
                 | ExactKind::LastOrStaleMarker
-                | ExactKind::Avg => {}
+                | ExactKind::Avg
+                | ExactKind::SumOfSquaredDeviations => {}
             }
         }
         // Every family, and no family (`sketch` and `exact` both `None`).

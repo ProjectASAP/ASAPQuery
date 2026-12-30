@@ -945,6 +945,7 @@ fn a_finalized_exact_accumulator_has_its_aggregates_sign() {
             Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                 child: g3,
                 counter_readout,
+                variance_readout: None,
             }),
         );
         signs(&memo, g4)[VALUE]
@@ -1015,6 +1016,7 @@ fn a_finalized_exact_state_outputs_its_aggregates_value_column() {
             Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                 child: state,
                 counter_readout: None,
+                variance_readout: None,
             }),
         );
         memo.groups()[finalize.0 as usize]

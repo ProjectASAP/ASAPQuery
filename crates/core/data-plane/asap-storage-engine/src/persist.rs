@@ -1477,8 +1477,8 @@ mod tests {
     }
 
     /// One window per state family a view column can hold, plus exact
-    /// Sum, Max and Counter (the state `rate` and `increase` read) and
-    /// Hydra-Count-Min groups.
+    /// Sum, Max, Counter (the state `rate` and `increase` read) and
+    /// SumOfSquaredDeviations (`stddev`), and Hydra-Count-Min groups.
     fn every_family() -> Vec<(String, Batch)> {
         let mut out = Vec::new();
         for (kernel, a, b) in states() {
@@ -1496,6 +1496,10 @@ mod tests {
             (ExactKind::Sum, ExactParams::Sum),
             (ExactKind::Max, ExactParams::Max),
             (ExactKind::Counter, ExactParams::Counter),
+            (
+                ExactKind::SumOfSquaredDeviations,
+                ExactParams::SumOfSquaredDeviations,
+            ),
         ] {
             let family = FieldDataType::ExactAggregate(kind, params);
             let states: Vec<Arc<dyn AggregateCore>> = (0..3)

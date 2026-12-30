@@ -18,7 +18,7 @@
 //! differently, even at the same size), so stores holding states of the
 //! older format refuse them instead of misreading them.
 
-use crate::summaries::float_reductions::RunningAvg;
+use crate::summaries::float_reductions::{Moments, RunningAvg};
 use crate::summaries::summary_kernels::exact::{ScalarState, SUM_INTEGER, SUM_SEEN};
 use crate::summaries::summary_kernels::increase::IncreaseAccumulator;
 use crate::summaries::summary_kernels::{
@@ -419,6 +419,7 @@ pub(crate) fn state_view_bytes(
 /// | irate | twice (older first): presence word, `timestamp` (i64), `value` (f64) |
 /// | last | presence word, `timestamp` (i64), `value` (f64) |
 /// | avg | `sum`, or once incremental `mean` (f64), `compensation` (f64), `count` (u64; top bit: the mean is incremental) |
+/// | sum of squared deviations | `count` (u64), `mean`, `sum_squared_deviations` (f64) |
 ///
 /// A counter's sixth word is its reset correction, the sum of the values
 /// before its resets (state format 2; in format 1 it held the counter's
@@ -472,6 +473,11 @@ pub(crate) fn exact_record_bytes(record: &ScalarState) -> Vec<u8> {
             word(compensation.to_bits());
             word(count);
         }
+        ScalarState::SumOfSquaredDeviations(moments) => {
+            word(moments.count);
+            word(moments.mean.to_bits());
+            word(moments.sum_squared_deviations.to_bits());
+        }
     }
     out
 }
@@ -486,6 +492,7 @@ fn record_size(kind: ExactKind) -> usize {
         ExactKind::IRate => 48,
         ExactKind::Last | ExactKind::LastOrStaleMarker => 24,
         ExactKind::Avg => 24,
+        ExactKind::SumOfSquaredDeviations => 24,
     }
 }
 
@@ -495,6 +502,8 @@ fn presence_offsets(kind: ExactKind) -> &'static [usize] {
         // A SUM's last word is a flags word ([`exact_record_bytes`]).
         ExactKind::Sum | ExactKind::Count => &[],
         ExactKind::Avg => &[],
+        // Empty: a count of 0.
+        ExactKind::SumOfSquaredDeviations => &[],
         ExactKind::Min
         | ExactKind::Max
         | ExactKind::Counter
@@ -599,6 +608,11 @@ impl MappedRecords {
                 f64_at(record, 8),
                 u64_at(record, 16),
             ))),
+            ExactKind::SumOfSquaredDeviations => ScalarState::SumOfSquaredDeviations(Moments {
+                count: u64_at(record, 0),
+                mean: f64_at(record, 8),
+                sum_squared_deviations: f64_at(record, 16),
+            }),
         }
     }
 }
@@ -746,6 +760,22 @@ mod tests {
                     ScalarState::Avg(added_past_overflow),
                     ScalarState::Avg(merged_past_overflow),
                     ScalarState::Avg(RunningAvg::default()),
+                ],
+            ),
+            (
+                ExactKind::SumOfSquaredDeviations,
+                vec![
+                    ScalarState::SumOfSquaredDeviations(Moments {
+                        count: 3,
+                        mean: 7.0 / 3.0,
+                        sum_squared_deviations: 14.0 / 3.0,
+                    }),
+                    ScalarState::SumOfSquaredDeviations(Moments {
+                        count: 2,
+                        mean: f64::NAN,
+                        sum_squared_deviations: f64::NAN,
+                    }),
+                    ScalarState::SumOfSquaredDeviations(Moments::default()),
                 ],
             ),
         ];

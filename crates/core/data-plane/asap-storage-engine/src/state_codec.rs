@@ -46,6 +46,9 @@ pub(crate) enum CompactKind {
     /// Exact latest sample (`Last`, `LastOrStaleMarker`): `present`,
     /// `timestamp`, `value`.
     LastSample,
+    /// Exact sum of squared deviations: `count` (u64), `mean`,
+    /// `sum_squared_deviations` (f64).
+    SumOfSquaredDeviations,
 }
 
 impl CompactKind {
@@ -59,6 +62,7 @@ impl CompactKind {
             Self::Counter => 5,
             Self::LastTwoSamples => 6,
             Self::LastSample => 7,
+            Self::SumOfSquaredDeviations => 8,
         }
     }
 
@@ -71,6 +75,7 @@ impl CompactKind {
             5 => Self::Counter,
             6 => Self::LastTwoSamples,
             7 => Self::LastSample,
+            8 => Self::SumOfSquaredDeviations,
             _ => return None,
         })
     }
@@ -85,6 +90,7 @@ impl CompactKind {
             Self::Counter => 56,
             Self::LastTwoSamples => 48,
             Self::LastSample => 24,
+            Self::SumOfSquaredDeviations => 24,
         })
     }
 }
@@ -691,6 +697,13 @@ fn put_record(
             time(&mut out.ints, 0, *t);
             out.floats[0].push(*v);
         }
+        (CompactKind::SumOfSquaredDeviations, [0, 0, 0]) => out.ints.push(0),
+        (CompactKind::SumOfSquaredDeviations, [count, mean, sum_squared_deviations]) => {
+            out.ints.push(1);
+            put_uvarint(&mut out.ints, *count);
+            out.floats[0].push(*mean);
+            out.floats[1].push(*sum_squared_deviations);
+        }
         (CompactKind::LastTwoSamples, [p0 @ (0 | 1), t0, v0, p1 @ (0 | 1), t1, v1]) => {
             let samples = [(*p0, *t0, *v0), (*p1, *t1, *v1)];
             if samples
@@ -821,6 +834,11 @@ fn record(
         (CompactKind::LastSample, 1) => {
             let t = time(reader, 0)?;
             words[..3].copy_from_slice(&[1, t, reader.float(0)?]);
+            &words[..3]
+        }
+        (CompactKind::SumOfSquaredDeviations, 0) => &words[..3],
+        (CompactKind::SumOfSquaredDeviations, 1) => {
+            words[..3].copy_from_slice(&[reader.uvarint()?, reader.float(0)?, reader.float(1)?]);
             &words[..3]
         }
         (CompactKind::LastTwoSamples, 0..=3) => {
@@ -1053,8 +1071,21 @@ mod tests {
                     vec![0, 3, 0],
                 ],
             ),
+            (
+                CompactKind::SumOfSquaredDeviations,
+                vec![
+                    vec![3, f(7.0 / 3.0), f(14.0 / 3.0)],
+                    vec![0, 0, 0],
+                    vec![u64::MAX, f(1e9), f(1.0 / 3.0)],
+                    // a NaN sample; one value; an empty state with a mean
+                    vec![2, f(f64::NAN), f(f64::NAN)],
+                    vec![1, f(-5.0), 0],
+                    vec![0, f(1.0), 0],
+                ],
+            ),
         ];
         for (kind, records) in cases {
+            assert_eq!(CompactKind::from_code(kind.code()), Some(kind));
             let states: Vec<Vec<u8>> = records.iter().map(|r| words(r)).collect();
             assert_eq!(round_trip(kind, &states), states, "{kind:?}");
         }
@@ -1079,6 +1110,21 @@ mod tests {
         // The first row's timestamps are 2-byte deltas from 0; the stream
         // lengths take 7 bytes.
         assert_eq!(compact.len(), rows * (4 + 16) + 2 + 7);
+    }
+
+    /// A variance state takes 24 bytes in the view layout and 18 in a
+    /// compact column: a tag, a one-byte count and two floats.
+    #[test]
+    fn a_sum_of_squared_deviations_record_takes_18_compact_bytes() {
+        let f = f64::to_bits;
+        let rows = 1000;
+        let states: Vec<Vec<u8>> = (0..rows)
+            .map(|row| words(&[10, f(row as f64 + 0.5), f(row as f64 * 0.25)]))
+            .collect();
+        let states = states.iter().map(Vec::as_slice);
+        let compact = encode_states(CompactKind::SumOfSquaredDeviations, states).unwrap();
+        // The stream lengths take 7 bytes.
+        assert_eq!(compact.len(), rows * 18 + 7);
     }
 
     /// Damaged bytes are an error, never a panic or a huge allocation.

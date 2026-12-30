@@ -231,6 +231,7 @@ fn a_compensating_filter_over_a_sql_table_has_sql_semantics() {
             Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                 child: state,
                 counter_readout: None,
+                variance_readout: None,
             }),
         );
         query(&mut memo, root, Some(AccuracyTarget::exact()));

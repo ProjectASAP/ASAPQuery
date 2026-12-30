@@ -13,7 +13,9 @@ use asap_types::ir::{
     ASAPOp, BinaryOperator, ExprSemantics, NonASAPOp, Operator, OperatorResultKind, Predicate,
     ProjectItem, ScalarExpr,
 };
-use asap_types::summary_type::{CounterReadout, ExactKind, SketchStatistic, SummaryInputExpr};
+use asap_types::summary_type::{
+    CounterReadout, ExactKind, SketchStatistic, SummaryInputExpr, VarianceReadout,
+};
 
 use super::pending::{add_candidate, commit_pending, Pending};
 use super::SingleMeasure;
@@ -44,6 +46,7 @@ pub(super) fn measure_output(
             Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                 child: pending.push(memo, build)?,
                 counter_readout: CounterReadout::for_intent(measure.intent),
+                variance_readout: VarianceReadout::for_intent(measure.intent),
             })
         }
         HowToComputeAggregateMeasure::Summary(algorithm) => {
@@ -100,6 +103,7 @@ pub(super) fn measure_output(
                 Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                     child: sum,
                     counter_readout: None,
+                    variance_readout: None,
                 }),
             )?;
             let count = pending.push(
@@ -107,6 +111,7 @@ pub(super) fn measure_output(
                 Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                     child: count,
                     counter_readout: None,
+                    variance_readout: None,
                 }),
             )?;
             if memo.groups()[measure.unfiltered_input.0 as usize]

@@ -85,3 +85,32 @@ fn a_count_offers_no_count_sketch() {
         &HowToComputeAggregateMeasure::Summary(SketchAlgorithm::CountSketch)
     ));
 }
+
+/// A standard deviation or variance, sample or population, lists one exact
+/// sum-of-squared-deviations state (it holds the count and mean too), so
+/// `stddev`, `stdvar` and SQL's four variants over the same rows share it
+/// and it can be kept at ingestion and merged like a sum. No summary is
+/// offered.
+#[test]
+fn stddev_and_variance_list_the_sum_of_squared_deviations_state() {
+    for population in [false, true] {
+        for intent in [
+            AggIntent::StdDev {
+                col: Some(0),
+                population,
+            },
+            AggIntent::Variance {
+                col: None,
+                population,
+            },
+        ] {
+            assert_eq!(
+                ways_to_compute_intent(&intent),
+                vec![HowToComputeAggregateMeasure::ExactAccumulator(vec![
+                    ExactKind::SumOfSquaredDeviations
+                ])],
+                "{intent:?}"
+            );
+        }
+    }
+}

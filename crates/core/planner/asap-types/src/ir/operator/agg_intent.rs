@@ -621,8 +621,16 @@ impl<C: Clone> AggIntent<C> {
             AggIntent::Min { .. } => col("min", input.dtype.clone(), input.nullable),
             AggIntent::Max { .. } => col("max", input.dtype.clone(), input.nullable),
             AggIntent::Avg { .. } => col("avg", DataType::Float64, false),
-            AggIntent::StdDev { .. } => col("stddev", DataType::Float64, false),
-            AggIntent::Variance { .. } => col("variance", DataType::Float64, false),
+            // Nullable for a sample (SQL reads NULL for fewer than two
+            // values) and over a nullable input (no non-NULL value: NULL);
+            // a population over non-NULL values (PromQL's) has a value in
+            // every group.
+            AggIntent::StdDev { population, .. } => {
+                col("stddev", DataType::Float64, !population || input.nullable)
+            }
+            AggIntent::Variance { population, .. } => {
+                col("variance", DataType::Float64, !population || input.nullable)
+            }
             // Nullable: correlation is undefined for fewer than two pairs where
             // both inputs are non-null, and for a zero-variance input.
             AggIntent::PearsonCorr { .. } => col("corr", DataType::Float64, true),

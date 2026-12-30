@@ -2800,6 +2800,7 @@ fn a_finalize_charges_each_group_its_measured_time() {
     let finalize = node(Payload::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: 0,
         counter_readout: None,
+        variance_readout: None,
     }));
     let usage = usage_and_cost(&finalize, &[merged_output], None, &data, &settings);
     assert!(
@@ -3899,6 +3900,7 @@ fn terms_reproduce_the_formula_cpu_of_every_costed_node() {
     let finalize = node(Payload::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: 0,
         counter_readout: None,
+        variance_readout: None,
     }));
     check(
         "FinalizeExactAccumulator",
@@ -7925,6 +7927,7 @@ fn a_finalized_accumulator_kept_at_ingestion_folds_its_state_s_rows() {
         ..node(Payload::ASAP(ASAPOp::FinalizeExactAccumulator {
             child: 0,
             counter_readout: None,
+            variance_readout: None,
         }))
     };
     let kept = PhysicalASAPDAGNode {

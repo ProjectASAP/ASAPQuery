@@ -453,6 +453,8 @@ fn state_class(summary_type: &FieldDataType) -> MergeClass {
             // A mean from (sum, count); a counter or instant rate from its
             // first and last samples (a counter's merged in time order).
             ExactKind::Avg | ExactKind::Counter | ExactKind::IRate => MergeClass::Algebraic,
+            // A variance from (count, mean, sum of squared deviations).
+            ExactKind::SumOfSquaredDeviations => MergeClass::Algebraic,
         },
         FieldDataType::Plain(_)
         | FieldDataType::Sketch(_)
@@ -1423,6 +1425,19 @@ mod tests {
                 by_time: M(Class::Distributive, F::SummaryMerge),
             },
             Row {
+                example: "variance state by (job)",
+                why: "exact variance state: (count, mean, squared deviations) tuples merge",
+                operator: summary_agg(
+                    FieldDataType::exact(ExactKind::SumOfSquaredDeviations),
+                    by_job(),
+                ),
+                output_schema: state_schema(FieldDataType::exact(
+                    ExactKind::SumOfSquaredDeviations,
+                )),
+                by_series: M(Class::Algebraic, F::SummaryMerge),
+                by_time: M(Class::Algebraic, F::SummaryMerge),
+            },
+            Row {
                 example: "mean state by (job)",
                 why: "exact mean state: (sum, count) tuples add",
                 operator: summary_agg(exact(ExactKind::Avg, ExactParams::Avg), by_job()),
@@ -1447,6 +1462,7 @@ mod tests {
                 operator: Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                     child: 0,
                     counter_readout: Some(crate::summary_type::CounterReadout::Rate),
+                    variance_readout: None,
                 }),
                 output_schema: series.clone(),
                 by_series: C,
@@ -1750,6 +1766,10 @@ mod tests {
             (ExactKind::Last, ExactParams::Last),
             (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
             (ExactKind::Avg, ExactParams::Avg),
+            (
+                ExactKind::SumOfSquaredDeviations,
+                ExactParams::SumOfSquaredDeviations,
+            ),
         ] {
             assert!(!needs(&exact(kind, params)), "{kind:?}");
         }

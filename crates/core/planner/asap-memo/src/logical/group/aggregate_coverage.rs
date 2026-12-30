@@ -268,6 +268,7 @@ pub(super) fn aggregate_coverage<'m>(
         Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
             child,
             counter_readout,
+            variance_readout,
         }) => {
             let operator = child.operator();
             let Operator::ASAP(
@@ -295,7 +296,9 @@ pub(super) fn aggregate_coverage<'m>(
             };
             // The group's schema derived from the same aggregate, so this
             // does too: an error here is a caller bug.
-            let Ok(Some(mut aggregate)) = finalized_aggregate(build, *counter_readout) else {
+            let Ok(Some(mut aggregate)) =
+                finalized_aggregate(build, *counter_readout, *variance_readout)
+            else {
                 debug_assert!(false, "a finalize whose schema derives has an aggregate");
                 return Err(CoverageError::NoCoverage);
             };
@@ -307,7 +310,7 @@ pub(super) fn aggregate_coverage<'m>(
                     // `finalized_aggregate` made this kind's measure with
                     // this readout, so one exists without a column too.
                     measures[0] = Slot::Value(
-                        kind.measure(None, *counter_readout)
+                        kind.measure(None, *counter_readout, *variance_readout)
                             .expect("a measure for this kind and readout"),
                     );
                 }
