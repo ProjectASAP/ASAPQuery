@@ -42,7 +42,7 @@ concurrency:
 
 env:
   # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
-  ASAPBENCH_COMMIT: 4a2478f9728e9c3acc30c1093c2355dc9ab1f031
+  ASAPBENCH_COMMIT: ff61346fde9023948b04094445efc33ab41a2b03
   USE_CASES: ${{ inputs.use_cases || '3 4 5' }}
   TRIALS: ${{ inputs.trials || '3' }}
   MARGIN: ${{ inputs.margin || '0.10' }}
