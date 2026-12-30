@@ -1,5 +1,6 @@
 ---
-status: proposed
+status: accepted
+area: cli
 tracking_issue: 1054
 ---
 
