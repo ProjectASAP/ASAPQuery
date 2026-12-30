@@ -897,11 +897,58 @@ fn scalar_arithmetic_follows_its_operands_signs() {
     }
 }
 
+/// A computed integer is never `NonPositive`: it may be 0, which has no
+/// sign bit. A cast keeps the sign its target type can hold, and text has
+/// none:
+///
+/// | Expression over `latency` (Float64, non-negative) | value sign |
+/// |---|---|
+/// | `CAST(value AS BIGINT)` | `NonNegative` |
+/// | `CAST(-value AS BIGINT)` | `Unknown` (-0.5 gives 0) |
+/// | `-CAST(value AS BIGINT)` | `Unknown` (0.5 gives 0) |
+/// | `CAST(value AS BIGINT) * -1` | `Unknown` |
+/// | `CAST(-value AS DOUBLE)` | `NonPositive` |
+/// | `CAST(value AS VARCHAR)` | `Unknown` |
+#[test]
+fn a_computed_integer_is_never_non_positive() {
+    let mut memo = memo();
+    let g1 = add(&mut memo, series("latency"));
+    let value = || ScalarExpr::Column(VALUE);
+    let cast = |expr, to| ScalarExpr::Cast {
+        expr: Box::new(expr),
+        to,
+        try_cast: false,
+    };
+    let negated = |expr| ScalarExpr::Negative {
+        expr: Box::new(expr),
+        semantics: ExprSemantics::Sql,
+    };
+    let times_minus_one = |expr| ScalarExpr::Arithmetic {
+        op: ArithmeticOpKind::Mul,
+        left: Box::new(expr),
+        right: Box::new(ScalarExpr::Literal(ScalarValue::Int64(-1))),
+        semantics: ExprSemantics::Sql,
+    };
+    for (expr, expected) in [
+        (cast(value(), DataType::Int64), NonNegative),
+        (cast(negated(value()), DataType::Int64), Unknown),
+        (negated(cast(value(), DataType::Int64)), Unknown),
+        (times_minus_one(cast(value(), DataType::Int64)), Unknown),
+        (cast(negated(value()), DataType::Float64), NonPositive),
+        (cast(value(), DataType::Utf8), Unknown),
+    ] {
+        let label = format!("{expr:?}");
+        let group = add(&mut memo, map_value(expr, g1));
+        assert_eq!(signs(&memo, group)[VALUE], expected, "{label}");
+    }
+}
+
 /// Finalizing an exact accumulator gives its value the sign the logical
-/// aggregate it computes has (`measure_sign`), per accumulator kind: a sum,
-/// min or max keeps the sign of the values it was updated with, a count is
-/// non-negative, and a counter's increase, rate or irate is non-negative
-/// only over non-negative values. Over `neg` (declared non-positive) a
+/// aggregate it computes has (`measure_sign`), per accumulator kind: a min
+/// or max keeps the sign of the values it was updated with, a sum only
+/// `NonNegative` (a sum of `-0.0` is `+0.0`), a count is non-negative, and
+/// a counter's increase, rate or irate is non-negative only over
+/// non-negative values. Over `neg` (declared non-positive) a
 /// counter-reset-aware delta can have either sign: samples -5 then -3 are
 /// an increase of 2, samples -3 then -5 a reset and an increase of -5.
 ///
@@ -909,7 +956,7 @@ fn scalar_arithmetic_follows_its_operands_signs() {
 /// |---|---|---|
 /// | G4 | `Finalize[rate](SummaryAgg[Counter](neg[1m]))` | `Unknown` (was the weight's `NonPositive`) |
 /// | G4 | `Finalize(SummaryAgg[IRate](neg[1m]))` | `Unknown` |
-/// | G4 | `Finalize(SummaryAgg[Sum](neg[1m]))` | `NonPositive` |
+/// | G4 | `Finalize(SummaryAgg[Sum](neg[1m]))` | `Unknown` |
 /// | G4 | `Finalize(SummaryAgg[Min](neg[1m]))` | `NonPositive` |
 /// | G4 | `Finalize(SummaryAgg[Count](neg[1m]))` | `NonNegative` |
 /// | G4 | `Finalize[rate](SummaryAgg[Counter](latency[1m]))` | `NonNegative` |
@@ -952,7 +999,8 @@ fn a_finalized_exact_accumulator_has_its_aggregates_sign() {
     for (metric, kind, expected) in [
         ("neg", ExactKind::Counter, Unknown),
         ("neg", ExactKind::IRate, Unknown),
-        ("neg", ExactKind::Sum, NonPositive),
+        ("neg", ExactKind::Sum, Unknown),
+        ("neg", ExactKind::Avg, Unknown),
         ("neg", ExactKind::Min, NonPositive),
         ("neg", ExactKind::Max, NonPositive),
         ("neg", ExactKind::Count, NonNegative),

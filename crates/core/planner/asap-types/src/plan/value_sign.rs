@@ -10,7 +10,9 @@
 /// A sign is the IEEE 754 sign bit, so `-0.0` is `NonPositive` and `+0.0`
 /// `NonNegative`; with it the rules are exact: a product or quotient has
 /// the XOR of its operands' sign bits, a sum of two values with one sign
-/// bit keeps it, a negation flips it and `abs` clears it.
+/// bit keeps it, a negation flips it and `abs` clears it. An integer has
+/// no negative zero: its 0 counts as `+0.0`, so a `NonPositive` integer
+/// column holds no 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueSign {

@@ -42,7 +42,7 @@ use asap_types::ir::scalar::expr_ir::{ArithmeticOpKind, ScalarValue};
 use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ProjectItem, ScalarExpr};
 use asap_types::ir::schema::aggregate_schema::{aggregate_output, OutputColumnSource};
 use asap_types::ir::schema::topk::{ranked_row_projection, topk_output_name};
-use asap_types::ir::schema::{ColumnId, FieldDataType, Schema};
+use asap_types::ir::schema::{ColumnId, DataType, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::ValueSign;
 use asap_types::summary_type::{
@@ -229,7 +229,8 @@ fn non_asap_columns(
         PromqlVectorFromScalar(expr) => {
             let mut columns = all_computed(output.fields.len());
             if let Ok(value) = resolve_column_ref(&ColumnRef::SampleValue, output) {
-                columns[value] = ColumnProperties::computed(expression_sign(expr, &[]));
+                columns[value] =
+                    ColumnProperties::computed(expression_sign(expr, &[], &Schema::new(vec![])));
             }
             columns
         }
@@ -328,7 +329,10 @@ fn non_asap_columns(
         // ([`after_left_scans`]): a label of each side, of one metric, can
         // pair values no one series holds.
         BinaryOp {
-            operator, lhs, rhs, ..
+            operator,
+            return_bool,
+            lhs,
+            rhs,
         } => {
             let grouping = operator
                 .vector_match
@@ -379,6 +383,8 @@ fn non_asap_columns(
                     .and_then(|column| right.get(column))
                     .map_or(Unknown, |column| column.sign);
                 columns[value] = ColumnProperties::computed(match &operator.kind {
+                    // `a > bool b` is 0 or 1.
+                    BinaryOpKind::Compare(_) if *return_bool => NonNegative,
                     // A filter keeps the left side's values.
                     BinaryOpKind::Compare(_)
                     | BinaryOpKind::Set(
@@ -503,15 +509,16 @@ fn asap_columns(op: &ASAPOp<Input<'_>>, output: &Schema) -> Vec<ColumnProperties
             {
                 Unknown
             }
+            // A key's count is the sum of its weights.
             SketchStatistic::PointCount { .. }
             | SketchStatistic::TopK { .. }
-            | SketchStatistic::PartialKeySum { .. }
-            | SketchStatistic::Sample => state,
+            | SketchStatistic::PartialKeySum { .. } => sign_of_sum(state),
+            SketchStatistic::Sample => state,
         }),
         // The finalized value has the sign of the aggregate the accumulator
         // computes, over values of the state's recorded sign: a rate over
         // non-positive samples (-5 then -3: +2; -3 then -5: a reset, -5)
-        // has none, a count is non-negative and a sum keeps its sign.
+        // has none, a count is non-negative and a minimum keeps its sign.
         FinalizeExactAccumulator {
             child,
             counter_readout,
@@ -542,7 +549,10 @@ fn asap_columns(op: &ASAPOp<Input<'_>>, output: &Schema) -> Vec<ColumnProperties
 
 /// The columns of `cols`, a `Project` over `child`: lineage by
 /// [`project_lineage`], sign by [`expression_sign`].
-fn project_columns<C>(cols: &[ProjectItem<C>], child: &Input<'_>) -> Vec<ColumnProperties> {
+fn project_columns<C: OperatorInput>(
+    cols: &[ProjectItem<C>],
+    child: &Input<'_>,
+) -> Vec<ColumnProperties> {
     let input = child.group_properties();
     let input_lineage: Vec<Option<ColumnLineage>> =
         input.column_lineage.iter().cloned().map(Some).collect();
@@ -551,7 +561,7 @@ fn project_columns<C>(cols: &[ProjectItem<C>], child: &Input<'_>) -> Vec<ColumnP
         .zip(cols)
         .map(|(lineage, item)| ColumnProperties {
             lineage,
-            sign: expression_sign(&item.expr, &input.column_signs),
+            sign: expression_sign(&item.expr, &input.column_signs, &input.schema),
         })
         .collect()
 }
@@ -591,23 +601,30 @@ pub(super) fn project_lineage<C>(
         .collect()
 }
 
-/// `abs` is non-negative, a negation flips its operand's sign, a numeric
+/// The sign of `expr` over input columns of signs `input` and schema
+/// `schema`: `abs` is non-negative, a negation flips its operand's sign, a
 /// cast keeps it, a numeric literal has its own, and arithmetic follows
-/// [`arithmetic_sign`]; any other expression is `Unknown`.
-fn expression_sign<C>(expr: &ScalarExpr<C>, input: &[ValueSign]) -> ValueSign {
+/// [`arithmetic_sign`], each as far as the result's type can hold the sign
+/// ([`sign_in_type`]); any other expression is `Unknown`.
+fn expression_sign<C: OperatorInput>(
+    expr: &ScalarExpr<C>,
+    input: &[ValueSign],
+    schema: &Schema,
+) -> ValueSign {
+    let sign_of = |operand: &ScalarExpr<C>| expression_sign(operand, input, schema);
+    let in_result_type = |sign: ValueSign| match expr.scalar_type(schema) {
+        Ok((dtype, _)) => sign_in_type(sign, &dtype),
+        Err(_) => Unknown,
+    };
     match expr {
         ScalarExpr::Column(column) => input.get(*column).copied().unwrap_or(Unknown),
         ScalarExpr::Literal(ScalarValue::Float64(value)) => sign_of_number(*value),
         ScalarExpr::Literal(ScalarValue::Int64(value)) => sign_of_number(*value as f64),
-        ScalarExpr::Negative { expr, .. } => flipped(expression_sign(expr, input)),
-        ScalarExpr::Cast { expr, .. } => expression_sign(expr, input),
+        ScalarExpr::Negative { expr, .. } => in_result_type(flipped(sign_of(expr))),
+        ScalarExpr::Cast { expr, .. } => in_result_type(sign_of(expr)),
         ScalarExpr::Arithmetic {
             op, left, right, ..
-        } => arithmetic_sign(
-            op,
-            expression_sign(left, input),
-            expression_sign(right, input),
-        ),
+        } => in_result_type(arithmetic_sign(op, sign_of(left), sign_of(right))),
         // PromQL's `abs(v)` lowers to `promql_abs`, SQL's to `abs`.
         ScalarExpr::FunctionCall { name, .. }
             if name.eq_ignore_ascii_case("abs") || name == "promql_abs" =>
@@ -631,6 +648,29 @@ fn expression_sign<C>(expr: &ScalarExpr<C>, input: &[ValueSign]) -> ValueSign {
         | ScalarExpr::ScalarSubquery(_)
         | ScalarExpr::Exists { .. }
         | ScalarExpr::InSubquery { .. } => Unknown,
+    }
+}
+
+/// What a computed value of `sign` keeps of it as a `dtype`: an integer
+/// has no negative zero, so an integer known only to be at most zero may
+/// be 0, which counts as `+0.0`: `-bytes` over `bytes` 0, or -0.5 cast to
+/// an integer. A type that is not a number has no sign.
+fn sign_in_type(sign: ValueSign, dtype: &DataType) -> ValueSign {
+    match dtype {
+        DataType::Float64 => sign,
+        DataType::Int64 => match sign {
+            NonNegative => NonNegative,
+            NonPositive | Unknown => Unknown,
+        },
+        DataType::Null
+        | DataType::Utf8
+        | DataType::Bool
+        | DataType::Timestamp
+        | DataType::Interval
+        | DataType::Date
+        | DataType::List { .. }
+        | DataType::Struct { .. }
+        | DataType::Map { .. } => Unknown,
     }
 }
 
@@ -697,7 +737,8 @@ fn measure_sign(measure: &AggIntent, input: ValueSign) -> ValueSign {
         | FrequencyL2 { .. }
         | FrequencyEntropy { .. }
         | Math(asap_types::ir::operator::MathFunc::Abs) => NonNegative,
-        Sum { .. } | Avg { .. } | Min { .. } | Max { .. } | LastOverTime | FirstOverTime => input,
+        Sum { .. } | Avg { .. } => sign_of_sum(input),
+        Min { .. } | Max { .. } | LastOverTime | FirstOverTime => input,
         Quantile { q, .. } => match q {
             Slot::Value(q) => quantile_sign(*q, input),
             Slot::FreeVariable(_) => Unknown,
@@ -730,6 +771,17 @@ fn measure_sign(measure: &AggIntent, input: ValueSign) -> ValueSign {
         | TsOfFirstOverTime
         | TsOfLastOverTime
         | Extension { .. } => Unknown,
+    }
+}
+
+/// The sign of a sum (or an average) of any number of values of sign
+/// `input`: a sum also adds a `+0.0` (its start value or its rounding
+/// compensation, as in Prometheus), so a sum of only `-0.0` is `+0.0`, and
+/// a sum of non-positive values has no known sign.
+fn sign_of_sum(input: ValueSign) -> ValueSign {
+    match input {
+        NonNegative => NonNegative,
+        NonPositive | Unknown => Unknown,
     }
 }
 
