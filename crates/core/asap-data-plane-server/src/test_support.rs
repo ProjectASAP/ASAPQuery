@@ -27,6 +27,7 @@ pub(crate) fn samples(end_ms: i64, value: f64) -> Vec<RawSample> {
             labels: series,
             timestamp_ms: second * 1000,
             value,
+            fields: None,
         })
         .collect()
 }

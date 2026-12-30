@@ -1243,14 +1243,14 @@ fn serve_shard(
             // is the same sample: its window has it already. One repeated
             // within this request is merged once.
             if !duplicates.is_empty() && !routed.late.is_empty() {
-                let duplicates: HashSet<(u32, i64)> = duplicates.iter().copied().collect();
-                let kept: HashSet<(u32, i64)> = accepted
+                let duplicates: HashSet<(u64, i64)> = duplicates.iter().copied().collect();
+                let kept: HashSet<(u64, i64)> = accepted
                     .iter()
-                    .map(|sample| (sample.labels.id, sample.timestamp_ms))
+                    .map(|sample| (sample.row_id(), sample.timestamp_ms))
                     .collect();
                 let mut late_kept = HashSet::new();
                 routed.late.retain(|(window, sample)| {
-                    let key = (sample.labels.id, sample.timestamp_ms);
+                    let key = (sample.row_id(), sample.timestamp_ms);
                     let held_before = duplicates.contains(&key) && !kept.contains(&key);
                     !held_before && late_kept.insert((*window, key))
                 });
@@ -3177,6 +3177,7 @@ mod tests {
             labels: series,
             timestamp_ms: 15_000,
             value: 1.0,
+            fields: None,
         };
         let routed = ingestion.routing().route(vec![sample], 25_000);
         assert_eq!(routed.accepted.len(), 1, "{:?}", routed.stats);
@@ -3234,6 +3235,7 @@ mod tests {
                 labels: series,
                 timestamp_ms: s * 1000,
                 value: 1.0,
+                fields: None,
             })
             .collect()
     }
@@ -3445,6 +3447,7 @@ mod tests {
                     labels: series,
                     timestamp_ms,
                     value: 1.0,
+                    fields: None,
                 })
             })
             .collect();
@@ -3815,6 +3818,7 @@ mod tests {
                 labels: series,
                 timestamp_ms: s * 1000,
                 value: 1.0,
+                fields: None,
             })
             .collect()
     }

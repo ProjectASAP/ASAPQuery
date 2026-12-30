@@ -11,10 +11,11 @@
 //! sample, from decode through ingestion to the raw store) writes no
 //! reference count shared between threads.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::ops::Deref;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use ahash::RandomState;
 
@@ -192,6 +193,31 @@ pub fn by_identity(identity: &str) -> Option<&'static Series> {
     let interner = interner().read().expect("interner lock");
     let id = *interner.by_identity.get(identity)?;
     Some(interner.series[id as usize])
+}
+
+/// `name` as one never-freed text: the name of a column that rows carry as
+/// a field ([`crate::RowFields`]). Column names are few, so keeping them
+/// costs little, and each thread keeps those it met, so a row takes no
+/// lock.
+pub(crate) fn intern_name(name: &str) -> &'static str {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    thread_local! {
+        static SEEN: RefCell<ahash::HashSet<&'static str>> = RefCell::default();
+    }
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if let Some(name) = seen.get(name) {
+            return *name;
+        }
+        let mut names = NAMES.lock().expect("column names lock");
+        let interned = names.get(name).copied().unwrap_or_else(|| {
+            let leaked: &'static str = Box::leak(name.into());
+            names.insert(leaked);
+            leaked
+        });
+        seen.insert(interned);
+        interned
+    })
 }
 
 /// A series' label set, shared by every row and answer that carries it.

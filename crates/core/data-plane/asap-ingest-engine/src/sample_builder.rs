@@ -37,6 +37,7 @@ impl SampleBuilder for InterningSampleBuilder {
             labels,
             timestamp_ms,
             value,
+            fields: None,
         }
     }
 }
