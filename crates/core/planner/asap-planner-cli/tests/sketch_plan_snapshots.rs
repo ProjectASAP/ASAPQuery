@@ -2,10 +2,12 @@
 //!
 //! The corpus snapshots are single queries without an accuracy target, so
 //! their plans are exact. These workloads carry accuracy targets and select
-//! sketches (KLL, DDSketch, a CMS heap), share a sketch tumbling-window chain between
-//! queries or nested windows, answer a ratio of two quantiles from one tumbling window
-//! chain, and materialize tumbling windows, under the MVP deployment (raw data not
-//! retained) and raw data retained. Any change fails under
+//! sketches (KLL, DDSketch, KMV, UnivMon, a CMS or Count Sketch heap), share a
+//! sketch tumbling-window chain between queries or nested windows, answer a
+//! ratio of two quantiles from one tumbling window chain, and materialize tumbling windows, under the MVP deployment (raw data not
+//! retained) and raw data retained. Ranking the exact values costs less than a
+//! heap in these workloads, so the heap plans are kept on a deployment that
+//! excludes exact top-k (`mvp_without_exact_top_k`). Any change fails under
 //! `STRICT_SNAPSHOTS=1` (the nightly workflow and every PR's
 //! `sketch-plan-snapshots` job). Without it, a change to
 //! cost, accuracy, warnings or errors fails, and a change to sketch kinds,
