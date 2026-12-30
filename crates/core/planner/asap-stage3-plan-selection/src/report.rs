@@ -391,7 +391,8 @@ fn costing_failures(costs: &ExecutionCosts) -> String {
 /// relative error bound holds only over values of one sign): m.value; if
 /// a column's values are never negative, declare it in its source's
 /// column_signs, e.g. "column_signs": {"value": "non_negative"} for a
-/// PromQL metric". A state built from a computed value (`a - b`) says no
+/// PromQL metric (for a histogram or summary's series, in the family's
+/// entry)". A state built from a computed value (`a - b`) says no
 /// source fact can declare its sign. Empty when Pass 2 pruned none for
 /// that cause.
 pub(crate) fn sign_hint_suffix(
@@ -421,7 +422,7 @@ pub(crate) fn sign_hint_suffix(
         format!(
             "{}; if a column's values are never negative, declare it in its source's \
              column_signs, e.g. \"column_signs\": {{\"value\": \"non_negative\"}} for a \
-             PromQL metric",
+             PromQL metric (for a histogram or summary's series, in the family's entry)",
             source_columns.into_iter().collect::<Vec<_>>().join(", ")
         )
     });

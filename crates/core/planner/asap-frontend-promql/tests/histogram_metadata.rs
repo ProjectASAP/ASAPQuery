@@ -143,7 +143,8 @@ fn declared_native_histogram_family_is_rejected() {
 
 /// A declared summary family `foo`: a quantile series is a plain value read
 /// (no quantile computed), `histogram_quantile(s)` over it is rejected, and
-/// `foo_sum`/`foo_count` read the family's facts as counters.
+/// `foo_sum`/`foo_count` read the family's facts, only `foo_count` as a
+/// counter.
 #[test]
 fn declared_summary_family() {
     assert!(lowers_over_family(
@@ -177,20 +178,22 @@ fn declared_summary_family() {
             "{q}: {lowered:?}"
         );
     }
-    // `foo_sum` takes the family's sample interval and reads as a counter.
+    // `foo_sum` takes the family's sample interval; it has no default sign
+    // (observations may be negative), while `foo_count` is a counter.
     assert!(lowers_over_family(
         "rate(foo_sum[5m]) / rate(foo_count[5m]) + foo_sum",
         "foo",
         Summary
     ));
     let data = over_family("", "foo", Summary).data_workload.unwrap();
-    assert!(declared_non_negative(&data, "foo_sum", "value"));
+    assert!(!declared_non_negative(&data, "foo_sum", "value"));
     assert!(declared_non_negative(&data, "foo_count", "value"));
     assert!(!declared_non_negative(&data, "foo", "value"));
 }
 
-/// A declared histogram family `foo`: `foo_sum` and `foo_count` read as
-/// counters, and `histogram_quantile` over `foo_bucket` is classic buckets.
+/// A declared histogram family `foo`: `foo_count` reads as a counter,
+/// `foo_sum` has no default sign, and `histogram_quantile` over
+/// `foo_bucket` is classic buckets.
 #[test]
 fn declared_histogram_family() {
     let q = "histogram_quantile(0.9, sum by (le) (rate(foo_bucket[5m])))";
@@ -204,6 +207,6 @@ fn declared_histogram_family() {
         Histogram
     ));
     let data = over_family("", "foo", Histogram).data_workload.unwrap();
-    assert!(declared_non_negative(&data, "foo_sum", "value"));
+    assert!(!declared_non_negative(&data, "foo_sum", "value"));
     assert!(declared_non_negative(&data, "foo_count", "value"));
 }

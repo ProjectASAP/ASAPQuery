@@ -140,9 +140,9 @@ pub struct SourceFacts {
     /// DDSketch costing, which gives a state over a non-negative column one
     /// store instead of two (both by
     /// [`declared_sign`](crate::workload::bounds::declared_sign)); an
-    /// undeclared column is `Unknown`, except a PromQL counter's value,
-    /// which is non-negative without a declaration. The deployment must
-    /// ensure it.
+    /// undeclared column is `Unknown`, except a PromQL counter's value
+    /// (a histogram or summary family's `_count`, not its `_sum`), which is
+    /// non-negative without a declaration. The deployment must ensure it.
     /// Omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub column_signs: BTreeMap<String, ValueSign>,
@@ -400,16 +400,17 @@ pub enum PrometheusMetricType {
     /// May take any value.
     Gauge,
     /// A classic histogram family `foo`: cumulative bucket counters
-    /// `foo_bucket{le=…}`, and the counters `foo_sum` and `foo_count`. The
-    /// planner reads `foo_sum` as a counter, so it assumes the family's
-    /// observations are non-negative.
+    /// `foo_bucket{le=…}`, the sum of observations `foo_sum`, and the
+    /// counter `foo_count`. Observations may be negative, so `foo_sum` has
+    /// no default sign: a family whose observations are non-negative (a
+    /// latency) declares `column_signs: {"value": "non_negative"}`.
     Histogram,
     /// A native histogram: its samples are histograms, which the IR cannot
     /// represent yet, so a query reading one is rejected.
     NativeHistogram,
     /// A Prometheus summary family `foo`: quantiles each client computed per
-    /// series, `foo{quantile="φ"}`, and the counters `foo_sum` and
-    /// `foo_count`.
+    /// series, `foo{quantile="φ"}`, the sum of observations `foo_sum` (no
+    /// default sign, as for a histogram), and the counter `foo_count`.
     Summary,
 }
 
@@ -417,9 +418,10 @@ impl DataWorkload {
     /// The facts of the source a PromQL selector over `series` reads, and
     /// that series' own type. A declared histogram family `foo` holds the
     /// series `foo_bucket`, `foo_sum` and `foo_count`; a declared summary
-    /// family `foo` holds `foo`, `foo_sum` and `foo_count`; `_sum` and
-    /// `_count` series are counters. A declared family wins over a series'
-    /// own entry (`foo_sum`'s entry is ignored here when `foo` is a declared
+    /// family `foo` holds `foo`, `foo_sum` and `foo_count`; `_count` series
+    /// are counters and `_sum` series have no type, since observations may
+    /// be negative. A declared family wins over a series' own entry
+    /// (`foo_sum`'s entry is ignored here when `foo` is a declared
     /// histogram). Any other name is its own source, looked up as is: a
     /// suffix never makes a type.
     pub fn series_facts(
@@ -576,10 +578,12 @@ pub fn series_facts<'a>(
     series: &str,
 ) -> Option<(&'a SourceFacts, Option<PrometheusMetricType>)> {
     use PrometheusMetricType::{Counter, Histogram, Summary};
-    for (suffix, series_type) in [
-        ("_bucket", None),
-        ("_sum", Some(Counter)),
-        ("_count", Some(Counter)),
+    // `_sum` adds up observations, which may be negative, so it has no type
+    // (and no default sign); `_count` counts them, a counter.
+    for (suffix, in_summary, series_type) in [
+        ("_bucket", false, Some(Histogram)),
+        ("_sum", true, None),
+        ("_count", true, Some(Counter)),
     ] {
         let Some(family) = series.strip_suffix(suffix) else {
             continue;
@@ -587,9 +591,9 @@ pub fn series_facts<'a>(
         let Some(facts) = sources.get(family) else {
             continue;
         };
-        match (facts.metric_type, series_type) {
-            (Some(Histogram), None) => return Some((facts, Some(Histogram))),
-            (Some(Histogram | Summary), Some(counter)) => return Some((facts, Some(counter))),
+        match facts.metric_type {
+            Some(Histogram) => return Some((facts, series_type)),
+            Some(Summary) if in_summary => return Some((facts, series_type)),
             _ => {}
         }
     }
@@ -1035,9 +1039,9 @@ mod tests {
 
     /// A declared histogram family supplies its `_bucket`, `_sum` and
     /// `_count` series, a declared summary family its `_sum` and `_count`
-    /// series, with `_sum` and `_count` counters; any other name, including
-    /// a suffixed one whose family is undeclared or a counter, is looked up
-    /// as is.
+    /// series, with `_count` a counter and `_sum` untyped; any other name,
+    /// including a suffixed one whose family is undeclared or a counter, is
+    /// looked up as is.
     #[test]
     fn series_facts_resolve_declared_histogram_and_summary_families() {
         use PrometheusMetricType::{Counter, Gauge, Histogram, Summary};
@@ -1058,10 +1062,10 @@ mod tests {
         let series_type = |series: &str| data.series_facts(series).map(|(_, t)| t);
         assert_eq!(series_type("h"), Some(Some(Histogram)));
         assert_eq!(series_type("h_bucket"), Some(Some(Histogram)));
-        assert_eq!(series_type("h_sum"), Some(Some(Counter)));
+        assert_eq!(series_type("h_sum"), Some(None));
         assert_eq!(series_type("h_count"), Some(Some(Counter)));
         assert_eq!(series_type("s"), Some(Some(Summary)));
-        assert_eq!(series_type("s_sum"), Some(Some(Counter)));
+        assert_eq!(series_type("s_sum"), Some(None));
         assert_eq!(series_type("s_count"), Some(Some(Counter)));
         assert_eq!(series_type("s_bucket"), None);
         assert_eq!(series_type("c_sum"), None);
