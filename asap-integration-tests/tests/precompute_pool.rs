@@ -107,6 +107,9 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
         let minute_end = (minute_start + 60_000).min(to_ms);
         let mut timeseries = Vec::new();
         for metric in &metrics {
+            // Some values are negative, unless the plan relies on none being.
+            let one_sign = plan.metric_signs.iter().any(|m| m.metric == *metric);
+            let lowest = if one_sign { 0 } else { -100 };
             for i in 0..series {
                 let samples: Vec<Sample> = (minute_start / 10_000 + 1..=minute_end / 10_000)
                     .map(|step| Sample {
@@ -114,7 +117,7 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
                         value: if metric.ends_with("_total") {
                             (step * (i as i64 + 1)) as f64
                         } else {
-                            ((step * 7919 + i as i64 * 104_729) % 1000 - 100) as f64
+                            ((step * 7919 + i as i64 * 104_729) % 1000 + lowest) as f64
                         },
                     })
                     .collect();

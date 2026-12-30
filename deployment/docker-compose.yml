@@ -25,7 +25,7 @@ services:
     depends_on:
       plan:
         condition: service_completed_successfully
-    command: ["asapdb-server", "--plan", "/data/plan.json", "--workload", "/workload.json", "--listen", "0.0.0.0:8088", "--prometheus-url", "${PROMETHEUS_URL:-http://host.docker.internal:9090}"]
+    command: ["asapdb-server", "--plan", "/data/plan.json", "--listen", "0.0.0.0:8088", "--prometheus-url", "${PROMETHEUS_URL:-http://host.docker.internal:9090}"]
     ports:
       - "${DATA_PLANE_PORT:-8088}:8088"
     extra_hosts:

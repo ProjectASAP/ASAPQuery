@@ -27,7 +27,6 @@ pub fn asap_data_plane_server::engine::EngineHandle::wait_stopped(&self, core::t
 pub fn asap_data_plane_server::engine::EngineHandle::watermark_ms(&self) -> core::option::Option<i64>
 pub struct asap_data_plane_server::engine::EngineOptions
 pub asap_data_plane_server::engine::EngineOptions::collector: asap_ingest_engine::collector::CollectorViewOptions
-pub asap_data_plane_server::engine::EngineOptions::data_workload: core::option::Option<asap_types::workload::data::DataWorkload>
 pub asap_data_plane_server::engine::EngineOptions::ingest_threads: usize
 pub asap_data_plane_server::engine::EngineOptions::ingestion: asap_ingest_engine::ingestion::IngestionOptions
 pub asap_data_plane_server::engine::EngineOptions::label_pushdown: bool
@@ -153,7 +152,6 @@ pub asap_data_plane_server::server_args::ServerArgs::view_read: asap_data_plane_
 pub asap_data_plane_server::server_args::ServerArgs::view_retention_margin_ms: u64
 pub asap_data_plane_server::server_args::ServerArgs::view_segment_ms: i64
 pub asap_data_plane_server::server_args::ServerArgs::view_sync_interval_ms: u64
-pub asap_data_plane_server::server_args::ServerArgs::workload: core::option::Option<std::path::PathBuf>
 pub mod asap_data_plane_server::startup
 pub struct asap_data_plane_server::startup::CheckedStartup
 pub asap_data_plane_server::startup::CheckedStartup::plan_id: alloc::string::String

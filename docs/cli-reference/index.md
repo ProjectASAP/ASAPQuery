@@ -40,7 +40,6 @@ are listed in [API reference](../api-reference/index.md).
 ```sh
 # Serve Example 1, forwarding queries the plan does not cover to Prometheus.
 asapdb-server --plan plan.json \
-  --workload docs/examples/planner-layering-example1.json \
   --prometheus-url http://localhost:9090
 
 # Also accept OTLP over gRPC, and keep views in memory only.
@@ -56,7 +55,6 @@ asapdb-server --plan plan.json --no-forward
 | Flag | Default | Description |
 |---|---|---|
 | `--plan <PLAN>` | required | The plan file `asapdb-cli plan --out` wrote |
-| `--workload <WORKLOAD>` |  | The workload the plan was planned from (`asapdb-cli plan --workload`): a sample of a metric the plan reads whose value breaks the sign its data workload declares (`column_signs`; a counter's is non-negative) is refused at ingest, since the plan's accuracy guarantees rely on it. Refused unless its queries are the plan's. Without it, no sign is checked |
 | `--collector-views <COLLECTOR_VIEWS>` |  | The collector-views file `asapdb-cli plan --emit-collector-views` wrote for the plan: its views are built by the collector, whose states arrive on `/v1/metrics`, not by this data plane. Refused when it is of another plan. Saved in `--view-dir`: after a restart with another plan, a state that a collector which has not reloaded sends under the previous plan's view key marks the windows it was for incomplete |
 
 ### Query forwarding
@@ -314,8 +312,7 @@ write the view directory, open the view files already in it, or read
 `--ingest-file` past its first row.
 
 ```sh
-# The plan with the workload it was planned from.
-asapdb-cli check --plan plan.json --workload docs/examples/planner-layering-example1.json
+asapdb-cli check --plan plan.json
 
 # The server's exact command line, before deploying it.
 asapdb-cli check --plan plan.json --view-dir /var/lib/asapdb --no-forward --ingest-threads 4
@@ -329,7 +326,6 @@ The options are `asapdb-server`'s ([above](#asapdb-server)).
 | Flag | Default | Description |
 |---|---|---|
 | `--plan <PLAN>` | required | The plan file `asapdb-cli plan --out` wrote |
-| `--workload <WORKLOAD>` |  | The workload the plan was planned from (`asapdb-cli plan --workload`): a sample of a metric the plan reads whose value breaks the sign its data workload declares (`column_signs`; a counter's is non-negative) is refused at ingest, since the plan's accuracy guarantees rely on it. Refused unless its queries are the plan's. Without it, no sign is checked |
 | `--collector-views <COLLECTOR_VIEWS>` |  | The collector-views file `asapdb-cli plan --emit-collector-views` wrote for the plan: its views are built by the collector, whose states arrive on `/v1/metrics`, not by this data plane. Refused when it is of another plan. Saved in `--view-dir`: after a restart with another plan, a state that a collector which has not reloaded sends under the previous plan's view key marks the windows it was for incomplete |
 
 ### Query forwarding

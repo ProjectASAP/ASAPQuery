@@ -84,9 +84,8 @@ asapdb-server --plan plan.json --ingest-file data.csv \
 
 ### Sign checks
 
-When the server is started with `--workload`, a sample whose value breaks
-the sign its metric declares is refused, since the plan's accuracy
-guarantees rely on it. A metric declares its sign in the workload's
+A sample whose value breaks the sign its metric declares is refused, since
+the plan's accuracy guarantees rely on it. A metric declares its sign in the workload's
 `data_workload.sources`, with `column_signs` (for example
 `{"value": "non_negative"}` for a latency) or `metric_type: "counter"`.
 Remote Write and `/api/v1/import` answer 400 naming the first such sample,

@@ -518,11 +518,7 @@ async fn forward_mode_refuses_no_forward() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
     let (raw, url) = mock(Answer::Accept).await;
-    let options = EngineOptions {
-        data_workload: workload().data_workload,
-        ..options()
-    };
-    let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options)
+    let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options())
         .unwrap()
         .with_raw_forward(forward_to(&url))
         .unwrap();

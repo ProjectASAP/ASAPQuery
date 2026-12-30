@@ -1,5 +1,5 @@
 //! `asapdb-cli check`: a command line the server starts with is accepted; the
-//! refusals the server's startup makes (another plan's workload, a
+//! refusals the server's startup makes (a
 //! hand-edited plan, a hand-edited collector-views file the parallelism
 //! plan or the ingest engine refuses, the dry run, the view directory,
 //! `--no-forward`) exit non-zero with the server's message, compared with
@@ -118,7 +118,7 @@ fn refused(args: &[&str]) -> String {
     stderr
 }
 
-/// The plan with its workload and its collector views installs: `check`
+/// The plan with its collector views installs: `check`
 /// exits 0 and lists the plan's queries.
 #[test]
 fn a_plan_the_server_installs_is_accepted() {
@@ -129,8 +129,6 @@ fn a_plan_the_server_installs_is_accepted() {
         "check",
         "--plan",
         plan.to_str().unwrap(),
-        "--workload",
-        repo(WORKLOAD).to_str().unwrap(),
         "--collector-views",
         views.to_str().unwrap(),
     ]);
@@ -144,25 +142,6 @@ fn a_plan_the_server_installs_is_accepted() {
     for query in plan["query_texts"].as_array().unwrap() {
         assert!(stdout.contains(query.as_str().unwrap()), "{stdout}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A workload whose queries are not the plan's is refused, as the server
-/// refuses its `--workload`.
-#[test]
-fn another_plans_workload_is_refused() {
-    let dir = scratch("other-workload");
-    let plan = plan_file(&dir);
-    let stderr = refused(&[
-        "--plan",
-        plan.to_str().unwrap(),
-        "--workload",
-        repo(OTHER_WORKLOAD).to_str().unwrap(),
-    ]);
-    assert!(
-        stderr.contains("the workload is not the one the plan was planned from"),
-        "{stderr}"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

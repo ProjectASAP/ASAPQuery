@@ -1,5 +1,5 @@
-//! The sign of each metric's values that the data workload declares, checked
-//! at ingest. The Planner's accuracy guarantees rest on it (a DDSketch's
+//! The sign of each metric's values that the plan carries from its data
+//! workload, checked at ingest. The Planner's accuracy guarantees rest on it (a DDSketch's
 //! relative error on a quantile, a relative error on a sum), and the
 //! deployment must ensure it; a sample of the other sign is refused, so it
 //! cannot void the guarantee of every answer that reads its metric.
@@ -8,38 +8,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use asap_executor::planner::plan::installable_plan::InstallablePlan;
+use asap_executor::planner::plan::installable_plan::{InstallablePlan, MetricSign};
 use asap_executor::planner::plan::ValueSign;
-use asap_executor::planner::workload::bounds::declared_sign;
-use asap_executor::planner::workload::{DataWorkload, PlanningWorkload, PrometheusMetricType};
 use asap_storage_engine::RawSample;
-
-/// The data workload of `workload`, the workload `plan` was planned from:
-/// `Err` when the plan's queries are not the workload's (the plan keeps
-/// them in workload order), as its declared signs would be of another
-/// plan. A workload without a data workload declares no sign (warned).
-pub fn data_workload_of_plan(
-    plan: &InstallablePlan,
-    workload: PlanningWorkload,
-) -> anyhow::Result<DataWorkload> {
-    let workload_queries: Vec<String> = workload
-        .query_workload
-        .entries()
-        .map(|entry| entry.query.0)
-        .collect();
-    if workload_queries != plan.query_texts {
-        anyhow::bail!(
-            "the workload is not the one the plan was planned from: its queries {:?} are not \
-             the plan's {:?}",
-            workload_queries,
-            plan.query_texts
-        );
-    }
-    Ok(workload.data_workload.unwrap_or_else(|| {
-        tracing::warn!("the workload has no data_workload: no sign is checked at ingest");
-        DataWorkload::default()
-    }))
-}
 
 /// What a sample of the other sign than its metric's does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,22 +41,22 @@ pub(crate) struct DeclaredSigns {
 }
 
 impl DeclaredSigns {
-    pub(crate) fn new(plan: &InstallablePlan, data: &DataWorkload) -> Self {
+    /// The signs `plan` was planned with ([`InstallablePlan::metric_signs`]).
+    pub(crate) fn new(plan: &InstallablePlan) -> Self {
         let mut signs = Self::default();
-        for metric in asap_storage_engine::scanned_metrics(&plan.dag.nodes) {
-            let Some((facts, _)) = data.series_facts(&metric) else {
-                tracing::warn!(%metric, "the plan reads a metric the data workload has no facts for: its sign is not checked");
-                continue;
-            };
-            let own_counter = data.sources.get(&metric).and_then(|own| own.metric_type)
-                == Some(PrometheusMetricType::Counter);
-            let other_sign = match facts.column_signs.contains_key("value") || own_counter {
+        for MetricSign {
+            metric,
+            sign,
+            declared,
+        } in &plan.metric_signs
+        {
+            let other_sign = match declared {
                 true => OtherSign::Refused,
                 false => OtherSign::Counted,
             };
-            match declared_sign(data, &metric, "value") {
-                ValueSign::NonNegative => signs.non_negative.insert(metric, other_sign),
-                ValueSign::NonPositive => signs.non_positive.insert(metric, other_sign),
+            match sign {
+                ValueSign::NonNegative => signs.non_negative.insert(metric.clone(), other_sign),
+                ValueSign::NonPositive => signs.non_positive.insert(metric.clone(), other_sign),
                 ValueSign::Unknown => None,
             };
         }

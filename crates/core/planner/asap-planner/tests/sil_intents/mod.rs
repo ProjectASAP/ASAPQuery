@@ -814,6 +814,7 @@ async fn a_plan_of_a_dag_installs_its_free_variables() {
         planned.plan.dag.clone(),
         planned.plan.query_texts.clone(),
         &lowered.parsed.query_workload().free_variables.clone(),
+        &data,
     )
     .expect("a valid plan");
     assert_eq!(rebuilt, planned.plan);

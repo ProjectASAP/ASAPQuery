@@ -204,8 +204,6 @@ mod tests {
             "check",
             "--plan",
             "plan.json",
-            "--workload",
-            "w.json",
             "--collector-views",
             "cv.json",
             "--no-forward",
@@ -219,7 +217,6 @@ mod tests {
         };
         let install = args.server;
         assert_eq!(install.plan, PathBuf::from("plan.json"));
-        assert_eq!(install.workload, path("w.json"));
         assert_eq!(install.collector_views, path("cv.json"));
         assert!(install.no_forward);
         assert_eq!(install.ingest_threads, 3);

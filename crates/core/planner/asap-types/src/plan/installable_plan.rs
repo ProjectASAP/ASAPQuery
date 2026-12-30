@@ -6,21 +6,24 @@
 //! and how far back each raw-data source is retained; it needs only this
 //! crate to do so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ir::operator::Source;
 use crate::ir::properties::ExecutionTiming;
-use crate::ir::FreeVariableId;
+use crate::ir::{FreeVariableId, NonASAPOp, Operator};
 use crate::plan::materialized_view::{
     IngestionRefreshGroup, InstallableDagError, MaterializedView, RawDataRetention,
 };
 use crate::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGValidationError, PhysicalASAPNodeId,
 };
-use crate::plan::Lifetime;
-use crate::plan::INSTALLABLE_PLAN_WIRE_VERSION;
-use crate::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
+use crate::plan::{Lifetime, ValueSign, INSTALLABLE_PLAN_WIRE_VERSION};
+use crate::workload::bounds::declared_sign;
+use crate::workload::{
+    DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, PrometheusMetricType,
+};
 
 /// The selected plan, ready to install and execute: what the planner's
 /// `plan_installable` returns and a runtime writes as its plan file.
@@ -42,6 +45,55 @@ pub struct InstallablePlan {
     /// Empty (and left out of the JSON) for a workload without free variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub free_variables: Vec<InstalledFreeVariable>,
+    /// The metrics the DAG scans whose values have one sign, by name: the
+    /// plan's accuracy guarantees rely on it, so a runtime checks the samples
+    /// it ingests against it. Empty when the workload says no sign.
+    pub metric_signs: Vec<MetricSign>,
+}
+
+/// The one sign of a scanned metric's values, as the planner took it from the
+/// data workload ([`declared_sign`] of the metric's `value`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricSign {
+    /// The metric, or the SQL table of the same name.
+    pub metric: String,
+    /// `NonNegative` or `NonPositive`; a metric of `Unknown` sign has no entry.
+    pub sign: ValueSign,
+    /// Whether the workload itself says the sign: in `column_signs`, or by
+    /// `metric_type: "counter"`. `false` for a histogram or summary's `_sum`
+    /// and `_count`, which the planner takes as counters though the data may
+    /// break it (a `_sum` of negative observations).
+    pub declared: bool,
+}
+
+/// The [`MetricSign`]s `data` gives the metrics `dag` scans, by name.
+fn metric_signs(dag: &PhysicalASAPDAG, data: &DataWorkload) -> Vec<MetricSign> {
+    let scanned: BTreeSet<&str> = dag
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.payload {
+            Operator::NonASAP(NonASAPOp::Scan { source, .. }) => Some(match source {
+                Source::TimeSeries { metric } => metric.as_str(),
+                Source::Table { table_ref } => table_ref.as_str(),
+            }),
+            _ => None,
+        })
+        .collect();
+    scanned
+        .into_iter()
+        .filter_map(|metric| {
+            let sign = declared_sign(data, metric, "value");
+            let (facts, _) = data.series_facts(metric)?;
+            let own_type = data.sources.get(metric).and_then(|own| own.metric_type);
+            (sign != ValueSign::Unknown).then(|| MetricSign {
+                metric: metric.to_owned(),
+                sign,
+                declared: facts.column_signs.contains_key("value")
+                    || own_type == Some(PrometheusMetricType::Counter),
+            })
+        })
+        .collect()
 }
 
 /// A free variable of the installed plan: the values it may hold, who binds it, and
@@ -264,7 +316,7 @@ impl InstallablePlan {
 
     /// The plan of `dag` answering `query_texts` (one per root, in workload
     /// order), the free variables of free variable table `free_variables` installed (each with the
-    /// nodes reading it), checked as [`Self::validate`] checks a plan file:
+    /// nodes reading it) and the signs `data` gives the metrics it scans, checked as [`Self::validate`] checks a plan file:
     /// the DAG's
     /// validity, one text per root, no standalone scalar query, and each
     /// view's and query-time scan's retention, which Stage 3 set. Not
@@ -276,13 +328,16 @@ impl InstallablePlan {
         dag: PhysicalASAPDAG,
         query_texts: Vec<String>,
         free_variables: &[FreeVariable],
+        data: &DataWorkload,
     ) -> Result<Self, InstallablePlanError> {
         let free_variables = installed_free_variables(&dag, free_variables);
+        let metric_signs = metric_signs(&dag, data);
         let plan = InstallablePlan {
             wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
             dag,
             query_texts,
             free_variables,
+            metric_signs,
         };
         plan.validate()?;
         Ok(plan)

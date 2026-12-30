@@ -14,8 +14,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_executor::planner::workload::PlanningWorkload;
 use asap_ingest_engine::{CollectorViewOptions, IngestionOptions, RawMetrics};
 
 use crate::collector_views_file;
@@ -72,18 +70,6 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         asap_ingest_file::check_first_row(source)?;
     }
     let plan = std::fs::read_to_string(&args.plan)?;
-    let data_workload = match &args.workload {
-        Some(path) => {
-            let workload: PlanningWorkload = serde_json::from_str(&std::fs::read_to_string(path)?)
-                .with_context(|| format!("parsing {}", path.display()))?;
-            let installable = InstallablePlan::from_json(&plan)?;
-            Some(
-                asap_ingest_engine::data_workload_of_plan(&installable, workload)
-                    .with_context(|| format!("--workload {}", path.display()))?,
-            )
-        }
-        None => None,
-    };
     let (collector, raw_metrics, views_file) = match &args.collector_views {
         Some(path) => {
             let file = collector_views_file::read(path)?;
@@ -153,7 +139,6 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
             previous_plan_match_keys,
             ..collector.clone()
         },
-        data_workload: data_workload.clone(),
         ..EngineOptions::default()
     };
     let start = |previous_plan_match_keys, view_dir| {

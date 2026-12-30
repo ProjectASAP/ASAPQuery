@@ -5,7 +5,7 @@ Run AsapDB in front of Prometheus and Grafana without changing dashboards.
 ## Point AsapDB at Prometheus
 
 ```sh
-asapdb-server --plan plan.json --workload workload.json \
+asapdb-server --plan plan.json \
   --prometheus-url http://prometheus:9090
 ```
 

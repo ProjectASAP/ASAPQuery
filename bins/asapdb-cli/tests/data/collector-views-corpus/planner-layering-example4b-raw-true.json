@@ -1,5 +1,5 @@
 {
-  "installable_plan_wire_version": 19,
+  "installable_plan_wire_version": 20,
   "plan_id": "1367d1e1300ef8bef80f2c8bca8bdd42",
   "backend_reads_raw": {
     "latency_ms": false

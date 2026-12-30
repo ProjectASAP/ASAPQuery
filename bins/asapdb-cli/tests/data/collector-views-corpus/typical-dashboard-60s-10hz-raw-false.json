@@ -1,5 +1,5 @@
 {
-  "installable_plan_wire_version": 19,
+  "installable_plan_wire_version": 20,
   "plan_id": "17d790743ac4802c3ee0f8b22b3759c3",
   "backend_reads_raw": {
     "data": true,

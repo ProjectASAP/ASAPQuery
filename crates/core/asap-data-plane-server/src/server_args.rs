@@ -14,14 +14,6 @@ pub struct ServerArgs {
     /// The plan file `asapdb-cli plan --out` wrote.
     #[arg(long, help_heading = "Plan and workload")]
     pub plan: PathBuf,
-    /// The workload the plan was planned from (`asapdb-cli plan --workload`): a
-    /// sample of a metric the plan reads whose value
-    /// breaks the sign its data workload declares (`column_signs`; a
-    /// counter's is non-negative) is refused at ingest, since the plan's
-    /// accuracy guarantees rely on it. Refused unless its queries are the
-    /// plan's. Without it, no sign is checked.
-    #[arg(long, help_heading = "Plan and workload")]
-    pub workload: Option<PathBuf>,
     /// Prometheus base URL that answers forwarded queries.
     #[arg(
         long,

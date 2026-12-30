@@ -2,8 +2,7 @@
 
 The JSON file that lists your queries and what is known about your data.
 
-`asapdb-cli plan --workload`, `asapdb-server --workload`, `asap_planner
---workload` and the Plan Viewer read it; the library reads it as a
+`asapdb-cli plan --workload`, `asap_planner --workload` and the Plan Viewer read it; the library reads it as a
 `PlanningWorkload`. An unknown field is an error. Writing one is explained
 in [Writing a workload](../../user-guide/workload/writing-a-workload.md).
 

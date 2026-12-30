@@ -81,13 +81,12 @@ size limit is `ResourceExhausted`.
 
 #### Sign checks
 
-When the server is started with `--workload`, a sample whose value breaks
-the sign its metric declares is refused, since the plan's accuracy
-guarantees rely on it (a DDSketch's relative error holds only over values
-of one sign). A metric declares its sign in the workload's
-`data_workload.sources`: `column_signs` (for example
-`{"value": "non_negative"}` for a latency), or `metric_type: "counter"`,
-whose values are non-negative. Remote Write and `/api/v1/import` answer
+A sample whose value breaks the sign its metric declares is refused, since
+the plan's accuracy guarantees rely on it (a DDSketch's relative error
+holds only over values of one sign). A metric declares its sign in the
+workload's `data_workload.sources`, and the plan file carries it:
+`column_signs` (for example `{"value": "non_negative"}` for a latency), or
+`metric_type: "counter"`, whose values are non-negative. Remote Write and `/api/v1/import` answer
 400 naming the first such sample; OTLP counts them in `partial_success`;
 file ingest skips and logs them. A counter reset, zero and NaN break no
 sign. A histogram or summary `_sum` or `_count` with no declared sign is

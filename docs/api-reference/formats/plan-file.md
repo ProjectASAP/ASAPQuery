@@ -14,6 +14,7 @@ A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
 | `dag` | The selected `PhysicalASAPDAG`: `nodes` (each with its operator, output state, timing, lifetime and schema), `edges`, `roots` (one per query) and `scalar_roots`. Each materialized view and query-time `Scan` carries its `retention_ms`. |
 | `query_texts` | One per workload query, in workload order: query `i` is answered by `dag.roots[i]` |
 | `free_variables` | The free variables the queries read; left out when there are none |
+| `metric_signs` | The metrics the plan scans whose values the workload says have one sign, each with its `sign` and whether the workload `declared` it; the server [checks its samples against it](../index.md#sign-checks) |
 
 From the plan the server reads its materialized views
 (`materialized_views()`), the views refreshed at ingestion grouped by
@@ -29,7 +30,7 @@ of 8 nodes, trimmed here:
 
 ```json
 {
-  "wire_version": 19,
+  "wire_version": 20,
   "dag": {
     "nodes": [
       {"id": 0,
@@ -46,6 +47,9 @@ of 8 nodes, trimmed here:
   "query_texts": [
     "sum by (job) (rate(http_requests_total[1m]))",
     "topk by (job) (10, sum_over_time(http_requests_total[1m]))"
+  ],
+  "metric_signs": [
+    {"metric": "http_requests_total", "sign": "NonNegative", "declared": true}
   ]
 }
 ```

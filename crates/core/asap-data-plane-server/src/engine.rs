@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::planner::workload::DataWorkload;
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{
     IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
@@ -202,12 +201,6 @@ pub struct EngineOptions {
     /// The plan's views a collector builds: their states arrive on
     /// `/v1/metrics`, and the precompute engine does not build them.
     pub collector: CollectorViewOptions,
-    /// The data workload the plan was planned for
-    /// ([`asap_ingest_engine::data_workload_of_plan`]): a sample
-    /// of a metric the plan reads whose value breaks the sign it declares
-    /// is refused at ingest ([`asap_ingest_engine::SignViolations`]). `None`: no
-    /// sign is checked.
-    pub data_workload: Option<DataWorkload>,
 }
 
 /// What names the view files of `plan_json` installed with `collector`'s
@@ -280,7 +273,6 @@ impl Default for EngineOptions {
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::default(),
             collector: CollectorViewOptions::default(),
-            data_workload: None,
         }
     }
 }
@@ -569,7 +561,6 @@ impl EngineOptions {
             panic_in_combine_of_window_end_ms: self.panic_in_combine_of_window_end_ms,
             clock: self.clock.clone(),
             collector: self.collector.clone(),
-            data_workload: self.data_workload.clone(),
             label_pushdown: self.label_pushdown,
         }
     }

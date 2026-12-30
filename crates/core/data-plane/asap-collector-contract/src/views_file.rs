@@ -106,6 +106,7 @@ mod tests {
             dag: dag.clone(),
             query_texts: Vec::new(),
             free_variables: Vec::new(),
+            metric_signs: Vec::new(),
         }
     }
 

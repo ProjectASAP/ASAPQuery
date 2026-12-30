@@ -95,7 +95,6 @@ async fn server(plan_json: String) -> (Arc<DataPlane>, String) {
             stream_start_ms: Some(0),
             ..IngestionOptions::default()
         },
-        data_workload: Some(serde_json::from_value(data_workload()).unwrap()),
         ..EngineOptions::default()
     };
     let state =

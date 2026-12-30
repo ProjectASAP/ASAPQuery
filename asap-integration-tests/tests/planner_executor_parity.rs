@@ -122,7 +122,8 @@ fn reach_back_ms(plan: &InstallablePlan) -> i64 {
 
 /// `SERIES` series of each scanned metric, every 10 s from `start_ms`
 /// (exclusive) through the evaluation: a counter (`*_total`) grows, any
-/// other metric takes pseudo-random values, some negative.
+/// other metric takes pseudo-random values, some negative unless the plan
+/// relies on none being.
 fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
     let mut points = Vec::new();
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -135,6 +136,8 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
     for source in scanned_schemas(plan).keys() {
         let metric = stored_metric(source);
         let counter = metric.ends_with("_total");
+        let one_sign = plan.metric_signs.iter().any(|m| m.metric == metric);
+        let lowest = if one_sign { 0.0 } else { -100.0 };
         for series in 0..SERIES {
             let mut labels: Labels = [
                 ("__name__", metric.to_string()),
@@ -157,7 +160,7 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
                     total += (next() * 10.0).floor();
                     total
                 } else {
-                    (next() * 1000.0).round() - 100.0
+                    (next() * 1000.0).round() + lowest
                 };
                 points.push(Point {
                     labels: labels.clone(),
