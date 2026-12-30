@@ -373,8 +373,8 @@ A maintainer has chosen each option below.
 - **Workload and plan:** the server rejects a configuration that names both.
   Today, the server accepts both, and uses the workload to refuse samples with
   the wrong sign, such as a negative counter.
-- **Sign check:** the server reads the declared signs from the plan file. Today,
-  the server needs the workload
+- **Checking positive/negative sample values:** the server reads from the plan
+  file which metrics are never negative. Today, the server needs the workload
   ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
 - **Check:** `asapdb check` only validates files. Today, `asapdb-cli check` also
   runs the server's startup without serving.
