@@ -46,18 +46,18 @@ pub(super) fn same_value<T: PartialEq + serde::Serialize>(left: &T, right: &T) -
 /// Whether `left` and `right` are one candidate of a group: the same
 /// input requirements, so two readouts of one state with different required
 /// accuracy are two candidates, and the same expression and logical
-/// properties (parameters), each by [`same_value`]. Every typed comparison
-/// runs before any canonical form is written: candidates of one group
-/// mostly share their operator and differ in θ, and typed `==` on θ tells
-/// them apart without writing the operator's canonical form.
+/// properties (parameters), each by [`same_value`]. Typed `==` on θ runs
+/// first: candidates of one group mostly share their operator and differ in
+/// θ, which tells them apart without comparing the operators or writing a
+/// canonical form.
 pub(super) fn same_candidate(left: &CandidateForMemoGroup, right: &CandidateForMemoGroup) -> bool {
     let (left_parameters, right_parameters) = (
         left.logical_properties.parameters(),
         right.logical_properties.parameters(),
     );
-    left.input_requirements == right.input_requirements
+    left_parameters == right_parameters
+        && left.input_requirements == right.input_requirements
         && left.expression.operator == right.expression.operator
-        && left_parameters == right_parameters
         && same_canonical_form(
             &left.expression.operator,
             &right.expression.operator,

@@ -33,7 +33,7 @@ mod test_fixtures;
 #[cfg(test)]
 mod tests;
 
-use asap_memo::{CandidateError, Memo, MemoGroupError, MemoGroupId};
+use asap_memo::{CandidateError, InvariantViolation, Memo, MemoGroupError, MemoGroupId};
 use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::Schema;
@@ -63,6 +63,23 @@ pub enum PerComputationCandidateError {
     Candidate(#[from] CandidateError),
     #[error("unsupported substitution in logical ASAP-aware optimization: {0}")]
     Unsupported(&'static str),
+    /// The memo breaks one of its invariants after Stage 0 or Pass 1: a
+    /// planner bug.
+    #[error(transparent)]
+    Invariant(#[from] InvariantViolation),
+}
+
+impl PerComputationCandidateError {
+    /// The memo invariant broken, whether found after a stage or when a
+    /// group or candidate was added; `None` for any other failure.
+    pub fn invariant_violation(&self) -> Option<&InvariantViolation> {
+        match self {
+            Self::Invariant(violation)
+            | Self::MemoGroup(MemoGroupError::Invariant(violation))
+            | Self::Candidate(CandidateError::Invariant(violation)) => Some(violation),
+            _ => None,
+        }
+    }
 }
 
 /// Stage 1, Pass 1: the initial candidates of the memo groups of `memo`

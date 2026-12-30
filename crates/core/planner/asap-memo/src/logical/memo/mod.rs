@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod from_queries;
 mod hash_consing;
+mod invariants;
+
+pub use invariants::{InvariantCheck, InvariantOrigin, InvariantViolation, MemoSize};
 
 use super::candidate::parameters_fit;
 use super::group::{
@@ -667,11 +670,20 @@ impl Memo {
     /// for another expression, so such an expression always gets a new
     /// group. Fails, leaving the memo unchanged, when the expression is not
     /// valid over its input groups (its output schema does not derive, an
-    /// input fails validation, or a merge reads states it may not merge).
+    /// input fails validation, or a merge reads states it may not merge), or
+    /// breaks one of the memo's invariants ([`InvariantViolation`]).
     pub fn find_or_add_group(
         &mut self,
         expression: Operator<MemoGroupId>,
     ) -> Result<MemoGroupId, MemoGroupError> {
+        if let Some(detail) = self.missing_group_read(&expression) {
+            return Err(MemoGroupError::Invariant(InvariantViolation {
+                check: InvariantCheck::ReadsMissingGroup,
+                group: None,
+                origin: InvariantOrigin::GroupInsertion,
+                detail,
+            }));
+        }
         let hash = expression_hash(&expression);
         // Only shareable groups are listed by hash, and an equal expression
         // is as shareable as the group it equals, which was validated.
@@ -690,6 +702,7 @@ impl Memo {
             u32::try_from(self.groups.len()).expect("a memo has at most u32::MAX groups"),
         );
         let group_properties = derive_group_properties(self, id, &expression)?;
+        invariants::check_column_facts(&group_properties, &expression)?;
         let shareable = group_properties.shareable_when_equal;
         for &input in expression.children() {
             add_parent(&mut self.groups[input.0 as usize], id);
@@ -763,19 +776,49 @@ impl Memo {
     /// `group` a parent of each of its input groups, and `group`'s queries
     /// reach each input group and every group below it.
     ///
-    /// Fails, leaving the memo unchanged, when the candidate's expression
-    /// is not valid over its input groups
-    /// (`validate_expression_over_input_groups`),
-    /// when its output schema or kind differs from the group's (then it
-    /// does not compute the group's result), or when its θ does not fit the
-    /// group's output: a candidate of a sketch state group (a build, or a
-    /// merge, `Filter`, `TimeRange` or `TimeShift` passing states on) has a
-    /// θ from that algorithm's list, any other candidate none.
+    /// Fails, leaving the memo unchanged, when its output schema or kind
+    /// differs from the group's (then it does not compute the group's
+    /// result): an ordinary rejection, which Pass 2's rules rely on. It also
+    /// fails, with an [`InvariantViolation`] naming the candidate's rule,
+    /// when `group` or an input group is not in the memo, when it does not
+    /// have one input requirement per input group, when its expression is
+    /// not valid over its input groups
+    /// (`validate_expression_over_input_groups`), or when its θ does not fit
+    /// the group's output: a candidate of a sketch state group (a build, or
+    /// a merge, `Filter`, `TimeRange` or `TimeShift` passing states on) has
+    /// a θ from that algorithm's list, any other candidate none.
     pub fn add_candidate(
         &mut self,
         group: MemoGroupId,
         candidate: CandidateForMemoGroup,
     ) -> Result<CandidateForMemoGroupId, CandidateError> {
+        let violation = |check, detail| {
+            CandidateError::Invariant(InvariantViolation {
+                check,
+                group: Some(group),
+                origin: InvariantOrigin::Rule(candidate.origin.clone()),
+                detail,
+            })
+        };
+        if group.0 as usize >= self.groups.len() {
+            return Err(violation(
+                InvariantCheck::ReadsMissingGroup,
+                format!("is not one of the memo's {} groups", self.groups.len()),
+            ));
+        }
+        if let Some(detail) = self.missing_group_read(&candidate.expression.operator) {
+            return Err(violation(InvariantCheck::ReadsMissingGroup, detail));
+        }
+        let inputs = candidate.expression.operator.children().len();
+        if candidate.input_requirements.len() != inputs {
+            return Err(violation(
+                InvariantCheck::InputRequirementsPerInput,
+                format!(
+                    "{} input requirements for {inputs} inputs",
+                    candidate.input_requirements.len()
+                ),
+            ));
+        }
         if let Some(index_in_group) = self.groups[group.0 as usize]
             .candidates
             .iter()
@@ -793,8 +836,12 @@ impl Memo {
                 memo: self,
                 group_id,
             });
-        let (schema, _) = validate_expression_over_input_groups(&operator)
-            .map_err(CandidateError::NotValidOverInputGroups)?;
+        let (schema, _) = validate_expression_over_input_groups(&operator).map_err(|error| {
+            violation(
+                InvariantCheck::CandidateNotValidOverInputs,
+                error.to_string(),
+            )
+        })?;
         let result_kind = operator.output_kind();
         let group_properties = &self.groups[group.0 as usize].group_properties;
         if schema != group_properties.schema || result_kind != group_properties.result_kind {
@@ -804,7 +851,12 @@ impl Memo {
             group_properties.sketch_algorithm_of_state(),
             candidate.logical_properties.parameters(),
         )
-        .map_err(CandidateError::LogicalProperties)?;
+        .map_err(|error| {
+            violation(
+                InvariantCheck::CandidateParametersDoNotFit,
+                error.to_string(),
+            )
+        })?;
         let candidates = &mut self.groups[group.0 as usize].candidates;
         let input_groups: Vec<MemoGroupId> = candidate
             .expression
@@ -824,6 +876,14 @@ impl Memo {
             group,
             index_in_group,
         })
+    }
+
+    /// What to report when `expression` reads a group the memo does not have;
+    /// `None` when it has them all.
+    fn missing_group_read(&self, expression: &Operator<MemoGroupId>) -> Option<String> {
+        let count = self.groups.len();
+        let missing = (expression.children().into_iter()).find(|read| read.0 as usize >= count)?;
+        Some(format!("reads group {} of {count} groups", missing.0))
     }
 
     /// Adds `queries` to each of `groups` and every group below them, through

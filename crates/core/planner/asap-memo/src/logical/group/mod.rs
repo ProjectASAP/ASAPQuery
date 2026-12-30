@@ -14,7 +14,7 @@ use aggregate_coverage::aggregate_coverage;
 use column_properties::column_lineage_and_signs;
 use shareable::shareable_when_equal;
 
-use crate::{CandidateForMemoGroup, Memo};
+use crate::{CandidateForMemoGroup, InvariantViolation, Memo};
 use asap_types::ir::operator::arguments::{AtModifier, Source, TimeShift};
 use asap_types::ir::operator::input::OperatorInput;
 use asap_types::ir::operator::node::FreeVariableUse;
@@ -192,10 +192,7 @@ impl GroupProperties {
     }
 }
 
-/// Why an expression is not valid over its input groups: what
-/// [`Memo::find_or_add_group`] and, wrapped in
-/// [`CandidateError::NotValidOverInputGroups`](crate::CandidateError::NotValidOverInputGroups),
-/// [`Memo::add_candidate`] return. The memo is unchanged.
+/// Why [`Memo::find_or_add_group`] adds no group; the memo is unchanged.
 #[derive(Debug, thiserror::Error)]
 pub enum MemoGroupError {
     /// Its output schema does not derive, or an input fails validation.
@@ -217,6 +214,10 @@ pub enum MemoGroupError {
         read_as: String,
         declared: String,
     },
+    /// It breaks one of the memo's invariants: a bug in its caller or in the
+    /// derivation of a group's properties.
+    #[error(transparent)]
+    Invariant(#[from] InvariantViolation),
 }
 
 /// Whether `operator` is a valid expression over its input groups

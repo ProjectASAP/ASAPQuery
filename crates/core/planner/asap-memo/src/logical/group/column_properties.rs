@@ -137,12 +137,6 @@ pub(super) fn column_lineage_and_signs(
         Operator::NonASAP(op) => non_asap_columns(op, output, source_facts),
         Operator::ASAP(op) => asap_columns(op, output),
     };
-    debug_assert_eq!(
-        columns.len(),
-        output.fields.len(),
-        "one lineage and sign per output column of {}",
-        operator.kind_name()
-    );
     columns
         .into_iter()
         .enumerate()
