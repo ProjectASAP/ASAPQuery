@@ -214,6 +214,11 @@ pub struct Reservation {
 impl Reservation {
     /// Adjust an operator-owned allocation without accumulating bookkeeping entries.
     pub fn resize(&mut self, bytes: usize) -> Result<(), Error> {
+        // Often called with no change, once per merged state: the count the
+        // run's threads share is then left alone.
+        if bytes == self.bytes {
+            return Ok(());
+        }
         self.control.recharge(self.bytes, bytes)?;
         self.bytes = bytes;
         Ok(())

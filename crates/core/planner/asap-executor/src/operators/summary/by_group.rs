@@ -8,7 +8,7 @@
 //! adds in the same order, a sketch sees the same items in the same order.
 //! The parts' groups are disjoint and are joined at the end.
 use super::*;
-use crate::operators::group_table::group_hashes;
+use crate::operators::group_table::GroupHasher;
 use crate::runtime::{SharedValue, ThreadSlot};
 
 /// The groups an aggregate has seen and their open states.
@@ -31,9 +31,9 @@ const WAVE_ROWS: usize = 1 << 18;
 const MIN_SPLIT_ROWS: usize = 1 << 14;
 /// The fewest rows per part in the first wave.
 const MIN_ROWS_PER_PART: usize = 1 << 11;
-/// The fewest rows per piece, on average: cutting a batch costs a few small
-/// allocations per piece, whatever its rows.
-const MIN_ROWS_PER_PIECE: usize = 1 << 6;
+/// The fewest rows per piece, on average: cutting and folding a piece has a
+/// cost whatever its rows, so with smaller ones more threads are slower.
+const MIN_ROWS_PER_PIECE: usize = 1 << 8;
 
 /// Folds `input` into the groups of its columns `groups`. When `splittable`
 /// (no two groups share state) and the run's aggregates may use several
@@ -112,9 +112,9 @@ fn part_count(wave: &[SharedValue<Batch>]) -> usize {
 }
 
 /// `batch` cut into `parts` pieces by group, each in `batch`'s row order.
-fn pieces(batch: &Batch, groups: &[usize], parts: usize) -> Result<Vec<Batch>, Error> {
+fn pieces(batch: &Batch, hasher: &GroupHasher<'_>, parts: usize) -> Result<Vec<Batch>, Error> {
     let mut rows_of: Vec<Vec<u32>> = vec![Vec::new(); parts];
-    for (row, hash) in group_hashes(batch, groups)?.into_iter().enumerate() {
+    for (row, hash) in hasher.hashes(batch)?.into_iter().enumerate() {
         rows_of[(hash >> 32) as usize % parts].push(row as u32);
     }
     rows_of
@@ -134,6 +134,7 @@ async fn fold_in_parts<G: OpenGroups>(
     mut parts: Vec<G>,
 ) -> Result<G, Error> {
     let mut work = Cooperative::new(context);
+    let mut hasher = GroupHasher::new(groups, context);
     while !wave.is_empty() {
         let batches: Vec<&Batch> = wave.iter().map(|batch| &**batch).collect();
         let rows = batches.iter().map(|batch| batch.num_rows()).sum();
@@ -141,7 +142,7 @@ async fn fold_in_parts<G: OpenGroups>(
         let _pieces = context.reserve(batches.iter().map(|batch| batch.memory_bytes()).sum())?;
         let count = parts.len();
         let cut = slot
-            .run_all(threads, batches, |batch| pieces(batch, groups, count))
+            .run_all(threads, batches, |batch| pieces(batch, &hasher, count))
             .into_iter()
             .collect::<Result<Vec<_>, Error>>()?;
         slot.run_all(
@@ -157,7 +158,9 @@ async fn fold_in_parts<G: OpenGroups>(
         .collect::<Result<(), Error>>()?;
         work.checkpoint_rows(rows).await?;
         wave = next_wave(&mut input, context).await?;
+        hasher.drop_unused_dictionaries();
     }
+    drop(hasher);
     let mut parts = parts.into_iter();
     let mut joined = parts.next().expect("at least one part");
     for part in parts {

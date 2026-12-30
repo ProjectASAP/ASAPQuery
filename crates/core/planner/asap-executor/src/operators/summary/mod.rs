@@ -1203,11 +1203,31 @@ type GridPair = (
     Arc<crate::summary_kernels::HydraCms>,
 );
 
+/// The memory of an [`ObjectMerger`].
+struct MergerMemory {
+    reservation: crate::runtime::Reservation,
+    /// Bytes the merger holds between merges.
+    retained: usize,
+    /// The most bytes one merge needed while it ran.
+    room: usize,
+}
+
+impl MergerMemory {
+    /// Reserves the bytes retained and room for a merge that needs `room`
+    /// more. The most room a merge needed stays reserved: merges into
+    /// states that no longer grow then leave the run's count alone, which
+    /// the threads of a split merge would otherwise contend for.
+    fn charge(&mut self, room: usize) -> Result<(), Error> {
+        self.room = self.room.max(room);
+        let bytes = self.retained.checked_add(self.room);
+        self.reservation.resize(bytes.ok_or(Error::MemoryLimit)?)
+    }
+}
+
 /// Kernel-object states merged per group, one input state at a time.
 struct ObjectMerger {
     merged: Vec<Option<(Arc<dyn crate::AggregateCore>, bool)>>,
-    memory: crate::runtime::Reservation,
-    retained: usize,
+    memory: MergerMemory,
     /// States shared by several groups (Hydra grids) are reserved once each.
     shared: BTreeMap<usize, usize>,
     grids: BTreeMap<(usize, usize), GridPair>,
@@ -1218,8 +1238,11 @@ impl ObjectMerger {
     fn new(table_memory_bytes: usize, context: &RunContext) -> Result<Self, Error> {
         Ok(Self {
             merged: Vec::new(),
-            memory: context.reserve(table_memory_bytes)?,
-            retained: table_memory_bytes,
+            memory: MergerMemory {
+                reservation: context.reserve(table_memory_bytes)?,
+                retained: table_memory_bytes,
+                room: 0,
+            },
             shared: BTreeMap::new(),
             grids: BTreeMap::new(),
         })
@@ -1227,12 +1250,13 @@ impl ObjectMerger {
 
     /// The group table grew to `table_memory_bytes`.
     fn table_grew(&mut self, old_bytes: usize, table_memory_bytes: usize) -> Result<(), Error> {
-        self.retained = self
+        self.memory.retained = self
+            .memory
             .retained
             .saturating_sub(old_bytes)
             .checked_add(table_memory_bytes)
             .ok_or(Error::MemoryLimit)?;
-        self.memory.resize(self.retained)
+        self.memory.charge(0)
     }
 
     /// Adds the merged states of `other`, whose group `g` is this merger's
@@ -1243,12 +1267,13 @@ impl ObjectMerger {
         self.merged.resize(ours, None);
         merged.resize(theirs, None);
         self.merged.extend(merged);
-        drop(other.memory);
-        self.retained = self
+        self.memory.retained = self
+            .memory
             .retained
-            .checked_add(other.retained)
+            .checked_add(other.memory.retained)
             .ok_or(Error::MemoryLimit)?;
-        self.memory.resize(self.retained)
+        drop(other.memory);
+        self.memory.charge(0)
     }
 
     /// Merges state `index` of `states` into group `group` (of `group_count`
@@ -1273,11 +1298,12 @@ impl ObjectMerger {
             let slot = &mut self.merged[group];
             let Some((existing, existing_held_outside_run)) = slot else {
                 let accumulator = mapped.accumulator(index, seed()?);
-                self.retained = self
+                self.memory.retained = self
+                    .memory
                     .retained
                     .checked_add(accumulator.approx_memory_bytes() + 64)
                     .ok_or(Error::MemoryLimit)?;
-                self.memory.resize(self.retained)?;
+                self.memory.charge(0)?;
                 *slot = Some((accumulator, false));
                 return Ok(());
             };
@@ -1286,11 +1312,15 @@ impl ObjectMerger {
             if *existing_held_outside_run || Arc::strong_count(existing) != 1 {
                 let owned: Arc<dyn crate::AggregateCore> = Arc::from(existing.clone_boxed_core());
                 if !*existing_held_outside_run {
-                    self.retained = self.retained.saturating_sub(existing.approx_memory_bytes());
+                    self.memory.retained = self
+                        .memory
+                        .retained
+                        .saturating_sub(existing.approx_memory_bytes());
                 }
                 *existing = owned;
                 *existing_held_outside_run = false;
-                self.retained = self
+                self.memory.retained = self
+                    .memory
                     .retained
                     .checked_add(existing.approx_memory_bytes())
                     .ok_or(Error::MemoryLimit)?;
@@ -1298,27 +1328,28 @@ impl ObjectMerger {
             let old_bytes = existing.approx_memory_bytes();
             // Reserved before merging: a merge grows the accumulator by at
             // most the merged state's size.
-            self.memory.resize(
-                self.retained
-                    .checked_add(mapped.state_len(index))
-                    .ok_or(Error::MemoryLimit)?,
-            )?;
+            self.memory.charge(mapped.state_len(index))?;
             let accumulator = Arc::get_mut(existing).expect("the accumulator is the merger's own");
             mapped.merge_into(index, accumulator)?;
-            self.retained = self
+            self.memory.retained = self
+                .memory
                 .retained
                 .saturating_sub(old_bytes)
                 .checked_add(existing.approx_memory_bytes())
                 .ok_or(Error::MemoryLimit)?;
-            return self.memory.resize(self.retained);
+            return self.memory.charge(0);
         }
         let state = states.state(index);
         let held_outside_run = states.state_held_outside_run(index);
         // A stored state, and the grid it shares, are held outside the run.
         if let Some((id, bytes)) = state.shared_state().filter(|_| !held_outside_run) {
             if self.shared.insert(id, bytes).is_none() {
-                self.retained = self.retained.checked_add(bytes).ok_or(Error::MemoryLimit)?;
-                self.memory.resize(self.retained)?;
+                self.memory.retained = self
+                    .memory
+                    .retained
+                    .checked_add(bytes)
+                    .ok_or(Error::MemoryLimit)?;
+                self.memory.charge(0)?;
             }
         }
         let slot = &mut self.merged[group];
@@ -1329,11 +1360,12 @@ impl ObjectMerger {
             } else {
                 state.approx_memory_bytes()
             };
-            self.retained = self
+            self.memory.retained = self
+                .memory
                 .retained
                 .checked_add(own_bytes + 64)
                 .ok_or(Error::MemoryLimit)?;
-            self.memory.resize(self.retained)?;
+            self.memory.charge(0)?;
             *slot = Some((state, held_outside_run));
             return Ok(());
         };
@@ -1360,8 +1392,12 @@ impl ObjectMerger {
                     );
                     let bytes = grid.approx_memory_bytes();
                     self.shared.insert(Arc::as_ptr(&grid) as usize, bytes);
-                    self.retained = self.retained.checked_add(bytes).ok_or(Error::MemoryLimit)?;
-                    self.memory.resize(self.retained)?;
+                    self.memory.retained = self
+                        .memory
+                        .retained
+                        .checked_add(bytes)
+                        .ok_or(Error::MemoryLimit)?;
+                    self.memory.charge(0)?;
                     entry
                         .insert((left.grid.clone(), right.grid.clone(), grid))
                         .2
@@ -1381,23 +1417,20 @@ impl ObjectMerger {
             existing.approx_memory_bytes()
         };
         // Reserve an estimate for the replacement while both input states remain live.
-        self.memory.resize(
-            self.retained
-                .checked_add(old_bytes)
-                .and_then(|n| n.checked_add(state.approx_memory_bytes()))
-                .ok_or(Error::MemoryLimit)?,
-        )?;
+        self.memory
+            .charge(old_bytes.saturating_add(state.approx_memory_bytes()))?;
         *existing = Arc::from(
             existing
                 .merge_with(state.as_ref())
                 .map_err(|e| Error::Operator(e.to_string()))?,
         );
-        self.retained = self
+        self.memory.retained = self
+            .memory
             .retained
             .checked_sub(old_bytes)
             .and_then(|n| n.checked_add(existing.approx_memory_bytes()))
             .ok_or(Error::MemoryLimit)?;
-        self.memory.resize(self.retained)
+        self.memory.charge(0)
     }
 
     /// Each group's merged state so far, `None` for a group it merged none.

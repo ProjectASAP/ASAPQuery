@@ -13,6 +13,7 @@
 //! operators labelled it.
 use crate::arrow_columns::text_dictionary_array;
 use crate::arrow_columns::{self, ColumnDepth};
+use crate::runtime::{Reservation, RunContext};
 use crate::values::Value;
 use crate::Batch;
 use crate::Error;
@@ -21,7 +22,8 @@ use arrow::array::{
     Array, ArrayRef, BooleanArray, Float64Array, Int64Array, StringArray, TimestampMillisecondArray,
 };
 use planner_types::ir::schema::{DataType, FieldDataType};
-use std::sync::{Arc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// Approximate bytes of one hash-map entry beyond its key, for accounting.
 const MAP_ENTRY_BYTES: usize = 32;
@@ -148,62 +150,119 @@ fn float_key(value: f64, out: &mut Vec<u8>) {
     out.extend_from_slice(&bits.to_le_bytes());
 }
 
-/// A hash of each row's group in `batch`'s `group_columns`: rows of one
-/// group, in any batch, hash alike.
-pub(crate) fn group_hashes(batch: &Batch, group_columns: &[usize]) -> Result<Vec<u64>, Error> {
-    const NULL: u64 = 1;
-    let hasher = ahash::RandomState::with_seeds(1, 2, 3, 4);
-    let rows = batch.num_rows();
-    let mut hashes = vec![0u64; rows];
-    for &column in group_columns {
-        let array = batch.column(column);
-        let values: Vec<u64> = if let Some(dictionary) = text_dictionary_array(array) {
-            let texts = dictionary
-                .values()
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .expect("batch text columns are dictionaries over strings");
-            let text_hash = |entry: u32| hasher.hash_one(texts.value(entry as usize));
-            let keys = dictionary.keys();
-            // Each entry the batch uses is hashed once, or once per row
-            // when the dictionary is much larger than the batch.
-            let mut hash_of_entry = match arrow_columns::dense_dictionary(texts.len(), rows) {
-                true => vec![None; texts.len()],
-                false => Vec::new(),
-            };
-            keys.iter()
-                .map(|entry| match entry {
-                    None => NULL,
-                    Some(entry) => match hash_of_entry.get_mut(entry as usize) {
-                        Some(slot) => *slot.get_or_insert_with(|| text_hash(entry)),
-                        None => text_hash(entry),
-                    },
-                })
-                .collect()
-        } else {
-            let FieldDataType::Plain(dtype) = &batch.schema().fields[column].dtype else {
-                return Err(Error::Invalid(
-                    "summary states cannot be grouping keys".into(),
-                ));
-            };
-            let whole_number = |value: Option<i64>| value.map_or(NULL, |v| hasher.hash_one(v));
-            let any = array.as_any();
-            if let Some(values) = any.downcast_ref::<Int64Array>() {
-                values.iter().map(whole_number).collect()
-            } else if let Some(times) = any.downcast_ref::<TimestampMillisecondArray>() {
-                times.iter().map(whole_number).collect()
-            } else {
-                arrow_columns::decode(array.as_ref(), dtype, ColumnDepth::BatchColumn)
-                    .into_iter()
-                    .map(|value| Ok(hasher.hash_one(value.key()?)))
-                    .collect::<Result<_, Error>>()?
-            }
-        };
-        for (hash, value) in hashes.iter_mut().zip(values) {
-            *hash = (hash.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+/// Hashes rows by their group in some group columns: rows of one group, in
+/// any batch, hash alike. Shared by the threads hashing one operator's
+/// batches.
+pub(crate) struct GroupHasher<'a> {
+    group_columns: &'a [usize],
+    context: &'a RunContext,
+    /// The hashes of the dictionaries the batches are keyed into, by the
+    /// address of their values: batches often share a few dictionaries, so
+    /// a text is hashed once per run rather than once per batch.
+    dictionaries: Mutex<HashMap<usize, DictionaryHashes>>,
+}
+
+/// The hash of each entry of one dictionary; 0 until an entry is first met.
+struct DictionaryHashes {
+    /// Held weakly, as [`DictionaryParts::values`] is.
+    values: Weak<dyn Array>,
+    hash_of_entry: Arc<Vec<AtomicU64>>,
+    _memory: Reservation,
+}
+
+impl<'a> GroupHasher<'a> {
+    pub(crate) fn new(group_columns: &'a [usize], context: &'a RunContext) -> Self {
+        Self {
+            group_columns,
+            context,
+            dictionaries: Mutex::default(),
         }
     }
-    Ok(hashes)
+
+    /// Frees the hashes of the dictionaries no batch holds any more.
+    pub(crate) fn drop_unused_dictionaries(&mut self) {
+        self.dictionaries
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, dictionary| dictionary.values.strong_count() > 0);
+    }
+
+    fn dictionary(&self, values: &ArrayRef) -> Result<Arc<Vec<AtomicU64>>, Error> {
+        let mut dictionaries = self
+            .dictionaries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let address = Arc::as_ptr(values).cast::<()>() as usize;
+        if let Some(known) = dictionaries.get(&address) {
+            return Ok(known.hash_of_entry.clone());
+        }
+        let bytes = values.len() * std::mem::size_of::<AtomicU64>();
+        let memory = self.context.reserve(bytes)?;
+        let hash_of_entry = Arc::new((0..values.len()).map(|_| AtomicU64::new(0)).collect());
+        let hashes = DictionaryHashes {
+            values: Arc::downgrade(values),
+            hash_of_entry: Arc::clone(&hash_of_entry),
+            _memory: memory,
+        };
+        dictionaries.insert(address, hashes);
+        Ok(hash_of_entry)
+    }
+
+    /// The hash of each row's group in `batch`.
+    pub(crate) fn hashes(&self, batch: &Batch) -> Result<Vec<u64>, Error> {
+        const NULL: u64 = 1;
+        let hasher = ahash::RandomState::with_seeds(1, 2, 3, 4);
+        let mut hashes = vec![0u64; batch.num_rows()];
+        for &column in self.group_columns {
+            let array = batch.column(column);
+            let values: Vec<u64> = if let Some(dictionary) = text_dictionary_array(array) {
+                let texts = dictionary
+                    .values()
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .expect("batch text columns are dictionaries over strings");
+                let hash_of_entry = self.dictionary(dictionary.values())?;
+                let text_hash = |entry: u32| {
+                    let known = &hash_of_entry[entry as usize];
+                    match known.load(Ordering::Relaxed) {
+                        0 => {
+                            let hash = hasher.hash_one(texts.value(entry as usize)).max(1);
+                            known.store(hash, Ordering::Relaxed);
+                            hash
+                        }
+                        hash => hash,
+                    }
+                };
+                dictionary
+                    .keys()
+                    .iter()
+                    .map(|entry| entry.map_or(NULL, text_hash))
+                    .collect()
+            } else {
+                let FieldDataType::Plain(dtype) = &batch.schema().fields[column].dtype else {
+                    return Err(Error::Invalid(
+                        "summary states cannot be grouping keys".into(),
+                    ));
+                };
+                let whole_number = |value: Option<i64>| value.map_or(NULL, |v| hasher.hash_one(v));
+                let any = array.as_any();
+                if let Some(values) = any.downcast_ref::<Int64Array>() {
+                    values.iter().map(whole_number).collect()
+                } else if let Some(times) = any.downcast_ref::<TimestampMillisecondArray>() {
+                    times.iter().map(whole_number).collect()
+                } else {
+                    arrow_columns::decode(array.as_ref(), dtype, ColumnDepth::BatchColumn)
+                        .into_iter()
+                        .map(|value| Ok(hasher.hash_one(value.key()?)))
+                        .collect::<Result<_, Error>>()?
+                }
+            };
+            for (hash, value) in hashes.iter_mut().zip(values) {
+                *hash = (hash.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            }
+        }
+        Ok(hashes)
+    }
 }
 
 /// The value of `batch`'s plain column `column` at `row`. A dictionary
