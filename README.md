@@ -165,6 +165,8 @@ flowchart LR
     S --> R[Fast answer]
     style P fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
     style S fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 2 stroke:#2a78d6,stroke-width:2px
+    linkStyle 3,4 stroke:#eb6834,stroke-width:2px
 ```
 
 1. **Specify your workload.** Provide the SQL or PromQL queries you want to
