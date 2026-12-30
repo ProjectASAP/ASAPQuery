@@ -210,8 +210,8 @@ The file follows four rules:
 - A relative path in the file is relative to the file's directory. A relative
   path in a flag is relative to the working directory.
 - A setting that is left out takes its default.
-- A flag overrides the file. `--workload` without `--plan` also overrides the
-  file's `plan`, so the server plans the new workload.
+- A flag overrides the file. `--workload` also overrides the file's `plan`, and
+  `--plan` also overrides the file's `workload`.
 
 Common settings have their own flags: `--workload`, `--plan`, `--listen`
 and `--data-dir`. Every other setting is reachable through `--set`, which takes
@@ -282,6 +282,15 @@ Each type takes a `url` and a `timeout_seconds`. `clickhouse` also takes a
 
 ### Planning at startup
 
+The configuration names either a workload or a plan. Given a workload, the
+server plans the workload. Given a plan, the server uses the plan as it is.
+Naming both, or neither, is an error.
+
+The server saves the plan it makes in `data_dir`. A restart reuses the saved
+plan if the workload, the `planning` settings and the AsapDB version are
+unchanged. Otherwise, the server plans again. Reuse matters because the server
+discards its stored views when the plan changes.
+
 The server opens its port before it plans. Until the plan is ready, `status`
 reports `planning`, and the server refuses data and queries with HTTP status
 503. Prometheus keeps the refused samples and sends them again.
@@ -315,6 +324,10 @@ A maintainer has chosen each option below.
 - **Chosen: `serve` can plan.** First use needs one command fewer. Requiring a
   plan file was rejected; users who want a reviewed, fixed plan can still set
   `plan`.
+- **Chosen: a restart reuses the saved plan.** Planning again on every start was
+  rejected because a different plan would discard the stored views.
+- **Chosen: naming both a workload and a plan is an error.** Using the plan and
+  ignoring the workload's queries was rejected because the two could disagree.
 - **Chosen: the port opens before planning.** Users can then tell a planning
   server from a stopped one. Opening the port after planning is simpler, but was
   rejected because `status` would report `unreachable` while the server plans.
@@ -352,12 +365,19 @@ A maintainer has chosen each option below.
   the server accepts every HTTP source.
 - **Planning:** the server plans a workload at startup. Today, the server needs a
   plan file.
+- **Workload and plan:** the server rejects a configuration that names both.
+  Today, the server accepts both, and uses the workload to refuse samples with
+  the wrong sign, such as a negative counter.
 - **Port:** the server opens its port before planning
   ([#1048](https://github.com/ProjectASAP/AsapDB/issues/1048)).
 - **Batch queries:** `asapdb query --file` sends many queries in one request
   ([#1047](https://github.com/ProjectASAP/AsapDB/issues/1047)).
 
 ## Appendix: server flags to configuration keys
+
+The [CLI reference](../cli-reference/index.md) gives the default and meaning of
+each flag. The CLI reference must be updated to describe the configuration keys
+when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
 `true`. Four flags have no key:
