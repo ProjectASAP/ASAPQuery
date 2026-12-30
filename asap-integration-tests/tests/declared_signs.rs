@@ -378,16 +378,14 @@ fn a_workload_of_another_plan_is_refused() {
     assert!(error.to_string().contains("max_over_time"), "{error}");
 }
 
-const UNVERIFIED: &str = "asap_samples_total{outcome=\"sign_unverified\"}";
-
-/// A histogram family with no declared sign: its `_sum` is a counter only
-/// by the Planner's default, and observations may be negative, so a
-/// negative `_sum` sample is ingested and counted as unverified; a negative
-/// `_bucket` sample is not checked. Declared non-negative, the family
-/// refuses both.
+/// A histogram family with no declared sign: observations may be negative,
+/// so a negative `_sum` sample is ingested, and so is a `_bucket` one, not
+/// checked; `_count` is a counter, so a negative sample of it is refused.
+/// Declared non-negative, the family refuses all three.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_histogram_sum_is_refused_only_when_its_family_declares_a_sign() {
-    let query = "max_over_time(h_bucket[1m]) + on() group_left max_over_time(h_sum[1m])";
+    let query = "max_over_time(h_bucket[1m]) + on() group_left max_over_time(h_sum[1m]) \
+                 + on() group_left max_over_time(h_count[1m])";
     for declared in [false, true] {
         let mut facts = json!({"series_count": 1, "sample_interval": 1000,
             "metric_type": "histogram"});
@@ -398,10 +396,15 @@ async fn a_histogram_sum_is_refused_only_when_its_family_declares_a_sign() {
         let (state, app, _) = data_plane(&workload, &common::inputs(false));
         let bucket = [("__name__", "h_bucket"), ("le", "+Inf")];
         let sum = [("__name__", "h_sum")];
-        for labels in [&bucket[..], &sum[..]] {
+        let count = [("__name__", "h_count")];
+        for (labels, refused) in [
+            (&bucket[..], declared),
+            (&sum[..], declared),
+            (&count[..], true),
+        ] {
             let (status, reason) =
                 remote_write(&app, vec![series(labels, vec![(1000, -1.0)])]).await;
-            let expected = match declared {
+            let expected = match refused {
                 true => StatusCode::BAD_REQUEST,
                 false => StatusCode::NO_CONTENT,
             };
@@ -410,18 +413,10 @@ async fn a_histogram_sum_is_refused_only_when_its_family_declares_a_sign() {
                 "declared {declared}, {labels:?}: {reason}"
             );
         }
-        let (refused, unverified) = match declared {
-            true => (2.0, 0.0),
-            false => (0.0, 1.0),
-        };
+        let refused = if declared { 3.0 } else { 1.0 };
         assert_eq!(
             common::metric(&state, REJECTED),
             refused,
-            "declared {declared}"
-        );
-        assert_eq!(
-            common::metric(&state, UNVERIFIED),
-            unverified,
             "declared {declared}"
         );
     }

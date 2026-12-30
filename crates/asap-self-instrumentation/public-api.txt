@@ -52,7 +52,6 @@ pub asap_self_instrumentation::Metrics::raw_data_panes: core::sync::atomic::Atom
 pub asap_self_instrumentation::Metrics::raw_data_samples: core::sync::atomic::AtomicU64
 pub asap_self_instrumentation::Metrics::remote_write_decode: asap_self_instrumentation::PhaseStats
 pub asap_self_instrumentation::Metrics::samples_rejected_sign: core::sync::atomic::AtomicU64
-pub asap_self_instrumentation::Metrics::samples_sign_unverified: core::sync::atomic::AtomicU64
 pub asap_self_instrumentation::Metrics::view_file_bytes: core::sync::atomic::AtomicU64
 pub asap_self_instrumentation::Metrics::view_files_set_aside: core::sync::atomic::AtomicU64
 pub asap_self_instrumentation::Metrics::view_persist_over_bound: core::sync::atomic::AtomicU64

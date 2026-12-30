@@ -56,7 +56,7 @@ use crate::collector::{
     CollectorViewMetric, CollectorViewOptions, CollectorViews, StagedState, Staging,
     ViewIdentityError,
 };
-use crate::declared_signs::{DeclaredSigns, SignCheck, SignViolations};
+use crate::declared_signs::{DeclaredSigns, SignViolations};
 use crate::ingestion::{
     ClockReading, ClosedWindow, Computed, Ingestion, IngestionOptions, IngestionStats, Precompute,
     RefreshTaskGraph, Refreshed, Routing, WallClock,
@@ -841,37 +841,19 @@ impl InstalledPrecompute {
         &self,
         mut samples: Vec<RawSample>,
     ) -> Result<Option<SignViolations>, IngestError> {
-        let check = self.declared_signs.check(&mut samples);
+        let refused = self.declared_signs.refuse_violations(&mut samples);
         if !samples.is_empty() {
             self.queue(samples)?;
         }
-        self.count_sign_check(&check);
-        Ok(check.refused)
-    }
-
-    /// Counts a batch's sign check once the queues have its kept samples
-    /// (so a request retried after `Busy` counts once), and logs the first
-    /// sample ever kept though it breaks its metric's default sign.
-    fn count_sign_check(&self, check: &SignCheck) {
-        let metrics = &self.shared.metrics;
-        if let Some(refused) = &check.refused {
-            metrics
+        // Counted once the queues have the kept samples, so a request
+        // retried after `Busy` counts once.
+        if let Some(refused) = &refused {
+            self.shared
+                .metrics
                 .samples_rejected_sign
                 .fetch_add(refused.sample_count, Ordering::Relaxed);
         }
-        if let Some(counted) = &check.counted {
-            metrics
-                .samples_sign_unverified
-                .fetch_add(counted.sample_count, Ordering::Relaxed);
-            if self.declared_signs.first_counted(check) {
-                tracing::warn!(
-                    "ingested a sample of the other sign than the Planner's default for its \
-                     metric, so accuracy guarantees over it may not hold: {}; such samples are \
-                     counted in asap_samples_total{{outcome=\"sign_unverified\"}}",
-                    counted.first
-                );
-            }
-        }
+        Ok(refused)
     }
 
     /// Queues `samples`, each series' samples to its shard; see
