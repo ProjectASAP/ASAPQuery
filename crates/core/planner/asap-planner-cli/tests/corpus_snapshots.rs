@@ -24,7 +24,7 @@
 //! accepted accuracy per query, and the materialized views; for a query
 //! that does not plan, the error. The selection MILP's size and timings,
 //! the Stage 1 and Stage 2 candidate lists and the memo are left out. Floats are as
-//! `asap_planner` prints them, rounded to 12 significant digits. A query with a `skip_reason` is skipped.
+//! `asap_planner` prints them, rounded to 5 significant digits. A query with a `skip_reason` is skipped.
 //!
 //! The same binary holds the sketch plan snapshots (`sketch_plan_snapshots.rs`),
 //! which reuse these helpers on multi-query workloads with accuracy targets.
@@ -155,9 +155,10 @@ fn plan_snapshot(document: &Value) -> Map<String, Value> {
 }
 
 /// The largest relative difference between two selected plans' costs per
-/// second for which a changed plan still passes. Snapshot floats carry 12
-/// significant digits, and plans this close in cost are equally good:
-/// the selection may return either, depending on the machine.
+/// second for which a changed plan still passes: the selection may return
+/// either of two equally good plans, depending on the machine. Snapshot
+/// floats carry 5 significant digits, so in practice the printed costs must
+/// be equal, and plans up to about 1e-4 apart can print the same cost.
 const EQUAL_COST_RELATIVE_TOLERANCE: f64 = 1e-9;
 
 /// Whether equal-cost plan changes fail: `STRICT_SNAPSHOTS` is set, as the

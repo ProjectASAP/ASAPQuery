@@ -308,8 +308,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 23.9953406806,
-      "cpu_core_seconds_per_second": 0.01437202225,
+      "cost_per_second": 23.995,
+      "cpu_core_seconds_per_second": 0.014372,
       "per_node": {
         "0": {
           "cost_per_second": 0.0132,
@@ -326,7 +326,7 @@
           "timing": "ingestion_time"
         },
         "1": {
-          "cost_per_second": 4.071125,
+          "cost_per_second": 4.0711,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.000163,
           "detail": "build exact Counter accumulator in tumbling windows of 60000 ms for 1000 groups: 1000 rows x 107 ops, 100 group visits, 16.7 states emitted; x 1.0000/s; keeps 31265000 bytes",
@@ -340,9 +340,9 @@
           "timing": "ingestion_time"
         },
         "10": {
-          "cost_per_second": 0.750458333333,
+          "cost_per_second": 0.75046,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000108333333333,
+          "cpu_core_seconds_per_second": 0.000010833,
           "detail": "merge tumbling windows of 60000 ms into 300000 ms for 1000 groups: 16.7 states merged, 3.3 states emitted; x 1.0000/s; keeps 5917000 bytes",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -354,9 +354,9 @@
           "timing": "ingestion_time"
         },
         "11": {
-          "cost_per_second": 0.254458333333,
+          "cost_per_second": 0.25446,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 2.83333333333e-6,
+          "cpu_core_seconds_per_second": 2.8333e-6,
           "detail": "merge tumbling windows of 300000 ms into 900000 ms for 1000 groups: 3.3 states merged, 1.1 states emitted; x 1.0000/s; keeps 2013000 bytes",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -368,37 +368,37 @@
           "timing": "ingestion_time"
         },
         "12": {
-          "cost_per_second": 0.123521950942,
+          "cost_per_second": 0.12352,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00012352195,
+          "cpu_core_seconds_per_second": 0.00012352,
           "detail": "time range cover 3600s: 3.07 + 2.00 + 4.00 tumbling windows of states per level; x 1.0167/s; holds 61 bytes for 0.121 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "TimeRangeCover",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.121497,
+          "query_ms_per_step": 0.1215,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
         "13": {
-          "cost_per_second": 4.34470729481,
+          "cost_per_second": 4.3447,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00434467416667,
+          "cpu_core_seconds_per_second": 0.0043447,
           "detail": "merge 9067 states into 1000; x 1.0167/s; holds 61000 bytes for 4.273 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "SummaryMerge",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 4.27345,
+          "query_ms_per_step": 4.2734,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
         "14": {
-          "cost_per_second": 2.54166666667,
+          "cost_per_second": 2.5417,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00254166666667,
+          "cpu_core_seconds_per_second": 0.0025417,
           "detail": "finalize 1000 accumulators; x 1.0167/s",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -410,9 +410,9 @@
           "timing": "query_time"
         },
         "15": {
-          "cost_per_second": 0.00678116668701,
+          "cost_per_second": 0.0067812,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 6.78116666667e-6,
+          "cpu_core_seconds_per_second": 6.7812e-6,
           "detail": "hash aggregate 1000 rows into 1 groups: 4 ops per row, 1 group visits; x 1.0167/s; holds 24 bytes for 0.007 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -424,9 +424,9 @@
           "timing": "query_time"
         },
         "16": {
-          "cost_per_second": 1.01666666768e-6,
+          "cost_per_second": 1.0167e-6,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.01666666667e-9,
+          "cpu_core_seconds_per_second": 1.0167e-9,
           "detail": "operator: pass 1 rows; x 1.0167/s; holds 8 bytes for 0.000 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -438,9 +438,9 @@
           "timing": "query_time"
         },
         "2": {
-          "cost_per_second": 0.798958333333,
+          "cost_per_second": 0.79896,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000108333333333,
+          "cpu_core_seconds_per_second": 0.000010833,
           "detail": "merge tumbling windows of 60000 ms into 300000 ms for 1000 groups: 16.7 states merged, 3.3 states emitted; x 1.0000/s; keeps 6305000 bytes",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -452,9 +452,9 @@
           "timing": "ingestion_time"
         },
         "3": {
-          "cost_per_second": 0.270958333333,
+          "cost_per_second": 0.27096,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 2.83333333333e-6,
+          "cpu_core_seconds_per_second": 2.8333e-6,
           "detail": "merge tumbling windows of 300000 ms into 900000 ms for 1000 groups: 3.3 states merged, 1.1 states emitted; x 1.0000/s; keeps 2145000 bytes",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -466,37 +466,37 @@
           "timing": "ingestion_time"
         },
         "4": {
-          "cost_per_second": 0.123521951004,
+          "cost_per_second": 0.12352,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00012352195,
+          "cpu_core_seconds_per_second": 0.00012352,
           "detail": "time range cover 3600s: 3.07 + 2.00 + 4.00 tumbling windows of states per level; x 1.0167/s; holds 65 bytes for 0.121 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "TimeRangeCover",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 0.121497,
+          "query_ms_per_step": 0.1215,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
         "5": {
-          "cost_per_second": 4.34470946714,
+          "cost_per_second": 4.3447,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00434467416667,
+          "cpu_core_seconds_per_second": 0.0043447,
           "detail": "merge 9067 states into 1000; x 1.0167/s; holds 65000 bytes for 4.273 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
           "operator": "SummaryMerge",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 4.27345,
+          "query_ms_per_step": 4.2734,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
         },
         "6": {
-          "cost_per_second": 2.54166666667,
+          "cost_per_second": 2.5417,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00254166666667,
+          "cpu_core_seconds_per_second": 0.0025417,
           "detail": "finalize 1000 accumulators; x 1.0167/s",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -508,9 +508,9 @@
           "timing": "query_time"
         },
         "7": {
-          "cost_per_second": 0.00678116668701,
+          "cost_per_second": 0.0067812,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 6.78116666667e-6,
+          "cpu_core_seconds_per_second": 6.7812e-6,
           "detail": "hash aggregate 1000 rows into 1 groups: 4 ops per row, 1 group visits; x 1.0167/s; holds 24 bytes for 0.007 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -536,7 +536,7 @@
           "timing": "ingestion_time"
         },
         "9": {
-          "cost_per_second": 3.793625,
+          "cost_per_second": 3.7936,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.000126,
           "detail": "build exact Counter accumulator in tumbling windows of 60000 ms for 1000 groups: 1000 rows x 70 ops, 100 group visits, 16.7 states emitted; x 1.0000/s; keeps 29341000 bytes",
@@ -552,33 +552,33 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 76986547.4448,
-        "cpu_ops_per_second": 14360822.25,
+        "average_memory_bytes": 76987000.0,
+        "cpu_ops_per_second": 14361000.0,
         "disk_bytes": 0,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
-            "evaluations_per_second": 1.01666666667,
-            "latency_ms": 856.597335,
+            "evaluations_per_second": 1.0167,
+            "latency_ms": 856.6,
             "precompute_execution_ms": 3.0,
             "precompute_queueing_ms": 11.6,
-            "query_execution_ms": 841.997335
+            "query_execution_ms": 842.0
           }
         ],
         "peak_cpu_cores": 2,
         "peak_memory_bytes": 77112294,
-        "precompute_load": 0.0000773333333333,
+        "precompute_load": 0.000077333,
         "recommended_configuration": {
           "ingest": {
             "predicted_busy_thread_seconds_per_second": 0.0002614,
             "recommended_threads": 1
           },
           "precompute": {
-            "predicted_busy_thread_seconds_per_second": 0.0000773333333333,
+            "predicted_busy_thread_seconds_per_second": 0.000077333,
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.0140332889167,
+            "predicted_busy_thread_seconds_per_second": 0.014033,
             "recommended_threads": 1
           }
         },

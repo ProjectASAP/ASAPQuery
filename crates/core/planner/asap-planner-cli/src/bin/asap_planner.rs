@@ -159,7 +159,7 @@
 // candidate and physical candidate ids are canonical (renumbered depth
 // first from the query roots, `asap_planner_cli::stable_output::CanonicalIds`),
 // lists are in canonical id order, every non-integer number is rounded to
-// 12 significant digits, and the MILP's times and solve count are left
+// 5 significant digits, and the MILP's times and solve count are left
 // out. The text output keeps the planner's own ids, as in logs and error
 // messages, and prints the times and solve count.
 
@@ -183,7 +183,7 @@ use asap_planner_cli::planning_stages_text::{
     aggregate_coverage_text, column_lineage_text, edges_per_input, logical_edges_into,
     physical_edge_rejection, planning_stages_text, root_prune_reason_text, selected_edges,
 };
-use asap_planner_cli::stable_output::{rounded_to_12_significant_digits, CanonicalIds};
+use asap_planner_cli::stable_output::{rounded_to_5_significant_digits, CanonicalIds};
 use asap_stage3_plan_selection::{large_peak_memory_warning, AcceptedAccuracy, Selection};
 use asap_types::accuracy::{default_metric_for_root, AccuracyTarget};
 use asap_types::deployment_capabilities::DeploymentCapabilities;
@@ -520,7 +520,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             }
         }
         // The planner's numbers; the inputs added below stay as given.
-        let mut document = rounded_to_12_significant_digits(document);
+        let mut document = rounded_to_5_significant_digits(document);
         document["workload"]["data_workload"] =
             serde_json::to_value(&data).map_err(|e| e.to_string())?;
         document["search"] = json!("candidate-connections");

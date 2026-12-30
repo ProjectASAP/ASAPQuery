@@ -21,11 +21,11 @@
       }
     ],
     "cost": {
-      "cost_per_second": 4.97334591409e-8,
-      "cpu_core_seconds_per_second": 0.00439816666667,
+      "cost_per_second": 4.9733e-8,
+      "cpu_core_seconds_per_second": 0.0043982,
       "per_node": {
         "0": {
-          "cost_per_second": 3.40998306423e-10,
+          "cost_per_second": 3.41e-10,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.000014,
           "detail": "scan 200000 samples; x 0.0167/s; holds 32 bytes for 0.840 ms; keeps 6400000 bytes of raw data on disk",
@@ -39,9 +39,9 @@
           "timing": "query_time"
         },
         "1": {
-          "cost_per_second": 4.125499097e-10,
+          "cost_per_second": 4.1255e-10,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000366666666667,
+          "cpu_core_seconds_per_second": 0.000036667,
           "detail": "time range 300s: keep 200000 of 200000 rows; x 0.0167/s; holds 6400000 bytes for 2.200 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -53,7 +53,7 @@
           "timing": "query_time"
         },
         "2": {
-          "cost_per_second": 1.08171914554e-8,
+          "cost_per_second": 1.0817e-8,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.000954,
           "detail": "build KMV into 10000 states: 200000 rows x 116.2 ops, 200000 group visits; x 0.0167/s; holds 82400000 bytes for 57.240 ms",
@@ -69,7 +69,7 @@
         "3": {
           "cost_per_second": 6.559e-9,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.000583333333333,
+          "cpu_core_seconds_per_second": 0.00058333,
           "detail": "estimate 10000 groups x 1; x 0.0167/s",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -81,9 +81,9 @@
           "timing": "query_time"
         },
         "4": {
-          "cost_per_second": 1.87400000613e-12,
+          "cost_per_second": 1.874e-12,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 1.66666666667e-7,
+          "cpu_core_seconds_per_second": 1.6667e-7,
           "detail": "operator: pass 10000 rows; x 0.0167/s; holds 32 bytes for 0.010 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -95,7 +95,7 @@
           "timing": "query_time"
         },
         "5": {
-          "cost_per_second": 3.16018454694e-8,
+          "cost_per_second": 3.1602e-8,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.00281,
           "detail": "hash aggregate 200000 rows into 10000 groups: 547 ops per row, 200000 group visits; x 0.0167/s; holds 1920000 bytes for 168.600 ms",
@@ -111,13 +111,13 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 84239.46712,
+        "average_memory_bytes": 84239.0,
         "cpu_ops_per_second": 4387500.0,
         "disk_bytes": 6400000,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
-            "evaluations_per_second": 0.0166666666667,
+            "evaluations_per_second": 0.016667,
             "latency_ms": 171.64,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
@@ -125,7 +125,7 @@
           },
           {
             "allowed_lateness_ms": 0.0,
-            "evaluations_per_second": 0.0166666666667,
+            "evaluations_per_second": 0.016667,
             "latency_ms": 95.29,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
@@ -145,11 +145,11 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.00439816666667,
+            "predicted_busy_thread_seconds_per_second": 0.0043982,
             "recommended_threads": 1
           }
         },
-        "scanned_bytes_per_second": 106666.666667
+        "scanned_bytes_per_second": 106670.0
       }
     },
     "dag": {

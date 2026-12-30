@@ -60,8 +60,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 11.6870508911,
-      "cpu_core_seconds_per_second": 0.01115075,
+      "cost_per_second": 11.687,
+      "cpu_core_seconds_per_second": 0.011151,
       "per_node": {
         "0": {
           "cost_per_second": 0.0108,
@@ -92,9 +92,9 @@
           "timing": "ingestion_time"
         },
         "2": {
-          "cost_per_second": 0.0681166672201,
+          "cost_per_second": 0.068117,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000681166666667,
+          "cpu_core_seconds_per_second": 0.000068117,
           "detail": "time range 300s: 5 tumbling windows of states; x 1.0167/s; holds 65 bytes for 0.067 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -106,7 +106,7 @@
           "timing": "query_time"
         },
         "3": {
-          "cost_per_second": 2.89752354219,
+          "cost_per_second": 2.8975,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.0028975,
           "detail": "merge 5000 states into 1000; x 1.0167/s; holds 65000 bytes for 2.850 ms",
@@ -120,9 +120,9 @@
           "timing": "query_time"
         },
         "4": {
-          "cost_per_second": 2.54166666667,
+          "cost_per_second": 2.5417,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00254166666667,
+          "cpu_core_seconds_per_second": 0.0025417,
           "detail": "finalize 1000 accumulators; x 1.0167/s",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -134,9 +134,9 @@
           "timing": "query_time"
         },
         "5": {
-          "cost_per_second": 2.7348470075,
+          "cost_per_second": 2.7348,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00273483333333,
+          "cpu_core_seconds_per_second": 0.0027348,
           "detail": "hash aggregate 1000 rows into 1000 groups: 20 ops per row, 1000 group visits; x 1.0167/s; holds 40000 bytes for 2.690 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -148,9 +148,9 @@
           "timing": "query_time"
         },
         "6": {
-          "cost_per_second": 2.7348470075,
+          "cost_per_second": 2.7348,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.00273483333333,
+          "cpu_core_seconds_per_second": 0.0027348,
           "detail": "hash aggregate 1000 rows into 1000 groups: 20 ops per row, 1000 group visits; x 1.0167/s; holds 40000 bytes for 2.690 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -164,17 +164,17 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 4290407.12859,
-        "cpu_ops_per_second": 11144350.0,
+        "average_memory_bytes": 4290400.0,
+        "cpu_ops_per_second": 11144000.0,
         "disk_bytes": 0,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
-            "evaluations_per_second": 1.01666666667,
-            "latency_ms": 660.117,
+            "evaluations_per_second": 1.0167,
+            "latency_ms": 660.12,
             "precompute_execution_ms": 1.5,
             "precompute_queueing_ms": 0.0,
-            "query_execution_ms": 658.617
+            "query_execution_ms": 658.62
           }
         ],
         "peak_cpu_cores": 2,
@@ -190,7 +190,7 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.01097695,
+            "predicted_busy_thread_seconds_per_second": 0.010977,
             "recommended_threads": 1
           }
         },
