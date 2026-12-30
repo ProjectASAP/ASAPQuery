@@ -2965,7 +2965,7 @@ async fn filter_clause_lowers_to_a_measure_filter() {
 
 // SQL `count(expr)` skips NULLs; canonical `Count` counts rows and never sees
 // `expr`, so a nullable argument becomes the measure filter `expr IS NOT NULL`
-// instead of being rejected (the pre-#466 behavior) or silently over-counted.
+// instead of being rejected (the behavior before ProjectASAP/ASAPPlanner#466) or silently over-counted.
 #[tokio::test]
 async fn count_of_a_nullable_expression_filters_nulls() {
     let qe = lower("SELECT count(nullif(bytes, 0)) FROM metrics").await;

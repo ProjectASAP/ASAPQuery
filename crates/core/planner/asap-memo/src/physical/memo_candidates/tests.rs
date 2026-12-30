@@ -496,7 +496,7 @@ fn a_result_reading_no_source_delivers_on_every_context() {
 /// every context. Computed at query time over arriving rows it is final
 /// only from T on (no row arrives out of order), and no context says
 /// whether its times are past T, so it delivers on its own grid only
-/// (ProjectASAP/ASAPPlanner#1298).
+/// (#1165).
 #[test]
 fn a_window_pinned_by_at_t_delivers_on_every_context_once_nothing_changes_it() {
     let at_rest = finality_examples(DataArrival::AtRest);

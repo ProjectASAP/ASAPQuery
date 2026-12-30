@@ -173,7 +173,7 @@ observable behavior for every caller that doesn't ask for the override:
    exactly what `merge_drops_the_branches_unique_keys` and
    `merge_and_setop_agree_on_unique_keys` assert, and both pass unchanged.
 3. **`Serialize`/`Deserialize` back-compat.** `#[serde(default)]` on the field
-   means a pre-#228 serialized `Concat` (missing the field entirely)
+   means a `Concat` serialized before ProjectASAP/ASAPPlanner#228 (missing the field entirely)
    deserializes to `None`, matching its old unconditional-drop behavior. No
    test in the repo constructs raw JSON for a `Concat` node to check this
    directly, but the field shape follows the same `#[serde(default)]`

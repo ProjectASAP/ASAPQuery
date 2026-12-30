@@ -564,7 +564,7 @@ async fn an_in_list_free_variable_lowers_to_a_semi_join() {
 #[tokio::test]
 async fn no_sentinel_or_query_parameter_reaches_any_plan() {
     // `max(host)` (q0 of `H_Q0`) has no update the executor runs over Utf8,
-    // so that fixture does not install (ProjectASAP/ASAPPlanner#1622); its free variables plan as `THR_GT`'s
+    // so that fixture does not install (#1225); its free variables plan as `THR_GT`'s
     // do.
     for (name, text) in lowering_fixtures()
         .into_iter()

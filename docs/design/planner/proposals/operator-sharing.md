@@ -4,7 +4,7 @@
 > Note: since ProjectASAP/ASAPPlanner#1200, operator nodes carry no `timing`; physical stages keep each
 > node's timing and lifetime in a `PhysicalPropertiesAssignment`, and
 > `validate_execution_timing` no longer exists. The `timing` text below predates that.
-> Addresses [#468](https://github.com/ProjectASAP/ASAPPlanner/issues/468).
+> Addresses [ProjectASAP/ASAPPlanner#468](https://github.com/ProjectASAP/ASAPPlanner/issues/468).
 > Companion: [Decoupling operators from scalar expressions](decoupling_op_and_expr.md).
 
 ## Goal and problem
@@ -390,7 +390,7 @@ accuracy metric or guarantee-calculation workflow.
 
 ### 2.3 Timing follows the planning-stage design
 
-The [planning-stage design in #509](https://github.com/ProjectASAP/ASAPPlanner/pull/509)
+The [planning-stage design in ProjectASAP/ASAPPlanner#509](https://github.com/ProjectASAP/ASAPPlanner/pull/509)
 separates logical decisions about what to compute from physical decisions about how
 and when to compute it. This proposal follows that division.
 

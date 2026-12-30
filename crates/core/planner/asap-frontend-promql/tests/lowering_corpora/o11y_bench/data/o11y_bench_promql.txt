@@ -2,7 +2,7 @@
 # Source: https://github.com/grafana/o11y-bench (tasks-spec/**/*.yaml, `fact.query`
 #   values where backend == prometheus). Snapshot fetched 2026-07-17; deduplicated.
 # License: AGPL-3.0. Vendoring this corpus verbatim from an AGPL-3.0 source into a
-#   differently-licensed test suite has an open licensing question -- see issue #135.
+#   differently-licensed test suite has an open licensing question -- see issue ProjectASAP/ASAPPlanner#135.
 #   Do not treat this file's provenance as cleared; it is tracked, not resolved.
 # One real-world PromQL expression per line, pulled from LLM-agent-benchmark grading
 # rubrics (SRE-style incident/investigation queries: error ratios, burn rate, cache

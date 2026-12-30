@@ -132,7 +132,7 @@ fn reaches(
 /// copy alone). Execution contexts are one per evaluation grid, so the two
 /// copies run apart and cost 0.0590 + 0.0590 / 2 = 0.0885/s.
 #[test]
-#[ignore = "planner bug: ProjectASAP/ASAPPlanner#1385"]
+#[ignore = "planner bug: #1189"]
 fn slower_repeat_reuses_faster_sum() {
     let related = fuzz_workload("slower_repeat_exact_sum", false);
     let mut base = related.clone();
@@ -152,7 +152,7 @@ fn slower_repeat_reuses_faster_sum() {
 ///
 /// Under the default unit costs both quantiles are exact plans, and no
 /// rule reads the filtered quantile from the by-city exact values
-/// (ProjectASAP/ASAPPlanner#1358): the filtered query pays its own scan and sort. The last
+/// (#1181): the filtered query pays its own scan and sort. The last
 /// assertion pins that; when the rule exists it fails, and should then
 /// expect the reuse.
 #[test]

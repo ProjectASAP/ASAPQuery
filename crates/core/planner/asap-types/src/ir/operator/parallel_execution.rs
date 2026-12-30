@@ -55,7 +55,7 @@ pub fn computes_each_series_alone<C>(operator: &Operator<C>, schema: &Schema) ->
 /// classified. Mergeability does not answer this (a split into whole
 /// windows is not its by-time partition). `SummaryMergeWindows` is among the
 /// operators not classified, so a window chain's wider levels run one
-/// window at a time (ProjectASAP/ASAPQuery-backend#1016).
+/// window at a time (#1071).
 pub fn carries_state_across_windows<C>(operator: &Operator<C>) -> bool {
     match operator {
         Operator::NonASAP(_) => false,

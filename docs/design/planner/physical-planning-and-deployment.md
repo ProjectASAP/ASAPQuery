@@ -11,7 +11,7 @@ flowchart LR
     P["Physical DAG(s)<br/><b>How is it executed?</b>"]
     D["Deployment<br/><b>How is it instantiated?</b>"]
 
-    L -->|"Stage 2<br/>Materialization (#509)"| M
+    L -->|"Stage 2<br/>Materialization<br/>(ProjectASAP/ASAPPlanner#509)"| M
     M -->|"Physical Plan<br/>Compiler"| P
     P -->|"Deployment<br/>interface"| D
 ```
@@ -173,7 +173,7 @@ KLLMerge
   p50     p99
 
           │
-          │ Stage 2 Materialization (#509)
+          │ Stage 2 Materialization (ProjectASAP/ASAPPlanner#509)
           ▼
 
 2. Materialization

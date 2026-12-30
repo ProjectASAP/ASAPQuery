@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn group_keys_serde_by_is_bare_array_without_is_tagged() {
-        // `by` keeps the pre-#39 bare-array wire format; `without` uses an object.
+        // `by` keeps the bare-array wire format from before ProjectASAP/ASAPPlanner#39; `without` uses an object.
         let by = serde_json::to_string(&GroupKeys::by(vec![2, 3])).unwrap();
         assert_eq!(by, "[2,3]");
         let without = serde_json::to_string(&GroupKeys::without(vec![2])).unwrap();

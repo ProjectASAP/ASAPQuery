@@ -355,7 +355,7 @@ pub fn draft_key(check: &Check, measurement: &Measurement) -> String {
 /// The open issue a violation of `relation` most likely duplicates.
 fn possibly_known_issue(relation: Relation, check: &Check) -> Option<&'static str> {
     match relation {
-        Relation::FilterOnGroupKey if check.workload.language == Language::Sql => Some("#1358"),
+        Relation::FilterOnGroupKey if check.workload.language == Language::Sql => Some("#1181"),
         _ => None,
     }
 }
@@ -945,7 +945,7 @@ fn write_draft(
             text.push_str(
                 " Note: the witness's `Filter` on a group key keeps its input's accuracy \
                  guarantee, which Stage 1's guarantee composition does not give a filter over \
-                 approximate rows (ProjectASAP/ASAPPlanner#689); the gap may be there as much as in the missing \
+                 approximate rows (#1131); the gap may be there as much as in the missing \
                  candidate rule.",
             );
         }

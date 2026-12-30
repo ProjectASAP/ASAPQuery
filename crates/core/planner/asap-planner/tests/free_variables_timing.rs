@@ -1181,7 +1181,7 @@ GROUP (q1, q2, q3) LATENCY <= 2000ms;",
 /// query); the modes' costs nest as in
 /// [`an_intent_mode_never_costs_more_than_a_narrower_one`].
 #[tokio::test]
-#[ignore = "the intent modes cost more when a dependent query has WITH RATE (ProjectASAP/ASAPPlanner#1629)"]
+#[ignore = "the intent modes cost more when a dependent query has WITH RATE (#1227)"]
 async fn an_intent_mode_never_costs_more_with_two_free_variables_in_one_query() {
     modes_nest(
         "INTENT errspike EVERY 10s;

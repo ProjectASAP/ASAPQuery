@@ -56,7 +56,7 @@ fn rows_bounded_by_a_free_variable_relation(memo: &Memo, group: MemoGroupId) -> 
 ///   it reads its input whole and chooses its values by estimate
 ///   ([`crate::estimate_dependence::values_chosen_by_estimate`]). This
 ///   bounds the values of the rows it keeps only: the row set may differ
-///   from the exact top k, as a top-k readout's may (ProjectASAP/ASAPPlanner#743), and an exact
+///   from the exact top k, as a top-k readout's may (#1136), and an exact
 ///   column read over those rows (`avg(other_col)` over them) can be off
 ///   by any amount; a
 ///   per-binding readout (`SummaryJoin`): 1 on its states, 0 on its

@@ -205,7 +205,7 @@ impl ViewIndex<'_> {
         // and an ingestion run refreshes it once, over exactly that window
         // (`IngestionRefresh::Once`). At query time the `Scan` below still
         // reads and keeps every row of its source, not only the window
-        // (ProjectASAP/ASAPPlanner#1249). A subquery or a shift above the range evaluates it at
+        // (#1156). A subquery or a shift above the range evaluates it at
         // other times, which the executor does not run under an anchor.
         let anchor_evaluated =
             matches!(node.payload, Operator::NonASAP(NonASAPOp::TimeRange { .. }))
