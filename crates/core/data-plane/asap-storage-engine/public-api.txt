@@ -65,18 +65,25 @@ pub fn asap_storage_engine::RawData::panes(&self) -> usize
 pub fn asap_storage_engine::RawData::panes_to_compress(&mut self, &str, i64) -> core::option::Option<asap_storage_engine::PanesToCompress>
 pub fn asap_storage_engine::RawData::read(&self, &str, &asap_executor::sources::data_store::RawDataRequest<'_>, core::option::Option<&asap_storage_engine::RawReads>, core::option::Option<&asap_storage_engine::PartitionReads>) -> core::result::Result<alloc::vec::Vec<asap_executor::batch::Batch>, asap_executor::values::error::Error>
 pub fn asap_storage_engine::RawData::reads(&self, &str) -> bool
-pub fn asap_storage_engine::RawData::sample_times(&self, &str, i64) -> alloc::vec::Vec<(u32, i64)>
+pub fn asap_storage_engine::RawData::sample_times(&self, &str, i64) -> alloc::vec::Vec<(u64, i64)>
 pub fn asap_storage_engine::RawData::seal_through(&mut self, i64)
 pub struct asap_storage_engine::RawReads
 impl core::default::Default for asap_storage_engine::RawReads
 pub fn asap_storage_engine::RawReads::default() -> Self
 pub struct asap_storage_engine::RawSample
+pub asap_storage_engine::RawSample::fields: core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::RowFields>>
 pub asap_storage_engine::RawSample::labels: &'static asap_storage_engine::Series
 pub asap_storage_engine::RawSample::timestamp_ms: i64
 pub asap_storage_engine::RawSample::value: f64
+impl asap_storage_engine::RawSample
+pub fn asap_storage_engine::RawSample::row_id(&self) -> u64
 pub struct asap_storage_engine::RawWriter
 impl asap_storage_engine::RawWriter
 pub fn asap_storage_engine::RawWriter::publish(&self, asap_storage_engine::RawShards, core::option::Option<i64>)
+pub struct asap_storage_engine::RowFields
+impl asap_storage_engine::RowFields
+pub fn asap_storage_engine::RowFields::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&'static str, &str)> + '_
+pub fn asap_storage_engine::RowFields::new(&[(&str, &str)]) -> core::option::Option<alloc::rcs::arc::Arc<Self>>
 pub struct asap_storage_engine::Series
 pub asap_storage_engine::Series::id: u32
 pub asap_storage_engine::Series::identity: alloc::rcs::arc::Arc<str>

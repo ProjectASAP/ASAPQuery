@@ -109,6 +109,7 @@ mod reference {
                 labels,
                 timestamp_ms,
                 value,
+                fields: None,
             });
         }
         Ok(())

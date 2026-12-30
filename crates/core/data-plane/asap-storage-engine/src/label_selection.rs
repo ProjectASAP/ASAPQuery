@@ -17,6 +17,10 @@
 //! A series lacking a label reads it as `''`, as the executor's label
 //! column does, so `label = ''` selects the series without the label: the
 //! same rows the executor keeps, and the rows the cost model counts.
+//!
+//! A restricted column that a chunk's rows carry as a field
+//! ([`crate::RowFields`]) is judged by each row's value instead of its
+//! series' label.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,9 +62,21 @@ impl LabelSelection {
     /// Whether every restricted label of `series` (`''` when it lacks the
     /// label) is one of its values.
     pub(crate) fn holds(&self, series: &Series) -> bool {
-        self.values_by_label
-            .iter()
-            .all(|(label, values)| values.contains(series.get(label).map_or("", String::as_str)))
+        self.holds_besides(series, |_| false)
+    }
+
+    /// [`Self::holds`] of the restricted labels that are not a field of the
+    /// rows (`is_field`): a field is judged per row, by its values
+    /// ([`Self::values_by_label`]).
+    pub(crate) fn holds_besides(&self, series: &Series, is_field: impl Fn(&str) -> bool) -> bool {
+        self.values_by_label.iter().all(|(label, values)| {
+            is_field(label) || values.contains(series.get(label).map_or("", String::as_str))
+        })
+    }
+
+    /// Each restricted label and the values it may take.
+    pub(crate) fn values_by_label(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.values_by_label
     }
 }
 

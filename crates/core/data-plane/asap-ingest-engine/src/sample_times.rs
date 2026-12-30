@@ -4,7 +4,8 @@
 //! ingest shard, before the samples reach the raw data or push mode's open
 //! windows. Runs read each series' samples in strictly increasing time (a
 //! counter's state refuses a repeated time), and an additive view must not
-//! count a sample twice.
+//! count a sample twice. Rows with fields are told apart by them too
+//! ([`RawSample::row_id`]): a table's series can have many rows at one time.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,9 +25,8 @@ type PaneKey = (Arc<str>, i64);
 #[derive(Default)]
 pub(crate) struct SampleTimes {
     /// By metric name (the series' interned name, so a key costs no
-    /// allocation) and pane end, the `(series id, time)` of each sample
-    /// kept.
-    by_pane: HashMap<PaneKey, ahash::HashSet<(u32, i64)>>,
+    /// allocation) and pane end, the row id and time of each sample kept.
+    by_pane: HashMap<PaneKey, ahash::HashSet<(u64, i64)>>,
 }
 
 impl SampleTimes {
@@ -34,17 +34,17 @@ impl SampleTimes {
     /// their series has no sample yet, in order; the others, and all but
     /// the first of repeats among `samples`, are dropped. `raw_data` holds
     /// what this shard kept, for panes not visited since the watermark
-    /// passed them. Returns the kept samples and the `(series id, time)`
-    /// of each dropped one.
+    /// passed them. Returns the kept samples and the row id and
+    /// time of each dropped one.
     pub(crate) fn keep_new(
         &mut self,
         samples: Vec<RawSample>,
         raw_data: &RawData,
-    ) -> (Vec<RawSample>, Vec<(u32, i64)>) {
+    ) -> (Vec<RawSample>, Vec<(u64, i64)>) {
         let width_ms = raw_data.pane_width_ms();
         let mut dropped = Vec::new();
         let mut last: Option<(usize, i64)> = None;
-        let mut times: Option<&mut ahash::HashSet<(u32, i64)>> = None;
+        let mut times: Option<&mut ahash::HashSet<(u64, i64)>> = None;
         let mut kept = Vec::with_capacity(samples.len());
         for sample in samples {
             let pane_end = window_end(sample.timestamp_ms, width_ms);
@@ -65,7 +65,7 @@ impl SampleTimes {
                 last = Some(key);
             }
             let times = times.as_mut().expect("set with `last`");
-            let key = (sample.labels.id, sample.timestamp_ms);
+            let key = (sample.row_id(), sample.timestamp_ms);
             if times.insert(key) {
                 kept.push(sample);
             } else {
@@ -94,6 +94,7 @@ mod tests {
             labels: intern_pairs(&[("__name__", "m_sample_times"), ("instance", instance)]),
             timestamp_ms,
             value,
+            fields: None,
         }
     }
 
@@ -189,8 +190,36 @@ mod tests {
             (times(&kept), dropped),
             (
                 vec![("a".into(), 3_000, 1.0)],
-                vec![(kept[0].labels.id, 2_000)]
+                vec![(kept[0].row_id(), 2_000)]
             )
         );
+    }
+
+    /// Rows of one series and time that differ in a field are all kept; one
+    /// sent again is dropped, also once its pane is read back from the raw
+    /// data. The same field on another series is another row.
+    #[test]
+    fn rows_of_a_series_and_time_are_told_apart_by_their_fields() {
+        let row = |instance: &str, fields: &[(&str, &str)]| RawSample {
+            fields: asap_storage_engine::RowFields::new(fields),
+            ..sample(instance, 2_000, 1.0)
+        };
+        let rows = vec![
+            row("a", &[("user", "u1")]),
+            row("a", &[("user", "u2")]),
+            row("a", &[]),
+            row("b", &[("user", "u1")]),
+        ];
+        let mut raw = RawData::for_metrics(&["m_sample_times".to_string()], 10_000);
+        let mut seen = SampleTimes::default();
+        let (kept, dropped) = seen.keep_new(rows.clone(), &raw);
+        assert_eq!((&kept, dropped.len()), (&rows, 0));
+        raw.append(&kept);
+        assert_eq!(seen.keep_new(rows.clone(), &raw).1.len(), 4);
+        seen.forget_through(10_000);
+        let mut again = rows;
+        again.push(row("b", &[("user", "u2")]));
+        let (kept, dropped) = seen.keep_new(again.clone(), &raw);
+        assert_eq!((kept, dropped.len()), (again.split_off(4), 4));
     }
 }

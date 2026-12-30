@@ -3,6 +3,7 @@
 //! flags and parsing (`--ingest-*`, [`asap_ingest_file::read_file`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -85,15 +86,16 @@ struct SeriesIndex {
 
 impl SampleBuilder for SeriesIndex {
     type Series = usize;
+    type Fields = Infallible;
     type Sample = (usize, i64, f64);
 
-    fn intern(&mut self, labels: &[(&str, &str)]) -> usize {
+    fn intern(&mut self, labels: &[(&str, &str)]) -> (usize, Option<Infallible>) {
         let key: Vec<(String, String)> = labels
             .iter()
             .map(|&(name, value)| (name.to_string(), value.to_string()))
             .collect();
         if let Some(&index) = self.index.get(&key) {
-            return index;
+            return (index, None);
         }
         let mut series = self.series.lock().unwrap_or_else(|e| e.into_inner());
         series.push(
@@ -105,10 +107,15 @@ impl SampleBuilder for SeriesIndex {
                 .collect(),
         );
         self.index.insert(key, series.len() - 1);
-        series.len() - 1
+        (series.len() - 1, None)
     }
 
-    fn sample(series: usize, timestamp_ms: i64, value: f64) -> (usize, i64, f64) {
+    fn sample(
+        series: usize,
+        _fields: Option<Infallible>,
+        timestamp_ms: i64,
+        value: f64,
+    ) -> (usize, i64, f64) {
         (series, timestamp_ms, value)
     }
 }

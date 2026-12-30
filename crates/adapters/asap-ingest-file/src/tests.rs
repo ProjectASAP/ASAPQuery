@@ -7,17 +7,23 @@ type Series = &'static [(String, String)];
 
 impl SampleBuilder for Pairs {
     type Series = Series;
+    type Fields = Infallible;
     type Sample = (Series, i64, f64);
 
-    fn intern(&mut self, labels: &[(&str, &str)]) -> Series {
+    fn intern(&mut self, labels: &[(&str, &str)]) -> (Series, Option<Infallible>) {
         let pairs: Vec<(String, String)> = labels
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
-        Box::leak(pairs.into_boxed_slice())
+        (Box::leak(pairs.into_boxed_slice()), None)
     }
 
-    fn sample(series: Series, timestamp_ms: i64, value: f64) -> Self::Sample {
+    fn sample(
+        series: Series,
+        _: Option<Infallible>,
+        timestamp_ms: i64,
+        value: f64,
+    ) -> Self::Sample {
         (series, timestamp_ms, value)
     }
 }

@@ -18,6 +18,7 @@ mod memory_budget;
 mod open;
 mod persist;
 mod persist_pool;
+mod row_fields;
 mod segment;
 mod series_ids;
 mod state_codec;
@@ -30,8 +31,9 @@ pub use open::{
     open, PersistedViews, RawWriter, Snapshots, StorageConfig, ViewPersistence, ViewWriter,
 };
 pub use store::Snapshot;
-// The process-wide series interner, the sample record, and time helpers
+// The process-wide series interner, the sample record with its fields, and time helpers
 // both engines use.
+pub use row_fields::RowFields;
 pub use series_ids::{by_identity, intern_pairs, result_labels, Labels, Series};
 pub use store::{kept_ms, millis, window_end, RawSample};
 // Config the binary builds: the persist threads, the cold tier and its

@@ -50,6 +50,7 @@ use futures::{stream, StreamExt};
 
 use crate::label_selection::LabelSelection;
 use crate::persist::{ViewRead, WindowLocation};
+use crate::row_fields::{row_id, RowFields};
 use crate::series_ids::Series;
 use crate::window_cache::{WindowCache, WindowKey};
 
@@ -60,6 +61,22 @@ pub struct RawSample {
     pub labels: &'static Series,
     pub timestamp_ms: i64,
     pub value: f64,
+    /// The row's text columns that are not labels of its series; `None`
+    /// when every one is, as for any metric. Shared by the samples sent
+    /// with the same labels.
+    pub fields: Option<Arc<RowFields>>,
+}
+
+impl RawSample {
+    /// What tells this sample from every other of its time: its series,
+    /// and its fields when it has some. Two samples with one row id and one
+    /// time are the same sample sent twice.
+    pub fn row_id(&self) -> u64 {
+        match &self.fields {
+            None => u64::from(self.labels.id),
+            Some(fields) => row_id(self.labels.id, fields.iter()),
+        }
+    }
 }
 
 /// Raw samples of one metric, columnar and immutable: one Remote Write
@@ -73,6 +90,10 @@ struct Chunk {
     codes: UInt32Array,
     /// The chunk's distinct series, in order of their first row.
     series: Vec<&'static Series>,
+    /// The rows' fields ([`RawSample::fields`]) by name, sorted by name:
+    /// each a dictionary column with one entry per distinct value, `''` in
+    /// a row without the field. Empty when no row has a field.
+    fields: Vec<(&'static str, TextColumn)>,
     /// Each series' identity text, by code: the dictionary of the series
     /// identity column, built by the first read that needs it and shared by
     /// every later one.
@@ -81,8 +102,114 @@ struct Chunk {
     time_bounds_ms: (i64, i64),
 }
 
+/// A text column: `u32` codes into its values.
+type TextColumn = DictionaryArray<UInt32Type>;
+
+/// The values of `column`, by code.
+fn texts(column: &TextColumn) -> &StringArray {
+    column
+        .values()
+        .as_any()
+        .downcast_ref()
+        .expect("text columns are dictionaries over strings")
+}
+
+/// Builds a [`TextColumn`] row by row, one entry per distinct value in
+/// order of first appearance.
+#[derive(Default)]
+struct TextColumnBuilder<'a> {
+    code_of: ahash::HashMap<&'a str, u32>,
+    texts: Vec<&'a str>,
+    codes: Vec<u32>,
+}
+
+impl<'a> TextColumnBuilder<'a> {
+    fn push(&mut self, text: &'a str) {
+        let code = *self.code_of.entry(text).or_insert_with(|| {
+            self.texts.push(text);
+            self.texts.len() as u32 - 1
+        });
+        self.codes.push(code);
+    }
+
+    /// Gives every row up to `rows` without a value `''`.
+    fn pad_to(&mut self, rows: usize) {
+        while self.codes.len() < rows {
+            self.push("");
+        }
+    }
+
+    fn finish(self) -> TextColumn {
+        DictionaryArray::new(
+            UInt32Array::from(self.codes),
+            Arc::new(StringArray::from(self.texts)),
+        )
+    }
+}
+
 impl Chunk {
-    /// `rows` (series, time, value), in order; `None` when there is none.
+    /// `samples`, in order, with their fields; `None` when there is none.
+    fn of_samples(samples: &[&RawSample]) -> Option<Self> {
+        let mut chunk = Self::new(samples.iter().map(|s| (s.labels, s.timestamp_ms, s.value)))?;
+        let mut columns: BTreeMap<&'static str, TextColumnBuilder> = BTreeMap::new();
+        for (row, sample) in samples.iter().enumerate() {
+            for (name, text) in sample.fields.iter().flat_map(|fields| fields.iter()) {
+                let column = columns.entry(name).or_default();
+                column.pad_to(row);
+                column.push(text);
+            }
+        }
+        chunk.fields = columns
+            .into_iter()
+            .map(|(name, mut column)| {
+                column.pad_to(samples.len());
+                (name, column.finish())
+            })
+            .collect();
+        Some(chunk)
+    }
+
+    /// The rows of `chunks`, in order, or in time order (equal times in
+    /// order) when `by_time`, with their fields; `None` when there is none.
+    fn of_chunks(chunks: &[Arc<Chunk>], by_time: bool) -> Option<Self> {
+        // Each row as its chunk and its place in it.
+        let mut rows: Vec<(usize, usize)> = chunks
+            .iter()
+            .enumerate()
+            .flat_map(|(at, chunk)| (0..chunk.len()).map(move |row| (at, row)))
+            .collect();
+        if by_time {
+            rows.sort_by_key(|&(at, row)| chunks[at].time.value(row));
+        }
+        let mut merged = Self::new(rows.iter().map(|&(at, row)| chunks[at].row(row)))?;
+        let names: BTreeSet<&'static str> = chunks
+            .iter()
+            .flat_map(|chunk| chunk.fields.iter().map(|(name, _)| *name))
+            .collect();
+        merged.fields = names
+            .into_iter()
+            .map(|name| {
+                let sources: Vec<_> = chunks
+                    .iter()
+                    .map(|chunk| {
+                        let column = chunk.field(name)?;
+                        Some((column.keys().values(), texts(column)))
+                    })
+                    .collect();
+                let mut column = TextColumnBuilder::default();
+                for &(at, row) in &rows {
+                    let text =
+                        sources[at].map_or("", |(codes, texts)| texts.value(codes[row] as usize));
+                    column.push(text);
+                }
+                (name, column.finish())
+            })
+            .collect();
+        Some(merged)
+    }
+
+    /// `rows` (series, time, value), in order, without fields; `None` when
+    /// there is none.
     fn new(rows: impl Iterator<Item = (&'static Series, i64, f64)>) -> Option<Self> {
         let mut code_of: ahash::HashMap<u32, u32> = ahash::HashMap::default();
         let mut series: Vec<&'static Series> = Vec::new();
@@ -102,6 +229,7 @@ impl Chunk {
             value: Float64Array::from(values),
             codes: UInt32Array::from(codes),
             series,
+            fields: Vec::new(),
             identities: std::sync::OnceLock::new(),
             time_bounds_ms,
         })
@@ -114,6 +242,36 @@ impl Chunk {
             .zip(self.time.values().iter())
             .zip(self.value.values().iter())
             .map(|((&code, &time), &value)| (self.series[code as usize], time, value))
+    }
+
+    fn row(&self, row: usize) -> (&'static Series, i64, f64) {
+        let series = self.series[self.codes.value(row) as usize];
+        (series, self.time.value(row), self.value.value(row))
+    }
+
+    /// Each row's [`RawSample::row_id`] and time.
+    fn row_ids(&self) -> impl Iterator<Item = (u64, i64)> + '_ {
+        let fields: Vec<_> = self
+            .fields
+            .iter()
+            .map(|(name, column)| (*name, column.keys().values(), texts(column)))
+            .collect();
+        self.rows()
+            .enumerate()
+            .map(move |(row, (series, time, _))| {
+                let fields = fields
+                    .iter()
+                    .map(|(name, codes, texts)| (*name, texts.value(codes[row] as usize)));
+                (row_id(series.id, fields), time)
+            })
+    }
+
+    /// The field `name` of its rows, when some row has it.
+    fn field(&self, name: &str) -> Option<&TextColumn> {
+        self.fields
+            .iter()
+            .find(|(field, _)| *field == name)
+            .map(|(_, column)| column)
     }
 
     fn len(&self) -> usize {
@@ -129,15 +287,20 @@ impl Chunk {
         })
     }
 
-    /// Bytes of its samples. The series identity column a read builds
-    /// later ([`Self::identities`]) is a read cache and not counted: a
-    /// chunk's bytes are fixed when it is made, so the raw data can keep
-    /// their running total.
+    /// Bytes of its samples, their fields included. The series identity
+    /// column a read builds later ([`Self::identities`]) is a read cache and
+    /// not counted: a chunk's bytes are fixed when it is made, so the raw
+    /// data can keep their running total.
     fn bytes(&self) -> usize {
         self.time.get_array_memory_size()
             + self.value.get_array_memory_size()
             + self.codes.get_array_memory_size()
             + self.series.len() * std::mem::size_of::<&Series>()
+            + self
+                .fields
+                .iter()
+                .map(|(_, column)| column.get_array_memory_size())
+                .sum::<usize>()
     }
 
     /// The rows in `(start, end]`; the chunk itself when all are.
@@ -149,7 +312,9 @@ impl Chunk {
         if newest <= start || end < oldest {
             return None;
         }
-        Self::new(self.rows().filter(|(_, t, _)| start < *t && *t <= end)).map(Arc::new)
+        let times = self.time.values();
+        self.take(|row, _| start < times[row] && times[row] <= end)
+            .map(Arc::new)
     }
 
     /// The rows of the series in `partition`, in order: the chunk itself
@@ -160,49 +325,109 @@ impl Chunk {
 
     /// The rows of the series `keep` holds, in order: the chunk itself
     /// when it holds every series, `None` (no row touched) when it holds
-    /// none. `keep` is asked once per series of the chunk, and the rows
-    /// are copied in one pass with no lookup per row: each series' new
-    /// code is found once.
-    fn select(self: &Arc<Self>, mut keep: impl FnMut(&Series) -> bool) -> Option<Arc<Self>> {
-        const DROPPED: u32 = u32::MAX;
-        let mut new_code = vec![DROPPED; self.series.len()];
-        let mut series = Vec::new();
-        for (code, one) in self.series.iter().enumerate() {
-            if keep(one) {
-                new_code[code] = series.len() as u32;
-                series.push(*one);
-            }
-        }
-        if series.len() == self.series.len() {
+    /// none. `keep` is asked once per series of the chunk.
+    fn select(self: &Arc<Self>, keep: impl FnMut(&'static Series) -> bool) -> Option<Arc<Self>> {
+        let kept: Vec<bool> = self.series.iter().copied().map(keep).collect();
+        if kept.iter().all(|&kept| kept) {
             return Some(self.clone());
         }
-        if series.is_empty() {
+        if !kept.contains(&true) {
             return None;
         }
+        self.take(|_, code| kept[code]).map(Arc::new)
+    }
+
+    /// The rows the label selection of `verdicts` selects, in order: a
+    /// restricted label that is a field of these rows is judged by each
+    /// row's value (each distinct value once), any other by the row's
+    /// series. The chunk itself when that is every row, `None` when it is
+    /// none; a chunk holding none of a field's values is skipped without
+    /// touching its rows.
+    fn select_labels(self: &Arc<Self>, verdicts: &SeriesVerdicts) -> Option<Arc<Self>> {
+        let mut fields: Vec<(&[u32], Vec<bool>)> = Vec::new();
+        for (label, values) in verdicts.selection.values_by_label() {
+            let Some(column) = self.field(label) else {
+                continue;
+            };
+            let texts = texts(column);
+            let kept: Vec<bool> = (0..texts.len())
+                .map(|code| values.contains(texts.value(code)))
+                .collect();
+            if !kept.contains(&true) {
+                return None;
+            }
+            if kept.contains(&false) {
+                fields.push((column.keys().values(), kept));
+            }
+        }
+        if self.fields.is_empty() {
+            return self.select(|series| verdicts.keeps(series));
+        }
+        let is_field = |label: &str| self.field(label).is_some();
+        let holds = |series: &Series| verdicts.selection.holds_besides(series, is_field);
+        if fields.is_empty() {
+            return self.select(holds);
+        }
+        let kept: Vec<bool> = self.series.iter().map(|series| holds(series)).collect();
+        self.take(|row, code| {
+            kept[code] && fields.iter().all(|(codes, kept)| kept[codes[row] as usize])
+        })
+        .map(Arc::new)
+    }
+
+    /// The rows `keep` holds (asked with each row's place and its series'
+    /// code), in order; `None` for none. One pass with no lookup per row:
+    /// each series' new code is found once. A field keeps its dictionary,
+    /// so it may hold values no row left has.
+    fn take(&self, keep: impl Fn(usize, usize) -> bool) -> Option<Self> {
+        const UNSEEN: u32 = u32::MAX;
+        let mut new_code = vec![UNSEEN; self.series.len()];
+        let mut series = Vec::new();
         let (mut times, mut values, mut codes) = (Vec::new(), Vec::new(), Vec::new());
+        // The rows kept, to take their fields by.
+        let mut taken: Vec<usize> = Vec::new();
         let rows = self
             .codes
             .values()
             .iter()
             .zip(self.time.values().iter())
             .zip(self.value.values().iter());
-        for ((&code, &time), &value) in rows {
-            let code = new_code[code as usize];
-            if code != DROPPED {
-                times.push(time);
-                values.push(value);
-                codes.push(code);
+        for (row, ((&code, &time), &value)) in rows.enumerate() {
+            let old = code as usize;
+            if !keep(row, old) {
+                continue;
+            }
+            if new_code[old] == UNSEEN {
+                new_code[old] = series.len() as u32;
+                series.push(self.series[old]);
+            }
+            times.push(time);
+            values.push(value);
+            codes.push(new_code[old]);
+            if !self.fields.is_empty() {
+                taken.push(row);
             }
         }
         let time_bounds_ms = (*times.iter().min()?, *times.iter().max()?);
-        Some(Arc::new(Self {
+        let fields = self
+            .fields
+            .iter()
+            .map(|(name, column)| {
+                let codes = column.keys().values();
+                let codes = UInt32Array::from_iter_values(taken.iter().map(|&row| codes[row]));
+                let column = DictionaryArray::new(codes, column.values().clone());
+                (*name, column)
+            })
+            .collect();
+        Some(Self {
             time: TimestampMillisecondArray::from(times),
             value: Float64Array::from(values),
             codes: UInt32Array::from(codes),
             series,
+            fields,
             identities: std::sync::OnceLock::new(),
             time_bounds_ms,
-        }))
+        })
     }
 
     fn column(&self, kind: &ColumnKind) -> Result<ArrayRef, Error> {
@@ -214,6 +439,9 @@ impl Chunk {
                     .map_err(|e| Error::Invalid(e.to_string()))?,
             ),
             ColumnKind::Label(name) => {
+                if let Some(field) = self.field(name) {
+                    return Ok(Arc::new(field.clone()));
+                }
                 // Series sharing a label value share its dictionary entry.
                 let mut code_of_text: HashMap<&str, u32> = HashMap::new();
                 let mut texts: Vec<&str> = Vec::new();
@@ -264,8 +492,13 @@ struct CompressedBlock {
 
 impl CompressedBlock {
     /// The rows of `panes` (consecutive, oldest first), per series in time
-    /// order.
+    /// order. No row has fields: a block holds only times and values, so
+    /// [`RawData::panes_to_compress`] never takes a pane with some.
     fn new(panes: &[(i64, Pane)]) -> Self {
+        assert!(
+            !panes.iter().any(|(_, pane)| has_fields(pane)),
+            "a compressed block would lose its rows' fields"
+        );
         type SeriesSamples = (&'static Series, Vec<(i64, f64)>);
         let mut by_series: ahash::HashMap<u32, SeriesSamples> = ahash::HashMap::default();
         let mut samples = 0;
@@ -452,6 +685,9 @@ fn compact(pane: &mut Pane, unsorted: bool) -> (usize, usize) {
 
 /// `pane`'s rows as one chunk, in time order when `unsorted`.
 fn merged(pane: &Pane, unsorted: bool) -> Option<Arc<Chunk>> {
+    if has_fields(pane) {
+        return Chunk::of_chunks(pane, unsorted).map(Arc::new);
+    }
     let rows = pane.iter().flat_map(|chunk| chunk.rows());
     let compacted = if unsorted {
         let mut rows: Vec<(&'static Series, i64, f64)> = rows.collect();
@@ -461,6 +697,11 @@ fn merged(pane: &Pane, unsorted: bool) -> Option<Arc<Chunk>> {
         Chunk::new(rows)
     };
     compacted.map(Arc::new)
+}
+
+/// Whether some row of `pane` has fields.
+fn has_fields(pane: &Pane) -> bool {
+    pane.iter().any(|chunk| !chunk.fields.is_empty())
 }
 
 /// Samples and bytes of `pane`'s chunks.
@@ -499,19 +740,14 @@ impl RawData {
         self.pane_width_ms
     }
 
-    /// The `(series id, time)` of each sample of `metric` held in the pane
-    /// ending at `pane_end` (columnar or compressed).
-    pub fn sample_times(&self, metric: &str, pane_end: i64) -> Vec<(u32, i64)> {
+    /// The [`RawSample::row_id`] and time of each sample of `metric` held in
+    /// the pane ending at `pane_end` (columnar or compressed).
+    pub fn sample_times(&self, metric: &str, pane_end: i64) -> Vec<(u64, i64)> {
         let Some(metric) = self.by_metric.get(metric) else {
             return Vec::new();
         };
-        let times = |(series, time, _): (&'static Series, i64, f64)| (series.id, time);
         if let Some(pane) = metric.panes.get(&pane_end) {
-            return pane
-                .iter()
-                .flat_map(|chunk| chunk.rows())
-                .map(times)
-                .collect();
+            return pane.iter().flat_map(|chunk| chunk.row_ids()).collect();
         }
         metric
             .compressed
@@ -523,7 +759,8 @@ impl RawData {
                     .rows()
                     .into_iter()
                     .filter(|row| window_end(row.1, self.pane_width_ms) == pane_end)
-                    .map(times)
+                    // Compressed rows have no fields.
+                    .map(|(series, time, _)| (u64::from(series.id), time))
                     .collect()
             })
             .unwrap_or_default()
@@ -562,7 +799,7 @@ impl RawData {
             groups[index].2.push(sample);
             last = Some(index);
         }
-        for ((_, pane_end), metric, rows) in groups {
+        for ((_, pane_end), metric, mut rows) in groups {
             let Some(metric) = self.by_metric.get_mut(metric) else {
                 continue;
             };
@@ -590,20 +827,15 @@ impl RawData {
             // arrival order); rows older than the pane's newest make the
             // pane unsorted: its chunks are merged in time order when read
             // or sealed, not here per request.
-            let sorted = rows
+            if !rows
                 .windows(2)
-                .all(|pair| pair[0].timestamp_ms <= pair[1].timestamp_ms);
-            let chunk = if sorted {
-                Chunk::new(rows.iter().map(|s| (s.labels, s.timestamp_ms, s.value)))
-            } else {
-                let mut rows: Vec<(&'static Series, i64, f64)> = rows
-                    .iter()
-                    .map(|s| (s.labels, s.timestamp_ms, s.value))
-                    .collect();
-                rows.sort_by_key(|row| row.1);
-                Chunk::new(rows.into_iter())
+                .all(|pair| pair[0].timestamp_ms <= pair[1].timestamp_ms)
+            {
+                rows.sort_by_key(|sample| sample.timestamp_ms);
+            }
+            let Some(chunk) = Chunk::of_samples(&rows) else {
+                continue;
             };
-            let Some(chunk) = chunk else { continue };
             if metric.unsorted.contains_key(&pane_end)
                 || pane
                     .last()
@@ -691,7 +923,8 @@ impl RawData {
     /// blocks of consecutive panes of [`COMPRESSED_SAMPLES_PER_SERIES`]
     /// samples per series at least ([`CompressedBlock`]): only windows
     /// computed again from raw samples read them, and reads decode them.
-    /// The newest panes that do not fill a block yet stay columnar.
+    /// The newest panes that do not fill a block yet stay columnar, and so
+    /// does a pane whose rows have fields, with every pane after it.
     /// `None` when there is no block. Panes taken and not yet installed
     /// are not taken again, so several batches can be in flight. Compressed panes leave the columnar ones, so only panes
     /// not compressed yet (newly closed, or made columnar again by a late
@@ -724,8 +957,9 @@ impl RawData {
         let mut block: Vec<(i64, Pane)> = Vec::new();
         let (mut samples, mut needed) = (0, 0);
         for (&end, pane) in metric.panes.range((after, Bound::Included(through_ms))) {
-            // Not sealed in time order yet: compressed once it is.
-            if metric.unsorted.contains_key(&end) {
+            // Not sealed in time order yet: compressed once it is. Rows with
+            // fields never are: a block holds only times and values.
+            if metric.unsorted.contains_key(&end) || has_fields(pane) {
                 break;
             }
             if block.is_empty() {
@@ -906,7 +1140,7 @@ impl RawData {
         // it holds no other series.
         let select =
             |chunk: &Arc<Chunk>, verdicts: &SeriesVerdicts, shared: Option<&RawReads>| match chunk
-                .select(|series| verdicts.keeps(series))
+                .select_labels(verdicts)
             {
                 None => Ok(None),
                 Some(cut) if Arc::ptr_eq(&cut, chunk) => whole(chunk, shared).map(Some),
@@ -1160,7 +1394,8 @@ pub enum ColumnKind {
     Value,
     /// The canonical JSON of every label, `__name__` included.
     SeriesIdentity,
-    /// One label's value, empty when the series lacks it.
+    /// One label's value: the row's field of that name when its rows have
+    /// one, else its series' label, empty when the series lacks it.
     Label(String),
 }
 
@@ -2811,6 +3046,9 @@ pub fn stored_metric(source: &Source) -> &str {
 }
 
 #[cfg(test)]
+mod row_field_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use asap_executor::planner::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
@@ -2896,6 +3134,7 @@ mod tests {
                     labels: series,
                     timestamp_ms: t + index as i64,
                     value: (t / 100 + index as i64) as f64,
+                    fields: None,
                 });
             }
         }
@@ -2903,6 +3142,7 @@ mod tests {
             labels: series[0],
             timestamp_ms: 4_242,
             value: -1.0,
+            fields: None,
         }]);
         requests
     }
@@ -3695,6 +3935,7 @@ mod tests {
                     labels,
                     timestamp_ms: t + index as i64,
                     value: index as f64,
+                    fields: None,
                 })
                 .collect();
             raw.append(&request);
@@ -3807,6 +4048,7 @@ mod tests {
                     labels,
                     timestamp_ms: t + index as i64,
                     value: index as f64,
+                    fields: None,
                 })
                 .collect();
             raw.append(&request);
@@ -3891,6 +4133,7 @@ mod tests {
             labels,
             timestamp_ms,
             value: 1.0,
+            fields: None,
         };
         let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
         // Pane 5 000: both series; pane 10 000: `b` only, in two chunks.

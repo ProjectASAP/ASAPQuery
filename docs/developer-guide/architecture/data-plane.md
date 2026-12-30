@@ -233,9 +233,9 @@ impl InstalledPrecompute {   // what the ingest routes hold
     pub async fn advance_watermark(&self, barrier_ms: i64) -> Result<i64, IngestError>;
     pub fn stop(&self);
 }
-pub trait SampleBuilder { type Series: Copy; type Sample;
-    fn intern(&mut self, labels: &[(&str, &str)]) -> Self::Series;
-    fn sample(series: Self::Series, time_ms: i64, value: f64) -> Self::Sample; }
+pub trait SampleBuilder { type Series: Copy; type Fields: Clone; type Sample;   // Fields: a row's text besides its series
+    fn intern(&mut self, labels: &[(&str, &str)]) -> (Self::Series, Option<Self::Fields>);
+    fn sample(series: Self::Series, fields: Option<Self::Fields>, time_ms: i64, value: f64) -> Self::Sample; }
 
 // asap-query-engine
 impl QueryEngine {

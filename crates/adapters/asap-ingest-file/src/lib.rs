@@ -28,6 +28,7 @@
 
 #![warn(unreachable_pub)]
 
+use std::convert::Infallible;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -137,9 +138,12 @@ pub fn check_first_row(source: &FileSource) -> Result<(), FileIngestError> {
     struct Discard;
     impl SampleBuilder for Discard {
         type Series = ();
+        type Fields = Infallible;
         type Sample = ();
-        fn intern(&mut self, _labels: &[(&str, &str)]) {}
-        fn sample(_series: (), _timestamp_ms: i64, _value: f64) {}
+        fn intern(&mut self, _labels: &[(&str, &str)]) -> ((), Option<Infallible>) {
+            ((), None)
+        }
+        fn sample(_: (), _: Option<Infallible>, _timestamp_ms: i64, _value: f64) {}
     }
     let first_row = FileSource {
         batch_size: 1,
@@ -214,10 +218,10 @@ pub fn read_file<B: SampleBuilder>(
                 for (name, &index) in label_cols.iter().zip(&label_indexes) {
                     labels.push((name, field(index).to_string()));
                 }
-                let series = intern(builder, &source.metric_name, &labels);
+                let (series, fields) = intern(builder, &source.metric_name, &labels);
                 batches
                     .push(
-                        B::sample(series, timestamp_ms, value),
+                        B::sample(series, fields, timestamp_ms, value),
                         timestamp_ms,
                         &mut send,
                     )
@@ -278,10 +282,10 @@ pub fn read_file<B: SampleBuilder>(
                     };
                     labels.push((name, value));
                 }
-                let series = intern(builder, &source.metric_name, &labels);
+                let (series, fields) = intern(builder, &source.metric_name, &labels);
                 batches
                     .push(
-                        B::sample(series, timestamp_ms, value),
+                        B::sample(series, fields, timestamp_ms, value),
                         timestamp_ms,
                         &mut send,
                     )
@@ -293,13 +297,13 @@ pub fn read_file<B: SampleBuilder>(
     Ok(batches.read)
 }
 
-/// The series of `metric_name` with `labels` (sorted by name), an empty
-/// value being no label.
+/// The series and fields of a row of `metric_name` with `labels` (sorted by
+/// name), an empty value being no label.
 fn intern<B: SampleBuilder>(
     builder: &mut B,
     metric_name: &str,
     labels: &[(&str, String)],
-) -> B::Series {
+) -> (B::Series, Option<B::Fields>) {
     let mut pairs: Vec<(&str, &str)> = Vec::with_capacity(labels.len() + 1);
     pairs.push(("__name__", metric_name));
     pairs.extend(

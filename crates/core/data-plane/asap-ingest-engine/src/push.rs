@@ -780,6 +780,7 @@ mod tests {
             labels: asap_storage_engine::intern_pairs(&[("__name__", "data"), ("job", "a")]),
             timestamp_ms: 1,
             value: 1.0,
+            fields: None,
         };
         let metrics = Metrics::new(&[]);
         shard.push(&[sample], &metrics);

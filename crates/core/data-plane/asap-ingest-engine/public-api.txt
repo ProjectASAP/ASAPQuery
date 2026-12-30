@@ -1,6 +1,7 @@
 pub mod asap_ingest_engine
 pub use asap_ingest_engine::MAX_TIME_MS
 pub use asap_ingest_engine::RawSample
+pub use asap_ingest_engine::RowFields
 pub use asap_ingest_engine::Series
 pub enum asap_ingest_engine::IngestError
 pub asap_ingest_engine::IngestError::Busy
@@ -95,10 +96,11 @@ pub fn asap_ingest_engine::InstalledPrecompute::view_bytes(&self) -> u64
 pub fn asap_ingest_engine::InstalledPrecompute::wait_stopped(&self, core::time::Duration) -> bool
 pub struct asap_ingest_engine::InterningSampleBuilder
 impl asap_ingest_engine::SampleBuilder for asap_ingest_engine::InterningSampleBuilder
+pub type asap_ingest_engine::InterningSampleBuilder::Fields = alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>
 pub type asap_ingest_engine::InterningSampleBuilder::Sample = asap_storage_engine::store::RawSample
 pub type asap_ingest_engine::InterningSampleBuilder::Series = &'static asap_storage_engine::series_ids::Series
-pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> &'static asap_storage_engine::series_ids::Series
-pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, i64, f64) -> asap_storage_engine::store::RawSample
+pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> (&'static asap_storage_engine::series_ids::Series, core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>>)
+pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>>, i64, f64) -> asap_storage_engine::store::RawSample
 pub struct asap_ingest_engine::MorselBatching
 pub asap_ingest_engine::MorselBatching::max_age_ms: u64
 pub asap_ingest_engine::MorselBatching::max_samples: usize
@@ -144,13 +146,15 @@ impl core::cmp::Eq for asap_ingest_engine::WallClock
 impl core::cmp::PartialEq for asap_ingest_engine::WallClock
 pub fn asap_ingest_engine::WallClock::eq(&self, &Self) -> bool
 pub trait asap_ingest_engine::SampleBuilder
+pub type asap_ingest_engine::SampleBuilder::Fields: core::clone::Clone
 pub type asap_ingest_engine::SampleBuilder::Sample
 pub type asap_ingest_engine::SampleBuilder::Series: core::marker::Copy
-pub fn asap_ingest_engine::SampleBuilder::intern(&mut self, &[(&str, &str)]) -> Self::Series
-pub fn asap_ingest_engine::SampleBuilder::sample(Self::Series, i64, f64) -> Self::Sample
+pub fn asap_ingest_engine::SampleBuilder::intern(&mut self, &[(&str, &str)]) -> (Self::Series, core::option::Option<Self::Fields>)
+pub fn asap_ingest_engine::SampleBuilder::sample(Self::Series, core::option::Option<Self::Fields>, i64, f64) -> Self::Sample
 impl asap_ingest_engine::SampleBuilder for asap_ingest_engine::InterningSampleBuilder
+pub type asap_ingest_engine::InterningSampleBuilder::Fields = alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>
 pub type asap_ingest_engine::InterningSampleBuilder::Sample = asap_storage_engine::store::RawSample
 pub type asap_ingest_engine::InterningSampleBuilder::Series = &'static asap_storage_engine::series_ids::Series
-pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> &'static asap_storage_engine::series_ids::Series
-pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, i64, f64) -> asap_storage_engine::store::RawSample
+pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> (&'static asap_storage_engine::series_ids::Series, core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>>)
+pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::row_fields::RowFields>>, i64, f64) -> asap_storage_engine::store::RawSample
 pub fn asap_ingest_engine::data_workload_of_plan(&asap_types::plan::installable_plan::InstallablePlan, asap_types::workload::planning::PlanningWorkload) -> anyhow::Result<asap_types::workload::data::DataWorkload>

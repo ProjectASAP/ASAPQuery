@@ -196,6 +196,7 @@ mod tests {
             labels: asap_storage_engine::intern_pairs(&[("__name__", metric)]),
             timestamp_ms: 1_000,
             value,
+            fields: None,
         }
     }
 
