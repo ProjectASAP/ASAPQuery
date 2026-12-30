@@ -25,8 +25,9 @@ The end state has three main changes:
 
 - **One command:** users always type `asapdb <subcommand>`. One executable,
   `asapdb`, replaces `asapdb-server` and `asapdb-cli`.
-- **One configuration file:** `asapdb serve` runs the file, and `asapdb check`
-  validates the file.
+- **One configuration file:** `asapdb.yaml` holds the deployment settings, which
+  are flags today. The workload or plan is passed separately, so one
+  configuration file works for many workloads.
 - **Planning at startup:** `asapdb serve` accepts a workload and plans the
   workload itself. A plan file becomes optional.
 
@@ -60,24 +61,49 @@ The end state has three main changes:
 | `asapdb status` | Report a server's state |
 | `asapdb query` | Send one query or a batch |
 
+The commands read three kinds of file. Each kind has its own flag, which means
+the same in every command:
+
+| File | Flag | Describes | Written by |
+|---|---|---|---|
+| `workload.json` | `--workload` | What to answer quickly | User |
+| `plan.json` | `--plan` | How to answer it | Planner |
+| `asapdb.yaml` | `--config` | How to deploy AsapDB | Operator |
+
+| Command | `--workload` | `--plan` | `--config` |
+|---|---|---|---|
+| `serve` | one of the two | one of the two | optional |
+| `check` | optional | optional | optional |
+| `plan` | required, except with `--from-plan` | no | optional |
+| `explain` | no | required | optional |
+
+`status` and `query` read none of these files.
+
 #### `asapdb serve`: run a server
 
 ```sh
-asapdb serve asapdb.yaml
-asapdb serve asapdb.yaml --listen 127.0.0.1:9000   # a flag overrides the file
-asapdb serve --workload workload.json              # no file: defaults
+asapdb serve --workload workload.json              # default settings
+asapdb serve --workload workload.json --config asapdb.yaml
+asapdb serve --plan plan.json --config asapdb.yaml
+
+# A flag overrides the configuration file:
+asapdb serve --workload workload.json --config asapdb.yaml \
+  --listen 127.0.0.1:9000
 ```
 
 #### `asapdb check`: validate a configuration
 
 ```sh
-asapdb check asapdb.yaml
+asapdb check --config asapdb.yaml
+asapdb check --workload workload.json
+asapdb check --plan plan.json --config asapdb.yaml
 ```
 
-`check` accepts the same arguments as `serve`. `check` only tests whether the
-configuration, and the workload or plan file it names, can be parsed and are
-valid. `check` does not plan, start the engine or contact another server, so
-`serve` can still fail after `check` succeeds, for example when planning fails.
+`check` accepts the same flags as `serve`, but needs only one of the three
+files. `--workload` and `--plan` together are an error, as in `serve`. `check`
+only tests whether the given files can be parsed and are valid. `check` does not
+plan, start the engine or contact another server, so `serve` can still fail
+after `check` succeeds, for example when planning fails.
 
 `check` exits with code 0 when it finds no error. Otherwise, `check` prints the
 error and exits with code 1.
@@ -85,24 +111,27 @@ error and exits with code 1.
 #### `asapdb plan`: plan a workload and see the result
 
 ```sh
-asapdb plan workload.json                 # print a summary
-asapdb plan workload.json -o plan.json    # also save the plan
-asapdb plan asapdb.yaml                   # plan what `serve` would plan
+asapdb plan --workload workload.json                 # print a summary
+asapdb plan --workload workload.json -o plan.json    # also save the plan
+
+# Plan one workload for two deployments:
+asapdb plan --workload workload.json --config small.yaml -o small-plan.json
+asapdb plan --workload workload.json --config large.yaml -o large-plan.json
 ```
 
 The summary lists the views the server would keep, how each query would be
 answered, the predicted cost, and the facts about the data that the planner had
 to assume.
 
-Given `asapdb.yaml`, `plan` uses the file's workload and `planning` settings, so
-the summary matches the plan that `serve` would make.
+With `--config`, `plan` uses the file's `planning` settings, so the summary
+matches the plan that `serve` would make from the same two files.
 
 `plan` keeps today's options for planning inputs and for the JSON cost report
 (`--report`). `plan` also writes the collector views file, because the file is
 part of the plan's output:
 
 ```sh
-asapdb plan workload.json -o plan.json \
+asapdb plan --workload workload.json -o plan.json \
   --collector-capabilities caps.json --collector-views views.json
 
 # From a plan saved earlier:
@@ -113,13 +142,14 @@ asapdb plan --from-plan plan.json \
 #### `asapdb explain`: show how a plan runs
 
 ```sh
-asapdb explain plan.json
-asapdb explain plan.json --format html -o plan.html
+asapdb explain --plan plan.json
+asapdb explain --plan plan.json --config asapdb.yaml
+asapdb explain --plan plan.json --format html -o plan.html
 ```
 
 `explain` shows which threads run each part of a saved plan, and when. `explain`
-keeps today's four output formats and the `--cores` option. `--set` changes
-thread counts, as in `serve`. `explain` no longer accepts a workload; the user
+keeps today's four output formats and the `--cores` option. Thread counts come
+from the `threads` settings in `--config`, or from `--set`, as in `serve`. `explain` no longer accepts a workload; the user
 runs `asapdb plan` first.
 
 #### `asapdb status`: ask whether a server is running
@@ -181,17 +211,11 @@ fails, and with code 2 on a usage error.
 
 ### Configuration file
 
-`serve` and `check` read one YAML file. A minimal file names a workload:
+`--config` names one YAML file. The file holds only deployment settings, never
+the workload or the plan. A typical file sets the address, where data comes from,
+the database for other queries, and the data directory:
 
 ```yaml
-workload: workload.json
-```
-
-A typical file also sets the address, where data comes from, the database for
-other queries, and the data directory:
-
-```yaml
-workload: workload.json
 listen:
   http: 0.0.0.0:8088
 data_sources:
@@ -214,15 +238,15 @@ The file follows four rules:
 - A relative path in the file is relative to the file's directory. A relative
   path in a flag is relative to the working directory.
 - A setting that is left out takes its default.
-- A flag overrides the file. `--workload` also overrides the file's `plan`, and
-  `--plan` also overrides the file's `workload`.
+- A flag overrides the file.
 
-Common settings have their own flags: `--workload`, `--plan`, `--listen`
-and `--data-dir`. Every other setting is reachable through `--set`, which takes
-the setting's name in the file:
+Two common settings have their own flags: `--listen` and `--data-dir`. Every
+other setting is reachable through `--set`, which takes the setting's name in the
+file:
 
 ```sh
-asapdb serve asapdb.yaml --set threads.ingest=8 \
+asapdb serve --workload workload.json --config asapdb.yaml \
+  --set threads.ingest=8 \
   --set 'query_fallback={type: prometheus, url: http://prometheus:9090}'
 ```
 
@@ -287,9 +311,9 @@ but still starts, because a database that is down may come back.
 
 ### Planning at startup
 
-The configuration names either a workload or a plan. Given a workload, the
-server plans the workload. Given a plan, the server uses the plan as it is.
-Naming both, or neither, is an error. A plan already contains the workload's
+`serve` takes either `--workload` or `--plan`. Given a workload, the server plans
+the workload. Given a plan, the server uses the plan as it is. Passing both, or
+neither, is an error. A plan already contains the workload's
 queries, so a workload next to a plan adds nothing, and the plan could be stale
 or made for another workload.
 
@@ -336,8 +360,15 @@ A maintainer has chosen each option below.
   `plan`.
 - **Chosen: a restart reuses the saved plan.** Planning again on every start was
   rejected because a different plan would discard the stored views.
-- **Chosen: naming both a workload and a plan is an error.** Using the plan when
-  both are named was rejected because the server could then run a stale or
+- **Chosen: the configuration file does not name the workload or the plan.** One
+  file can then serve many workloads, and one workload can be planned for many
+  deployments. Optional `workload` and `plan` keys were rejected because a flag
+  and the file could then name different workloads.
+- **Chosen: each input file has its own flag.** `asapdb plan workload.json` and
+  `asapdb plan asapdb.yaml` were rejected because one argument would then stand
+  for two kinds of file.
+- **Chosen: passing both a workload and a plan is an error.** Using the plan when
+  both are passed was rejected because the server could then run a stale or
   incorrect plan for the workload.
 - **Chosen: the port opens before planning.** Users can then tell a planning
   server from a stopped one. Opening the port after planning is simpler, but was
@@ -348,7 +379,7 @@ A maintainer has chosen each option below.
 - **Chosen: `check` is a separate command.** `asapdb --help` then lists
   validation as its own task. `serve --check` would do the same work.
 - **Chosen: `check` does not plan.** `check` then stays fast and needs no other
-  server. To test planning, the user runs `asapdb plan asapdb.yaml`.
+  server. To test planning, the user runs `asapdb plan`.
 - **Chosen: `serve` only warns about an unreachable database.** The server can
   still answer planned queries. Refusing to start, as the legacy ASAPQuery
   engine did, would tie the server's start to another system.
@@ -356,8 +387,8 @@ A maintainer has chosen each option below.
   `serve --help` as long as today.
 - **Chosen: old names get no aliases.** Aliases would keep two sets of names in
   the docs and tests.
-- **Chosen: `plan` accepts `asapdb.yaml`.** Accepting only a workload was
-  rejected because the preview could then differ from the server's plan.
+- **Chosen: `plan` accepts `--config`.** Accepting only a workload was rejected
+  because the preview could then differ from the server's plan.
 - **Chosen: `/api/v1/import` is fixed in a separate change.** AsapDB accepts
   compressed Remote Write data on the path, while VictoriaMetrics accepts [JSON
   lines](https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/).
@@ -387,8 +418,9 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Four flags have no key:
+`true`. Six flags have no key:
 
+- `--workload` and `--plan`: they stay flags of `asapdb serve`.
 - `--no-forward`: leaving out `query_fallback` has the same effect.
 - `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
   [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
@@ -398,8 +430,6 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 
 | Flag today | Key |
 |---|---|
-| `--plan` | `plan` |
-| `--workload` | `workload` |
 | `--collector-views` | `collector_views` |
 | `--shutdown-timeout-seconds` | `shutdown_timeout_seconds` |
 
