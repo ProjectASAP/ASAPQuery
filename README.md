@@ -50,19 +50,6 @@ AsapDB supports
 <img src="https://cdn.simpleicons.org/clickhouse" alt="" height="20" align="absmiddle"> ClickHouse
 </p>
 
-## Performance
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/performance-dark.svg">
-  <img src=".github/assets/performance-light.svg" alt="Median query latency: AsapDB 13 ms, Prometheus 9.5 s, ClickHouse 41 ms. Server CPU per query: 9.3 ms, 11.4 s, 1.4 s. Peak memory: 56 MiB, 737 MiB, 947 MiB.">
-</picture>
-
-p50, p90 and p99 request latency per service over the last hour, on synthetic
-data: 10 services, 18 million samples per query. AsapDB's median latency is about
-700x lower than Prometheus's and 3x lower than ClickHouse's, within a 1% rank
-error. AsapDB answers from summaries it built as the data arrived; the other two
-read raw samples. [Setup, full results and how to run it](eval/readme-benchmark/README.md)
-
 ## Getting Started
 
 ### Choose your deployment mode
