@@ -13,7 +13,7 @@
 #   demo/run_live_demo.sh stop       stop the live processes (data and views kept)
 #   demo/run_live_demo.sh status     processes, ingestion, and Grafana requests answered/refused
 #   demo/run_live_demo.sh verify     per data source and query: requests, statuses, start/end/step seen
-#   demo/run_live_demo.sh compare    ASAP and VictoriaMetrics vs Prometheus on the last full hour's grid
+#   demo/run_live_demo.sh compare    ASAP and VictoriaMetrics vs Prometheus on the plan's grid
 #   demo/run_live_demo.sh browse [--minutes N]  headless browser keeps DASHBOARD [asap-demo] open; screenshots in demo/live/screenshots
 #   demo/run_live_demo.sh restart-vm      restart VictoriaMetrics (VM_VERSION), same flags and data; resumes its feeder
 #   demo/run_live_demo.sh resume-feeders  restart any feeder that stopped (leaves a gap, annotated)
@@ -30,7 +30,8 @@
 #   SERIES       input series per metric, a multiple of 200 [10000]
 #   WORKLOAD     demo workload under workloads/ [dashboard-live]; asap-demo for the presentation
 #                dashboard (uid asap-demo; metrics lat and reqs)
-#   RANGE        STEP_S:SPAN_S:REFRESH_S the plan's range_evaluation and the panels' step/span [15:3600:15]
+#   RANGE        STEP_S:SPAN_S:REFRESH_S the plan's range_evaluation and the panels' step/span [15:3600:15];
+#                empty (RANGE=): every query as the workload states it (demo48: instant queries)
 #   ASAP_CPUS VM_CPUS PROM_CPUS AUX_CPUS   cpusets [24-35, 36-47, 48-51, 48-55]: 12 cores per engine
 #                (the feeders and the proxies run on AUX_CPUS)
 #   LIMITS=1     both engines under identical enforced limits (cgroup cpu.max + cpuset, memory.max
@@ -59,7 +60,7 @@ BASE=$ASAPQ_BENCH
 LIVE=$BASE/demo/live
 SERIES=${SERIES:-10000}
 WORKLOAD=${WORKLOAD:-dashboard-live}
-RANGE=${RANGE:-15:3600:15}
+RANGE=${RANGE-15:3600:15}
 QUERY_DELAY_S=${QUERY_DELAY_S:-6}   # panels query up to now - this (and VictoriaMetrics' latency offset is 1 s less)
 VM_VERSION=${VM_VERSION:-1.156.0}   # VictoriaMetrics single-node release (fetch_binaries.sh pins it)
 EXACT=${EXACT:-0}   # 1: also run Prometheus 3.5 (the exact column of asap-vs-vm-live); off by default
@@ -260,7 +261,7 @@ prepare() {
     log "plan: $PREP/backend/plan.json (kept; REPLAN=1 to plan again)"; return
   fi
   (( SERIES % 200 == 0 )) || { echo "SERIES must be a multiple of 200" >&2; exit 2; }
-  log "planning $WORKLOAD at $SERIES series with range_evaluation $RANGE"
+  log "planning $WORKLOAD at $SERIES series with range_evaluation ${RANGE:-as the workload states}"
   (cd "$BASE/harness" && python3 prepare.py --set demo --workload "$WORKLOAD" --label0 $((SERIES / 200)) \
      --range "$RANGE" --out "$PREP") > "$LOGS/prepare.log" 2>&1
   [ -f "$PREP/backend/plan.json" ] || { log "planning failed: $LOGS/prepare.log"; exit 1; }
@@ -314,7 +315,9 @@ start() {
     $( [ "$EXACT" = 1 ] || echo --no-exact ) >/dev/null
   # The presentation dashboard (ASAP vs VictoriaMetrics only).
   local run_start_ms
-  run_start_ms=$(( ($(date +%s) / 60 + 1) * 60 * 1000 ))
+  # A whole minute 60-120 s ahead, so every engine is up before it: a feeder started after its
+  # start time stays that far behind the wall clock for the whole run.
+  run_start_ms=$(( ($(date +%s) / 60 + 2) * 60 * 1000 ))
   python3 "$DEMO_MON/make_demo_dashboard.py" --prep "$PREP" --shift-s "$QUERY_DELAY_S" \
     --planner-dir "$LIVE/planner" --run-start-ms "$run_start_ms" --cores "$LIMIT_CORES" \
     $( [ "$LIMITS" = 1 ] && echo --memory-bytes "$LIMIT_MEMORY_BYTES" --disk-bytes "$LIMIT_DISK_BYTES" ) >/dev/null
