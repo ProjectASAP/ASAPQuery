@@ -429,7 +429,7 @@ async fn exports_phase_metrics() {
         "asap_thread_cpu_seconds_total{thread=\"query-\"}",
     ];
     let mut body = String::new();
-    for _ in 0..200 {
+    for _ in 0..2000 {
         let (status, _, text) =
             send(&app, Request::get("/metrics").body(Body::empty()).unwrap()).await;
         assert_eq!(status, StatusCode::OK);

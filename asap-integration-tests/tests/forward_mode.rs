@@ -251,6 +251,18 @@ async fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Waits until the forwarder has finished with every body it took. The raw
+/// store has a body before the forwarder has read the answer, so a test that
+/// reads the forwarder's counters waits for this, not for the raw store.
+/// `queued_requests` is the last counter a delivery changes.
+async fn wait_for_empty_queue(state: &DataPlane) {
+    let forwarder = state.raw_forward.as_ref().unwrap();
+    wait_for("an empty forward queue", || {
+        forwarder.status()["queued_requests"] == 0
+    })
+    .await;
+}
+
 fn planned_query_uri(time_s: i64) -> String {
     format!(
         "/api/v1/query?query={}&time={time_s}",
@@ -288,10 +300,7 @@ async fn accepted_writes_reach_the_raw_store_unchanged() {
         assert_eq!(write(&app, b.clone()).await, StatusCode::NO_CONTENT);
         assert_eq!(write(&off, b.clone()).await, StatusCode::NO_CONTENT);
     }
-    wait_for("both bodies delivered", || {
-        raw.accepted.lock().unwrap().len() == 2
-    })
-    .await;
+    wait_for_empty_queue(&state).await;
     // Several workers deliver concurrently, so the arrival order is not fixed.
     let mut accepted = raw.accepted.lock().unwrap().clone();
     accepted.sort();
@@ -368,10 +377,8 @@ async fn refused_deliveries_are_retried_until_accepted() {
         let (raw, url) = mock(Answer::Fail(status, 2)).await;
         let (app, state) = data_plane(Some(forward_to(&url)));
         assert_eq!(write(&app, body(1..=10)).await, StatusCode::NO_CONTENT);
-        wait_for("delivered after retries", || {
-            raw.accepted.lock().unwrap().len() == 1
-        })
-        .await;
+        wait_for_empty_queue(&state).await;
+        assert_eq!(raw.accepted.lock().unwrap().len(), 1, "{status}");
         let forwarder = state.raw_forward.as_ref().unwrap().status();
         assert_eq!(forwarder["delivered_requests"], 1, "{status}");
         assert_eq!(forwarder["retried_attempts"], 2, "{status}");
@@ -383,9 +390,11 @@ async fn refused_deliveries_are_retried_until_accepted() {
 /// are delivered once it is up.
 #[tokio::test(flavor = "multi_thread")]
 async fn bodies_wait_for_a_raw_store_that_is_down() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
+    // Bound but not listening: connections are refused, and no other process
+    // can take the port before the raw store is up.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = socket.local_addr().unwrap();
     let (app, state) = data_plane(Some(forward_to(&format!("http://{address}"))));
     assert_eq!(write(&app, body(1..=10)).await, StatusCode::NO_CONTENT);
     assert_eq!(write(&app, body(11..=20)).await, StatusCode::NO_CONTENT);
@@ -395,11 +404,9 @@ async fn bodies_wait_for_a_raw_store_that_is_down() {
     })
     .await;
     assert_eq!(forwarder.status()["delivered_requests"], 0);
-    let raw = serve_mock(
-        tokio::net::TcpListener::bind(address).await.unwrap(),
-        Answer::Accept,
-    );
-    wait_for("both delivered", || raw.accepted.lock().unwrap().len() == 2).await;
+    let raw = serve_mock(socket.listen(1024).unwrap(), Answer::Accept);
+    wait_for_empty_queue(&state).await;
+    assert_eq!(raw.accepted.lock().unwrap().len(), 2);
     assert_eq!(forwarder.status()["queued_bytes"], 0);
 }
 
@@ -469,10 +476,8 @@ async fn rejected_bodies_are_dropped_and_counted() {
     })
     .await;
     assert_eq!(write(&app, body(11..=20)).await, StatusCode::NO_CONTENT);
-    wait_for("the second body delivered", || {
-        raw.accepted.lock().unwrap().len() == 1
-    })
-    .await;
+    wait_for_empty_queue(&state).await;
+    assert_eq!(raw.accepted.lock().unwrap().len(), 1);
     let status = forwarder.status();
     assert_eq!(
         (
