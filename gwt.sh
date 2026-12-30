@@ -53,12 +53,12 @@ worktree_dir=$(git worktree list --porcelain |
 if [ -n "$worktree_dir" ]; then
   echo "Worktree already exists at $worktree_dir"
 else
-  worktree_dir=".worktrees/$branch_name"
+  worktree_dir=".agent/worktrees/$branch_name"
   echo "Fetching from origin..."
   git fetch origin "$branch_name"
 
   echo "Creating worktree at $worktree_dir..."
-  mkdir -p .worktrees
+  mkdir -p .agent/worktrees
   if git show-ref --verify --quiet "refs/heads/$branch_name"; then
     git worktree add "$worktree_dir" "$branch_name" || exit 1
   else
