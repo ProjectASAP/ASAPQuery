@@ -379,8 +379,9 @@ impl<B: SampleBuilder> Interner<B> {
     /// The series of the encoded labels `key` (a run of `TimeSeries`
     /// field-1 entries): from the cache, or parsed, validated and interned
     /// by the builder; and the row's fields when it has some, which are
-    /// never cached ([`SampleBuilder::intern`]). `#[inline(always)]`: without it, one series per
-    /// sample decodes about 3% slower than with the cache inside `lib.rs`.
+    /// never cached ([`SampleBuilder::intern`]). `#[inline(always)]`: without
+    /// it, one series per sample decodes about 3% slower than with the cache
+    /// inside `lib.rs`.
     #[inline(always)]
     fn get_or_intern(
         &mut self,
