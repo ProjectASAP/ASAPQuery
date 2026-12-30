@@ -9,9 +9,8 @@ tracking_issue: 1054
 ## TLDR
 
 AsapDB should have one command, `asapdb`, for every task: plan a workload (the
-list of queries to answer quickly), measure what operations cost on a machine,
-check a configuration, run a server, ask whether a server is running, and send a
-query. Today, users choose between two
+list of queries to answer quickly), check a configuration, run a server, ask
+whether a server is running, and send a query. Today, users choose between two
 executables, `asapdb-server` and `asapdb-cli`, and configure the server through
 54 flags. A server also cannot start until the user has made a plan file, the
 planner's saved decision on how to answer the workload, with a separate command.
@@ -60,7 +59,6 @@ The end state has three main changes:
 | `asapdb check` | Validate a configuration |
 | `asapdb plan` | Plan a workload |
 | `asapdb explain` | Show how a plan runs |
-| `asapdb calibrate` | Measure this machine's costs |
 | `asapdb status` | Report a server's state |
 | `asapdb query` | Send one query or a batch |
 
@@ -77,10 +75,10 @@ the same in every command:
 |---|---|---|---|
 | `serve` | one of the two | one of the two | optional |
 | `check` | optional | optional | optional |
-| `plan` | required, except with `--from-plan` | no | optional |
+| `plan` | required, except with `--from-plan` or `--calibrate` | no | optional |
 | `explain` | no | required | optional |
 
-`calibrate`, `status` and `query` read none of these files.
+`status` and `query` read none of these files.
 
 #### `asapdb serve`: run a server
 
@@ -148,6 +146,22 @@ asapdb plan --from-plan plan.json \
   --collector-capabilities caps.json --collector-views views.json
 ```
 
+`plan --calibrate` measures this machine's costs instead of planning. It takes no
+workload, and writes the cost file that `--cost-inputs` already accepts:
+
+```sh
+asapdb plan --calibrate costs.json
+asapdb plan --workload workload.json --cost-inputs costs.json -o plan.json
+```
+
+The planner chooses the plan with the lowest predicted cost. Without a cost file,
+the planner uses times that were measured on a reference machine. `--calibrate`
+measures how long each operation of the executor takes on the machine it runs on.
+It also lists the operations it did not measure, because a file with gaps can
+make the planner choose a worse plan. `serve` reads the same file through the
+`planning.cost_inputs` setting.
+[#1170](https://github.com/ProjectASAP/AsapDB/issues/1170) tracks the work.
+
 #### `asapdb explain`: show how a plan runs
 
 ```sh
@@ -160,27 +174,6 @@ asapdb explain --plan plan.json --format html -o plan.html
 keeps today's four output formats and the `--cores` option. Thread counts come
 from the `threads` settings in `--config`, or from `--set`, as in `serve`. `explain` no longer accepts a workload; the user
 runs `asapdb plan` first.
-
-#### `asapdb calibrate`: measure this machine's costs
-
-```sh
-asapdb calibrate -o costs.json
-asapdb plan --workload workload.json --cost-inputs costs.json
-```
-
-The planner chooses the plan with the lowest predicted cost. Without a cost file,
-it uses times that were measured on a reference machine. `calibrate` measures
-how long each operation of the executor takes on the machine it runs on, and
-writes the cost file that `--cost-inputs` already accepts. `serve` reads the same
-file through the `planning.cost_inputs` setting.
-
-`calibrate` also lists the operations it did not measure, because a file with
-gaps can make the planner choose a worse plan. `calibrate` needs no running
-server, workload or data. Its results are only useful for the machine it ran on,
-and other work on the machine during the run distorts them.
-
-[#1170](https://github.com/ProjectASAP/AsapDB/issues/1170) tracks the work,
-including which operations are measured and how.
 
 #### `asapdb status`: ask whether a server is running
 
@@ -418,9 +411,10 @@ A maintainer has chosen each option below.
   engine did, would tie the server's start to another system.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
-- **Chosen: `calibrate` is a subcommand.** The planned tool was called
-  `asap_run`. A second executable was rejected because users type
-  `asapdb <subcommand>` for every task.
+- **Chosen: calibration is `asapdb plan --calibrate <file>`.** Only the planner
+  uses the measured costs. A separate `asapdb calibrate` command was rejected for
+  that reason, and `asapdb plan calibrate` because AsapDB avoids positional
+  arguments.
 - **Chosen: old names get no aliases.** Aliases would keep two sets of names in
   the docs and tests.
 - **Chosen: `plan` accepts `--config`.** Accepting only a workload was rejected
