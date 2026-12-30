@@ -47,6 +47,12 @@ pub struct MeasuredAccuracyEntry {
     /// Independent trials; every recorded failure probability is at least
     /// 3 / trials.
     pub trials: u32,
+    /// The most distinct items a measured state held. An HLL's or UnivMon's
+    /// error depends on that number, so their entries must state it, and such
+    /// an entry is evidence only for a state declared to count at most that
+    /// many. `None` for a sketch whose error does not depend on it (KLL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_distinct_measured: Option<u64>,
     /// Ascending failure probability; the error does not increase as the
     /// failure probability grows.
     pub error_at: Vec<ErrorAtFailureProbability>,
@@ -83,15 +89,28 @@ pub enum MeasuredSketchAccuracyError {
     /// Entry `entry`'s failure probabilities are not ascending, or its
     /// error increases as the failure probability grows.
     NotMonotone { entry: usize },
+    /// Entry `entry` measures an HLL or a UnivMon without saying up to how
+    /// many distinct items.
+    MissingMaxDistinctMeasured { entry: usize },
     /// Entries `first` and `second` measure the same sketch, statistic and
     /// metric.
     DuplicateEntry { first: usize, second: usize },
 }
 
 impl MeasuredSketchAccuracy {
+    /// The table in `json` (the serde form of this type, e.g. a
+    /// calibration's output file), checked by [`Self::validate`]. The error
+    /// names what failed to parse or which check an entry fails.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let table: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        table.validate().map_err(|e| format!("{e:?}"))?;
+        Ok(table)
+    }
+
     /// Check every entry: a DDSketch α in (0, 1), at least one point, failure probabilities in
     /// (0, 1] and at least 3 / trials, errors finite and non-negative, ascending failure
-    /// probability with non-increasing error, and no two entries for one
+    /// probability with non-increasing error, the distinct items measured
+    /// for an HLL or a UnivMon, and no two entries for one
     /// (sketch, statistic, metric).
     pub fn validate(&self) -> Result<(), MeasuredSketchAccuracyError> {
         for (index, entry) in self.entries.iter().enumerate() {
@@ -131,6 +150,13 @@ impl MeasuredAccuracyEntry {
                     alpha,
                 });
             }
+        }
+        if matches!(
+            self.sketch,
+            SketchParams::Hll { .. } | SketchParams::UnivMon { .. }
+        ) && self.max_distinct_measured.is_none()
+        {
+            return Err(MeasuredSketchAccuracyError::MissingMaxDistinctMeasured { entry: index });
         }
         // Fewer than 3 failures in `trials` cannot estimate the (1 − δ)
         // quantile: 1,000 trials record δ ≥ 0.003.
@@ -177,6 +203,15 @@ impl MeasuredAccuracyEntry {
         self.sketch == *sketch && self.statistic == *statistic && self.accuracy_metric == metric
     }
 
+    /// Whether the entry's errors hold for a state declared to count at most
+    /// `max_distinct` distinct items. Example: an HLL measured up to
+    /// 1,000,000 covers a declared 100,000, and neither 2,000,000 nor an
+    /// undeclared number.
+    fn covers(&self, max_distinct: Option<u64>) -> bool {
+        self.max_distinct_measured
+            .is_none_or(|measured| max_distinct.is_some_and(|declared| declared <= measured))
+    }
+
     /// The point at the largest recorded failure probability at most
     /// `failure_probability`; `None` below the smallest (never
     /// extrapolated). Example: recorded at 0.003, 0.01 and 0.05, a request
@@ -219,7 +254,9 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
     /// readout's own metric (`Rank` for a KLL quantile), at its largest
     /// recorded failure probability at most `failure_probability`; the
     /// guarantee states that recorded failure probability. `None` when no
-    /// entry matches, below its smallest recorded failure probability, at
+    /// entry matches, for more distinct items than the entry measured
+    /// (`max_distinct`, or an undeclared number), below its smallest
+    /// recorded failure probability, at
     /// a failure probability that is not positive, and for a θ whose
     /// theoretical guarantee can be deterministic (DDSketch).
     fn measured_guarantee(
@@ -228,6 +265,7 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
         parameters: &SketchParams,
         statistic: &SketchStatistic,
         failure_probability: f64,
+        max_distinct: Option<u64>,
     ) -> Option<AccuracyGuarantee> {
         if failure_probability.is_nan() || failure_probability <= 0.0 {
             return None;
@@ -236,7 +274,9 @@ impl AccuracyEvidence for MeasuredSketchAccuracy {
         // Look the entry up first: the deterministic-guarantee check below
         // computes a theoretical guarantee, so it runs only for a θ that
         // has an entry.
-        let entry = self.entry(parameters, statistic, metric)?;
+        let entry = self
+            .entry(parameters, statistic, metric)
+            .filter(|entry| entry.covers(max_distinct))?;
         if has_deterministic_guarantee(summary_type, parameters, statistic) {
             return None;
         }

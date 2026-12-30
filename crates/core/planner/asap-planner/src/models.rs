@@ -68,6 +68,13 @@ impl<'a> PlanningModels<'a> {
         PlanningModels::new(&NoMeasuredGuarantees)
     }
 
+    /// These models with the deployment's measured accuracy, e.g. a table
+    /// loaded with `MeasuredSketchAccuracy::from_json`.
+    pub fn with_evidence(mut self, evidence: &'a dyn AccuracyEvidence) -> Self {
+        self.evidence = evidence;
+        self
+    }
+
     /// These models, enforcing no accuracy target when `ignore`
     /// (`ignore_accuracy_guarantees`).
     pub fn with_ignore_accuracy_guarantees(mut self, ignore: bool) -> Self {

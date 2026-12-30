@@ -15,13 +15,18 @@ pub trait AccuracyEvidence {
     /// `summary_type` with parameters `parameters` at failure probability
     /// `failure_probability` (the guarantee's own failure probability);
     /// `None` when the deployment has no measurement for it, or when this θ
-    /// cannot fail that rarely.
+    /// cannot fail that rarely. `max_distinct` is the declared bound on the
+    /// distinct items one such state counts
+    /// (`Memo::max_distinct_per_evaluation`), `None` when none is declared:
+    /// a measurement whose error depends on that number holds only up to the
+    /// largest one measured.
     fn measured_guarantee(
         &self,
         summary_type: &FieldDataType,
         parameters: &SketchParams,
         statistic: &SketchStatistic,
         failure_probability: f64,
+        max_distinct: Option<u64>,
     ) -> Option<AccuracyGuarantee>;
 }
 
@@ -36,6 +41,7 @@ impl AccuracyEvidence for NoMeasuredGuarantees {
         _parameters: &SketchParams,
         _statistic: &SketchStatistic,
         _failure_probability: f64,
+        _max_distinct: Option<u64>,
     ) -> Option<AccuracyGuarantee> {
         None
     }

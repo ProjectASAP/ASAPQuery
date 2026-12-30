@@ -275,6 +275,7 @@ asapdb-cli plan --plan plan.json \
 | `--deployment-capabilities <DEPLOYMENT_CAPABILITIES>` |  | Planner `DeploymentCapabilities` (JSON); defaults to what this backend's data plane executes and keeps |
 | `--cost-inputs <COST_INPUTS>` |  | Planner `CostInputs` (JSON): Stage 3's cost model, resource speed and measured operation costs; an omitted field takes the Planner's default |
 | `--measured-operation-costs <MEASURED_OPERATION_COSTS>` |  | Planner `MeasuredOperationCosts` (JSON) that Stage 3 costs operators from, in place of the cost inputs' table; by default every node is costed from the Planner's formulas |
+| `--measured-accuracy <MEASURED_ACCURACY>` |  | Planner `MeasuredSketchAccuracy` (JSON): errors measured on the executor's own sketches, which the Planner reads before a sketch's theoretical guarantee; repeat it to join tables. HLL's and UnivMon's tables are in `crates/core/planner/asap-accuracy/measured/` |
 | `--ignore-accuracy-guarantees` | off | Accept every query output regardless of its accuracy guarantee: candidates are compared on cost alone; executability checks still apply |
 
 ### Outputs
@@ -557,7 +558,8 @@ asapdb-cli status --server http://10.0.0.5:8088 --timeout 5
 asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3
   [--format text|json] [--verbose] [--out <file>] [--sql-catalog-table <json>]...
   [--cost-inputs <file>] [--deployment-capabilities <file>]
-  [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>]
+  [--measured-accuracy <file>]... [--ignore-accuracy-guarantees]
+  [--plan-file <file>] [--report-file <file>]
   [--price-plan <file>] [--search-space-pruning <rule>=on|off]...
 ```
 
@@ -582,6 +584,7 @@ command's usage line.
 | `--sql-catalog-table <json>` | none | One table a SQL workload reads: `{"name", "columns": [{"name", "type", "nullable"}], "time_index"}`; repeat it per table |
 | `--cost-inputs <file>` | built-in usage-over-time model | Stage 3's `CostInputs` JSON; an omitted field takes its default. Stage 3 implements cost model 1 and cost model 3's `lowest_mean_latency` (with calibrated latency); others end with `UnsupportedCostModel` |
 | `--deployment-capabilities <file>` | the Planner's executor's summaries | A [deployment capabilities](../api-reference/formats/deployment-capabilities.md) file |
+| `--measured-accuracy <file>` | none | Measured sketch accuracy (`MeasuredSketchAccuracy` JSON), read before a sketch's theoretical guarantee; repeat it to join tables. `crates/core/planner/asap-accuracy/measured/` holds HLL's and UnivMon's. An HLL or UnivMon entry applies only to a source whose `max_distinct_per_evaluation` is within the distinct items it was measured up to |
 | `--ignore-accuracy-guarantees` | off | Accept every query output regardless of its accuracy guarantee |
 | `--plan-file <file>` | none | Also write the selected plan as a [plan file](../api-reference/formats/plan-file.md); needs `--run-until stage3`. Not written when Stage 3 selects no plan |
 | `--report-file <file>` | none | Also write the selected plan's `SelectedPlanReport` JSON (predicted usage per node and per query, recommended threads); without a costed plan, nothing is written and the run exits 1 |

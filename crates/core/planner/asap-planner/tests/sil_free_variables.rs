@@ -1903,6 +1903,7 @@ async fn measured_accuracy_is_checked_at_every_level_of_a_quantile_level_free_va
         statistic: SketchStatistic::Quantile { q },
         accuracy_metric: AccuracyMetric::Rank,
         trials: 1_000,
+        max_distinct_measured: None,
         error_at: vec![ErrorAtFailureProbability {
             failure_probability: 0.01,
             error,
@@ -1937,6 +1938,7 @@ async fn a_level_is_dropped_only_when_its_builds_match_a_stricter_one_at_every_l
         statistic: SketchStatistic::Quantile { q },
         accuracy_metric: AccuracyMetric::Rank,
         trials: 1_000,
+        max_distinct_measured: None,
         error_at: vec![ErrorAtFailureProbability {
             failure_probability: 0.01,
             error,

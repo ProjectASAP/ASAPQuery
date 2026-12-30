@@ -77,10 +77,15 @@ const DDSKETCH_PARAMETERS: [SketchParams; 7] = [
     SketchParams::DDSketch { alpha: 0.001 },
 ];
 
-/// HLL's precision saturates at 18 from ε = 0.01 on.
-const HLL_PARAMETERS: [SketchParams; 4] = [
+/// Every precision 12..=18, so Pass 2 keeps the least one meeting the
+/// reader's target with no gap between listed precisions; 18 is the
+/// executor's largest.
+const HLL_PARAMETERS: [SketchParams; 7] = [
+    SketchParams::Hll { precision: 12 },
     SketchParams::Hll { precision: 13 },
+    SketchParams::Hll { precision: 14 },
     SketchParams::Hll { precision: 15 },
+    SketchParams::Hll { precision: 16 },
     SketchParams::Hll { precision: 17 },
     SketchParams::Hll { precision: 18 },
 ];

@@ -191,7 +191,8 @@ pub struct SourceFacts {
     /// distinct-count guarantee whose failure probability per output row
     /// depends on the number of distinct items: classic HLL's reads it (a
     /// readout over sources without a bound serves no query with an
-    /// accuracy target); a distinct-count UnivMon has no guarantee yet.
+    /// accuracy target). A measured HLL or UnivMon error applies only to a
+    /// bound within the distinct items it was measured up to.
     /// KMV's guarantee needs no bound.
     #[serde(default)]
     pub max_distinct_per_evaluation: Option<u64>,

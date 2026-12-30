@@ -65,3 +65,17 @@ fn parameter_list_holds_its_algorithm_without_repeats() {
     );
     assert_eq!(parameter_list(SketchAlgorithm::UnivMon).len(), 40);
 }
+
+/// HLL lists every precision 12..=18, so Pass 2 keeps the least one
+/// meeting the reader's target (no gap between listed precisions).
+#[test]
+fn hll_list_is_every_precision_12_to_18() {
+    let precisions: Vec<u8> = parameter_list(SketchAlgorithm::HLL)
+        .iter()
+        .map(|parameters| match parameters {
+            SketchParams::Hll { precision } => *precision,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(precisions, [12, 13, 14, 15, 16, 17, 18]);
+}

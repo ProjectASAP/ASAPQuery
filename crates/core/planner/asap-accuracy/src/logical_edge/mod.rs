@@ -59,11 +59,11 @@ impl ErrorMetricsOfMemo {
     ///   `ErrorMetricsOfMemo::statistics_held_for`), at the
     ///   required failure probability, is within the required error
     ///   ([`within_limit`]) and in its metric: the deployment's measurement
-    ///   (`evidence`) when it has one, else the theoretical guarantee over
-    ///   the sign of the state's values (`GroupProperties::state_column_sign`,
-    ///   DDSketch's sign condition) and, for a distinct count, the scanned
-    ///   sources' declared distinct bound
-    ///   (`Memo::max_distinct_per_evaluation`); a
+    ///   (`evidence`) when it has one covering the state's declared distinct
+    ///   items (`Memo::max_distinct_per_evaluation`), else the theoretical
+    ///   guarantee over the sign of the state's values (`GroupProperties::state_column_sign`,
+    ///   DDSketch's sign condition) and, for a distinct count, the same
+    ///   declared distinct bound; a
     ///   merged state (any producer but a build) must keep the guarantee
     ///   (`MergedError::Exact` or `AsIfBuiltOverUnion`). A top-k's heap
     ///   holds its `k` whatever the requirement.
@@ -133,8 +133,15 @@ impl ErrorMetricsOfMemo {
         }
         let required = consumer_candidate.input_requirements[input].required_accuracy;
         let failure_probability = required.map_or(1.0, |required| required.failure_probability);
+        let max_distinct = memo.max_distinct_per_evaluation(summary_input);
         let measured = statistic.and_then(|statistic| {
-            evidence.measured_guarantee(summary_type, parameters, statistic, failure_probability)
+            evidence.measured_guarantee(
+                summary_type,
+                parameters,
+                statistic,
+                failure_probability,
+                max_distinct,
+            )
         });
         let allowed = self.error_metrics_allowed_on_input_edge(consumer, input);
         let state_sign = memo.groups()[summary_input.0 as usize]
@@ -147,7 +154,7 @@ impl ErrorMetricsOfMemo {
                 *kind,
                 failure_probability,
                 sign,
-                memo.max_distinct_per_evaluation(summary_input),
+                max_distinct,
             )
         };
         let failure_probability_known =
@@ -264,6 +271,7 @@ pub(crate) fn build_meets_level(
     required: RequiredAccuracy,
     evidence: &dyn AccuracyEvidence,
 ) -> bool {
+    let max_distinct = memo.max_distinct_per_evaluation(summary_input);
     let guarantee = statistic
         .and_then(|statistic| {
             evidence.measured_guarantee(
@@ -271,6 +279,7 @@ pub(crate) fn build_meets_level(
                 parameters,
                 statistic,
                 required.failure_probability,
+                max_distinct,
             )
         })
         .or_else(|| {
@@ -282,7 +291,7 @@ pub(crate) fn build_meets_level(
                 memo.groups()[summary_input.0 as usize]
                     .group_properties
                     .state_column_sign(),
-                memo.max_distinct_per_evaluation(summary_input),
+                max_distinct,
             )
         });
     guarantee_meets(guarantee.as_ref(), required)

@@ -18,8 +18,8 @@ use asap_executor::planner::workload::QueryLanguage;
 pub use asap_installed_plan::backend_capabilities;
 use asap_planner::{
     plan_installable, CostInputs, DeploymentCapabilities, FrontendInput, InstallablePlan,
-    InstallablePlanError, PlanningModels, PlanningWorkload, SelectedPlanReport, SqlCatalog,
-    UserInput,
+    InstallablePlanError, MeasuredSketchAccuracy, PlanningModels, PlanningWorkload,
+    SelectedPlanReport, SqlCatalog, UserInput,
 };
 
 /// What the backend gives the Planner about its deployment. The Planner
@@ -31,6 +31,9 @@ pub struct DeploymentInputs {
     /// How Stage 3 costs candidates: cost model, resource speed, and any
     /// measured operation costs.
     pub cost_inputs: CostInputs,
+    /// Errors measured on the executor's own sketches, read before each
+    /// sketch's theoretical guarantee.
+    pub measured_accuracy: MeasuredSketchAccuracy,
     /// Accept every query output regardless of its accuracy guarantee:
     /// candidates are compared on cost alone.
     pub ignore_accuracy_guarantees: bool,
@@ -72,11 +75,13 @@ fn sql_catalog(tables: &[SqlTable]) -> SqlCatalog {
 
 impl Default for DeploymentInputs {
     /// This backend's capabilities ([`backend_capabilities`]), the
-    /// Planner's default cost inputs, accuracy guarantees enforced.
+    /// Planner's default cost inputs, no measured accuracy, accuracy
+    /// guarantees enforced.
     fn default() -> Self {
         Self {
             deployment_capabilities: backend_capabilities(),
             cost_inputs: CostInputs::default(),
+            measured_accuracy: MeasuredSketchAccuracy::default(),
             ignore_accuracy_guarantees: false,
             sql_tables: Vec::new(),
         }
@@ -114,6 +119,7 @@ pub fn plan_workload(
     let models = PlanningModels::builtin()
         .with_deployment_capabilities(&inputs.deployment_capabilities)
         .with_cost_inputs(&inputs.cost_inputs)
+        .with_evidence(&inputs.measured_accuracy)
         .with_ignore_accuracy_guarantees(inputs.ignore_accuracy_guarantees);
     let catalog = sql_catalog(&inputs.sql_tables);
     let frontend = match workload.query_workload.language {

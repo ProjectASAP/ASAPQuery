@@ -71,6 +71,7 @@ pub trait AccuracyEvidence {
         parameters: &SketchParams,
         statistic: &SketchStatistic,
         failure_probability: f64,
+        max_distinct: Option<u64>,
     ) -> Option<AccuracyGuarantee>;
 }
 ```
@@ -234,7 +235,9 @@ delta = unknown
 HLL's parameter model contains precision only; it does not encode a
 confidence-level budget. With its failure probability unknown, a distinct
 count read from HLL serves no query with an accuracy target (the edge fails
-with `NoGuarantee`); KMV is the distinct-count summary with a certified
+with `NoGuarantee`), unless a small declared distinct bound certifies it or
+the deployment's measured table (`asap-accuracy/measured/hll_distinct.json`)
+covers the declared bound; KMV is the distinct-count summary with a certified
 bound.
 
 ### KMV and Theta
