@@ -351,6 +351,10 @@ class LaneTests(unittest.TestCase):
             self.js.call("stageNodeLines", {"ASAP": {"FinalizeExactAccumulator": {"child": 0, "counter_readout": "Rate"}}}, None),
             ["FinalizeExactAccumulator", "read: rate"],
         )
+        self.assertEqual(
+            self.js.call("stageNodeLines", {"ASAP": {"FinalizeExactAccumulator": {"child": 0, "variance_readout": "PopulationStdDev"}}}, None),
+            ["FinalizeExactAccumulator", "read: PopulationStdDev"],
+        )
 
     def test_node_groups(self):
         """Node kinds map to their colour groups."""
