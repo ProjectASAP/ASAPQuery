@@ -11,10 +11,10 @@
 //! in query order. The text output keeps the planner's own ids, which
 //! logs and error messages use.
 
-use asap_types::stages::{
+use asap_memo::{
     CandidateForMemoGroup, CandidateForMemoGroupId, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
-    PhysicalCandidateId,
 };
+use asap_types::plan::PhysicalCandidateId;
 use serde_json::{json, Value};
 
 /// The canonical ids of one run's memo groups, logical candidates and

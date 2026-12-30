@@ -57,7 +57,7 @@ The deployment's choice of cost model reads it.
 
 `asap_planner --cost-inputs` and `PlanningModels::with_cost_inputs` take the
 same `CostInputs`, as JSON or in Rust. Ready-to-use files are in
-[`tools/planner/dag-viewer/cost-inputs/`](https://github.com/ProjectASAP/ASAPQuery/tree/main/tools/planner/dag-viewer/cost-inputs):
+[`tools/planner/dag-viewer/cost-inputs/`](https://github.com/ProjectASAP/AsapDB/tree/main/tools/planner/dag-viewer/cost-inputs):
 `usage-over-time.json` and `aws-fargate-us-east-1.json` (cost model 1) and
 `cluster-lowest-mean-latency.json` (cost model 3). An omitted field takes
 its default.

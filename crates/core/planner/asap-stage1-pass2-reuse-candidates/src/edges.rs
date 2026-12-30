@@ -5,9 +5,8 @@
 use std::collections::BTreeMap;
 
 use asap_accuracy::{AccuracyEvidence, ErrorMetricsOfMemo};
-use asap_types::stages::{
-    CandidateForMemoGroupId, EvaluationGrid, Memo, MemoGroupId, RootPruneReason,
-};
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId, RootPruneReason};
+use asap_types::plan::EvaluationGrid;
 
 use crate::evaluation_grids::chain_off_the_evaluation_grid;
 

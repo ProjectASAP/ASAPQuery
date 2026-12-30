@@ -6,19 +6,19 @@
 //! vary.
 use std::collections::BTreeSet;
 
+use asap_memo::test_support::memo_builders::{candidate, group, scan_group};
+use asap_memo::test_support::memo_fixtures::{range, readout, state};
+use asap_memo::{
+    CandidateForMemoGroupId, LogicalASAPMemoCandidates, LogicalEdge, Memo, MemoGroupId, MemoQuery,
+};
 use asap_types::deployment_capabilities::DeploymentCapabilities;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, QueryRoot};
-use asap_types::stages::{
-    CandidateForMemoGroupId, EvaluationGrid, Lifetime, LogicalASAPMemoCandidates, LogicalEdge,
-    Memo, MemoGroupId, MemoQuery, StorageMedium,
-};
+use asap_types::plan::{EvaluationGrid, Lifetime, StorageMedium};
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchStatistic, SummaryUpdate};
-use asap_types::test_support::memo_builders::{candidate, group, scan_group};
-use asap_types::test_support::memo_fixtures::{range, readout, state};
 use asap_types::workload::{DataArrival, DataWorkload};
 use ExecutionTiming::{IngestionTime, QueryTime};
 

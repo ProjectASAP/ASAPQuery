@@ -8,7 +8,8 @@
 //! `sketch_parameter_range`) match the operators that build state (`SummaryAgg`, `SummaryTumblingWindowChain`) only: a merge,
 //! estimate or finalization over an excluded build has no producer left,
 //! so it is pruned as unbuildable without guessing its family from its
-//! output schema.
+//! output schema. `readout` matches every operator that reads a statistic
+//! from a state: a `SummaryEstimate` and a `SummaryJoin`.
 
 use crate::ir::Slot;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use crate::ir::operator::{AggIntent, OperatorKind};
 use crate::ir::properties::ExecutionTiming;
 use crate::ir::schema::FieldDataType;
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
-use crate::stages::PhysicalProperties;
+use crate::plan::PhysicalProperties;
 use crate::summary_type::{
     SketchAlgorithm, SketchParameterRange, SketchParams, StatisticKind, SummaryFamily,
 };
@@ -63,8 +64,11 @@ pub struct CandidateExclusion {
     /// Matches a state build whose θ is in this range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sketch_parameter_range: Option<SketchParameterRange>,
-    /// Matches a `SummaryEstimate` reading this statistic from a state of
-    /// this sketch algorithm.
+    /// Matches an operator reading this statistic from a state of this
+    /// sketch algorithm: a `SummaryEstimate` reading it from its input, or
+    /// a `SummaryJoin` reading it (its `query`) from its `inner` states.
+    /// E.g. KLL `Rank` matches the per-binding count above a threshold,
+    /// which reads `Rank` at +Inf and at the threshold.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readout: Option<SketchReadout>,
 }
@@ -79,17 +83,19 @@ pub struct SketchReadout {
 }
 
 /// One physical candidate as an exclusion matches it: its operator, θ and
-/// physical properties, and, for a `SummaryEstimate`, the summary type of
-/// the state it reads. `C` is how the operator names its inputs: memo
-/// groups in Stage 2, plan node ids when a test checks a selected plan.
+/// physical properties, and, for a readout (`SummaryEstimate`,
+/// `SummaryJoin`), the summary type of the state it reads. `C` is how the
+/// operator names its inputs: memo groups in Stage 2, plan node ids when a
+/// test checks a selected plan.
 #[derive(Debug, Clone, Copy)]
 pub struct CandidateDescription<'a, C> {
     pub operator: &'a Operator<C>,
     /// θ: the candidate's `LogicalProperties::parameters`.
     pub parameters: Option<&'a SketchParams>,
     pub physical_properties: PhysicalProperties,
-    /// For a `SummaryEstimate`: the summary type of the state it reads.
-    /// `None` otherwise.
+    /// For a readout: the summary type of the state it reads (a
+    /// `SummaryEstimate`'s input, a `SummaryJoin`'s `inner`). `None`
+    /// otherwise.
     pub read_summary_type: Option<&'a FieldDataType>,
 }
 
@@ -98,6 +104,10 @@ const STATE_BUILDS: &[OperatorKind] = &[
     OperatorKind::SummaryAgg,
     OperatorKind::SummaryTumblingWindowChain,
 ];
+
+/// The readouts: the operators that read a statistic from a state, which
+/// `readout` matches.
+const READOUTS: &[OperatorKind] = &[OperatorKind::SummaryEstimate, OperatorKind::SummaryJoin];
 
 /// An `Aggregate` or a state build: the operators with a reduction
 /// (`per_entity_reduction`).
@@ -138,13 +148,15 @@ impl CandidateExclusion {
                         .parameters
                         .is_some_and(|parameters| range.contains(parameters))
             }))
-            && passes(self.readout.map(|readout| match operator {
-                Operator::ASAP(ASAPOp::SummaryEstimate { query, .. }) => {
-                    query.kind() == readout.statistic
-                        && candidate.read_summary_type
-                            == Some(&FieldDataType::Sketch(readout.summary_type))
-                }
-                _ => false,
+            && passes(self.readout.map(|readout| {
+                let Operator::ASAP(operator) = operator else {
+                    return false;
+                };
+                operator
+                    .read_state_and_statistic()
+                    .is_some_and(|(_, statistic)| statistic == readout.statistic)
+                    && candidate.read_summary_type
+                        == Some(&FieldDataType::Sketch(readout.summary_type))
             }))
     }
 
@@ -257,10 +269,7 @@ impl CandidateExclusion {
                 "sketch_parameter_range",
                 set(self.sketch_parameter_range.is_some(), STATE_BUILDS),
             ),
-            (
-                "readout",
-                set(self.readout.is_some(), &[OperatorKind::SummaryEstimate][..]),
-            ),
+            ("readout", set(self.readout.is_some(), READOUTS)),
         ]
         .into_iter()
         .filter_map(|(field, operators)| Some((field, operators?)))

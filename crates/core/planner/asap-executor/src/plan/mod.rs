@@ -2,7 +2,7 @@
 use crate::runtime::{IngestionOutputs, Input, OutputStream, RunContext};
 pub use crate::values::error::NodeId;
 use crate::values::Error;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,

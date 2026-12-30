@@ -3,11 +3,11 @@
 //! and the group of an expression computing itself.
 
 use crate::Pass2RuleError;
-use asap_types::ir::Operator;
-use asap_types::stages::{
+use asap_memo::{
     CandidateError, CandidateForMemoGroup, CandidateForMemoGroupId, Memo, MemoGroupId,
     OriginOfCandidateForMemoGroup,
 };
+use asap_types::ir::Operator;
 use asap_types::summary_type::SketchParams;
 
 /// Adds the candidate `operator` with $\boldsymbol\theta$ `parameters` to

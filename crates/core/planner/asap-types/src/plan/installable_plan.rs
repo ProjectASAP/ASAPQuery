@@ -18,8 +18,8 @@ use crate::plan::materialized_view::{
 use crate::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGValidationError, PhysicalASAPNodeId,
 };
+use crate::plan::Lifetime;
 use crate::plan::INSTALLABLE_PLAN_WIRE_VERSION;
-use crate::stages::Lifetime;
 use crate::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource};
 
 /// The selected plan, ready to install and execute: what the planner's

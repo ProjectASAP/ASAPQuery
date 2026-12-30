@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
-use asap_types::stages::PhysicalCandidateId;
+use asap_types::plan::PhysicalCandidateId;
 
 use super::model::SelectionInputs;
 use crate::cost::ExecutionCosts;

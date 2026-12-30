@@ -3,12 +3,11 @@
 //! comparison of an evaluated bound with a required limit
 //! ([`within_limit`]).
 
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy, RootPruneReason};
 use asap_types::accuracy::{AccuracyGuarantee, AccuracyMetric};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{
-    CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy, RootPruneReason, ValueSign,
-};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{
     MergedError, Readout, SketchParams, SketchStatistic, StatisticKind, SummaryTypeCapability,
 };

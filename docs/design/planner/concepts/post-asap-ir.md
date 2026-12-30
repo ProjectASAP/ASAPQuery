@@ -145,7 +145,7 @@ Operator nodes carry no physical properties: the logical DAG has no timing
 or lifetime.
 Materialization ([ProjectASAP/ASAPPlanner#509 §Materialization](../proposals/planner-layering.md#materialization))
 decides, for each sub-DAG, whether its output is materialized, and if so with which
-[`PhysicalProperties`](../../../../crates/core/planner/asap-types/src/stages/physical/properties/mod.rs): a
+[`PhysicalProperties`](../../../../crates/core/planner/asap-types/src/plan/physical_properties/mod.rs): a
 timing and a `Lifetime` (ProjectASAP/ASAPPlanner#1200). The lifetime is `None` (discarded after its
 reader), `OneEvaluation(medium)` (materialized until every reader of one evaluation
 finishes) or `AcrossEvaluations(medium)` (materialized for later evaluations), with
@@ -154,7 +154,7 @@ for `OneEvaluation`.
 
 > **Note.** The code no longer has `PhysicalPropertiesAssignment`,
 > `apply_physical_properties` or the test helpers named below: each Stage 2
-> [`PhysicalCandidate`](../../../../crates/core/planner/asap-types/src/stages/physical/candidate.rs)
+> [`PhysicalCandidate`](../../../../crates/core/planner/asap-memo/src/physical/candidate.rs)
 > carries its own `PhysicalProperties`, and
 > `producer_satisfies_physical_requirements` (same file) checks timing and
 > lifetime on each physical edge. The rest of this section describes the

@@ -369,6 +369,7 @@ dependencies = [
 name = "asap-accuracy"
 version = "0.1.0"
 dependencies = [
+ "asap-memo",
  "asap-types",
  "asap_sketchlib",
  "proptest",
@@ -390,6 +391,7 @@ name = "asap-cost"
 version = "0.1.0"
 dependencies = [
  "asap-executor",
+ "asap-memo",
  "asap-types",
  "asap_sketchlib",
  "serde",
@@ -448,9 +450,9 @@ dependencies = [
  "asap-frontend-metricsql",
  "asap-frontend-promql",
  "asap-frontend-sql",
+ "asap-memo",
  "asap-planner",
  "asap-planner-cli",
- "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",
  "asap-stage1-pass2-reuse-candidates",
  "asap-stage2-physical-optimization",
@@ -681,6 +683,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "asap-memo"
+version = "0.1.0"
+dependencies = [
+ "asap-memo",
+ "asap-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "asap-parallelism"
 version = "0.1.0"
 dependencies = [
@@ -702,9 +715,9 @@ dependencies = [
  "asap-frontend-promql",
  "asap-frontend-sil",
  "asap-frontend-sql",
+ "asap-memo",
  "asap-parallelism",
  "asap-source-pushdown",
- "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",
  "asap-stage1-pass2-reuse-candidates",
  "asap-stage2-physical-optimization",
@@ -726,6 +739,7 @@ dependencies = [
  "asap-frontend-metricsql",
  "asap-frontend-promql",
  "asap-frontend-sql",
+ "asap-memo",
  "asap-planner",
  "asap-stage1-pass1-per-computation-candidates",
  "asap-stage3-plan-selection",
@@ -749,9 +763,9 @@ dependencies = [
  "asap-frontend-promql",
  "asap-frontend-sil",
  "asap-frontend-sql",
+ "asap-memo",
  "asap-planner",
  "asap-planner-cli",
- "asap-stage0-memo",
  "asap-stage1-pass1-per-computation-candidates",
  "asap-stage2-physical-optimization",
  "asap-stage3-plan-selection",
@@ -835,16 +849,10 @@ name = "asap-sql-function-catalog"
 version = "0.1.0"
 
 [[package]]
-name = "asap-stage0-memo"
-version = "0.1.0"
-dependencies = [
- "asap-types",
-]
-
-[[package]]
 name = "asap-stage1-pass1-per-computation-candidates"
 version = "0.1.0"
 dependencies = [
+ "asap-memo",
  "asap-types",
  "thiserror 2.0.20",
 ]
@@ -854,6 +862,7 @@ name = "asap-stage1-pass2-reuse-candidates"
 version = "0.1.0"
 dependencies = [
  "asap-accuracy",
+ "asap-memo",
  "asap-types",
  "thiserror 2.0.20",
 ]
@@ -862,6 +871,7 @@ dependencies = [
 name = "asap-stage2-physical-optimization"
 version = "0.1.0"
 dependencies = [
+ "asap-memo",
  "asap-types",
 ]
 
@@ -871,6 +881,7 @@ version = "0.1.0"
 dependencies = [
  "asap-accuracy",
  "asap-cost",
+ "asap-memo",
  "asap-types",
  "good_lp",
  "highs",

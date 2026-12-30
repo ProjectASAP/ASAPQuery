@@ -1,18 +1,19 @@
 use super::*;
 use crate::NoMeasuredGuarantees;
+use asap_memo::test_support::memo_builders::{
+    candidate, estimate, group, own_candidate, quantile_over_time, query, scan_group, sketch_state,
+    with_series,
+};
+use asap_memo::test_support::memo_fixtures::{aggregate, arithmetic, range, set_operator};
+use asap_memo::MemoQuery;
 use asap_types::accuracy::AccuracyScope;
 use asap_types::ir::operator::arguments::{PromQLVectorSetOpKind, Reduction};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, QueryRoot};
-use asap_types::stages::{MemoQuery, ValueSign};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
-use asap_types::test_support::memo_builders::{
-    candidate, estimate, group, own_candidate, quantile_over_time, query, scan_group, sketch_state,
-    with_series,
-};
-use asap_types::test_support::memo_fixtures::{aggregate, arithmetic, range, set_operator};
 use asap_types::workload::DataWorkload;
 
 /// The levels [`readout_levels`] gives the readout candidate `readout`.

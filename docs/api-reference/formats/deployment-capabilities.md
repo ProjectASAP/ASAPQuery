@@ -30,7 +30,7 @@ each with the statistics it reads from them, e.g.
 when the file leaves it out, the planner uses the summary types the
 Planner's executor builds. To plan for a runtime that builds every summary
 type, pass the ready-to-use
-[`every-summary-family.json`](https://github.com/ProjectASAP/ASAPQuery/blob/main/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
+[`every-summary-family.json`](https://github.com/ProjectASAP/AsapDB/blob/main/tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json),
 which lists each one with every statistic it answers.
 
 Besides
@@ -65,7 +65,9 @@ do or what the caller rules out:
   `per_entity_reduction`, `aggregate_measure` (an `Aggregate` measure's
   JSON `kind`, e.g. `"rate"` or `"i_rate"`), `summary_family`,
   `sketch_parameter_range` and `readout` (`{"summary_type": "KLL",
-  "statistic": "Quantile"}`). `aggregate_measure` matches the `Aggregate`
+  "statistic": "Quantile"}`, matching every operator that reads that
+  statistic from that sketch's state, a per-binding readout included).
+  `aggregate_measure` matches the `Aggregate`
   only: to rule out the counter state as well, add `{"summary_family":
   {"exact": "Counter"}}`. An entry that sets no field, or whose fields match
   no operator in common, is refused.
@@ -75,4 +77,3 @@ Stage 2 prints each candidate a capability rules out as
 `ExcludedByDeployment(counter_not_extrapolated)`, or
 `ExcludedByDeployment(excluded_candidates[0])` for the first entry of
 `excluded_candidates`. When no plan is left, Stage 3 names those sources.
-

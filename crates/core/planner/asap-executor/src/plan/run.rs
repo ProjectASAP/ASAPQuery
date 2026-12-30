@@ -5,7 +5,7 @@ use super::{Node, NodeId, PhysicalDAG};
 use crate::runtime::{IngestionOutputs, Input, Producer, RunContext, RunProducers};
 use crate::values::Error;
 use futures::TryStreamExt;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::{cell::RefCell, collections::BTreeMap, fmt::Debug, rc::Rc};
 
 /// A query-time run: one output stream per root. Rejects an ingestion

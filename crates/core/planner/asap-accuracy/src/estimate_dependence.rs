@@ -14,9 +14,9 @@
 //! estimates ([`values_chosen_by_estimate`]); both read through
 //! `ErrorMetricsOfMemo::input_estimates_reach_output`.
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::BinaryOpKind;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::SketchStatistic;
 
 use crate::metric_rule::ErrorContractPerMetric;

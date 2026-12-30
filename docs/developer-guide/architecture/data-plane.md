@@ -116,8 +116,32 @@ When a task's states are built is a separate attribute, `BuildTiming`:
 `AsSamplesArrive` (each shard folds its samples into its copy),
 `WhenWindowCloses` (from the stored raw samples), or `BySource` (by the
 collector, before ingest).
+
+The parallelism phase reads two different facts from `asap-types`, and
+they are not interchangeable:
+
+- **Mergeability** (`ir::operator::mergeability`): whether an operator's
+  copies, each over one partition of its input, merge into its output. A
+  `PartitionKey::ByTime` partition gives each copy one contiguous,
+  half-open time range `[start, end)` of every series (its rustdoc lists
+  the splits that are not `ByTime` partitions). A counter state merges
+  across such a partition: its merge joins consecutive time ranges in time
+  order, adding the reset between neighbours. A grouped counter build (one
+  state over several series) is not classified mergeable by time: it needs
+  the group's rows in strictly increasing time, so whether a single copy
+  answers at all depends on the order the series' rows arrive in. Merging
+  grouped counter states that are already built is classified mergeable:
+  the row-order problem is in the build only.
+- **Order sensitivity** (`ir::schema::needs_consecutive_samples`, from
+  `SummaryTypeCapability::needs_inputs_consecutive_in_time`): whether a
+  view holds a counter or instant-rate state. Such a view is never built
+  as samples arrive; its windows are computed again from raw samples when
+  late samples come. The ingest engine checks the same predicate again on
+  the compiled plan at install. This guard does not read mergeability by
+  time, which allows the counter state's merge.
+
 `asapdb-cli parallelism --format text|json|html` prints a plan's
-parallelism. [Parallel precompute](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/parallel-precompute.md)
+parallelism. [Parallel precompute](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/parallel-precompute.md)
 describes the ingest side in detail.
 
 ## Life of a data point
@@ -193,7 +217,7 @@ group, format version and executor state format it was written for; any
 other segment is set aside, never read. At startup the segments are
 indexed from their record heads, a torn tail is cut off, and a window a
 view already stores is not refreshed again. Details:
-[tiered view storage](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/design/tiered-view-storage.md).
+[tiered view storage](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/tiered-view-storage.md).
 
 On SIGTERM or SIGINT, ingest routes and barriers answer 503, every
 refreshed window still queued is written and synced, and the HTTP servers
@@ -263,7 +287,7 @@ pub struct InstalledPlan { id: PlanId, plan: InstallablePlan, parallelism: Paral
 pub struct ParallelismPlan { ingest: IngestParallelism, query: QueryParallelism }
 pub struct IngestParallelism { shards: u32, close_time_workers: u32, tasks: Vec<IngestTask> }
 pub struct QueryParallelism { workers: u32, range_steps_in_flight: u32, tasks: Vec<QueryTask> }
-pub fn holds_order_sensitive_state(schema: &Schema) -> bool;   // applied by the planner and the ingest engine
+pub fn needs_consecutive_samples(schema: &Schema) -> bool;   // applied by the planner and the ingest engine
 
 // asap-planner (the parallelism phase, crate asap-parallelism)
 pub fn plan_parallelism(plan: &InstallablePlan, inputs: &ParallelismInputs) -> Result<ParallelismPlan, ParallelismError>;
@@ -287,7 +311,7 @@ on that crate: the query boundary in `asap_query_engine`, the ingest boundary
 in `asap_ingest_engine`, series ids and times in `asap_storage_engine`, the
 installed plan and `InstallError` in `asap_installed_plan`. The parallelism
 plan and the plan rules both the planner and an engine apply
-(`holds_order_sensitive_state`, `computes_each_series_alone`,
+(`needs_consecutive_samples`, `computes_each_series_alone`,
 `carries_state_across_windows`, `DagInputs::query_run`,
 `shareable_at_query_time`) are planner types, in `asap-types`. The engines and stores are concrete
 types; the only trait across a boundary is `FallbackClient`, which has two
@@ -403,7 +427,7 @@ does.
 ## Relation to ASAPQuery's engine boundaries
 
 The boundary types follow ASAPQuery's
-[engine boundaries design](https://github.com/ProjectASAP/ASAPQuery/blob/legacy-asapquery-dec-24-2026/.design_docs/asapplanner-engine-boundaries.md),
+[engine boundaries design](https://github.com/ProjectASAP/AsapDB/blob/legacy-asapquery-dec-24-2026/.design_docs/asapplanner-engine-boundaries.md),
 with the same names (`QueryRequest`, `QueryResult`, `FallbackClient`,
 `IngestEngine`, `QueryEngine`), so ASAPQuery's protocol adapters can move
 here against the same types. Where they differ: the query engine runs
@@ -419,7 +443,9 @@ Elasticsearch's Query DSL is outside v1.
 
 1. **Boundary types live in this repository**, each in the crate that owns
    its contract; the plan types both the planner and the engines read are
-   the planner's (`asap-types`).
+   the planner's (`asap-types`, `plan`). The planner's internal working
+   state, the memo and the candidates one stage hands the next, is in
+   `asap-memo`, which no data-plane crate or the executor depends on.
 2. **A trait is added with its second implementation.** `FallbackClient`
    has two; the engines and stores have one each, so they are concrete
    types.

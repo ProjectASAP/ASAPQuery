@@ -14,7 +14,7 @@ use asap_types::plan::materialized_view::ViewRetention;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::workload::PlanningWorkload;
 
 /// PromQL `queries`, each `(query, interval_ms, accuracy JSON)`, over the
@@ -541,7 +541,7 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
                 .collect(),
         );
         let roots = lower_promql_roots(&w).unwrap();
-        asap_stage0_memo::memo_of_queries(
+        asap_memo::Memo::from_queries(
             &roots,
             &[None, None],
             w.data_workload.as_ref().unwrap(),
@@ -549,13 +549,13 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
         )
         .unwrap()
     };
-    let root_groups = |memo: &asap_types::stages::Memo| {
+    let root_groups = |memo: &asap_memo::Memo| {
         memo.output_groups()
             .into_iter()
             .map(|(_, group)| group)
             .collect::<Vec<_>>()
     };
-    let count = |memo: &asap_types::stages::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
+    let count = |memo: &asap_memo::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
         memo.groups()
             .iter()
             .filter(|group| matches!(&group.expression, asap_types::ir::Operator::NonASAP(op) if keep(op)))
@@ -1528,7 +1528,7 @@ fn the_objective_is_the_plan_cost_with_a_streamed_copy_per_reader() {
 /// (`DataPlaneExecution::raw_data_medium`).
 fn raw_data_in_memory(raw_data_bytes_per_row: f64) -> CostInputs {
     let mut settings = CostInputs::default();
-    settings.data_plane_execution.raw_data_medium = asap_types::stages::StorageMedium::Memory;
+    settings.data_plane_execution.raw_data_medium = asap_types::plan::StorageMedium::Memory;
     settings.data_plane_execution.raw_data_bytes_per_row = Some(raw_data_bytes_per_row);
     settings
 }

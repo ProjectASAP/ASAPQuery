@@ -2,15 +2,15 @@
 //! `multi-level-window-chains.md`).
 use std::collections::BTreeSet;
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{ExactKind, SketchAlgorithm};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::range;
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::range;
 
 /// The widths of the chain groups of `memo`.
 fn chain_widths(memo: &Memo) -> BTreeSet<u64> {

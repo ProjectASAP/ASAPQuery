@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use asap_types::stages::{
+use asap_memo::{
     producer_satisfies_physical_requirements, CandidateForMemoGroupId, LogicalASAPMemoCandidates,
-    PhysicalCandidate, PhysicalCandidateId, PhysicalEdge,
+    PhysicalCandidate, PhysicalEdge,
 };
+use asap_types::plan::PhysicalCandidateId;
 
 /// Every physical edge between `alternatives`, over provisional IDs
 /// (indices into `alternatives`), and, per alternative and input, the

@@ -28,7 +28,7 @@ fn a_stored_time_shift_over_a_chain_reads_the_chain_unbounded() {
     use planner_types::ir::operator::Reduction as IrReduction;
     use planner_types::ir::properties::ExecutionDataState;
     use planner_types::ir::schema::Schema;
-    use planner_types::stages::{Lifetime, StorageMedium};
+    use planner_types::plan::{Lifetime, StorageMedium};
     use planner_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     let stored = |id: PhysicalASAPNodeId, payload: Payload| PhysicalASAPDAGNode {
         id,
@@ -148,4 +148,77 @@ fn a_global_merge_reads_the_rows_its_states_were_built_from() {
             );
         }
     }
+}
+
+/// Over every committed sketch and corpus plan snapshot, each sketch
+/// `SummaryEstimate` other than top-k gets the same readout value on the
+/// Planner's side (the value type the plan stores, which the Planner's IR
+/// derived) and on the restored DAG the executor compiles
+/// (`OperatorInput::readout_value` of its summary input): the plan stores
+/// the statistic's `output_type` for that readout value.
+#[test]
+fn every_snapshot_estimate_reads_as_the_planner_typed_it() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../asap-planner-cli/tests");
+    let mut files = vec![];
+    let mut pending = vec![
+        root.join("sketch_plan_snapshots"),
+        root.join("corpus_snapshots"),
+    ];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                files.push(path);
+            }
+        }
+    }
+    let mut checked = 0;
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let snapshot: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let Some(dag) = snapshot.pointer("/selected/dag") else {
+            continue;
+        };
+        let dag: PhysicalASAPDAG = serde_json::from_value(dag.clone())
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let restored = logical::restore(&dag).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for node in &dag.nodes {
+            let Payload::ASAP(ASAPOp::SummaryEstimate { query, .. }) = &node.payload else {
+                continue;
+            };
+            if matches!(query, SketchStatistic::TopK { .. }) {
+                continue;
+            }
+            let Some(ASAPOp::SummaryEstimate { summary_input, .. }) =
+                restored[&(node.id as u64)].asap()
+            else {
+                panic!(
+                    "{}: node {} restores as another operator",
+                    path.display(),
+                    node.id
+                );
+            };
+            let state = summary_input
+                .schema
+                .fields
+                .iter()
+                .position(|field| !field.is_plain())
+                .expect("a summary state column");
+            assert_eq!(
+                node.output_schema.fields[state].dtype,
+                FieldDataType::Plain(query.output_type(summary_input.readout_value())),
+                "{}: node {} ({query:?})",
+                path.display(),
+                node.id
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 0,
+        "no sketch estimate in {} snapshots",
+        files.len()
+    );
 }

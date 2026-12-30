@@ -38,4 +38,4 @@ may be counted differently from ClickHouse.
 ## How to follow progress
 
 Changes land in the
-[ASAPQuery repository](https://github.com/ProjectASAP/ASAPQuery).
+[AsapDB repository](https://github.com/ProjectASAP/AsapDB).

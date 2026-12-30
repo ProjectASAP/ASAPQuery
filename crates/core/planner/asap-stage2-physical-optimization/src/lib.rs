@@ -2,13 +2,13 @@
 //! "Stage 2: physical alternatives").
 //!
 //! The planner facade calls [`generate_physical_asap_memo_candidates`] on
-//! Pass 2's output (`asap_types::stages::LogicalASAPMemoCandidates`): each
+//! Pass 2's output (`asap_memo::LogicalASAPMemoCandidates`): each
 //! logical candidate expanded into one physical candidate per offered
 //! $(\tau, \ell)$ (decision-tree levels 3 and 4, [`candidate`], over the
 //! per-group facts of [`group`]), each logical edge into the physical edges
 //! between the two candidates' alternatives with $\alpha^{\log}$ and
 //! $\alpha^{\mathrm{phys}}$ ([`edge`]), and the pruned alternatives
-//! ([`pruning`]; `asap_types::stages::PhysicalASAPMemoCandidates`). Stage 3
+//! ([`pruning`]; `asap_memo::PhysicalASAPMemoCandidates`). Stage 3
 //! selects from that output and builds the plan. The crate depends on no
 //! other stage crate.
 
@@ -24,11 +24,12 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use asap_types::deployment_capabilities::DeploymentExclusion;
-use asap_types::stages::{
+use asap_memo::{
     CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId, PhysicalASAPMemoCandidates,
-    PhysicalCandidate, PhysicalCandidateId, PhysicalEdge, PrunedCandidate, SearchSpacePruning,
+    PhysicalCandidate, PhysicalEdge, PrunedCandidate, SearchSpacePruning,
 };
+use asap_types::deployment_capabilities::DeploymentExclusion;
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::workload::DataWorkload;
 
 pub use candidate::assumed_in_order_arrival;

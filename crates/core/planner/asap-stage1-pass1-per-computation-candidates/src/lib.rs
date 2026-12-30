@@ -7,7 +7,7 @@
 //! group; Pass 2 extends that memo.
 //!
 //! It depends only on `asap-types` (its input and output memo are in
-//! `asap_types::stages`). It depends on no other stage
+//! `asap_memo`). It depends on no other stage
 //! crate, and the planner facade calls it after Stage 0. It depends on no
 //! query-language frontend either; its tests build their input memo through
 //! `Memo::find_or_add_group` and `Memo::add_query`.
@@ -33,11 +33,11 @@ mod test_fixtures;
 #[cfg(test)]
 mod tests;
 
+use asap_memo::{CandidateError, Memo, MemoGroupError, MemoGroupId};
 use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::Schema;
 use asap_types::ir::{FreeVariableId, Operator, SchemaDerivationError, Slot};
-use asap_types::stages::{CandidateError, Memo, MemoGroupError, MemoGroupId};
 use asap_types::workload::{FreeVariableDomain, FreeVariableValue};
 use thiserror::Error;
 

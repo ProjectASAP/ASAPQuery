@@ -58,8 +58,8 @@ fn view_over_samples(family: FieldDataType, scan: usize) -> [PhysicalASAPDAGNode
     };
     [
         PhysicalASAPDAGNode {
-            lifetime: planner_types::stages::Lifetime::AcrossEvaluations(
-                planner_types::stages::StorageMedium::Memory,
+            lifetime: planner_types::plan::Lifetime::AcrossEvaluations(
+                planner_types::plan::StorageMedium::Memory,
             ),
             ..node(
                 0,
@@ -135,8 +135,8 @@ fn try_state_dag(
                 group_by: None,
             }),
             output_state: ExecutionDataState::INGESTION_SUMMARY,
-            lifetime: planner_types::stages::Lifetime::AcrossEvaluations(
-                planner_types::stages::StorageMedium::Memory,
+            lifetime: planner_types::plan::Lifetime::AcrossEvaluations(
+                planner_types::plan::StorageMedium::Memory,
             ),
             parameters: None,
             output_schema: logical_schema(family.clone()),
@@ -171,8 +171,8 @@ fn try_state_dag(
                 child: read_id,
             }),
             output_state: ExecutionDataState::INGESTION_SUMMARY,
-            lifetime: planner_types::stages::Lifetime::AcrossEvaluations(
-                planner_types::stages::StorageMedium::Memory,
+            lifetime: planner_types::plan::Lifetime::AcrossEvaluations(
+                planner_types::plan::StorageMedium::Memory,
             ),
             parameters: None,
             output_schema: logical_schema(target),

@@ -17,7 +17,7 @@ use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::StateColumnUpdater;
 use asap_executor::{Batch, BatchColumn, StateColumn};
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::summary_type::{SketchAlgorithm, SketchParams};
 use futures::{executor::block_on, StreamExt};
 use std::sync::Arc;

@@ -26,7 +26,7 @@ use super::{
 use std::collections::BTreeSet;
 
 use crate::accuracy::AccuracyMetric;
-use crate::ir::schema::FieldDataType;
+use crate::ir::schema::{DataType, FieldDataType};
 use crate::ir::FreeVariableId;
 pub use asap_sketchlib::{MergedError, StatisticKind};
 
@@ -359,6 +359,59 @@ impl SketchStatistic {
             Self::Sample => StatisticKind::Sample,
         }
     }
+
+    /// The type of the value a `SummaryEstimate` of this statistic reads
+    /// from a state, read as `read_as`: the one definition, which the IR's
+    /// output schema and the executor's evaluation both use. It depends on
+    /// the statistic, not on the summary type that answers it: a `Total` is
+    /// a count whether a Count-Min or a UnivMon answers it.
+    ///
+    /// Example: `PointCount` (a `Total`) is Int64 for `SELECT COUNT(*) FROM
+    /// t` ([`ReadoutValue::Column`]) and Float64 per series
+    /// ([`ReadoutValue::SeriesSample`]).
+    ///
+    /// A top-k reads rows, not one value: the IR's top-k schema types them,
+    /// and `Utf8` here is only the type of its item.
+    pub fn output_type(&self, read_as: ReadoutValue) -> DataType {
+        match self {
+            Self::Cardinality | Self::PointCount { .. } | Self::PartialKeySum { .. } => {
+                read_as.count_type()
+            }
+            Self::Quantile { .. }
+            | Self::FrequencyL2
+            | Self::FrequencyEntropy
+            | Self::Rank { .. }
+            | Self::GSum
+            | Self::Sample => DataType::Float64,
+            Self::TopK { .. } => DataType::Utf8,
+            Self::Membership { .. } => DataType::Bool,
+        }
+    }
+}
+
+/// What a summary readout's value becomes, which decides its type
+/// ([`SketchStatistic::output_type`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ReadoutValue {
+    /// A PromQL sample of one series: the readout of a per-entity build
+    /// (`Reduction::PerEntity`). PromQL has one number type, so a count is
+    /// Float64.
+    SeriesSample,
+    /// A column value: the readout of any other build (a SQL aggregate, or
+    /// a PromQL aggregation over series). A count is Int64.
+    Column,
+}
+
+impl ReadoutValue {
+    /// The type of a count (a `Total`, an item's frequency, a distinct
+    /// count, the values above a threshold) read as this value. A
+    /// `SummaryJoin`'s per-binding count is a `Column`'s.
+    pub fn count_type(self) -> DataType {
+        match self {
+            Self::SeriesSample => DataType::Float64,
+            Self::Column => DataType::Int64,
+        }
+    }
 }
 
 /// How the inputs of a merge must relate for the result to keep the
@@ -413,12 +466,17 @@ impl SummaryTypeCapability {
     /// `IncreaseAccumulator::merge_pair`); an instant rate reads the
     /// window's last two samples. Every other state merges its inputs in
     /// any order: a latest sample keeps the later one, and sums, counts,
-    /// means, minima, maxima and sketches commute. Such a state does not
-    /// merge across a time partition
-    /// ([`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)),
-    /// while its per-series states concatenate across a by-series one. The
-    /// exact accumulators that do are those that track a counter's increase
+    /// means, minima, maxima and sketches commute. The exact accumulators
+    /// that do are those that track a counter's increase
     /// ([`ExactKind::tracks_counter_increase`]).
+    ///
+    /// Such a state's inputs must not interleave in time: a counter state
+    /// merges across a by-time partition (a grouped counter build does not,
+    /// see
+    /// [`NotMergeableReason::OrderSensitive`](crate::ir::operator::mergeability::NotMergeableReason::OrderSensitive)),
+    /// and an instant rate, which has no merge, is `OrderSensitive` there.
+    /// [`PartitionKey::ByTime`](crate::ir::operator::mergeability::PartitionKey::ByTime)
+    /// says what such a partition holds and how late samples are guarded.
     pub fn needs_inputs_consecutive_in_time(summary_type: &FieldDataType) -> bool {
         match summary_type {
             FieldDataType::ExactAggregate(kind, _) => kind.tracks_counter_increase(),
@@ -439,7 +497,7 @@ impl SummaryTypeCapability {
     /// `asap_sketchlib`'s `experimental` algorithms are not listed: the
     /// planner does not build it with that feature, as `parameter_list`
     /// does not.
-    pub(crate) fn point_counts_may_flip_sign(summary_type: &FieldDataType) -> bool {
+    pub fn point_counts_may_flip_sign(summary_type: &FieldDataType) -> bool {
         use SketchAlgorithm as A;
         let FieldDataType::Sketch(algorithm) = summary_type else {
             return false;
@@ -691,6 +749,35 @@ mod tests {
     use super::*;
     use crate::ir::scalar::expr_ir::ColumnRef;
     use crate::summary_type::ExactParams;
+
+    // A count is Int64 in a column and Float64 as a series sample; every
+    // other statistic has one type either way.
+    #[test]
+    fn output_type_is_a_count_type_only_for_counts() {
+        use ReadoutValue::{Column, SeriesSample};
+        for count in [total(), item(), SketchStatistic::Cardinality] {
+            assert_eq!(count.output_type(Column), DataType::Int64, "{count:?}");
+            assert_eq!(count.output_type(SeriesSample), DataType::Float64);
+        }
+        let partial = SketchStatistic::PartialKeySum { keys: vec![] };
+        assert_eq!(partial.output_type(Column), DataType::Int64);
+        for (statistic, dtype) in [
+            (SketchStatistic::Quantile { q: 0.5 }, DataType::Float64),
+            (SketchStatistic::Rank { value: 1.0 }, DataType::Float64),
+            (SketchStatistic::FrequencyL2, DataType::Float64),
+            (SketchStatistic::FrequencyEntropy, DataType::Float64),
+            (SketchStatistic::GSum, DataType::Float64),
+            (SketchStatistic::Sample, DataType::Float64),
+            (SketchStatistic::TopK { k: 3 }, DataType::Utf8),
+            (
+                SketchStatistic::Membership { item: "a".into() },
+                DataType::Bool,
+            ),
+        ] {
+            assert_eq!(statistic.output_type(Column), dtype, "{statistic:?}");
+            assert_eq!(statistic.output_type(SeriesSample), dtype, "{statistic:?}");
+        }
+    }
 
     fn total() -> SketchStatistic {
         SketchStatistic::PointCount {

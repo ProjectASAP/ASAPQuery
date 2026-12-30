@@ -312,7 +312,21 @@ impl TryFrom<UncheckedOperator> for Operator {
                     merge
                 }
             }
-            Kind::Evaluation { state, query } => Operator::evaluation(input(0)?, state, query)?,
+            Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Exact(evaluation),
+                read_as: None,
+            } => Operator::exact_evaluation(input(0)?, state, evaluation)?,
+            Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Sketch(statistic),
+                read_as: Some(read_as),
+            } => Operator::sketch_evaluation(input(0)?, state, statistic, read_as)?,
+            Kind::Evaluation { .. } => {
+                return Err(invalid(
+                    "a sketch evaluation records what its value is read as, an exact one does not",
+                ))
+            }
             Kind::SummaryJoin {
                 state,
                 partition_keys,

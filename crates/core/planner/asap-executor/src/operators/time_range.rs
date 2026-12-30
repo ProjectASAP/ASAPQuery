@@ -514,7 +514,7 @@ mod tests {
     use crate::plan::PhysicalDAG;
     use crate::runtime::{Limits, Scope};
     use futures::executor::block_on;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
 
     const MINUTE_MS: i64 = 60_000;
 

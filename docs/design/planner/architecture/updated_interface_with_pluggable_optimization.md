@@ -226,7 +226,7 @@ pass no longer runs these steps; another pass need not run any of them.
 
 ```text
 asap-planner ──┬──> asap-frontend-{sql, promql, metricsql}
-               ├──> asap-stage0-memo ──> asap-types
+               ├──> asap-memo ──> asap-types
                ├──> asap-stage1-pass1-per-computation-candidates ──> asap-types, asap-accuracy
                ├──> asap-stage1-pass2-reuse-candidates ──> asap-types
                ├──> asap-stage2-physical-optimization ──> asap-types

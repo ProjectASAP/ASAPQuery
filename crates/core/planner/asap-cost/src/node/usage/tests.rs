@@ -2481,7 +2481,7 @@ fn ddsketch_assumed_facts_over_sources(
 /// not for a PromQL `value`. Undeclared, it keeps both stores.
 #[test]
 fn a_ddsketch_over_a_sql_column_declared_non_negative_keeps_one_store() {
-    use asap_types::stages::ValueSign;
+    use asap_types::plan::ValueSign;
     use asap_types::workload::SourceFacts;
     let table_scan = || {
         Payload::NonASAP(NonASAPOp::Scan {
@@ -2522,7 +2522,7 @@ fn a_ddsketch_over_a_sql_column_declared_non_negative_keeps_one_store() {
 #[test]
 fn a_ddsketch_over_a_filter_on_a_non_negative_scan_keeps_one_store() {
     use asap_types::ir::scalar::{Predicate, ScalarExpr, ScalarValue};
-    use asap_types::stages::ValueSign;
+    use asap_types::plan::ValueSign;
     use asap_types::workload::SourceFacts;
     let filter = || {
         Payload::NonASAP(NonASAPOp::Filter {
@@ -2556,7 +2556,7 @@ fn a_ddsketch_over_a_filter_on_a_non_negative_scan_keeps_one_store() {
 /// declaration it keeps one store.
 #[test]
 fn a_ddsketch_over_a_counter_declaring_its_value_unknown_keeps_both_stores() {
-    use asap_types::stages::ValueSign;
+    use asap_types::plan::ValueSign;
     use asap_types::workload::{PrometheusMetricType, SourceFacts};
     let counter = |column_signs| {
         declaring(
@@ -7802,7 +7802,7 @@ fn a_merge_of_a_chain_s_windows_reaches_at_most_the_groups_its_keys_take() {
 #[test]
 fn an_aggregate_kept_at_ingestion_folds_its_window_s_rows() {
     use asap_types::ir::operator::AggIntent;
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let settings = CostInputs::default();
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
         range: Slot::Value(Duration::from_secs(120)),
@@ -7851,7 +7851,7 @@ fn an_aggregate_kept_at_ingestion_folds_its_window_s_rows() {
 /// a plan, `execution_demand::computations`; here it is costed at 1.)
 #[test]
 fn a_state_refreshed_once_keeps_one_window() {
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let settings = CostInputs::default();
     let sum = FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum);
     let range = node(Payload::NonASAP(NonASAPOp::TimeRange {
@@ -7901,7 +7901,7 @@ fn a_state_refreshed_once_keeps_one_window() {
 /// on no fold of its own.
 #[test]
 fn a_finalized_accumulator_kept_at_ingestion_folds_its_state_s_rows() {
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let settings = CostInputs::default();
     let sum = FieldDataType::ExactAggregate(ExactKind::Sum, ExactParams::Sum);
     let state = PhysicalASAPDAGNode {

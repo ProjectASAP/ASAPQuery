@@ -5,15 +5,15 @@ use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::Slot;
 
+use asap_memo::{Memo, OriginOfCandidateForMemoGroup};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, OriginOfCandidateForMemoGroup};
 use asap_types::summary_type::{CounterReadout, ExactKind};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::range;
-use asap_types::test_support::memo_fixtures::{aggregate, state_grouped_by};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::range;
+use asap_memo::test_support::memo_fixtures::{aggregate, state_grouped_by};
 
 use super::instant;
 

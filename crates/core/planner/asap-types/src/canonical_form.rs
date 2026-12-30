@@ -4,7 +4,7 @@
 //!
 //! Memo hash-consing compares expressions by typed equality confirmed by
 //! equal canonical forms, and hashes their canonical forms
-//! (`stages::logical::memo::hash_consing`), with no text written: no
+//! (`asap_memo`'s hash consing), with no text written: no
 //! string escaping, no float formatting.
 //!
 //! # Equality policy

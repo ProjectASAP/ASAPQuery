@@ -1,8 +1,8 @@
 //! SQL → Pass 2's readout requirements, through production lowering.
 use crate::planning_common::{sql_pass2, sql_pass2_over};
+use asap_memo::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{CandidateForMemoGroupId, LogicalASAPMemoCandidates, MemoGroupId};
 use asap_types::summary_type::{SketchAlgorithm, SketchParams};
 use serde_json::json;
 

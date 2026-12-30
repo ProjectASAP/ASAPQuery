@@ -12,7 +12,7 @@ use planner_types::ir::scalar::ScalarValue;
 use planner_types::ir::schema::{DataType, Field, FieldDataType};
 use planner_types::ir::Predicate;
 use planner_types::ir::ScalarExpr;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 fn schema(width: usize) -> SchemaRef {

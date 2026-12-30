@@ -62,6 +62,10 @@ use asap_cost::{
     output_interval_ms, raw_data_cost_per_second, AnswerCache, CachedViewWindows, CostInputs,
     FreeVariableSelectionOfScan, NodeResourceUsageAndCost, ProducerOutput, RawRowsShortOfRange,
 };
+use asap_memo::{
+    queries_of_context, ExecutionContext, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalEdgeId,
+};
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::{NonASAPOp, Operator};
@@ -69,10 +73,7 @@ use asap_types::plan::materialized_view;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
-use asap_types::stages::{
-    queries_of_context, EvaluationGrid, ExecutionContext, Lifetime, Memo, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId, StorageMedium,
-};
+use asap_types::plan::{EvaluationGrid, Lifetime, PhysicalCandidateId, StorageMedium};
 use asap_types::workload::bounds::source_name;
 use asap_types::workload::{DataWorkload, FreeVariable, QueryWorkloadEntry};
 
@@ -1202,7 +1203,7 @@ pub(crate) fn execution_quantities(
 /// serves ([`context_executions_per_second`], which `plan_cost` uses too):
 /// in an evaluation context, for the queries on its grid whose walk over
 /// the memo reaches the execution's group in their evaluation context
-/// (`SelectableExecutions::readers_of`, [`asap_types::stages::query_reads`],
+/// (`SelectableExecutions::readers_of`, [`asap_memo::query_reads`],
 /// the walk `plan_cost` takes over the plan), at their evaluations; for
 /// the inputs of a `TimeShift` anchored with `@`, once per request of the
 /// queries on the shift's grid that reach the shift. The memo walk goes

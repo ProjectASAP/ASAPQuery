@@ -1,16 +1,16 @@
 use super::*;
 use crate::NoMeasuredGuarantees;
+use asap_memo::test_support::memo_builders::query;
+use asap_memo::test_support::memo_fixtures::scan;
+use asap_memo::{
+    CandidateForMemoGroup, LogicalRequirements, OriginOfCandidateForMemoGroup, RequiredAccuracy,
+};
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
-use asap_types::stages::{
-    CandidateForMemoGroup, LogicalRequirements, OriginOfCandidateForMemoGroup, RequiredAccuracy,
-    ValueSign,
-};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SummaryUpdate};
-use asap_types::test_support::memo_builders::query;
-use asap_types::test_support::memo_fixtures::scan;
 use asap_types::workload::DataWorkload;
 
 /// A bound equal to the limit up to floating-point noise meets it; a
@@ -111,10 +111,10 @@ fn a_distinct_count_readout_without_an_evaluable_guarantee_serves_no_query_with_
 /// below 50 (sizes 10 and 20, with each width and depth).
 #[test]
 fn a_heap_smaller_than_k_fails_the_topk_readouts_edge() {
-    use asap_types::test_support::memo_builders::{
+    use asap_memo::test_support::memo_builders::{
         estimate, group, own_candidate, scan_group, sketch_state, with_non_negative_values,
     };
-    use asap_types::test_support::memo_fixtures::range;
+    use asap_memo::test_support::memo_fixtures::range;
     // `x` non-negative: a Count-Min heap over weights not proven
     // non-negative lists no build (`listed_build_parameters`).
     let mut memo = Memo::new(&with_non_negative_values("x"));

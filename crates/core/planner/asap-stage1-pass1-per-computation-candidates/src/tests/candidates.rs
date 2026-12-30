@@ -1,14 +1,14 @@
 use super::{memo_printout, quantile, selector, sum, topk};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
+use asap_memo::test_support::memo_builders::{candidates_of, group, groups_where, query};
+use asap_memo::{LogicalRequirements, Memo};
 use asap_types::ir::operator::arguments::{Reduction, Source};
 use asap_types::ir::operator::{AggIntent, TimeFunc};
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{LogicalRequirements, Memo};
 use asap_types::summary_type::{ExactKind, SketchStatistic};
-use asap_types::test_support::memo_builders::{candidates_of, group, groups_where, query};
 use asap_types::workload::DataWorkload;
 
 /// Every group has its own expression as a candidate, with no θ: plain

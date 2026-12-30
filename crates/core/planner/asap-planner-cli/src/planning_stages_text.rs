@@ -37,17 +37,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use asap_cost::PlanCost;
+use asap_memo::{
+    AggregateCoverage, CandidateForMemoGroup, CandidateForMemoGroupId, ColumnLineage,
+    LogicalASAPMemoCandidates, LogicalEdge, Memo, MemoGroup, MemoGroupId,
+    PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalEdge, PruneReason, PrunedCandidate,
+    RequiredAccuracy, RootPruneReason,
+};
 use asap_types::ir::flat::flatten;
 use asap_types::ir::operator::Source;
 use asap_types::ir::QueryRoot;
 use asap_types::plan::materialized_view::{MaterializedView, ViewRetention};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::{
-    AggregateCoverage, CandidateForMemoGroup, CandidateForMemoGroupId, ColumnLineage,
-    EvaluationGrid, LogicalASAPMemoCandidates, LogicalEdge, Memo, MemoGroup, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalCandidateId, PhysicalEdge,
-    PhysicalProperties, PruneReason, PrunedCandidate, RequiredAccuracy, RootPruneReason,
-};
+use asap_types::plan::{EvaluationGrid, PhysicalCandidateId, PhysicalProperties};
 use asap_types::summary_type::SketchParams;
 
 use crate::candidate_labels::{operator_label, parameters_label};

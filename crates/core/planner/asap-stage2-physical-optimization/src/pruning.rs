@@ -2,10 +2,8 @@
 //! an input no buildable producer can supply, or one no query output reads.
 //! Both follow from the admissible edges alone; no cost is involved.
 
+use asap_memo::{producer_satisfies_physical_requirements, Memo, PhysicalCandidate, PruneReason};
 use asap_types::ir::properties::ExecutionTiming;
-use asap_types::stages::{
-    producer_satisfies_physical_requirements, Memo, PhysicalCandidate, PruneReason,
-};
 
 /// Why each of `alternatives` cannot be used, `None` for a usable one.
 /// `admissible_producer_alternatives_per_input[c][i]` lists the alternatives (by

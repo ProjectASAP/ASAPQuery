@@ -10,13 +10,14 @@
 use crate::node::analytical::AnalyticalCostError;
 use crate::plan::kept_results::computed_range;
 use crate::AnswerCache;
+use asap_memo::{queries_of_context, query_reads};
 use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::Operator;
 use asap_types::plan::materialized_view::IngestionRefresh;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::plan::time_window::TimeIndexedPlan;
-use asap_types::stages::{queries_of_context, query_reads, Lifetime};
+use asap_types::plan::Lifetime;
 use asap_types::workload::{
     exclusive_choice_fraction, greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry,
     RangeEvaluation, RepeatedDemand,
@@ -390,7 +391,7 @@ pub enum Consumer {
 
 /// The consumers of each node of `dag` not materialized across evaluations
 /// that any consumer reaches ([`computations`]): the queries
-/// ([`query_reads`](asap_types::stages::query_reads)) and the nodes materialized across evaluations whose
+/// ([`query_reads`](asap_memo::query_reads)) and the nodes materialized across evaluations whose
 /// walk down their inputs reaches it before meeting such a node, each
 /// once, sorted. A `OneEvaluation` node is computed within its consumers'
 /// context, so a walk goes through it.

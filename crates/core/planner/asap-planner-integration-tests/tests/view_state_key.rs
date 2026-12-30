@@ -19,7 +19,7 @@ use asap_types::plan::materialized_view::{
     MaterializedView, MaterializedViewRefresh, ViewStateKey, STATE_FORMAT_VERSION,
 };
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode, ViewCoverage};
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic, SummaryUpdate};
 
 const MINUTE_MS: u64 = 60_000;

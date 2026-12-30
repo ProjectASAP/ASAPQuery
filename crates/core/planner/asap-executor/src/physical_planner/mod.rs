@@ -2,7 +2,7 @@
 //! Compilation needs no readers; deployment resolves inputs after selection.
 //! A node without a native lowering fails compilation; the deployment runtime
 //! must execute it.
-use crate::operators::{RowWeight, SummaryEvaluation};
+use crate::operators::RowWeight;
 use crate::series_identity::SERIES_IDENTITY_COLUMN;
 use crate::summary_kernels::exact::ExactEvaluation;
 use crate::{
@@ -12,6 +12,7 @@ use crate::{
     Batch, Error,
 };
 use planner_types::ir::operator::asap::evaluated_rows_kind;
+use planner_types::ir::operator::input::OperatorInput;
 use planner_types::ir::operator::tumbling_window_chain::CoverLevel;
 use planner_types::ir::operator::{AggIntent, GroupKeys, Reduction as PlannerReduction};
 use planner_types::ir::scalar::{ColumnRef, CompareOpKind};
@@ -30,7 +31,7 @@ use planner_types::plan::time_window::{
 };
 use planner_types::plan::TimeWindow;
 use planner_types::summary_type::{
-    ExactKind, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
+    ExactKind, ReadoutValue, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
 };
 mod logical;
 use std::{
@@ -1170,8 +1171,17 @@ fn compile_internal(
                 physical_dag.add(id, inputs, operator.with_output_schema(output)?)?;
                 continue;
             }
-            let mut operator = compile_node(node, &schemas, over_relation)
-                .map_err(|error| invalid(format!("node {id}: {error}")))?;
+            // A sketch readout's type depends on the build it reads.
+            let mut operator = match restored[&id].asap() {
+                Some(ASAPOp::SummaryEstimate {
+                    summary_input,
+                    query,
+                }) if !matches!(query, SketchStatistic::TopK { .. }) => {
+                    compile_estimate(node, &schemas, summary_input.readout_value())
+                }
+                _ => compile_node(node, &schemas, over_relation),
+            }
+            .map_err(|error| invalid(format!("node {id}: {error}")))?;
             if operator.is_counter_evaluation() {
                 if let Some((offset, lookback, anchored_at_ms)) =
                     counter_window(id, &nodes, &dependencies)?
@@ -1368,6 +1378,36 @@ pub fn compile_node(
         .with_output_schema(Arc::new(node.output_schema.clone()))
 }
 
+/// Compile a `SummaryEstimate` of a sketch statistic other than top-k
+/// whose states are read as `read_as` (`OperatorInput::readout_value` of
+/// the IR node's summary input): its value is typed by the statistic's one
+/// definition (`SketchStatistic::output_type`), the type the Planner gave
+/// it.
+fn compile_estimate(
+    node: &PhysicalASAPDAGNode,
+    inputs: &[SchemaRef],
+    read_as: ReadoutValue,
+) -> Result<Operator, Error> {
+    let (Payload::ASAP(ASAPOp::SummaryEstimate { query, .. }), [input]) = (&node.payload, inputs)
+    else {
+        return Err(invalid(
+            "compile_estimate compiles a SummaryEstimate of one input",
+        ));
+    };
+    if matches!(query, SketchStatistic::TopK { .. }) {
+        return Err(invalid("a top-k estimate is compiled by compile_node"));
+    }
+    crate::summaries::capability::validate_schema(input)?;
+    // The evaluation's value replaces the state column in place.
+    Operator::sketch_evaluation(
+        input.clone(),
+        summary_column(input)?,
+        query.clone(),
+        read_as,
+    )?
+    .with_output_schema(Arc::new(node.output_schema.clone()))
+}
+
 /// `over_relation`: whether the node reads a SQL relation's rows (or
 /// states built from them), not a PromQL vector's.
 fn bind_operation(
@@ -1510,16 +1550,16 @@ fn bind_operation(
                 FieldDataType::ExactAggregate(kind, _) => *kind,
                 _ => return Err(invalid("exact finalization requires exact state")),
             };
-            let evaluation = Operator::evaluation(
+            let evaluation = Operator::exact_evaluation(
                 input.clone(),
                 state,
-                SummaryEvaluation::Exact(ExactEvaluation {
+                ExactEvaluation {
                     statistic,
                     counter_readout: *counter_readout,
                     lookback_ms: None,
                     offset_ms: 0,
                     anchored_at_ms: None,
-                }),
+                },
             )?;
             // A sum, min or max is Int64 where the Planner types it so (SQL
             // over an Int64 column), Float64 otherwise; the value replaces
@@ -1816,24 +1856,23 @@ fn bind_operation(
                     Arc::new(node.output_schema.clone()),
                 );
             }
-            let state = summary_column(input)?;
-            let evaluation = Operator::evaluation(
-                input.clone(),
-                state,
-                SummaryEvaluation::Sketch(query.clone()),
-            )?;
-            // A distinct count is Int64 where the Planner types it so (SQL
-            // `COUNT(DISTINCT)`), Float64 as a PromQL sample value. The
-            // evaluation's value replaces the state column in place, so the
-            // declared value is at the state's index.
-            let declared_whole = node.output_schema.fields.get(state).map(|f| &f.dtype)
-                == Some(&FieldDataType::Plain(DataType::Int64));
-            match query {
-                SketchStatistic::Cardinality if declared_whole => {
-                    evaluation.with_whole_distinct_count()
-                }
-                _ => Ok(evaluation),
+            // A readout typed alike whichever build it reads (a quantile, a
+            // norm, an entropy) needs no build; it is recorded as read into
+            // a column. A count's type depends on the build, which only
+            // `compile` reads, from the IR.
+            if query.output_type(ReadoutValue::Column)
+                != query.output_type(ReadoutValue::SeriesSample)
+            {
+                return Err(invalid(
+                    "a count's type depends on the build it reads: compile its plan with `compile`",
+                ));
             }
+            Operator::sketch_evaluation(
+                input.clone(),
+                summary_column(input)?,
+                query.clone(),
+                ReadoutValue::Column,
+            )
         }
         _ => Err(invalid(
             "physical operation has no native binding; the deployment runtime must execute it",

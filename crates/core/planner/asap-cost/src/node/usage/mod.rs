@@ -58,8 +58,8 @@ use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload as Payload,
 };
-use asap_types::stages::EvaluationGrid;
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::EvaluationGrid;
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{
     SamplingKind, SamplingParams, SketchParams, SketchStatistic, StatModelKind, StatModelParams,
     SummaryInputExpr, SummaryUpdate, WaveletKind, WaveletParams,

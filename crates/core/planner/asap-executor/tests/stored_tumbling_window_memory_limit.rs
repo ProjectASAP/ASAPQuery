@@ -12,7 +12,7 @@ use asap_executor::{Batch, BatchColumn};
 use asap_executor::{Error, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::Slot;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 const SERIES: u32 = 1_000;

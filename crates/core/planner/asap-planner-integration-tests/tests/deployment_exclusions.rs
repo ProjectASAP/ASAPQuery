@@ -7,24 +7,30 @@
 //! that pruned the same candidates in Stage 2 (a throwaway patch, since
 //! deleted); the counts of pruned candidates are the probe's.
 
+use asap_frontend_sil::parse_intents;
+use asap_memo::{PruneReason, SearchSpacePruning};
+use asap_planner::intent::{lower_intents_with_free_variables, IntentPlanningOptions};
 use asap_planner::{
-    CandidateExclusion, CounterSemanticsSupport, DeploymentCapabilities, ErrorSelectingPlan,
-    ExclusionSource, OperatorKind, PlanningModels, PlanningRun, RejectionCause, Selection,
-    SelectionError, SketchAlgorithm, SketchParameterRange, SketchParams, SummaryFamily,
+    optimize, CandidateExclusion, CounterSemanticsSupport, DeploymentCapabilities,
+    ErrorSelectingPlan, ExclusionSource, OperatorKind, OptimizationInput, PlanningModels,
+    PlanningRun, RejectionCause, Selection, SelectionError, SketchAlgorithm, SketchParameterRange,
+    SketchParams, SketchReadout, SqlCatalog, Stage1ToStage3Pass, StatisticKind, SummaryFamily,
 };
 use asap_planner_cli::planning_stages::{lower_promql_roots, run_stages_until, RunUntil};
+use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::deployment_capabilities::CandidateDescription;
 use asap_types::ir::flat::NodeId;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::properties::ExecutionTiming::{self, IngestionTime, QueryTime};
-use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode};
-use asap_types::stages::{PhysicalProperties, PruneReason, SearchSpacePruning};
+use asap_types::plan::PhysicalProperties;
 use asap_types::summary_type::ExactKind;
-use asap_types::workload::PlanningWorkload;
+use asap_types::workload::parsed_workload::ParsedWorkload;
+use asap_types::workload::{DataWorkload, PlanningWorkload};
 
 use crate::planning_common::cost_inputs_without_disk_cost;
 
@@ -183,18 +189,20 @@ fn pruned_by(run: &PlanningRun, source: ExclusionSource) -> usize {
 }
 
 /// `node` of `plan` as Stage 2 described its candidate: its payload,
-/// `parameters`, `output_state.timing` and `lifetime`, and for a
-/// `SummaryEstimate` the state field type of its input node's schema.
+/// `parameters`, `output_state.timing` and `lifetime`, and for a readout
+/// the state field type of the schema of the node it reads (a
+/// `SummaryEstimate`'s input, a `SummaryJoin`'s `inner`).
 fn description_of_plan_node<'a>(
     plan: &'a PhysicalASAPDAG,
     node: &'a PhysicalASAPDAGNode,
 ) -> CandidateDescription<'a, NodeId> {
     let read_summary_type = match &node.payload {
-        Operator::ASAP(ASAPOp::SummaryEstimate { summary_input, .. }) => plan
-            .nodes
-            .iter()
-            .find(|state| state.id == *summary_input)
-            .and_then(|state| state.output_schema.summary_state_type()),
+        Operator::ASAP(operator) => operator.read_state_and_statistic().and_then(|(input, _)| {
+            plan.nodes
+                .iter()
+                .find(|state| state.id == *input)
+                .and_then(|state| state.output_schema.summary_state_type())
+        }),
         _ => None,
     };
     CandidateDescription {
@@ -725,4 +733,121 @@ fn counter_semantics_a_target_lacks_rule_out_the_functions_that_need_them() {
     assert_excluded_by_deployment(&irate_without_resets, &["counter_resets_not_handled"]);
     let rate_without_resets = planned(&rate, &without(false, true));
     assert_excluded_by_deployment(&rate_without_resets, &["counter_resets_not_handled"]);
+}
+
+// ---------------------------------------------------------------------------
+// Readouts.
+
+/// `count(*) … WHERE host = $H` (`$H` bound by the asker, one row) under
+/// an absolute stream-L1 error target, lowered over `auth` arriving and planned over
+/// it at rest, asked every 10 s (as the planner's own per-binding readout
+/// test plans it),
+/// with the exact counts,
+/// the key-selection merge and a count over the bound rows excluded,
+/// plans a per-binding readout: a `SummaryJoin` reading `ItemFrequency`
+/// from a Count-Min over `host`. Described as Stage 2 describes it, that
+/// node reads a Count-Min, so a Count-Min `ItemFrequency` readout
+/// exclusion matches it and a KLL `Rank` one does not.
+#[tokio::test]
+async fn a_readout_exclusion_matches_a_planned_summary_join() {
+    let intents = parse_intents(
+        "INTENT triage EVERY 10s;
+        q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H
+            AND ts > $now - INTERVAL '10 minutes' REQUIRE ERROR abs <= 0.01 DELTA 0.05;",
+    )
+    .unwrap();
+    let auth = Schema::with_time_index(
+        vec![
+            Field::plain("ts", DataType::Timestamp, false),
+            Field::plain("host", DataType::Utf8, false),
+            Field::plain("user", DataType::Utf8, false),
+        ],
+        0,
+        vec![],
+    );
+    let auth_data = |arrival: serde_json::Value, rows_held: u64| -> DataWorkload {
+        serde_json::from_value(serde_json::json!({
+            "arrival": arrival,
+            "sources": {"auth": {"distinct_values_per_label": {"host": 300, "user": 1000}, "rows_held": rows_held}},
+        }))
+        .unwrap()
+    };
+    let lowered = lower_intents_with_free_variables(
+        &intents,
+        &SqlCatalog::new().with_table("auth", auth),
+        &auth_data(
+            serde_json::json!({"ingesting": {"rows_per_second": 1000.0}}),
+            100_000_000,
+        ),
+        &IntentPlanningOptions::default(),
+    )
+    .await
+    .unwrap()
+    .parsed;
+    // Asked every 10 s, predictably, within an absolute stream-L1 error, as
+    // the planner's test plans it.
+    let mut query_workload = serde_json::to_value(lowered.query_workload()).unwrap();
+    for entry in query_workload["repeating_queries"].as_array_mut().unwrap() {
+        entry["demand"] =
+            serde_json::json!({"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}});
+        entry["predictability"] = serde_json::json!({"predictable": {"known_at": null}});
+        entry["requirements"]["accuracy"] = serde_json::to_value(
+            AccuracyTarget::max_error(0.01)
+                .failure_probability(0.05)
+                .accuracy_metric(AccuracyMetric::ABSOLUTE_STREAM_L1),
+        )
+        .unwrap();
+    }
+    let at_rest = ParsedWorkload::from_roots(
+        PlanningWorkload {
+            query_workload: serde_json::from_value(query_workload).unwrap(),
+            data_workload: Some(auth_data(serde_json::json!("at_rest"), 1000)),
+        },
+        lowered.roots(),
+    )
+    .unwrap();
+    let capabilities = excluding(
+        serde_json::from_value(serde_json::json!([
+            {"summary_family": {"exact": "Count"}},
+            {"operator": "SummaryMerge"},
+            {"aggregate_measure": "count"},
+        ]))
+        .unwrap(),
+    );
+    let plan = &optimize(
+        &Stage1ToStage3Pass,
+        OptimizationInput::new(
+            &at_rest,
+            PlanningModels::builtin().with_deployment_capabilities(&capabilities),
+        ),
+    )
+    .expect("a per-binding readout plans")
+    .plan;
+    let join = plan
+        .nodes
+        .iter()
+        .find(|node| matches!(node.payload, Operator::ASAP(ASAPOp::SummaryJoin { .. })))
+        .unwrap_or_else(|| panic!("a per-binding readout: {plan:#?}"));
+    assert_eq!(
+        description_of_plan_node(plan, join).read_summary_type,
+        Some(&FieldDataType::Sketch(SketchAlgorithm::CountMinSketch))
+    );
+    let readout = |summary_type, statistic| CandidateExclusion {
+        readout: Some(SketchReadout {
+            summary_type,
+            statistic,
+        }),
+        ..Default::default()
+    };
+    assert!(some_node_matches(
+        plan,
+        &readout(
+            SketchAlgorithm::CountMinSketch,
+            StatisticKind::ItemFrequency
+        )
+    ));
+    assert!(!some_node_matches(
+        plan,
+        &readout(SketchAlgorithm::KLL, StatisticKind::Rank)
+    ));
 }

@@ -2,10 +2,10 @@
 //! constraints that narrow the wider member's selection to the narrower
 //! one's, as a predicate over a result's columns.
 
+use asap_memo::{ColumnLineage, MemoGroupId};
 use asap_types::ir::operator::arguments::SourceColumn;
 use asap_types::ir::properties::selection::Constraint;
 use asap_types::ir::scalar::{CompareOpKind, ExprSemantics, Predicate, ScalarExpr, ScalarValue};
-use asap_types::stages::{ColumnLineage, MemoGroupId};
 
 use super::member::{column_of, Member};
 

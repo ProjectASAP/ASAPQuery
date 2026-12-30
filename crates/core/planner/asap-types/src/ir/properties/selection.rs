@@ -1,5 +1,5 @@
 //! The selection algebra of aggregate coverage (a memo group's coverage
-//! `selection`, in `crate::stages`): which output rows of a computation a
+//! `selection`, in `asap-memo`): which output rows of a computation a
 //! state took, as a union of boxes ([`SelectionBox`]), each a
 //! [`Constraint`] per column, named by its source column ([`SourceColumn`]):
 //! value sets and intervals,
@@ -387,7 +387,7 @@ fn tighter(
 impl Constraint {
     /// The conjunction of two constraints on one column, when it is again a
     /// single constraint.
-    pub(crate) fn intersect(&self, other: &Self) -> Option<Self> {
+    pub fn intersect(&self, other: &Self) -> Option<Self> {
         use Constraint::*;
         Some(match (self, other) {
             (In(a), In(b)) => In(filter_values(a, b, true)?),
@@ -420,7 +420,7 @@ impl Constraint {
     }
 
     /// Whether no value satisfies both; `false` when unsure.
-    pub(crate) fn disjoint(&self, other: &Self) -> bool {
+    pub fn disjoint(&self, other: &Self) -> bool {
         use Constraint::*;
         match (self, other) {
             (In(a), In(b)) => a.iter().all(|v| among(v, b) == Some(false)),
@@ -444,7 +444,8 @@ impl Constraint {
 }
 
 impl SelectionBox {
-    #[cfg(any(test, feature = "test-support"))]
+    /// The box of the per-column constraints `columns`; the memo builds
+    /// coverage selections with it.
     pub fn new(columns: BTreeMap<SourceColumn, Constraint>) -> Self {
         Self { columns }
     }
@@ -456,7 +457,7 @@ impl SelectionBox {
 
     /// Whether no row lies in both boxes: some column is restricted by both
     /// and the restrictions are disjoint.
-    pub(crate) fn disjoint(&self, other: &Self) -> bool {
+    pub fn disjoint(&self, other: &Self) -> bool {
         self.columns
             .iter()
             .any(|(column, a)| other.columns.get(column).is_some_and(|b| a.disjoint(b)))
@@ -466,7 +467,7 @@ impl SelectionBox {
 /// Join boxes that differ only in one column whose union is again one
 /// constraint: touching value ranges, or the values of one `In` column.
 /// Gaps stay separate boxes.
-pub(crate) fn union(mut boxes: Vec<SelectionBox>) -> Vec<SelectionBox> {
+pub fn union(mut boxes: Vec<SelectionBox>) -> Vec<SelectionBox> {
     let mut i = 0;
     while i < boxes.len() {
         let joined = (i + 1..boxes.len()).find_map(|j| join(&boxes[i], &boxes[j]).map(|b| (j, b)));

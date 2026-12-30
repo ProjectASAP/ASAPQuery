@@ -1,13 +1,13 @@
 use super::*;
+use asap_memo::test_support::memo_fixtures::{
+    aggregate, arithmetic, compare, readout, scan, set_operator,
+};
 use asap_types::ir::operator::arguments::{PromQLVectorSetOpKind, Reduction};
 use asap_types::ir::scalar::CompareOpKind;
 use asap_types::ir::schema::{DataType, PROMQL_SERIES_IDENTITY};
 use asap_types::ir::{ExprSemantics, Predicate, ProjectItem};
-use asap_types::stages::ValueSign;
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
-use asap_types::test_support::memo_fixtures::{
-    aggregate, arithmetic, compare, readout, scan, set_operator,
-};
 use asap_types::workload::{DataWorkload, SourceFacts};
 use std::collections::BTreeMap;
 
@@ -501,7 +501,7 @@ fn a_limit_keeps_its_inputs_error_and_chooses_its_values_by_estimate() {
             filter: None,
         }))
         .unwrap();
-    let readout = asap_types::test_support::memo_builders::group(
+    let readout = asap_memo::test_support::memo_builders::group(
         &mut memo,
         readout(SketchStatistic::Quantile { q: 0.9 }, state),
     );
@@ -518,7 +518,7 @@ fn a_limit_keeps_its_inputs_error_and_chooses_its_values_by_estimate() {
             "{metric:?}"
         );
     }
-    let limit = asap_types::test_support::memo_builders::group(&mut memo, limit);
+    let limit = asap_memo::test_support::memo_builders::group(&mut memo, limit);
     let order = memo.topological_order().unwrap();
     let chosen = crate::estimate_dependence::values_chosen_by_estimate(&memo, &order);
     assert!(chosen[limit.0 as usize]);
