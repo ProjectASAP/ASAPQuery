@@ -213,6 +213,10 @@ enum ShardMessage {
         windows: Vec<ClosedWindow>,
         through: Vec<Option<i64>>,
     },
+    /// The coordinator has stopped: exit. Sent rather than left to the
+    /// channel closing, as every [`InstalledPrecompute`] handle holds a
+    /// sender to each shard.
+    Stop,
 }
 
 /// What the precompute committer does next, in the order the windows
@@ -269,7 +273,7 @@ pub enum IngestError {
     /// The ingest thread has stopped; no sample will be ingested again.
     #[error("the engine has stopped")]
     Stopped,
-    /// [`InstalledPrecompute::stop`] was called: the data plane is shutting
+    /// [`EngineThreads::stop`] was called: the data plane is shutting
     /// down; retry against the restarted one.
     #[error("the data plane is shutting down")]
     ShuttingDown,
@@ -299,7 +303,7 @@ struct Shared {
     /// False once the ingest or precompute thread has exited, for any
     /// reason.
     running: Arc<AtomicBool>,
-    /// True once [`InstalledPrecompute::stop`] is called: writes are
+    /// True once [`EngineThreads::stop`] is called: writes are
     /// refused from then on, while the threads finish.
     stopping: AtomicBool,
     /// The ingestion counters: samples and skipped windows as of the last
@@ -320,6 +324,11 @@ struct Shared {
     /// ([`InstalledPrecompute::set_routing_delay_after_flush`]).
     #[cfg(feature = "test-support")]
     routing_delay_after_flush_ms: AtomicU64,
+    /// For unit tests: how long, in ms, each of this engine's thread guards
+    /// waits before it clears the running flag, so an exit reported before
+    /// the flag clears would be seen.
+    #[cfg(test)]
+    guard_drop_delay_ms: Arc<AtomicU64>,
     /// Raw samples sent to the `raw-compress` thread and not yet encoded:
     /// past [`RAW_COMPRESS_QUEUE_SAMPLES`], shards encode their panes
     /// themselves, so a thread that falls behind bounds the panes waiting
@@ -327,12 +336,48 @@ struct Shared {
     raw_compress_queued: AtomicUsize,
 }
 
-/// Marks the engine stopped when its thread exits, panics included.
-struct RunningGuard(Arc<AtomicBool>);
+/// Marks the engine stopped when its thread exits, panics included; the
+/// precompute thread's guard then also reports a clean exit
+/// ([`Self::exited_cleanly`]). Both happen in this one drop, the flag
+/// first, so whoever gets the report (`EngineThreads::stop_and_wait`)
+/// finds the engine not running.
+struct RunningGuard {
+    running: Arc<AtomicBool>,
+    /// Sent `()` after `running` clears, when set.
+    exited: Option<Sender<()>>,
+    /// For unit tests: [`Shared::guard_drop_delay_ms`].
+    #[cfg(test)]
+    drop_delay_ms: Arc<AtomicU64>,
+}
+
+impl RunningGuard {
+    /// A guard of `shared`'s running flag.
+    fn new(shared: &Shared) -> Self {
+        Self {
+            running: shared.running.clone(),
+            exited: None,
+            #[cfg(test)]
+            drop_delay_ms: shared.guard_drop_delay_ms.clone(),
+        }
+    }
+
+    /// Reports on `exited` that the thread exited cleanly, once the drop
+    /// has cleared the running flag.
+    fn exited_cleanly(&mut self, exited: Sender<()>) {
+        self.exited = Some(exited);
+    }
+}
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        #[cfg(test)]
+        std::thread::sleep(std::time::Duration::from_millis(
+            self.drop_delay_ms.load(Ordering::SeqCst),
+        ));
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(exited) = self.exited.take() {
+            let _ = exited.send(());
+        }
     }
 }
 
@@ -405,14 +450,15 @@ impl IngestEngine {
         }
     }
 
-    /// The threads running the installed plan; `None` before the install.
+    /// A handle to the threads running the installed plan; `None` before
+    /// the install. The threads' owner is what [`Self::install`] returned.
     pub fn installed(&self) -> Option<&InstalledPrecompute> {
         self.installed.get()
     }
 
     /// Compiles `installed`'s ingestion and starts its threads, as its
     /// parallelism plan says.
-    fn start(&self, installed: &InstalledPlan) -> anyhow::Result<InstalledPrecompute> {
+    fn start(&self, installed: &InstalledPlan) -> anyhow::Result<EngineThreads> {
         let (plan, parallelism) = (&installed.plan, &installed.parallelism.ingest);
         if let Some(collector_plan) = &self.options.collector.plan_id {
             let installed = plan.dag.plan_id();
@@ -465,26 +511,119 @@ impl IngestEngine {
     }
 
     /// Compiles `plan`'s ingestion, reads the signs its data workload
-    /// declares, and starts its threads. v1 installs one plan: a second is
-    /// refused and the first keeps running.
-    pub fn install(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
+    /// declares, and starts its threads, returning their owner, which stops
+    /// them when dropped. v1 installs one plan: a second is refused and the
+    /// first keeps running.
+    pub fn install(&self, plan: &InstalledPlan) -> Result<EngineThreads, InstallError> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         if self.installed().is_some() {
             return Err(InstallError::new(
                 "the precompute engine has a plan installed and installs one plan",
             ));
         }
-        let installed = self
+        let threads = self
             .start(plan)
             .map_err(|error| InstallError::new(format!("{error:#}")))?;
-        let _ = self.installed.set(installed);
-        Ok(())
+        let _ = self.installed.set(threads.handle().clone());
+        Ok(threads)
     }
 }
 
-/// The threads running the installed plan: the `ingest-N` shards, the
-/// `ingest` coordinator, the precompute pool and committer, and (with
-/// persisted views) the `persist-N` threads and the `view-cache` monitor.
+/// The owner of the threads running the installed plan (the ingest
+/// coordinator and shards, `raw-compress`, the precompute pool and
+/// committer, and with persisted views the persist threads and the
+/// view-cache monitor): exactly one per install, returned by
+/// [`IngestEngine::install`], and not `Clone`. The threads cannot exit on
+/// their own (the `ingest` coordinator and its shards hold each other's
+/// senders), so the owner stops them: dropped, it stops them without
+/// waiting ([`Self::stop`]); [`Self::stop_and_wait`] also waits until
+/// nothing writes the view directory any more. Everything else gets an [`InstalledPrecompute`]
+/// handle ([`Self::handle`]), which sends work but cannot stop the threads
+/// or keep them running.
+///
+/// Only the owner stops the threads; a handle cannot:
+///
+/// ```compile_fail,E0624
+/// fn stop(handle: &asap_ingest_engine::InstalledPrecompute) {
+///     handle.stop();
+/// }
+/// ```
+///
+/// and there is one owner:
+///
+/// ```compile_fail,E0599
+/// use asap_ingest_engine::EngineThreads;
+/// fn second_owner(threads: EngineThreads) -> (EngineThreads, EngineThreads) {
+///     (threads.clone(), threads)
+/// }
+/// ```
+#[must_use = "dropping the owner stops the engine's threads at once"]
+pub struct EngineThreads {
+    handle: InstalledPrecompute,
+    /// Gets `()` when the precompute thread exits having committed every
+    /// window queued and the persist threads wrote and synced each; is
+    /// disconnected without it when the thread failed or panicked. In a
+    /// mutex only so that the owner is `Sync`, as the data plane holding it
+    /// is shared by reference across threads.
+    precompute_exited: Mutex<Receiver<()>>,
+}
+
+impl EngineThreads {
+    /// A handle to the threads, for the routes and tasks that send them
+    /// work.
+    pub fn handle(&self) -> &InstalledPrecompute {
+        &self.handle
+    }
+
+    /// Stops the threads without waiting for them: samples, collector
+    /// states and barriers are refused with [`IngestError::ShuttingDown`]
+    /// from now on; the ingest thread stops after the commands queued
+    /// before, and the precompute thread once it has committed the windows
+    /// queued before and the persist threads have written and synced them.
+    /// Samples of windows still open are lost: raw samples are not
+    /// persisted. A second call does nothing more.
+    pub fn stop(&self) {
+        self.handle.stop();
+    }
+
+    /// Stops the threads ([`Self::stop`]) and waits up to `timeout` for the
+    /// precompute committer to exit, which it does after committing every
+    /// window queued and after the persist threads have written and synced
+    /// each, then exited ([`asap_storage_engine::PersistPool::finish`]). True
+    /// then: the persist threads' files are closed and nothing writes the
+    /// view directory any more, so it may be removed or reopened. False on
+    /// timeout, or when a thread failed (a write or sync error, a panic).
+    ///
+    /// It does not wait for every thread: the ingest coordinator, the
+    /// shards, `raw-compress`, the precompute workers and the view-cache
+    /// monitor exit on their own shortly after (none of them writes the
+    /// view directory). It takes the owner, so it runs once.
+    pub fn stop_and_wait(self, timeout: std::time::Duration) -> bool {
+        self.handle.stop();
+        let exited = self
+            .precompute_exited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        exited.recv_timeout(timeout).is_ok()
+    }
+}
+
+impl Drop for EngineThreads {
+    /// Stops the threads ([`Self::stop`]) without waiting: dropping may run
+    /// on a thread that serves requests, which must not wait behind the
+    /// persist backlog.
+    fn drop(&mut self) {
+        self.handle.stop();
+    }
+}
+
+/// A handle to the threads running the installed plan: the `ingest-N`
+/// shards, the `ingest` coordinator, the precompute pool and committer,
+/// and (with persisted views) the `persist-N` threads and the `view-cache`
+/// monitor. It sends them work; only their owner,
+/// [`EngineThreads`], stops them, and a handle does not keep them
+/// running: once the owner is gone, writes are refused with
+/// [`IngestError::ShuttingDown`].
 #[derive(Clone)]
 pub struct InstalledPrecompute {
     commands: Sender<Command>,
@@ -499,10 +638,6 @@ pub struct InstalledPrecompute {
     collector: Arc<CollectorViews>,
     /// The metric signs samples are checked against at ingest.
     declared_signs: Arc<DeclaredSigns>,
-    /// Gets `()` when the precompute thread exits having committed every
-    /// window queued and the persist threads wrote and synced each; is
-    /// disconnected without it when the thread failed or panicked.
-    precompute_exited: Arc<Mutex<Receiver<()>>>,
 }
 
 impl InstalledPrecompute {
@@ -545,7 +680,7 @@ impl InstalledPrecompute {
         options: &IngestOptions,
         raw_writer: RawWriter,
         view_writer: ViewWriter,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<EngineThreads> {
         let precompute = Arc::new(precompute);
         // The tasks the shards build as samples arrive. A dry run checks
         // each: the plan is refused if one would not get exactly its
@@ -647,6 +782,8 @@ impl InstalledPrecompute {
             raw_compress_queued: AtomicUsize::new(0),
             #[cfg(feature = "test-support")]
             routing_delay_after_flush_ms: AtomicU64::new(0),
+            #[cfg(test)]
+            guard_drop_delay_ms: Arc::default(),
         });
         let (commands, command_receiver) = channel();
         let (jobs, job_receiver) = sync_channel(options.max_precompute_backlog.max(1));
@@ -664,7 +801,7 @@ impl InstalledPrecompute {
             let to_compress = to_compress.clone();
             let (coordinator, raw_data) = (commands.clone(), raw_data.clone());
             let shard_shared = shared.clone();
-            let guard = RunningGuard(running.clone());
+            let guard = RunningGuard::new(&shared);
             let delay = std::time::Duration::from_millis(if index == 0 {
                 0
             } else {
@@ -719,7 +856,7 @@ impl InstalledPrecompute {
                     }
                 }
             })?;
-        let ingest_guard = RunningGuard(running.clone());
+        let ingest_guard = RunningGuard::new(&shared);
         let ingest_shared = shared.clone();
         let coordinator_shards = shards.clone();
         let collector = Arc::new(collector);
@@ -765,10 +902,10 @@ impl InstalledPrecompute {
                 panic_in_combine_of_window_end_ms: options.panic_in_combine_of_window_end_ms,
                 collector: collector.clone(),
             },
-            RunningGuard(running),
+            RunningGuard::new(&shared),
             &shared,
         )?;
-        Ok(Self {
+        let handle = Self {
             commands,
             shards,
             shared,
@@ -776,7 +913,10 @@ impl InstalledPrecompute {
             max_precompute_backlog: options.max_precompute_backlog as u64,
             collector,
             declared_signs: Arc::new(declared_signs),
-            precompute_exited: Arc::new(Mutex::new(precompute_exited)),
+        };
+        Ok(EngineThreads {
+            handle,
+            precompute_exited: Mutex::new(precompute_exited),
         })
     }
 
@@ -787,7 +927,7 @@ impl InstalledPrecompute {
     /// committed (and written, with persisted views). `ViewIdentity` when a
     /// metric does not parse, before anything else; `Busy` while the
     /// precompute backlog is full; `Stopped` when the engine has exited;
-    /// `ShuttingDown` once [`Self::stop`] was called.
+    /// `ShuttingDown` once [`EngineThreads::stop`] was called.
     pub async fn ingest_collector_states(
         &self,
         metrics: Vec<CollectorViewMetric<&'static Series>>,
@@ -826,7 +966,7 @@ impl InstalledPrecompute {
     /// queues have the others, with the refused ones, if any. `Busy` when
     /// a queue would hold more than `max_queued_samples` (back-pressure:
     /// nothing is queued, so a retry duplicates nothing); `Stopped` when
-    /// the engine has exited; `ShuttingDown` once [`Self::stop`] was
+    /// the engine has exited; `ShuttingDown` once [`EngineThreads::stop`] was
     /// called.
     pub fn try_ingest(
         &self,
@@ -923,7 +1063,7 @@ impl InstalledPrecompute {
     }
 
     /// Whether samples, collector states and barriers are taken:
-    /// `ShuttingDown` once [`Self::stop`] was called (its threads then
+    /// `ShuttingDown` once [`EngineThreads::stop`] was called (its threads then
     /// exit too), else `Stopped` once a thread has exited.
     fn check_takes_writes(&self) -> Result<(), IngestError> {
         if self.shared.stopping.load(Ordering::SeqCst) {
@@ -936,7 +1076,7 @@ impl InstalledPrecompute {
     }
 
     /// Why a request the engine's threads did not answer failed:
-    /// `ShuttingDown` after [`Self::stop`], else `Stopped`.
+    /// `ShuttingDown` after [`EngineThreads::stop`], else `Stopped`.
     fn stopped_error(&self) -> IngestError {
         if self.shared.stopping.load(Ordering::SeqCst) {
             IngestError::ShuttingDown
@@ -974,14 +1114,9 @@ impl InstalledPrecompute {
         done.await.map_err(|_| self.stopped_error())
     }
 
-    /// Stops the engine: samples, collector states and barriers are
-    /// refused with [`IngestError::ShuttingDown`] from now on; the ingest thread
-    /// stops after the commands queued before, and the precompute thread
-    /// once it has committed the windows queued before and the persist
-    /// threads have written and synced them ([`Self::wait_stopped`]).
-    /// Samples of windows still open are lost: raw samples are not
-    /// persisted.
-    pub fn stop(&self) {
+    /// Stops the threads; only their owner calls it
+    /// ([`EngineThreads::stop`]).
+    fn stop(&self) {
         {
             // Under the lock `queue` sends under, so no request is
             // admitted after this.
@@ -995,21 +1130,8 @@ impl InstalledPrecompute {
         let _ = self.commands.send(Command::Stop);
     }
 
-    /// Waits up to `timeout`, after [`Self::stop`], for the precompute
-    /// thread to exit. True when it exited having committed every window
-    /// queued and the persist threads wrote and synced each; false on
-    /// timeout, or when a thread failed (a write or sync error, a panic).
-    /// Call it once: a second call finds the thread gone and says false.
-    pub fn wait_stopped(&self, timeout: std::time::Duration) -> bool {
-        let exited = self
-            .precompute_exited
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        exited.recv_timeout(timeout).is_ok()
-    }
-
     /// For tests: marks the engine's threads exited, as a panic would,
-    /// without [`Self::stop`].
+    /// without a stop.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn mark_exited(&self) {
@@ -1190,6 +1312,7 @@ fn serve_shard(
                 }
                 std::mem::take(&mut held)
             }
+            ShardMessage::Stop => break,
             ShardMessage::Flush => {
                 // The raw data travels only with a flush, which a window
                 // closing reads; the coordinator lets it go after its pass,
@@ -1666,6 +1789,10 @@ fn serve_ingest(
             }
         }
     }
+    // The shards run the messages queued before this, then exit.
+    for shard in &shards {
+        let _ = shard.send(ShardMessage::Stop);
+    }
     tracing::warn!("ingest stopped");
 }
 
@@ -1929,7 +2056,7 @@ fn spawn_precompute(
     std::thread::Builder::new()
         .name("precompute".into())
         .spawn(move || {
-            let _guard = guard;
+            let mut guard = guard;
             let _closing = ClosesSlots(slots.clone());
             let committed = serve_precompute(
                 &precompute,
@@ -1943,7 +2070,7 @@ fn spawn_precompute(
             );
             let written = persist.is_none_or(PersistPool::finish);
             if committed && written {
-                let _ = exiting.send(());
+                guard.exited_cleanly(exiting);
             }
         })?;
     Ok(exited)
@@ -3091,7 +3218,11 @@ mod tests {
     #[test]
     fn running_guard_clears_on_panic() {
         let running = Arc::new(AtomicBool::new(true));
-        let guard = RunningGuard(running.clone());
+        let guard = RunningGuard {
+            running: running.clone(),
+            exited: None,
+            drop_delay_ms: Arc::default(),
+        };
         let thread = std::thread::spawn(move || {
             let _guard = guard;
             panic!("engine bug");
@@ -3280,24 +3411,95 @@ mod tests {
         assert_eq!(repaired.late.keys().copied().collect::<Vec<_>>(), [window]);
     }
 
-    /// The plan installs once; samples after it are ingested; `stop` stops
-    /// the engine.
+    /// The plan installs once; samples after it are ingested; the owner
+    /// the install returned stops the engine and waits for it.
     #[tokio::test]
     async fn the_ingest_engine_installs_once_and_ingests_after_it() {
         let engine = engine();
         assert!(engine.installed().is_none());
         let installed =
             |id| installed_plan(id, one_query_plan("sum_over_time(data[10s])", false), false);
-        assert_eq!(engine.install(&installed(1)), Ok(()));
+        let threads = engine.install(&installed(1)).unwrap();
         assert!(engine.install(&installed(2)).is_err());
         let running = engine.installed().unwrap();
         assert_eq!(running.try_ingest(samples(20)), Ok(None));
         running.advance_watermark(20_000).await.unwrap();
         assert_eq!(running.stats().samples_accepted, 20);
         assert!(running.stats().windows_refreshed > 0);
-        running.stop();
-        assert!(running.wait_stopped(std::time::Duration::from_secs(10)));
+        assert!(threads.stop_and_wait(std::time::Duration::from_secs(10)));
         assert!(!running.is_running());
+    }
+
+    /// A clean stop is reported only after the running flag clears: right
+    /// after `stop_and_wait` returns true, `is_running` is false, even when
+    /// every engine thread's guard waits 300 ms before it clears the flag.
+    /// (The report used to be sent before the guards cleared the flag, so
+    /// the check right after could see the engine running; the wait makes
+    /// that window wide enough to fail every time.)
+    #[tokio::test]
+    async fn is_running_is_false_once_stop_and_wait_returns() {
+        let engine = engine();
+        let installed = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), false);
+        let threads = engine.install(&installed).unwrap();
+        let running = threads.handle().clone();
+        assert_eq!(running.try_ingest(samples(20)), Ok(None));
+        running.advance_watermark(20_000).await.unwrap();
+        running
+            .shared
+            .guard_drop_delay_ms
+            .store(300, Ordering::SeqCst);
+        assert!(threads.stop_and_wait(std::time::Duration::from_secs(10)));
+        assert!(!running.is_running());
+    }
+
+    /// A guard told of a clean exit clears the running flag before it
+    /// reports the exit.
+    #[test]
+    fn running_guard_clears_the_flag_before_reporting_the_exit() {
+        let running = Arc::new(AtomicBool::new(true));
+        let (exiting, exited) = channel::<()>();
+        let mut guard = RunningGuard {
+            running: running.clone(),
+            exited: None,
+            drop_delay_ms: Arc::default(),
+        };
+        guard.exited_cleanly(exiting);
+        let seen = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                exited.recv().unwrap();
+                running.load(Ordering::SeqCst)
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            running.load(Ordering::SeqCst),
+            "not reported before the drop"
+        );
+        drop(guard);
+        assert!(!seen.join().unwrap(), "the exit was reported while running");
+    }
+
+    /// Dropping the owner stops the threads while handles to them are still
+    /// held: a handle neither keeps them running nor stops them; once the
+    /// owner is gone it is refused with `ShuttingDown`.
+    #[tokio::test]
+    async fn dropping_the_owner_stops_the_threads_while_handles_live() {
+        let engine = engine();
+        let installed = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), false);
+        let threads = engine.install(&installed).unwrap();
+        let handle = threads.handle().clone();
+        assert_eq!(handle.try_ingest(samples(1)), Ok(None));
+        drop(threads);
+        assert_eq!(
+            handle.try_ingest(samples(1)),
+            Err(IngestError::ShuttingDown)
+        );
+        let stopped = Instant::now();
+        while handle.is_running() {
+            assert!(stopped.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// Writes to an engine whose threads exited without a stop (a panic)
@@ -3308,7 +3510,7 @@ mod tests {
     async fn an_exited_engine_refuses_writes_as_stopped_and_a_stopped_one_as_shutting_down() {
         let engine = engine();
         let installed = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), false);
-        engine.install(&installed).unwrap();
+        let threads = engine.install(&installed).unwrap();
         let running = engine.installed().unwrap();
         running.shared.running.store(false, Ordering::SeqCst);
         assert_eq!(running.try_ingest(samples(1)), Err(IngestError::Stopped));
@@ -3316,7 +3518,7 @@ mod tests {
             running.advance_watermark(1_000).await,
             Err(IngestError::Stopped)
         );
-        running.stop();
+        threads.stop();
         assert_eq!(
             running.try_ingest(samples(1)),
             Err(IngestError::ShuttingDown)
@@ -3337,7 +3539,7 @@ mod tests {
         for backlog in [1, 1000] {
             let engine = engine_with(backlog);
             let plan = installed_plan(1, one_query_plan("sum_over_time(data[10s])", false), true);
-            assert_eq!(engine.install(&plan), Ok(()));
+            let threads = engine.install(&plan).unwrap();
             let running = engine.installed().unwrap();
             assert!(running.metrics().push.is_some());
             assert_eq!(running.try_ingest(samples(600)), Ok(None));
@@ -3375,7 +3577,7 @@ mod tests {
                 .collect();
             assert!(rows.iter().any(|(_, _, rows)| !rows.is_empty()));
             stored.push((stats.windows_refreshed, rows));
-            running.stop();
+            threads.stop();
         }
         assert_eq!(stored[0], stored[1]);
     }
@@ -3423,7 +3625,7 @@ mod tests {
             parallelism: plan_parallelism(&plan, &inputs).unwrap(),
             plan,
         };
-        assert_eq!(engine.install(&installed), Ok(()));
+        let threads = engine.install(&installed).unwrap();
         let running = engine.installed().unwrap();
         let samples = (0..10)
             .flat_map(|i| {
@@ -3461,7 +3663,7 @@ mod tests {
             .collect();
         println!("windows per view {windows_per_view:?}");
         assert_eq!(stats.windows_failed, 0);
-        running.stop();
+        threads.stop();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3523,7 +3725,7 @@ mod tests {
                 one_query_plan("sum_over_time(data[10s])", false),
                 as_samples_arrive,
             );
-            assert_eq!(engine.install(&plan), Ok(()));
+            let threads = engine.install(&plan).unwrap();
             let running = engine.installed().unwrap();
             assert_eq!(running.metrics().push.is_some(), as_samples_arrive);
             let sparse: Vec<RawSample> = samples(600)
@@ -3551,7 +3753,7 @@ mod tests {
             assert!(rows.iter().any(|(_, _, rows)| rows.is_empty()));
             assert!(rows.iter().any(|(_, _, rows)| !rows.is_empty()));
             stored.push(rows);
-            running.stop();
+            threads.stop();
         }
         assert_eq!(stored[0], stored[1]);
     }
@@ -3742,7 +3944,7 @@ mod tests {
         for (case, mut installed, change, refusal) in cases {
             change(&mut installed.parallelism.ingest.tasks);
             match engine().install(&installed) {
-                Ok(()) => wrong.push(format!("{case}: installed")),
+                Ok(_) => wrong.push(format!("{case}: installed")),
                 Err(error) if !error.message.contains(refusal) => {
                     wrong.push(format!("{case}: refused for another reason: {error}"))
                 }
@@ -3841,7 +4043,7 @@ mod tests {
                 .collect();
             let engine = engine_with(16);
             let installed = installed_plan(1, plan, as_samples_arrive);
-            assert_eq!(engine.install(&installed), Ok(()));
+            let threads = engine.install(&installed).unwrap();
             let running = engine.installed().unwrap();
             assert_eq!(running.try_ingest(samples_of("b", 1, 600)), Ok(None));
             running.advance_watermark(600_000).await.unwrap();
@@ -3870,7 +4072,7 @@ mod tests {
                     windows.len()
                 );
             }
-            running.stop();
+            threads.stop();
         }
     }
 }

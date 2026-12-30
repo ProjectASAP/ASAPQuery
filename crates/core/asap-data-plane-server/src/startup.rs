@@ -10,7 +10,6 @@
 //! would, with the same message.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -38,8 +37,8 @@ enum StartupMode {
 
 /// What [`serve`] built, ready to serve.
 pub struct Startup {
-    /// The installed data plane.
-    pub state: Arc<DataPlane>,
+    /// The installed data plane, the owner of the engine's threads.
+    pub data_plane: DataPlane,
     /// The file `--ingest-file` names, read once serving starts.
     pub file_source: Option<asap_ingest_file::FileSource>,
     /// `--ingest-file-advance-watermark`.
@@ -193,7 +192,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         tracing::info!(raw_store = %url, "forward mode: raw samples and unplanned queries go to the raw store");
     }
     Ok(Startup {
-        state: Arc::new(state),
+        data_plane: state,
         file_source,
         advance_watermark,
     })
@@ -217,13 +216,11 @@ pub struct CheckedStartup {
 /// first row.
 pub fn check(args: &ServerArgs) -> anyhow::Result<CheckedStartup> {
     let started = startup(args, StartupMode::Check)?;
-    let engine = &started.state.engine;
     let checked = CheckedStartup {
-        plan_id: engine.plan_id().to_string(),
-        queries: started.state.queries.clone(),
+        plan_id: started.data_plane.engine.plan_id().to_string(),
+        queries: started.data_plane.queries.clone(),
     };
-    engine.stop();
-    engine.wait_stopped(Duration::from_secs(10));
+    started.data_plane.stop_and_wait(Duration::from_secs(10));
     Ok(checked)
 }
 

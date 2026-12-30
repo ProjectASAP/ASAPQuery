@@ -27,13 +27,12 @@ fn plan_json() -> String {
 }
 
 /// A data plane with two series of `data` sampled every second for 60 s,
-/// every window closed.
-async fn data_plane() -> Router {
+/// every window closed: its routes, and the data plane, which the test
+/// keeps until it ends.
+async fn data_plane() -> (Router, DataPlane) {
     let options = common::no_forward_options();
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
-    let app = router(state);
+    let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap();
+    let app = router(&state);
     let timeseries = ["a", "b"]
         .iter()
         .enumerate()
@@ -58,7 +57,7 @@ async fn data_plane() -> Router {
         .collect();
     common::remote_write(&app, timeseries).await;
     common::barrier(&app, 60_000).await;
-    app
+    (app, state)
 }
 
 fn encoded(query: &str) -> String {
@@ -69,7 +68,7 @@ fn encoded(query: &str) -> String {
 /// and each step's values are the instant answer at that time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planned_range_query_answers_as_its_steps_do() {
-    let app = data_plane().await;
+    let (app, _state) = data_plane().await;
     let (status, execution, body) = common::get(
         &app,
         &format!(
@@ -112,7 +111,7 @@ async fn a_planned_range_query_answers_as_its_steps_do() {
 /// reason, as an instant one is.
 #[tokio::test]
 async fn refuses_an_unplanned_range_query() {
-    let app = data_plane().await;
+    let (app, _state) = data_plane().await;
     let (status, execution, body) =
         common::get(&app, "/api/v1/query_range?query=up&start=0&end=60&step=15").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -131,7 +130,7 @@ async fn range_steps_are_measured_apart_from_instant_queries() {
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let (status, _, body) = common::get(
         &app,
         &format!(
@@ -200,9 +199,9 @@ async fn a_refreshed_range_reads_its_older_steps_from_the_result_cache() {
             query_threads: 1,
             ..EngineOptions::default()
         };
-        router(Arc::new(
-            DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-        ))
+        let state =
+            DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap();
+        (router(&state), state)
     };
     // Each second's samples of jobs a (value s) and b (value 2 s), then a
     // barrier at `to_s`.
@@ -244,7 +243,7 @@ async fn a_refreshed_range_reads_its_older_steps_from_the_result_cache() {
     // refreshed every 10 s: the first requests fail on their uncached older
     // steps, yet cache their newer ones; after one span every step is
     // answered.
-    let refreshed = start();
+    let (refreshed, _refreshed_state) = start();
     write(refreshed.clone(), 0, 60).await;
     let (status, _, body) = common::get(&refreshed, &range(60)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -267,7 +266,7 @@ async fn a_refreshed_range_reads_its_older_steps_from_the_result_cache() {
 
     // The same data written at once and asked once: the older steps'
     // windows are gone and nothing is cached.
-    let cold = start();
+    let (cold, _cold_state) = start();
     write(cold.clone(), 0, 120).await;
     let (status, _, body) = common::get(&cold, &range(120)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");

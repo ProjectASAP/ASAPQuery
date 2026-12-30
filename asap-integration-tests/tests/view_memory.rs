@@ -34,7 +34,7 @@ fn data_plane() -> (Router, Arc<DataPlane>) {
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// One sample per second in `(0, to_s]` for every series, then a barrier

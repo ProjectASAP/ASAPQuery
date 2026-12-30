@@ -9,8 +9,6 @@
 
 mod common;
 
-use std::sync::Arc;
-
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
@@ -66,14 +64,14 @@ fn plan() -> String {
 /// A data plane with a 32 MiB run memory limit; with `view_dir`, every
 /// window is read back from one segment (no window cache, segments of two
 /// days), else every window stays in memory.
-fn data_plane(plan: &str, view_dir: Option<std::path::PathBuf>) -> Router {
+fn data_plane(plan: &str, view_dir: Option<&std::path::Path>) -> DataPlane {
     let tiered = view_dir.is_some();
     let options = EngineOptions {
         clock: WallClock::stopped(),
         no_forward: true,
         result_cache: false,
         run_memory_limit_bytes: 32 << 20,
-        view_dir,
+        view_dir: view_dir.map(std::path::Path::to_path_buf),
         view_cache_max_bytes: tiered.then_some(0),
         view_segment_ms: 2 * DAY_MS,
         ingestion: IngestionOptions {
@@ -83,10 +81,7 @@ fn data_plane(plan: &str, view_dir: Option<std::path::PathBuf>) -> Router {
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
-    router(state)
+    DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap()
 }
 
 fn series(name: &str, instance: String, samples: Vec<Sample>) -> TimeSeries {
@@ -187,15 +182,15 @@ async fn answer(app: &Router) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_window_over_one_series_answers_from_view_files_in_a_small_run() {
     let plan = plan();
-    let control = data_plane(&plan, None);
+    let control_state = data_plane(&plan, None);
+    let control = router(&control_state);
     write(&control).await;
     let expected = answer(&control).await;
     assert_eq!(expected.as_array().map(Vec::len), Some(1), "{expected}");
 
-    let dir = std::env::temp_dir().join(format!("asap-long-window-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let tiered = data_plane(&plan, Some(dir.clone()));
+    let mut tiered_state = common::TestDataPlane::new();
+    tiered_state.start(|dir| data_plane(&plan, Some(dir)));
+    let tiered = router(&tiered_state);
     write(&tiered).await;
     assert_eq!(answer(&tiered).await, expected);
-    let _ = std::fs::remove_dir_all(&dir);
 }

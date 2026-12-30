@@ -80,7 +80,7 @@ fn data_plane_with(
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     (state, app)
 }
 

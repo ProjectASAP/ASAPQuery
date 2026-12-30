@@ -102,7 +102,7 @@ async fn server(plan_json: String) -> (Arc<DataPlane>, String) {
         Arc::new(DataPlane::with_options(plan_json, "http://127.0.0.1:1".into(), options).unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let app = router(state.clone());
+    let app = router(&state);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (state, url)
 }

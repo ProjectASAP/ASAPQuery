@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_ingest_engine::IngestEngine;
+use asap_ingest_engine::{EngineThreads, IngestEngine};
 use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_planner::{plan_parallelism, ParallelismInputs};
 use asap_query_engine::QueryEngine;
@@ -40,11 +40,12 @@ impl PlanInstaller {
     /// marker, other plans' segments set aside): a plan the query engine
     /// refuses never gets that far. Queries reach a plan only through the
     /// query engine, which gets it last. Should the query engine still
-    /// refuse it, the ingest engine, already ingesting for it, is stopped,
-    /// so neither runs a plan only one of them holds. v1 installs once: the
-    /// engines refuse a second plan. A failed install at startup ends the
-    /// data plane.
-    pub(crate) fn install(&self, plan: InstallablePlan) -> Result<PlanId, InstallError> {
+    /// refuse it, the ingest engine, already ingesting for it, is stopped
+    /// (its threads' owner is dropped), so neither runs a plan only one of
+    /// them holds. v1 installs once: the engines refuse a second plan. A
+    /// failed install at startup ends the data plane. Returns the owner of
+    /// the ingest engine's threads.
+    pub(crate) fn install(&self, plan: InstallablePlan) -> Result<EngineThreads, InstallError> {
         plan.validate()
             .map_err(|error| InstallError::new(format!("{:#}", anyhow::Error::from(error))))?;
         let parallelism = plan_parallelism(&plan, &self.parallelism)
@@ -56,14 +57,9 @@ impl PlanInstaller {
             parallelism,
         };
         self.query.check(&plan)?;
-        self.ingest.install(&plan)?;
-        if let Err(error) = self.query.install(&plan) {
-            if let Some(ingest) = self.ingest.installed() {
-                ingest.stop();
-            }
-            return Err(error);
-        }
-        Ok(plan.id)
+        let threads = self.ingest.install(&plan)?;
+        self.query.install(&plan)?;
+        Ok(threads)
     }
 }
 
@@ -106,10 +102,7 @@ mod tests {
         let (ingest, query) = parts();
         let installer =
             PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
-        assert_eq!(
-            installer.install(one_query_plan(QUERY, false)),
-            Ok(PlanId(1))
-        );
+        let _threads = installer.install(one_query_plan(QUERY, false)).unwrap();
         let other = one_query_plan("count_over_time(data[10s])", false);
         assert!(installer.install(other).is_err());
         assert!(ingest.installed().is_some());
@@ -152,7 +145,7 @@ mod tests {
         assert!(!matched(&query, QUERY).await);
         // The ingest engine refuses: the query engine does not get it.
         let (ingest, query) = parts();
-        ingest.install(&held()).unwrap();
+        let _held = ingest.install(&held()).unwrap();
         let installer =
             PlanInstaller::new(ingest.clone(), query.clone(), ParallelismInputs::default());
         assert!(installer.install(one_query_plan(QUERY, false)).is_err());

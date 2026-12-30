@@ -20,10 +20,7 @@ pub fn asap_data_plane_server::engine::EngineHandle::query_time_results(&self) -
 pub fn asap_data_plane_server::engine::EngineHandle::queued_samples(&self) -> u64
 pub fn asap_data_plane_server::engine::EngineHandle::render_metrics(&self) -> alloc::string::String
 pub fn asap_data_plane_server::engine::EngineHandle::shared_nodes(&self) -> usize
-pub fn asap_data_plane_server::engine::EngineHandle::spawn(alloc::string::String, asap_data_plane_server::engine::EngineOptions) -> anyhow::Result<(Self, alloc::vec::Vec<alloc::string::String>)>
 pub fn asap_data_plane_server::engine::EngineHandle::stats(&self) -> asap_ingest_engine::ingestion::IngestionStats
-pub fn asap_data_plane_server::engine::EngineHandle::stop(&self)
-pub fn asap_data_plane_server::engine::EngineHandle::wait_stopped(&self, core::time::Duration) -> bool
 pub fn asap_data_plane_server::engine::EngineHandle::watermark_ms(&self) -> core::option::Option<i64>
 pub struct asap_data_plane_server::engine::EngineOptions
 pub asap_data_plane_server::engine::EngineOptions::collector: asap_ingest_engine::collector::CollectorViewOptions
@@ -158,8 +155,8 @@ pub asap_data_plane_server::startup::CheckedStartup::plan_id: alloc::string::Str
 pub asap_data_plane_server::startup::CheckedStartup::queries: alloc::vec::Vec<alloc::string::String>
 pub struct asap_data_plane_server::startup::Startup
 pub asap_data_plane_server::startup::Startup::advance_watermark: bool
+pub asap_data_plane_server::startup::Startup::data_plane: asap_data_plane_server::DataPlane
 pub asap_data_plane_server::startup::Startup::file_source: core::option::Option<asap_ingest_file::FileSource>
-pub asap_data_plane_server::startup::Startup::state: alloc::rcs::arc::Arc<asap_data_plane_server::DataPlane>
 pub fn asap_data_plane_server::startup::check(&asap_data_plane_server::server_args::ServerArgs) -> anyhow::Result<asap_data_plane_server::startup::CheckedStartup>
 pub fn asap_data_plane_server::startup::serve(&asap_data_plane_server::server_args::ServerArgs) -> anyhow::Result<asap_data_plane_server::startup::Startup>
 pub struct asap_data_plane_server::DataPlane
@@ -171,12 +168,12 @@ pub asap_data_plane_server::DataPlane::raw_forward: core::option::Option<alloc::
 impl asap_data_plane_server::DataPlane
 pub fn asap_data_plane_server::DataPlane::new(alloc::string::String, alloc::string::String, u64) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::otlp_limits(&self) -> asap_ingest_otlp::Limits
+pub fn asap_data_plane_server::DataPlane::stop(&self)
+pub fn asap_data_plane_server::DataPlane::stop_and_wait(self, core::time::Duration) -> bool
 pub fn asap_data_plane_server::DataPlane::with_clickhouse_fallback(self, asap_query_clickhouse_http::fallback::ClickHouseHttpFallback) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::with_forward_timeout(self, core::time::Duration) -> Self
 pub fn asap_data_plane_server::DataPlane::with_options(alloc::string::String, alloc::string::String, asap_data_plane_server::engine::EngineOptions) -> anyhow::Result<Self>
 pub fn asap_data_plane_server::DataPlane::with_otlp_label_options(self, asap_ingest_otlp::LabelOptions) -> Self
 pub fn asap_data_plane_server::DataPlane::with_raw_forward(self, asap_ingest_engine::raw_forward::RawForwardOptions) -> anyhow::Result<Self>
-impl core::ops::drop::Drop for asap_data_plane_server::DataPlane
-pub fn asap_data_plane_server::DataPlane::drop(&mut self)
 pub const asap_data_plane_server::DEFAULT_FORWARD_TIMEOUT: core::time::Duration
-pub fn asap_data_plane_server::router(alloc::rcs::arc::Arc<asap_data_plane_server::DataPlane>) -> axum::routing::Router
+pub fn asap_data_plane_server::router(&asap_data_plane_server::DataPlane) -> axum::routing::Router

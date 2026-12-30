@@ -9,7 +9,6 @@
 #[allow(dead_code)]
 mod common;
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use asap_data_plane_server::engine::EngineOptions;
@@ -76,15 +75,13 @@ async fn main() {
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
-    let app = router(state.clone());
+    let state = DataPlane::with_options(
+        serde_json::to_string(&plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .unwrap();
+    let app = router(&state);
     for minute in 0..END_S / 60 {
         let timeseries = (0..series)
             .map(|i| TimeSeries {

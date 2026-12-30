@@ -36,3 +36,76 @@ at install, before any part of it runs.
 
 - Checked by: `crate_graph` and `scripts/ci/verify_planner_external_consumer.sh`
   ([Crate graph](architecture/crate-graph.md)).
+
+## Thread groups have one owner
+
+**Every long-lived thread group has exactly one owner, and the owner stops
+it. A thread group must not rely only on channel closure to exit.**
+
+A thread that reads a channel normally exits when the channel closes, which
+happens once every sender is gone. That is not enough when threads hold each
+other's senders. The ingest engine's `ingest` coordinator sends work to its
+`ingest-N` shards, and each shard sends reports back to the coordinator, so
+neither channel ever closes. If nothing stops these threads, they run until
+the process exits and keep their view files open. Cloneable handles make
+this worse: when any copy can stop the threads, it looks as if every copy
+controls their lifetime, and none of them is responsible for it.
+
+The data plane follows the rule like this:
+
+| Thread group | Owner (one, not `Clone`) | Handles (`Clone`) |
+|---|---|---|
+| The ingest engine: `ingest`, `ingest-N`, `raw-compress`, `precompute*`, `persist-N`, `view-cache` | `asap_ingest_engine::EngineThreads`, returned by `IngestEngine::install` and held by `DataPlane` | `InstalledPrecompute`, and `EngineHandle` above it |
+
+- Only the owner stops the threads. A handle sends work and reads state; it
+  has no `stop`, and the threads do not wait for the handle to be dropped.
+  Once the owner is gone, a handle's writes are refused with
+  `ShuttingDown`.
+- The owner's stop reaches every thread. It stops the `ingest`
+  coordinator, which tells each shard to stop (a shard does not wait for
+  its channel to close, since handles hold senders to it). The other
+  threads exit by channel closure, cascading from that stop: `raw-compress`
+  once the shards are gone, the precompute committer once the coordinator
+  is gone, the `precompute-N` workers once the committer is gone, the
+  persist threads once the committer finishes them, and the `view-cache`
+  monitor once the running flag clears. No handle holds a sender into any
+  of these channels.
+- Dropping the owner stops the threads without waiting, because the drop may
+  run on a thread that serves requests. A caller that needs the view
+  directory left alone, for example to remove or reopen it, calls
+  `DataPlane::stop_and_wait`. It waits for the precompute committer, which
+  exits after the persist threads have written, synced and exited, so
+  nothing writes the directory afterwards. It does not wait for the other
+  threads, which write no view files and exit shortly after. It takes the
+  owner, so nothing writes to the engine afterwards.
+- A clean stop is reported only after the running flag clears, so right
+  after `stop_and_wait` returns true, `is_running()` is false.
+- The routes (`asap_data_plane_server::router`) and background tasks get handles,
+  so the server's lifetime is the `DataPlane`'s, not the last route's.
+
+In tests:
+
+- A test that gives a data plane a view directory uses
+  `common::TestDataPlane` (in `asap-integration-tests/tests/common/`).
+  `start` takes a function that builds the data plane over the directory
+  and calls it only after the data plane running there before has stopped
+  and been waited for. Its drop stops the engine, waits for it, and only
+  then removes the directory. `asap-integration-tests/tests/view_dirs.rs` is a
+  textual tripwire against test files that name or remove such
+  directories by hand.
+- `crates/core/asap-data-plane-server/tests/engine_threads.rs` checks that
+  dropping the data plane ends every engine thread while its routes and
+  handles are still alive (also with views built as samples arrive and
+  several close-time workers), and that `stop_and_wait` leaves a backlog of
+  windows written. Doc tests on `DataPlane` and
+  `EngineThreads` check that a handle cannot stop the engine and that
+  the owner cannot be cloned.
+
+Not yet following the rule:
+
+- The `query-N` workers exit when the last `InstalledQueries` handle is
+  dropped, which is channel closure alone. Their channel has no cycle, so
+  they do exit, but only once every route holding the query engine is gone.
+- The `raw-forward` thread is stopped by `RawForwarder`'s drop, and the
+  forwarder is shared through `Arc` by the routes, so it stops with the last
+  route.

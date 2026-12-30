@@ -57,7 +57,7 @@ async fn refuses_what_the_plan_cannot_answer_without_asking_prometheus() {
     let (url, requests) = counting_prometheus().await;
     let state =
         DataPlane::with_options(common::plan_json("example4b", false), url, options(true)).unwrap();
-    let app = router(Arc::new(state));
+    let app = router(&state);
 
     let (status, execution, body) = common::get(&app, &instant("up", 70 * MINUTE)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -96,7 +96,7 @@ async fn forwards_without_the_flag() {
     let (url, requests) = counting_prometheus().await;
     let state = DataPlane::with_options(common::plan_json("example4b", false), url, options(false))
         .unwrap();
-    let app = router(Arc::new(state));
+    let app = router(&state);
     let (status, execution, _) = common::get(&app, &instant("up", 70 * MINUTE)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(execution.as_deref(), Some("forwarded"));

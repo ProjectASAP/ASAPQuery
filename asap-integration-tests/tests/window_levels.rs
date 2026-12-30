@@ -155,7 +155,7 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let timeseries = (0..SERIES)
         .map(|i| TimeSeries {
             labels: [
@@ -226,7 +226,7 @@ async fn a_late_sample_reaches_the_wider_levels_built_from_its_window() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let write = |late: bool| {
         let timeseries: Vec<TimeSeries> = (0..SERIES)
             .map(|i| TimeSeries {
@@ -306,7 +306,7 @@ async fn queries_answer_from_the_samples_there_are_before_their_window_fills() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     let timeseries = (0..SERIES)
         .map(|i| TimeSeries {
             labels: [
@@ -433,11 +433,11 @@ async fn a_late_counter_sample_reaches_the_wide_level_past_the_narrow_retention(
             )
             .unwrap(),
         );
-        (router(state.clone()), state)
+        (router(&state), state)
     };
     let barrier = format!("/api/v1/precompute/watermark?time_ms={}", END_S * 1000);
 
-    let (app, _) = data_plane();
+    let (app, _app_state) = data_plane();
     assert_eq!(
         post(&app, "/api/v1/write".into(), body(None)).await,
         StatusCode::NO_CONTENT

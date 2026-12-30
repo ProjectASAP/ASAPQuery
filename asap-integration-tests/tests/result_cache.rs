@@ -52,7 +52,7 @@ fn data_plane(plan_json: String, result_cache: bool) -> (Router, Arc<DataPlane>)
     };
     let state =
         Arc::new(DataPlane::with_options(plan_json, "http://127.0.0.1:1".into(), options).unwrap());
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// Writes one sample per series of `metric` (two jobs) at each of
@@ -192,7 +192,7 @@ async fn a_step_answered_before_its_samples_arrived_runs_again() {
     assert_eq!(value_at(&before, 240.0), value_at(&after, 240.0));
     assert_ne!(value_at(&before, 300.0), value_at(&after, 300.0));
     // What a data plane that never answered early answers.
-    let (fresh_app, _) = data_plane(common::plan_json("example1", true), false);
+    let (fresh_app, _fresh_app_state) = data_plane(common::plan_json("example1", true), false);
     let all: Vec<i64> = (1..=20).map(|s| s * 15_000).collect();
     write(&fresh_app, "http_requests_total", &all, 300_000).await;
     assert_eq!(
@@ -234,7 +234,7 @@ async fn a_step_reaching_evicted_samples_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_merge_drops_the_cached_answers_reading_its_window() {
     let all: Vec<i64> = (1..=60).map(|s| s * 1000).collect();
-    let (app, _) = data_plane(views_plan_json(), true);
+    let (app, _app_state) = data_plane(views_plan_json(), true);
     write(&app, "data", &all, 60_000).await;
     let on_time = get(&app, range_uri(VIEWS_QUERY, 30, 60, 10)).await;
 

@@ -91,13 +91,14 @@ fn data_plane() -> DataPlane {
     .unwrap()
 }
 
-/// A data plane serving the ClickHouse routes, forwarding to `url`.
-fn app(url: &str) -> Router {
+/// A data plane serving the ClickHouse routes, forwarding to `url`: its
+/// routes, and the data plane, which the test keeps until it ends.
+fn app(url: &str) -> (Router, DataPlane) {
     let timeout = Duration::from_secs(5);
     let state = data_plane()
         .with_clickhouse_fallback(ClickHouseHttpFallback::new(url, "metrics", timeout))
         .unwrap();
-    router(Arc::new(state))
+    (router(&state), state)
 }
 
 /// The response's status, `Content-Type`, `x-asap-execution` and body.
@@ -127,7 +128,7 @@ async fn send(
 #[tokio::test]
 async fn clickhouse_queries_are_answered_by_clickhouse() {
     let received = Received::default();
-    let app = app(&upstream(received.clone()).await);
+    let (app, _state) = app(&upstream(received.clone()).await);
     let get = Request::post("/clickhouse/query?query=SELECT%201")
         .header(header::AUTHORIZATION, "Basic dTpw")
         .body(Body::empty())
@@ -193,7 +194,7 @@ async fn clickhouse_queries_are_answered_by_clickhouse() {
 #[tokio::test]
 async fn a_planned_promql_text_is_not_answered_as_clickhouse_sql() {
     let received = Received::default();
-    let app = app(&upstream(received.clone()).await);
+    let (app, _state) = app(&upstream(received.clone()).await);
     let series = |job: &str| TimeSeries {
         labels: [("__name__", "data"), ("job", job)]
             .into_iter()
@@ -266,7 +267,7 @@ async fn clickhouse_recording_headers(received: ReceivedCredentials) -> String {
 #[tokio::test]
 async fn a_clickhouse_get_is_forwarded_as_a_get() {
     let received = Received::default();
-    let app = app(&upstream(received.clone()).await);
+    let (app, _state) = app(&upstream(received.clone()).await);
     let drop_table = Request::get("/clickhouse/query?query=DROP%20TABLE%20t")
         .body(Body::empty())
         .unwrap();
@@ -306,7 +307,7 @@ async fn an_unplanned_sql_query_is_forwarded() {
     .unwrap()
     .with_clickhouse_fallback(ClickHouseHttpFallback::new(&url, "metrics", timeout))
     .unwrap();
-    let app = router(Arc::new(state));
+    let app = router(&state);
     let unplanned = plan.query_texts[0].replace("-10", "-20");
     assert_ne!(unplanned, plan.query_texts[0]);
     let request = Request::post("/clickhouse/query")
@@ -329,7 +330,8 @@ async fn an_unplanned_sql_query_is_forwarded() {
 /// with or without a ClickHouse server.
 #[tokio::test]
 async fn clickhouse_ping_answers() {
-    let without = router(Arc::new(data_plane()));
+    let state = data_plane();
+    let without = router(&state);
     let ping = Request::get("/clickhouse/ping")
         .body(Body::empty())
         .unwrap();
@@ -347,7 +349,7 @@ async fn clickhouse_ping_answers() {
 #[tokio::test]
 async fn clickhouse_credentials_are_forwarded() {
     let received = ReceivedCredentials::default();
-    let app = app(&clickhouse_recording_headers(received.clone()).await);
+    let (app, _state) = app(&clickhouse_recording_headers(received.clone()).await);
     let by_headers = Request::post("/clickhouse/query")
         .header("X-ClickHouse-User", "reader")
         .header("X-ClickHouse-Key", "secret")
@@ -372,7 +374,7 @@ async fn clickhouse_credentials_are_forwarded() {
 #[tokio::test]
 async fn a_clickhouse_query_in_the_url_keeps_the_body() {
     let received = Received::default();
-    let app = app(&upstream(received.clone()).await);
+    let (app, _state) = app(&upstream(received.clone()).await);
     let insert = Request::post("/clickhouse/query?query=INSERT%20INTO%20t%20VALUES")
         .body(Body::from("(1),(2)"))
         .unwrap();
@@ -389,7 +391,8 @@ async fn a_clickhouse_query_in_the_url_keeps_the_body() {
 /// 502.
 #[tokio::test]
 async fn protocol_routes_need_their_server() {
-    let without = router(Arc::new(data_plane()));
+    let state = data_plane();
+    let without = router(&state);
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
         .unwrap();
@@ -409,7 +412,7 @@ async fn protocol_routes_need_their_server() {
     let timeout = Duration::from_secs(5);
     let clickhouse = ClickHouseHttpFallback::new("http://127.0.0.1:1", "default", timeout);
     assert!(refusing().with_clickhouse_fallback(clickhouse).is_err());
-    let app = app("http://127.0.0.1:1");
+    let (app, _state) = app("http://127.0.0.1:1");
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
         .unwrap();
@@ -433,7 +436,7 @@ async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
             Duration::from_secs(5),
         ))
         .unwrap();
-    let app = router(Arc::new(state));
+    let app = router(&state);
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
         .unwrap();

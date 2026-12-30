@@ -6,8 +6,6 @@
 
 mod common;
 
-use std::sync::Arc;
-
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
@@ -26,8 +24,9 @@ const SERIES: usize = 5;
 
 /// The plan of `SUM` every 10 s over `SERIES` series of `data`; with
 /// `no_forward`, a query the data plane does not answer from the plan is
-/// refused instead of forwarded.
-fn data_plane() -> Router {
+/// refused instead of forwarded: its routes, and the data plane, which the
+/// test keeps until it ends.
+fn data_plane() -> (Router, DataPlane) {
     let workload = serde_json::from_value(json!({
         "query_workload": {"language": "promql", "repeating_queries": [{
             "query": SUM,
@@ -58,7 +57,7 @@ fn data_plane() -> Router {
         options,
     )
     .unwrap();
-    router(Arc::new(state))
+    (router(&state), state)
 }
 
 /// One sample per second in `(0, to_s]` for every series, then a barrier
@@ -137,7 +136,7 @@ async fn get(app: &Router, endpoint: &str, params: &[(&str, &str)]) -> (StatusCo
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rfc3339_times_are_answered_from_the_plan_like_unix_seconds() {
-    let app = data_plane();
+    let (app, _state) = data_plane();
     write(&app, 180).await;
 
     // Instant: 120 s after the epoch, in each form.
@@ -191,7 +190,7 @@ async fn rfc3339_times_are_answered_from_the_plan_like_unix_seconds() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn times_in_neither_form_are_refused_as_prometheus_refuses_them() {
-    let app = data_plane();
+    let (app, _state) = data_plane();
     write(&app, 60).await;
     for bad in [
         "yesterday",
@@ -240,7 +239,7 @@ async fn times_in_neither_form_are_refused_as_prometheus_refuses_them() {
 /// not rejected as unparsable.
 #[tokio::test(flavor = "multi_thread")]
 async fn prometheus_min_and_max_times_are_not_answered_from_the_plan() {
-    let app = data_plane();
+    let (app, _state) = data_plane();
     write(&app, 60).await;
     for time in [
         "-292273086-05-16T16:47:06Z",

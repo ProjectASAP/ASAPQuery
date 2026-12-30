@@ -21,7 +21,6 @@
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use asap_data_plane_server::engine::EngineOptions;
@@ -131,15 +130,13 @@ async fn main() {
         view_cache_max_bytes: Some(u64::MAX),
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
-    let app = router(state.clone());
+    let state = DataPlane::with_options(
+        serde_json::to_string(&plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .unwrap();
+    let app = router(&state);
     let labels = |metric: &str, series: usize| -> Vec<Vec<Label>> {
         (0..series)
             .map(|i| {

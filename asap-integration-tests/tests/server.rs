@@ -62,7 +62,7 @@ async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Option<Strin
 #[tokio::test]
 async fn forwards_queries_to_prometheus() {
     let state = data_plane(fake_prometheus().await);
-    let app = router(state);
+    let app = router(&state);
     let (status, execution, body) = send(
         &app,
         Request::get("/api/v1/query?query=up&time=10")
@@ -90,7 +90,7 @@ async fn forwards_queries_to_prometheus() {
 #[tokio::test]
 async fn accepts_remote_write() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     let request = WriteRequest {
         timeseries: vec![TimeSeries {
             labels: vec![Label {
@@ -134,7 +134,7 @@ async fn accepts_remote_write() {
 #[tokio::test]
 async fn accepts_remote_write_up_to_the_compressed_limit() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     // Pseudo-random hex label values do not compress, so the encoded body
     // stays near its decoded size.
     let mut seed: u64 = 1;
@@ -204,7 +204,8 @@ async fn forwards_auth_and_tenancy_headers() {
         names.join("\n")
     }
     let url = serve(Router::new().route("/api/v1/query", get(headers))).await;
-    let app = router(data_plane(url));
+    let state = data_plane(url);
+    let app = router(&state);
     let (status, _, body) = send(
         &app,
         Request::get("/api/v1/query?query=up")
@@ -239,11 +240,10 @@ async fn forwarded_query_times_out() {
         "late"
     }
     let url = serve(Router::new().route("/api/v1/query", get(slow))).await;
-    let app = router(Arc::new(
-        DataPlane::new(common::plan_json("example1", true), url, 0)
-            .unwrap()
-            .with_forward_timeout(Duration::from_millis(100)),
-    ));
+    let state = DataPlane::new(common::plan_json("example1", true), url, 0)
+        .unwrap()
+        .with_forward_timeout(Duration::from_millis(100));
+    let app = router(&state);
     let (status, _, body) = send(
         &app,
         Request::get("/api/v1/query?query=up")
@@ -301,7 +301,7 @@ async fn admits_a_large_request_into_an_empty_queue() {
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);
 }
@@ -312,8 +312,8 @@ async fn admits_a_large_request_into_an_empty_queue() {
 #[tokio::test]
 async fn does_not_queue_empty_requests() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
-    state.engine.stop();
+    let app = router(&state);
+    state.stop();
     for _ in 0..200 {
         if !state.engine.is_running() {
             break;
@@ -334,10 +334,10 @@ async fn does_not_queue_empty_requests() {
 #[tokio::test]
 async fn stopped_engine_refuses_writes_and_readiness() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
-    state.engine.stop();
+    state.stop();
     for _ in 0..200 {
         if !state.engine.is_running() {
             break;
@@ -358,7 +358,7 @@ async fn stopped_engine_refuses_writes_and_readiness() {
 #[tokio::test]
 async fn exited_engine_fails_writes_and_readiness() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     state.engine.mark_exited();
     assert_eq!(write(&app, 1).await, StatusCode::INTERNAL_SERVER_ERROR);
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
@@ -397,7 +397,7 @@ async fn samples_routed(app: &Router) -> u64 {
 #[tokio::test]
 async fn reports_sample_counters() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
@@ -412,7 +412,7 @@ async fn reports_sample_counters() {
 #[tokio::test]
 async fn exports_phase_metrics() {
     let state = data_plane("http://unused".into());
-    let app = router(state.clone());
+    let app = router(&state);
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     let lines = [
         "asap_phase_runs_total{phase=\"remote_write_decode\"} 1",

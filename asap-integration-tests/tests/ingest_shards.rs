@@ -37,7 +37,7 @@ fn data_plane_with(ingest_threads: usize, shard_delay_ms: u64) -> (Router, Arc<D
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// Writes one sample per second in `(0, 60]` for each of `series` series,
@@ -264,7 +264,7 @@ async fn samples_sent_twice_count_once() {
             let state = Arc::new(
                 DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
             );
-            let app = router(state.clone());
+            let app = router(&state);
             // No sample after 30 s until the resends: (20, 30] stays open.
             write_seconds(&app, 0..64, 1..=30).await;
             write_seconds(&app, 0..64, 21..=30).await;
@@ -363,7 +363,7 @@ fn clock_data_plane(
     };
     let state =
         Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// A feeder stamps samples up to a second ahead of the wall clock, each
@@ -456,14 +456,11 @@ async fn status_and_answer_of(app: &Router, query: &str, time_ms: i64) -> (Statu
 /// reports.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
-    let dir =
-        std::env::temp_dir().join(format!("ingest-shards-backpressure-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let mut state = common::TestDataPlane::new();
     let options = EngineOptions {
         ingest_threads: 4,
         max_queued_samples: 2_000,
         max_precompute_backlog: 1,
-        view_dir: Some(dir.clone()),
         slow_refreshes: vec![asap_ingest_engine::SlowRefresh {
             group: None,
             end_ms: None,
@@ -473,10 +470,14 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         }],
         ..common::no_forward_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
-    let app = router(state.clone());
+    state.start(|dir| {
+        let options = EngineOptions {
+            view_dir: Some(dir.to_path_buf()),
+            ..options
+        };
+        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap()
+    });
+    let app = router(&state);
     let mut refused = false;
     // A minute of 64 series per request, each closing six windows.
     for minute in 0..40i64 {
@@ -518,15 +519,8 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(refused, "40 requests admitted while the precompute waited");
-    // The slow backlog drains, and its windows are written, before the
-    // view directory is removed.
-    state.engine.stop();
-    assert!(state
-        .engine
-        .wait_stopped(std::time::Duration::from_secs(120)));
-    drop(app);
-    drop(state);
-    std::fs::remove_dir_all(&dir).unwrap();
+    // Dropped, `state` waits for the slow backlog to drain and its windows
+    // to be written before it removes the view directory.
 }
 
 /// A barrier that comes while the coordinator waits for another
@@ -603,7 +597,7 @@ fn idle_data_plane(clock: &WallClock) -> (Router, Arc<DataPlane>) {
     let state = Arc::new(
         DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// One coordinator pass at the clock's time, flushing every shard, with
@@ -785,9 +779,9 @@ async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
             )
             .unwrap(),
         );
-        (router(state.clone()), state)
+        (router(&state), state)
     };
-    let (app, _) = data_plane();
+    let (app, _app_state) = data_plane();
     write_counter(
         &app,
         &[(2_000, 10.0), (5_000, 3.0), (8_000, 12.0), (35_000, 20.0)],
@@ -819,7 +813,7 @@ fn counter_data_plane(mode: PrecomputeMode) -> (Router, Arc<DataPlane>) {
     let state = Arc::new(
         DataPlane::with_options(counter_plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
     );
-    (router(state.clone()), state)
+    (router(&state), state)
 }
 
 /// A counter sample sent twice (a sender's retry) is one sample, as in
@@ -831,7 +825,7 @@ fn counter_data_plane(mode: PrecomputeMode) -> (Router, Arc<DataPlane>) {
 async fn a_counter_sample_sent_twice_is_one_sample() {
     let samples = [(2_000, 10.0), (5_000, 3.0), (8_000, 12.0), (35_000, 20.0)];
     for mode in [PrecomputeMode::Window, PrecomputeMode::Push] {
-        let (app, _) = counter_data_plane(mode);
+        let (app, _app_state) = counter_data_plane(mode);
         write_counter(&app, &samples).await;
         common::barrier(&app, 40_000).await;
         let (status, once) = status_and_answer_of(&app, COUNTER_QUERY, 30_000).await;
@@ -874,7 +868,7 @@ async fn a_sample_routed_while_its_window_closes_is_not_lost() {
     state
         .engine
         .set_routing_delay_after_flush(std::time::Duration::from_secs(1));
-    let app = router(state.clone());
+    let app = router(&state);
     // Every sample at 1..=30 s but series 5's at 25 s: (20, 30] is open.
     write_seconds(&app, 0..64, 1..=24).await;
     write_seconds(&app, 0..5, 25..=25).await;

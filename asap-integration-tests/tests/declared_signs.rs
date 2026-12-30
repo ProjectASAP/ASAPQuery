@@ -71,7 +71,7 @@ fn data_plane(
         )
         .unwrap(),
     );
-    let app = router(state.clone());
+    let app = router(&state);
     (state, app, plan)
 }
 
@@ -461,7 +461,7 @@ async fn minus_zero_of_a_non_negative_gauge_is_stored_as_plus_zero() {
         json!({"z": {"series_count": 1, "sample_interval": 1000, "metric_type": "gauge",
             "column_signs": {"value": "non_negative"}}}),
     );
-    let (_, app, _) = data_plane(&workload, &common::inputs(false));
+    let (_state, app, _) = data_plane(&workload, &common::inputs(false));
     let (status, reason) =
         remote_write(&app, vec![series(&[("__name__", "z")], vec![(1000, -0.0)])]).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{reason}");

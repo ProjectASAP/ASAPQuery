@@ -16,7 +16,6 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
@@ -61,21 +60,19 @@ fn plan_without_raw_samples(
 /// A data plane running `plan` with `--no-forward`, its windows refreshed
 /// from `points` written by Remote Write, one request per second, and
 /// closed by the barrier at `EVALUATION_MS`.
-async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, Arc<DataPlane>) {
+async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, DataPlane) {
     let options = EngineOptions {
         no_forward: true,
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            // Never asked: nothing is forwarded and no raw sample is read.
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
-    let app = router(state.clone());
+    let state = DataPlane::with_options(
+        serde_json::to_string(plan).unwrap(),
+        // Never asked: nothing is forwarded and no raw sample is read.
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .unwrap();
+    let app = router(&state);
     write_points(&app, &state, points).await;
     common::barrier(&app, EVALUATION_MS).await;
     (app, state)
