@@ -29,6 +29,7 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::sync::mpsc;
 use std::time::Instant;
 
+use asap_ingest_engine::InterningSampleBuilder;
 use asap_ingest_prometheus_remote_write::decode_samples;
 use asap_ingest_prometheus_remote_write::Limits;
 use asap_self_instrumentation::thread_cpu_ns;
@@ -52,7 +53,11 @@ fn main() {
     // Interns every series once, as a steady stream would.
     let samples: usize = bodies
         .iter()
-        .map(|b| decode_samples(b, &limits).unwrap().len())
+        .map(|b| {
+            decode_samples(b, &InterningSampleBuilder::default(), &limits)
+                .unwrap()
+                .len()
+        })
         .sum();
     let mut decompressed = 0;
     let mut series = 0;
@@ -71,7 +76,9 @@ fn main() {
         // For a profiler: the decode alone.
         for _ in 0..rounds {
             for body in &bodies {
-                std::hint::black_box(decode_samples(body, &limits).unwrap());
+                std::hint::black_box(
+                    decode_samples(body, &InterningSampleBuilder::default(), &limits).unwrap(),
+                );
             }
         }
         return;
@@ -112,7 +119,8 @@ fn main() {
     for _ in 0..rounds {
         for body in &bodies {
             let started = thread_cpu_ns();
-            let decoded = decode_samples(body, &limits).unwrap();
+            let decoded =
+                decode_samples(body, &InterningSampleBuilder::default(), &limits).unwrap();
             let split = thread_cpu_ns();
             std::hint::black_box(by_shard(decoded, shards));
             let dropped = thread_cpu_ns();
@@ -146,12 +154,14 @@ fn main() {
                 scope.spawn(move || {
                     // Warm this thread's cache first, untimed.
                     for body in bodies.iter().skip(t).step_by(threads) {
-                        decode_samples(body, limits).unwrap();
+                        decode_samples(body, &InterningSampleBuilder::default(), limits).unwrap();
                     }
                     let started = thread_cpu_ns();
                     for _ in 0..rounds {
                         for body in bodies.iter().skip(t).step_by(threads) {
-                            let decoded = decode_samples(body, limits).unwrap();
+                            let decoded =
+                                decode_samples(body, &InterningSampleBuilder::default(), limits)
+                                    .unwrap();
                             for (shard, samples) in
                                 by_shard(decoded, senders.len()).into_iter().enumerate()
                             {

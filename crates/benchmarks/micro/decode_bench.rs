@@ -112,16 +112,17 @@ fn main() {
         max_points: limits.max_samples,
     };
     let options = asap_ingest_otlp::LabelOptions::default();
+    let builder = asap_ingest_engine::InterningSampleBuilder::default();
     for (name, series, per_series) in [
         ("one series per sample", 10_000, 1),
         ("100 samples per series", 100, 100),
     ] {
         let samples = series * per_series;
         let remote_write = per_sample(&remote_write_request(series, per_series), samples, |b| {
-            asap_ingest_prometheus_remote_write::decode_samples(b, &limits).unwrap()
+            asap_ingest_prometheus_remote_write::decode_samples(b, &builder, &limits).unwrap()
         });
         let otlp = per_sample(&otlp_request(series, per_series), samples, |b| {
-            asap_ingest_otlp::decode_samples(b, None, &options, &otlp_limits)
+            asap_ingest_otlp::decode_samples(b, None, &builder, &options, &otlp_limits)
                 .unwrap()
                 .samples
         });

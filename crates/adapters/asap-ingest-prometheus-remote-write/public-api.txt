@@ -14,6 +14,7 @@ pub asap_ingest_prometheus_remote_write::WireValue::Fixed64(u64)
 pub asap_ingest_prometheus_remote_write::WireValue::Varint(u64)
 pub struct asap_ingest_prometheus_remote_write::Decoder<B: asap_ingest_engine::sample_builder::SampleBuilder>
 impl<B: asap_ingest_engine::sample_builder::SampleBuilder> asap_ingest_prometheus_remote_write::Decoder<B>
+pub fn asap_ingest_prometheus_remote_write::Decoder<B>::builder(&self) -> &B
 pub fn asap_ingest_prometheus_remote_write::Decoder<B>::decode(&mut self, &[u8], &asap_ingest_prometheus_remote_write::Limits) -> core::result::Result<alloc::vec::Vec<<B as asap_ingest_engine::sample_builder::SampleBuilder>::Sample>, asap_ingest_prometheus_remote_write::RemoteWriteError>
 pub fn asap_ingest_prometheus_remote_write::Decoder<B>::decode_uncompressed(&mut self, &[u8], &asap_ingest_prometheus_remote_write::Limits) -> core::result::Result<alloc::vec::Vec<<B as asap_ingest_engine::sample_builder::SampleBuilder>::Sample>, asap_ingest_prometheus_remote_write::RemoteWriteError>
 pub fn asap_ingest_prometheus_remote_write::Decoder<B>::new(B) -> Self
@@ -74,7 +75,7 @@ impl prost::message::Message for asap_ingest_prometheus_remote_write::WriteReque
 pub fn asap_ingest_prometheus_remote_write::WriteRequest::clear(&mut self)
 pub fn asap_ingest_prometheus_remote_write::WriteRequest::encoded_len(&self) -> usize
 pub const asap_ingest_prometheus_remote_write::KEPT_DECOMPRESSED_BYTES: usize
-pub fn asap_ingest_prometheus_remote_write::decode_samples(&[u8], &asap_ingest_prometheus_remote_write::Limits) -> core::result::Result<alloc::vec::Vec<asap_storage_engine::store::RawSample>, asap_ingest_prometheus_remote_write::RemoteWriteError>
+pub fn asap_ingest_prometheus_remote_write::decode_samples(&[u8], &asap_ingest_engine::sample_builder::InterningSampleBuilder, &asap_ingest_prometheus_remote_write::Limits) -> core::result::Result<alloc::vec::Vec<asap_storage_engine::store::RawSample>, asap_ingest_prometheus_remote_write::RemoteWriteError>
 pub fn asap_ingest_prometheus_remote_write::encode(&asap_ingest_prometheus_remote_write::WriteRequest) -> alloc::vec::Vec<u8>
 pub fn asap_ingest_prometheus_remote_write::refusal(asap_ingest_engine::engine::IngestError, &str) -> (http::status::StatusCode, alloc::string::String)
 pub fn asap_ingest_prometheus_remote_write::router(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_prometheus_remote_write::Limits, core::option::Option<alloc::rcs::arc::Arc<asap_ingest_engine::raw_forward::RawForwarder>>) -> axum::routing::Router

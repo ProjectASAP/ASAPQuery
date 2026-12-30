@@ -62,7 +62,9 @@ use crate::ingestion::{
     RefreshTaskGraph, Refreshed, Routing, WallClock,
 };
 use crate::push::{Partial, PushGroup, PushShard};
+use crate::sample_builder::InterningSampleBuilder;
 use crate::sample_times::SampleTimes;
+use crate::table_layout::TableLayouts;
 
 /// For tests: the windows of refresh group `group` (any group if
 /// `None`) ending at `end_ms` (any end if `None`) wait `delay_ms` before
@@ -381,6 +383,9 @@ pub struct IngestOptions {
     /// label predicates select; `false` reads every series in the time
     /// range (for comparison).
     pub label_pushdown: bool,
+    /// Which columns of a table name its rows' series. A plan that reads
+    /// such a table by whole label sets (PromQL) is refused at install.
+    pub table_layouts: Arc<TableLayouts>,
 }
 
 /// The precompute engine: created before any plan; its install compiles
@@ -425,6 +430,7 @@ impl IngestEngine {
                 "the collector views are of plan {collector_plan}, not of the plan installed ({installed})"
             );
         }
+        self.options.table_layouts.check_plan(&plan.dag)?;
         let views = plan.materialized_views()?;
         let groups = plan.ingestion_refresh_groups()?;
         tracing::info!(
@@ -503,6 +509,8 @@ pub struct InstalledPrecompute {
     collector: Arc<CollectorViews>,
     /// The metric signs samples are checked against at ingest.
     declared_signs: Arc<DeclaredSigns>,
+    /// What the ingestion adapters decode samples with.
+    sample_builder: InterningSampleBuilder,
     /// Gets `()` when the precompute thread exits having committed every
     /// window queued and the persist threads wrote and synced each; is
     /// disconnected without it when the thread failed or panicked.
@@ -514,6 +522,12 @@ impl InstalledPrecompute {
     #[doc(hidden)]
     pub fn shard_count(&self) -> usize {
         self.shards.len()
+    }
+
+    /// What an ingestion adapter decodes a request's samples with, for
+    /// [`Self::try_ingest`]: it stores each table's rows by its layout.
+    pub fn sample_builder(&self) -> &InterningSampleBuilder {
+        &self.sample_builder
     }
 
     /// Bytes of the published views' rows ([`ViewStore::bytes`]), walked
@@ -785,6 +799,7 @@ impl InstalledPrecompute {
             max_precompute_backlog: options.max_precompute_backlog as u64,
             collector,
             declared_signs: Arc::new(declared_signs),
+            sample_builder: InterningSampleBuilder::new(options.table_layouts.clone()),
             precompute_exited: Arc::new(Mutex::new(precompute_exited)),
         })
     }
@@ -3223,6 +3238,7 @@ mod tests {
             collector: CollectorViewOptions::default(),
             data_workload: None,
             label_pushdown: true,
+            table_layouts: Arc::default(),
         };
         let (raw_writer, view_writer, _) = asap_storage_engine::open(StorageConfig::default());
         IngestEngine::new(options, raw_writer, view_writer)
@@ -3421,6 +3437,7 @@ mod tests {
                 collector: CollectorViewOptions::default(),
                 data_workload: None,
                 label_pushdown: true,
+                table_layouts: Arc::default(),
             },
             raw_writer,
             view_writer,

@@ -13,7 +13,7 @@ use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{
     IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
 };
-use asap_ingest_engine::{IngestionOptions, IngestionStats, WallClock};
+use asap_ingest_engine::{IngestionOptions, IngestionStats, TableLayouts, WallClock};
 use asap_planner::ParallelismInputs;
 use asap_query_engine::{
     InstalledQueries, QueryEngine, QueryOptions, QueryRunError, QueryTimeResults,
@@ -136,6 +136,11 @@ pub struct EngineOptions {
     /// time range (for comparison). The answers are the same: the executor
     /// applies every predicate either way.
     pub label_pushdown: bool,
+    /// Which columns of a table name its rows' series (`--table-layouts`):
+    /// the other text columns are stored as fields of each row, for tables
+    /// whose rows rarely repeat a label set. The answers are the same. A
+    /// plan that reads such a table with PromQL is refused at install.
+    pub table_layouts: Arc<TableLayouts>,
     /// How long a query-time result is kept after its evaluation time,
     /// counted back from the newest evaluation time computed.
     pub query_time_results_retention_ms: u64,
@@ -261,6 +266,7 @@ impl Default for EngineOptions {
             query_threads: pools.query as usize,
             share_one_evaluation_results: true,
             label_pushdown: true,
+            table_layouts: Arc::default(),
             query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 30,
             result_cache: true,
@@ -571,6 +577,7 @@ impl EngineOptions {
             collector: self.collector.clone(),
             data_workload: self.data_workload.clone(),
             label_pushdown: self.label_pushdown,
+            table_layouts: self.table_layouts.clone(),
         }
     }
 

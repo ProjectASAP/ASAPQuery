@@ -115,6 +115,7 @@ asapdb-server --plan plan.json --no-forward
 | `--max-persist-backlog-bytes <MAX_PERSIST_BACKLOG_BYTES>` | `268435456` | Bytes of refreshed windows queued for the persist threads beyond which further windows are counted; refreshes never wait for the disk |
 | `--run-memory-limit-bytes <RUN_MEMORY_LIMIT_BYTES>` | `4294967296` | The most bytes one ingestion or query run may hold |
 | `--no-label-pushdown` | off | Read every series of a raw read's time range, in query and ingestion runs, whatever the Scan's label predicates select (for comparison; the answers are the same) |
+| `--table-layouts <TABLE_LAYOUTS>` |  | A JSON file declaring the series key of SQL tables, as `{"packets": {"series_key": ["src_p16"]}}`: a row's series is named by these columns only, and its other text columns are stored as fields of the row, not as one series per label set. For tables whose rows rarely repeat a label set; the answers are the same. A plan that reads such a table with PromQL is refused |
 | `--query-time-results-retention-ms <QUERY_TIME_RESULTS_RETENTION_MS>` | `60000` | How long a query-time result is kept behind the watermark |
 | `--query-time-results-max-bytes <QUERY_TIME_RESULTS_MAX_BYTES>` | `1073741824` | The most bytes of query-time results kept |
 | `--no-result-cache` | off | Do not keep final query answers: every request computes every step |
@@ -388,6 +389,7 @@ The options are `asapdb-server`'s ([above](#asapdb-server)).
 | `--max-persist-backlog-bytes <MAX_PERSIST_BACKLOG_BYTES>` | `268435456` | Bytes of refreshed windows queued for the persist threads beyond which further windows are counted; refreshes never wait for the disk |
 | `--run-memory-limit-bytes <RUN_MEMORY_LIMIT_BYTES>` | `4294967296` | The most bytes one ingestion or query run may hold |
 | `--no-label-pushdown` | off | Read every series of a raw read's time range, in query and ingestion runs, whatever the Scan's label predicates select (for comparison; the answers are the same) |
+| `--table-layouts <TABLE_LAYOUTS>` |  | A JSON file declaring the series key of SQL tables, as `{"packets": {"series_key": ["src_p16"]}}`: a row's series is named by these columns only, and its other text columns are stored as fields of the row, not as one series per label set. For tables whose rows rarely repeat a label set; the answers are the same. A plan that reads such a table with PromQL is refused |
 | `--query-time-results-retention-ms <QUERY_TIME_RESULTS_RETENTION_MS>` | `60000` | How long a query-time result is kept behind the watermark |
 | `--query-time-results-max-bytes <QUERY_TIME_RESULTS_MAX_BYTES>` | `1073741824` | The most bytes of query-time results kept |
 | `--no-result-cache` | off | Do not keep final query answers: every request computes every step |

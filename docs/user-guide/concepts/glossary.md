@@ -31,6 +31,7 @@ developer guide; you do not need them to run AsapDB.
 | Query workload | user-facing | A set of queries considered together. It can describe a batch of queries or queries that recur while data arrives. |
 | Raw data sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. *Internal:* code names them with `raw_data_sample`, e.g. `RawDataSample`. |
 | Refresh group | internal | The views refreshed at ingestion that one ingestion run per window refreshes together (`ingestion_refresh_groups`). |
+| Series key | user-facing | The columns of a SQL table that name a row's series, declared with `--table-layouts`; the row's other text columns are its *fields*. Without one, every text column names the series ([Load data](../load-data.md#sql-tables-whose-rows-rarely-repeat)). |
 | Sketch | user-facing | An approximate summary of fixed size with a known error, such as KLL, DDSketch, Count-Min or HyperLogLog. |
 | Source facts | user-facing | What the workload says about each metric or table: series count, sample interval, metric type, signs, distinct values per label. The planner uses them as written. |
 | Stage 0–3 | internal | The planner's stages: frontends and memo (0), logical candidates (1), physical candidates (2), plan selection (3) ([Planner architecture](../../developer-guide/architecture/planner.md)). |

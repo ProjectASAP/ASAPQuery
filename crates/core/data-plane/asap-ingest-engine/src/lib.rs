@@ -18,6 +18,7 @@ mod push;
 mod raw_forward;
 mod sample_builder;
 mod sample_times;
+mod table_layout;
 #[cfg(test)]
 mod test_planning;
 
@@ -32,6 +33,8 @@ pub use collector::{
     CollectorViewOptions, ViewIdentityError,
 };
 pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
+// Which columns of a table name its rows' series (`--table-layouts`).
+pub use table_layout::TableLayouts;
 // The signs the data workload declares, checked at ingest.
 pub use declared_signs::{data_workload_of_plan, SignViolations};
 // Forward mode: delivering accepted Remote Write bodies to a raw store.

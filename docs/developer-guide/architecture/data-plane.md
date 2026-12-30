@@ -125,7 +125,9 @@ describes the ingest side in detail.
 1. A Remote Write request reaches `POST /api/v1/write`. The adapter decodes
    it straight into the ingest engine's samples through `SampleBuilder`:
    `InterningSampleBuilder` interns each new series into the store's series
-   table, so no label is copied per sample.
+   table, so no label is copied per sample. In a table with a series key
+   (`--table-layouts`), only the key columns name the series, and the row's
+   other columns travel with its sample as fields (`RowFields`).
 2. The ingest engine checks each sample against the sign its metric
    declares, drops future and repeated samples, and queues the rest for the
    ingest shard of its series, or refuses the request with `Busy` (503) when
@@ -228,6 +230,7 @@ impl IngestEngine {
 }
 impl InstalledPrecompute {   // what the ingest routes hold
     pub fn try_ingest(&self, samples: Vec<RawSample>) -> Result<Option<SignViolations>, IngestError>;  // Busy: back-pressure
+    pub fn sample_builder(&self) -> &InterningSampleBuilder;  // what the routes decode with: it holds the table layouts
     pub async fn ingest_collector_states(&self, metrics: Vec<CollectorViewMetric<&'static Series>>)
         -> Result<CollectorStateIngestReport, IngestError>;
     pub async fn advance_watermark(&self, barrier_ms: i64) -> Result<i64, IngestError>;

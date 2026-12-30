@@ -48,18 +48,27 @@ pub fn router(
 
 /// The samples of a snappy-compressed Remote Write v1 body, each with its
 /// interned series, in request order ([`Decoder::decode`]). Each thread
-/// keeps its own decoder, so a request reuses the last one's buffer and
-/// series cache.
-pub fn decode_samples(body: &[u8], limits: &Limits) -> Result<Vec<RawSample>, RemoteWriteError> {
+/// keeps its own decoder, so a request reuses the last one's buffer and,
+/// with an equal `builder`, its series cache.
+pub fn decode_samples(
+    body: &[u8],
+    builder: &InterningSampleBuilder,
+    limits: &Limits,
+) -> Result<Vec<RawSample>, RemoteWriteError> {
     thread_local! {
-        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder));
+        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder::default()));
     }
-    DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
+    DECODER.with_borrow_mut(|decoder| {
+        if decoder.builder() != builder {
+            *decoder = Decoder::new(builder.clone());
+        }
+        decoder.decode(body, limits)
+    })
 }
 
 async fn write(State(state): State<Arc<WriteState>>, body: Bytes) -> Response {
     let timer = asap_self_instrumentation::Timer::start();
-    match decode_samples(&body, &state.limits) {
+    match decode_samples(&body, state.ingest.sample_builder(), &state.limits) {
         Ok(samples) => {
             state.ingest.metrics().remote_write_decode.record(timer);
             if samples.is_empty() {

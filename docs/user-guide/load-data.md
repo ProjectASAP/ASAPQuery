@@ -45,6 +45,31 @@ Scope attributes are not labels. Sums with DELTA temporality are rejected
 and counted in `asap_otlp_rejected_points_total`. A point flagged "no
 recorded value" becomes a Prometheus stale marker.
 
+### SQL tables whose rows rarely repeat
+
+A row of a SQL table is a sample, and by default each of its text columns
+is a label of the row's series. A table of events (packets, log lines) then
+has about one series per row, and storing and reading so many series is
+slow and takes memory. For such a table, name the few columns that should
+form the series, its *series key*, in a JSON file given to
+`--table-layouts`:
+
+```json
+{"packets": {"series_key": ["src_p16"]}}
+```
+
+The other text columns are stored as fields of each row. The queries and
+their answers do not change. A good key has some tens to thousands of
+values, and is one the queries group or filter by. Rows are spread over the
+ingest threads by their series, so a key with very few values keeps some
+threads idle.
+
+- Every column still counts when repeated rows are dropped: two rows at one
+  time that differ in any column are both kept.
+- Such a table is for SQL only: the server does not start with a plan that
+  reads it with PromQL, which needs each label set as its own series.
+- Raw rows kept to compute views again are not compressed for such a table.
+
 ### Files
 
 `--ingest-file` reads a CSV (a header row naming the columns) or a

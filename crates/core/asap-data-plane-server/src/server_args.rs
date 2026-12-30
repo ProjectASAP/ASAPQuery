@@ -194,6 +194,14 @@ pub struct ServerArgs {
     /// comparison; the answers are the same).
     #[arg(long, help_heading = "Storage and persistence")]
     pub no_label_pushdown: bool,
+    /// A JSON file declaring the series key of SQL tables, as
+    /// `{"packets": {"series_key": ["src_p16"]}}`: a row's series is named by
+    /// these columns only, and its other text columns are stored as fields
+    /// of the row, not as one series per label set. For tables whose rows
+    /// rarely repeat a label set; the answers are the same. A plan that
+    /// reads such a table with PromQL is refused.
+    #[arg(long, help_heading = "Storage and persistence")]
+    pub table_layouts: Option<PathBuf>,
     /// How long a query-time result is kept behind the watermark.
     #[arg(long, default_value_t = EngineOptions::default().query_time_results_retention_ms, help_heading = "Storage and persistence")]
     pub query_time_results_retention_ms: u64,

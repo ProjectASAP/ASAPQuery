@@ -232,9 +232,11 @@ fn decoders_give_the_same_series_and_samples() {
     };
     let limits = asap_ingest_prometheus_remote_write::Limits::default();
     let request = remote_write_request();
+    let builder = asap_ingest_engine::InterningSampleBuilder::default();
     let remote_write = identity(
         asap_ingest_prometheus_remote_write::decode_samples(
             &asap_ingest_prometheus_remote_write::encode(&request),
+            &builder,
             &limits,
         )
         .unwrap(),
@@ -242,6 +244,7 @@ fn decoders_give_the_same_series_and_samples() {
     let victoriametrics = identity(
         asap_ingest_victoriametrics_remote_write::decode_samples(
             &asap_ingest_victoriametrics_remote_write::encode(&request),
+            &builder,
             &limits,
         )
         .unwrap(),
@@ -251,6 +254,7 @@ fn decoders_give_the_same_series_and_samples() {
         asap_ingest_otlp::decode_samples(
             &prost::Message::encode_to_vec(&otlp_request()),
             None,
+            &builder,
             &asap_ingest_otlp::LabelOptions::default(),
             &asap_ingest_otlp::Limits {
                 max_compressed_bytes: limits.max_compressed_bytes,

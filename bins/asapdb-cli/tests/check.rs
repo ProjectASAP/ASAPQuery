@@ -166,6 +166,45 @@ fn another_plans_workload_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--table-layouts` with a file that is missing or no layout, and one
+/// giving a metric the plan reads with PromQL a series key, are refused;
+/// one of another table is accepted.
+#[test]
+fn a_table_layout_the_server_cannot_keep_is_refused() {
+    let dir = scratch("table-layouts");
+    let plan = plan_file(&dir);
+    let layouts = dir.join("layouts.json");
+    let args = [
+        "--plan",
+        plan.to_str().unwrap(),
+        "--table-layouts",
+        layouts.to_str().unwrap(),
+    ];
+    let flag = format!("--table-layouts {}", layouts.display());
+    assert!(refused(&args).contains(&flag));
+    std::fs::write(&layouts, r#"{"t": {"series_key": ["value"]}}"#).unwrap();
+    let stderr = refused(&args);
+    assert!(
+        stderr.contains(&flag) && stderr.contains("`value` cannot be a series key column"),
+        "{stderr}"
+    );
+    let workload: Value =
+        serde_json::from_str(&std::fs::read_to_string(repo(WORKLOAD)).unwrap()).unwrap();
+    let sources = workload["data_workload"]["sources"].as_object().unwrap();
+    let metric = sources.keys().next().unwrap();
+    let layout = |table: &str| serde_json::json!({table: {"series_key": ["job"]}}).to_string();
+    std::fs::write(&layouts, layout(metric)).unwrap();
+    let stderr = refused(&args);
+    assert!(
+        stderr.contains(&format!("table {metric} is stored by a series key")),
+        "{stderr}"
+    );
+    std::fs::write(&layouts, layout("another_table")).unwrap();
+    let output = cli(&[&["check"], &args[..]].concat());
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plan with a query added by hand fails the plan's own checks.
 #[test]
 fn a_hand_edited_plan_is_refused() {

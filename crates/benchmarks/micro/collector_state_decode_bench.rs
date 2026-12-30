@@ -118,6 +118,7 @@ fn decode(body: &[u8]) -> usize {
     let decoded = asap_ingest_otlp::decode_samples(
         body,
         None,
+        &asap_ingest_engine::InterningSampleBuilder::default(),
         &asap_ingest_otlp::LabelOptions::default(),
         &limits,
     )

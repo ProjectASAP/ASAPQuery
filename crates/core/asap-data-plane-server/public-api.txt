@@ -47,6 +47,7 @@ pub asap_data_plane_server::engine::EngineOptions::result_cache: bool
 pub asap_data_plane_server::engine::EngineOptions::result_cache_max_bytes: usize
 pub asap_data_plane_server::engine::EngineOptions::run_memory_limit_bytes: usize
 pub asap_data_plane_server::engine::EngineOptions::share_one_evaluation_results: bool
+pub asap_data_plane_server::engine::EngineOptions::table_layouts: alloc::rcs::arc::Arc<asap_ingest_engine::table_layout::TableLayouts>
 pub asap_data_plane_server::engine::EngineOptions::view_cache_idle_ms: core::option::Option<u64>
 pub asap_data_plane_server::engine::EngineOptions::view_cache_max_bytes: core::option::Option<u64>
 pub asap_data_plane_server::engine::EngineOptions::view_dir: core::option::Option<std::path::PathBuf>
@@ -146,6 +147,7 @@ pub asap_data_plane_server::server_args::ServerArgs::result_cache_bytes: usize
 pub asap_data_plane_server::server_args::ServerArgs::run_memory_limit_bytes: usize
 pub asap_data_plane_server::server_args::ServerArgs::shutdown_timeout_seconds: u64
 pub asap_data_plane_server::server_args::ServerArgs::stream_start_ms: core::option::Option<i64>
+pub asap_data_plane_server::server_args::ServerArgs::table_layouts: core::option::Option<std::path::PathBuf>
 pub asap_data_plane_server::server_args::ServerArgs::view_cache_idle_ms: core::option::Option<u64>
 pub asap_data_plane_server::server_args::ServerArgs::view_cache_max_bytes: core::option::Option<u64>
 pub asap_data_plane_server::server_args::ServerArgs::view_dir: std::path::PathBuf
