@@ -137,6 +137,11 @@ script can use `status` without parsing the text:
 | `not ready` | 3 | Answers HTTP, engine stopped |
 | `unreachable` | 4 | No HTTP answer |
 
+`planning` is a state because planning a workload can take a few minutes. A
+server is in the `planning` state only when `serve` gets a workload and plans it
+at startup. A server that gets a plan file, made earlier with `asapdb plan`,
+skips the state. The state has nothing to do with queries outside the workload.
+
 Any other failure, such as an answer from a server that is not AsapDB, exits
 with code 1. A usage error exits with code 2.
 
@@ -282,7 +287,9 @@ but still starts, because a database that is down may come back.
 
 The configuration names either a workload or a plan. Given a workload, the
 server plans the workload. Given a plan, the server uses the plan as it is.
-Naming both, or neither, is an error.
+Naming both, or neither, is an error. A plan already contains the workload's
+queries, so a workload next to a plan adds nothing, and the plan could be stale
+or made for another workload.
 
 A plan file also records which metrics the workload declares as never negative,
 such as counters. The server refuses negative samples of those metrics, because
@@ -327,8 +334,9 @@ A maintainer has chosen each option below.
   `plan`.
 - **Chosen: a restart reuses the saved plan.** Planning again on every start was
   rejected because a different plan would discard the stored views.
-- **Chosen: naming both a workload and a plan is an error.** Using the plan and
-  ignoring the workload's queries was rejected because the two could disagree.
+- **Chosen: naming both a workload and a plan is an error.** Using the plan when
+  both are named was rejected because the server could then run a stale or
+  incorrect plan for the workload.
 - **Chosen: the port opens before planning.** Users can then tell a planning
   server from a stopped one. Opening the port after planning is simpler, but was
   rejected because `status` would report `unreachable` while the server plans.
@@ -368,9 +376,10 @@ A maintainer has chosen each option below.
   the server accepts every HTTP source.
 - **Planning:** the server plans a workload at startup. Today, the server needs a
   plan file.
-- **Workload and plan:** the server rejects a configuration that names both.
-  Today, the server accepts both, and uses the workload to refuse samples with
-  the wrong sign, such as a negative counter.
+- **Workload or plan, not both:** a configuration names exactly one of the two,
+  so the server cannot run a stale plan for a workload. Today, the server
+  accepts both, and uses the workload to refuse samples with the wrong sign,
+  such as a negative counter.
 - **Checking positive/negative sample values:** the server reads from the plan
   file which metrics are never negative. Today, the server needs the workload
   ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
