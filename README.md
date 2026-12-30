@@ -80,13 +80,12 @@ queries, and forwards other queries to the underlying database.
 
 ```mermaid
 flowchart LR
-    C[Applications and dashboards] -->|Query| A[AsapDB]
-    A -->|Query fallback| D[(Existing database)]
-    S[Data sources] -->|Data| D
-    S -->|Data copy| A
+    S[Data sources] -->|Ingest| A[AsapDB]
+    C[Applications and dashboards] -->|Query| A
+    A <-->|Connector| D[(Existing database)]
     style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
-    linkStyle 0,1 stroke:#9333ea,stroke-width:2px
-    linkStyle 2,3 stroke:#1d9bf0,stroke-width:2px
+    linkStyle 0 stroke:#1d9bf0,stroke-width:2px
+    linkStyle 1 stroke:#9333ea,stroke-width:2px
 ```
 
 [Get started with drop-in deployment →](docs/user-guide/getting-started/drop-in-quickstart.md)
