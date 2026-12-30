@@ -259,6 +259,9 @@ The server reads a `file` source once, at startup, after the plan is ready. The
 server answers queries while it reads the file. A row that does not parse stops
 the server, as today.
 
+A collector sends its views over OTLP. Setting `collector_views` without an
+`otlp` source is therefore an error, which `check` also reports.
+
 A `clickhouse_http` source, which would accept ClickHouse inserts, is future work
 ([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
 
