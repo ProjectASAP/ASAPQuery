@@ -18,6 +18,7 @@ extensions. A design document is not a promise of downstream runtime support.
 - [Wider tumbling windows per reader](wider-tumbling-windows-per-reader.md)
 - [Schema and physical data for ASAP primitives](asap-primitive-schema.md)
 - [Stage 3: lowest mean latency under cluster limits](stage3-lowest-mean-latency.md)
+- [Stage 3: precompute queueing rows that keep the lower bound](stage3-precompute-queueing-rows.md)
 - [Cost terms from calibration](cost-terms-from-calibration.md)
 - [DataFusion query-time engine](datafusion-query-engine.md)
   - [Agent orchestration plan](datafusion-query-engine-orchestration.md)
