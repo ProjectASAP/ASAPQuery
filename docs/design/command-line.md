@@ -383,6 +383,16 @@ A maintainer has chosen each option below.
 - **Batch queries:** `asapdb query --file` sends many queries in one request
   ([#1047](https://github.com/ProjectASAP/AsapDB/issues/1047)).
 
+## Future improvements
+
+- **`asapdb-client`:** a small executable with only `query` and `status`, for
+  machines that talk to a server but never plan or serve.
+- **`asapdb backfill`:** a command that loads historical data from a file into a
+  running server. The server may drop old samples today, so the server must
+  first learn to accept them.
+- **`clickhouse_http` data source:** ClickHouse inserts as a way to send data
+  ([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
+
 ## Appendix: server flags to configuration keys
 
 The [CLI reference](../cli-reference/index.md) gives the default and meaning of
