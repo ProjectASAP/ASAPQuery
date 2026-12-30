@@ -334,7 +334,7 @@ fn kll_state_bytes_grow_with_the_samples_it_sees() {
 /// heap families' shapes are dominated by their heaps. The charge is
 /// the sketch's bytes plus the accumulator's own fields, named per
 /// family. It equals the priced bytes where `asap_sketchlib`'s estimate
-/// is exact (Count-Min, Count Sketch, HLL, KMV at `n` distinct items) and
+/// is exact (Count-Min, Count Sketch, HLL and KMV at `n` distinct items) and
 /// for KLL up to `k` rows (priced open, unshrunk). DDSketch is priced at
 /// what it is expected to hold, within 1.5 times either way. For the heap sketches and UnivMon
 /// the price bounds it, by at most [`BYTES_AGREEMENT_FACTOR`] times once
@@ -352,7 +352,6 @@ fn state_bytes_bound_the_executors_charge() {
     use asap_executor::factory::create_planner_accumulator;
     use asap_executor::summary_kernels::univmon::UnivMonAccumulator;
     use asap_executor::summary_kernels::weighted_frequency::WeightedFrequency;
-    use asap_executor::summary_kernels::HllSketchAccumulator;
     use asap_executor::values::Value;
     use std::mem::{align_of, size_of};
     use SketchAlgorithm as A;
@@ -379,12 +378,9 @@ fn state_bytes_bound_the_executors_charge() {
     //
     // The accumulators' own fields, beside the sketch each wraps:
     // Count-Min / Count Sketch's width, depth and capacity, padded to
-    // the struct's alignment; HLL's precision tag; UnivMon's two key
-    // bounds.
+    // the struct's alignment; UnivMon's two key bounds.
     let weighted_frequency_shape =
         (3 * size_of::<usize>()).next_multiple_of(align_of::<WeightedFrequency>());
-    let hll_precision_tag = size_of::<HllSketchAccumulator>()
-        - size_of::<asap_sketchlib::HyperLogLog<asap_sketchlib::Classic>>();
     let univmon_key_bounds = 2 * size_of::<usize>();
     let families = [
         (
@@ -450,11 +446,12 @@ fn state_bytes_bound_the_executors_charge() {
             1_024,
         ),
         (
+            // Sparse at 1 and 100 rows, registers past 512.
             A::HLL,
             SketchParams::Hll { precision: 12 },
             Rows::Values,
             Priced::Exact,
-            hll_precision_tag,
+            0,
             10_000,
         ),
         (
@@ -1374,4 +1371,39 @@ fn rows_estimated_from_rounded_counts_fold_the_same() {
     assert!(rows(60.0).folds_the_same_as(&rows(60.000_568)));
     assert!(rows(30_000.0).folds_the_same_as(&rows(30_002.82)));
     assert!(!rows(60.0).folds_the_same_as(&rows(61.0)));
+}
+
+/// An HLL state is priced at the bytes the executor holds for its distinct
+/// items: the header plus 8 bytes per item up to the 2^p registers (2,048
+/// items at precision 14), and as registers when the rows are unknown. Rows
+/// drawn from few declared distinct values count those values once.
+#[test]
+fn hll_state_bytes_grow_with_distinct_items_up_to_the_registers() {
+    let hll = SketchParams::Hll { precision: 14 };
+    let priced = |rows: Option<u64>, distinct_values: Option<u64>| {
+        sketch_state_bytes(
+            &hll,
+            StateInputRows {
+                folded_rows_per_state: rows.map(|rows| rows as f64),
+                distinct_values,
+                ..StateInputRows::UNKNOWN
+            },
+        )
+    };
+    let registers = priced(None, None);
+    let header = registers - 16_384;
+    assert!(header <= 64, "{header}");
+    for (rows, distinct_values, items_bytes) in [
+        (1, None, 8),
+        (20, None, 160),
+        (2_048, None, 16_384),
+        (1_000_000, None, 16_384),
+        (1_000_000, Some(100), 800),
+    ] {
+        assert_eq!(
+            priced(Some(rows), distinct_values),
+            header + items_bytes,
+            "{rows} rows of {distinct_values:?} values"
+        );
+    }
 }

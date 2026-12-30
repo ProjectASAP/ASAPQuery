@@ -71,8 +71,11 @@ asap-collector-contract = { path = "crates/core/data-plane/asap-collector-contra
 # #256-#259), and what the executor needs: `Kll::shrink_to_fit` (#267),
 # `DdSketch::shrink_to_fit` (#270), the zero-copy sketch views its mapped
 # state columns read (#271), DDSketch indexable bounds computed once (#273),
-# and sealed DDSketch stores with `u32` counts (#272).
-asap_sketchlib = { git = "https://github.com/ProjectASAP/asap_sketchlib", rev = "c5f786637766461532d5ee310436cae8bb61d152" }
+# and sealed DDSketch stores with `u32` counts (#272). On top of that main,
+# the two unmerged PRs asap_sketchlib#275 (`HyperLogLogSparse`, the HLL state
+# the executor keeps) and #276 (UnivMon rows past one 128-bit key hash):
+# dc11008 is #276's head, stacked on #275.
+asap_sketchlib = { git = "https://github.com/ProjectASAP/asap_sketchlib", rev = "dc11008c28a47b4e6398d0301942073bc69f7ada" }
 
 # The one Arrow version of the workspace (DataFusion in the SQL frontend uses it too).
 arrow = { version = "58.4", default-features = false }

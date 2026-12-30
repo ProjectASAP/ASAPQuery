@@ -2,6 +2,7 @@
 
 use crate::summaries::summary_kernels::traits::{aggregate_core_object_methods, downcast_peer};
 use crate::values::AggregateCore;
+use asap_sketchlib::sketch_framework::univmon::UNIVMON_MAX_ROWS;
 use asap_sketchlib::{DataInput, OwnedDataInput, UnivMon};
 use planner_types::ir::scalar::ColumnRef;
 use planner_types::summary_type::SketchStatistic;
@@ -9,15 +10,14 @@ use planner_types::summary_type::SketchStatistic;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The shapes the executor builds: sketchlib's ([`UnivMon::check_shape`]),
-/// with at most `MATRIX_MAX_ROWS` rows, the rows its ASAPv1 encoding takes,
-/// so a deployment can store every state the executor builds.
+/// with at most `UNIVMON_MAX_ROWS` rows, the rows its ASAPv1 encoding takes,
+/// so a deployment can store every state the executor builds. Rows past one
+/// 128-bit key hash are fine: sketchlib draws one hash per block of rows.
 pub fn check_shape(heap_size: usize, rows: usize, cols: usize, layers: usize) -> Result<(), Error> {
-    if rows > asap_sketchlib::MATRIX_MAX_ROWS {
-        return Err(format!(
-            "UnivMon rows {rows} exceeds MATRIX_MAX_ROWS {}",
-            asap_sketchlib::MATRIX_MAX_ROWS
-        )
-        .into());
+    if rows > UNIVMON_MAX_ROWS {
+        return Err(
+            format!("UnivMon rows {rows} exceeds UNIVMON_MAX_ROWS {UNIVMON_MAX_ROWS}").into(),
+        );
     }
     Ok(UnivMon::check_shape(heap_size, rows, cols, layers)?)
 }
@@ -284,30 +284,44 @@ mod tests {
             .is_err());
     }
 
-    // A 21-row UnivMon fits the hash budget (21 · (5 + 1) = 126 at 32
-    // columns) and sketchlib builds it, but its ASAPv1 encoding refuses more
-    // than MATRIX_MAX_ROWS rows, so a deployment could not store it: the
+    // Past UNIVMON_MAX_ROWS rows sketchlib still builds a UnivMon but its
+    // ASAPv1 encoding refuses it, so a deployment could not store it: the
     // executor refuses to build it.
     #[test]
     fn rejects_rows_past_what_the_state_encodes() {
-        assert!(UnivMon::new(4, 21, 32, 1).to_asapv1().is_err());
-        assert!(UnivMon::new(4, 20, 32, 1).to_asapv1().is_ok());
-        assert!(UnivMonAccumulator::new(4, 21, 32, 1).is_err());
-        assert!(UnivMonAccumulator::new(4, 20, 32, 1).is_ok());
+        let rows = UNIVMON_MAX_ROWS;
+        assert!(UnivMon::new(4, rows + 1, 32, 1).to_asapv1().is_err());
+        assert!(UnivMon::new(4, rows, 32, 1).to_asapv1().is_ok());
+        assert!(UnivMonAccumulator::new(4, rows + 1, 32, 1).is_err());
+        assert!(UnivMonAccumulator::new(4, rows, 32, 1).is_ok());
+    }
+
+    // 21 rows of 2,367 columns need 21 · (12 + 1) = 273 hash bits, past one
+    // 128-bit key hash: sketchlib hashes each block of 9 rows separately.
+    // The executor builds it, reads its L2, and its state round-trips.
+    #[test]
+    fn builds_rows_past_one_key_hash() {
+        let mut state = UnivMonAccumulator::new(1, 21, 2_367, 1).unwrap();
+        for (key, weight) in [(1u64, 3i64), (2, 4)] {
+            state.inner.update_weighted(&DataInput::U64(key), weight);
+        }
+        let l2 = state.estimate(&SketchStatistic::FrequencyL2).unwrap();
+        assert!((l2 - 5.0).abs() < 1e-9, "{l2}");
+        let bytes = state.sketch().to_asapv1().unwrap();
+        let decoded = UnivMon::from_asapv1(&bytes).unwrap();
+        assert_eq!(decoded.estimate_l2(), state.sketch().estimate_l2());
     }
 
     // Shapes whose hashes are not independent are errors, not library
-    // panics: more than 19 layers, or rows · (⌈log2 cols⌉ + 1) > 128.
+    // panics: more than 19 layers. Rows past one 128-bit key hash are not:
+    // sketchlib hashes each block of rows under its own seed.
     #[test]
     fn rejects_shapes_past_the_hash_budget() {
         assert!(UnivMonAccumulator::new(4, 1, 16, 19).is_ok());
         assert!(UnivMonAccumulator::new(4, 1, 16, 20).is_err());
-        // 8 · (⌈log2 65536⌉ + 1) = 136; 7 · 17 = 119.
-        assert!(UnivMonAccumulator::new(4, 8, 1 << 16, 1).is_err());
-        assert!(UnivMonAccumulator::new(4, 7, 1 << 16, 1).is_ok());
-        // A non-power-of-two width rounds its bits up: 11 · (11 + 1) = 132.
-        assert!(UnivMonAccumulator::new(4, 11, 2047, 1).is_err());
-        assert!(UnivMonAccumulator::new(4, 10, 2047, 1).is_ok());
+        // 8 · (⌈log2 65536⌉ + 1) = 136 bits: two key hashes, built.
+        assert!(UnivMonAccumulator::new(4, 8, 1 << 16, 1).is_ok());
+        assert!(UnivMonAccumulator::new(4, 11, 2047, 1).is_ok());
     }
 
     // Typed keys stay distinct, and merge, when entered as type-tagged bytes:
