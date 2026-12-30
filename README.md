@@ -21,22 +21,22 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 
 ---
 
-[![Get started](https://img.shields.io/badge/Get%20started%20%E2%86%92-4f2fd0?style=for-the-badge)](#-getting-started)
+[![Get started](https://img.shields.io/badge/Get%20started%20%E2%86%92-4f2fd0?style=for-the-badge)](#getting-started)
 
 </div>
 
-## ✨ Key Benefits
+## Key Benefits
 
 <table>
 <tr>
-<td width="33%" align="center" valign="top"><h3>⚡ Fast</h3>100x latency reduction for various complex aggregate queries such as quantiles</td>
-<td width="33%" align="center" valign="top"><h3>🪶 Light</h3>Lower CPU and memory usage during querying</td>
-<td width="33%" align="center" valign="top"><h3>🔌 Drop-in</h3>Ease-of-use with your existing tech stack</td>
+<td width="33%" align="center" valign="top"><h3>Fast</h3>100x latency reduction for various complex aggregate queries such as quantiles</td>
+<td width="33%" align="center" valign="top"><h3>Light</h3>Lower CPU and memory usage during querying</td>
+<td width="33%" align="center" valign="top"><h3>Drop-in</h3>Ease-of-use with your existing tech stack</td>
 </tr>
 </table>
 
 
-## 🔗 Integrations
+## Integrations
 
 <p align="center">
 Supports
@@ -50,7 +50,7 @@ Supports
 <img src="https://cdn.simpleicons.org/clickhouse" alt="" height="20" align="absmiddle"> ClickHouse
 </p>
 
-## 📊 Performance
+## Performance
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/performance-dark.svg">
@@ -63,7 +63,7 @@ data: 10 services, 18 million samples per query. AsapDB's median latency is abou
 error. AsapDB answers from summaries it built as the data arrived; the other two
 read raw samples. [Setup, full results and how to run it](eval/readme-benchmark/README.md)
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Choose your deployment mode
 
@@ -159,7 +159,7 @@ the 1% rank error the workload allows.
 `execution: plan` means AsapDB answered from its summaries, without scanning the
 raw samples. Stop the server with `kill %1`.
 
-## 🛠️ How It Works
+## How It Works
 
 AsapDB automatically determines what information to maintain based on your query
 workload.
@@ -183,7 +183,7 @@ flowchart LR
 3. **Query as usual.** AsapDB answers queries directly from the maintained
    summaries, avoiding expensive scans of raw data.
 
-## 📚 Documentation
+## Documentation
 
 | Guide | For |
 |---|---|
@@ -194,7 +194,7 @@ flowchart LR
 | [Developer guide](docs/developer-guide/index.md) | Architecture, [repository layout](docs/developer-guide/repo-layout.md), testing, how-tos |
 | [Design docs](docs/design/) | Why the system is built this way |
 
-## 🤝 Contributing
+## Contributing
 
 Bug reports, questions and pull requests are welcome:
 [open an issue](https://github.com/ProjectASAP/AsapDB/issues) or start with
@@ -217,13 +217,13 @@ snapshots. The CI checks outside cargo are in
 
 </details>
 
-## 💬 Contact Us
+## Contact Us
 
 - **Questions and bug reports:** [open an issue](https://github.com/ProjectASAP/AsapDB/issues)
 - **Collaboration:** [contact@projectasap.dev](mailto:contact@projectasap.dev)
 - **Project website:** [projectasap.github.io](https://projectasap.github.io/)
 
-## 🎓 About
+## About
 
 AsapDB is part of [ProjectASAP](https://projectasap.github.io/), a research
 project at Carnegie Mellon University and the University of Maryland.
