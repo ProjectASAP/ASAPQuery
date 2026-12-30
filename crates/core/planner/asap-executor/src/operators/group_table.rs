@@ -119,9 +119,6 @@ impl ColumnParts {
 pub(crate) struct GroupTable {
     /// The input's group columns.
     group_columns: Vec<usize>,
-    /// How many tables the input's rows are split over by group: each sees
-    /// about `1 / split_over` of every batch.
-    split_over: usize,
     /// Per group column, its distinct values.
     parts: Vec<ColumnParts>,
     /// With one group column: the group of each part id.
@@ -306,19 +303,12 @@ impl GroupTable {
                 .map(|_| ColumnParts::default())
                 .collect(),
             group_columns,
-            split_over: 1,
             group_of_part: Vec::new(),
             group_of_part_tuple: HashMap::new(),
             parts_of_group: Vec::new(),
             labels_of_group: Vec::new(),
             group_memory_bytes: 0,
         }
-    }
-
-    /// This table for one of `parts` parts of the input's rows.
-    pub(crate) fn split_over(mut self, parts: usize) -> Self {
-        self.split_over = parts;
-        self
     }
 
     /// The number of groups so far.
@@ -402,8 +392,7 @@ impl GroupTable {
                         let oldest = parts.dictionaries.pop().expect("full");
                         parts.memory_bytes -= oldest.memory_bytes();
                     }
-                    let dense =
-                        arrow_columns::dense_dictionary(texts.len(), rows * self.split_over);
+                    let dense = arrow_columns::dense_dictionary(texts.len(), rows);
                     let cached = DictionaryParts {
                         values: Arc::downgrade(dictionary.values()),
                         slots: if dense {

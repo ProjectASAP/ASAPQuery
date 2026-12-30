@@ -798,12 +798,12 @@ async fn build_per_group_summary(
             None => updater,
         })
     };
-    let new = |parts| {
+    let new = || {
         let mut groups = BuiltGroups {
             build: &build,
             filter: filter.as_deref(),
             input_schema,
-            table: GroupTable::new(build.groups.to_vec()).split_over(parts),
+            table: GroupTable::new(build.groups.to_vec()),
             updater: new_updater()?,
             workspace: Workspace::new(context)?,
         };
@@ -1576,12 +1576,12 @@ async fn merge_summary_streaming(
 ) -> Result<Batch, Error> {
     use crate::summary_kernels::exact::ExactAccumulator;
     let family = &input_schema.fields[state_column].dtype;
-    let new = |parts| {
+    let new = || {
         Ok(MergedGroups {
             state_column,
             key_columns: groups.len(),
             family: family.clone(),
-            table: GroupTable::new(groups.to_vec()).split_over(parts),
+            table: GroupTable::new(groups.to_vec()),
             table_bytes: 0,
             exact: Vec::new(),
             as_objects: Vec::new(),
