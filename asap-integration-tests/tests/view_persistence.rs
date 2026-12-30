@@ -150,6 +150,47 @@ async fn exact_views_answer_alike_after_a_restart() {
     answers_alike_after_a_restart("exact", SUM, &plan_json(SUM)).await;
 }
 
+/// Variance states (count, mean and sum of squared deviations) are loaded
+/// back from their compact column and answer as before, a window a late
+/// sample was merged into included.
+#[tokio::test(flavor = "multi_thread")]
+async fn variance_views_answer_alike_after_a_restart() {
+    let text = "stddev_over_time(data[5m])";
+    let plan = plan_json(text);
+    assert!(plan.contains("SumOfSquaredDeviations"), "no variance state");
+    answers_alike_after_a_restart("variance", text, &plan).await;
+
+    let dir = view_dir("variance-late-merge");
+    let (app, _) = data_plane(&plan, &dir);
+    write(&app, "data", 0, 600).await;
+    let before = query(&app, text, 600).await.1;
+    // An outlier for job `a` between its samples at 594 s and 595 s, in the
+    // closed window ending at 600 s.
+    let label = |name: &str, value: &str| Label {
+        name: name.into(),
+        value: value.into(),
+    };
+    let late = vec![TimeSeries {
+        labels: vec![label("__name__", "data"), label("job", "a")],
+        samples: vec![Sample {
+            timestamp: 594_500,
+            value: 5_000.0,
+        }],
+    }];
+    common::remote_write(&app, late).await;
+    common::barrier(&app, 600_000).await;
+    let (status, merged) = query(&app, text, 600).await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert_ne!(merged, before);
+    drop(app);
+
+    let (app, _) = data_plane(&plan, &dir);
+    let (status, after) = query(&app, text, 600).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, merged);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// DDSketch states are loaded back from their ASAPv1 bytes and answer as
 /// before.
 #[tokio::test(flavor = "multi_thread")]
