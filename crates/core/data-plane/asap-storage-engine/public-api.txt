@@ -23,6 +23,7 @@ pub asap_storage_engine::CgroupMemory::current_bytes: u64
 pub asap_storage_engine::CgroupMemory::file_bytes: u64
 pub asap_storage_engine::CgroupMemory::max_bytes: core::option::Option<u64>
 pub struct asap_storage_engine::CompressedPanes
+pub struct asap_storage_engine::DataRevision
 pub struct asap_storage_engine::PanesToCompress
 impl asap_storage_engine::PanesToCompress
 pub fn asap_storage_engine::PanesToCompress::encode(self) -> asap_storage_engine::CompressedPanes
@@ -76,7 +77,7 @@ pub asap_storage_engine::RawSample::timestamp_ms: i64
 pub asap_storage_engine::RawSample::value: f64
 pub struct asap_storage_engine::RawWriter
 impl asap_storage_engine::RawWriter
-pub fn asap_storage_engine::RawWriter::publish(&self, asap_storage_engine::RawShards, core::option::Option<i64>)
+pub fn asap_storage_engine::RawWriter::publish(&self, asap_storage_engine::RawShards, core::option::Option<i64>, core::option::Option<i64>)
 pub struct asap_storage_engine::Series
 pub asap_storage_engine::Series::id: u32
 pub asap_storage_engine::Series::identity: alloc::rcs::arc::Arc<str>
@@ -101,9 +102,11 @@ pub asap_storage_engine::SeriesPartition::count: u32
 pub asap_storage_engine::SeriesPartition::index: u32
 pub struct asap_storage_engine::Snapshot
 impl asap_storage_engine::Snapshot
+pub fn asap_storage_engine::Snapshot::changed_since(&self, asap_storage_engine::DataRevision, i64) -> bool
 pub fn asap_storage_engine::Snapshot::for_partition(asap_storage_engine::RawShards, alloc::rcs::arc::Arc<asap_storage_engine::ViewStore>, core::option::Option<asap_storage_engine::SeriesPartition>) -> Self
 pub fn asap_storage_engine::Snapshot::for_run(&self, core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::RawReads>>, std::collections::hash::map::HashMap<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, alloc::rcs::arc::Arc<alloc::vec::Vec<asap_executor::batch::Batch>>>) -> Self
 pub fn asap_storage_engine::Snapshot::missing_rows(&self) -> core::option::Option<alloc::string::String>
+pub fn asap_storage_engine::Snapshot::revision(&self, bool) -> asap_storage_engine::DataRevision
 pub fn asap_storage_engine::Snapshot::views(&self) -> &alloc::rcs::arc::Arc<asap_storage_engine::ViewStore>
 pub fn asap_storage_engine::Snapshot::watermark_ms(&self) -> core::option::Option<i64>
 pub fn asap_storage_engine::Snapshot::with_raw_read_counts(self, alloc::rcs::arc::Arc<asap_self_instrumentation::RawReadCounts>) -> Self
@@ -123,13 +126,11 @@ pub fn asap_storage_engine::ViewPersistence::start(self, alloc::rcs::arc::Arc<as
 pub struct asap_storage_engine::ViewStore
 impl asap_storage_engine::ViewStore
 pub fn asap_storage_engine::ViewStore::append(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), alloc::vec::Vec<asap_executor::batch::Batch>) -> core::result::Result<(), asap_executor::values::error::Error>
-pub fn asap_storage_engine::ViewStore::changed_since(&self, u64, i64) -> bool
 pub fn asap_storage_engine::ViewStore::hold_for_readers(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, &[usize])
 pub fn asap_storage_engine::ViewStore::mark_incomplete(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64)
 pub fn asap_storage_engine::ViewStore::merge_late(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), u64, alloc::vec::Vec<asap_executor::batch::Batch>, bool) -> core::result::Result<core::option::Option<alloc::vec::Vec<asap_executor::batch::Batch>>, asap_executor::values::error::Error>
 pub fn asap_storage_engine::ViewStore::reader_committed(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, usize, i64)
 pub fn asap_storage_engine::ViewStore::replace_window(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), u64, alloc::vec::Vec<asap_executor::batch::Batch>, bool) -> core::result::Result<core::option::Option<alloc::vec::Vec<asap_executor::batch::Batch>>, asap_executor::values::error::Error>
-pub fn asap_storage_engine::ViewStore::revision(&self) -> u64
 pub fn asap_storage_engine::ViewStore::slot(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64) -> core::option::Option<alloc::rcs::arc::Arc<asap_storage_engine::WindowSlot>>
 pub fn asap_storage_engine::ViewStore::stored_through(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> core::option::Option<i64>
 pub fn asap_storage_engine::ViewStore::unmark_incomplete(&mut self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId, i64)
