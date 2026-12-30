@@ -33,7 +33,7 @@ pub async fn ingest_file(
         read_file(&source, &mut InterningSampleBuilder, |batch| {
             // `try_ingest` takes the batch and drops it when busy, so each
             // try hands it a copy (`RawSample`: an interned series pointer,
-            // a time and a value). Nothing is queued or counted on `Busy`.
+            // a time, a value and shared fields). Nothing is queued or counted on `Busy`.
             loop {
                 match reader.try_ingest(batch.clone()) {
                     Ok(refused) => {

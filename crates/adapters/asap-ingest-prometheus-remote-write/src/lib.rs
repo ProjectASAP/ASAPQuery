@@ -249,13 +249,13 @@ fn decode_series<B: SampleBuilder>(
             labels_end = reader.position;
         }
     }
-    let handle = match (labels_start, contiguous) {
+    let (handle, fields) = match (labels_start, contiguous) {
         (Some(start), true) => {
-            let handle = cache.get_or_intern(&series[start..labels_end])?;
+            let (handle, fields) = cache.get_or_intern(&series[start..labels_end])?;
             // Second pass: the samples, in the fields before and after the
             // labels (both whole fields, as the first pass found).
-            push_samples::<B>(&series[..start], handle, samples, limits)?;
-            return push_samples::<B>(&series[labels_end..], handle, samples, limits);
+            push_samples::<B>(&series[..start], handle, &fields, samples, limits)?;
+            return push_samples::<B>(&series[labels_end..], handle, &fields, samples, limits);
         }
         (None, _) => return Err(RemoteWriteError::MissingMetricName),
         (Some(_), false) => {
@@ -271,7 +271,7 @@ fn decode_series<B: SampleBuilder>(
             cache.get_or_intern(&key)?
         }
     };
-    push_samples::<B>(series, handle, samples, limits)
+    push_samples::<B>(series, handle, &fields, samples, limits)
 }
 
 /// The end of the `Label` field (tag `0x0a`) at `start` of `series`, when
@@ -293,15 +293,16 @@ fn short_label_end(series: &[u8], start: usize) -> Option<usize> {
 }
 
 /// Appends the `Sample`s (field 2) of the encoded `TimeSeries` fields
-/// `fields` to `samples`, each with series `labels`.
+/// `encoded` to `samples`, each of `series` with its row's `fields`.
 #[inline]
 fn push_samples<B: SampleBuilder>(
-    fields: &[u8],
+    encoded: &[u8],
     series: B::Series,
+    fields: &Option<B::Fields>,
     samples: &mut Vec<B::Sample>,
     limits: &Limits,
 ) -> Result<(), RemoteWriteError> {
-    let mut reader = WireReader::new(fields);
+    let mut reader = WireReader::new(encoded);
     while let Some((field, value)) = reader.field()? {
         let (2, WireValue::Bytes(sample)) = (field, value) else {
             continue;
@@ -313,7 +314,7 @@ fn push_samples<B: SampleBuilder>(
             Some(decoded) => decoded,
             None => sample_generic(sample)?,
         };
-        samples.push(B::sample(series, timestamp_ms, value));
+        samples.push(B::sample(series, fields.clone(), timestamp_ms, value));
     }
     Ok(())
 }
@@ -377,16 +378,22 @@ impl<B: SampleBuilder> Interner<B> {
 
     /// The series of the encoded labels `key` (a run of `TimeSeries`
     /// field-1 entries): from the cache, or parsed, validated and interned
-    /// by the builder. `#[inline(always)]`: without it, one series per
+    /// by the builder; and the row's fields when it has some, which are
+    /// never cached ([`SampleBuilder::intern`]). `#[inline(always)]`: without it, one series per
     /// sample decodes about 3% slower than with the cache inside `lib.rs`.
     #[inline(always)]
-    fn get_or_intern(&mut self, key: &[u8]) -> Result<B::Series, RemoteWriteError> {
+    fn get_or_intern(
+        &mut self,
+        key: &[u8],
+    ) -> Result<(B::Series, Option<B::Fields>), RemoteWriteError> {
         if let Some(series) = self.cache.get(key) {
-            return Ok(series);
+            return Ok((series, None));
         }
-        let series = parse_labels(key, |labels| self.builder.intern(labels))?;
-        self.cache.insert(key, series);
-        Ok(series)
+        let (series, fields) = parse_labels(key, |labels| self.builder.intern(labels))?;
+        if fields.is_none() {
+            self.cache.insert(key, series);
+        }
+        Ok((series, fields))
     }
 }
 
@@ -473,19 +480,25 @@ mod tests {
 
     impl SampleBuilder for Labeled {
         type Series = usize;
+        type Fields = std::convert::Infallible;
         type Sample = (usize, i64, f64);
 
-        fn intern(&mut self, labels: &[(&str, &str)]) -> usize {
+        fn intern(&mut self, labels: &[(&str, &str)]) -> (usize, Option<Self::Fields>) {
             self.series.push(
                 labels
                     .iter()
                     .map(|(name, value)| (name.to_string(), value.to_string()))
                     .collect(),
             );
-            self.series.len() - 1
+            (self.series.len() - 1, None)
         }
 
-        fn sample(series: usize, timestamp_ms: i64, value: f64) -> Self::Sample {
+        fn sample(
+            series: usize,
+            _: Option<Self::Fields>,
+            timestamp_ms: i64,
+            value: f64,
+        ) -> Self::Sample {
             (series, timestamp_ms, value)
         }
     }
@@ -549,6 +562,73 @@ mod tests {
                 .iter()
                 .map(|&(timestamp, value)| Sample { value, timestamp })
                 .collect(),
+        }
+    }
+
+    /// A builder of rows keyed by `host`: a series handle is the `host` value's
+    /// first byte, a row's fields its other labels (`None` without any), and
+    /// `interned` counts the label sets it was asked for.
+    #[derive(Default)]
+    struct KeyedByHost {
+        interned: usize,
+    }
+
+    impl SampleBuilder for KeyedByHost {
+        type Series = u8;
+        type Fields = String;
+        type Sample = (char, Option<String>, i64);
+
+        fn intern(&mut self, labels: &[(&str, &str)]) -> (u8, Option<String>) {
+            self.interned += 1;
+            let host = labels.iter().find(|(name, _)| *name == "host").unwrap();
+            let fields: Vec<String> = labels
+                .iter()
+                .filter(|(name, _)| !matches!(*name, "__name__" | "host"))
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            (
+                host.1.as_bytes()[0],
+                (!fields.is_empty()).then(|| fields.join(",")),
+            )
+        }
+
+        fn sample(host: u8, fields: Option<String>, timestamp_ms: i64, _: f64) -> Self::Sample {
+            (host as char, fields, timestamp_ms)
+        }
+    }
+
+    /// A row's fields go to each of its samples; its label set is not cached
+    /// (nor its fields given to a later row), while one without fields is.
+    #[test]
+    fn rows_carry_their_fields_and_are_not_cached() {
+        let request = WriteRequest {
+            timeseries: vec![
+                series(
+                    &[("__name__", "t"), ("host", "a"), ("user", "u1")],
+                    &[(1, 0.0), (2, 0.0)],
+                ),
+                series(
+                    &[("__name__", "t"), ("host", "a"), ("user", "u2")],
+                    &[(1, 0.0)],
+                ),
+                series(&[("__name__", "t"), ("host", "b")], &[(1, 0.0)]),
+            ],
+        };
+        let mut decoder = Decoder::new(KeyedByHost::default());
+        for request_count in 1..=2 {
+            let samples = decoder
+                .decode(&encode(&request), &Limits::default())
+                .unwrap();
+            assert_eq!(
+                samples,
+                [
+                    ('a', Some("user=u1".to_string()), 1),
+                    ('a', Some("user=u1".to_string()), 2),
+                    ('a', Some("user=u2".to_string()), 1),
+                    ('b', None, 1),
+                ]
+            );
+            assert_eq!(decoder.interner.builder.interned, 1 + 2 * request_count);
         }
     }
 

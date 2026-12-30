@@ -441,6 +441,13 @@ const STALE_NAN: f64 = f64::from_bits(0x7ff0_0000_0000_0002);
 /// `AggregationTemporality.AGGREGATION_TEMPORALITY_DELTA`.
 const TEMPORALITY_DELTA: u64 = 1;
 
+/// What [`SampleBuilder::intern`] returns: a row's series, and its fields
+/// when it has some.
+type InternedRow<B> = (
+    <B as SampleBuilder>::Series,
+    Option<<B as SampleBuilder>::Fields>,
+);
+
 /// One request's walk.
 struct Walk<'a, B: SampleBuilder> {
     series: &'a mut SeriesCache<B::Series>,
@@ -705,20 +712,20 @@ impl<B: SampleBuilder> Walk<'_, B> {
         for (index, (suffix, value)) in samples.into_iter().enumerate() {
             let Some(value) = value else { continue };
             let known = previous.as_ref().and_then(|last| last.series[index]);
-            let series = match known {
-                Some(series) => series,
+            let (series, fields) = match known {
+                Some(series) => (series, None),
                 None => {
                     let metric_id = metric_ids[index];
-                    let Some(series) =
+                    let Some((series, fields)) =
                         self.series(resource, name, suffix, metric_id, attributes)?
                     else {
                         // A sketch payload point.
                         return Ok(());
                     };
-                    if let Some(last) = previous.as_mut() {
+                    if let (Some(last), None) = (previous.as_mut(), &fields) {
                         last.series[index] = Some(series);
                     }
-                    series
+                    (series, fields)
                 }
             };
             if self.decoded.samples.len() >= self.max_points {
@@ -726,7 +733,7 @@ impl<B: SampleBuilder> Walk<'_, B> {
             }
             self.decoded
                 .samples
-                .push(B::sample(series, timestamp_ms, value));
+                .push(B::sample(series, fields, timestamp_ms, value));
         }
         Ok(())
     }
@@ -734,7 +741,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
     /// The series of a point of metric `name` (with `suffix`, numbered
     /// `metric_id` with `resource`: [`Self::metric_id`]) and the encoded
     /// `attributes` (`KeyValue` fields), from the cache or translated and
-    /// interned; `None` for a point that carries a sketch payload. The
+    /// interned, with the row's fields when it has some (never cached:
+    /// [`SampleBuilder::intern`]); `None` for a point that carries a sketch
+    /// payload. The
     /// cache key is the metric number and the attributes' bytes; labels
     /// are built only for a series not cached yet.
     #[inline]
@@ -745,13 +754,13 @@ impl<B: SampleBuilder> Walk<'_, B> {
         suffix: &str,
         metric_id: u32,
         attributes: &[u8],
-    ) -> Result<Option<B::Series>, OtlpError> {
+    ) -> Result<Option<InternedRow<B>>, OtlpError> {
         let key = &mut *self.key_buffer;
         key.clear();
         key.extend_from_slice(&metric_id.to_le_bytes());
         key.extend_from_slice(attributes);
         if let Some(series) = self.series.get(key) {
-            return Ok(Some(series));
+            return Ok(Some((series, None)));
         }
         let mut pairs = Vec::new();
         let mut reader = WireReader::new(attributes);
@@ -775,9 +784,11 @@ impl<B: SampleBuilder> Walk<'_, B> {
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
-        let series = self.builder.intern(&labels);
-        self.series.insert(key, series);
-        Ok(Some(series))
+        let (series, fields) = self.builder.intern(&labels);
+        if fields.is_none() {
+            self.series.insert(key, series);
+        }
+        Ok(Some((series, fields)))
     }
 }
 
@@ -901,7 +912,9 @@ impl<B: SampleBuilder> Walk<'_, B> {
                     .collect();
                 let handle = u32::try_from(self.state_series_handles.len())
                     .expect("fewer than 2^32 collector-state series");
-                self.state_series_handles.push(self.builder.intern(&labels));
+                // A state's labels are its view's groups, not a row's.
+                let (series, _) = self.builder.intern(&labels);
+                self.state_series_handles.push(series);
                 self.state_series.insert(&self.key_buffer[..], handle);
                 handle
             }

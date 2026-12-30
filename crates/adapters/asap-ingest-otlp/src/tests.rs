@@ -29,19 +29,25 @@ struct Labeled {
 
 impl SampleBuilder for Labeled {
     type Series = usize;
+    type Fields = std::convert::Infallible;
     type Sample = (usize, i64, f64);
 
-    fn intern(&mut self, labels: &[(&str, &str)]) -> usize {
+    fn intern(&mut self, labels: &[(&str, &str)]) -> (usize, Option<Self::Fields>) {
         self.series.push(
             labels
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.to_string()))
                 .collect(),
         );
-        self.series.len() - 1
+        (self.series.len() - 1, None)
     }
 
-    fn sample(series: usize, timestamp_ms: i64, value: f64) -> Self::Sample {
+    fn sample(
+        series: usize,
+        _: Option<Self::Fields>,
+        timestamp_ms: i64,
+        value: f64,
+    ) -> Self::Sample {
         (series, timestamp_ms, value)
     }
 }
@@ -181,6 +187,75 @@ fn labels(pairs: &[(&str, &str)]) -> Labels {
 
 const NANOS: u64 = 1_700_000_000_123_456_789;
 const MS: i64 = 1_700_000_000_123;
+
+/// A builder of rows keyed by `host`: a series handle is the `host` value's
+/// first byte, a row's fields its other labels (`None` without any), and
+/// `interned` counts the label sets it was asked for.
+#[derive(Default)]
+struct KeyedByHost {
+    interned: usize,
+}
+
+impl SampleBuilder for KeyedByHost {
+    type Series = u8;
+    type Fields = String;
+    type Sample = (char, Option<String>, i64);
+
+    fn intern(&mut self, labels: &[(&str, &str)]) -> (u8, Option<String>) {
+        self.interned += 1;
+        let host = labels.iter().find(|(name, _)| *name == "host").unwrap();
+        let fields: Vec<String> = labels
+            .iter()
+            .filter(|(name, _)| !matches!(*name, "__name__" | "host"))
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        (
+            host.1.as_bytes()[0],
+            (!fields.is_empty()).then(|| fields.join(",")),
+        )
+    }
+
+    fn sample(host: u8, fields: Option<String>, timestamp_ms: i64, _: f64) -> Self::Sample {
+        (host as char, fields, timestamp_ms)
+    }
+}
+
+/// A row's fields go to its sample, consecutive points with one label set
+/// included; that label set is not cached (nor its fields given to a later
+/// row), while one without fields is.
+#[test]
+fn rows_carry_their_fields_and_are_not_cached() {
+    let point = |attributes: &[(&str, &str)], ms: u64| {
+        let attributes = attributes.iter().map(|(k, v)| text(k, v)).collect();
+        let value = number_data_point::Value::AsDouble(0.0);
+        number_point(attributes, ms * 1_000_000, value)
+    };
+    let points = vec![
+        point(&[("host", "a"), ("user", "u1")], 1),
+        point(&[("host", "a"), ("user", "u1")], 2),
+        point(&[("host", "a"), ("user", "u2")], 1),
+        point(&[("host", "b")], 1),
+        point(&[("host", "b")], 2),
+    ];
+    let body = encode(&request_with(vec![], vec![gauge("t", points)]));
+    let mut decoder = Decoder::new(KeyedByHost::default());
+    for request_count in 1..=2 {
+        let decoded = decoder
+            .decode(&body, None, &LabelOptions::default(), &LIMITS)
+            .unwrap();
+        assert_eq!(
+            decoded.samples,
+            [
+                ('a', Some("user=u1".to_string()), 1),
+                ('a', Some("user=u1".to_string()), 2),
+                ('a', Some("user=u2".to_string()), 1),
+                ('b', None, 1),
+                ('b', None, 2),
+            ]
+        );
+        assert_eq!(decoder.builder.interned, 1 + 3 * request_count);
+    }
+}
 
 /// Gauges and sums give one point each, labeled by the metric name, the
 /// point's attributes and `job` from the resource's `service.name`, at

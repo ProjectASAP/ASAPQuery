@@ -41,7 +41,7 @@ pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation};
 pub use asap_storage_engine::MAX_TIME_MS;
 // The sample and series types `InterningSampleBuilder` builds, re-exported
 // so an ingestion adapter needs only this crate.
-pub use asap_storage_engine::{RawSample, Series};
+pub use asap_storage_engine::{RawSample, RowFields, Series};
 
 /// For the micro benchmarks only (feature `test-support`): a request's view
 /// metrics read into view states, before they are checked (the collector

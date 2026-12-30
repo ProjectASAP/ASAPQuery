@@ -142,15 +142,21 @@ mod tests {
 
     impl SampleBuilder for Labeled {
         type Series = usize;
+        type Fields = std::convert::Infallible;
         type Sample = (usize, i64, f64);
 
-        fn intern(&mut self, labels: &[(&str, &str)]) -> usize {
+        fn intern(&mut self, labels: &[(&str, &str)]) -> (usize, Option<Self::Fields>) {
             let mut series = self.series.borrow_mut();
             series.push(pairs(labels));
-            series.len() - 1
+            (series.len() - 1, None)
         }
 
-        fn sample(series: usize, timestamp_ms: i64, value: f64) -> Self::Sample {
+        fn sample(
+            series: usize,
+            _: Option<Self::Fields>,
+            timestamp_ms: i64,
+            value: f64,
+        ) -> Self::Sample {
             (series, timestamp_ms, value)
         }
     }
