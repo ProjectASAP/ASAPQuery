@@ -19,7 +19,7 @@ In the end state, a first use takes two commands:
 
 ```sh
 asapdb serve --workload workload.json
-asapdb query 'sum by (job) (rate(http_requests_total[1m]))'
+asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))'
 ```
 
 The end state has three main changes:
@@ -212,20 +212,23 @@ watermark, and how many samples were accepted or dropped.
 #### `asapdb query`: send one query or a batch
 
 ```sh
-asapdb query 'sum by (job) (rate(http_requests_total[1m]))'
-asapdb query 'sum by (job) (rate(http_requests_total[1m]))' \
+asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))'
+asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))' \
   --start 100 --end 120 --step 10
-asapdb query 'SELECT ...' --language sql
+asapdb query --query-string 'SELECT ...' --language sql
 ```
 
 `query` prints a table, or the server's response body with `--format json`.
 `query` also reports whether the plan answered the query, the server forwarded
 the query to another database, or the server refused the query.
 
+Each call takes either `--query-string` or `--query-file`. Passing both, or
+neither, is a usage error.
+
 A batch is a file of queries sent to the server in one request:
 
 ```sh
-asapdb query --file <batch query file>
+asapdb query --query-file <batch query file>
 ```
 
 `query` prints one result per query, in the file's order, and reports for each
@@ -417,9 +420,12 @@ A maintainer has chosen each option below.
   engine did, would tie the server's start to another system.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
+- **Chosen: no positional arguments.** Every input has a named flag, so a command
+  shows what each value is. `asapdb query '<query>'` was rejected for this
+  reason, although it is shorter to type.
 - **Chosen: calibration is `asapdb plan --calibrate <file>`.** Its only result is
   an input of `asapdb plan`, so a separate `asapdb calibrate` command was
-  rejected. `asapdb plan calibrate` was rejected to avoid a positional argument.
+  rejected.
 - **Chosen: old names get no aliases.** Aliases would keep two sets of names in
   the docs and tests.
 - **Chosen: `plan` accepts `--config`.** Accepting only a workload was rejected
