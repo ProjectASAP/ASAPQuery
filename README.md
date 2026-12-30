@@ -77,10 +77,9 @@ queries, and forwards other queries to the underlying database.
 
 ```mermaid
 flowchart LR
-    C[Applications and dashboards] -->|Query| A[AsapDB]
+    S[Data sources] -->|Ingest| A[AsapDB]
+    C[Applications and dashboards] -->|Query| A
     A -->|Fallback| D[(Existing database)]
-    S[Data sources] --> D
-    S -->|Copy| A
     style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
 ```
 
