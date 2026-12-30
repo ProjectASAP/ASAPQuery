@@ -89,7 +89,13 @@ asapdb serve --plan plan.json --config asapdb.yaml
 # A flag overrides the configuration file:
 asapdb serve --workload workload.json --config asapdb.yaml \
   --listen 127.0.0.1:9000
+
+# A collector computes some of the plan's views:
+asapdb serve --plan plan.json --collector-views views.json --config asapdb.yaml
 ```
+
+`--collector-views` names the collector views file that `asapdb plan` wrote with
+the plan. The server refuses a file made for another plan, as today.
 
 #### `asapdb check`: validate a configuration
 
@@ -287,8 +293,8 @@ The server reads a `file` source once, at startup, after the plan is ready. The
 server answers queries while it reads the file. A row that does not parse stops
 the server, as today.
 
-A collector sends its views over OTLP. Setting `collector_views` without an
-`otlp` source is therefore an error, which `check` also reports.
+A collector sends its views over OTLP. Passing `--collector-views` without
+an `otlp` source is therefore an error, which `check` also reports.
 
 A `clickhouse_http` source, which would accept ClickHouse inserts, is future work
 ([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
@@ -364,6 +370,9 @@ A maintainer has chosen each option below.
   file can then serve many workloads, and one workload can be planned for many
   deployments. Optional `workload` and `plan` keys were rejected because a flag
   and the file could then name different workloads.
+- **Chosen: `--collector-views` is a flag, not a configuration key.** The file
+  belongs to one plan, so a configuration that named it would work with only that
+  plan.
 - **Chosen: each input file has its own flag.** `asapdb plan workload.json` and
   `asapdb plan asapdb.yaml` were rejected because one argument would then stand
   for two kinds of file.
@@ -418,9 +427,9 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Six flags have no key:
+`true`. Seven flags have no key:
 
-- `--workload` and `--plan`: they stay flags of `asapdb serve`.
+- `--workload`, `--plan` and `--collector-views`: they stay flags of `asapdb serve`.
 - `--no-forward`: leaving out `query_fallback` has the same effect.
 - `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
   [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
@@ -430,7 +439,6 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 
 | Flag today | Key |
 |---|---|
-| `--collector-views` | `collector_views` |
 | `--shutdown-timeout-seconds` | `shutdown_timeout_seconds` |
 
 **`log`** (new)
