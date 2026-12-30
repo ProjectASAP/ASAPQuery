@@ -266,7 +266,10 @@ fn field_columns_count_in_the_bytes_when_built() {
     let bare: Vec<Vec<Row>> = requests
         .iter()
         .map(|rows| {
-            let bare = |row: &Row| Row { instance: "", ..row.clone() };
+            let bare = |row: &Row| Row {
+                instance: "",
+                ..row.clone()
+            };
             rows.iter().map(bare).collect()
         })
         .collect();
