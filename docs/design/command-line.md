@@ -72,16 +72,13 @@ asapdb serve --workload workload.json              # no file: defaults
 asapdb check asapdb.yaml
 ```
 
-`check` accepts the same arguments as `serve`. `check` runs the server's
-startup, including planning, but opens no port, writes no file and contacts no
-other server. `check` reuses a saved plan when `serve` would. `check` exits with
-code 0 when it finds no error. Otherwise, `check` prints the server's error and
-exits with code 1. `check` cannot find a port already in use or a full disk.
+`check` accepts the same arguments as `serve`. `check` only tests whether the
+configuration, and the workload or plan file it names, can be parsed and are
+valid. `check` does not plan, start the engine or contact another server, so
+`serve` can still fail after `check` succeeds, for example when planning fails.
 
-`asapdb check asapdb.yaml --connect` also contacts the `query_fallback`
-database, and fails if the database does not answer. `serve` tries the same
-database at startup, but only logs a warning, because a database that is down
-may come back.
+`check` exits with code 0 when it finds no error. Otherwise, `check` prints the
+error and exits with code 1.
 
 #### `asapdb plan`: plan a workload and see the result
 
@@ -278,7 +275,8 @@ is enough because all queries in a workload share one language.
 | `clickhouse` | SQL |
 
 Each type takes a `url` and a `timeout_seconds`. `clickhouse` also takes a
-`database`.
+`database`. At startup, `serve` logs a warning if the database does not answer,
+but still starts, because a database that is down may come back.
 
 ### Planning at startup
 
@@ -341,6 +339,8 @@ A maintainer has chosen each option below.
   planning.
 - **Chosen: `check` is a separate command.** `asapdb --help` then lists
   validation as its own task. `serve --check` would do the same work.
+- **Chosen: `check` does not plan.** `check` then stays fast and needs no other
+  server. To test planning, the user runs `asapdb plan asapdb.yaml`.
 - **Chosen: `serve` only warns about an unreachable database.** The server can
   still answer planned queries. Refusing to start, as the legacy ASAPQuery
   engine did, would tie the server's start to another system.
@@ -376,6 +376,8 @@ A maintainer has chosen each option below.
 - **Sign check:** the server reads the declared signs from the plan file. Today,
   the server needs the workload
   ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
+- **Check:** `asapdb check` only validates files. Today, `asapdb-cli check` also
+  runs the server's startup without serving.
 - **Port:** the server opens its port before planning
   ([#1048](https://github.com/ProjectASAP/AsapDB/issues/1048)).
 - **Batch queries:** `asapdb query --file` sends many queries in one request
