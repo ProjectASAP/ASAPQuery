@@ -67,6 +67,7 @@ pub fn asap_self_instrumentation::Metrics::new(&[(i64, alloc::vec::Vec<alloc::st
 pub struct asap_self_instrumentation::PhaseStats
 impl asap_self_instrumentation::PhaseStats
 pub fn asap_self_instrumentation::PhaseStats::record(&self, asap_self_instrumentation::Timer) -> f64
+pub fn asap_self_instrumentation::PhaseStats::record_with_helpers(&self, asap_self_instrumentation::Timer, u64) -> f64
 pub fn asap_self_instrumentation::PhaseStats::render(&self, &mut alloc::string::String, &str)
 pub struct asap_self_instrumentation::PushMetrics
 pub asap_self_instrumentation::PushMetrics::combine: alloc::vec::Vec<asap_self_instrumentation::PhaseStats>
