@@ -130,6 +130,12 @@
       "deployment": "raw_retained"
     },
     {
+      "id": "stddev-over-time-1h-raw-retained",
+      "covers": "stddev_over_time(data[1h]) every minute, raw samples kept: a chain of sum-of-squared-deviations states",
+      "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/stddev-over-time-1h.json",
+      "deployment": "raw_retained"
+    },
+    {
       "id": "avg-nested-labels-raw-retained",
       "covers": "avg by (job, host), by (job) and avg: rollups of one sum-and-count (Avg) state",
       "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/avg-nested-labels.json",

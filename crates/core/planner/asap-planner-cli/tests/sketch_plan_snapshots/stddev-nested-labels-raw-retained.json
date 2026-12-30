@@ -19,8 +19,8 @@
       }
     ],
     "cost": {
-      "cost_per_second": 5.22078968124e-9,
-      "cpu_core_seconds_per_second": 0.000462659166667,
+      "cost_per_second": 5.18491326546e-9,
+      "cpu_core_seconds_per_second": 0.0004594925,
       "per_node": {
         "0": {
           "cost_per_second": 1.08692000534e-11,
@@ -93,15 +93,29 @@
           "timing": "query_time"
         },
         "5": {
-          "cost_per_second": 5.09382377852e-9,
+          "cost_per_second": 3.72947362739e-10,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.000453,
-          "detail": "hash aggregate 10000 rows into 10000 groups: 48 ops per row, 10000 group visits; x 0.0167/s; holds 560000 bytes for 27.180 ms",
+          "cpu_core_seconds_per_second": 0.0000331666666667,
+          "detail": "build exact SumOfSquaredDeviations accumulator into 10000 states: 10000 rows x 29 ops, 10000 group visits; x 0.0167/s; holds 560000 bytes for 1.990 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
-          "operator": "Aggregate",
+          "operator": "SummaryAgg",
           "priced_outside_measured_scale": false,
-          "query_ms_per_step": 27.18,
+          "query_ms_per_step": 1.99,
+          "refresh_cpu_ms_per_window": 0.0,
+          "refresh_wall_ms_per_window": 0.0,
+          "timing": "query_time"
+        },
+        "6": {
+          "cost_per_second": 4.685e-9,
+          "cost_source": "analytical",
+          "cpu_core_seconds_per_second": 0.000416666666667,
+          "detail": "finalize 10000 accumulators; x 0.0167/s",
+          "ingest_cpu_core_seconds_per_second": 0.0,
+          "multiplier": 1,
+          "operator": "FinalizeExactAccumulator",
+          "priced_outside_measured_scale": false,
+          "query_ms_per_step": 25.0,
           "refresh_cpu_ms_per_window": 0.0,
           "refresh_wall_ms_per_window": 0.0,
           "timing": "query_time"
@@ -109,8 +123,8 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 253.681847667,
-        "cpu_ops_per_second": 460792.5,
+        "average_memory_bytes": 18.575181,
+        "cpu_ops_per_second": 457625.833333,
         "disk_bytes": 640000,
         "latency_per_query": [
           {
@@ -124,10 +138,10 @@
           {
             "allowed_lateness_ms": 0.0,
             "evaluations_per_second": 0.0166666666667,
-            "latency_ms": 27.364,
+            "latency_ms": 27.174,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
-            "query_execution_ms": 27.364
+            "query_execution_ms": 27.174
           }
         ],
         "peak_cpu_cores": 2,
@@ -143,7 +157,7 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.000462659166667,
+            "predicted_busy_thread_seconds_per_second": 0.0004594925,
             "recommended_threads": 1
           }
         },
@@ -367,6 +381,53 @@
             ]
           },
           "producer": 4,
+          "role": "Input",
+          "window": "NotApplicable"
+        },
+        {
+          "consumer": 6,
+          "data_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "grouping": "NotApplicable",
+          "intermediate_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "SumOfSquaredDeviations",
+                    "SumOfSquaredDeviations"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "producer": 5,
           "role": "Input",
           "window": "NotApplicable"
         }
@@ -774,6 +835,78 @@
         },
         {
           "id": 5,
+          "lifetime": {
+            "OneEvaluation": "Memory"
+          },
+          "output_schema": {
+            "closed": true,
+            "fields": [
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "host",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "Plain": "utf8"
+                },
+                "name": "job",
+                "nullable": true
+              },
+              {
+                "dtype": {
+                  "ExactAggregate": [
+                    "SumOfSquaredDeviations",
+                    "SumOfSquaredDeviations"
+                  ]
+                },
+                "name": "state",
+                "nullable": false
+              }
+            ],
+            "time_index": null,
+            "unique_keys": [
+              [
+                0,
+                1
+              ]
+            ]
+          },
+          "output_state": {
+            "primitive": "SummaryState",
+            "timing": "query_time"
+          },
+          "payload": {
+            "ASAP": {
+              "SummaryAgg": {
+                "child": 4,
+                "filter": null,
+                "input": {
+                  "item": null,
+                  "weight": {
+                    "Column": "SampleValue"
+                  }
+                },
+                "reduction": {
+                  "Reduce": [
+                    2,
+                    3
+                  ]
+                },
+                "summary_type": {
+                  "ExactAggregate": [
+                    "SumOfSquaredDeviations",
+                    "SumOfSquaredDeviations"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": 6,
           "lifetime": "None",
           "output_schema": {
             "closed": true,
@@ -813,27 +946,10 @@
             "timing": "query_time"
           },
           "payload": {
-            "NonASAP": {
-              "Aggregate": {
-                "child": 4,
-                "filters": [],
-                "having": null,
-                "measures": [
-                  {
-                    "col": null,
-                    "kind": "std_dev",
-                    "population": true
-                  }
-                ],
-                "output_names": [
-                  ""
-                ],
-                "reduction": {
-                  "Reduce": [
-                    2,
-                    3
-                  ]
-                }
+            "ASAP": {
+              "FinalizeExactAccumulator": {
+                "child": 5,
+                "variance_readout": "PopulationStdDev"
               }
             }
           }
@@ -841,7 +957,7 @@
       ],
       "roots": [
         2,
-        5
+        6
       ],
       "scalar_roots": []
     }
