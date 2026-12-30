@@ -9,6 +9,7 @@ mod accuracy_at_query_roots;
 mod aggregate;
 mod binary_op;
 mod calibration_terms;
+mod cheapest_installable_plan;
 mod cost_model_1_latency_bounds;
 mod default_cost_plan_ranking;
 mod deployment_exclusions;
