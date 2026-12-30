@@ -13,10 +13,10 @@
 : "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}"
 set -u
 cd $ASAPQ_BENCH || exit 1
-[ -x $BENCH_ROOT/bin-live-2434-d48/data_plane ] || { echo "no $BENCH_ROOT/bin-live-2434-d48/data_plane"; exit 1; }
+[ -x $BENCH_ROOT/bin-live-2434-d48/asapdb ] || { echo "no $BENCH_ROOT/bin-live-2434-d48/asapdb"; exit 1; }
 [ -f demo/live/prep-demo48-s2800/backend/plan.json ] || { echo "no demo/live/prep-demo48-s2800"; exit 1; }
 export BIN_DIR=$BENCH_ROOT/bin-live-2434-d48 SERIES=2800 WORKLOAD=demo48 \
-       DATA_PLANE_ARGS="--precompute-threads 20 --view-cache-max-bytes 0" LIMITS=1 START_LOAD_USERS=4 \
+       DATA_PLANE_ARGS="--set threads.precompute=20 --set storage.view_cache_max_bytes=0" LIMITS=1 START_LOAD_USERS=4 \
        ASAP_CPUS=0-9,28-37 VM_CPUS=10-19,38-47 REF_CPUS=20-23,48-51 AUX_CPUS=24-27,52-55 \
        LIMIT_CORES=20 LIMIT_MEMORY_BYTES=$((96 * 1024 * 1024 * 1024)) LIMIT_DISK_BYTES=214748364800 \
        INGEST_GAUGE=data INGEST_SERIES_QUERY='max_over_time(data[30m])' INGEST_COUNT_QUERY=

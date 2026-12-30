@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live Grafana demo: a paced feeder (real time, continuous) sends the same
-# samples by Remote Write to the ASAP data plane (`asapdb-server --no-forward`,
+# samples by Remote Write to the ASAP data plane (`asapdb serve` without a query_fallback,
 # installing ASAPPlanner's plan of the live dashboard workload, planned with
 # range_evaluation), VictoriaMetrics single-node (no stream aggregation), a
 # reference VictoriaMetrics with its own feeder and no query load (the accuracy
@@ -48,10 +48,6 @@ set -euo pipefail
 [ -n "${BENCH_ENV:-}" ] && [ -f "$BENCH_ENV" ] && source "$BENCH_ENV"
 export ASAPQ_BENCH=${ASAPQ_BENCH:?set ASAPQ_BENCH}
 export BIN_DIR=${BIN_DIR:?set BIN_DIR}
-# The server: asapdb-server, or data_plane in a BIN_DIR from a backend before the executable's rename
-# (the pinned builds demo/live/chain_*.sh run).
-SERVER_BIN=$BIN_DIR/asapdb-server
-[ -x "$SERVER_BIN" ] || [ ! -x "$BIN_DIR/data_plane" ] || SERVER_BIN=$BIN_DIR/data_plane
 MON=$ASAPQ_BENCH/../deployment/monitoring   # this repository's deployment/monitoring
 DEMO_MON=$ASAPQ_BENCH/demo/monitoring       # the demo's dashboards, data sources, scrape jobs, process groups
 mkdir -p "$MON/grafana/dashboards" "$MON/textfile" "$MON/prometheus/scrape.d"
@@ -78,7 +74,7 @@ CGL="$BASE/harness/cgroup_limits.sh"
 INGEST_GAUGE=${INGEST_GAUGE:-lat}
 INGEST_SERIES_QUERY=${INGEST_SERIES_QUERY-max_over_time(lat[30m])}
 INGEST_COUNT_QUERY=${INGEST_COUNT_QUERY-sum(count_over_time(lat[5m]))}
-DATA_PLANE_ARGS=${DATA_PLANE_ARGS:-}   # extra asapdb-server flags, e.g. "--precompute-threads 12"
+DATA_PLANE_ARGS=${DATA_PLANE_ARGS:-}   # extra `asapdb serve` flags, e.g. "--set threads.precompute=12"
 REPORT_DATA=${REPORT_DATA:-$BASE/report_demo/final/report_data.json}
 ASAP_CPUS=${ASAP_CPUS:-24-35}
 VM_CPUS=${VM_CPUS:-36-47}
@@ -90,9 +86,9 @@ X_ASAP=19721; X_VM=19722; X_PROM=19723
 PREP=$LIVE/prep-$WORKLOAD-s$SERIES
 DATA=$LIVE/data
 if [ "$LIMITS" = 1 ]; then
-  ASAP_VIEW_DIR=$LIVE/mnt/asap/views; VM_DATA_DIR=$LIVE/mnt/victoriametrics/data
+  ASAP_DATA_DIR=$LIVE/mnt/asap/views; VM_DATA_DIR=$LIVE/mnt/victoriametrics/data
 else
-  ASAP_VIEW_DIR=$DATA/asap-views; VM_DATA_DIR=$DATA/victoria-metrics
+  ASAP_DATA_DIR=$DATA/asapdb; VM_DATA_DIR=$DATA/victoria-metrics
 fi
 LOGS=$LIVE/logs
 PIDS=$LIVE/pids
@@ -124,7 +120,7 @@ start_feeders() {  # sink port, start ms: every feeder of that sink (same seed a
 
 cpus_of() {  # role -> cpuset
   case $1 in
-    asapdb-server) echo "$ASAP_CPUS" ;; victoria-metrics) echo "$VM_CPUS" ;; prometheus) echo "$PROM_CPUS" ;;
+    asapdb) echo "$ASAP_CPUS" ;; victoria-metrics) echo "$VM_CPUS" ;; prometheus) echo "$PROM_CPUS" ;;
     reference-vm) echo "$REF_CPUS" ;;
     *) echo "$AUX_CPUS" ;;
   esac
@@ -145,7 +141,7 @@ spawn() {  # role, command...
 place_limits() {  # role pid: put an engine into its limits cgroup when LIMITS=1
   [ "$LIMITS" = 1 ] || return 0
   case $1 in
-    asapdb-server) "$CGL" add asap "$2" ;;
+    asapdb) "$CGL" add asap "$2" ;;
     victoria-metrics) "$CGL" add victoriametrics "$2" ;;
   esac
 }
@@ -157,7 +153,7 @@ setup_limits() {
   "$CGL" create victoriametrics "$VM_CPUS" "$LIMIT_CORES" "$LIMIT_MEMORY_BYTES"
   "$CGL" disk asap "$LIVE/disk/asap.img" "$LIVE/mnt/asap" "$LIMIT_DISK_BYTES"
   "$CGL" disk victoriametrics "$LIVE/disk/victoriametrics.img" "$LIVE/mnt/victoriametrics" "$LIMIT_DISK_BYTES"
-  mkdir -p "$ASAP_VIEW_DIR" "$VM_DATA_DIR"
+  mkdir -p "$ASAP_DATA_DIR" "$VM_DATA_DIR"
 }
 
 respawn() {  # role: start a dead component again from its kept command. A feeder starts from the
@@ -293,7 +289,7 @@ monitoring() {
     sudo -n docker compose -f "$COMPOSE" restart grafana >/dev/null
   fi
   # process-exporter groups the live processes apart from harness runs.
-  if ! curl -s http://127.0.0.1:19092/metrics | grep -q 'groupname="live-asapdb-server"'; then
+  if ! curl -s http://127.0.0.1:19092/metrics | grep -q 'groupname="live-asapdb"'; then
     recreate process-exporter
   fi
 }
@@ -335,21 +331,20 @@ start() {
     -httpListenAddr=127.0.0.1:$P_VM -retentionPeriod=2d -search.latencyOffset=${QUERY_DELAY_S}s \
     -search.maxQueryDuration=600s -search.maxSamplesPerQuery=100000000000 \
     -search.maxSamplesPerSeries=1000000000 -loggerLevel=WARN
-  # A new stream: an empty view directory, so the data plane starts fresh
+  # A new stream: an empty data directory, so the data plane starts fresh
   # (on a used one it would restart, leaving its first window missing).
   # Never while a data plane runs on it.
-  if [ -f "$PIDS/asapdb-server" ] && kill -0 "$(cat "$PIDS/asapdb-server")" 2>/dev/null; then
-    log "asapdb-server already running: its view directory is kept"
+  if [ -f "$PIDS/asapdb" ] && kill -0 "$(cat "$PIDS/asapdb")" 2>/dev/null; then
+    log "asapdb already running: its data directory is kept"
   else
-    case "${ASAP_VIEW_DIR:?}" in
-      "$LIVE"/*) rm -rf "${ASAP_VIEW_DIR:?}"; mkdir -p "$ASAP_VIEW_DIR" ;;
-      *) log "view directory $ASAP_VIEW_DIR is not under $LIVE: not cleared"; exit 1 ;;
+    case "${ASAP_DATA_DIR:?}" in
+      "$LIVE"/*) rm -rf "${ASAP_DATA_DIR:?}"; mkdir -p "$ASAP_DATA_DIR" ;;
+      *) log "data directory $ASAP_DATA_DIR is not under $LIVE: not cleared"; exit 1 ;;
     esac
   fi
-  RUST_LOG=warn spawn asapdb-server "$SERVER_BIN" --plan "$PREP/backend/plan.json" \
-    --workload "$PREP/backend/workloads/joint.json" \
-    --prometheus-url http://127.0.0.1:9 --listen 127.0.0.1:$P_ASAP --no-forward \
-    --allowed-lateness-ms 2000 --stream-start-ms "$start_ms" --view-dir "$ASAP_VIEW_DIR" $DATA_PLANE_ARGS
+  RUST_LOG=warn spawn asapdb "$BIN_DIR/asapdb" serve --plan "$PREP/backend/plan.json" \
+    --listen 127.0.0.1:$P_ASAP --data-dir "$ASAP_DATA_DIR" \
+    --set ingest.allowed_lateness_ms=2000 --set ingest.stream_start_ms="$start_ms" $DATA_PLANE_ARGS
   [ "$EXACT" = 1 ] && wait_http http://127.0.0.1:$P_PROM/-/ready
   wait_http http://127.0.0.1:$P_VM/health
   wait_http http://127.0.0.1:$P_ASAP/-/ready
@@ -374,7 +369,7 @@ start() {
   monitoring
   if [ "$LIMITS" = 1 ]; then
     spawn limits-exporter python3 "$LIVE/limits_exporter.py" --listen 127.0.0.1:19726 \
-      --engine "asap=/sys/fs/cgroup/asap-limits/asap,$LIVE/mnt/asap,$LOGS/asapdb-server.log" \
+      --engine "asap=/sys/fs/cgroup/asap-limits/asap,$LIVE/mnt/asap,$LOGS/asapdb.log" \
       --engine "victoriametrics=/sys/fs/cgroup/asap-limits/victoriametrics,$LIVE/mnt/victoriametrics,$LOGS/victoria-metrics.log"
   fi
   "$0" watchdog

@@ -11,6 +11,9 @@ Every command and flag of `asapdb`.
 | [`asapdb status`](#asapdb-status) | Report a server's state |
 | [`asapdb query`](#asapdb-query) | Send one query |
 
+The settings of a server are in the
+[configuration file reference](configuration.md).
+
 Every input has a named flag; no command takes a positional argument. A
 command exits with code 0 when it succeeds, 1 when it fails and 2 on a
 usage error; `status` has [more codes](#asapdb-status).
@@ -28,15 +31,18 @@ them.
 ## `asapdb serve`
 
 ```text
-asapdb serve --plan <PLAN> [OPTIONS]
+asapdb serve (--workload <WORKLOAD> | --plan <PLAN>) [OPTIONS]
 ```
 
-Runs a server for a plan: it ingests samples, keeps the plan's views, and
-answers queries. The routes are listed in
-[API reference](../api-reference/index.md).
+Runs a server: it ingests samples, keeps the plan's views, and answers
+queries. Given a workload, the server
+[plans it at startup](../user-guide/operate/configuration.md#planning-at-startup).
+The routes are listed in the [API reference](../api-reference/index.md), and
+the settings in the [configuration file reference](configuration.md).
 
 ```sh
-asapdb serve --plan plan.json
+asapdb serve --workload workload.json
+asapdb serve --plan plan.json --config asapdb.yaml --set threads.ingest=8
 ```
 
 <!-- generated:start asapdb serve -->
@@ -70,15 +76,19 @@ asapdb serve --plan plan.json
 ## `asapdb check`
 
 ```text
-asapdb check --plan <PLAN> [OPTIONS]
+asapdb check [--workload <WORKLOAD> | --plan <PLAN>] [--config <CONFIG>] [OPTIONS]
 ```
 
-Checks, without starting a server, whether `asapdb serve` starts with the
-same flags. It exits with code 0 when it finds no error; otherwise it
-prints the error and exits with code 1.
+Checks that the files and settings `asapdb serve` would start from can be
+parsed and are valid. It needs at least one of the three files. It exits
+with code 0 when it finds no error; otherwise it prints the error and exits
+with code 1.
+
+`check` does not plan, open the data directory or a `file` source, or contact
+another server, so `serve` can still fail, for example when planning fails.
 
 ```sh
-asapdb check --plan plan.json
+asapdb check --workload workload.json --config asapdb.yaml
 ```
 
 <!-- generated:start asapdb check -->

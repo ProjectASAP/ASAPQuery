@@ -11,7 +11,7 @@ ClickHouse server.
 ## What works
 
 - Plan a SQL workload (language `{"sql": "clickhouse_sql"}`) over the tables
-  named by `asapdb-cli plan --sql-tables tables.json`, each a stored metric's
+  named by the setting `planning.sql_tables` (or `asapdb plan --sql-tables tables.json`), each a stored metric's
   samples: `[{"name": "cpu_usage", "time_column": "time", "label_columns": ["L1", "L2"]}]`.
 - Send the samples as metrics by any [ingest path](../load-data.md).
 - Query `/clickhouse/query` (GET or POST; `query` in the URL, a form or the
@@ -22,13 +22,14 @@ ClickHouse server.
   evaluated at 00:00:10. Datetime strings are read as UTC.
 - Answers are TabSeparated: label columns by name, then the value. A
   request for another format is forwarded.
-- `--clickhouse-url` (with `--clickhouse-database`, default `default`)
+- The [setting](../operate/configuration.md)
+  `query_fallback: {type: clickhouse, url: ..., database: default}`
   forwards every query the plan does not answer, with the client's
   credentials: `Authorization`, `X-ClickHouse-User` and `X-ClickHouse-Key`
   as sent, and the URL's `user` and `password` parameters sent as
   `X-ClickHouse-User` and `X-ClickHouse-Key`. A query received by `GET` is
   sent by `GET`, which ClickHouse runs read-only. Without
-  `--clickhouse-url`, such queries are refused with 501 and the reason as
+  it, such queries are refused with 501 and the reason as
   plain text.
 
 A planned window is `(T - w, T]` whether the query writes `BETWEEN` or

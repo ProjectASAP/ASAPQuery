@@ -4,15 +4,15 @@ A query is refused, always forwarded, or the workload does not plan.
 
 ## What you see
 
-- **`asapdb-cli plan` fails on the workload.** The error names the query
+- **`asapdb plan` fails on the workload.** The error names the query
   and why: a function or pattern AsapDB does not plan yet, a missing source
   fact (for example a sample interval), or an accuracy target no plan can
   meet. See [Limits in v1](../workload/v1-limits.md).
 - **A query gets `x-asap-execution: forwarded` without
   `x-asap-forward-reason`.** Its text is not one of the workload's
   queries. The text must match exactly; dashboard variables change it.
-- **A query is refused with `--no-forward`.** The server answers only the
-  workload's queries and says why it refused this one.
+- **A query is refused.** Without a `query_fallback`, the server answers
+  only the workload's queries and says why it refused this one.
 
 ## Change the configuration
 

@@ -12,13 +12,18 @@ your own Prometheus and Grafana.
 
 ## Start AsapDB in front of Prometheus
 
-Plan Example 1 and serve it, forwarding everything else to your
-Prometheus:
+Serve Example 1, forwarding everything else to your Prometheus:
+
+```yaml
+# asapdb.yaml
+query_fallback:
+  type: prometheus
+  url: http://prometheus:9090
+```
 
 ```sh
-asapdb-cli plan --workload docs/examples/planner-layering-example1.json --out plan.json
-asapdb-server --plan plan.json \
-  --prometheus-url http://prometheus:9090
+asapdb serve --workload docs/examples/planner-layering-example1.json \
+  --config asapdb.yaml
 ```
 
 Or with Docker (`PROMETHEUS_URL` defaults to a Prometheus on the Docker

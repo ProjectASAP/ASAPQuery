@@ -6,9 +6,9 @@
 : "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}"
 set -u
 cd $ASAPQ_BENCH || exit 1
-[ -x $BENCH_ROOT/bin-live-2434/data_plane ] || { echo "no $BENCH_ROOT/bin-live-2434/data_plane"; exit 1; }
+[ -x $BENCH_ROOT/bin-live-2434/asapdb ] || { echo "no $BENCH_ROOT/bin-live-2434/asapdb"; exit 1; }
 export BIN_DIR=$BENCH_ROOT/bin-live-2434 SERIES=10000 WORKLOAD=asap-demo FINAL_QUERY_RESULTS_CACHED=1 \
-       DATA_PLANE_ARGS="--precompute-threads 12 --view-cache-max-bytes 0" LIMITS=1 START_LOAD_USERS=8 \
+       DATA_PLANE_ARGS="--set threads.precompute=12 --set storage.view_cache_max_bytes=0" LIMITS=1 START_LOAD_USERS=8 \
        AUX_CPUS=48-55
 LIVE=demo/live
 old=${OLD_TAG:-8156}

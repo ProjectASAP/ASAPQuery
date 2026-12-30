@@ -84,11 +84,10 @@ def step(workload, series, arm):
     log = open(d / "engine.log", "w")
     if arm == "asap":
         port = 19601
-        cmd = [BIN / "asapdb-server", "--plan", prep / "backend/plan.json",
-               "--workload", prep / "backend/workloads/joint.json", "--prometheus-url", "http://127.0.0.1:9",
-               "--listen", f"127.0.0.1:{port}", "--allowed-lateness-ms", "2000", "--stream-start-ms", str(start_ms),
-               "--no-forward", *(["--no-view-persistence"] if os.environ.get("NO_VIEW_PERSISTENCE") == "1"
-                                 else ["--view-dir", d / "views"])]
+        cmd = [BIN / "asapdb", "serve", "--plan", prep / "backend/plan.json",
+               "--listen", f"127.0.0.1:{port}", "--data-dir", d / "views",
+               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.stream_start_ms={start_ms}",
+               *(["--set", "storage.persist_views=false"] if os.environ.get("NO_VIEW_PERSISTENCE") == "1" else [])]
         env = dict(os.environ, RUST_LOG="warn")
         ready, metrics_url, sink = f"http://127.0.0.1:{port}/-/ready", f"http://127.0.0.1:{port}/metrics", \
             f"http://127.0.0.1:{port}/api/v1/write"

@@ -75,6 +75,6 @@ metric types Remote Write metadata or OTLP points carry are never read:
 
 ## How the workload changes over time
 
-In v1 the workload is a fixed batch: it is planned once with `asapdb-cli`,
+In v1 the workload is a fixed batch: it is planned once, by `asapdb plan` or at the server's start,
 and the server installs that one plan at startup. To change the workload,
 plan it again and restart the server with the new plan.

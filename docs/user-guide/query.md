@@ -25,15 +25,15 @@ the whole request is forwarded. Every response says who answered it:
 | `x-asap-execution` | Meaning |
 |---|---|
 | `plan` | Answered by AsapDB from its plan |
-| `forwarded` | Sent to `--prometheus-url` (or the raw store) and returned as is; a planned query that could not be answered also carries `x-asap-forward-reason` |
-| `refused` | With `--no-forward`: a Prometheus `execution` error (422) giving the reason. A ClickHouse query the plan does not answer is refused with 501 and the reason as plain text whenever `--clickhouse-url` is not set. |
+| `forwarded` | Sent to the `query_fallback` database (or the raw store) and returned as is; a planned query that could not be answered also carries `x-asap-forward-reason` |
+| `refused` | Without a `query_fallback`: a Prometheus `execution` error (422) giving the reason. A ClickHouse query the plan does not answer is refused with 501 and the reason as plain text whenever no `clickhouse` `query_fallback` is set. |
 
 ## SQL
 
 AsapDB serves ClickHouse's HTTP routes, `/clickhouse/query` (GET or POST,
 `query` in the URL, a form or the body; TabSeparated answers) and
 `/clickhouse/ping`, for a SQL workload planned with
-`asapdb-cli plan --sql-tables`. A request is answered from the plan when it is
+`asapdb plan --sql-tables`. A request is answered from the plan when it is
 a planned query except for its window's absolute time. See the
 [ClickHouse connector](connectors/clickhouse.md).
 
@@ -48,5 +48,5 @@ so existing dashboards keep working in drop-in mode.
 The response does not carry an error bound. An answer with
 `x-asap-execution: plan` is within the accuracy target the workload set
 for that query ([Accuracy targets](concepts/accuracy-targets.md)); a
-forwarded answer is whatever the other database returns. `asapdb-cli
+forwarded answer is whatever the other database returns. `asapdb plan
 --report` writes the plan's predicted cost per query.

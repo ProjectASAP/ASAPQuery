@@ -10,15 +10,18 @@ The HTTP APIs, the file formats and the Rust crates.
 
 ## HTTP
 
-`asapdb-server` serves every route on `--listen` (default `0.0.0.0:8088`).
-The flags named here are described in the [CLI reference](../cli-reference/index.md).
+`asapdb serve` serves every route on `--listen` (default `0.0.0.0:8088`).
+The settings named here are described in the
+[configuration file reference](../cli-reference/configuration.md). An ingest
+route is served only when `data_sources` lists its source; otherwise it answers
+404.
 
 | Route | Method | What it does |
 |---|---|---|
 | `/api/v1/write` | POST | Prometheus Remote Write 1.0 (snappy protobuf) |
 | `/api/v1/import` | POST | VictoriaMetrics Remote Write (the same protobuf, zstd-compressed) |
 | `/v1/metrics` | POST | OTLP/HTTP metrics (protobuf, optionally gzip) |
-| `MetricsService/Export` (gRPC) | | OTLP/gRPC, with `--otlp-grpc-listen` |
+| `MetricsService/Export` (gRPC) | | OTLP/gRPC, with the `otlp` data source's `grpc_listen` |
 | `/api/v1/query` | GET, POST | Prometheus instant query |
 | `/api/v1/query_range` | GET, POST | Prometheus range query |
 | `/clickhouse/query` | GET, POST | ClickHouse SQL (TabSeparated answers) |
@@ -26,10 +29,13 @@ The flags named here are described in the [CLI reference](../cli-reference/index
 | `/api/v1/precompute/watermark` | POST | Event-time barrier: close windows up to a time |
 | `/api/v1/status/asap` | GET | The installed plan, the watermark, engine state and ingestion counters (JSON) |
 | `/metrics` | GET | The server's own measurements (Prometheus text format) |
-| `/-/ready` | GET | Readiness: fails once the engine's threads have exited |
+| `/-/ready` | GET | Readiness: 503 while the server plans its workload, and once the engine's threads have exited |
 
-With `--raw-store-url` (forward mode), `/api/v1/import`, `/v1/metrics` and
-gRPC are not served, and every other path is proxied to the raw store.
+While the server plans its workload, only `/api/v1/status/asap` answers; every
+other path answers 503.
+
+With `--raw-store-url` (forward mode), Remote Write is the only data source,
+and every other path is proxied to the raw store.
 
 ### Ingest
 
@@ -44,9 +50,9 @@ Remote Write and `/api/v1/import` answer:
   retry a 400.
 - **413** for a body over the compressed size limit.
 - **503** when admitting the request would leave more than
-  `--max-queued-samples` samples waiting for one ingest shard. Senders
+  `ingest.max_queued_samples` samples waiting for one ingest shard. Senders
   retry. A request into an empty queue is always admitted. When
-  `--max-precompute-backlog` windows wait to be refreshed, the ingest
+  `ingest.max_precompute_backlog` windows wait to be refreshed, the ingest
   coordinator waits, so the shard queues fill and the 503s follow. In
   forward mode, Remote Write also gets 503 when the raw-store queue
   (`--raw-forward-queue-bytes`) is full.
@@ -66,15 +72,15 @@ size limit is `ResourceExhausted`.
 
 - Only metrics some query of the plan reads are stored; other samples are
   counted as unrouted.
-- A sample more than `--max-future-ms` (default 5 min) ahead of the wall
+- A sample more than `ingest.max_future_ms` (default 5 min) ahead of the wall
   clock is dropped.
 - A sample at a time its series already has is dropped; the first value is
   kept, as Prometheus does.
-- A sample later than `--allowed-lateness-ms` behind the newest sample is
+- A sample later than `ingest.allowed_lateness_ms` behind the newest sample is
   late. Within its views' retention it is merged into the stored window;
   beyond it, it is dropped.
 - The first window of each refresh group may have started before the
-  server did, so it is skipped, unless `--stream-start-ms` says where the
+  server did, so it is skipped, unless `ingest.stream_start_ms` says where the
   stream starts.
 - A stale marker (Remote Write) is kept, and an OTLP point flagged "no
   recorded value" becomes one.
@@ -121,7 +127,7 @@ barrier in force. A repeated or lower `T` does nothing. With several
 producers, send it only after all of them have written through `T`.
 
 Without a barrier, windows close as later samples arrive, or, when no
-sample arrives, by wall-clock time after `--allowed-lateness-ms` plus 1 s.
+sample arrives, by wall-clock time after `ingest.allowed_lateness_ms` plus 1 s.
 
 ### Query
 
@@ -130,29 +136,29 @@ Every response says who answered it in the `x-asap-execution` header:
 | `x-asap-execution` | Meaning |
 |---|---|
 | `plan` | Answered from the installed plan: its views, raw data and shared query-time results |
-| `forwarded` | Sent to `--prometheus-url`, `--clickhouse-url` or the raw store, and its answer returned as is. A planned query that could not be answered also carries `x-asap-forward-reason`. |
-| `refused` | With `--no-forward`: a Prometheus `execution` error (422) whose `error` gives the reason. A ClickHouse query the plan does not answer is refused with 501 and the reason as plain text whenever `--clickhouse-url` is not set. |
+| `forwarded` | Sent to the `query_fallback` database or the raw store, and its answer returned as is. A planned query that could not be answered also carries `x-asap-forward-reason`. |
+| `refused` | No database is set to answer it (the default): a Prometheus `execution` error (422) whose `error` gives the reason. A ClickHouse query is refused with 501 and the reason as plain text. |
 
 #### Prometheus: `/api/v1/query`, `/api/v1/query_range`
 
 An instant query whose text is one of the plan's queries is answered from
 the plan at its evaluation time; a window not stored yet makes it
-forwarded (or refused with `--no-forward`). A range query whose text is
+forwarded, or refused without a `query_fallback`. A range query whose text is
 one of the plan's queries is answered with one evaluation per step, as a
 Prometheus matrix; if any step cannot be answered, the whole request is
 forwarded. Plan a dashboard's range requests with the workload's
 `range_evaluation` (`{"step_ms": 60000, "span_ms": 3600000}`) so the plan
 keeps every step's window. Any other query is forwarded with its
 end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. A
-forwarded query that takes longer than `--forward-timeout-seconds` gets
+forwarded query that takes longer than `query_fallback`'s `timeout_seconds` gets
 502.
 
 Answers at a time the watermark has passed are cached and reused by later
-requests at that time (`--result-cache-bytes`, `--no-result-cache`).
+requests at that time (settings `query.result_cache` and `query.result_cache_bytes`).
 
 #### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
 
-For a SQL workload planned with `asapdb-cli plan --sql-tables`. `query` is read
+For a SQL workload planned with `asapdb plan --sql-tables`. `query` is read
 from the URL, a form or the body. A request is the plan's when it is a
 planned SQL query except for its window's absolute time: the planned
 `... WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()` answers
@@ -163,24 +169,26 @@ another format is forwarded. A planned window is `(T - w, T]` whether the
 query writes `BETWEEN` or `time >= … AND time < …`, so a sample stamped
 exactly at a window's edge may be counted differently from ClickHouse.
 
-Queries the plan does not answer go to `--clickhouse-url` (a `GET` is sent
+Queries the plan does not answer go to a `clickhouse` `query_fallback` (a `GET` is sent
 by `GET`, which ClickHouse runs read-only), with the client's credentials;
 without it they are refused with 501. Elasticsearch's query routes are not
 served.
 
 ### Status and measurements
 
-`GET /api/v1/status/asap` returns JSON with `plan_id` (the installed
+`GET /api/v1/status/asap` returns JSON with `state` (`running`, `planning`, or
+`not_ready` once the engine has stopped). A `planning` server returns nothing
+else. The other fields are `plan_id` (the installed
 plan's id, its DAG's hash), `queries` (the plan's queries, in root order),
 `watermark_ms` (ingestion's watermark in milliseconds, the one
 `asap_watermark_lag_seconds` measures; `null` before ingestion has one),
-`engine_running`, `samples_queued`, `precompute_backlog`, `ingestion` (the
+`samples_queued`, `precompute_backlog`, `ingestion` (the
 engine's counters: `samples_accepted`, `samples_duplicate`,
 `samples_dropped_late`, `samples_dropped_future`, `samples_unrouted`,
 `samples_merged_late`, `windows_refreshed`, `windows_failed`,
 `windows_skipped_first`, `windows_skipped_expired`,
 `windows_closed_by_wall_clock`, `windows_already_stored`) and `raw_forward` (the raw-store forwarding
-state in forward mode, else `null`). `asapdb-cli status` prints it with the
+state in forward mode, else `null`). `asapdb status` prints it with the
 sample counts and raw data from `/metrics`.
 
 `GET /metrics` returns, in the Prometheus text format:

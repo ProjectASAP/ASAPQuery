@@ -4,7 +4,7 @@ What planning returns: the plan file a runtime installs, and the report beside i
 
 `plan_installable` returns an `InstallablePlan` (the plan) and a
 `SelectedPlanReport` (its predicted cost, not part of the plan file).
-`asapdb-cli plan --out` and `asap_planner --plan-file` write the same plan
+`asapdb plan --out` and `asap_planner --plan-file` write the same plan
 as JSON. Its fields are in the [plan file format](../api-reference/formats/plan-file.md).
 
 ## The plan
@@ -32,7 +32,7 @@ workload did not declare them, the `exceeded_latency_targets`, the
 `accuracy_notes` of queries whose lowering leaves rows outside the accuracy
 target, and, under cost model 3's lowest mean latency, the
 `optimality_gap`. Costs are model predictions, not measured times or a bill.
-`asapdb-cli plan --report` writes it as JSON.
+`asapdb plan --report` writes it as JSON.
 
 ## Versions and compatibility
 

@@ -4,13 +4,20 @@ Run AsapDB in front of Prometheus and Grafana without changing dashboards.
 
 ## Point AsapDB at Prometheus
 
-```sh
-asapdb-server --plan plan.json \
-  --prometheus-url http://prometheus:9090
+```yaml
+# asapdb.yaml
+query_fallback:
+  type: prometheus
+  url: http://prometheus:9090
+  timeout_seconds: 120
 ```
 
-A forwarded query may take `--forward-timeout-seconds` (default 120)
-before it fails with 502.
+```sh
+asapdb serve --workload workload.json --config asapdb.yaml
+```
+
+A forwarded query that takes longer than `timeout_seconds` (default 120)
+fails with 502.
 
 ## Add remote_write
 

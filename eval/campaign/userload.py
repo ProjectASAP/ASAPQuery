@@ -73,12 +73,11 @@ def main():
         base, ready = f"http://127.0.0.1:{port}", "/health"
     else:
         port = 19601
-        cmd = [str(BIN / "asapdb-server"), "--plan", str(PREP / "backend/plan.json"),
-               "--workload", str(PREP / "backend/workloads/joint.json"),
-               "--prometheus-url", "http://127.0.0.1:9", "--listen", f"127.0.0.1:{port}",
-               "--allowed-lateness-ms", "2000", "--stream-start-ms", str(start_ms), "--no-forward",
-               "--view-dir", str(OUT / "views"),
-               *(["--precompute-threads", os.environ["PRECOMPUTE_THREADS"]] if os.environ.get("PRECOMPUTE_THREADS") else [])]
+        cmd = [str(BIN / "asapdb"), "serve", "--plan", str(PREP / "backend/plan.json"),
+               "--listen", f"127.0.0.1:{port}", "--data-dir", str(OUT / "views"),
+               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.stream_start_ms={start_ms}",
+               *(["--set", f"threads.precompute={os.environ['PRECOMPUTE_THREADS']}"]
+                 if os.environ.get("PRECOMPUTE_THREADS") else [])]
         base, ready = f"http://127.0.0.1:{port}", "/-/ready"
     eng = subprocess.Popen(["taskset", "-c", ENG_CPUS, *cmd], stdout=open(OUT / "engine.log", "w"),
                            stderr=subprocess.STDOUT, env=dict(os.environ, RUST_LOG="warn"))

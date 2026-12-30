@@ -22,7 +22,7 @@ The smallest file sets the two retention fields:
 A `DeploymentCapabilities` JSON object, read by `asap_planner
 --deployment-capabilities` and by the library (`DeploymentCapabilities`,
 re-exported by `asap_planner`); an omitted field keeps its default.
-`asapdb-cli plan` builds it from the server's own capabilities.
+`asapdb plan` builds it from the server's own capabilities.
 
 `supported_summaries` lists the sketch summary types the deployment builds,
 each with the statistics it reads from them, e.g.

@@ -422,46 +422,25 @@ def main():
     print(out)
 
 
-def planner_command():
-    """How this planner build plans a workload, and the flags it takes:
-    newer builds plan with the `plan` subcommand, older ones with top-level
-    flags (and the oldest take `--cost-model`, newer ones `--cost-inputs`
-    and `--report`)."""
-    try:
-        top = subprocess.run([BIN["asapdb-cli"], "--help"], capture_output=True, text=True).stdout
-        if "\n  plan " in top:
-            plan = subprocess.run([BIN["asapdb-cli"], "plan", "--help"], capture_output=True, text=True)
-            return [BIN["asapdb-cli"], "plan"], plan.stdout
-        return [BIN["asapdb-cli"]], top
-    except OSError:
-        return [BIN["asapdb-cli"]], ""
-
-
 def plan(workload, plan_path, backend):
     """Plan `workload` with the backend's planner, offline. Returns
     {planning_seconds, planning_cpu_seconds, planning_peak_rss_bytes, error}:
     the planner's one-time cost, never charged to an arm."""
     import time
 
-    command, flags = planner_command()
-    cmd = command + ["--workload", workload, "--out", plan_path,
-           "--deployment-capabilities", backend / "deployment_capabilities.json"]
+    cmd = [BIN["asapdb"], "plan", "--workload", workload, "--out", plan_path,
+           "--deployment-capabilities", backend / "deployment_capabilities.json",
+           "--report", str(plan_path).replace(".json", ".report.json")]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
     # candidates on cost alone, as the earlier MVP runs did.
     if os.environ.get("IGNORE_ACCURACY_GUARANTEES") == "1":
         cmd.append("--ignore-accuracy-guarantees")
-    if "--cost-model" in flags:
-        cmd += ["--cost-model", "aws-fargate-us-east-1"]
     # PLANNER_COST_INPUTS=<CostInputs JSON> (2026-11-21, the memory-budget config):
     # Stage 3's cost model and limits, e.g. cost model 3 LowestMeanLatency with a
     # memory limit. Recorded in plan_joint_summary.json as cost_inputs.
     if os.environ.get("PLANNER_COST_INPUTS"):
-        if "--cost-inputs" not in flags:
-            raise SystemExit("PLANNER_COST_INPUTS set but this planner has no --cost-inputs")
         cmd += ["--cost-inputs", os.environ["PLANNER_COST_INPUTS"]]
-    if "--report" in flags:
-        cmd += ["--report", str(plan_path).replace(".json", ".report.json")]
     started = time.monotonic()
     proc = subprocess.Popen([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     output = proc.stdout.read()
@@ -481,7 +460,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (asapdb-cli plan --report)."""
+    """Stage 3's prediction for the selected plan (asapdb plan --report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)

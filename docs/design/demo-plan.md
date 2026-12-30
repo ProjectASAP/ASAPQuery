@@ -70,7 +70,7 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
 
 - Views with the same window width and phase form a refresh group; each
   closed window runs one `execute_ingestion`, reading shared scans once.
-- A task pool (`--precompute-threads`) runs windows of different groups,
+- A task pool (`threads.precompute`) runs windows of different groups,
   and consecutive windows of one group, in parallel. A per-group reorder
   buffer commits windows in order; a group that reads another group's
   views waits for those windows; groups that carry state across windows
@@ -84,12 +84,12 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
   narrower level's committed windows when it closes
   (`SummaryMergeWindows`); each level has its own retention, and a
   narrower level keeps the windows a wider level has yet to read.
-- The demo runs push precompute (`--precompute-mode push`, the default):
+- The demo runs push precompute (`precompute.mode: push`, the default):
   each ingest shard folds its series' samples, batched (32k samples or
   1 s), into the open windows' pipelines as they arrive, and at close the
   shards' partials are concatenated and committed. Groups that cannot be
   pushed, such as the wider levels of a window chain, keep the window path
-  above; `--precompute-mode window` runs every group that way. On the demo
+  above; `precompute.mode: window` runs every group that way. On the demo
   workload push used 2% less CPU, 10–20% less working set and no raw
   samples, with the same window latency, query latency and answers; under
   catch-up load it accepted 1.6× the samples at 41% of the CPU
@@ -115,7 +115,7 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
   in place with width-specialised loops.
 - A shared hot cache (CLOCK eviction, byte budget, 60 s idle eviction).
   The budget defaults to the cgroup's `memory.max` less the other pools;
-  the demo runs with `--view-cache-max-bytes 0`.
+  the demo runs with `storage.view_cache_max_bytes: 0`.
 - Persistence runs in the background: `sync_file_range` after each write,
   batched fsync every 5 s, and the persist queue never blocks ingest or
   precompute.
@@ -321,7 +321,7 @@ ASAP, and everything else by VictoriaMetrics.
 
 - Off (no flag), the data plane behaves exactly as before. The forwarder does
   not exist, no extra route is served, and no metric is added.
-- It cannot be combined with `--no-forward`, which refuses unplanned queries.
+- It takes the place of `query_fallback`.
 - Two settings tune it:
   - `--raw-forward-queue-bytes` (default 256 MiB): the byte bound described under
     Write path.
@@ -371,7 +371,7 @@ is the store for every query the plan does not cover.
 - These forwarded answers get `x-asap-execution: forwarded`. A planned query that
   falls back also carries `x-asap-forward-reason`.
 - This reuses the existing query forwarding: forward mode points it at the raw
-  store instead of `--prometheus-url`.
+  store instead of `query_fallback`.
 
 **Resources.** The forward-mode arm runs the data plane and VictoriaMetrics in
 one cgroup, under the same limits as the VictoriaMetrics-alone arm. The
@@ -402,7 +402,7 @@ recording mock that can accept, fail N times or hold requests.
 | F5 | Raw store down, then up | Queued bodies wait, and are delivered once it is up. |
 | F6 | Queue full (raw store holds requests) | The write gets 503 and the engine never sees it. After the store recovers, the retried write is accepted, and each store has every sample exactly once. |
 | F7 | Raw store answers 400 | The body is dropped and counted. Later bodies are still delivered. |
-| F8 | Forward mode with `--no-forward` | Refused at start. |
+| F8 | Forward mode with a data source other than Remote Write | Refused at start. |
 
 All existing data plane tests run with forward mode off and must pass
 unchanged.

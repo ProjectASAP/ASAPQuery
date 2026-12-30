@@ -17,16 +17,29 @@ remote_write:
 Any Remote Write 1.0 sender works the same way (snappy-compressed
 protobuf to `POST /api/v1/write`).
 
-## Other ingest paths
+## Other data sources
 
-| Path | How |
+The server accepts data only from the sources its
+[configuration](operate/configuration.md) lists under `data_sources`. By
+default that is Prometheus Remote Write alone. A route of a source that is not
+listed answers 404.
+
+| `type` | How data arrives |
 |---|---|
-| OTLP/HTTP | `POST /v1/metrics` (protobuf, optionally gzip); OTLP/JSON is not accepted |
-| OTLP/gRPC | `MetricsService/Export`, served when the server starts with `--otlp-grpc-listen 0.0.0.0:4317` |
-| VictoriaMetrics Remote Write | `POST /api/v1/import` (the Remote Write protobuf, zstd-compressed) |
-| CSV or JSON-lines file | Read at startup with `--ingest-file data.csv` |
+| `prometheus_remote_write` | `POST /api/v1/write` |
+| `victoriametrics_remote_write` | `POST /api/v1/import` (the Remote Write protobuf, zstd-compressed) |
+| `otlp` | OTLP/HTTP: `POST /v1/metrics` (protobuf, optionally gzip; OTLP/JSON is not accepted). OTLP/gRPC: `MetricsService/Export` on the address `grpc_listen` names, for example `0.0.0.0:4317` |
+| `file` | A CSV or JSON-lines file, read at startup |
 
-With `--raw-store-url` (forward mode) only Remote Write is accepted.
+```yaml
+data_sources:
+  - type: prometheus_remote_write
+  - type: otlp
+    grpc_listen: 0.0.0.0:4317
+```
+
+With `--raw-store-url` (forward mode), `prometheus_remote_write` must be the
+only source.
 
 ### OTLP labels
 
@@ -38,8 +51,8 @@ Prometheus' OTLP receiver labels it by default:
   `http_method`);
 - `job` from the resource's `service.namespace` and `service.name`, and
   `instance` from `service.instance.id`;
-- other resource attributes only when named by
-  `--otlp-promote-resource-attributes`.
+- other resource attributes only when the source's
+  `promote_resource_attributes` names them.
 
 Scope attributes are not labels. Sums with DELTA temporality are rejected
 and counted in `asap_otlp_rejected_points_total`. A point flagged "no
@@ -47,38 +60,42 @@ recorded value" becomes a Prometheus stale marker.
 
 ### Files
 
-`--ingest-file` reads a CSV (a header row naming the columns) or a
-JSON-lines file at startup, while the server already answers queries. Each
-row is one sample of `--ingest-metric-name`, its value in
-`--ingest-value-col` and its labels in `--ingest-label-cols`. Timestamps
-come from `--ingest-timestamp-col` (CSV: integer milliseconds; JSON: an
-integer or a `YYYY-MM-DD HH:MM:SS` UTC time, in `--ingest-timestamp-unit`),
-or, for a CSV without one, from `--ingest-start-ts-ms` plus
-`--ingest-ts-step-ms` per row. A row that does not parse stops the server.
-When the file is the only producer, `--ingest-file-advance-watermark`
-closes every window up to the file's newest sample once it is read.
+A `file` source is a CSV (a header row naming the columns) or a JSON-lines
+file, read at startup while the server already answers queries:
 
-```sh
-asapdb-server --plan plan.json --ingest-file data.csv \
-  --ingest-metric-name cpu_usage --ingest-value-col value \
-  --ingest-label-cols host,region --ingest-timestamp-col ts
+```yaml
+data_sources:
+  - type: file
+    path: data.csv
+    metric: cpu_usage
+    value_col: value
+    label_cols: [host, region]
+    timestamp_col: ts
+    advance_watermark: true
 ```
+
+Each row is one sample of `metric`. Timestamps come from `timestamp_col`
+(CSV: integer milliseconds; JSON: an integer or a `YYYY-MM-DD HH:MM:SS` UTC
+time, in `timestamp_unit`), or, for a CSV without one, from `start_ts_ms` plus
+`ts_step_ms` per row. A row that does not parse stops the server. When the
+file is the only producer, `advance_watermark` closes every window up to the
+file's newest sample once it is read.
 
 ## What happens to each sample
 
 - Only metrics some query of the plan reads are stored; others are counted
   as unrouted.
-- A sample more than `--max-future-ms` (default 5 min) ahead of the wall
+- A sample more than `ingest.max_future_ms` (default 5 min) ahead of the wall
   clock is dropped.
 - A sample at a time its series already has is dropped; the first value is
   kept, as Prometheus does.
-- A window closes `--allowed-lateness-ms` (default 15 s) after a later
+- A window closes `ingest.allowed_lateness_ms` (default 15 s) after a later
   sample passes its end; when no sample arrives, it closes by wall-clock
   time after that plus 1 s. A sample for a closed window is late: within
   its views' retention it is merged into the stored window, beyond it it
   is dropped.
 - The first window of each refresh group may have started before the
-  server did, so it is skipped, unless `--stream-start-ms` says where the
+  server did, so it is skipped, unless `ingest.stream_start_ms` says where the
   stream starts.
 - Stale markers are kept.
 

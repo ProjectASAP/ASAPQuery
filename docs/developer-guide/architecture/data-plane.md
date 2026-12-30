@@ -13,10 +13,10 @@ them. The folder tree and package names are in
 ## Figure
 
 ```text
- PlanningWorkload ──> asapdb-cli ──> plan.json (InstallablePlan)
+ PlanningWorkload ──> planning ────> plan.json (InstallablePlan)
  (queries, sources)   (ASAPPlanner)        │
                                            ▼ installed at startup
- ┌──────────────────────────── asapdb-server ───────────────────────────────┐
+ ┌──────────────────────────── asapdb serve ────────────────────────────────┐
  │ ingest adapters ──> ingest engine ──writes──> storage engine              │
  │ (Remote Write,      (shards, coordinator,     (raw panes, views,          │
  │  VictoriaMetrics,    precompute pool,          window cache, segments)    │
@@ -42,7 +42,7 @@ samples and query requests, and never changes it.
 | Views | Each `MaterializedView`: its node, timing, lifetime, retention and view state key | The storage engine: memory tier, segments, persistence, eviction by retention |
 | Raw samples | Which metrics a `Scan` reads and how far a query-time `Scan` looks back | The storage engine keeps them by pane while a window still to close or a query-time `Scan` needs them |
 | Ingestion, watermark, window close, late data | None | The ingest engine (Ingestion rules, below) |
-| Threads and parallelism | None | The planner's parallelism phase (`asap_planner::plan_parallelism`, crate `asap-parallelism`) decides the `ParallelismPlan` for the server's threads (`ServerThreads` defaults, thread flags); the engines execute it |
+| Threads and parallelism | None | The planner's parallelism phase (`asap_planner::plan_parallelism`, crate `asap-parallelism`) decides the `ParallelismPlan` for the server's threads (`ServerThreads` defaults, `threads` settings); the engines execute it |
 | Queries the plan does not answer | None | `QueryEngine::fallback` decides forward or refuse; the query adapter's route forwards |
 | Deployment inputs | Consumes `DeploymentCapabilities` and `CostInputs` | `asap_data_plane_server::planning` supplies them (`DeploymentInputs`, with `asap_installed_plan::backend_capabilities()`) |
 
@@ -60,9 +60,8 @@ Rules:
 
 | Crate | Owns |
 |---|---|
-| `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: flags (`ServerArgs`), the startup they drive, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
-| `asapdb-server` (`bins/`) | Runs `asap-data-plane-server`'s startup, binds and serves |
-| `asapdb-cli` (`bins/`) | The command line: `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and the contract's `CollectorViewsFile::new`: collector views file), `parallelism` view (the planner's `parallelism_view`), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
+| `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: deployment settings (`Settings`), planning or reading the plan, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
+| `asapdb` (`bins/`) | The one executable: `serve` (binds the ports, plans or reads the plan, serves), `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and the contract's `CollectorViewsFile::new`: collector views file), `explain` (the planner's `parallelism_view`), `check` (the server's settings and files); `query`, `status` (HTTP to a running server) |
 | `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
 | `asap-storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
 | `asap-query-engine` | Matching a request to the plan's query texts, query workers (`query-N`), shared query-time results, the result cache, why a query was not answered |
@@ -84,15 +83,15 @@ with `--plan` at startup. `PlanInstaller::install`:
    query-time `OneEvaluation` node in several queries' runs;
 3. asks the query engine whether it takes the plan (`QueryEngine::check`,
    which starts nothing);
-4. installs it into the ingest engine, whose start writes to the view
+4. installs it into the ingest engine, whose start writes to the data
    directory;
 5. installs it into the query engine. If the query engine still refuses
    it, the ingest engine is stopped.
 
 The first refusal stops the install, and a failed install at startup ends
 the server. Queries reach a plan only through the query engine, which gets
-it last. A query root the query engine cannot compile is refused only under
-`--no-forward`; otherwise that query is forwarded. The engines take one
+it last. A query root the query engine cannot compile is refused only
+without a `query_fallback`; otherwise that query is forwarded. The engines take one
 plan: a second is refused.
 
 ## Parallelism
@@ -140,7 +139,7 @@ they are not interchangeable:
   the compiled plan at install. This guard does not read mergeability by
   time, which allows the counter state's merge.
 
-`asapdb-cli parallelism --format text|json|html` prints a plan's
+`asapdb explain --format text|json|html` prints a plan's
 parallelism. [Parallel precompute](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/parallel-precompute.md)
 describes the ingest side in detail.
 
@@ -340,7 +339,7 @@ description of every route is in the
 ## Ingestion rules
 
 - **Watermark.** One, kept by the ingest coordinator: the newest sample of
-  any shard, capped at the wall clock, less `--allowed-lateness-ms`
+  any shard, capped at the wall clock, less `ingest.allowed_lateness_ms`
   (default 15 s), a producer's barrier, or the idle watermark (below),
   whichever is latest; it never goes back. It moves only behind a flush
   that every shard has run; a shard with nothing queued answers the flush
@@ -357,7 +356,7 @@ description of every route is in the
   and flushes every shard before closing a window this way. Nothing closes
   before the first sample, or after a restart before a sample arrives.
   Such windows are counted in `asap_windows_closed_by_wall_clock_total`.
-- **Future samples.** A sample more than `--max-future-ms` (default 5 min)
+- **Future samples.** A sample more than `ingest.max_future_ms` (default 5 min)
   ahead of the wall clock is dropped and counted.
 - **Repeated samples.** A sample at a time its series already has is
   dropped on its shard before any view sees it, whichever `BuildTiming`
@@ -376,11 +375,11 @@ description of every route is in the
   close and no query-time `Scan` reads is dropped.
 - **First window.** The first window each refresh group sees may have
   started before the server did, so it is skipped, unless
-  `--stream-start-ms` says where the producers' stream starts.
-- **Back-pressure.** When more than `--max-queued-samples` (default
+  `ingest.stream_start_ms` says where the producers' stream starts.
+- **Back-pressure.** When more than `ingest.max_queued_samples` (default
   2,000,000) samples wait for one ingest shard, Remote Write and OTLP get
   503 (`IngestError::Busy`), which senders retry; a stopped engine gives
-  500. When `--max-precompute-backlog` closed windows wait to be refreshed,
+  500. When `ingest.max_precompute_backlog` closed windows wait to be refreshed,
   the coordinator waits, so the shard queues fill and back-pressure
   reaches the senders.
 - **Event-time barrier.** `POST /api/v1/precompute/watermark?time_ms=T`
@@ -394,17 +393,16 @@ description of every route is in the
 
 The query engine decides; the query adapter's route carries it out.
 
-- **Forwarded** (default): to `--prometheus-url`, to `--clickhouse-url`
-  for ClickHouse routes, or to the raw store in forward mode
+- **Forwarded**: to the `query_fallback` database, which answers its own
+  protocol's routes, or to the raw store in forward mode
   (`--raw-store-url`). The response carries `x-asap-execution: forwarded`;
   a planned query that was `NotReady` or hit an engine error also carries
   the reason in `x-asap-forward-reason`.
-- **Refused** (`--no-forward`): every answer comes from the plan. A plan
+- **Refused** (the default, without either): every answer comes from the plan. A plan
   with a query the query engine cannot run is refused at install, and an
   unanswered query returns 422 (`errorType: execution`) with the reason
-  and `x-asap-execution: refused`. `--no-forward` cannot be combined with
-  `--raw-store-url` or `--clickhouse-url`. A ClickHouse query without
-  `--clickhouse-url` is refused with 501.
+  and `x-asap-execution: refused`. A ClickHouse query without a
+  ClickHouse server is refused with 501.
 
 ## Public API and facades
 
@@ -454,7 +452,7 @@ Elasticsearch's Query DSL is outside v1.
    sending.
 4. **Parallelism is decided at install, not by the engines**, so the same
    plan and thread flags always run the same tasks, and
-   `asapdb-cli parallelism` shows exactly what the server runs.
+   `asapdb explain` shows exactly what the server runs.
 5. **Forwarding stays in the query adapters' routes**: the query engine only
    says whether to forward, and the route that knows its protocol sends the
    request.

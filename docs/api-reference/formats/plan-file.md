@@ -5,8 +5,8 @@ The JSON file a plan is written to and installed from: what it contains and how 
 ## Plan format
 
 A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
-`asapdb-cli plan --out` (or `asap_planner --plan-file`) and read by
-`asapdb-server --plan` (or `InstallablePlan::from_json`):
+`asapdb plan --out` (or `asap_planner --plan-file`) and read by
+`asapdb serve --plan` (or `InstallablePlan::from_json`):
 
 | Field | Holds |
 |---|---|
@@ -54,15 +54,15 @@ of 8 nodes, trimmed here:
 }
 ```
 
-`asapdb-cli parallelism --plan plan.json` prints the same plan as the
-engines run it, and `asapdb-cli plan --report report.json` writes its predicted
+`asapdb explain --plan plan.json` prints the same plan as the
+engines run it, and `asapdb plan --report report.json` writes its predicted
 cost per node and per query.
 
 ## How the interface is versioned
 
 The plan types live in the planner's `asap-types`
-(`crates/core/planner/asap-types`), a workspace crate; `asapdb-cli` and
-`asapdb-server` are always built against the same planner. `wire_version` is ASAPPlanner's
+(`crates/core/planner/asap-types`), a workspace crate; `asapdb plan` and
+`asapdb serve` are one executable. `wire_version` is ASAPPlanner's
 `INSTALLABLE_PLAN_WIRE_VERSION`: a plan file of another version is refused
 when it is read, so a plan must be written again after a planner change
 that changes the format. View files on disk carry the executor's state

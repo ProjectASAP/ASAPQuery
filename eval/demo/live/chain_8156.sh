@@ -5,7 +5,7 @@
 : "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}"
 cd $ASAPQ_BENCH
 export BIN_DIR=$BENCH_ROOT/bin-live-8156 SERIES=10000 WORKLOAD=asap-demo FINAL_QUERY_RESULTS_CACHED=1 \
-       DATA_PLANE_ARGS="--precompute-threads 12 --view-cache-max-bytes 0" LIMITS=1 START_LOAD_USERS=8 \
+       DATA_PLANE_ARGS="--set threads.precompute=12 --set storage.view_cache_max_bytes=0" LIMITS=1 START_LOAD_USERS=8 \
        AUX_CPUS=48-55
 demo/run_live_demo.sh reset
 REPLAN=1 demo/run_live_demo.sh start

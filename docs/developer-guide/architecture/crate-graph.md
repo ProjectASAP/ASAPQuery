@@ -58,7 +58,7 @@ tests only. No data-plane crate depends on any other planner crate.
 | Storage engine | `asap-storage-engine` | `asap-installed-plan`, `asap-self-instrumentation` | none |
 | Engines | `asap-ingest-engine`, `asap-query-engine` | `asap-installed-plan`, `asap-self-instrumentation`, `asap-storage-engine`; `asap-ingest-engine` also `asap-collector-contract`; never each other, never an adapter | none |
 | Data plane server | `asap-data-plane-server` | every library crate | none |
-| Binaries | `asapdb-server`, `asapdb-cli` | every library crate; never a binary | any |
+| Binaries | `asapdb` | every library crate; never a binary | any |
 | Integration tests | `asap-integration-tests` | every library crate; never a binary | any |
 | Examples | `asap-examples` | everything but the binaries | any |
 
