@@ -8,8 +8,9 @@
 //! - q2: the top 10 `src_p24` by bytes among q1's `src_p16`s;
 //! - q3: the top 10 `src_ip` by bytes among q2's `src_p24`s (exact).
 //!
-//! Every column is a label today, so almost every packet is its own
-//! series. Prints what that costs: series interned, the time until every
+//! Every column is a label by default, so almost every packet is its own
+//! series; `SERIES_KEY=src_p16` stores the table by that key instead
+//! (`--table-layouts`), its other columns as fields of each row. Prints what that costs: series interned, the time until every
 //! Remote Write request of the unpaced feed is acknowledged, each round's
 //! time (q1 + q2 + q3) and each query's, engine CPU per row, raw bytes and
 //! peak RSS.
@@ -33,6 +34,7 @@
 //! Environment: `THREADS` sets the ingest shards and query workers
 //! (default 16). The rounds run one query at a time, and each query runs
 //! on one worker, so `THREADS` speeds up ingestion, not the rounds.
+//! `SERIES_KEY` lists the table's series key columns, comma-separated.
 //! `ANSWERS_OUT=path` writes every round's answers as JSON lines, to
 //! compare runs.
 //!
@@ -53,7 +55,7 @@ use std::time::{Duration, Instant};
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::{plan_workload, DeploymentInputs, SqlTable};
 use asap_data_plane_server::{router, DataPlane};
-use asap_ingest_engine::IngestionOptions;
+use asap_ingest_engine::{IngestionOptions, TableLayouts};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
 use asap_self_instrumentation::thread_cpu_seconds;
@@ -75,7 +77,8 @@ const P24_BOUND: usize = 10;
 const IP_BOUND: usize = 10;
 /// q1's and q2's accuracy target: at most this relative error.
 const MAX_ERROR: f64 = 0.05;
-/// The table's text columns, each a label of a packet's series today.
+/// The table's text columns, each a label of a packet's series but in a run
+/// with `SERIES_KEY`.
 const LABELS: [&str; 6] = [
     "dst_ip", "dst_port", "proto", "src_ip", "src_p16", "src_p24",
 ];
@@ -505,7 +508,16 @@ async fn main() {
             }
         }
     }
+    let table_layouts = std::env::var("SERIES_KEY").map_or_else(
+        |_| TableLayouts::default(),
+        |key| {
+            let key: Vec<&str> = key.split(',').collect();
+            let layouts = serde_json::json!({"packets": {"series_key": key}});
+            TableLayouts::from_json(&layouts.to_string()).unwrap()
+        },
+    );
     let options = EngineOptions {
+        table_layouts: Arc::new(table_layouts),
         ingestion: IngestionOptions {
             stream_start_ms: Some(EPOCH_MS),
             ..IngestionOptions::default()
