@@ -207,6 +207,8 @@ fn query_parallelism(
     Ok(QueryParallelism {
         workers: inputs.query_workers,
         range_steps_in_flight: inputs.query_workers,
+        // How many are idle is known only when an aggregate runs.
+        aggregate_threads: inputs.query_workers,
         tasks,
     })
 }
@@ -340,6 +342,12 @@ fn task(
             ),
         }
     };
+    // A task already split into copies, or built on the shards' threads,
+    // has no close-time worker to spare for an aggregate.
+    let aggregate_threads = match (built, data_parallelism) {
+        (BuildTiming::WhenWindowCloses, DataParallelism::None) => inputs.close_time_workers,
+        _ => 1,
+    };
     IngestTask {
         views,
         nodes: nodes.into_iter().collect(),
@@ -347,6 +355,7 @@ fn task(
         built,
         waits_for: waits_for.into_iter().collect(),
         one_window_at_a_time,
+        aggregate_threads,
         reason,
     }
 }

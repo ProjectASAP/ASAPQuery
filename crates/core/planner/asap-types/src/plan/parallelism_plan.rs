@@ -9,7 +9,9 @@
 //!   different threads; a task waits for the tasks whose outputs it reads;
 //! - **data parallelism**: one task's nodes run as several copies, each on
 //!   one partition of the data (here: the series with `series_id % copies
-//!   == i`), and the copies' outputs meet at a merge point.
+//!   == i`), and the copies' outputs meet at a merge point. Inside one
+//!   run, an aggregate can split its input rows by group over several
+//!   threads (`aggregate_threads`).
 //!
 //! When a task's states are built (as samples arrive, or when the window
 //! closes) is not a kind of parallelism; it is a separate attribute
@@ -56,6 +58,11 @@ pub struct IngestTask {
     /// Some node may carry state from one window to the next: the task's
     /// windows run one at a time, in order.
     pub one_window_at_a_time: bool,
+    /// The most threads one grouped aggregate (`SummaryAgg`,
+    /// `SummaryMerge`) of a run uses, the run's own included; at least 1.
+    /// The rest are close-time workers idle at that moment, so the threads
+    /// computing at once stay within `close_time_workers`.
+    pub aggregate_threads: u32,
     /// One sentence on why the task is built as it is, for the install log
     /// and the viewer.
     pub reason: String,
@@ -98,6 +105,11 @@ pub struct QueryParallelism {
     /// Data parallelism by time: a range query's steps run on different
     /// workers, at most this many of one request in flight.
     pub range_steps_in_flight: u32,
+    /// The most threads one grouped aggregate (`SummaryAgg`,
+    /// `SummaryMerge`) of a run uses, the run's own included; at least 1.
+    /// The rest are query workers idle at that moment, so the threads
+    /// computing at once stay within `workers`.
+    pub aggregate_threads: u32,
     /// Node parallelism: one task per query root and per shared node; a
     /// task comes after every task it waits for. No shared task: every run
     /// computes every node it reads (sharing off).
