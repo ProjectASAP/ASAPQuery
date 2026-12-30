@@ -6,12 +6,13 @@
 //! for incomplete
 //! ([`asap_ingest_engine::CollectorViewOptions::previous_plan_match_keys`]).
 
-use std::io::Write;
 use std::path::Path;
 
 use anyhow::Context;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
+
+use crate::saved_plan::write_durably;
 
 /// The name of the installed collector-views file in the view directory.
 const INSTALLED_FILE_NAME: &str = "collector-views.json";
@@ -119,23 +120,6 @@ fn match_keys(file: &CollectorViewsFile, what: &str) -> anyhow::Result<Vec<ViewM
 /// distinct).
 fn same_keys(a: &[ViewMatchKey], b: &[ViewMatchKey]) -> bool {
     a.len() == b.len() && a.iter().all(|key| b.contains(key))
-}
-
-/// Writes `bytes` to `path` in `dir` through a temporary file synced
-/// before it is renamed over `path`, then syncs `dir`: after a process
-/// crash or a power loss, `path` holds the old bytes or the new ones.
-fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    let mut temp = std::fs::File::create(&temp_path)
-        .with_context(|| format!("creating {}", temp_path.display()))?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.sync_all())
-        .with_context(|| format!("writing {}", temp_path.display()))?;
-    std::fs::rename(&temp_path, path)
-        .with_context(|| format!("renaming {}", temp_path.display()))?;
-    std::fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .with_context(|| format!("syncing {}", dir.display()))
 }
 
 /// `setting`'s OTLP label options with collector-views `file`: the file's

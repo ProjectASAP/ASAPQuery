@@ -1,33 +1,47 @@
 //! `asapdb serve`: runs a server until SIGTERM or SIGINT.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use asap_data_plane_server::router;
 use asap_data_plane_server::settings::QueryFallback;
+use asap_data_plane_server::startup::{ServerInputs, WorkloadToPlan};
+use asap_data_plane_server::{planning_router, router};
 use clap::ArgGroup;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{signal, Signal, SignalKind};
 use tracing_subscriber::EnvFilter;
 
 use crate::server_args::ServerArgs;
 
 /// Run a server: it ingests samples from the data sources, keeps the plan's
-/// views, and answers queries.
+/// views, and answers queries. Given a workload, it opens its port, plans
+/// the workload, and keeps the plan in the data directory, so that a
+/// restart with the same workload and planning settings does not plan again.
 #[derive(clap::Args, Debug)]
-#[command(group(ArgGroup::new("served").args(["plan"]).required(true)))]
+#[command(group(ArgGroup::new("served").args(["workload", "plan"]).required(true)))]
 pub struct ServeArgs {
     #[command(flatten)]
     server: ServerArgs,
 }
 
 /// `asapdb serve`: starts the server and serves until SIGTERM or SIGINT.
-#[tokio::main]
-pub async fn run(args: &ServeArgs) -> anyhow::Result<()> {
+pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     let settings = args.server.settings()?;
     let level = settings.log.level.as_str();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| level.into()))
         .init();
     let inputs = args.server.check(settings)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let served = runtime.block_on(serve(inputs));
+    // Planning cannot be interrupted: a shutdown leaves it behind.
+    runtime.shutdown_background();
+    served
+}
+
+async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
+    let mut shutdown = ShutdownSignals::new()?;
     let settings = &inputs.settings;
     let file = settings.file();
     let file_source = file.map(|file| file.source()).transpose()?;
@@ -37,17 +51,45 @@ pub async fn run(args: &ServeArgs) -> anyhow::Result<()> {
     if let Some(source) = &file_source {
         asap_ingest_file::check_first_row(source)?;
     }
-    let listener = listen(&settings.listen.http).await?;
+    // The ports open before planning, which can take minutes, and before
+    // the stored views are read: an address in use fails the start at once.
+    let mut listener = listen(&settings.listen.http).await?;
+    tracing::info!(address = %listener.local_addr()?, "listening");
     let grpc_address = settings.otlp().and_then(|otlp| otlp.grpc_listen.as_ref());
-    let grpc_listener = match grpc_address {
+    let mut grpc_listener = match grpc_address {
         Some(address) => Some(listen(address).await?),
         None => None,
     };
     if let Some(fallback) = &settings.query_fallback {
         tokio::spawn(warn_unless_it_answers(fallback.clone()));
     }
-    let plan = inputs.plan.as_ref().context("no plan")?;
-    let state = std::sync::Arc::new(inputs.install(plan)?);
+    // A plan given or saved needs no planning.
+    let saved = match &inputs.workload {
+        Some(workload) => workload.saved_plan()?,
+        None => inputs.plan.clone(),
+    };
+    let plan = match (saved, &inputs.workload) {
+        (Some(plan), _) => plan,
+        (None, None) => anyhow::bail!("neither a workload nor a plan"),
+        (None, Some(workload)) => {
+            // Closed while planning, so that a collector's connection is
+            // refused and it retries, instead of waiting for an answer.
+            drop(grpc_listener.take());
+            let made = make_plan(workload.clone(), listener, &mut shutdown).await?;
+            let Some((plan, still_open)) = made else {
+                return Ok(());
+            };
+            listener = still_open;
+            if let Some(address) = grpc_address {
+                grpc_listener = Some(listen(address).await?);
+            }
+            plan
+        }
+    };
+    let state = Arc::new(inputs.install(&plan)?);
+    if let Some(listener) = &grpc_listener {
+        tracing::info!(address = %listener.local_addr()?, "OTLP over gRPC listening");
+    }
     tracing::info!(
         plan_id = state.engine.plan_id(),
         queries = state.queries.len(),
@@ -101,7 +143,7 @@ pub async fn run(args: &ServeArgs) -> anyhow::Result<()> {
     tokio::select! {
         // The servers end only on an error before a shutdown.
         served = &mut serving => return served,
-        signal = shutdown_signal() => signal?,
+        () = shutdown.received() => {}
     }
 
     // One deadline for the whole shutdown, so neither a slow disk nor a
@@ -148,13 +190,45 @@ pub async fn run(args: &ServeArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A listener bound to `address`.
-async fn listen(address: &str) -> anyhow::Result<tokio::net::TcpListener> {
-    let listener = tokio::net::TcpListener::bind(address)
+/// Plans the workload while answering on `listener` that the server is
+/// planning ([`planning_router`]); returns the plan and `listener`, or
+/// `None` when a shutdown signal came first.
+async fn make_plan(
+    workload: WorkloadToPlan,
+    listener: TcpListener,
+    shutdown: &mut ShutdownSignals,
+) -> anyhow::Result<Option<(String, TcpListener)>> {
+    tracing::info!("planning the workload");
+    // A second handle of the socket, so the port stays open between the two
+    // servers.
+    let listener = listener.into_std()?;
+    let while_planning = TcpListener::from_std(listener.try_clone()?)?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(while_planning, planning_router()).with_graceful_shutdown(async {
+        let _ = stopped.await;
+    });
+    let mut server = tokio::spawn(async move { server.await });
+    let planning = tokio::task::spawn_blocking(move || workload.make_plan());
+    let plan = tokio::select! {
+        plan = planning => plan??,
+        () = shutdown.received() => return Ok(None),
+    };
+    // Lets the requests in flight finish; one that does not is dropped.
+    drop(stop);
+    if tokio::time::timeout(Duration::from_secs(1), &mut server)
         .await
-        .with_context(|| format!("listening on {address}"))?;
-    tracing::info!(address = %listener.local_addr()?, "listening");
-    Ok(listener)
+        .is_err()
+    {
+        server.abort();
+    }
+    Ok(Some((plan, TcpListener::from_std(listener)?)))
+}
+
+/// A listener bound to `address`.
+async fn listen(address: &str) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(address)
+        .await
+        .with_context(|| format!("listening on {address}"))
 }
 
 /// Warns when `fallback` gives no HTTP answer. The server runs anyway: it
@@ -172,15 +246,26 @@ async fn warn_unless_it_answers(fallback: QueryFallback) {
     }
 }
 
-/// Waits for SIGTERM or SIGINT.
-async fn shutdown_signal() -> anyhow::Result<()> {
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let name = tokio::select! {
-        _ = terminate.recv() => "SIGTERM",
-        _ = interrupt.recv() => "SIGINT",
-    };
-    tracing::info!(signal = name, "shutdown: signal received");
-    Ok(())
+/// SIGTERM and SIGINT, from the server's start on.
+struct ShutdownSignals {
+    terminate: Signal,
+    interrupt: Signal,
+}
+
+impl ShutdownSignals {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self {
+            terminate: signal(SignalKind::terminate())?,
+            interrupt: signal(SignalKind::interrupt())?,
+        })
+    }
+
+    /// Waits for either signal.
+    async fn received(&mut self) {
+        let name = tokio::select! {
+            _ = self.terminate.recv() => "SIGTERM",
+            _ = self.interrupt.recv() => "SIGINT",
+        };
+        tracing::info!(signal = name, "shutdown: signal received");
+    }
 }

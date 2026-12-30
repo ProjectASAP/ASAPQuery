@@ -29,6 +29,7 @@ pub mod collector_views_file;
 pub mod engine;
 mod installer;
 pub mod planning;
+mod saved_plan;
 pub mod settings;
 pub mod startup;
 #[cfg(test)]
@@ -328,6 +329,23 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     }
+}
+
+/// The routes of a server that is still planning its workload:
+/// `/api/v1/status/asap` answers `{"state": "planning"}`, and every other
+/// path 503, which a Remote Write sender retries.
+pub fn planning_router() -> Router {
+    let status = || async {
+        let headers = [(header::CONTENT_TYPE, "application/json")];
+        (headers, r#"{"state":"planning"}"#)
+    };
+    let refused = || async {
+        let message = "the server is planning its workload; try again once it is ready\n";
+        (StatusCode::SERVICE_UNAVAILABLE, message)
+    };
+    Router::new()
+        .route("/api/v1/status/asap", get(status))
+        .fallback(refused)
 }
 
 /// The data plane's state (`running`, or `not_ready` once its engine has

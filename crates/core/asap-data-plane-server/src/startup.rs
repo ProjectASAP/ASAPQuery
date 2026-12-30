@@ -1,7 +1,9 @@
 //! What a server starts from: the files its command line names and its
 //! settings, read and checked together ([`check`]), then the data plane
-//! built for its plan ([`ServerInputs::install`]). `asapdb check` stops
-//! after the first step; `asapdb serve` binds its ports between the two.
+//! built for its plan ([`ServerInputs::install`]): the plan file given, the
+//! plan an earlier start saved ([`WorkloadToPlan::saved_plan`]), or one
+//! made now ([`WorkloadToPlan::make_plan`]). `asapdb check` stops after the
+//! first step; `asapdb serve` binds its ports before the second.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,7 +18,8 @@ use asap_query_prometheus_http::PrometheusHttpFallback;
 
 use crate::collector_views_file;
 use crate::engine::EngineOptions;
-use crate::planning::{load_plan, read_json, DeploymentInputs};
+use crate::planning::{load_plan, read_json};
+pub use crate::saved_plan::WorkloadToPlan;
 use crate::settings::{DataSource, QueryFallback, Settings};
 use crate::{DataPlane, IngestRoutes, DEFAULT_FORWARD_TIMEOUT};
 
@@ -35,9 +38,7 @@ pub struct InputFiles {
 /// A server's settings and files, read and checked ([`check`]).
 pub struct ServerInputs {
     pub settings: Settings,
-    pub workload: Option<PlanningWorkload>,
-    /// What the workload is planned with.
-    pub deployment: DeploymentInputs,
+    pub workload: Option<WorkloadToPlan>,
     /// The text of the plan file given.
     pub plan: Option<String>,
     collector_views: Option<CollectorViewsFile>,
@@ -61,17 +62,21 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
              Remote Write requests are delivered to the raw store"
         );
     }
+    let planning = settings.planning.deployment_inputs()?;
     let workload = match &files.workload {
         Some(path) => {
             let workload: PlanningWorkload = read_json(path)?;
             workload
                 .validate()
                 .with_context(|| format!("the workload {}", path.display()))?;
-            Some(workload)
+            Some(WorkloadToPlan {
+                workload,
+                planning,
+                data_dir: settings.storage.data_dir().to_owned(),
+            })
         }
         None => None,
     };
-    let deployment = settings.planning.deployment_inputs()?;
     let plan = match &files.plan {
         Some(path) => Some(checked_plan(path)?),
         None => None,
@@ -109,7 +114,6 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
     Ok(ServerInputs {
         settings,
         workload,
-        deployment,
         plan: plan.map(|(text, _)| text),
         collector_views,
         otlp_label_options,
@@ -202,7 +206,13 @@ impl ServerInputs {
 /// window, as a slow disk would (`ASAP_TEST_PERSIST_DELAY_MS`).
 #[cfg(feature = "test-support")]
 fn test_persist_delay_ms() -> u64 {
-    std::env::var("ASAP_TEST_PERSIST_DELAY_MS")
+    test_delay_ms("ASAP_TEST_PERSIST_DELAY_MS")
+}
+
+/// The milliseconds the environment variable `name` holds, 0 without it.
+#[cfg(feature = "test-support")]
+pub(crate) fn test_delay_ms(name: &str) -> u64 {
+    std::env::var(name)
         .ok()
         .and_then(|ms| ms.parse().ok())
         .unwrap_or(0)

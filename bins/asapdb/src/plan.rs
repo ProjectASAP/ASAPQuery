@@ -156,8 +156,8 @@ fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
         ..InputFiles::default()
     };
     let inputs = check(settings, files)?;
-    let workload = inputs.workload.expect("a workload file was given");
-    let (plan, report) = plan_workload(&workload, &inputs.deployment)?;
+    let inputs = inputs.workload.expect("a workload file was given");
+    let (plan, report) = plan_workload(&inputs.workload, &inputs.planning)?;
     print!("{}", plan_summary(&plan, &report)?);
     if let Some(out) = &args.out {
         save_plan(&plan, out)?;

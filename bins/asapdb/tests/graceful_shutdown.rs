@@ -246,7 +246,8 @@ fn sigterm(child: &Child) {
 }
 
 /// SIGTERM while refreshed windows wait in the persist queue (a slow disk):
-/// writes get 503 from then on, the queued windows are written before the
+/// writes get 503 and `asapdb status` says `not ready` (exit code 3) from
+/// then on, the queued windows are written before the
 /// binary exits 0, and a restart answers from them as before the stop.
 #[tokio::test(flavor = "multi_thread")]
 async fn sigterm_writes_the_queued_windows_before_exiting() {
@@ -277,6 +278,13 @@ async fn sigterm_writes_the_queued_windows_before_exiting() {
             None => panic!("the data plane exited without writing the queued windows"),
         }
     }
+    let url = format!("http://127.0.0.1:{port}");
+    let status = Command::new(env!("CARGO_BIN_EXE_asapdb"))
+        .args(["status", "--server", &url])
+        .output()
+        .unwrap();
+    assert_eq!(status.status.code(), Some(3));
+    assert!(status.stdout.starts_with(b"not ready\n"));
     let status = wait_exit(&mut server, Duration::from_secs(30));
     assert!(status.success(), "{status}");
     let logged = std::fs::read_to_string(&log).unwrap();

@@ -1,0 +1,319 @@
+//! `asapdb serve`, run as a process: from a workload and from a plan, the
+//! states `asapdb status` reports, the data sources and the fallback
+//! database its configuration names, and what stops its start.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use reqwest::Method;
+
+mod common;
+use common::{arg, asapdb, exits_with, get, plan_file, request, text, Server};
+
+const QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";
+const SLOW_PLANNING: [(&str, &str); 1] = [("ASAP_TEST_PLANNING_DELAY_MS", "2000")];
+
+/// A workload file of [`QUERY`] every 10 s over the gauge `data`, declared
+/// never negative.
+fn workload_file(dir: &Path) -> PathBuf {
+    let path = dir.join("workload.json");
+    let workload = serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": QUERY,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 2.0}},
+          "sources": {"data": {"series_count": 2, "sample_interval": 1000,
+            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
+    });
+    std::fs::write(&path, workload.to_string()).unwrap();
+    path
+}
+
+/// A time a query reads windows at: two minutes ago, on a 10 s boundary.
+fn recent_s() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs() as i64 / 10 * 10 - 120
+}
+
+/// Remote Writes `value` for `data{job="a"}` at each second in
+/// `(from_s, to_s]`; the HTTP status.
+fn write(url: &str, value: f64, from_s: i64, to_s: i64) -> u16 {
+    let label = |name: &str, value: &str| Label {
+        name: name.into(),
+        value: value.into(),
+    };
+    let body = encode(&WriteRequest {
+        timeseries: vec![TimeSeries {
+            labels: vec![label("__name__", "data"), label("job", "a")],
+            samples: (from_s + 1..=to_s)
+                .map(|s| Sample {
+                    timestamp: s * 1000,
+                    value,
+                })
+                .collect(),
+        }],
+    });
+    request(Method::POST, &format!("{url}/api/v1/write"), body).0
+}
+
+/// Asks [`QUERY`] at `time_s` with `asapdb query` until the plan answers
+/// `value` for job `a`.
+fn wait_for_answer(url: &str, time_s: i64, value: &str) {
+    let time = time_s.to_string();
+    let args = [
+        "query",
+        "--server",
+        url,
+        "--query-string",
+        QUERY,
+        "--time",
+        &time,
+    ];
+    let started = Instant::now();
+    loop {
+        let output = asapdb(&args);
+        let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+        if output.status.success() && stdout.contains(value) {
+            assert!(stderr.contains("answered by: the plan"), "{stderr}");
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{stdout}{stderr}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The `plan` line of `asapdb status`, which must report `running`.
+fn running_plan(url: &str) -> String {
+    let (status, _) = exits_with(0, &["status", "--server", url]);
+    let mut lines = status.lines();
+    assert_eq!(lines.next(), Some("running"));
+    lines.next().unwrap().to_owned()
+}
+
+/// Given a workload, the port opens first: while the server plans, `status`
+/// says so with exit code 5, and writes and queries get 503. Then the same
+/// write is accepted and the plan answers. A restart reuses the saved plan;
+/// another planning setting makes a new one. The saved plan is a plan file,
+/// and a server given it refuses the negative samples the workload rules
+/// out, as the server that planned did.
+#[test]
+fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let workload = workload_file(dir);
+    let start_s = recent_s();
+    let stream_start = format!("ingest.stream_start_ms={}", start_s * 1000);
+    let from_workload = [
+        "--workload",
+        arg(&workload),
+        "--set",
+        "ingest.allowed_lateness_ms=0",
+        "--set",
+        &stream_start,
+    ];
+
+    let mut server = Server::start_with_env(dir, &from_workload, &SLOW_PLANNING);
+    let url = server.url();
+    let (status, _) = exits_with(5, &["status", "--server", &url]);
+    assert_eq!(status, "planning\n");
+    assert_eq!(get(&format!("{url}/-/ready")).0, 503);
+    assert_eq!(write(&url, 1.0, start_s, start_s + 11), 503);
+    let query = ["query", "--server", &url, "--query-string", "data"];
+    let (_, stderr) = exits_with(1, &query);
+    assert!(stderr.contains("503"), "{stderr}");
+    server.wait_ready();
+    assert_eq!(write(&url, 1.0, start_s, start_s + 11), 204);
+    assert_eq!(write(&url, -1.0, start_s + 11, start_s + 12), 400);
+    wait_for_answer(&url, start_s + 10, "10");
+    let plan = running_plan(&url);
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(log.contains("planning the workload"), "{log}");
+
+    let mut server = Server::start(dir, &from_workload);
+    server.wait_ready();
+    assert_eq!(running_plan(&server.url()), plan);
+    let (_, log) = server.terminate();
+    assert!(!log.contains("planning the workload"), "{log}");
+
+    let setting = ["--set", "planning.ignore_accuracy_guarantees=true"];
+    let mut server = Server::start(dir, &[&from_workload[..], &setting].concat());
+    server.wait_ready();
+    let (_, log) = server.terminate();
+    assert!(log.contains("planning the workload"), "{log}");
+
+    let saved = dir.join("data/plan.json");
+    let mut server = Server::start(dir, &["--plan", arg(&saved)]);
+    server.wait_ready();
+    let url = server.url();
+    assert_eq!(running_plan(&url), plan);
+    assert_eq!(write(&url, -1.0, start_s, start_s + 1), 400);
+    let (_, log) = server.terminate();
+    assert!(!log.contains("planning the workload"), "{log}");
+}
+
+/// SIGTERM ends a server that is still planning, with exit code 0 and no
+/// plan saved.
+#[test]
+fn sigterm_ends_a_planning_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let args = ["--workload", arg(&workload)];
+    let slow = [("ASAP_TEST_PLANNING_DELAY_MS", "30000")];
+    let mut server = Server::start_with_env(dir.path(), &args, &slow);
+    server.wait_for_log("planning the workload");
+    let started = Instant::now();
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{log}");
+    assert!(!dir.path().join("data/plan.json").exists());
+}
+
+/// When planning fails, the server exits with the planner's error and does
+/// not start on the plan an earlier workload left.
+#[test]
+fn a_workload_that_cannot_be_planned_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let args = ["--workload", arg(&workload)];
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    server.terminate();
+    let text = std::fs::read_to_string(&workload).unwrap();
+    std::fs::write(&workload, text.replace("sum_over_time", "no_such_function")).unwrap();
+    let (code, log) = Server::start(dir.path(), &args).wait_exit();
+    assert_eq!(code, Some(1), "{log}");
+    assert!(log.contains("Error: planning: "), "{log}");
+    assert!(log.contains("no_such_function"), "{log}");
+}
+
+/// Only the listed data sources are accepted: with a `file` source alone,
+/// the server answers from the file's rows, and Remote Write gets 404.
+#[test]
+fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let plan = plan_file(dir, &workload_file(dir));
+    let start_s = recent_s();
+    let rows: String = (1..=10)
+        .map(|s| format!("{},a,2\n", (start_s + s) * 1000))
+        .collect();
+    std::fs::write(dir.join("rows.csv"), format!("ts,job,v\n{rows}")).unwrap();
+    let config = dir.join("asapdb.yaml");
+    let settings = format!(
+        "ingest: {{stream_start_ms: {}}}\n\
+         data_sources:\n\
+         - type: file\n\
+        \x20 path: rows.csv\n\
+        \x20 metric: data\n\
+        \x20 value_col: v\n\
+        \x20 timestamp_col: ts\n\
+        \x20 label_cols: [job]\n\
+        \x20 advance_watermark: true\n",
+        start_s * 1000
+    );
+    std::fs::write(&config, settings).unwrap();
+    let args = ["--plan", arg(&plan), "--config", arg(&config)];
+    let mut server = Server::start(dir, &args);
+    server.wait_ready();
+    let url = server.url();
+    wait_for_answer(&url, start_s + 10, "20");
+    assert_eq!(write(&url, 1.0, start_s + 10, start_s + 11), 404);
+    let otlp = request(Method::POST, &format!("{url}/v1/metrics"), Vec::new());
+    assert_eq!(otlp.0, 404);
+    server.terminate();
+
+    std::fs::remove_file(dir.join("rows.csv")).unwrap();
+    let (code, log) = Server::start(dir, &args).wait_exit();
+    assert_eq!(code, Some(1), "{log}");
+    assert!(log.contains("rows.csv"), "{log}");
+}
+
+/// A query the plan does not answer is refused without a `query_fallback`
+/// and answered by the database with one; a database that is down is a
+/// warning, not a failed start.
+#[test]
+fn unplanned_queries_go_to_the_fallback_only_when_it_is_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let plan = plan_file(dir, &workload_file(dir));
+    let unplanned = |url: &str| asapdb(&["query", "--server", url, "--query-string", "up"]);
+
+    let mut server = Server::start(dir, &["--plan", arg(&plan)]);
+    server.wait_ready();
+    let output = unplanned(&server.url());
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("answered by: nobody"), "{stderr}");
+    server.terminate();
+
+    let database = answers_every_query();
+    let fallback = format!("query_fallback={{type: prometheus, url: '{database}'}}");
+    let mut server = Server::start(dir, &["--plan", arg(&plan), "--set", &fallback]);
+    server.wait_ready();
+    let output = unplanned(&server.url());
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("42"), "{stdout}");
+    assert!(
+        stderr.contains("answered by: the query_fallback database"),
+        "{stderr}"
+    );
+    server.terminate();
+
+    let down = "query_fallback={type: prometheus, url: 'http://127.0.0.1:1'}";
+    let mut server = Server::start(dir, &["--plan", arg(&plan), "--set", down]);
+    server.wait_ready();
+    server.wait_for_log("the query_fallback database does not answer");
+    assert_eq!(unplanned(&server.url()).status.code(), Some(1));
+}
+
+/// The URL of a Prometheus stand-in that answers every request with one
+/// series of value 42.
+fn answers_every_query() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let answer = || async {
+        r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[0,"42"]}]}}"#
+    };
+    std::thread::spawn(move || {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let app = axum::Router::new().fallback(answer);
+            axum::serve(listener, app).await.unwrap();
+        });
+    });
+    url
+}
+
+/// Wrong command lines exit 2; a wrong setting and an address in use exit 1
+/// before any planning.
+#[test]
+fn a_wrong_start_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    exits_with(2, &["serve"]);
+    let both = ["--workload", arg(&workload), "--plan", arg(&workload)];
+    exits_with(2, &[&["serve"], &both[..]].concat());
+    exits_with(2, &["serve", arg(&workload)]);
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = format!("listen.http={}", taken.local_addr().unwrap());
+    let args = ["serve", "--workload", arg(&workload), "--set"];
+    for (setting, expected) in [
+        ("threads.ingests=1", "threads.ingests"),
+        (&taken, "listening on 127.0.0.1:"),
+    ] {
+        let output = exits_with(1, &[&args[..], &[setting]].concat());
+        let output = output.0 + &output.1;
+        assert!(output.contains(expected), "{output}");
+        assert!(!output.contains("planning the workload"), "{output}");
+    }
+}
