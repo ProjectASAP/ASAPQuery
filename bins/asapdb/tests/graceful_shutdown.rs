@@ -1,4 +1,4 @@
-//! The `asapdb-server` binary on SIGTERM: it refuses writes with 503, writes
+//! The `asapdb serve` binary on SIGTERM: it refuses writes with 503, writes
 //! every refreshed window still queued for the persist threads, and exits
 //! 0; a data plane restarted over the same view files answers from them.
 //! When the windows cannot all be written in time, it exits 1.
@@ -25,8 +25,8 @@ fn start(
     shutdown_timeout_s: u64,
     log: &Path,
 ) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_asapdb-server"))
-        .arg("--plan")
+    Command::new(env!("CARGO_BIN_EXE_asapdb"))
+        .args(["serve", "--plan"])
         .arg(plan)
         .arg("--view-dir")
         .arg(view_dir)

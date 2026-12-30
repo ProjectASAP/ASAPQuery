@@ -349,7 +349,7 @@ async fn stopped_engine_refuses_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], false);
+    assert_eq!(body["state"], "not_ready");
 }
 
 /// Once the engine's threads have exited without a stop (a panic), Remote
@@ -364,7 +364,7 @@ async fn exited_engine_fails_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], false);
+    assert_eq!(body["state"], "not_ready");
 }
 
 /// The samples the engine has routed, by `/api/v1/status/asap`: accepted,
@@ -401,7 +401,7 @@ async fn reports_sample_counters() {
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], true);
+    assert_eq!(body["state"], "running");
 }
 
 /// `/metrics` reports, in the Prometheus text format, the Remote Write

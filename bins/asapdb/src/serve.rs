@@ -1,45 +1,28 @@
+//! `asapdb serve`: runs a server until SIGTERM or SIGINT.
+
 use std::time::Duration;
 
-use clap::Parser;
-
-/// jemalloc: Remote Write decoding and query runs allocate many small,
-/// short-lived objects across threads.
-#[global_allocator]
-static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// jemalloc's options, read when it starts (`_RJEM_MALLOC_CONF` in the
-/// environment still overrides them): background threads return freed
-/// pages within about a second (`dirty_decay_ms`) and skip the muzzy
-/// stage, and at most 8 arenas hold them. With the defaults (4 arenas per
-/// core, 10 s decay) a data plane answering a dashboard kept 300–450 MiB
-/// of freed pages resident at 10k series per metric.
-#[allow(non_upper_case_globals)]
-#[export_name = "_rjem_malloc_conf"]
-static malloc_conf: &[u8] =
-    b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
 use asap_data_plane_server::router;
 use asap_data_plane_server::server_args::ServerArgs;
 use asap_data_plane_server::startup::{serve, Startup};
 
-/// Serve Remote Write ingestion and the Prometheus query API for a plan.
-#[derive(Parser)]
-#[command(name = "asapdb-server")]
-struct Cli {
+/// Run a server for a plan: it ingests samples, keeps the plan's views, and
+/// answers queries.
+#[derive(clap::Args, Debug)]
+pub struct ServeArgs {
     #[command(flatten)]
-    args: ServerArgs,
+    server: ServerArgs,
 }
 
+/// `asapdb serve`: starts the server and serves until SIGTERM or SIGINT.
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
-    let args = Cli::parse().args;
+pub async fn run(args: &ServeArgs) -> anyhow::Result<()> {
+    let args = &args.server;
     let Startup {
         state,
         file_source,
         advance_watermark,
-    } = serve(&args)?;
+    } = serve(args)?;
     tracing::info!(queries = state.queries.len(), "installed plan");
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
@@ -156,23 +139,4 @@ async fn shutdown_signal() -> anyhow::Result<()> {
     };
     tracing::info!(signal = name, "shutdown: signal received");
     Ok(())
-}
-
-#[cfg(test)]
-mod cli_docs;
-
-#[cfg(test)]
-mod tests {
-    use clap::CommandFactory;
-
-    use super::Cli;
-
-    /// docs/cli-reference/index.md's option tables for `asapdb-server` are the ones
-    /// clap's definition renders (`UPDATE_CLI_REFERENCE=1` rewrites them).
-    #[test]
-    fn cli_reference_matches_clap() {
-        if let Err(problem) = crate::cli_docs::check_or_update(&Cli::command()) {
-            panic!("{problem}");
-        }
-    }
 }

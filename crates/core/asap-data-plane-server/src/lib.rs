@@ -3,11 +3,11 @@
 //! ([`startup::serve`]), which builds the storage, the two engines and the
 //! protocol adapters for an installed plan; and the routes ([`router`]):
 //! the adapters' routers and the server's own (status, readiness, the
-//! event-time barrier, `/metrics`). The `asapdb-server` executable binds
-//! and serves them; `asapdb-cli check` runs the same startup without
+//! event-time barrier, `/metrics`). `asapdb serve` binds
+//! and serves them; `asapdb check` runs the same startup without
 //! serving ([`startup::check`]). [`planning`] plans a workload with the
 //! planner for this data plane and reads and writes the plan file;
-//! `asapdb-cli plan` runs it.
+//! `asapdb plan` runs it.
 //!
 //! The protocols are adapters, each with its own router over the engine
 //! handle it needs: `asap_ingest_prometheus_remote_write`, `asap_ingest_victoriametrics_remote_write`
@@ -294,16 +294,17 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
     }
 }
 
-/// The data plane's counters, as JSON: the installed plan (its id and
-/// queries), the watermark (`null` before the first sample), ingestion's
+/// The data plane's state (`running`, or `not_ready` once its engine has
+/// stopped) and counters, as JSON: the installed plan (its id and queries), the watermark (`null` before the first sample), ingestion's
 /// sample and window counters, the samples queued for it, the windows
-/// closed and not yet refreshed, and whether it runs.
+/// closed and not yet refreshed.
 async fn status(State(state): State<Arc<DataPlane>>) -> Response {
+    let running = state.engine.is_running();
     let body = serde_json::json!({
+        "state": if running { "running" } else { "not_ready" },
         "plan_id": state.engine.plan_id(),
         "queries": state.queries,
         "watermark_ms": state.engine.watermark_ms(),
-        "engine_running": state.engine.is_running(),
         "samples_queued": state.engine.queued_samples(),
         "precompute_backlog": state.engine.precompute_backlog(),
         "ingestion": state.engine.stats(),

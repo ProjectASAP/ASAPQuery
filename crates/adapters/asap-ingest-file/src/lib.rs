@@ -22,8 +22,6 @@
 //! Rows go to the caller in batches of [`FileSource::batch_size`], in file
 //! order. An error stops the read: the batches already sent stay sent.
 //! [`ingest_file`] ingests a file into the installed ingest engine;
-//! [`ingest_file`] ingests a file into the installed ingest engine;
-//! [`read_file`] reads one into any [`SampleBuilder`]'s samples, and
 //! [`check_first_row`] reads only its header and first row.
 
 #![warn(unreachable_pub)]
@@ -32,8 +30,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-/// How [`read_file`] builds each row's series and sample.
-pub use asap_ingest_engine::SampleBuilder;
+use asap_ingest_engine::SampleBuilder;
 
 mod ingest;
 
@@ -157,9 +154,9 @@ pub fn check_first_row(source: &FileSource) -> Result<(), FileIngestError> {
 
 /// Reads `source` into `builder`'s samples, handing each batch to `send`;
 /// an `Err` from `send` stops the read with that reason. [`ingest_file`]
-/// reads into the ingest engine's samples; `asapdb-cli import` into Remote
-/// Write series.
-pub fn read_file<B: SampleBuilder>(
+/// reads into the ingest engine's samples, and [`check_first_row`] into
+/// none.
+fn read_file<B: SampleBuilder>(
     source: &FileSource,
     builder: &mut B,
     mut send: impl FnMut(Vec<B::Sample>) -> Result<(), String>,

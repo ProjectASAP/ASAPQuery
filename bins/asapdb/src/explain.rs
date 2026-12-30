@@ -1,15 +1,13 @@
-//! `asapdb-cli parallelism`: how the engines run a plan, as the parallelism
+//! `asapdb explain`: how the engines run a plan, as the parallelism
 //! viewer's text, JSON or HTML.
 
 use std::path::PathBuf;
 
 use anyhow::Context;
 use asap_data_plane_server::engine::ServerThreads;
-use asap_data_plane_server::planning::{load_plan, plan_workload, DeploymentInputs};
+use asap_data_plane_server::planning::load_plan;
 use asap_planner::{parallelism_view, plan_parallelism, ParallelismInputs};
 use clap::ValueEnum;
-
-use crate::read_json;
 
 /// Print how the engines run a plan: each task (node parallelism), its
 /// data parallelism, merge points and build timing, as text, a text
@@ -17,19 +15,10 @@ use crate::read_json;
 /// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
 /// Without thread flags, the server's defaults on `--cores` cores.
 #[derive(clap::Args, Debug)]
-pub struct ParallelismArgs {
-    /// A plan file (`asapdb-cli plan --out`).
-    #[arg(
-        long,
-        required_unless_present = "workload",
-        conflicts_with = "workload",
-        help_heading = "Input"
-    )]
-    pub plan: Option<PathBuf>,
-    /// A Planner `PlanningWorkload` (JSON), planned with this backend's
-    /// default deployment inputs, in place of `--plan`.
+pub struct ExplainArgs {
+    /// The plan file (`asapdb plan --out`).
     #[arg(long, help_heading = "Input")]
-    pub workload: Option<PathBuf>,
+    pub plan: PathBuf,
     /// The cores the server's default thread counts are taken from
     /// (default: this host's).
     #[arg(long, help_heading = "Threads")]
@@ -59,7 +48,7 @@ pub struct ParallelismArgs {
     #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
     pub format: ViewFormat,
     /// Where to write the output (default: standard output).
-    #[arg(long, help_heading = "Output")]
+    #[arg(short, long, help_heading = "Output")]
     pub out: Option<PathBuf>,
 }
 
@@ -77,14 +66,10 @@ pub enum ViewFormat {
     Html,
 }
 
-/// `asapdb-cli parallelism`: the plan's parallelism plan for the given
+/// `asapdb explain`: the plan's parallelism plan for the given
 /// threads, written as the viewer's text, JSON or HTML.
-pub fn run(args: &ParallelismArgs) -> anyhow::Result<()> {
-    let plan = match (&args.plan, &args.workload) {
-        (Some(path), _) => load_plan(path)?,
-        (None, Some(path)) => plan_workload(&read_json(path)?, &DeploymentInputs::default())?.0,
-        (None, None) => anyhow::bail!("give --plan or --workload"),
-    };
+pub fn run(args: &ExplainArgs) -> anyhow::Result<()> {
+    let plan = load_plan(&args.plan)?;
     let cores = args.cores.unwrap_or_else(|| {
         std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
     });

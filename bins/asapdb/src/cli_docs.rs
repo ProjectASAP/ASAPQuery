@@ -1,20 +1,18 @@
 //! Generates the option tables of `docs/cli-reference/index.md` from the
-//! executables' clap definitions, so the reference and `--help` say the same
+//! executable's clap definition, so the reference and `--help` say the same
 //! thing.
 //!
 //! The page holds one marked region per command:
 //!
 //! ```text
-//! <!-- generated:start asapdb-cli parallelism -->
+//! <!-- generated:start asapdb explain -->
 //! ...option tables, one per help heading...
 //! <!-- generated:end -->
 //! ```
 //!
-//! Each executable's test renders the regions of its own commands
-//! ([`check_or_update`]) and fails when the committed page differs; with
-//! `UPDATE_CLI_REFERENCE=1` it rewrites them instead. Text outside the
-//! regions is written by hand. `asapdb-cli` includes this file with
-//! `#[path]`, since no crate may depend on a binary crate.
+//! A test renders the regions ([`check_or_update`]) and fails when the
+//! committed page differs; with `UPDATE_CLI_REFERENCE=1` it rewrites them
+//! instead. Text outside the regions is written by hand.
 
 use std::path::PathBuf;
 
@@ -151,25 +149,15 @@ fn cell(text: &str) -> String {
         .replace('|', "\\|")
 }
 
-/// Each command of the executable `root`, by its path
-/// (`asapdb-cli parallelism`): itself and its subcommands.
-fn commands(root: &Command) -> Vec<(String, &Command)> {
-    let name = root.get_name().to_owned();
-    let mut commands = vec![(name.clone(), root)];
-    for sub in root
-        .get_subcommands()
-        .filter(|sub| sub.get_name() != "help")
-    {
-        commands.push((format!("{name} {}", sub.get_name()), sub));
-    }
-    commands
-}
-
 /// `page` with the regions of `root`'s commands rendered again; errs naming
 /// the first command whose region the page lacks.
 fn render_page(page: &str, root: &Command) -> Result<String, String> {
     let mut page = page.to_owned();
-    for (path, command) in commands(root) {
+    for command in root
+        .get_subcommands()
+        .filter(|sub| sub.get_name() != "help")
+    {
+        let path = format!("{} {}", root.get_name(), command.get_name());
         let start = format!("<!-- generated:start {path} -->");
         let Some(begin) = page.find(&start) else {
             return Err(format!("{CLI_REFERENCE} has no region `{start}`"));

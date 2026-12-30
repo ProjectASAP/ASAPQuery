@@ -1,10 +1,10 @@
-//! `asapdb-cli check`: a command line the server starts with is accepted; the
+//! `asapdb check`: a command line the server starts with is accepted; the
 //! refusals the server's startup makes (a
 //! hand-edited plan, a hand-edited collector-views file the parallelism
 //! plan or the ingest engine refuses, the dry run, the view directory,
 //! `--no-forward`) exit non-zero with the server's message, compared with
 //! the server's own for the startup steps. And the collector-views file
-//! `asapdb-cli plan --emit-collector-views` writes is the golden one
+//! `asapdb plan --collector-views` writes is the golden one
 //! ([`collector_views_file_matches_the_golden_file`]).
 
 use std::path::{Path, PathBuf};
@@ -35,30 +35,30 @@ fn repo(relative: &str) -> PathBuf {
 
 /// A new empty directory for one test's files.
 fn scratch(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("asapdb-cli-{test}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("asapdb-check-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_asapdb-cli"))
+    Command::new(env!("CARGO_BIN_EXE_asapdb"))
         .args(args)
         .output()
-        .expect("asapdb-cli runs")
+        .expect("asapdb runs")
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// `dir/plan.json`, planned from [`WORKLOAD`] by `asapdb-cli plan`.
+/// `dir/plan.json`, planned from [`WORKLOAD`] by `asapdb plan`.
 fn plan_file(dir: &Path) -> PathBuf {
     plan_file_of(dir, WORKLOAD)
 }
 
 /// `dir/plan.json`, planned from the workload at `workload` (a repository
-/// path) by `asapdb-cli plan`.
+/// path) by `asapdb plan`.
 fn plan_file_of(dir: &Path, workload: &str) -> PathBuf {
     let plan = dir.join("plan.json");
     let output = cli(&[
@@ -73,22 +73,22 @@ fn plan_file_of(dir: &Path, workload: &str) -> PathBuf {
 }
 
 /// `dir/collector-views.json`, written for `plan` from
-/// [`COLLECTOR_CAPABILITIES`] by `asapdb-cli plan --plan`.
+/// [`COLLECTOR_CAPABILITIES`] by `asapdb plan --from-plan`.
 fn collector_views_file(dir: &Path, plan: &Path) -> PathBuf {
     collector_views_file_with(dir, plan, &[])
 }
 
-/// [`collector_views_file`] with `more` arguments to `asapdb-cli plan`.
+/// [`collector_views_file`] with `more` arguments to `asapdb plan`.
 fn collector_views_file_with(dir: &Path, plan: &Path, more: &[&str]) -> PathBuf {
     let views = dir.join("collector-views.json");
     let capabilities = repo(COLLECTOR_CAPABILITIES);
     let args = [
         "plan",
-        "--plan",
+        "--from-plan",
         plan.to_str().unwrap(),
         "--collector-capabilities",
         capabilities.to_str().unwrap(),
-        "--emit-collector-views",
+        "--collector-views",
         views.to_str().unwrap(),
     ];
     let output = cli(&[&args[..], more].concat());
@@ -103,7 +103,7 @@ fn edit_json(path: &Path, edit: impl FnOnce(&mut Value)) {
     std::fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }
 
-/// `asapdb-cli check` with `args`; asserts it refused and returns its
+/// `asapdb check` with `args`; asserts it refused and returns its
 /// standard error.
 fn refused(args: &[&str]) -> String {
     let output = cli(&[&["check"], args].concat());
@@ -237,22 +237,22 @@ fn error_of(output: &Output) -> String {
     }
 }
 
-/// The server's own command line (`asapdb-server`'s flags), for [`serve`].
+/// The server's own command line (`asapdb serve`'s flags), for [`serve`].
 #[derive(clap::Parser)]
-#[command(name = "asapdb-server")]
+#[command(name = "asapdb serve")]
 struct ServerCommandLine {
     #[command(flatten)]
     args: ServerArgs,
 }
 
-/// What `asapdb-server` with `args` prints when its start fails: the
+/// What `asapdb serve` with `args` prints when its start fails: the
 /// server's own start up to binding its ports (`startup::serve`, as its
 /// `main` runs it), in this process, with `main`'s error output. It must
 /// fail.
 fn server_refusal(args: &[&str]) -> String {
     use clap::Parser;
     let parsed = ServerCommandLine::try_parse_from(
-        std::iter::once("asapdb-server").chain(args.iter().copied()),
+        std::iter::once("asapdb serve").chain(args.iter().copied()),
     )
     .expect("the server parses the flags");
     match serve(&parsed.args) {
@@ -476,7 +476,7 @@ impl Drop for RemovedOnDrop {
     }
 }
 
-/// `asapdb-cli plan --emit-collector-views` writes the same
+/// `asapdb plan --collector-views` writes the same
 /// `collector-views.json`, byte for byte, as the golden file
 /// `tests/data/collector-views.json`: [`PARALLELISM_EXAMPLE`] planned with
 /// this backend's default deployment inputs, then its collector views for
@@ -555,7 +555,7 @@ fn corpus_workloads() -> Vec<PathBuf> {
     files
 }
 
-/// For every corpus workload, planned by `asapdb-cli plan` for this backend
+/// For every corpus workload, planned by `asapdb plan` for this backend
 /// keeping raw data and not, the collector-views file `--emit-collector-views`
 /// writes is the golden one in `tests/data/collector-views-corpus/`
 /// (`<workload>-raw-<true|false>.json`). A case with no golden file must not
@@ -597,11 +597,11 @@ fn corpus_collector_views_files_match_their_golden_files() {
             let output = if output.status.success() {
                 cli(&[
                     "plan",
-                    "--plan",
+                    "--from-plan",
                     plan.to_str().unwrap(),
                     "--collector-capabilities",
                     capabilities.to_str().unwrap(),
-                    "--emit-collector-views",
+                    "--collector-views",
                     views.to_str().unwrap(),
                 ])
             } else {

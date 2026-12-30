@@ -1,4 +1,4 @@
-//! `asapdb-cli plan`: plan a workload into the plan file the server installs,
+//! `asapdb plan`: plan a workload into the plan file the server installs,
 //! with Stage 3's report; or write a plan's collector views.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_data_plane_server::planning::{
-    load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
+    load_plan, plan_summary, plan_workload, save_plan, save_report, DeploymentInputs,
 };
 use asap_planner::{
     assign_to_source, InstallablePlan, PlanningWorkload, SourceAssignment, SourceCapabilities,
@@ -14,19 +14,16 @@ use asap_planner::{
 
 use crate::read_json;
 
-/// Plan a workload with ASAPPlanner and write the selected plan; or, with
-/// `--plan`, read a plan written before. With `--collector-capabilities`,
-/// also write the part of the plan the collector runs
-/// (`--emit-collector-views`).
+/// Plan a workload and print a summary: the views the server would keep, how
+/// it would answer each query, the predicted cost, and what the planner had
+/// to assume about the data. `--out` also writes the plan. With
+/// `--collector-capabilities`, write the part of the plan the collector runs
+/// (`--collector-views`), of this plan or of one saved before
+/// (`--from-plan`).
 #[derive(clap::Args, Debug)]
 pub struct PlanArgs {
     /// Planner `PlanningWorkload` (JSON).
-    #[arg(
-        long,
-        required_unless_present = "plan",
-        requires = "out",
-        help_heading = "Inputs"
-    )]
+    #[arg(long, required_unless_present = "from_plan", help_heading = "Inputs")]
     pub workload: Option<PathBuf>,
     /// A plan this command wrote before, in place of planning `--workload`:
     /// only its collector views are written.
@@ -37,15 +34,15 @@ pub struct PlanArgs {
             "workload", "out", "report", "deployment_capabilities", "cost_inputs",
             "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
         ], help_heading = "Inputs")]
-    pub plan: Option<PathBuf>,
+    pub from_plan: Option<PathBuf>,
     /// What the collector runs (`asap-collector --print-capabilities`):
     /// the views it can build in place of the data plane.
-    #[arg(long, requires = "emit_collector_views", help_heading = "Collector")]
+    #[arg(long, requires = "collector_views", help_heading = "Collector")]
     pub collector_capabilities: Option<PathBuf>,
     /// Where to write the collector-views file the collector and the data
     /// plane (`--collector-views`) load.
     #[arg(long, requires = "collector_capabilities", help_heading = "Collector")]
-    pub emit_collector_views: Option<PathBuf>,
+    pub collector_views: Option<PathBuf>,
     /// OTLP resource attributes, by their OTLP names, that are labels of
     /// every series of their resource (comma-separated), as Prometheus'
     /// `otlp.promote_resource_attributes`: written to the collector-views
@@ -55,7 +52,7 @@ pub struct PlanArgs {
     #[arg(
         long,
         value_delimiter = ',',
-        requires = "emit_collector_views",
+        requires = "collector_views",
         help_heading = "Collector"
     )]
     pub otlp_promote_resource_attributes: Vec<String>,
@@ -82,8 +79,8 @@ pub struct PlanArgs {
     /// "time_column", "label_columns"}`, each a stored metric's samples.
     #[arg(long, help_heading = "Inputs")]
     pub sql_tables: Option<PathBuf>,
-    /// Where to write the plan the data plane installs.
-    #[arg(long, help_heading = "Outputs")]
+    /// Where to write the plan, which `asapdb serve --plan` runs.
+    #[arg(short, long, help_heading = "Outputs")]
     pub out: Option<PathBuf>,
     /// Where to write Stage 3's report of the selected plan: its cost and
     /// predicted resource usage, per node and per query.
@@ -91,17 +88,15 @@ pub struct PlanArgs {
     pub report: Option<PathBuf>,
 }
 
-/// `asapdb-cli plan`: plans `--workload` into `--out` (or reads `--plan`),
-/// then writes the collector views when asked.
+/// `asapdb plan`: plans `--workload` (or reads `--from-plan`), then writes
+/// the collector views when asked.
 pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
-    let plan = match (&args.plan, &args.workload, &args.out) {
-        (Some(path), _, _) => load_plan(path)?,
-        (None, Some(workload), Some(out)) => plan(args, workload, out)?,
-        _ => anyhow::bail!("give --plan, or --workload and --out"),
+    let plan = match (&args.from_plan, &args.workload) {
+        (Some(path), _) => load_plan(path)?,
+        (None, Some(workload)) => plan(args, workload)?,
+        (None, None) => unreachable!("clap requires --workload without --from-plan"),
     };
-    if let (Some(capabilities), Some(out)) =
-        (&args.collector_capabilities, &args.emit_collector_views)
-    {
+    if let (Some(capabilities), Some(out)) = (&args.collector_capabilities, &args.collector_views) {
         let text = std::fs::read_to_string(capabilities)
             .with_context(|| format!("reading {}", capabilities.display()))?;
         // The collector's capabilities, read as the planner's source
@@ -139,8 +134,9 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plans `workload` as the arguments say and writes the plan to `out`.
-fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<InstallablePlan> {
+/// Plans `workload` as the arguments say, prints the plan's summary and
+/// writes the files asked for.
+fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
     let workload: PlanningWorkload = read_json(workload)?;
     let mut inputs = DeploymentInputs::default();
     if let Some(path) = &args.deployment_capabilities {
@@ -167,18 +163,13 @@ fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<Installa
         inputs.sql_tables = read_json(path)?;
     }
     let (plan, report) = plan_workload(&workload, &inputs)?;
-    save_plan(&plan, out)?;
+    print!("{}", plan_summary(&plan, &report)?);
+    if let Some(out) = &args.out {
+        save_plan(&plan, out)?;
+        println!("\nwrote {}", out.display());
+    }
     if let Some(path) = &args.report {
         save_report(&report, path)?;
     }
-    for fact in &report.assumed_data_facts {
-        println!("assumed data fact: {fact:?}");
-    }
-    println!(
-        "wrote {} ({} queries, {} nodes)",
-        out.display(),
-        plan.query_texts.len(),
-        plan.dag.nodes.len()
-    );
     Ok(plan)
 }

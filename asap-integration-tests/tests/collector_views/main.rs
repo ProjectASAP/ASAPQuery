@@ -1057,12 +1057,12 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
 /// Today's collector's capabilities, as `asap-collector --print-capabilities`
 /// prints them.
 fn collector_capabilities() -> Value {
-    // The data plane's copy, shared with asapdb-cli's tests.
+    // The data plane's copy, shared with asapdb's tests.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-capabilities.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The collector-views file `asapdb-cli plan` writes for `plan` from the
+/// The collector-views file `asapdb plan` writes for `plan` from the
 /// collector's `capabilities` (the planner's source phase, then
 /// `CollectorViewsFile::new`), read back as the data plane reads it.
 fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorViewsFile {
@@ -1078,7 +1078,7 @@ fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorView
     serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap()
 }
 
-/// The collector-views file `asapdb-cli plan` writes for `plan` from
+/// The collector-views file `asapdb plan` writes for `plan` from
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
     views_file_for(plan, &collector_capabilities())
@@ -1287,7 +1287,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 }
 
 /// A collector-views file with two views of one match key is refused
-/// before `asapdb-cli plan` writes it, naming both nodes: the data plane
+/// before `asapdb plan` writes it, naming both nodes: the data plane
 /// could not tell their states apart. The second view is the plan's
 /// DDSketch chain and its `Scan` again under new node ids.
 #[test]

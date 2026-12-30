@@ -3,7 +3,7 @@
 Every setting, its default, and when to change it.
 
 AsapDB is configured with command-line flags; there is no configuration
-file. The [CLI reference](../../cli-reference/index.md#asapdb-server) lists
+file. The [CLI reference](../../cli-reference/index.md#asapdb-serve) lists
 every `asapdb-server` flag with its default, grouped by topic and generated
 from the code. The settings below are the ones most often changed.
 
@@ -28,7 +28,7 @@ from the code. The settings below are the ones most often changed.
 
 The planning side has its own flags (`asapdb-cli`): deployment
 capabilities, cost inputs and SQL tables; see
-[the CLI reference](../../cli-reference/index.md#asapdb-cli).
+[the CLI reference](../../cli-reference/index.md#asapdb-plan).
 
 ## Docker
 

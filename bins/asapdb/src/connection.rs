@@ -1,6 +1,5 @@
-//! The running server the client subcommands (`query`, `import`, `status`)
-//! talk to over its HTTP API: `--server` and `--timeout`, shared by all
-//! three.
+//! The running server the client subcommands (`query`, `status`) talk to
+//! over its HTTP API: `--server` and `--timeout`, shared by both.
 
 use std::time::Duration;
 

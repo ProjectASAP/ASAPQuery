@@ -10,8 +10,11 @@
 
 use std::path::Path;
 
+mod summary;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+
+pub use summary::plan_summary;
 
 use asap_executor::planner::ir::schema::{DataType, Field, Schema};
 use asap_executor::planner::workload::QueryLanguage;

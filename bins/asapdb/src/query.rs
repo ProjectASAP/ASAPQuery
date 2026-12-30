@@ -1,20 +1,23 @@
-//! `asapdb-cli query`: a query sent to a running server's query API, its
+//! `asapdb query`: a query sent to a running server's query API, its
 //! answer printed as a table or as the server's raw response.
 
 use std::collections::BTreeSet;
 
-use clap::ValueEnum;
+use clap::error::ErrorKind;
+use clap::{CommandFactory, ValueEnum};
 use serde_json::Value;
 
 use crate::connection::ServerConnection;
 
-/// Run a query on a running server: PromQL on `/api/v1/query` (instant,
+/// Send one query to a running server and print its answer, and who
+/// answered it (on standard error): PromQL on `/api/v1/query` (instant,
 /// at `--time`) or `/api/v1/query_range` (`--start`, `--end`, `--step`),
 /// or SQL on `/clickhouse/query`.
 #[derive(clap::Args, Debug)]
 pub struct QueryArgs {
     /// The query text.
-    pub query: String,
+    #[arg(long, help_heading = "Query")]
+    pub query_string: String,
     /// The query's language.
     #[arg(long, value_enum, default_value_t = QueryLanguage::Promql, help_heading = "Query")]
     pub language: QueryLanguage,
@@ -58,40 +61,44 @@ pub enum AnswerFormat {
     Json,
 }
 
-/// The server's answer to a query.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Answer {
-    /// The response body.
-    pub body: String,
-    /// How the server answered it (`x-asap-execution`: `plan`,
-    /// `forwarded` or `refused`), if it said.
-    pub execution: Option<String>,
+/// Who answered the query, by the response's `x-asap-execution`.
+fn answered_by(execution: &str) -> &str {
+    match execution {
+        "plan" => "the plan",
+        "forwarded" => "the query_fallback database",
+        "refused" => "nobody: the server refused the query",
+        other => other,
+    }
 }
 
-/// Sends `args`' query; `Err` with the server's status and body unless it
-/// answered 200.
-pub async fn query(args: &QueryArgs) -> anyhow::Result<Answer> {
+/// Sends `args`' query and returns the response body, reporting who
+/// answered; `Err` with the server's status and body unless it answered 200.
+async fn query(args: &QueryArgs) -> anyhow::Result<String> {
     let connection = &args.connection;
     let client = connection.client()?;
     let (path, params): (&str, Vec<(&str, &String)>) = match args.language {
         QueryLanguage::Sql => {
             if args.time.is_some() || args.start.is_some() {
-                anyhow::bail!("--time, --start, --end and --step are for PromQL: a SQL query names its own times");
+                let message = "--time, --start, --end and --step are for PromQL: a SQL query \
+                               names its own times";
+                crate::Cli::command()
+                    .error(ErrorKind::ArgumentConflict, message)
+                    .exit();
             }
-            ("/clickhouse/query", vec![("query", &args.query)])
+            ("/clickhouse/query", vec![("query", &args.query_string)])
         }
         QueryLanguage::Promql => match (&args.start, &args.end, &args.step) {
             (Some(start), Some(end), Some(step)) => (
                 "/api/v1/query_range",
                 vec![
-                    ("query", &args.query),
+                    ("query", &args.query_string),
                     ("start", start),
                     ("end", end),
                     ("step", step),
                 ],
             ),
             _ => {
-                let mut params = vec![("query", &args.query)];
+                let mut params = vec![("query", &args.query_string)];
                 if let Some(time) = &args.time {
                     params.push(("time", time));
                 }
@@ -106,11 +113,10 @@ pub async fn query(args: &QueryArgs) -> anyhow::Result<Answer> {
         .await
         .map_err(|error| connection.request_error(path, error))?;
     let status = response.status();
-    let execution = response
-        .headers()
-        .get("x-asap-execution")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+    let execution = response.headers().get("x-asap-execution");
+    if let Some(execution) = execution.and_then(|value| value.to_str().ok()) {
+        eprintln!("answered by: {}", answered_by(execution));
+    }
     let body = response
         .text()
         .await
@@ -118,24 +124,19 @@ pub async fn query(args: &QueryArgs) -> anyhow::Result<Answer> {
     if !status.is_success() {
         anyhow::bail!("the server answered {status}: {}", body.trim_end());
     }
-    Ok(Answer { body, execution })
+    Ok(body)
 }
 
-/// `asapdb-cli query`: prints the answer as `args.format` says, and how the
-/// server answered it on standard error.
+/// `asapdb query`: prints the answer as `args.format` says.
 pub async fn run(args: &QueryArgs) -> anyhow::Result<()> {
-    let answer = query(args).await?;
-    if let Some(execution) = &answer.execution {
-        eprintln!("execution: {execution}");
-    }
+    let body = query(args).await?;
     match (args.format, args.language) {
-        (AnswerFormat::Json, _) => print!("{}", answer.body),
+        (AnswerFormat::Json, _) => print!("{}", body),
         (AnswerFormat::Table, QueryLanguage::Promql) => {
-            print!("{}", promql_table(&serde_json::from_str(&answer.body)?)?)
+            print!("{}", promql_table(&serde_json::from_str(&body)?)?)
         }
         (AnswerFormat::Table, QueryLanguage::Sql) => {
-            let rows: Vec<Vec<String>> = answer
-                .body
+            let rows: Vec<Vec<String>> = body
                 .lines()
                 .map(|line| line.split('\t').map(str::to_string).collect())
                 .collect();

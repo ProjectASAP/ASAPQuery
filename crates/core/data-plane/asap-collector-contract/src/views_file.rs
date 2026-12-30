@@ -46,7 +46,7 @@ pub struct CollectorViewsFile {
 
 impl CollectorViewsFile {
     /// The collector-views file of the selected `plan` for the planner's
-    /// source phase, as `asapdb-cli plan` writes it: the source's sub-DAG
+    /// source phase, as `asapdb plan` writes it: the source's sub-DAG
     /// `dag` and its raw reads `backend_reads_raw` (the source assignment's),
     /// the plan's wire version and id, the collector's declared close delay,
     /// and the resource attributes promoted to labels, normalized as the OTLP
@@ -90,10 +90,10 @@ impl CollectorViewsFile {
 mod tests {
     use super::*;
 
-    /// The collector-views file `asapdb-cli plan` writes for the
+    /// The collector-views file `asapdb plan` writes for the
     /// parallelism viewer's example (its golden file).
     const GOLDEN_FILE: &str =
-        include_str!("../../../../../bins/asapdb-cli/tests/data/collector-views.json");
+        include_str!("../../../../../bins/asapdb/tests/data/collector-views.json");
     /// The collector capabilities the tests use.
     const SOURCE_CAPABILITIES: &str = include_str!(
         "../../../../../crates/core/planner/asap-planner-integration-tests/tests/deployment_phases/data/source-capabilities.json"

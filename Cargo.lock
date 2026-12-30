@@ -934,7 +934,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "asapdb-cli"
+name = "asapdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -942,32 +942,17 @@ dependencies = [
  "asap-data-plane-server",
  "asap-ingest-engine",
  "asap-ingest-file",
- "asap-ingest-prometheus-remote-write",
- "asap-planner",
- "axum",
- "clap",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "asapdb-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asap-data-plane-server",
- "asap-ingest-file",
  "asap-ingest-otlp",
  "asap-ingest-prometheus-remote-write",
+ "asap-planner",
  "axum",
  "clap",
  "form_urlencoded",
  "libc",
  "reqwest",
+ "serde",
  "serde_json",
+ "tempfile",
  "tikv-jemallocator",
  "tokio",
  "tracing",

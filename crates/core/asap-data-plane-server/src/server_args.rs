@@ -1,5 +1,5 @@
-//! The server's flags ([`ServerArgs`]): `asapdb-server` parses them, and
-//! `asapdb-cli check` flattens the same struct, so a command line the server
+//! The server's flags ([`ServerArgs`]): `asapdb serve` parses them, and
+//! `asapdb check` flattens the same struct, so a command line the server
 //! takes is one `check` takes.
 
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use asap_ingest_engine::IngestionOptions;
 /// Serve Remote Write ingestion and the Prometheus query API for a plan.
 #[derive(clap::Args, Debug, Clone)]
 pub struct ServerArgs {
-    /// The plan file `asapdb-cli plan --out` wrote.
+    /// The plan file `asapdb plan --out` wrote.
     #[arg(long, help_heading = "Plan and workload")]
     pub plan: PathBuf,
     /// Prometheus base URL that answers forwarded queries.
@@ -128,15 +128,13 @@ pub struct ServerArgs {
     /// which also answers every query the plan does not answer and every
     /// other API path, in place of `--prometheus-url`. Cannot be used with
     /// `--no-forward`.
-    // `--ingest-file` conflicts with it: the conflict sits here so that
-    // `asapdb-cli import` can flatten the file flags without this one.
     #[arg(
         long,
         conflicts_with_all = ["no_forward", "ingest_file"],
         help_heading = "Query forwarding"
     )]
     pub raw_store_url: Option<String>,
-    /// The collector-views file `asapdb-cli plan --emit-collector-views` wrote for
+    /// The collector-views file `asapdb plan --collector-views` wrote for
     /// the plan: its views are built by the collector,
     /// whose states arrive on `/v1/metrics`, not by this data plane.
     /// Refused when it is of another plan. Saved in `--view-dir`: after a

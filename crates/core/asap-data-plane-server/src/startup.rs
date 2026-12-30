@@ -2,8 +2,8 @@
 //! listen addresses parsed, the `--ingest-file` options, and the file's
 //! header and first row read), the plan and the files installed with it read
 //! and checked, the view directory checked, and the storage, both engines
-//! and the adapters' state built with the plan installed. `asapdb-server`
-//! runs it with [`serve`], then binds and serves; `asapdb-cli check` runs
+//! and the adapters' state built with the plan installed. `asapdb serve`
+//! runs it with [`serve`], then binds and serves; `asapdb check` runs
 //! the same steps with [`check`], without writing the view directory,
 //! starting the raw-store forwarder, binding a port or contacting a remote
 //! store, so it refuses a command line exactly when the server's start
@@ -24,11 +24,11 @@ use crate::DataPlane;
 /// What [`startup`] is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StartupMode {
-    /// `asapdb-server`: views persisted in `--view-dir` (the start noted
+    /// `asapdb serve`: views persisted in `--view-dir` (the start noted
     /// there, the collector-views file saved), the raw-store forwarder
     /// started.
     Serve,
-    /// `asapdb-cli check`: the view directory is checked and its saved
+    /// `asapdb check`: the view directory is checked and its saved
     /// collector-views files read, never written; the views are kept in
     /// memory and the raw-store forwarder is not started.
     Check,
@@ -44,7 +44,7 @@ pub struct Startup {
     pub advance_watermark: bool,
 }
 
-/// The server's start for `args` up to binding its ports: `asapdb-server` binds and serves what it
+/// The server's start for `args` up to binding its ports: `asapdb serve` binds and serves what it
 /// returns. An error is the one the server stops with.
 pub fn serve(args: &ServerArgs) -> anyhow::Result<Startup> {
     startup(args, StartupMode::Serve)

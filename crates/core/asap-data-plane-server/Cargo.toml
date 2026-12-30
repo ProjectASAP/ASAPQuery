@@ -7,8 +7,8 @@ edition.workspace = true
 # (`ServerArgs`), the startup they drive (`startup`: the plan and the files
 # installed with it read and checked, the view directory checked, the
 # storage, both engines and the adapters built), the ordered install
-# (`PlanInstaller`), and the routes (`router`). `asapdb-server` binds and
-# serves what it builds; `asapdb-cli check` runs the same startup without
+# (`PlanInstaller`), and the routes (`router`). `asapdb serve` binds and
+# serves what it builds; `asapdb check` runs the same startup without
 # serving; the integration tests and the micro benchmarks build it.
 
 [features]

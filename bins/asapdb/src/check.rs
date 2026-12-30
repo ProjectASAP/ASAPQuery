@@ -1,9 +1,9 @@
-//! `asapdb-cli check`: whether the server starts with a command line, offline.
+//! `asapdb check`: whether the server starts with a command line, offline.
 
 use asap_data_plane_server::server_args::ServerArgs;
 use asap_data_plane_server::startup::check;
 
-/// Check, without starting a server, whether `asapdb-server` starts with
+/// Check, without starting a server, whether `asapdb serve` starts with
 /// these flags: the server's own flags, so its exact command line works
 /// here. Runs the server's startup up to binding its ports (the flags'
 /// conflicts, the listen addresses parsed, the `--ingest-file` options and
@@ -20,7 +20,7 @@ pub struct CheckArgs {
     pub server: ServerArgs,
 }
 
-/// `asapdb-cli check`: runs the server's startup and prints the plan it
+/// `asapdb check`: runs the server's startup and prints the plan it
 /// installed; the server's error when it would stop.
 pub fn run(args: &CheckArgs) -> anyhow::Result<()> {
     let checked = check(&args.server)?;
