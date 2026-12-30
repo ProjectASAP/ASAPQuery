@@ -1,7 +1,9 @@
-# AsapDB command line
+---
+status: proposed
+tracking_issue: 1054
+---
 
-Status: proposal, not implemented. An agent drafted the text at a maintainer's
-request. A maintainer still has to review and own the design.
+# AsapDB command line
 
 ## TLDR
 
@@ -367,28 +369,6 @@ A maintainer has chosen each option below.
   [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
 - **Where are raw samples stored, and how does AsapDB use an external store?**
   [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide.
-
-## Required behavior changes
-
-- **Query fallback:** the server forwards queries only when `query_fallback` is
-  set. Today, the server forwards to `http://localhost:9090` by default.
-- **Data sources:** the server accepts data only from the listed sources. Today,
-  the server accepts every HTTP source.
-- **Planning:** the server plans a workload at startup. Today, the server needs a
-  plan file.
-- **Workload or plan, not both:** a configuration names exactly one of the two,
-  so the server cannot run a stale plan for a workload. Today, the server
-  accepts both, and uses the workload to refuse samples with the wrong sign,
-  such as a negative counter.
-- **Checking positive/negative sample values:** the server reads from the plan
-  file which metrics are never negative. Today, the server needs the workload
-  ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
-- **Check:** `asapdb check` only validates files. Today, `asapdb-cli check` also
-  runs the server's startup without serving.
-- **Port:** the server opens its port before planning
-  ([#1048](https://github.com/ProjectASAP/AsapDB/issues/1048)).
-- **Batch queries:** `asapdb query --file` sends many queries in one request
-  ([#1047](https://github.com/ProjectASAP/AsapDB/issues/1047)).
 
 ## Future improvements
 
