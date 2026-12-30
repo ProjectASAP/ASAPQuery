@@ -286,6 +286,11 @@ The configuration names either a workload or a plan. Given a workload, the
 server plans the workload. Given a plan, the server uses the plan as it is.
 Naming both, or neither, is an error.
 
+A plan file also records which metrics the workload declares as never negative,
+such as counters. The server refuses negative samples of those metrics, because
+the plan's accuracy guarantees rely on the declaration
+([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
+
 The server saves the plan it makes in `data_dir`. A restart reuses the saved
 plan if the workload, the `planning` settings and the AsapDB version are
 unchanged. Otherwise, the server plans again. Reuse matters because the server
@@ -368,6 +373,9 @@ A maintainer has chosen each option below.
 - **Workload and plan:** the server rejects a configuration that names both.
   Today, the server accepts both, and uses the workload to refuse samples with
   the wrong sign, such as a negative counter.
+- **Sign check:** the server reads the declared signs from the plan file. Today,
+  the server needs the workload
+  ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
 - **Port:** the server opens its port before planning
   ([#1048](https://github.com/ProjectASAP/AsapDB/issues/1048)).
 - **Batch queries:** `asapdb query --file` sends many queries in one request
