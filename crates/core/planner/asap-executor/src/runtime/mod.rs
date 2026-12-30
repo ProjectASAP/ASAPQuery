@@ -13,6 +13,8 @@ use std::{
 };
 mod context;
 pub use context::{Limits, Reservation, RunContext, Scope};
+mod threads;
+pub use threads::{ThreadLimit, ThreadSlot};
 pub type OutputStream<'a, V> = LocalBoxStream<'a, Result<V, Error>>;
 /// Every root's batches of an ingestion run, in the order of its roots.
 pub type IngestionOutputs<V> = Vec<Vec<SharedValue<V>>>;

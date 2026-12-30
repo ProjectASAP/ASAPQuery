@@ -593,6 +593,30 @@ impl StateColumnUpdater {
         Ok(())
     }
 
+    /// Whether no state or order of samples is shared between groups, so
+    /// that updaters of disjoint groups can be joined ([`Self::append`]):
+    /// true but for a counter and a HydraCms grid.
+    pub(crate) fn groups_are_independent(&self) -> bool {
+        self.counter.is_none() && !matches!(self.states, GroupStates::Hydra { .. })
+    }
+
+    /// Adds the groups of `other`, an updater made alike, after this one's
+    /// own: its group `g` becomes `self.group_count() + g`. The groups must
+    /// be independent ([`Self::groups_are_independent`]).
+    pub(crate) fn append(&mut self, other: Self) {
+        match (&mut self.states, other.states) {
+            (GroupStates::Exact { states, .. }, GroupStates::Exact { states: theirs, .. }) => {
+                states.extend(theirs)
+            }
+            (GroupStates::Sketches(states), GroupStates::Sketches(theirs)) => states.extend(theirs),
+            (GroupStates::Keyed { states, .. }, GroupStates::Keyed { states: theirs, .. }) => {
+                states.extend(theirs)
+            }
+            _ => unreachable!("updaters of one family with independent groups"),
+        }
+        self.memory_bytes += other.memory_bytes;
+    }
+
     /// Memory the open states hold, in bytes.
     pub fn memory_bytes(&self) -> usize {
         self.memory_bytes

@@ -148,6 +148,64 @@ fn float_key(value: f64, out: &mut Vec<u8>) {
     out.extend_from_slice(&bits.to_le_bytes());
 }
 
+/// A hash of each row's group in `batch`'s `group_columns`: rows of one
+/// group, in any batch, hash alike.
+pub(crate) fn group_hashes(batch: &Batch, group_columns: &[usize]) -> Result<Vec<u64>, Error> {
+    const NULL: u64 = 1;
+    let hasher = ahash::RandomState::with_seeds(1, 2, 3, 4);
+    let rows = batch.num_rows();
+    let mut hashes = vec![0u64; rows];
+    for &column in group_columns {
+        let array = batch.column(column);
+        let values: Vec<u64> = if let Some(dictionary) = text_dictionary_array(array) {
+            let texts = dictionary
+                .values()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .expect("batch text columns are dictionaries over strings");
+            let text_hash = |entry: u32| hasher.hash_one(texts.value(entry as usize));
+            let keys = dictionary.keys();
+            // Each entry the batch uses is hashed once, or once per row
+            // when the dictionary is much larger than the batch.
+            let mut hash_of_entry = match arrow_columns::dense_dictionary(texts.len(), rows) {
+                true => vec![None; texts.len()],
+                false => Vec::new(),
+            };
+            keys.iter()
+                .map(|entry| match entry {
+                    None => NULL,
+                    Some(entry) => match hash_of_entry.get_mut(entry as usize) {
+                        Some(slot) => *slot.get_or_insert_with(|| text_hash(entry)),
+                        None => text_hash(entry),
+                    },
+                })
+                .collect()
+        } else {
+            let FieldDataType::Plain(dtype) = &batch.schema().fields[column].dtype else {
+                return Err(Error::Invalid(
+                    "summary states cannot be grouping keys".into(),
+                ));
+            };
+            let whole_number = |value: Option<i64>| value.map_or(NULL, |v| hasher.hash_one(v));
+            let any = array.as_any();
+            if let Some(values) = any.downcast_ref::<Int64Array>() {
+                values.iter().map(whole_number).collect()
+            } else if let Some(times) = any.downcast_ref::<TimestampMillisecondArray>() {
+                times.iter().map(whole_number).collect()
+            } else {
+                arrow_columns::decode(array.as_ref(), dtype, ColumnDepth::BatchColumn)
+                    .into_iter()
+                    .map(|value| Ok(hasher.hash_one(value.key()?)))
+                    .collect::<Result<_, Error>>()?
+            }
+        };
+        for (hash, value) in hashes.iter_mut().zip(values) {
+            *hash = (hash.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+    Ok(hashes)
+}
+
 /// The value of `batch`'s plain column `column` at `row`. A dictionary
 /// text reads its one entry; decoding the slice would decode the whole
 /// dictionary.
@@ -494,6 +552,40 @@ impl GroupTable {
         }
     }
 
+    /// Adds the groups of `other`, a table over the same group columns
+    /// that has none of this table's groups, after this table's own and in
+    /// their order. For a table that gets no more rows: [`Self::group_ids`]
+    /// would not find the added groups.
+    pub(crate) fn append(&mut self, other: Self) -> Result<(), Error> {
+        // Per group column, this table's part id of each of `other`'s.
+        let part_ids = self
+            .parts
+            .iter_mut()
+            .zip(other.parts)
+            .map(|(column, theirs)| {
+                let mut values: Vec<Option<Value>> =
+                    theirs.first_values.into_iter().map(Some).collect();
+                let mut ids = vec![0; values.len()];
+                for (key, part) in theirs.part_of_key {
+                    let value = &mut values[part as usize];
+                    ids[part as usize] =
+                        column.part(&key, || value.take().expect("one key per part"))?;
+                }
+                Ok(ids)
+            })
+            .collect::<Result<Vec<Vec<u32>>, Error>>()?;
+        u32::try_from(self.len() + other.parts_of_group.len()).map_err(|_| too_many("groups"))?;
+        for mut parts in other.parts_of_group {
+            for (part, ids) in parts.iter_mut().zip(&part_ids) {
+                *part = ids[*part as usize];
+            }
+            self.parts_of_group.push(parts);
+        }
+        self.labels_of_group.extend(other.labels_of_group);
+        self.group_memory_bytes += other.group_memory_bytes;
+        Ok(())
+    }
+
     /// Group `group`'s label in group column `index`: its first row's value.
     pub(crate) fn label(&self, group: u32, index: usize) -> &Value {
         if let Some(Some(label)) = self
@@ -509,26 +601,33 @@ impl GroupTable {
 
     /// The groups in the order of their group values' keys: the order the
     /// row-at-a-time operators emitted groups in (a `BTreeMap` by key).
-    /// Each column's parts are ranked once by key; groups sort by rank.
+    /// Each column's parts are ranked once by key; groups are sorted by
+    /// their rank in the last column, then stably by the column before it,
+    /// and so on, each time by counting the groups of each rank.
     pub(crate) fn groups_in_key_order(&self) -> Vec<u32> {
-        let ranks = self
-            .parts
-            .iter()
-            .map(ColumnParts::ranks)
-            .collect::<Vec<_>>();
         let mut groups = (0..self.len() as u32).collect::<Vec<_>>();
-        groups.sort_unstable_by(|&a, &b| {
-            let (a, b) = (
-                &self.parts_of_group[a as usize],
-                &self.parts_of_group[b as usize],
-            );
-            a.iter()
-                .zip(b.iter())
-                .zip(&ranks)
-                .map(|((&a, &b), rank)| rank[a as usize].cmp(&rank[b as usize]))
-                .find(|order| order.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        for (column, parts) in self.parts.iter().enumerate().rev() {
+            let ranks = parts.ranks();
+            let rank = |group: u32| {
+                let part = self.parts_of_group[group as usize][column];
+                ranks[part as usize] as usize
+            };
+            // Where the next group of each rank goes.
+            let mut next = vec![0u32; ranks.len() + 1];
+            for &group in &groups {
+                next[rank(group) + 1] += 1;
+            }
+            for rank in 1..next.len() {
+                next[rank] += next[rank - 1];
+            }
+            let mut sorted = vec![0; groups.len()];
+            for group in groups {
+                let next = &mut next[rank(group)];
+                sorted[*next as usize] = group;
+                *next += 1;
+            }
+            groups = sorted;
+        }
         groups
     }
 

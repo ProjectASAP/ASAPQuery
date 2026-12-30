@@ -79,9 +79,14 @@ pub(crate) const ROWS_PER_CHUNK: usize = 1024;
 
 /// `batch` in slices of at most [`ROWS_PER_CHUNK`] rows (no copy).
 pub(crate) fn row_chunks(batch: &Batch) -> impl Iterator<Item = Batch> + '_ {
+    chunks_of(batch, ROWS_PER_CHUNK)
+}
+
+/// `batch` in slices of at most `rows` rows (no copy).
+pub(super) fn chunks_of(batch: &Batch, rows: usize) -> impl Iterator<Item = Batch> + '_ {
     (0..batch.num_rows())
-        .step_by(ROWS_PER_CHUNK)
-        .map(move |offset| batch.slice(offset, ROWS_PER_CHUNK.min(batch.num_rows() - offset)))
+        .step_by(rows)
+        .map(move |offset| batch.slice(offset, rows.min(batch.num_rows() - offset)))
 }
 
 /// One input's batches as one batch, for an operator that needs all its
