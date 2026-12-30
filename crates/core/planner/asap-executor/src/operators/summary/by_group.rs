@@ -58,7 +58,7 @@ pub(super) async fn fold_by_group<G: OpenGroups>(
             for _ in 1..parts {
                 all.push(new()?);
             }
-            return fold_in_parts(input, wave, groups, (threads, slot), context, all).await;
+            return fold_in_parts(input, wave, groups, slot, context, all).await;
         }
         for batch in wave {
             fold_batch(&mut states, &batch, &mut work).await?;
@@ -124,12 +124,12 @@ fn pieces(batch: &Batch, hasher: &GroupHasher<'_>, parts: usize) -> Result<Vec<B
 }
 
 /// Folds `wave` and the rest of `input` into `parts`, one task per part, on
-/// up to `threads` threads, and joins the parts.
+/// up to as many threads, and joins the parts.
 async fn fold_in_parts<G: OpenGroups>(
     mut input: Input<'_, Batch>,
     mut wave: Vec<SharedValue<Batch>>,
     groups: &[usize],
-    (threads, slot): (usize, &ThreadSlot),
+    slot: &ThreadSlot,
     context: &RunContext,
     mut parts: Vec<G>,
 ) -> Result<G, Error> {
@@ -142,11 +142,11 @@ async fn fold_in_parts<G: OpenGroups>(
         let _pieces = context.reserve(batches.iter().map(|batch| batch.memory_bytes()).sum())?;
         let count = parts.len();
         let cut = slot
-            .run_all(threads, batches, |batch| pieces(batch, &hasher, count))
+            .run_all(count, batches, |batch| pieces(batch, &hasher, count))
             .into_iter()
             .collect::<Result<Vec<_>, Error>>()?;
         slot.run_all(
-            threads,
+            count,
             parts.iter_mut().enumerate().collect(),
             |(part, states)| {
                 cut.iter()
