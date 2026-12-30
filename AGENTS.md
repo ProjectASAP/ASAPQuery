@@ -1,11 +1,15 @@
 # ProjectASAP agent policy
 
 - Work in a dedicated Git worktree unless the user explicitly says otherwise.
-- Create the dedicated Git worktree inside the repository root at
-  `.worktrees/<worktree-name>`. Do not create worktrees as sibling directories
-  outside the repository root.
-- Create new worktrees from `origin/main` unless another base is specified.
-  Fetch the base first, and never disturb an existing dirty working tree.
+- For work on a GitHub issue, create the worktree with `./gwt.sh <issue-number>`,
+  run from the root of the main checkout. It checks out the issue's
+  branch at `.agent/worktrees/<branch-name>`, or prints the path of the worktree that
+  already has it. If the issue has no branch, it creates one on GitHub.
+- Without an issue, or from a base other than `main`, fetch the base and use
+  `git worktree add -b <branch> .agent/worktrees/<worktree-name> <base>`; the default
+  base is `origin/main`.
+- Do not create worktrees outside the repository root, and never disturb an
+  existing dirty working tree.
 - Do not use `git add -A` or other broad staging commands; stage only the files
   relevant to the requested change.
 - Do not amend commits unless the user explicitly asks you to.
