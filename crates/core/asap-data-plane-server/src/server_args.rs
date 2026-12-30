@@ -182,7 +182,8 @@ pub struct ServerArgs {
     #[arg(long, default_value_t = EngineOptions::default().run_memory_limit_bytes, help_heading = "Storage and persistence")]
     pub run_memory_limit_bytes: usize,
     /// Query worker threads, the most queries run at once (default: one per
-    /// core). Queries may hold up to this many times the run memory limit.
+    /// core). A large aggregate of a query also uses the idle ones. Queries
+    /// may hold up to this many times the run memory limit.
     #[arg(long, default_value_t = EngineOptions::default().query_threads, help_heading = "Threads and parallelism", hide_default_value = true)]
     pub query_threads: usize,
     /// Compute a query-time OneEvaluation node in every query's run instead

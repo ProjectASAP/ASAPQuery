@@ -110,7 +110,18 @@ of parallelism, and their mix:
   the series with `series_id % copies == i`, merged at the task's views
   (`DataParallelism::BySeries { copies }`, or `None` when some node
   combines series). A range query's steps run on different query workers
-  (`range_steps_in_flight`).
+  (`range_steps_in_flight`). Inside one run, a grouped `SummaryAgg` or
+  `SummaryMerge` over many rows splits them by group over up to
+  `aggregate_threads` threads: the run's own and threads of its pool that
+  are idle at that moment.
+
+The threads computing at once stay within each pool's size
+(`--query-threads`, `--precompute-threads`) however many runs there are:
+the executor's `ThreadLimit` gives each run one slot and lends an aggregate
+only free ones. A helping thread gives its slot back after its current
+part (at most 2^18 rows) when a worker waits to start a run. The output does
+not depend on how many threads helped: each group's rows are folded by one
+thread in input order.
 
 When a task's states are built is a separate attribute, `BuildTiming`:
 `AsSamplesArrive` (each shard folds its samples into its copy),
@@ -285,8 +296,8 @@ pub struct InstalledPlan { id: PlanId, plan: InstallablePlan, parallelism: Paral
 
 // asap-types (plan::parallelism_plan, ir::schema)
 pub struct ParallelismPlan { ingest: IngestParallelism, query: QueryParallelism }
-pub struct IngestParallelism { shards: u32, close_time_workers: u32, tasks: Vec<IngestTask> }
-pub struct QueryParallelism { workers: u32, range_steps_in_flight: u32, tasks: Vec<QueryTask> }
+pub struct IngestParallelism { shards: u32, close_time_workers: u32, tasks: Vec<IngestTask> }   // each task: aggregate_threads
+pub struct QueryParallelism { workers: u32, range_steps_in_flight: u32, aggregate_threads: u32, tasks: Vec<QueryTask> }
 pub fn needs_consecutive_samples(schema: &Schema) -> bool;   // applied by the planner and the ingest engine
 
 // asap-planner (the parallelism phase, crate asap-parallelism)

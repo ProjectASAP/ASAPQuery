@@ -41,10 +41,10 @@ use asap_executor::planner::plan::parallelism_plan::{
 };
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::workload::DataWorkload;
-use asap_executor::runtime::Limits;
+use asap_executor::runtime::{Limits, ThreadLimit};
 use asap_executor::Batch;
 use asap_installed_plan::{InstallError, InstalledPlan};
-use asap_self_instrumentation::{Metrics, PushMetrics, RawReadCounts, Timer};
+use asap_self_instrumentation::{thread_cpu_ns, Metrics, PushMetrics, RawReadCounts, Timer};
 use asap_storage_engine::{
     CompressedPanes, PanesToCompress, PersistBacklog, PersistPool, RawData, RawSample, RawShards,
     RawWriter, Series, SeriesPartition, ViewStore, ViewWriter, WindowSlot,
@@ -767,6 +767,7 @@ impl InstalledPrecompute {
             job_receiver,
             (events, inbox),
             PoolOptions {
+                limit: ThreadLimit::new(parallelism.close_time_workers as usize, thread_cpu_ns),
                 threads: (parallelism.close_time_workers as usize).max(1),
                 slow_refreshes: options.slow_refreshes.clone(),
                 check_task_inputs: options.check_task_inputs,
@@ -1787,6 +1788,8 @@ fn queue_jobs(
 /// How the precompute task pool runs.
 #[derive(Clone)]
 struct PoolOptions {
+    /// The threads computing windows, and helping their aggregates, at once.
+    limit: Arc<ThreadLimit>,
     threads: usize,
     slow_refreshes: Vec<SlowRefresh>,
     check_task_inputs: bool,
@@ -2041,10 +2044,11 @@ fn compute_window(
     if delay_ms > 0 {
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
     }
+    let slot = Arc::new(options.limit.enter());
     let timer = Timer::start();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         precompute
-            .compute(window, raw_data, views, partition)
+            .compute(window, raw_data, views, partition, slot.clone())
             .map_err(|e| e.to_string())
     }))
     .unwrap_or_else(|panic| {
@@ -2056,7 +2060,9 @@ fn compute_window(
         Err(format!("the ingestion run panicked: {reason}"))
     });
     if !matches!(result, Ok(Computed::AlreadyStored)) {
-        shared.metrics.precompute[window.group].1.record(timer);
+        shared.metrics.precompute[window.group]
+            .1
+            .record_with_helpers(timer, slot.helper_cpu_ns());
     }
     let result = match inputs {
         Some((before, raw_data, views)) => result.and_then(|computed| {

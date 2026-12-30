@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use crate::AnswerSource;
 use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_executor::runtime::ThreadLimit;
 use asap_installed_plan::PlanId;
-use asap_self_instrumentation::Timer;
+use asap_self_instrumentation::{thread_cpu_ns, Timer};
 use asap_storage_engine::Snapshots;
 use tokio::sync::oneshot;
 
@@ -234,7 +235,9 @@ struct QueryJob {
 }
 
 /// Starts `threads` workers `query-0`, `query-1`, …, each running one query
-/// at a time to completion from `jobs`; more queries wait in `jobs`.
+/// at a time to completion from `jobs`; more queries wait in `jobs`. An
+/// aggregate of a run may also use threads of its own while other workers
+/// are idle: at most `threads` compute at once.
 fn spawn_query_workers(
     compiled: Arc<CompiledQueries>,
     snapshots: Snapshots,
@@ -242,8 +245,10 @@ fn spawn_query_workers(
     threads: usize,
 ) -> std::io::Result<()> {
     let jobs = Arc::new(Mutex::new(jobs));
+    let limit = ThreadLimit::new(threads, thread_cpu_ns);
     for index in 0..threads {
         let (compiled, snapshots, jobs) = (compiled.clone(), snapshots.clone(), jobs.clone());
+        let limit = limit.clone();
         std::thread::Builder::new()
             .name(format!("query-{index}"))
             .spawn(move || loop {
@@ -256,6 +261,7 @@ fn spawn_query_workers(
                 if job.reply.is_closed() {
                     continue;
                 }
+                let slot = Arc::new(limit.enter());
                 let timer = Timer::start();
                 let metrics = job.metrics.map(|index| &compiled.metrics()[index]);
                 // A bug in one run must not take the worker down: it
@@ -265,7 +271,7 @@ fn spawn_query_workers(
                         Some(snapshot) => snapshot.clone(),
                         None => Arc::new(compiled.snapshot(&snapshots)),
                     };
-                    compiled.evaluate(job.root, job.time_ms, &snapshot)
+                    compiled.evaluate(job.root, job.time_ms, &snapshot, &slot)
                 }))
                 .unwrap_or_else(|panic| {
                     let reason = panic
@@ -278,10 +284,11 @@ fn spawn_query_workers(
                     Err(QueryRunError::Execution(format!("the query run panicked: {reason}")))
                 });
                 if let Some((_, metrics)) = metrics {
-                    match job.range_step {
-                        None => metrics.run.record(timer),
-                        Some(_) => metrics.range_step_run.record(timer),
+                    let phase = match job.range_step {
+                        None => &metrics.run,
+                        Some(_) => &metrics.range_step_run,
                     };
+                    phase.record_with_helpers(timer, slot.helper_cpu_ns());
                 }
                 let _ = job.reply.send(answer);
             })?;
