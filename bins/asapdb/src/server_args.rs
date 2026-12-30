@@ -1,7 +1,7 @@
 //! The flags of `asapdb serve` and `asapdb check`, and the ones every command
 //! that reads the deployment settings shares. They only name files and
 //! override settings: what a setting is and its default are
-//! [`asap_data_plane_server::settings::Settings`]'.
+//! [`asap_data_plane_server::settings::Settings`].
 
 use std::path::PathBuf;
 

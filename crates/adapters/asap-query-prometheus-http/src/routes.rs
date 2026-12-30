@@ -34,9 +34,10 @@ impl QueryState {
 }
 
 /// The Prometheus query routes over `query_engine`, forwarding what the plan
-/// does not answer to `fallback`, or refusing it without one. With `proxy_other_paths` (forward mode), any path no route
-/// of the merged router serves (labels, series, metadata, the raw store's
-/// UI) is proxied to `fallback` too.
+/// does not answer to `fallback`, or refusing it without one. With
+/// `proxy_other_paths` (forward mode), any path no route of the merged
+/// router serves (labels, series, metadata, the raw store's UI) is proxied
+/// to `fallback` too.
 pub fn router(
     query_engine: Arc<QueryEngine>,
     fallback: Option<PrometheusHttpFallback>,

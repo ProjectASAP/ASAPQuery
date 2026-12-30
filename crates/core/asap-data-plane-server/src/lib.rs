@@ -54,7 +54,7 @@ pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Which HTTP ingest routes [`router`] serves; any other answers 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IngestRoutes {
+pub(crate) struct IngestRoutes {
     /// `POST /api/v1/write`.
     pub prometheus_remote_write: bool,
     /// `POST /api/v1/import`.
@@ -349,9 +349,10 @@ pub fn planning_router() -> Router {
 }
 
 /// The data plane's state (`running`, or `not_ready` once its engine has
-/// stopped) and counters, as JSON: the installed plan (its id and queries), the watermark (`null` before the first sample), ingestion's
-/// sample and window counters, the samples queued for it, the windows
-/// closed and not yet refreshed.
+/// stopped) and counters, as JSON: the installed plan (its id and queries),
+/// the watermark (`null` before the first sample), ingestion's sample and
+/// window counters, the samples queued for it, the windows closed and not yet
+/// refreshed.
 async fn status(State(state): State<Arc<DataPlane>>) -> Response {
     let running = state.engine.is_running();
     let body = serde_json::json!({
