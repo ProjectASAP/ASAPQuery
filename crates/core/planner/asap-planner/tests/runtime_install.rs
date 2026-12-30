@@ -16,8 +16,9 @@ use asap_planner::{
     ExecutionTiming, FrontendInput, IngestionRefresh, InstallablePlan, OperatorKind,
     PlanningModels, PlanningWorkload, SelectedPlanReport, UserInput, ViewRetention,
 };
+use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::summary_type::{ExactKind, SummaryFamily};
+use asap_types::summary_type::{ExactKind, SketchAlgorithm, SummaryFamily};
 
 use time_series::{
     answers, assert_answers_near, labels, query_roots, run, sample, time_series_tables, try_run,
@@ -727,6 +728,67 @@ async fn a_sketch_under_an_absolute_anchor_answers_within_its_bound_without_raw_
         })
         .collect();
     assert_answers_near(&answered, &expected, 1.0);
+}
+
+/// A p90 within rank error 0.05, planned without raw data as a KLL chain,
+/// answers every one of 20 series within 0.05 of rank 0.9. Series `i` holds
+/// the values 1..=3,000 in the last 5 minutes, each once and in its own
+/// order, so the rank of an answer is the answer over 3,000.
+#[tokio::test]
+async fn a_kll_chain_answers_every_series_within_its_rank_error() {
+    let workload: PlanningWorkload = serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": "quantile_over_time(0.9, m[5m])",
+            "demand": {"fixed_interval_at": {"interval": 60_000, "evaluation_phase": 0}},
+            "requirements": {"accuracy": {"accuracy_metric": "rank", "max_error": 0.05,
+                "failure_probability": 0.01, "accuracy_scope": "whole_result"}},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 200.0}},
+            "sources": {"m": {"series_count": 20, "metric_type": "gauge", "sample_interval": 100}}},
+    }))
+    .unwrap();
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let models = PlanningModels::builtin().with_deployment_capabilities(&capabilities);
+    let (plan, _) = plan_installable(UserInput::new(&workload, FrontendInput::Promql, models))
+        .await
+        .unwrap();
+    assert!(plan.dag.nodes.iter().any(|node| matches!(
+        node.payload,
+        Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
+            summary_type: FieldDataType::Sketch(SketchAlgorithm::KLL),
+            ..
+        })
+    )));
+    const SAMPLES: i64 = 3_000;
+    let samples: Vec<RawDataSample> = (0..20)
+        .flat_map(|series| {
+            // A step coprime to 3,000 visits every value once.
+            let step = 1_201 + 30 * series;
+            (0..SAMPLES).map(move |k| {
+                let value = (k * step + series) % SAMPLES + 1;
+                let timestamp_ms = EVALUATION_MS - (SAMPLES - 1 - k) * 100;
+                sample(
+                    "m",
+                    &[("series", &format!("{series:02}"))],
+                    timestamp_ms,
+                    value as f64,
+                )
+            })
+        })
+        .collect();
+    let answered = installed_answers(&plan, &samples).remove(0);
+    assert_eq!(answered.len(), 20);
+    for (labels, value) in answered {
+        let rank = value / SAMPLES as f64;
+        assert!(
+            (rank - 0.9).abs() <= 0.05,
+            "{labels:?}: {value} at rank {rank}"
+        );
+    }
 }
 
 /// `sum by (job) (count_over_time(m[1m]))` and `count_over_time(m[1m])`,

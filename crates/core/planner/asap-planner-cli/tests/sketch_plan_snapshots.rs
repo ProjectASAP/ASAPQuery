@@ -129,6 +129,11 @@ fn sketch_plans_match_snapshots() {
     for entry in entries {
         let id = entry["id"].as_str().unwrap();
         let document = asap_planner(&arguments(&manifest, entry), &scratch);
+        failures.extend(
+            super::plan_contracts::contract_violations(&document)
+                .iter()
+                .map(|violation| format!("{id}: {violation}")),
+        );
         let actual_text = serde_json::to_string_pretty(&snapshot_of(&document)).unwrap() + "\n";
         let path = dir.join(format!("{id}.json"));
         if update {
@@ -169,7 +174,7 @@ fn sketch_plans_match_snapshots() {
     std::fs::remove_dir_all(&scratch).unwrap();
     assert!(
         failures.is_empty(),
-        "{} sketch plan snapshot(s) differ; regenerated ones are in {}.\n\
+        "{} sketch plan snapshot(s) differ or plans break a contract; regenerated ones are in {}.\n\
          If the change is intended, run with UPDATE_SNAPSHOTS=1 and explain it \
          under \"Snapshot changes\" in the PR.\n\n{}",
         failures.len(),
