@@ -252,24 +252,46 @@ async fn a_late_merge_drops_the_cached_answers_reading_its_window() {
     assert!(step_runs(&state) > 4, "the stale steps ran again");
 }
 
-/// A sample at or before the watermark already published comes too late:
-/// answers at times the watermark has passed are final (kept in the result
-/// cache), so it is dropped and counted rather than changing what a data
-/// plane without the cache would answer.
+/// Late samples read by a query-time raw scan make stale the cached answers
+/// at their time and after it, and no other: the next range request runs
+/// only those steps and answers what a data plane that got the samples on
+/// time answers. A sample sent again, and one older than the raw data kept,
+/// change no answer, so nothing runs again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sample_behind_the_watermark_does_not_change_final_answers() {
-    let times: Vec<i64> = (1..=16).map(|s| s * 15_000).collect();
-    let mut answers = Vec::new();
+async fn late_raw_samples_drop_the_cached_answers_after_them() {
+    let all: Vec<i64> = (1..=16).map(|s| s * 15_000).collect();
+    let (on_time, late) = all.split_at(14);
     for result_cache in [true, false] {
+        let (app, _) = data_plane(common::plan_json("example1", true), result_cache);
+        write(&app, "http_requests_total", &all, 240_000).await;
+        let expected = get(&app, range_uri(RAW_QUERY, 180, 240, 60)).await;
+
         let (app, state) = data_plane(common::plan_json("example1", true), result_cache);
-        write(&app, "http_requests_total", &times, 240_000).await;
-        let first = get(&app, common::instant_uri(RAW_QUERY, 240)).await;
-        // Within the query's 1m lookback, so not yet evicted.
-        write(&app, "http_requests_total", &[230_000], 240_000).await;
-        let second = get(&app, common::instant_uri(RAW_QUERY, 240)).await;
-        assert_eq!(first, second, "result cache {result_cache}");
-        assert_eq!(state.engine.stats().samples_dropped_late, 2);
-        answers.push(second);
+        write(&app, "http_requests_total", on_time, 240_000).await;
+        let before = get(&app, range_uri(RAW_QUERY, 180, 240, 60)).await;
+        assert_ne!(before, expected);
+        assert_eq!(step_runs(&state), 2);
+        // Late at 225 s and 240 s: in the minute before 240 s only.
+        write(&app, "http_requests_total", late, 240_000).await;
+        let after = get(&app, range_uri(RAW_QUERY, 180, 240, 60)).await;
+        assert_eq!(after, expected, "result cache {result_cache}");
+        assert_eq!(state.engine.stats().samples_dropped_late, 0);
+        if result_cache {
+            assert_eq!(step_runs(&state), 3, "the step at 180 s was cached");
+        }
+        let runs = step_runs(&state);
+        // Kept: 1m lookback, 1m margin and 15 s lateness before 240 s.
+        write(&app, "http_requests_total", late, 240_000).await;
+        write(&app, "http_requests_total", &[100_000], 240_000).await;
+        let stats = state.engine.stats();
+        assert_eq!(
+            (stats.samples_duplicate, stats.samples_dropped_late),
+            (4, 2)
+        );
+        let again = get(&app, range_uri(RAW_QUERY, 180, 240, 60)).await;
+        assert_eq!(again, expected);
+        if result_cache {
+            assert_eq!(step_runs(&state), runs, "every step came from the cache");
+        }
     }
-    assert_eq!(answers[0], answers[1]);
 }

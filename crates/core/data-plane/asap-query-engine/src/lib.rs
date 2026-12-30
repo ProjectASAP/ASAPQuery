@@ -347,7 +347,7 @@ impl CompiledQueries {
     }
 
     /// The result cache's answer at `time_ms` of the query planned at
-    /// `root`, if it keeps one that `snapshot`'s views have not revised.
+    /// `root`, if it keeps one that no late sample in `snapshot` changed.
     pub(crate) fn cached(
         &self,
         root: PhysicalASAPNodeId,
@@ -355,11 +355,7 @@ impl CompiledQueries {
         snapshot: &Snapshot,
     ) -> Option<Answer> {
         let cache = self.result_cache.as_ref()?;
-        cache.get(
-            self.root(root).ok()?,
-            time_ms,
-            snapshot.storage_snapshot.views(),
-        )
+        cache.get(self.root(root).ok()?, time_ms, &snapshot.storage_snapshot)
     }
 
     /// The result cache, when it is on.
@@ -382,10 +378,10 @@ impl CompiledQueries {
     /// succeeded, so every view window it read was stored, and, when the
     /// root reads raw data through a `Scan`, `time_ms` is at or before the
     /// watermark the snapshot was published with (no sample at or before
-    /// it is expected any more). A late merge that later revises a window
-    /// it read makes the kept answer stale ([`ResultCache::get`]). The
-    /// result cache is not read here: callers read it first
-    /// ([`Self::cached`]).
+    /// it is expected any more). A late sample that later changes a window
+    /// or raw data it read makes the kept answer stale
+    /// ([`ResultCache::get`]). The result cache is not read here: callers
+    /// read it first ([`Self::cached`]).
     pub(crate) fn evaluate(
         &self,
         root: PhysicalASAPNodeId,
@@ -401,15 +397,16 @@ impl CompiledQueries {
             .map_err(|e| QueryRunError::Execution(e.to_string()))?;
         let answer = Arc::new(result_samples(&schema, &batches)?);
         if let Some(cache) = &self.result_cache {
-            let final_answer = !self.reads_raw_data.contains(&root)
-                || watermark_ms.is_some_and(|watermark| time_ms <= watermark);
+            let reads_raw_data = self.reads_raw_data.contains(&root);
+            let final_answer =
+                !reads_raw_data || watermark_ms.is_some_and(|watermark| time_ms <= watermark);
             if final_answer {
                 cache.insert(
                     root,
                     time_ms,
                     answer.clone(),
                     watermark_ms,
-                    snapshot.storage_snapshot.views().revision(),
+                    snapshot.storage_snapshot.revision(reads_raw_data),
                 );
             }
         }
@@ -431,7 +428,7 @@ impl CompiledQueries {
                 time_ms,
                 snapshot.storage_snapshot.watermark_ms(),
                 self.reads_raw_data.contains(&node),
-                snapshot.storage_snapshot.views(),
+                &snapshot.storage_snapshot,
                 || self.run(node, time_ms, snapshot),
             )
         } else {

@@ -66,9 +66,18 @@ pub struct RawWriter {
 
 impl RawWriter {
     /// Makes `raw_data`, complete through `watermark_ms`, what new runs
-    /// read.
-    pub fn publish(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
-        self.published.publish_raw_data(raw_data, watermark_ms);
+    /// read. `late_from_ms` is the time of the oldest sample `raw_data` took
+    /// in, since the last call, at or before the watermark of that call:
+    /// results cached at or after it are stale
+    /// ([`crate::Snapshot::changed_since`]).
+    pub fn publish(
+        &self,
+        raw_data: RawShards,
+        watermark_ms: Option<i64>,
+        late_from_ms: Option<i64>,
+    ) {
+        self.published
+            .publish_raw_data(raw_data, watermark_ms, late_from_ms);
     }
 }
 

@@ -8,8 +8,8 @@
 //! falls further behind the watermark than any planned evaluation reaches
 //! back (the plan's longest retention plus the view retention margin), and
 //! the least recently used while more than `max_bytes` are held. An answer
-//! read from views late samples revised since ([`ViewStore::changed_since`])
-//! is stale: a lookup drops it.
+//! read from views or raw data that late samples changed since
+//! ([`Snapshot::changed_since`]) is stale: a lookup drops it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,15 +19,15 @@ use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 
 use crate::{Answer, ResultSample};
-use asap_storage_engine::ViewStore;
+use asap_storage_engine::{DataRevision, Snapshot};
 
 /// An entry's key: the query root and the evaluation time.
 type Key = (PhysicalASAPNodeId, i64);
 
 struct Entry {
     answer: Answer,
-    /// The revision of the views it was computed from.
-    revision: u64,
+    /// The revision of the stored data it was computed from.
+    revision: DataRevision,
     bytes: usize,
     /// When it was last read or stored, on the cache's use clock.
     used: u64,
@@ -93,13 +93,13 @@ impl ResultCache {
         i64::try_from(longest.saturating_add(margin_ms)).ok()
     }
 
-    /// `root`'s answer at `time_ms`, if kept and no window it read was
-    /// revised since, as of `views` (a stale answer is dropped).
+    /// `root`'s answer at `time_ms`, if kept and late samples changed
+    /// nothing it read since, as of `snapshot` (a stale answer is dropped).
     pub(crate) fn get(
         &self,
         root: PhysicalASAPNodeId,
         time_ms: i64,
-        views: &ViewStore,
+        snapshot: &Snapshot,
     ) -> Option<Answer> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entries = &mut *entries;
@@ -108,7 +108,7 @@ impl ResultCache {
         if entries
             .by_key
             .get(&(root, time_ms))
-            .is_some_and(|entry| views.changed_since(entry.revision, time_ms))
+            .is_some_and(|entry| snapshot.changed_since(entry.revision, time_ms))
         {
             entries.remove((root, time_ms));
         }
@@ -124,7 +124,7 @@ impl ResultCache {
     }
 
     /// Keeps `answer`, `root`'s final answer at `time_ms` computed from
-    /// views at `revision`, then drops what is older than the horizon
+    /// stored data at `revision`, then drops what is older than the horizon
     /// behind `watermark_ms` and the least recently used beyond
     /// `max_bytes`.
     pub(crate) fn insert(
@@ -133,7 +133,7 @@ impl ResultCache {
         time_ms: i64,
         answer: Answer,
         watermark_ms: Option<i64>,
-        revision: u64,
+        revision: DataRevision,
     ) {
         let bytes = answer_bytes(&answer);
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -227,6 +227,10 @@ fn answer_bytes(answer: &[ResultSample]) -> usize {
 mod tests {
     use super::*;
 
+    fn empty_snapshot() -> Snapshot {
+        asap_storage_engine::open(Default::default()).2.current()
+    }
+
     fn answer(series: usize) -> Answer {
         Arc::new(
             (0..series)
@@ -242,19 +246,20 @@ mod tests {
     /// horizon behind the watermark is dropped.
     #[test]
     fn evicts_by_age() {
-        let views = ViewStore::default();
+        let snapshot = empty_snapshot();
+        let revision = snapshot.revision(true);
         let cache = ResultCache::new(Some(60_000), usize::MAX);
-        cache.insert(1, 10_000, answer(2), Some(10_000), 0);
-        assert_eq!(cache.get(1, 10_000, &views).unwrap().len(), 2);
-        assert!(cache.get(2, 10_000, &views).is_none());
-        assert!(cache.get(1, 20_000, &views).is_none());
-        cache.insert(1, 70_000, answer(1), Some(70_000), 0);
+        cache.insert(1, 10_000, answer(2), Some(10_000), revision);
+        assert_eq!(cache.get(1, 10_000, &snapshot).unwrap().len(), 2);
+        assert!(cache.get(2, 10_000, &snapshot).is_none());
+        assert!(cache.get(1, 20_000, &snapshot).is_none());
+        cache.insert(1, 70_000, answer(1), Some(70_000), revision);
         assert!(
-            cache.get(1, 10_000, &views).is_some(),
+            cache.get(1, 10_000, &snapshot).is_some(),
             "exactly at the horizon"
         );
-        cache.insert(1, 71_000, answer(1), Some(71_000), 0);
-        assert!(cache.get(1, 10_000, &views).is_none());
+        cache.insert(1, 71_000, answer(1), Some(71_000), revision);
+        assert!(cache.get(1, 10_000, &snapshot).is_none());
         assert_eq!(cache.evictions(), 1);
         assert_eq!((cache.hits(), cache.misses()), (2, 3));
         assert_eq!(cache.len(), 2);
@@ -264,15 +269,16 @@ mod tests {
     #[test]
     fn evicts_least_recently_used_by_bytes() {
         let one = answer_bytes(&answer(10));
-        let views = ViewStore::default();
+        let snapshot = empty_snapshot();
+        let revision = snapshot.revision(true);
         let cache = ResultCache::new(None, 2 * one);
-        cache.insert(1, 1, answer(10), None, 0);
-        cache.insert(1, 2, answer(10), None, 0);
-        cache.get(1, 1, &views);
-        cache.insert(1, 3, answer(10), None, 0);
-        assert!(cache.get(1, 1, &views).is_some());
-        assert!(cache.get(1, 2, &views).is_none(), "least recently used");
-        assert!(cache.get(1, 3, &views).is_some());
+        cache.insert(1, 1, answer(10), None, revision);
+        cache.insert(1, 2, answer(10), None, revision);
+        cache.get(1, 1, &snapshot);
+        cache.insert(1, 3, answer(10), None, revision);
+        assert!(cache.get(1, 1, &snapshot).is_some());
+        assert!(cache.get(1, 2, &snapshot).is_none(), "least recently used");
+        assert!(cache.get(1, 3, &snapshot).is_some());
         assert_eq!(cache.bytes(), 2 * one);
         assert_eq!(cache.evictions(), 1);
     }

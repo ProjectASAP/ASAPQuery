@@ -75,8 +75,9 @@ asapdb-server --plan plan.json --ingest-file data.csv \
 - A window closes `--allowed-lateness-ms` (default 15 s) after a later
   sample passes its end; when no sample arrives, it closes by wall-clock
   time after that plus 1 s. A sample for a closed window is late: within
-  its views' retention it is merged into the stored window, beyond it it
-  is dropped.
+  its views' retention it is merged into the stored window, and within its
+  raw data's retention it is stored for the queries that scan raw samples;
+  past both it is dropped. Either way a query asked again counts it.
 - The first window of each refresh group may have started before the
   server did, so it is skipped, unless `--stream-start-ms` says where the
   stream starts.

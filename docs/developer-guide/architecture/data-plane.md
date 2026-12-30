@@ -372,8 +372,13 @@ description of every route is in the
   read it stale. A refresh group whose states depend on sample order
   (counters for `rate`/`increase`, `irate`) instead keeps its raw samples
   for its views' retention, older ones as compressed XOR chunks, and
-  recomputes the window. A sample beyond retention that no window still to
-  close and no query-time `Scan` reads is dropped.
+  recomputes the window. A metric a query-time `Scan` reads takes a late
+  sample into its raw data as long as that data is retained, whatever the
+  allowed lateness; cached answers that read raw data at an evaluation time
+  at or after the sample's become stale, and earlier ones stay. A sample
+  its series already has at that time changes nothing. A sample beyond
+  retention that no window still to close and no query-time `Scan` reads
+  is dropped.
 - **First window.** The first window each refresh group sees may have
   started before the server did, so it is skipped, unless
   `--stream-start-ms` says where the producers' stream starts.
