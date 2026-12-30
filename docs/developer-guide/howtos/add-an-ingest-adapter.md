@@ -16,8 +16,9 @@ snappy) with `asap-ingest-prometheus-remote-write`'s decoder.
   `asap-ingest-prometheus-remote-write`
   ([dependency rules](../architecture/crate-graph.md)).
 - Its decoder, building samples through the ingest engine's
-  `SampleBuilder` (the route uses `InterningSampleBuilder`, so no label is
-  copied per sample).
+  `SampleBuilder` (the route uses `InstalledPrecompute::sample_builder`, so
+  no label is copied per sample, and a table with a series key is stored by
+  it). A decoder that caches series must not cache one whose row has fields.
 - Its `router(...)` over `InstalledPrecompute`: hand samples to
   `try_ingest`, and map `IngestError::Busy` to the protocol's retry reply
   (503), sign violations to a partial-write reply, and a stopped engine to
