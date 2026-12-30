@@ -38,8 +38,8 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 
 ## Integrations
 
-<p align="center">
-Supports
+<p align="left">
+AsapDB supports
 &nbsp;&nbsp;
 <img src="https://cdn.simpleicons.org/prometheus" alt="" height="20" align="absmiddle"> Prometheus
 &nbsp;&nbsp;&nbsp;&nbsp;
