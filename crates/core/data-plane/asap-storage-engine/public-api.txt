@@ -106,6 +106,8 @@ pub fn asap_storage_engine::Snapshot::for_run(&self, core::option::Option<alloc:
 pub fn asap_storage_engine::Snapshot::missing_rows(&self) -> core::option::Option<alloc::string::String>
 pub fn asap_storage_engine::Snapshot::views(&self) -> &alloc::rcs::arc::Arc<asap_storage_engine::ViewStore>
 pub fn asap_storage_engine::Snapshot::watermark_ms(&self) -> core::option::Option<i64>
+pub fn asap_storage_engine::Snapshot::with_raw_read_counts(self, alloc::rcs::arc::Arc<asap_self_instrumentation::RawReadCounts>) -> Self
+pub fn asap_storage_engine::Snapshot::without_label_pushdown(self) -> Self
 impl asap_executor::sources::data_store::DataStore for asap_storage_engine::Snapshot
 pub fn asap_storage_engine::Snapshot::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::data_store::MaterializedViewRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::batch::Batch>, asap_executor::values::error::Error>
 pub fn asap_storage_engine::Snapshot::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::data_store::RawDataRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::batch::Batch>, asap_executor::values::error::Error>

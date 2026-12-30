@@ -114,6 +114,7 @@ asapdb-server --plan plan.json --no-forward
 | `--persist-threads <PERSIST_THREADS>` |  | Threads that write the view files (each the files of every n-th refresh group). Default: a quarter of the cores, from 1 to 4 |
 | `--max-persist-backlog-bytes <MAX_PERSIST_BACKLOG_BYTES>` | `268435456` | Bytes of refreshed windows queued for the persist threads beyond which further windows are counted; refreshes never wait for the disk |
 | `--run-memory-limit-bytes <RUN_MEMORY_LIMIT_BYTES>` | `4294967296` | The most bytes one ingestion or query run may hold |
+| `--no-label-pushdown` | off | Read every series of a raw read's time range, in query and ingestion runs, whatever the Scan's label predicates select (for comparison; the answers are the same) |
 | `--query-time-results-retention-ms <QUERY_TIME_RESULTS_RETENTION_MS>` | `60000` | How long a query-time result is kept behind the watermark |
 | `--query-time-results-max-bytes <QUERY_TIME_RESULTS_MAX_BYTES>` | `1073741824` | The most bytes of query-time results kept |
 | `--no-result-cache` | off | Do not keep final query answers: every request computes every step |
@@ -386,6 +387,7 @@ The options are `asapdb-server`'s ([above](#asapdb-server)).
 | `--persist-threads <PERSIST_THREADS>` |  | Threads that write the view files (each the files of every n-th refresh group). Default: a quarter of the cores, from 1 to 4 |
 | `--max-persist-backlog-bytes <MAX_PERSIST_BACKLOG_BYTES>` | `268435456` | Bytes of refreshed windows queued for the persist threads beyond which further windows are counted; refreshes never wait for the disk |
 | `--run-memory-limit-bytes <RUN_MEMORY_LIMIT_BYTES>` | `4294967296` | The most bytes one ingestion or query run may hold |
+| `--no-label-pushdown` | off | Read every series of a raw read's time range, in query and ingestion runs, whatever the Scan's label predicates select (for comparison; the answers are the same) |
 | `--query-time-results-retention-ms <QUERY_TIME_RESULTS_RETENTION_MS>` | `60000` | How long a query-time result is kept behind the watermark |
 | `--query-time-results-max-bytes <QUERY_TIME_RESULTS_MAX_BYTES>` | `1073741824` | The most bytes of query-time results kept |
 | `--no-result-cache` | off | Do not keep final query answers: every request computes every step |

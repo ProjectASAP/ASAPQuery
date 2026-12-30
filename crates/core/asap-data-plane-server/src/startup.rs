@@ -132,6 +132,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         run_memory_limit_bytes: args.run_memory_limit_bytes,
         query_threads: args.query_threads,
         share_one_evaluation_results: !args.no_shared_results,
+        label_pushdown: !args.no_label_pushdown,
         query_time_results_retention_ms: args.query_time_results_retention_ms,
         query_time_results_max_bytes: args.query_time_results_max_bytes,
         result_cache: !args.no_result_cache,
