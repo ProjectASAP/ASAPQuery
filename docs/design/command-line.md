@@ -159,7 +159,7 @@ the query to another database, or the server refused the query.
 A batch is a file of queries sent to the server in one request:
 
 ```sh
-asapdb query --file <batch file>
+asapdb query --file <batch query file>
 ```
 
 `query` prints one result per query, in the file's order, and reports for each
@@ -319,8 +319,6 @@ A maintainer has chosen each option below.
 - **Chosen: only listed data sources are accepted.** The configuration file then
   shows exactly where data can come from. Accepting every HTTP source, as today,
   was rejected because `data_sources` would not show what the server accepts.
-- **Chosen: the raw store is removed for now.** Copying samples to another
-  database is a separate job from answering queries.
 - **Chosen: forwarding is off by default.** The legacy ASAPQuery engine had the
   same default. Today's default forwards to `localhost:9090`, which the user may
   not run.
@@ -357,15 +355,15 @@ A maintainer has chosen each option below.
 
 ## Open questions
 
-- **What is the format of a batch file?**
+- **What is the format of a batch query file?**
   [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
+- **Where are raw samples stored, and how does AsapDB use an external store?**
+  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide.
 
 ## Required behavior changes
 
 - **Query fallback:** the server forwards queries only when `query_fallback` is
   set. Today, the server forwards to `http://localhost:9090` by default.
-- **Raw store:** the server no longer copies samples to another database.
-  `--raw-store-url` and its two tuning flags are removed.
 - **Data sources:** the server accepts data only from the listed sources. Today,
   the server accepts every HTTP source.
 - **Planning:** the server plans a workload at startup. Today, the server needs a
@@ -404,7 +402,8 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 
 - `--no-forward`: leaving out `query_fallback` has the same effect.
 - `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
-  the raw store is removed.
+  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
+  design of the raw store.
 
 **Top level**
 
