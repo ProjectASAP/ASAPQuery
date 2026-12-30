@@ -14,6 +14,8 @@
 //! values, as exporters' series carry; `NO_LEVELS=1` plans without window
 //! levels, so the long window merges each 1-minute window one by one.
 //! `ONLY=text` requests only the queries containing `text`.
+//! `QUERY_THREADS=N` (default one per core) sets the server's
+//! `--query-threads`, which bounds the threads one aggregate uses.
 //!
 //! `cargo run --release -p asap-data-plane-server --example query_latency_bench -- [WIDE] [LONG] [SCRAPE] [REPEAT]`
 
@@ -125,6 +127,10 @@ async fn main() {
         clock: WallClock::manual(end_ms + 2 * WINDOW_MS),
         no_forward: true,
         result_cache: false,
+        query_threads: std::env::var("QUERY_THREADS")
+            .map_or(EngineOptions::default().query_threads, |threads| {
+                threads.parse().unwrap()
+            }),
         // Every window stays decoded in memory, whatever memory limit the
         // host's cgroup sets: no cold decode is timed.
         view_cache_idle_ms: Some(0),
