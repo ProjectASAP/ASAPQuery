@@ -2291,14 +2291,13 @@ async fn a_once_built_median_over_7_days_is_a_sketch_unless_the_plan_lives_very_
     );
 }
 
-// ── Binary operators and counters built in one-time ingestion runs ──────────
+// ── Binary operators in one-time ingestion runs ─────────────────────────────
 
 /// The answers at [`EVALUATION_MS`] of each `(query, answer)` whose aggregate
 /// over a binary operator is kept from one ingestion run: `query`, every
 /// minute over ingesting counters on a deployment that keeps no raw data, is
-/// planned, installed and run over [`counter_samples`] and
-/// an `errors_total` counting `2 * step` for instance `a` only. Lists each
-/// query that does not plan its `BinaryOp` at ingestion time, does not run,
+/// planned, installed and run over [`counter_samples`] and an `errors_total`
+/// counting `2 * step` for instance `a` only. Lists each query that does not plan its `BinaryOp` at ingestion time, does not run,
 /// or does not answer the one value `answer`.
 async fn one_time_binary_mismatches(queries: &[(&str, f64)]) -> Vec<String> {
     let mut samples = counter_samples();
@@ -2314,7 +2313,7 @@ async fn one_time_binary_mismatches(queries: &[(&str, f64)]) -> Vec<String> {
         raw_data_retained: false,
         // Stage 3 estimates different input rows for a query-time and an
         // ingestion-time state over one `@` range, which a debug assertion
-        // refuses. No plan here selects the query-time state.
+        // refuses, so the query-time states are left out.
         excluded_candidates: vec![CandidateExclusion {
             timing: Some(ExecutionTiming::QueryTime),
             operator: Some(OperatorKind::SummaryAgg),
