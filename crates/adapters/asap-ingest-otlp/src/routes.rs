@@ -148,16 +148,18 @@ pub async fn serve_grpc(
 pub fn decode_samples(
     body: &[u8],
     content_encoding: Option<&str>,
+    builder: &InterningSampleBuilder,
     options: &LabelOptions,
     limits: &Limits,
 ) -> Result<Decoded<RawSample, &'static Series>, crate::OtlpError> {
     thread_local! {
-        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder));
+        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder::default()));
     }
-    DECODER.with(|decoder| {
-        decoder
-            .borrow_mut()
-            .decode(body, content_encoding, options, limits)
+    DECODER.with_borrow_mut(|decoder| {
+        if decoder.builder != *builder {
+            *decoder = Decoder::new(builder.clone());
+        }
+        decoder.decode(body, content_encoding, options, limits)
     })
 }
 
@@ -169,8 +171,14 @@ fn decode(
     content_encoding: Option<&str>,
 ) -> Result<Decoded<RawSample, &'static Series>, (StatusCode, String)> {
     let timer = asap_self_instrumentation::Timer::start();
-    let decoded = decode_samples(body, content_encoding, &state.label_options, &state.limits)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    let decoded = decode_samples(
+        body,
+        content_encoding,
+        state.ingest.sample_builder(),
+        &state.label_options,
+        &state.limits,
+    )
+    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     state.ingest.metrics().otlp_decode.record(timer);
     Ok(decoded)
 }

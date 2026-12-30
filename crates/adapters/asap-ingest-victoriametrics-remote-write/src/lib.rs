@@ -47,6 +47,11 @@ impl<B: SampleBuilder> Decoder<B> {
         }
     }
 
+    /// The builder its cached series are of.
+    pub(crate) fn builder(&self) -> &B {
+        self.remote_write.builder()
+    }
+
     /// The samples of a zstd-compressed Remote Write v1 body, in request
     /// order ([`asap_ingest_prometheus_remote_write::Decoder::decode_uncompressed`]).
     /// Errors: the body is over `max_compressed_bytes`, decompresses to

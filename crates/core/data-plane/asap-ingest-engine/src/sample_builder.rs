@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use asap_storage_engine::{intern_pairs, RawSample, RowFields, Series};
 
+use crate::table_layout::TableLayouts;
+
 /// The caller's series and sample types, which an ingestion adapter's
 /// decoder decodes into: for example, a caller interns each series into its
 /// own series table and builds its own sample type, so no sample is copied.
@@ -35,9 +37,21 @@ pub trait SampleBuilder {
 
 /// Interns each series into the store's series table and builds the
 /// engine's samples, so a request decodes straight into what
-/// [`crate::engine::InstalledPrecompute::try_ingest`] takes. Every label is
-/// its series', so no row has fields.
-pub struct InterningSampleBuilder;
+/// [`crate::engine::InstalledPrecompute::try_ingest`] takes. Every label
+/// names the series but in a table with a layout ([`TableLayouts`]), whose
+/// rows carry the labels outside the series key as fields. Two builders are
+/// equal when their layouts are, so a decoder kept between requests can
+/// tell whether its cached series are a builder's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InterningSampleBuilder {
+    table_layouts: Arc<TableLayouts>,
+}
+
+impl InterningSampleBuilder {
+    pub(crate) fn new(table_layouts: Arc<TableLayouts>) -> Self {
+        Self { table_layouts }
+    }
+}
 
 impl SampleBuilder for InterningSampleBuilder {
     type Series = &'static Series;
@@ -45,7 +59,10 @@ impl SampleBuilder for InterningSampleBuilder {
     type Sample = RawSample;
 
     fn intern(&mut self, labels: &[(&str, &str)]) -> (&'static Series, Option<Arc<RowFields>>) {
-        (intern_pairs(labels), None)
+        match self.table_layouts.split(labels) {
+            None => (intern_pairs(labels), None),
+            Some((key, fields)) => (intern_pairs(&key), RowFields::new(&fields)),
+        }
     }
 
     fn sample(

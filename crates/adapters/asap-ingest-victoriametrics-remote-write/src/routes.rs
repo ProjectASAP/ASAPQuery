@@ -38,20 +38,25 @@ pub fn router(ingest: InstalledPrecompute, limits: Limits) -> Router {
 /// (`Decoder::decode`).
 pub fn decode_samples(
     body: &[u8],
+    builder: &InterningSampleBuilder,
     limits: &Limits,
 ) -> Result<Vec<RawSample>, VictoriaMetricsRemoteWriteError> {
     thread_local! {
-        static DECODER: RefCell<Decoder<InterningSampleBuilder>> =
-            RefCell::new(Decoder::new(InterningSampleBuilder));
+        static DECODER: RefCell<Decoder<InterningSampleBuilder>> = RefCell::new(Decoder::new(InterningSampleBuilder::default()));
     }
-    DECODER.with(|decoder| decoder.borrow_mut().decode(body, limits))
+    DECODER.with_borrow_mut(|decoder| {
+        if decoder.builder() != builder {
+            *decoder = Decoder::new(builder.clone());
+        }
+        decoder.decode(body, limits)
+    })
 }
 
 /// A VictoriaMetrics Remote Write body (the Remote Write protobuf,
 /// zstd-compressed), ingested as `/api/v1/write` ingests a Prometheus one;
 /// 204 once the engine has it.
 async fn import(State(state): State<Arc<ImportState>>, body: Bytes) -> Response {
-    let samples = match decode_samples(&body, &state.limits) {
+    let samples = match decode_samples(&body, state.ingest.sample_builder(), &state.limits) {
         Ok(samples) => samples,
         Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
     };

@@ -8,6 +8,7 @@
 //! byte flips of them, and, with `RW_CORPUS_DIR` set, on a directory of
 //! captured request bodies.
 
+use asap_ingest_engine::InterningSampleBuilder;
 use asap_ingest_prometheus_remote_write::decode_samples;
 use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError};
 
@@ -294,7 +295,11 @@ fn decoded(samples: Result<Vec<asap_storage_engine::RawSample>, RemoteWriteError
 
 /// Decodes `body` with both decoders; panics where they differ.
 fn assert_same(body: &[u8], limits: &Limits) -> Decoded {
-    let new = decoded(decode_samples(body, limits));
+    let new = decoded(decode_samples(
+        body,
+        &InterningSampleBuilder::default(),
+        limits,
+    ));
     let old = decoded(reference::decode_samples(body, limits));
     assert_eq!(new, old, "body {body:02x?}");
     new

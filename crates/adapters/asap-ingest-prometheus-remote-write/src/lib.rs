@@ -108,6 +108,11 @@ impl<B: SampleBuilder> Decoder<B> {
         }
     }
 
+    /// The builder its cached series are of.
+    pub fn builder(&self) -> &B {
+        &self.interner.builder
+    }
+
     /// The samples of a snappy-compressed Remote Write v1 body, in request
     /// order. Stale markers (a special NaN value) are kept, as any other
     /// sample.

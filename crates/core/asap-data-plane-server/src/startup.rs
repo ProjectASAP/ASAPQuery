@@ -16,7 +16,7 @@ use std::time::Duration;
 use anyhow::Context;
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::workload::PlanningWorkload;
-use asap_ingest_engine::{CollectorViewOptions, IngestionOptions, RawMetrics};
+use asap_ingest_engine::{CollectorViewOptions, IngestionOptions, RawMetrics, TableLayouts};
 
 use crate::collector_views_file;
 use crate::engine::EngineOptions;
@@ -99,6 +99,17 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
             None,
         ),
     };
+    let table_layouts = match &args.table_layouts {
+        Some(path) => {
+            let parse = |text: String| TableLayouts::from_json(&text);
+            std::fs::read_to_string(path)
+                .map_err(anyhow::Error::from)
+                .and_then(parse)
+                .with_context(|| format!("--table-layouts {}", path.display()))?
+        }
+        None => TableLayouts::default(),
+    };
+    let table_layouts = Arc::new(table_layouts);
     // Without a collector-views file the flag's names are promoted (a
     // raw-only deployment follows Prometheus' `promote_resource_attributes`).
     let mut otlp_label_options =
@@ -133,6 +144,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
         query_threads: args.query_threads,
         share_one_evaluation_results: !args.no_shared_results,
         label_pushdown: !args.no_label_pushdown,
+        table_layouts: table_layouts.clone(),
         query_time_results_retention_ms: args.query_time_results_retention_ms,
         query_time_results_max_bytes: args.query_time_results_max_bytes,
         result_cache: !args.no_result_cache,
