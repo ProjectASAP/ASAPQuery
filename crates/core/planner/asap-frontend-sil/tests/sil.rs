@@ -3,7 +3,7 @@
 //! free variables only from query outputs and only in constant positions).
 
 use asap_frontend_sil::{parse_intents, FreeVariablePosition, Intent, SilError};
-use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
+use asap_types::accuracy::{AccuracyMetric, AccuracyScope, AccuracyTarget};
 
 /// The contract's two-query drill-down: q1 binds the top hosts, q2 counts
 /// users over them.
@@ -271,6 +271,55 @@ fn rejects_a_duplicate_query_id() {
         )),
         SilError::DuplicateQueryId { .. }
     ));
+}
+
+/// `SCOPE per_value` states the guarantee for each grouped value
+/// separately (no failure probability split over the values);
+/// `SCOPE whole_result` is the default written out. Any other scope, or a
+/// scope on `EXACT` (whose δ is 0 whatever the scope), is a syntax error.
+#[test]
+fn parses_the_accuracy_scope() {
+    let accuracy = |require: &str| {
+        one(&intent(&format!(
+            "q1: SELECT host, count(DISTINCT dst) FROM flows GROUP BY host REQUIRE {require};"
+        )))
+        .queries[0]
+            .accuracy
+            .clone()
+    };
+    let target = AccuracyTarget::max_error(0.05)
+        .failure_probability(0.05)
+        .accuracy_metric(AccuracyMetric::Relative);
+    assert_eq!(
+        accuracy("ERROR rel <= 0.05 DELTA 0.05 SCOPE per_value, LATENCY <= 1000ms"),
+        target.clone().accuracy_scope(AccuracyScope::PerValue)
+    );
+    assert_eq!(
+        accuracy("ERROR rel <= 0.05 DELTA 0.05 scope PER_VALUE"),
+        target.clone().accuracy_scope(AccuracyScope::PerValue)
+    );
+    assert_eq!(
+        accuracy("ERROR rel <= 0.05 DELTA 0.05 SCOPE whole_result"),
+        target
+    );
+    assert_eq!(accuracy("ERROR rel <= 0.05 DELTA 0.05"), target);
+    assert_eq!(
+        accuracy("ERROR rel <= 0.05 SCOPE per_value"),
+        AccuracyTarget::max_error(0.05)
+            .accuracy_metric(AccuracyMetric::Relative)
+            .accuracy_scope(AccuracyScope::PerValue)
+    );
+    for bad in [
+        "ERROR rel <= 0.05 DELTA 0.05 SCOPE per_group",
+        "ERROR rel <= 0.05 DELTA 0.05 SCOPE",
+        "EXACT SCOPE per_value",
+        "ERROR rel <= 0.05 SCOPE per_value DELTA 0.05",
+    ] {
+        let text = intent(&format!(
+            "q1: SELECT host, count(DISTINCT dst) FROM flows GROUP BY host REQUIRE {bad};"
+        ));
+        assert!(matches!(error(&text), SilError::Syntax { .. }), "{bad}");
+    }
 }
 
 /// Durations take ms, s, m and h.

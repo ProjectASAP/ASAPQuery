@@ -30,10 +30,10 @@ use futures::{executor::block_on, TryStreamExt};
 
 const MINUTE_MS: i64 = 60_000;
 /// The evaluation time of every run.
-const EVALUATION_MS: i64 = 1_800_000_000_000;
+pub(super) const EVALUATION_MS: i64 = 1_800_000_000_000;
 
 /// `http(ts, service, user_id: Int64, latency)`.
-fn http_schema() -> Schema {
+pub(super) fn http_schema() -> Schema {
     Schema::with_time_index(
         vec![
             Field::plain("ts", DataType::Timestamp, false),
@@ -247,7 +247,10 @@ fn run_data_plane(plan: &InstallablePlan) -> Vec<Vec<Vec<Value>>> {
 }
 
 /// [`run_data_plane`] over the table rows `rows`.
-fn run_data_plane_over(plan: &InstallablePlan, rows: Vec<Vec<Value>>) -> Vec<Vec<Vec<Value>>> {
+pub(super) fn run_data_plane_over(
+    plan: &InstallablePlan,
+    rows: Vec<Vec<Value>>,
+) -> Vec<Vec<Vec<Value>>> {
     run_data_plane_at(plan, rows, EVALUATION_MS)
 }
 

@@ -15,6 +15,7 @@ mod free_variables_timing;
 mod metricsql_workloads;
 mod reduce_aggregates;
 mod runtime_install;
+mod sil_accuracy_scope;
 mod sil_free_variables;
 mod sil_intents;
 mod sil_named_choices;
