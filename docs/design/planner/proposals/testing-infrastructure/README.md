@@ -408,7 +408,7 @@ D1, D3, D4 and D28; D2's 5 digits and `--summary` remain.
   outside goldens (e.g. behind a debug flag), to match output to logs and
   error messages.
 - **D2 Numbers. Decided: 5 significant digits, compared with a relative
-  tolerance** (revised in ProjectASAP/ASAPPlanner#1354). The printer rounds costs and ε/δ to 5
+  tolerance** (revised in #1262). The printer rounds costs and ε/δ to 5
   significant digits, the precision of AWS cloud prices. The runner parses
   both files and compares numbers with a relative tolerance of about one
   unit in the 5th digit (1e-4), so a value near a rounding boundary does

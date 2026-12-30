@@ -32,7 +32,7 @@ use serde_json::Value;
 const RELATIVE_TOLERANCE: f64 = 1e-4;
 
 /// `case.toml` fields reserved by the design doc whose support has not
-/// landed, with the PR of ProjectASAP/ASAPPlanner#1354 that adds each.
+/// landed, with the PR of #1262 that adds each.
 const NOT_YET_SUPPORTED: &[(&str, &str)] = &[
     ("rule_fires", "PR 5"),
     ("rule_does_not_fire", "PR 5"),

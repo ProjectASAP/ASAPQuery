@@ -736,13 +736,13 @@ fn a_cover_under_an_offset_covers_its_range_that_much_earlier() {
     assert_eq!(coverage(&memo, an_hour_back), coverage(&memo, direct));
 }
 
-/// Known limitation (ProjectASAP/ASAPPlanner#1494): `sum(rate(latency{job="api"}[5m]))` from the
+/// Known limitation (#1265): `sum(rate(latency{job="api"}[5m]))` from the
 /// scan (the matcher below `rate`, never lifted) and from
 /// `sum by (job) (rate(latency[5m]))` filtered to `job = "api"` (the
 /// filter lifted) aggregate the same rows but get different coverages, so
 /// one stored state gets two keys.
 #[test]
-#[ignore = "known limitation: ProjectASAP/ASAPPlanner#1494"]
+#[ignore = "known limitation: #1265"]
 fn known_limitation_1494_coverage_does_not_depend_on_where_the_filter_sits() {
     use asap_memo::test_support::memo_fixtures::aggregate;
     let mut memo = Memo::new(&DataWorkload::default());

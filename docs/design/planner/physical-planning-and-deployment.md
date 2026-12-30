@@ -619,7 +619,7 @@ absolute interval.
 
 Known limitation: the key is only as good as the coverage it carries. A
 coverage depends on where a filter sits, not only on which rows are
-aggregated (ProjectASAP/ASAPPlanner#1494), so one stored state can get two keys.
+aggregated (#1265), so one stored state can get two keys.
 
 ### Input slots and compilation
 

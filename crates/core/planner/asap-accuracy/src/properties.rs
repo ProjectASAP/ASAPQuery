@@ -397,7 +397,7 @@ proptest! {
 
     /// L1: a limit admits itself: the tolerated limit is never tighter
     /// than the limit. NaN meets nothing. Limits are errors and failure
-    /// probabilities, so not negative (ProjectASAP/ASAPPlanner#1495); −0.0 is included.
+    /// probabilities, so not negative (#1266); −0.0 is included.
     #[test]
     fn a_limit_is_never_tightened(limit in edge_f64()) {
         prop_assert!(!within_limit(f64::NAN, limit));
