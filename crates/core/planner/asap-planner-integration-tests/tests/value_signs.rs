@@ -39,6 +39,7 @@ const PROMQL_QUERIES: &[&str] = &[
     "sum by (job) (neg)",
     "avg by (job) (neg)",
     "-sum_over_time(neg[1m])",
+    "sum(neg) / count(neg)",
     // Every other aggregate that keeps its input's sign.
     "min by (job) (max_over_time(neg[1m]))",
     "quantile by (job) (0.5, last_over_time(neg[1m]))",
@@ -77,6 +78,7 @@ const SQL_QUERIES: &[&str] = &[
     "SELECT bytes * -1 AS v FROM flows",
     "SELECT bytes / -2 AS v FROM flows",
     "SELECT CAST(-bytes AS DOUBLE) AS v FROM flows",
+    "SELECT -bytes * loss AS v FROM flows",
     "SELECT CAST(bytes AS DOUBLE) * loss AS v FROM flows",
     // A cast to an integer truncates (-1, 0) to 0.
     "SELECT CAST(loss AS BIGINT) AS v FROM flows",
