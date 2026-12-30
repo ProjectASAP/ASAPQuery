@@ -19,6 +19,19 @@
 //! When the watermark jumps past a view's retention, the windows that would
 //! already be dropped are skipped.
 //!
+//! A group refreshed once over an absolute window `(start, end]`
+//! (`IngestionRefresh::Once`: a fixed range, such as `m[w] @ T` or a SQL
+//! range between two constant bounds) has that one window. It is refreshed
+//! when the watermark reaches `end`, and its rows are kept until the plan is
+//! removed. Late samples have it computed again from the raw samples until
+//! the watermark is the retention margin past `end`; after that they are
+//! dropped, as the raw samples are. It is complete only if no sample of it
+//! can have arrived before the data plane did: a plan whose window starts
+//! before the declared stream start is refused at install; without a
+//! declared start, the window is refreshed only when the group's first
+//! sample is at or before `start`.
+//! Until it is refreshed, its queries are not ready.
+//!
 //! When no sample arrives, the watermark also follows the idle watermark:
 //! event time taken to advance with the wall clock from the newest sample,
 //! so the last windows of a stream that stopped close without a barrier.
@@ -230,10 +243,37 @@ struct RefreshGroupRun {
     scans_raw: bool,
 }
 
+/// The one window of a group refreshed once (`IngestionRefresh::Once`).
+#[derive(Debug, Clone, Copy)]
+struct OnceWindow {
+    start_ms: i64,
+    end_ms: i64,
+    /// It started before the group's first sample, so it is never refreshed.
+    skipped: bool,
+}
+
+impl OnceWindow {
+    /// The end after which the window, closed, still takes late samples: its
+    /// start until the watermark is `margin_ms` past its end, then its end.
+    /// Its rows are kept for the plan's life, but they are answers, not
+    /// states to merge into: a late sample needs its raw samples again, and
+    /// those cannot be kept as long.
+    fn kept_after_ms(&self, watermark_ms: Option<i64>, margin_ms: i64) -> i64 {
+        let past = watermark_ms.is_some_and(|w| w.saturating_sub(self.end_ms) >= margin_ms);
+        if self.skipped || past {
+            self.end_ms
+        } else {
+            self.start_ms
+        }
+    }
+}
+
 /// One refresh group's windows.
 struct RefreshGroup {
     width_ms: i64,
     phase_ms: i64,
+    /// `Some` when it is refreshed once: it closes this window and no other.
+    once: Option<OnceWindow>,
     /// Its windows are computed again from the raw samples when late
     /// samples come, so it keeps them for its views' retention.
     recomputes: bool,
@@ -279,6 +319,13 @@ impl RefreshGroup {
     /// The end of the group's window holding `timestamp_ms`.
     fn window_end(&self, timestamp_ms: i64) -> i64 {
         window_end(timestamp_ms - self.phase_ms, self.width_ms) + self.phase_ms
+    }
+
+    /// Whether it is refreshed once and has closed or skipped its window:
+    /// it closes no other.
+    fn finished(&self) -> bool {
+        self.refreshed_through
+            .is_some_and(|through| self.once.is_some_and(|once| through >= once.end_ms))
     }
 }
 
@@ -373,12 +420,33 @@ impl Ingestion {
                     clocks.len()
                 ))
             };
-            let window = match group.refresh {
-                IngestionRefresh::Periodic(window) => window,
-                IngestionRefresh::Once(_) => {
-                    return Err(IngestionError::Unsupported(format!(
-                        "views {ids:?} are refreshed once over an absolute window"
-                    )))
+            // A group refreshed once over `(start, end]` is the window
+            // ending at `end` on the grid of its width.
+            let (width_ms, phase_ms, once) = match group.refresh {
+                IngestionRefresh::Periodic(window) => {
+                    (millis(window.width_ms), millis(window.phase_ms), None)
+                }
+                IngestionRefresh::Once(window) => {
+                    if let Some(stream_start) =
+                        options.stream_start_ms.filter(|&s| window.start_ms < s)
+                    {
+                        return Err(IngestionError::Unsupported(format!(
+                            "views {ids:?} are refreshed once over ({}, {}], which starts \
+                             before the stream ({stream_start}): its earlier samples never \
+                             reach the data plane",
+                            window.start_ms, window.end_ms
+                        )));
+                    }
+                    let width_ms = millis(window.width_ms());
+                    if width_ms == 0 {
+                        return Err(refused("is refreshed once over an empty window".into()));
+                    }
+                    let once = OnceWindow {
+                        start_ms: window.start_ms,
+                        end_ms: window.end_ms,
+                        skipped: false,
+                    };
+                    (width_ms, window.end_ms.rem_euclid(width_ms), Some(once))
                 }
                 IngestionRefresh::NoWindow => {
                     return Err(IngestionError::Unsupported(format!(
@@ -484,11 +552,13 @@ impl Ingestion {
                 .map(|view| with_retention_margin(view, margin_ms))
                 .collect::<Result<Vec<_>, _>>()?;
             let retention_ms = views.iter().map(kept_ms).max().unwrap_or(0);
-            let recomputes = ids.iter().any(|&id| {
-                compiled
-                    .output_schema(id as u64)
-                    .is_ok_and(|schema| needs_consecutive_samples(&schema))
-            });
+            // A group refreshed once stores answers, which do not merge.
+            let recomputes = once.is_some()
+                || ids.iter().any(|&id| {
+                    compiled
+                        .output_schema(id as u64)
+                        .is_ok_and(|schema| needs_consecutive_samples(&schema))
+                });
             // What the planner checked before building a task as samples
             // arrive, or splitting it by series, checked again on the
             // compiled plan: a disagreement refuses the plan.
@@ -496,6 +566,7 @@ impl Ingestion {
                 let why = match () {
                     _ if !read.is_empty() => Some("reads other tasks' views"),
                     _ if task.one_window_at_a_time => Some("runs one window at a time"),
+                    _ if once.is_some() => Some("is refreshed once"),
                     _ if recomputes => Some("is order-sensitive, computed again on late data"),
                     _ => None,
                 };
@@ -521,16 +592,17 @@ impl Ingestion {
             runs.push(RefreshGroupRun {
                 views,
                 compiled,
-                width_ms: millis(window.width_ms),
-                phase_ms: millis(window.phase_ms),
+                width_ms,
+                phase_ms,
                 reads: read.iter().copied().collect(),
                 readers: Vec::new(),
                 recomputes,
                 scans_raw: !metrics.is_empty(),
             });
             clocks.push(RefreshGroup {
-                width_ms: millis(window.width_ms),
-                phase_ms: millis(window.phase_ms),
+                width_ms,
+                phase_ms,
+                once,
                 recomputes,
                 metrics,
                 reads: task.waits_for.clone(),
@@ -618,9 +690,14 @@ impl Ingestion {
         }
         let mut needed: Vec<i64> = ingestion.groups.iter().map(|g| g.retention_ms).collect();
         for reader in (0..runs.len()).rev().filter(|&g| computed_again[g]) {
+            // A group refreshed once is computed again only this soon after
+            // its window, though its rows are kept for the plan's life.
+            let again_ms = match ingestion.groups[reader].once {
+                Some(_) => millis(ingestion.options.view_retention_margin_ms),
+                None => needed[reader],
+            };
             for &read in &graph.reads[reader] {
-                needed[read] =
-                    needed[read].max(needed[reader].saturating_add(runs[reader].width_ms));
+                needed[read] = needed[read].max(again_ms.saturating_add(runs[reader].width_ms));
             }
         }
         for (group, run) in runs.iter_mut().enumerate() {
@@ -779,7 +856,7 @@ impl Ingestion {
     /// count first.
     pub(crate) fn idle_closes_at(&self, now_monotonic_ms: i64) -> bool {
         let idle = self.idle_watermark_at(now_monotonic_ms);
-        self.groups.iter().any(|group| {
+        self.groups.iter().filter(|g| !g.finished()).any(|group| {
             let idle = if group.collector {
                 self.collector_idle_at(group, now_monotonic_ms)
             } else {
@@ -919,12 +996,20 @@ impl Ingestion {
     /// their windows ending after their longest retention back from its
     /// newest closed one, and the groups reading them (transitively) keep
     /// theirs, which the change reaches though the group's own window is
-    /// gone.
+    /// gone. A group refreshed once: [`OnceWindow::kept_after_ms`].
     pub(crate) fn kept_windows(&self) -> KeptWindows {
+        let watermark = self.watermark_ms();
+        let margin_ms = millis(self.options.view_retention_margin_ms);
         let mut kept: Vec<Option<i64>> = self
             .groups
             .iter()
-            .map(|g| Some(g.refreshed_through?.saturating_sub(g.retention_ms)))
+            .map(|g| {
+                let through = g.refreshed_through?;
+                Some(match g.once {
+                    Some(once) => once.kept_after_ms(watermark, margin_ms),
+                    None => through.saturating_sub(g.retention_ms),
+                })
+            })
             .collect();
         // Readers come after the groups they read.
         for reader in (0..self.groups.len()).rev() {
@@ -1010,6 +1095,20 @@ impl Ingestion {
                 continue;
             }
             let group = &mut self.groups[index];
+            if let Some(once) = group.once.as_mut() {
+                // Complete when it starts at or after the declared stream
+                // start (checked at install) or this first sample.
+                once.skipped =
+                    self.options.stream_start_ms.is_none() && timestamp_ms > once.start_ms;
+                group.refreshed_through = Some(if once.skipped {
+                    self.stats.windows_skipped_first += 1;
+                    once.end_ms
+                } else {
+                    once.start_ms
+                });
+                self.align_to_collector_reads(index);
+                continue;
+            }
             let first_end = group.window_end(timestamp_ms);
             group.refreshed_through = Some(match self.options.stream_start_ms {
                 // The window holding the stream start: nothing arrives
@@ -1050,15 +1149,31 @@ impl Ingestion {
             .enumerate()
             .filter(|(index, g)| !self.is_push(*index) && g.metrics.contains(metric))
         {
-            // A group not started yet needs every sample.
-            let needed_after = if group.recomputes && for_recompute {
-                group
-                    .refreshed_through
-                    .and(kept.after_ms(index))
-                    .map(|kept_after| kept_after.saturating_sub(group.width_ms))
-            } else {
-                group.refreshed_through
-            };
+            // A group not started yet needs every sample; one refreshed
+            // once, those of its window, until it is closed (or takes no
+            // more late samples). None ahead of the watermark is evicted.
+            let needed_after =
+                if let (Some(once), Some(through)) = (group.once, group.refreshed_through) {
+                    let done_with = if for_recompute {
+                        kept.after_ms(index).unwrap_or(once.start_ms)
+                    } else {
+                        through
+                    };
+                    self.watermark_ms().map(|watermark| {
+                        if done_with < once.end_ms {
+                            watermark.min(once.start_ms)
+                        } else {
+                            watermark
+                        }
+                    })
+                } else if group.recomputes && for_recompute {
+                    group
+                        .refreshed_through
+                        .and(kept.after_ms(index))
+                        .map(|kept_after| kept_after.saturating_sub(group.width_ms))
+                } else {
+                    group.refreshed_through
+                };
             if !lower(needed_after) {
                 return None;
             }
@@ -1176,13 +1291,17 @@ impl Ingestion {
             .iter()
             .zip(&closes_through)
             .map(|(group, through)| match through {
-                Some(through) => {
+                // A window refreshed once is never dropped.
+                Some(through) if group.once.is_none() => {
                     group.window_end(through.saturating_sub(group.retention_ms)) - group.width_ms
                 }
-                None => i64::MIN,
+                _ => i64::MIN,
             })
             .collect();
         for reader in (0..self.groups.len()).rev() {
+            if self.groups[reader].finished() {
+                continue;
+            }
             if expired[reader] == i64::MIN {
                 // A reader that closes nothing yet keeps every window it
                 // reads.
@@ -1216,6 +1335,9 @@ impl Ingestion {
                 }
             }
             let group = &mut self.groups[index];
+            if let Some(once) = group.once {
+                closes_through = closes_through.map(|through| through.min(once.end_ms));
+            }
             let (Some(mut through), Some(closes_through)) =
                 (group.refreshed_through, closes_through)
             else {
@@ -2386,5 +2508,106 @@ mod tests {
             ingestion.raw_data_retention_ms,
             HashMap::from([("data".to_string(), None)])
         );
+    }
+
+    /// The ingestion of `query` over `data` with no raw data retained, which
+    /// must plan one group refreshed once over `(60 s, 120 s]`, its stream
+    /// declared to start at 0.
+    fn refreshed_once(query: &str) -> Ingestion {
+        let plan = one_query_plan(query, false);
+        let groups = plan.ingestion_refresh_groups().unwrap();
+        let once = |group: &IngestionRefreshGroup| {
+            matches!(group.refresh, IngestionRefresh::Once(window)
+                if (window.start_ms, window.end_ms) == (60_000, 120_000))
+        };
+        assert!(groups.iter().all(once), "{groups:?}");
+        let (ingestion, _) = Ingestion::new(
+            &plan.dag,
+            &plan.materialized_views().unwrap(),
+            groups,
+            &asap_planner::plan_parallelism(&plan, &Default::default())
+                .unwrap()
+                .ingest
+                .tasks,
+            IngestionOptions {
+                allowed_lateness_ms: 0,
+                stream_start_ms: Some(0),
+                ..IngestionOptions::default()
+            },
+            Limits { max_bytes: 1 << 30 },
+            &CollectorViewOptions::default(),
+        )
+        .unwrap();
+        ingestion
+    }
+
+    /// Routes a sample of `data` at each second of `seconds`, and takes in
+    /// what was routed with the clock at the newest: what was routed, and
+    /// the ends of the windows that closed.
+    fn sample_seconds(
+        ingestion: &mut Ingestion,
+        seconds: impl Iterator<Item = i64>,
+    ) -> (Routed, Vec<i64>) {
+        let labels = asap_storage_engine::intern_pairs(&[("__name__", "data")]);
+        let samples: Vec<RawSample> = seconds
+            .map(|s| RawSample {
+                labels,
+                timestamp_ms: s * 1_000,
+                value: 1.0,
+            })
+            .collect();
+        let now_ms = samples.last().expect("a sample").timestamp_ms;
+        let routed = ingestion.routing().route(samples, now_ms);
+        ingestion.observe(&routed.first_seen);
+        ingestion.advance_clock(now_ms);
+        ingestion.advance_newest_sample(routed.newest_ms);
+        ingestion.sample_arrived(ClockReading {
+            wall_ms: now_ms,
+            monotonic_ms: now_ms,
+        });
+        let closed = ingestion.close().iter().map(|w| w.end_ms).collect();
+        (routed, closed)
+    }
+
+    /// The raw-sample cutoff of `data`: at most the watermark, 1 ms before the
+    /// newest sample.
+    fn cutoff_ms(ingestion: &Ingestion) -> Option<i64> {
+        ingestion.routing().cutoffs["data"]
+    }
+
+    /// A group refreshed once keeps the raw samples of its window, and takes
+    /// late ones, until the watermark is the retention margin past its end:
+    /// none before the window, and none after. Samples before the window
+    /// are not late, so the watermark follows them. It closes its window
+    /// once, and an idle stream does not close it again.
+    #[test]
+    fn a_group_refreshed_once_keeps_raw_samples_until_the_margin_past_its_end() {
+        let mut ingestion = refreshed_once("sum_over_time(data[1m] @ 120)");
+        assert_eq!(ingestion.options.view_retention_margin_ms, 60_000);
+        let (routed, closed) = sample_seconds(&mut ingestion, 1..=30);
+        assert_eq!((routed.stats.samples_accepted, closed.len()), (30, 0));
+        let (routed, _) = sample_seconds(&mut ingestion, 31..=40);
+        assert_eq!(routed.stats.samples_accepted, 10);
+        assert!(routed.late.is_empty(), "{:?}", routed.late);
+        assert_eq!(cutoff_ms(&ingestion), Some(39_999));
+
+        let (_, closed) = sample_seconds(&mut ingestion, 41..=119);
+        assert!(closed.is_empty(), "{closed:?}");
+        assert_eq!(cutoff_ms(&ingestion), Some(60_000));
+
+        let (_, closed) = sample_seconds(&mut ingestion, 120..=180);
+        assert_eq!(closed, [120_000]);
+        assert_eq!(cutoff_ms(&ingestion), Some(60_000));
+        let (routed, _) = sample_seconds(&mut ingestion, [50, 100, 181].into_iter());
+        let late: Vec<i64> = routed.late.iter().map(|(_, s)| s.timestamp_ms).collect();
+        assert_eq!(late, [100_000]);
+        assert_eq!(cutoff_ms(&ingestion), Some(180_999));
+
+        let (routed, closed) = sample_seconds(&mut ingestion, [100, 1_000].into_iter());
+        assert!(routed.late.is_empty(), "{:?}", routed.late);
+        assert_eq!(routed.stats.samples_dropped_late, 1);
+        assert!(closed.is_empty(), "{closed:?}");
+        assert_eq!(cutoff_ms(&ingestion), Some(999_999));
+        assert!(!ingestion.idle_closes_at(10_000_000));
     }
 }

@@ -77,6 +77,12 @@ asapdb-server --plan plan.json --ingest-file data.csv \
   time after that plus 1 s. A sample for a closed window is late: within
   its views' retention it is merged into the stored window, beyond it it
   is dropped.
+- A query over a fixed range (PromQL `m[w] @ T`, or SQL between two constant
+  times) that is planned as a stored view has one window, kept until the
+  plan is removed. A late sample in it is added only until later samples are
+  `--view-retention-margin-ms` (default 60 s) past the range's end; after
+  that it is dropped. The plan is refused at install when the range starts
+  before `--stream-start-ms`.
 - The first window of each refresh group may have started before the
   server did, so it is skipped, unless `--stream-start-ms` says where the
   stream starts.

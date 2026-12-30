@@ -762,7 +762,8 @@ absolute `@ <t>` (PromQL `m[w] @ T`, or a SQL range between two constant
 time bounds) has no periodic refresh window: its window `(start, end]` is
 fixed. It is refreshed once (`IngestionRefresh::Once`): one ingestion run
 over exactly that window, once ingestion has sealed its end, whose state is
-never refreshed again and is kept until the plan is removed
+kept until the plan is removed (a runtime may run it again for late rows
+while it still holds the window's raw rows)
 (`ViewRetention::UntilPlanRemoved`; its JSON has `retention_ms: null`, and a
 runtime ignores the node's `retention_ms`, the one output Stage 3 costs).
 Every evaluation reads that one state,
