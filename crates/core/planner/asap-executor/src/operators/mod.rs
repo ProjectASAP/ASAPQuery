@@ -1,5 +1,4 @@
 //! Native physical operators. Each module owns its constructors and execution.
-mod aligned_binary;
 use crate::plan::{Boundedness, Emission, PhysicalOperator, PlanProperties};
 use crate::{
     runtime::{Cooperative, Input, OutputStream, Reservation, RunContext},
@@ -84,11 +83,6 @@ enum Kind {
     VectorBinary {
         operator: crate::expressions::binary::BinaryOperator,
         return_bool: bool,
-    },
-    AlignedBinary {
-        keys: Vec<(usize, usize)>,
-        values: (usize, usize),
-        operator: crate::expressions::binary::BinaryOperator,
     },
     RangeWindow {
         intent: Box<planner_types::ir::operator::AggIntent>,
@@ -521,7 +515,6 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
         matches!(
             self.kind,
             Kind::Sort { .. }
-                | Kind::AlignedBinary { .. }
                 | Kind::VectorBinary { .. }
                 | Kind::RangeWindow { .. }
                 | Kind::HistogramQuantile
@@ -583,7 +576,6 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
             Kind::VectorToScalar { .. } => "VectorToScalar",
             Kind::Absent { .. } => "Absent",
             Kind::VectorBinary { .. } => "VectorBinary",
-            Kind::AlignedBinary { .. } => "AlignedBinary",
             Kind::RangeWindow { .. } => "RangeWindow",
             Kind::HistogramQuantile => "HistogramQuantile",
             Kind::SeriesWindow { .. } => "SeriesWindow",
@@ -649,7 +641,6 @@ impl PhysicalOperator<Batch, SchemaRef> for Operator {
             | Kind::VectorToScalar { .. }
             | Kind::Absent { .. } => source::execute(self, inputs, context),
             Kind::VectorBinary { .. } => vector_binary::execute(self, inputs, context),
-            Kind::AlignedBinary { .. } => aligned_binary::execute(self, inputs, context),
             Kind::RangeWindow { .. } | Kind::HistogramQuantile => {
                 vector_window::execute(self, inputs, context)
             }
