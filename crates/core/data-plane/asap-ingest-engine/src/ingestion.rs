@@ -56,7 +56,6 @@ use asap_executor::planner::ir::operator::parallel_execution::{
 use asap_executor::planner::ir::schema::needs_consecutive_samples;
 use asap_executor::planner::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView, MaterializedViewRefresh,
-    ViewRetention,
 };
 use asap_executor::planner::plan::parallelism_plan::{BuildTiming, DataParallelism, IngestTask};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
