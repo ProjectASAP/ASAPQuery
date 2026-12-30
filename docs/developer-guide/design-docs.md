@@ -18,6 +18,7 @@ the top.
 | [Collector sketch ingest](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/collector-sketch-ingest.md) | Proposal (its header); `--collector-views` implements its core | Views built by the collector and ingested over OTLP |
 | [Planner design docs](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/planner/README.md) | Mixed (each says) | The planner's concepts, architecture, decisions and proposals |
 | [Identifying stored views](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/stored-view-identity.md) | Proposal | One id per stored view (a hash of its sub-DAG) and one way to look it up, also after a replan |
+| [Command line](https://github.com/ProjectASAP/AsapDB/blob/main/docs/rfcs/1042-command-line.md) | Accepted | One `asapdb` command, a configuration file, and planning at server startup |
 | [Data plane and demo plan](https://github.com/ProjectASAP/AsapDB/blob/main/docs/design/demo-plan.md) | Plan | Ties the three component designs together for the single-server demo |
 
 ## How to propose a design
