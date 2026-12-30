@@ -1,48 +1,120 @@
 <div align="center">
 
-<img src=".github/assets/asapdb-mark.svg" alt="AsapDB logo" width="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/asapdb-logo-dark.png">
+  <img src=".github/assets/asapdb-logo-light.png" alt="AsapDB" width="420">
+</picture>
 
-# AsapDB
+<h3>Redesigning the database for the agentic era</h3>
 
-**Redesigning the database for the agentic era**
+AsapDB intelligently uses data summaries to answer queries from agents.
+
+[Website](https://projectasap.github.io/)&nbsp; • &nbsp;
+[User guide](docs/user-guide/index.md)&nbsp; • &nbsp;
+[Developer guide](docs/developer-guide/index.md)&nbsp; • &nbsp;
+[CLI reference](docs/cli-reference/index.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/mvp-ci.yml?branch=main&label=CI)](https://github.com/ProjectASAP/AsapDB/actions/workflows/mvp-ci.yml)
 [![Public API](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/public-api.yml?branch=main&label=public%20API)](https://github.com/ProjectASAP/AsapDB/actions/workflows/public-api.yml)
 [![Planner snapshots](https://img.shields.io/github/actions/workflow/status/ProjectASAP/AsapDB/corpus-snapshots.yml?branch=main&label=planner%20snapshots)](https://github.com/ProjectASAP/AsapDB/actions/workflows/corpus-snapshots.yml)
 [![License: MIT](https://img.shields.io/github/license/ProjectASAP/AsapDB)](LICENSE)
 
-[Quickstart](docs/user-guide/getting-started/quickstart.md) ·
-[User guide](docs/user-guide/index.md) ·
-[Developer guide](docs/developer-guide/index.md) ·
-[Website](https://projectasap.github.io/)
+---
+
+[![Get started](https://img.shields.io/badge/Get%20started%20%E2%86%92-4f2fd0?style=for-the-badge)](#getting-started)
 
 </div>
 
-AsapDB intelligently uses data summaries to answer queries from agents.
-AsapDB delivers:
+## Key Benefits
 
-- 100x latency reduction for various complex aggregate queries such as quantiles
-- Lower CPU and memory usage during querying
-- Ease-of-use with your existing tech stack
+<table>
+<tr>
+<td width="33%" align="center" valign="top"><h3>Fast</h3>100x latency reduction for various complex aggregate queries such as quantiles</td>
+<td width="33%" align="center" valign="top"><h3>Light</h3>Lower CPU and memory usage during querying</td>
+<td width="33%" align="center" valign="top"><h3>Drop-in</h3>Ease-of-use with your existing tech stack</td>
+</tr>
+</table>
 
-<p align="center">
-Works with
+
+## Integrations
+
+<p align="left">
+AsapDB supports
 &nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/prometheus/818b98" alt="" height="20" align="absmiddle"> Prometheus
+<img src="https://cdn.simpleicons.org/prometheus" alt="" height="20" align="absmiddle"> Prometheus
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/opentelemetry/818b98" alt="" height="20" align="absmiddle"> OpenTelemetry
+<img src="https://raw.githubusercontent.com/cncf/artwork/main/projects/opentelemetry/icon/color/opentelemetry-icon-color.svg" alt="" height="20" align="absmiddle"> OpenTelemetry
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/victoriametrics/818b98" alt="" height="20" align="absmiddle"> VictoriaMetrics
+<img src="https://cdn.simpleicons.org/victoriametrics/621773/B86BD0" alt="" height="20" align="absmiddle"> VictoriaMetrics
 &nbsp;&nbsp;&nbsp;&nbsp;
-<img src="https://cdn.simpleicons.org/clickhouse/818b98" alt="" height="20" align="absmiddle"> ClickHouse
+<img src="https://cdn.simpleicons.org/clickhouse" alt="" height="20" align="absmiddle"> ClickHouse
 </p>
 
-## Quick start
+## Getting Started
 
-Follow the [quickstart](docs/user-guide/getting-started/quickstart.md) to run
-AsapDB on your laptop, or the
-[drop-in quickstart](docs/user-guide/getting-started/drop-in-quickstart.md)
-to put it in front of your own Prometheus and Grafana.
+### Choose your deployment mode
+
+AsapDB supports two deployment modes. In the diagrams, blue arrows are the
+ingestion path and purple arrows are the query path.
+
+#### Standalone
+
+Use AsapDB as your database. Send it data, specify your query workload, and let
+AsapDB maintain the summaries needed to answer your queries.
+
+```mermaid
+flowchart LR
+    S[Data sources] -->|Ingest| A[AsapDB]
+    C[Applications and dashboards] -->|Query| A
+    style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 0 stroke:#1d9bf0,stroke-width:2px
+    linkStyle 1 stroke:#9333ea,stroke-width:2px
+```
+
+[Get started with standalone deployment →](docs/user-guide/getting-started/quickstart.md)
+
+#### Drop-in
+
+Keep your existing database. AsapDB sits in front of it, accelerates supported
+queries, and forwards other queries to the underlying database.
+
+```mermaid
+flowchart LR
+    S[Data sources] -->|Ingest| A[AsapDB]
+    C[Applications and dashboards] -->|Query| A
+    A <-->|Connect| D[(Existing database)]
+    style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 0 stroke:#1d9bf0,stroke-width:2px
+    linkStyle 1 stroke:#9333ea,stroke-width:2px
+```
+
+[Get started with drop-in deployment →](docs/user-guide/getting-started/drop-in-quickstart.md)
+
+## How It Works
+
+AsapDB automatically determines what information to maintain based on your query
+workload.
+
+```mermaid
+flowchart LR
+    W["Your workload<br/>queries + accuracy"] --> P[Query planner]
+    P -->|Selects, sizes, shares| S[("Data summaries")]
+    D[New data] -->|Updates incrementally| S
+    Q[Query] --> S
+    S --> R[Fast answer]
+    style P fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    style S fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 2 stroke:#1d9bf0,stroke-width:2px
+    linkStyle 3,4 stroke:#9333ea,stroke-width:2px
+```
+
+1. **Specify your workload.** Provide the SQL or PromQL queries you want to
+   accelerate and their accuracy requirements.
+2. **AsapDB plans and maintains summaries.** The query planner automatically
+   selects, sizes, and shares data summaries across queries. As new data arrives,
+   AsapDB incrementally updates these summaries.
+3. **Query as usual.** AsapDB answers queries directly from the maintained
+   summaries, avoiding expensive scans of raw data.
 
 ## Documentation
 
@@ -59,24 +131,22 @@ to put it in front of your own Prometheus and Grafana.
 
 Bug reports, questions and pull requests are welcome:
 [open an issue](https://github.com/ProjectASAP/AsapDB/issues) or start with
-[build and test](docs/developer-guide/build-and-test.md). Before you push:
+[build and test](docs/developer-guide/build-and-test.md).
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-ulimit -n 65536   # the end-to-end tests open more files than the common default of 1024
-cargo test --workspace --locked
-scripts/public-api.sh   # needs a one-time scripts/public-api.sh --install
-```
+## Contact Us
 
-After an intended API change, `scripts/public-api.sh --update` rewrites the
-snapshots. The CI checks outside cargo are in
-[scripts/ci/README.md](scripts/ci/README.md).
+- **Questions and bug reports:** [open an issue](https://github.com/ProjectASAP/AsapDB/issues)
+- **Collaboration:** [contact@projectasap.dev](mailto:contact@projectasap.dev)
+- **Project website:** [projectasap.github.io](https://projectasap.github.io/)
 
 ## About
 
 AsapDB is part of [ProjectASAP](https://projectasap.github.io/), a research
 project at Carnegie Mellon University and the University of Maryland.
-Contact us at [contact@projectasap.dev](mailto:contact@projectasap.dev).
+
+<!-- PLACEHOLDER: replace this line with the ProjectASAP, CMU and UMD logos. -->
+<p align="center">
+<b>ProjectASAP</b>&nbsp; • &nbsp;<b>Carnegie Mellon University</b>&nbsp; • &nbsp;<b>University of Maryland</b>
+</p>
 
 AsapDB is released under the [MIT License](LICENSE).
