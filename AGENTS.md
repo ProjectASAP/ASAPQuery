@@ -23,8 +23,6 @@
 - Choose a document's audience before writing it: user, developer, or
   designer/architect/researcher. Do not mix implementation details into user
   documentation.
-- Write issues, pull requests, and docs so that a reader who never saw the
-  conversation between the agent and the person can understand them.
 - Add focused unit and end-to-end coverage in proportion to the behavior being
   changed. Give each new test a short statement of the behavior it verifies.
 - Define acceptance behavior before implementation when practical. For
@@ -34,14 +32,11 @@
 - For correctness fixes, first establish a regression test that fails for the
   original behavior, then confirm it passes after the fix.
 - Commit at incremental logical boundaries when commits are requested.
-- Keep pull-request descriptions top-down and concise, in these sections:
-  **Summary**, **Review guide**, **Behavior: before → after** (one end-to-end
-  example), **Interfaces** (diff blocks, or "None"), **Algorithm changes**,
-  **Decisions and open questions**, **Verification**, and **Follow-ups**. Omit
-  a section that does not apply, except **Interfaces**. The
-  `asap-pr-authoring` skill in
-  [agent-standards](https://github.com/ProjectASAP/agent-standards/tree/main/skills)
-  says how to fill in each one; the skills are not in this repository.
+- Keep pull-request descriptions top-down and concise, in the sections of the
+  `asap-pr-authoring` skill: **Summary**, **Review guide**, **Behavior: before
+  → after** (one end-to-end example), **Interfaces** (diff blocks, or "None"),
+  **Algorithm changes** (or "None"), **Decisions and open questions**,
+  **Verification**, and **Follow-ups**.
 - Agents must not complete fields reserved for human judgment, approval, or
   attestation.
 - Do not create, push, or publish commits or pull requests unless the user has
