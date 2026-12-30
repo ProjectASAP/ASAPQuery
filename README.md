@@ -54,7 +54,8 @@ AsapDB supports
 
 ### Choose your deployment mode
 
-AsapDB supports two deployment modes.
+AsapDB supports two deployment modes. In the diagrams, blue arrows are data and
+orange arrows are queries.
 
 #### Standalone
 
@@ -66,6 +67,8 @@ flowchart LR
     S[Data sources] -->|Ingest| A[AsapDB]
     C[Applications and dashboards] -->|Query| A
     style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 0 stroke:#2a78d6,stroke-width:2px
+    linkStyle 1 stroke:#eb6834,stroke-width:2px
 ```
 
 [Get started with standalone deployment →](docs/user-guide/getting-started/quickstart.md)
@@ -77,10 +80,13 @@ queries, and forwards other queries to the underlying database.
 
 ```mermaid
 flowchart LR
-    S[Data sources] -->|Ingest| A[AsapDB]
-    C[Applications and dashboards] -->|Query| A
-    A -->|Fallback| D[(Existing database)]
+    C[Applications and dashboards] -->|Query| A[AsapDB]
+    A -->|Query fallback| D[(Existing database)]
+    S[Data sources] -->|Data| D
+    S -->|Data copy| A
     style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 0,1 stroke:#eb6834,stroke-width:2px
+    linkStyle 2,3 stroke:#2a78d6,stroke-width:2px
 ```
 
 [Get started with drop-in deployment →](docs/user-guide/getting-started/drop-in-quickstart.md)
