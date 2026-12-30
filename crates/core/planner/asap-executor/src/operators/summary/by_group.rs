@@ -38,31 +38,31 @@ const MIN_ROWS_PER_PIECE: usize = 1 << 8;
 /// Folds `input` into the groups of its columns `groups`. When `splittable`
 /// (no two groups share state) and the run's aggregates may use several
 /// threads ([`RunContext::with_aggregate_threads`]), a large input is split
-/// by group.
+/// by group. `new` makes the states of one of so many parts.
 pub(super) async fn fold_by_group<G: OpenGroups>(
     mut input: Input<'_, Batch>,
     groups: &[usize],
     splittable: bool,
     context: &RunContext,
-    new: impl Fn() -> Result<G, Error>,
+    new: impl Fn(usize) -> Result<G, Error>,
 ) -> Result<G, Error> {
-    let mut work = Cooperative::new(context);
-    let mut states = new()?;
+    let mut wave = Vec::new();
     if let (true, false, Some((threads, slot))) =
         (splittable, groups.is_empty(), context.aggregate_threads())
     {
-        let wave = next_wave(&mut input, context).await?;
+        wave = next_wave(&mut input, context).await?;
         let parts = part_count(&wave).min(threads);
         if parts > 1 {
-            let mut all = vec![states];
-            for _ in 1..parts {
-                all.push(new()?);
-            }
-            return fold_in_parts(input, wave, groups, (threads, slot), context, all).await;
+            let parts = (0..parts)
+                .map(|_| new(parts))
+                .collect::<Result<_, Error>>()?;
+            return fold_in_parts(input, wave, groups, (threads, slot), context, parts).await;
         }
-        for batch in wave {
-            fold_batch(&mut states, &batch, &mut work).await?;
-        }
+    }
+    let mut work = Cooperative::new(context);
+    let mut states = new(1)?;
+    for batch in wave {
+        fold_batch(&mut states, &batch, &mut work).await?;
     }
     while let Some(batch) = input.next().await {
         fold_batch(&mut states, &*batch?, &mut work).await?;
