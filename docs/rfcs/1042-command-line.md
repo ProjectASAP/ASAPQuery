@@ -146,21 +146,27 @@ asapdb plan --from-plan plan.json \
   --collector-capabilities caps.json --collector-views views.json
 ```
 
-`plan --calibrate` measures this machine's costs instead of planning. It takes no
-workload, and writes the cost file that `--cost-inputs` already accepts:
+`plan --cost-inputs` takes a file with the cost of each executor operator, which
+the planner uses to compare plans. `plan --calibrate` generates that file:
 
 ```sh
+# Run the executor's operators, measure their costs, and write them:
 asapdb plan --calibrate costs.json
+
+# Plan a workload with the measured costs:
 asapdb plan --workload workload.json --cost-inputs costs.json -o plan.json
 ```
 
-The planner chooses the plan with the lowest predicted cost. Without a cost file,
-the planner uses times that were measured on a reference machine. `--calibrate`
-measures how long each operation of the executor takes on the machine it runs on.
-It also lists the operations it did not measure, because a file with gaps can
-make the planner choose a worse plan. `serve` reads the same file through the
-`planning.cost_inputs` setting.
-[#1170](https://github.com/ProjectASAP/AsapDB/issues/1170) tracks the work.
+For example, the file says how much CPU time a scan needs per row, how much a
+merge needs per stored state, and how much memory one state takes.
+`--calibrate` takes no workload and makes no plan.
+
+Calibration is optional: without `--cost-inputs`, the planner uses built-in costs
+that were measured on a reference machine. On another machine, the operators'
+costs can change by different amounts, and then another plan can be the cheapest.
+The quickstart therefore does not need this step, but the user guide must
+describe it. [#1170](https://github.com/ProjectASAP/AsapDB/issues/1170) tracks
+the work.
 
 #### `asapdb explain`: show how a plan runs
 
@@ -411,9 +417,9 @@ A maintainer has chosen each option below.
   engine did, would tie the server's start to another system.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
-- **Chosen: calibration is `asapdb plan --calibrate <file>`.** Only the planner
-  uses the measured costs. A separate `asapdb calibrate` command was rejected for
-  that reason, and `asapdb plan calibrate` to avoid a positional argument.
+- **Chosen: calibration is `asapdb plan --calibrate <file>`.** Its only result is
+  an input of `asapdb plan`, so a separate `asapdb calibrate` command was
+  rejected. `asapdb plan calibrate` was rejected to avoid a positional argument.
 - **Chosen: old names get no aliases.** Aliases would keep two sets of names in
   the docs and tests.
 - **Chosen: `plan` accepts `--config`.** Accepting only a workload was rejected
