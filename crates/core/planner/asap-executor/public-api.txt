@@ -629,27 +629,31 @@ pub asap_executor::summary_kernels::exact::ExactEvaluation::offset_ms: i64
 pub asap_executor::summary_kernels::exact::ExactEvaluation::statistic: asap_types::summary_type::parameters::ExactKind
 pub mod asap_executor::summary_kernels::hll_registers
 pub enum asap_executor::summary_kernels::hll_registers::HllRegisters
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P11(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P12(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P13(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P14(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P15(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P16(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P17(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P18(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P4(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P5(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P6(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
-pub asap_executor::summary_kernels::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P11(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P12(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P13(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P14(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P15(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P16(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P17(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P18(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P4(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P5(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P6(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
+pub asap_executor::summary_kernels::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
 impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::dense_registers(&self) -> core::option::Option<&[u8]>
 pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::from_asapv1(u8, &[u8]) -> core::result::Result<Self, alloc::string::String>
+pub fn asap_executor::summary_kernels::HllRegisters::is_sparse(&self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::memory_bytes(&self) -> usize
 pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
 pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
 pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::to_asapv1(&self) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_registers::HllRegistersP10
 pub asap_executor::summary_kernels::hll_registers::HllRegistersP10::registers: alloc::boxed::Box<[u8; 1024]>
@@ -1104,27 +1108,31 @@ pub fn &'a asap_executor::summary_kernels::hll_registers::HllRegistersP9::into_i
 pub mod asap_executor::summary_kernels::hll_sketch
 pub mod asap_executor::summary_kernels::hll_sketch::hll_registers
 pub enum asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P11(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P12(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P13(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P14(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P15(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P16(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P17(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P18(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P4(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P5(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P6(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
-pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P11(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P12(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P13(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P14(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P15(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P16(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P17(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P18(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P4(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P5(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P6(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
+pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
 impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::dense_registers(&self) -> core::option::Option<&[u8]>
 pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::from_asapv1(u8, &[u8]) -> core::result::Result<Self, alloc::string::String>
+pub fn asap_executor::summary_kernels::HllRegisters::is_sparse(&self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::memory_bytes(&self) -> usize
 pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
 pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
 pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::to_asapv1(&self) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegistersP10
 pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegistersP10::registers: alloc::boxed::Box<[u8; 1024]>
@@ -1577,34 +1585,37 @@ pub type &'a asap_executor::summary_kernels::hll_registers::HllRegistersP9::Into
 pub type &'a asap_executor::summary_kernels::hll_registers::HllRegistersP9::Item = &'a u8
 pub fn &'a asap_executor::summary_kernels::hll_registers::HllRegistersP9::into_iter(self) -> Self::IntoIter
 pub enum asap_executor::summary_kernels::hll_sketch::HllRegisters
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P11(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P12(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P13(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P14(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P15(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P16(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P17(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P18(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P4(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P5(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P6(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
-pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P10(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P11(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P12(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P13(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P14(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P15(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P16(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P17(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P18(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P4(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P5(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P6(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P7(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P8(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
+pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P9(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
 impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::dense_registers(&self) -> core::option::Option<&[u8]>
 pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::from_asapv1(u8, &[u8]) -> core::result::Result<Self, alloc::string::String>
+pub fn asap_executor::summary_kernels::HllRegisters::is_sparse(&self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::memory_bytes(&self) -> usize
 pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
 pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
 pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::to_asapv1(&self) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_sketch::HllSketchAccumulator
 impl asap_executor::summary_kernels::HllSketchAccumulator
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::clear(&mut self)
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::new(u8) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::registers(&self) -> &[u8]
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::HllRegisters
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update(&mut self, &[u8])
@@ -1976,27 +1987,31 @@ impl core::fmt::Debug for asap_executor::summary_kernels::weighted_frequency::We
 pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn asap_executor::summary_kernels::weighted_frequency::check_shape(asap_executor::summary_kernels::weighted_frequency::FrequencyAlgorithm, usize, usize) -> core::result::Result<(), asap_executor::Error>
 pub enum asap_executor::summary_kernels::HllRegisters
-pub asap_executor::summary_kernels::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
-pub asap_executor::summary_kernels::HllRegisters::P11(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
-pub asap_executor::summary_kernels::HllRegisters::P12(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
-pub asap_executor::summary_kernels::HllRegisters::P13(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
-pub asap_executor::summary_kernels::HllRegisters::P14(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
-pub asap_executor::summary_kernels::HllRegisters::P15(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
-pub asap_executor::summary_kernels::HllRegisters::P16(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
-pub asap_executor::summary_kernels::HllRegisters::P17(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
-pub asap_executor::summary_kernels::HllRegisters::P18(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
-pub asap_executor::summary_kernels::HllRegisters::P4(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
-pub asap_executor::summary_kernels::HllRegisters::P5(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
-pub asap_executor::summary_kernels::HllRegisters::P6(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
-pub asap_executor::summary_kernels::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
-pub asap_executor::summary_kernels::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
-pub asap_executor::summary_kernels::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
+pub asap_executor::summary_kernels::HllRegisters::P10(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
+pub asap_executor::summary_kernels::HllRegisters::P11(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP11>)
+pub asap_executor::summary_kernels::HllRegisters::P12(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP12>)
+pub asap_executor::summary_kernels::HllRegisters::P13(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP13>)
+pub asap_executor::summary_kernels::HllRegisters::P14(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP14>)
+pub asap_executor::summary_kernels::HllRegisters::P15(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP15>)
+pub asap_executor::summary_kernels::HllRegisters::P16(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP16>)
+pub asap_executor::summary_kernels::HllRegisters::P17(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP17>)
+pub asap_executor::summary_kernels::HllRegisters::P18(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP18>)
+pub asap_executor::summary_kernels::HllRegisters::P4(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP4>)
+pub asap_executor::summary_kernels::HllRegisters::P5(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP5>)
+pub asap_executor::summary_kernels::HllRegisters::P6(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP6>)
+pub asap_executor::summary_kernels::HllRegisters::P7(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
+pub asap_executor::summary_kernels::HllRegisters::P8(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
+pub asap_executor::summary_kernels::HllRegisters::P9(asap_sketchlib::sketches::hll::sparse::HyperLogLogSparse<asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
 impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::dense_registers(&self) -> core::option::Option<&[u8]>
 pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::from_asapv1(u8, &[u8]) -> core::result::Result<Self, alloc::string::String>
+pub fn asap_executor::summary_kernels::HllRegisters::is_sparse(&self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::memory_bytes(&self) -> usize
 pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
 pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
 pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::to_asapv1(&self) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::CountMinSketchAccumulator
 impl asap_executor::summary_kernels::CountMinSketchAccumulator
@@ -2054,7 +2069,6 @@ impl asap_executor::summary_kernels::HllSketchAccumulator
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::clear(&mut self)
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::new(u8) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::registers(&self) -> &[u8]
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::HllRegisters
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update(&mut self, &[u8])
