@@ -9,7 +9,9 @@
 //! evaluations: its lifetime is `AcrossEvaluations`, at ingestion time or
 //! at query time, and it carries its `retention_ms`. A node materialized for
 //! `OneEvaluation` is not a view: its output is discarded after one
-//! evaluation.
+//! evaluation. A runtime that shares such a node among the query runs of
+//! one evaluation binds it as the slot
+//! [`MaterializedView::one_evaluation_result`].
 //!
 //! ## The time-indexed store
 //!
@@ -82,7 +84,7 @@ use thiserror::Error;
 use super::physical_asap_dag::{PhysicalASAPDAGValidationError, PhysicalASAPNodeId, ViewCoverage};
 use super::time_window::{self, AbsoluteWindow, TimeIndexedPlan, TimeWindow};
 use crate::ir::operator::arguments::Source;
-use crate::plan::EvaluationGrid;
+use crate::plan::{EvaluationGrid, LogicalProperties};
 
 /// One materialized view of a DAG: what its stored state is, what it is
 /// refreshed from, when, and for how long it is retained.
@@ -140,6 +142,44 @@ impl MaterializedView {
     /// What it computes and which rows went in.
     pub fn coverage(&self) -> &ViewCoverage {
         &self.coverage
+    }
+
+    /// The view with its rows kept `margin_ms` longer than its retention,
+    /// for a runtime that answers evaluations slightly behind the newest
+    /// one. A view kept until the plan is removed stays so.
+    pub fn with_retention_extended_by(mut self, margin_ms: u64) -> Self {
+        self.retention_ms = self
+            .retention_ms
+            .map(|retention_ms| retention_ms.saturating_add(margin_ms));
+        self
+    }
+
+    /// The view slot a runtime binds a query-time `OneEvaluation` node of
+    /// plan `plan_id` as, when several query runs of one evaluation read
+    /// it: refreshed on first read, kept for that evaluation only
+    /// (`retention_ms` 0), reading no view, with a state key and coverage
+    /// that name only that node.
+    pub fn one_evaluation_result(plan_id: &str, node_id: PhysicalASAPNodeId) -> Self {
+        let definition_id = format!("one-evaluation-result-{node_id}");
+        MaterializedView {
+            node_id,
+            plan_id: plan_id.to_owned(),
+            view_state_key: ViewStateKey {
+                definition_id: definition_id.clone(),
+                state_format_version: STATE_FORMAT_VERSION,
+                window: None,
+                logical_properties: LogicalProperties::of_parameters(None),
+            },
+            refresh: MaterializedViewRefresh::OnFirstRead,
+            coverage: ViewCoverage {
+                definition_id,
+                selection: Vec::new(),
+            },
+            inputs: MaterializedViewInputs {
+                materialized_views: Vec::new(),
+            },
+            retention_ms: Some(0),
+        }
     }
 }
 

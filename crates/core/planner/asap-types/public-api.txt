@@ -2007,10 +2007,12 @@ pub asap_types::plan::materialized_view::MaterializedView::inputs: asap_types::p
 pub asap_types::plan::materialized_view::MaterializedView::node_id: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
 impl asap_types::plan::materialized_view::MaterializedView
 pub fn asap_types::plan::materialized_view::MaterializedView::coverage(&self) -> &asap_types::plan::physical_asap_dag::ViewCoverage
+pub fn asap_types::plan::materialized_view::MaterializedView::one_evaluation_result(&str, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> Self
 pub fn asap_types::plan::materialized_view::MaterializedView::plan_id(&self) -> &str
 pub fn asap_types::plan::materialized_view::MaterializedView::refresh(&self) -> asap_types::plan::materialized_view::MaterializedViewRefresh
 pub fn asap_types::plan::materialized_view::MaterializedView::retention(&self) -> asap_types::plan::materialized_view::ViewRetention
 pub fn asap_types::plan::materialized_view::MaterializedView::view_state_key(&self) -> &asap_types::plan::materialized_view::ViewStateKey
+pub fn asap_types::plan::materialized_view::MaterializedView::with_retention_extended_by(self, u64) -> Self
 pub struct asap_types::plan::materialized_view::MaterializedViewInputs
 pub asap_types::plan::materialized_view::MaterializedViewInputs::materialized_views: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
 pub struct asap_types::plan::materialized_view::RawDataRetention

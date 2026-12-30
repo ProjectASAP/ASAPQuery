@@ -34,7 +34,7 @@ use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::schema::{Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
+use asap_executor::planner::plan::materialized_view::MaterializedView;
 use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
 use asap_executor::planner::plan::physical_asap_dag::{
     shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPNodeId, QueryRun,
@@ -204,7 +204,7 @@ impl CompiledQueries {
         if !shared.is_empty() {
             let plan_id = dag.plan_id();
             for &node in &shared {
-                slots.push(query_time_slot(&plan_id, node)?);
+                slots.push(MaterializedView::one_evaluation_result(&plan_id, node));
             }
         }
         let mut compiled: BTreeMap<PhysicalASAPNodeId, Result<Run, String>> = BTreeMap::new();
@@ -628,24 +628,6 @@ fn scans_below(
         );
     }
     false
-}
-
-/// The view slot a shared node is bound as: its whole output at the run's
-/// evaluation time, refreshed on first read and kept for that evaluation;
-/// a view of plan `plan_id` (`PhysicalASAPDAG::plan_id`) whose state key
-/// names only that node.
-fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<MaterializedView> {
-    Ok(serde_json::from_value(serde_json::json!({
-        "node_id": node,
-        "refresh": "on_first_read",
-        "plan_id": plan_id,
-        "view_state_key": {"definition_id": format!("query-time-result-{node}"),
-            "state_format_version": STATE_FORMAT_VERSION, "window": null,
-            "logical_properties": {"parameters": null}},
-        "coverage": {"definition_id": format!("query-time-result-{node}"), "selection": []},
-        "inputs": {"materialized_views": []},
-        "retention_ms": 0,
-    }))?)
 }
 
 /// The batches of `compiled`'s one root in a query run at `time_ms`.

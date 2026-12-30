@@ -481,8 +481,8 @@ impl Ingestion {
             let views = group
                 .views
                 .iter()
-                .map(|view| with_retention_margin(view, margin_ms))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|view| view.clone().with_retention_extended_by(margin_ms))
+                .collect::<Vec<_>>();
             let retention_ms = views.iter().map(kept_ms).max().unwrap_or(0);
             let recomputes = ids.iter().any(|&id| {
                 compiled
@@ -632,9 +632,9 @@ impl Ingestion {
                 .iter()
                 .map(|view| {
                     let extra = needed[group].saturating_sub(kept_ms(view));
-                    with_retention_margin(view, extra.max(0) as u64)
+                    view.clone().with_retention_extended_by(extra.max(0) as u64)
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect();
             ingestion.groups[group].retention_ms = needed[group];
         }
         Ok((
@@ -2162,25 +2162,6 @@ impl<'a> DagIndex<'a> {
             self.below(views, &stop).iter().map(|id| self.nodes[id]),
         )
     }
-}
-
-/// `view` with its `retention_ms` extended by `margin_ms`, for the store
-/// to keep its rows that much longer. The retention is not settable on a
-/// `MaterializedView`, so the copy goes through its plan-file form. A view
-/// kept until the plan is removed stays so.
-fn with_retention_margin(
-    view: &MaterializedView,
-    margin_ms: u64,
-) -> Result<MaterializedView, IngestionError> {
-    let ViewRetention::BackFromNewestEvaluationMs(retention_ms) = view.retention() else {
-        return Ok(view.clone());
-    };
-    let error = |e: serde_json::Error| {
-        IngestionError::Unsupported(format!("materialized view {}: {e}", view.node_id))
-    };
-    let mut value = serde_json::to_value(view).map_err(error)?;
-    value["retention_ms"] = retention_ms.saturating_add(margin_ms).into();
-    serde_json::from_value(value).map_err(error)
 }
 
 /// `groups`' views as the parallelism plan's `tasks` run them: one group
