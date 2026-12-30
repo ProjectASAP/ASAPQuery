@@ -413,8 +413,7 @@ A maintainer has chosen each option below.
   `serve --help` as long as today.
 - **Chosen: calibration is `asapdb plan --calibrate <file>`.** Only the planner
   uses the measured costs. A separate `asapdb calibrate` command was rejected for
-  that reason, and `asapdb plan calibrate` because AsapDB avoids positional
-  arguments.
+  that reason, and `asapdb plan calibrate` to avoid a positional argument.
 - **Chosen: old names get no aliases.** Aliases would keep two sets of names in
   the docs and tests.
 - **Chosen: `plan` accepts `--config`.** Accepting only a workload was rejected
