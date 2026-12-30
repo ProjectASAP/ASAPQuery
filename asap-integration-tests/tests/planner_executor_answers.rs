@@ -1355,7 +1355,7 @@ async fn late_samples_count_from_a_view_and_from_a_raw_scan() {
 /// neither, so the view's sum does not count it twice.
 #[tokio::test]
 async fn a_late_sample_reaches_a_raw_scan_and_a_view_of_its_metric_once() {
-    let (latest, sum) = ("max by (job) (m)", "sum by (job) (sum_over_time(m[10m]))");
+    let (latest, sum) = ("max by (job) (m)", "sum by (job) (sum_over_time(m[30m]))");
     let mut workload = serde_json::to_value(gauge_m_workload(latest)).unwrap();
     let queries = workload["query_workload"]["repeating_queries"]
         .as_array_mut()
@@ -1364,30 +1364,29 @@ async fn a_late_sample_reaches_a_raw_scan_and_a_view_of_its_metric_once() {
     second["query"] = sum.into();
     queries.push(second);
     let plan = raw_scan_plan(&serde_json::from_value(workload).unwrap());
-    let raw_metrics = plan.dag.raw_data_retention().unwrap();
-    let views = plan.dag.materialized_views().unwrap();
-    assert!(
-        !raw_metrics.is_empty() && !views.is_empty(),
-        "{} raw, {} views",
-        raw_metrics.iter().count(),
-        views.len()
+    // The sum's window comes from views, so only the 15 s lookback of the
+    // latest sample is kept raw.
+    assert_eq!(
+        plan.dag.raw_data_retention().unwrap()[0].lookback_ms(),
+        Some(15_000)
     );
+    assert!(!plan.dag.materialized_views().unwrap().is_empty());
     let sample = |before_ms: i64, value: f64| Point {
         labels: labels(&[("__name__", "m"), ("job", "a"), ("instance", "i1")]),
         timestamp_ms: EVALUATION_MS - before_ms,
         value,
     };
-    // 40 samples of 1 in the ten minutes before T.
-    let points: Vec<Point> = (0..80).map(|i| sample(5_000 + i * 15_000, 1.0)).collect();
+    // 120 samples of 1 in the 30 minutes before T.
+    let points: Vec<Point> = (0..160).map(|i| sample(5_000 + i * 15_000, 1.0)).collect();
     let (app, state) = run(&plan, &points).await;
     let job_a = |value: f64| vec![(labels(&[("job", "a")]), value)];
     assert_eq!(answer(&app, latest).await, job_a(1.0));
-    assert_eq!(answer(&app, sum).await, job_a(40.0));
+    assert_eq!(answer(&app, sum).await, job_a(120.0));
     for _ in 0..2 {
         write_points(&app, &state, &[sample(2_000, 20.0)]).await;
         common::barrier(&app, EVALUATION_MS).await;
         assert_eq!(answer(&app, latest).await, job_a(20.0));
-        assert_eq!(answer(&app, sum).await, job_a(60.0));
+        assert_eq!(answer(&app, sum).await, job_a(140.0));
     }
     assert_eq!(state.engine.stats().samples_duplicate, 1);
 }
