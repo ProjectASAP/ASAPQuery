@@ -232,11 +232,6 @@ DOC_PATHS_ELSEWHERE = {
     # Other repositories' files, named with their repository.
     "docs/api/api_univmon.md": "asap_sketchlib's docs",
     "docs/query-catalog.md": "ProjectASAP/ASAPWorkloads",
-    # The planner concepts doc that comments in asap-stage3-plan-selection,
-    # asap-cost and asap-types cite was never added to either repository;
-    # the comments are listed for a follow-up that writes it or repoints
-    # them.
-    "docs/design/planner/concepts/memo-groups-properties-requirements.md": "missing (follow-up)",
 }
 # Source files whose docs/ paths are made-up test inputs, not references.
 DOC_PATHS_AS_TEST_INPUTS = (
