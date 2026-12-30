@@ -46,15 +46,89 @@ fn l2_failure_probability_is_the_binomial_tail() {
     assert!(l2_failure_probability(4) > l2_failure_probability(3));
 }
 
-/// The executor builds at most 20 rows, the rows a UnivMon state
-/// encodes, so a 21-row UnivMon certifies nothing even though its hashes
-/// fit the budget (21 · (5 + 1) = 126 ≤ 128 at 32 columns).
+/// Rows past one 128-bit key hash stay independent (sketchlib hashes each
+/// block of rows under its own seed), so 21 rows of 2,367 columns
+/// (21 · (12 + 1) = 273 bits) certify; past 64 rows (`UNIVMON_MAX_ROWS`,
+/// the rows a state encodes) nothing does.
 #[test]
-fn univmon_past_twenty_rows_is_not_hash_independent() {
-    assert!(hash_independent(20, 32, 1));
-    assert!(!hash_independent(21, 32, 1));
-    assert!(l2(&univmon(1, 20, 32, 1)).is_some());
-    assert!(l2(&univmon(1, 21, 32, 1)).is_none());
+fn univmon_rows_past_one_key_hash_are_independent_up_to_the_encoded_rows() {
+    assert!(hash_independent(21, 2_367, 1));
+    assert!(hash_independent(21, 5_630_630, 19));
+    assert!(hash_independent(64, 32, 1));
+    assert!(!hash_independent(65, 32, 1));
+    assert!(l2(&univmon(1, 21, 2_367, 1)).is_some());
+    assert!(l2(&univmon(1, 65, 32, 1)).is_none());
+}
+
+/// The L2 failure probability of a shape.
+fn l2_delta(params: &SketchParams) -> f64 {
+    l2(params)
+        .expect("certified")
+        .spec
+        .failure_probability
+        .evaluate()
+        .expect("constant")
+}
+
+/// The listed row counts each lower δ, at the same error (the columns set
+/// it): 5 rows give 8.6e-3, 21 rows 1.4e-6.
+#[test]
+fn l2_failure_probability_falls_with_the_listed_rows() {
+    let deltas: Vec<f64> = [5, 9, 13, 17, 21]
+        .into_iter()
+        .map(|rows| l2_delta(&univmon(1, rows, 2_367, 1)))
+        .collect();
+    assert!(
+        deltas.windows(2).all(|pair| pair[1] < pair[0]),
+        "{deltas:?}"
+    );
+    assert!((deltas[0] - 0.00856).abs() < 1e-6, "{deltas:?}");
+    assert!(deltas[4] < 1.4e-6, "{deltas:?}");
+    let errors: Vec<f64> = [5, 21]
+        .into_iter()
+        .map(|rows| {
+            l2(&univmon(1, rows, 2_367, 1))
+                .unwrap()
+                .spec
+                .error
+                .evaluate()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(errors[0], errors[1]);
+}
+
+/// A whole-result δ = 0.01 over 1,000 groups needs 1e-5 per group. The
+/// listed UnivMon shapes certify L2 within 5 % at that δ, the smallest at
+/// 21 rows of 2,367 columns (about 400 KB); the total stays exact.
+#[test]
+fn listed_univmon_certifies_l2_per_group_over_a_thousand_groups() {
+    use asap_types::summary_type::{parameter_list, SketchAlgorithm};
+    let per_group = 0.01 / 1_000.0;
+    let certified: Vec<&SketchParams> = parameter_list(SketchAlgorithm::UnivMon)
+        .iter()
+        .filter(|params| {
+            l2(params).is_some_and(|guarantee| {
+                super::super::holds_at_failure_probability(&guarantee, per_group)
+                    && guarantee.spec.error.evaluate().is_some_and(|e| e <= 0.05)
+            })
+        })
+        .collect();
+    let smallest = certified
+        .iter()
+        .min_by_key(|params| match params {
+            SketchParams::UnivMon {
+                sketch_rows,
+                sketch_cols,
+                layers,
+                ..
+            } => u64::from(*sketch_rows) * u64::from(*sketch_cols) * u64::from(*layers),
+            _ => u64::MAX,
+        })
+        .expect("a listed UnivMon certifies L2 at 1e-5 per group");
+    assert_eq!(**smallest, univmon(1, 21, 2_367, 1));
+    let total = guarantee(smallest, StatisticKind::Total).unwrap();
+    assert_eq!(total.spec.failure_probability.evaluate(), Some(0.0));
 }
 
 /// The total stays exact; entropy stays uncertified.

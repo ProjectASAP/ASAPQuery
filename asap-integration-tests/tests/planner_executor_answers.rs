@@ -1453,3 +1453,78 @@ async fn measured_hll_answers_distinct_counts_within_the_target() {
         assert!(error <= 0.05, "exact {exact}, answered {answered}");
     }
 }
+
+/// The L2 norm of the frequencies of each series' values over 5 minutes,
+/// `sqrt(sum of count^2)`, within relative 0.05 at failure probability 0.01
+/// over all 1,000 declared series together (1e-5 each), without raw samples.
+/// The plan keeps UnivMon windows of 21 rows by 2,367 columns, and answers
+/// series of even and of skewed values within 5% of the exact norm.
+#[tokio::test(flavor = "multi_thread")]
+async fn univmon_answers_the_l2_norm_over_a_thousand_groups_within_the_target() {
+    const QUERY: &str = "l2_over_time(codes[5m])";
+    let workload: PlanningWorkload = serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": QUERY,
+            "demand": {"fixed_interval_at": {"interval": 60000, "evaluation_phase": 0}},
+            "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.01,
+                "accuracy_metric": "relative", "accuracy_scope": "whole_result"}},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {
+            "arrival": {"ingesting": {"rows_per_second": 50000.0}},
+            "sources": {"codes": {"series_count": 1000, "metric_type": "gauge",
+                "sample_interval": 20}},
+        },
+    }))
+    .unwrap();
+    let plan = plan_workload(&workload, &common::inputs(false)).unwrap().0;
+    let univmon: Vec<(u32, u32)> = plan
+        .dag
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.parameters {
+            Some(SketchParams::UnivMon {
+                sketch_rows,
+                sketch_cols,
+                ..
+            }) => Some((*sketch_rows, *sketch_cols)),
+            _ => None,
+        })
+        .collect();
+    assert!(!univmon.is_empty());
+    assert!(univmon.iter().all(|shape| *shape == (21, 2_367)));
+
+    // The value of the `i`-th sample of each series.
+    let series: [(&str, fn(i64) -> i64); 3] = [
+        ("ten_values", |i| i % 10),
+        ("five_thousand_values", |i| i % 5_000),
+        ("half_one_value", |i| if i % 2 == 0 { 0 } else { i % 3_000 }),
+    ];
+    let mut points = Vec::new();
+    let mut exact = BTreeMap::new();
+    for (name, value) in series {
+        let labels = labels(&[("__name__", "codes"), ("service", name)]);
+        let mut counts: BTreeMap<i64, u64> = BTreeMap::new();
+        // 6 minutes at 50 samples a second; the last 15,000 are in the range.
+        for i in 0..18_000 {
+            if i >= 3_000 {
+                *counts.entry(value(i)).or_default() += 1;
+            }
+            points.push(Point {
+                labels: labels.clone(),
+                timestamp_ms: EVALUATION_MS - 360_000 + 10 + i * 20,
+                value: value(i) as f64,
+            });
+        }
+        let squares: u64 = counts.values().map(|count| count * count).sum();
+        exact.insert(name.to_string(), (squares as f64).sqrt());
+    }
+    let (app, _state) = run(&plan, &points).await;
+    let answers = answer(&app, QUERY).await;
+    assert_eq!(answers.len(), exact.len());
+    for (labels, answered) in answers {
+        let exact = exact[&labels["service"]];
+        println!("{} exact {exact:.1} answered {answered:.1}", labels["service"]);
+        assert!((answered - exact).abs() <= 0.05 * exact, "{labels:?}");
+    }
+}

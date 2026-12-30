@@ -11,7 +11,11 @@
 //! - entropy has no certified bound.
 //!
 //! Every bound assumes the key hash is uniformly random and the shape keeps
-//! the hashes independent (`hash_independent`). Terminal-mode states
+//! the rows independent (`hash_independent`): `asap_sketchlib` slices one
+//! 128-bit key hash into disjoint column and sign fields for as many rows
+//! as fit, and draws another hash (another seed) for each further block of
+//! rows, so the row count is not capped by one hash and the failure
+//! probability falls exponentially in the rows. Terminal-mode states
 //! (OctoSketch aggregators fed promoted deltas) are not covered: the
 //! executor rejects them.
 use super::*;
@@ -48,13 +52,14 @@ pub(super) fn guarantee(params: &SketchParams, kind: StatisticKind) -> Option<Ac
     }
 }
 
-/// Whether the executor builds this shape, with independent hashes: at
-/// most `UNIVMON_MAX_LAYERS` (the library's) layers and `MATRIX_MAX_ROWS` (20) rows, the rows a
-/// UnivMon state encodes, and `rows · (⌈log2 cols⌉ + 1) ≤ 128`
+/// Whether the executor builds this shape, with independent rows: at
+/// most `UNIVMON_MAX_LAYERS` (the library's) layers and `UNIVMON_MAX_ROWS`
+/// (64) rows, the rows a UnivMon state encodes
 /// ([`asap_sketchlib::UnivMon::check_shape`]; the heap size is not part of
-/// the hash rules).
+/// the hash rules). Every row is an independent draw whatever the columns:
+/// rows past one 128-bit key hash hash again under their own seed.
 fn hash_independent(rows: u32, cols: u32, layers: u8) -> bool {
-    rows as usize <= asap_sketchlib::MATRIX_MAX_ROWS
+    rows as usize <= asap_sketchlib::sketch_framework::univmon::UNIVMON_MAX_ROWS
         && asap_sketchlib::UnivMon::check_shape(
             1,
             rows as usize,
@@ -77,7 +82,7 @@ fn l2_relative_error(cols: u32) -> Option<f64> {
 
 /// `P(c_i = c_j)` for two keys in a row of a UnivMon layer of `cols`
 /// columns. `asap_sketchlib` takes a UnivMon column as a `⌈log2 cols⌉`-bit
-/// slice of one 128-bit hash modulo `cols` ([`hash_independent`]): uniform
+/// slice of a 128-bit key hash modulo `cols` ([`hash_independent`]): uniform
 /// for a power of two, and otherwise at most `9/(8 cols)` (the slice values
 /// past `cols` fold onto the low columns; the worst case,
 /// `cols = ¾ · 2^⌈log2 cols⌉`, doubles a third of them). A standalone
