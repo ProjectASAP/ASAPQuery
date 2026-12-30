@@ -1723,12 +1723,14 @@ fn fixed_range_plan() -> (InstallablePlan, i64, i64) {
 }
 
 /// `plan` installed with no forwarding and no allowed lateness, its stream
-/// declared to start at `stream_start_ms`.
-fn install_fixed_range(
+/// declared to start at `stream_start_ms`, its views kept in `view_dir`.
+fn install_fixed_range_in(
     plan: &InstallablePlan,
     stream_start_ms: Option<i64>,
+    view_dir: Option<std::path::PathBuf>,
 ) -> Result<Router, String> {
     let options = EngineOptions {
+        view_dir,
         clock: WallClock::stopped(),
         no_forward: true,
         ingestion: IngestionOptions {
@@ -1745,6 +1747,14 @@ fn install_fixed_range(
     )
     .map(|state| router(Arc::new(state)))
     .map_err(|error| format!("{error:#}"))
+}
+
+/// [`install_fixed_range_in`] with the views in memory only.
+fn install_fixed_range(
+    plan: &InstallablePlan,
+    stream_start_ms: Option<i64>,
+) -> Result<Router, String> {
+    install_fixed_range_in(plan, stream_start_ms, None)
 }
 
 /// Writes the `points` in `(after_ms, through_ms]`, one series a sample.
@@ -1844,6 +1854,57 @@ async fn a_fixed_range_is_built_once_and_answered_without_raw_data() {
             same_sql_rows(&after_late, &expected, 1e-9),
             "late, {passed_ms} ms past: {after_late:?} vs {expected:?}"
         );
+    }
+}
+
+/// A fixed range built before a restart answers alike after it, and is not
+/// built again from the samples that come after the restart, though some
+/// are in the range. A restart before the range is built leaves it not
+/// ready: the samples before the restart are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_keeps_a_fixed_range_and_never_builds_it_from_part_of_its_samples() {
+    let (plan, start_ms, end_ms) = fixed_range_plan();
+    let stream_start_ms = EVALUATION_MS - 600_000;
+    let points = sql_points(stream_start_ms, 600);
+    let query = &plan.query_texts[0];
+    let restart_ms = start_ms + 10_000;
+    for built in [true, false] {
+        let dir =
+            std::env::temp_dir().join(format!("asap-fixed-range-{built}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install =
+            || install_fixed_range_in(&plan, Some(stream_start_ms), Some(dir.clone())).unwrap();
+        let app = install();
+        let through_ms = if built { end_ms } else { restart_ms };
+        write_between(&app, &points, stream_start_ms, through_ms).await;
+        common::barrier(&app, through_ms).await;
+        drop(app);
+
+        let app = install();
+        for resent_from_ms in [None, Some(restart_ms)] {
+            if let Some(from_ms) = resent_from_ms {
+                write_between(&app, &points, from_ms, end_ms + 10_000).await;
+                common::barrier(&app, end_ms + 10_000).await;
+            }
+            let answer = served_sql(&app, query).await;
+            if built {
+                let answer = sorted(answer.unwrap());
+                let expected = sums_between(&points, start_ms, end_ms);
+                assert!(
+                    same_sql_rows(&answer, &expected, 1e-9),
+                    "{resent_from_ms:?}: {answer:?} vs {expected:?}"
+                );
+            } else {
+                assert!(
+                    answer
+                        .as_ref()
+                        .is_err_and(|reason| reason.contains("does not cover the query")),
+                    "{resent_from_ms:?}: {answer:?}"
+                );
+            }
+        }
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
