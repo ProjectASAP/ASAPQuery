@@ -252,7 +252,8 @@ const COMPRESSED_SAMPLES_PER_SERIES: usize = 120;
 /// Consecutive closed panes' samples kept only for windows computed again
 /// from raw samples (late samples of an order-sensitive view): one XOR chunk
 /// per series over all its panes ([`crate::xor_chunk`]), decoded when read.
-/// No columnar pane ends within its span (its first to its last pane end).
+/// No columnar pane ends within its span (its first to its last pane end),
+/// and no other block's span overlaps it.
 #[derive(Debug)]
 struct CompressedBlock {
     /// Its panes' ends, oldest first.
@@ -727,6 +728,16 @@ impl RawData {
             // Not sealed in time order yet: compressed once it is.
             if metric.unsorted.contains_key(&end) {
                 break;
+            }
+            // A compressed block between two panes: a block of both would
+            // span it, and a read stopping at it would miss them. The panes
+            // before it stay columnar until they fill a block themselves.
+            if block
+                .last()
+                .is_some_and(|(last, _)| metric.compressed.range(*last..end).next().is_some())
+            {
+                block.clear();
+                samples = 0;
             }
             if block.is_empty() {
                 let series = pane.iter().map(|chunk| chunk.series.len()).max();
@@ -3271,6 +3282,41 @@ mod tests {
                         .sum::<usize>()
             })
             .sum()
+    }
+
+    /// A late sample of a series an old block did not hold makes the
+    /// block's panes columnar again, now too few samples per series to fill
+    /// a block: they are not joined with the panes after the next block, so
+    /// a read of their range still returns every sample.
+    #[test]
+    fn a_block_does_not_span_another_block() {
+        let schema = schema();
+        let series = |instance: &str| {
+            crate::intern_pairs(&[("__name__", "m_store_test"), ("instance", instance)])
+        };
+        let sample = |instance: &str, timestamp_ms: i64| RawSample {
+            labels: series(instance),
+            timestamp_ms,
+            value: 1.0,
+        };
+        let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        // Two samples per pane: blocks of two panes at 4 samples per series.
+        let on_time: Vec<RawSample> = (1..=12).map(|i| sample("i0", i * 2_500)).collect();
+        raw.append(&on_time);
+        raw.seal_through(30_000);
+        compress_in_blocks_of(&mut raw, 20_000, 4);
+        let block_ends = |raw: &RawData| -> Vec<i64> {
+            let metric = &raw.by_metric["m_store_test"];
+            metric.compressed.keys().copied().collect()
+        };
+        assert_eq!(block_ends(&raw), [10_000, 20_000]);
+        raw.append(&[sample("i1", 1_000)]);
+        raw.seal_through(30_000);
+        compress_in_blocks_of(&mut raw, 30_000, 4);
+        assert_eq!(block_ends(&raw), [20_000, 30_000]);
+        let rows = |range| read_rows(&raw, &schema, Some(range), None).len();
+        assert_eq!(rows((0, 10_000)), 5);
+        assert_eq!(rows((0, 30_000)), 13);
     }
 
     /// Panes compressed several to a block read back as the columnar ones,
