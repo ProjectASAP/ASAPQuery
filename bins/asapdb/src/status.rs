@@ -11,7 +11,7 @@ use crate::connection::ServerConnection;
 
 /// Report a server's state on the first line, with an exit code per state:
 /// `running` (0), `planning` (5), `not ready` (3) or `unreachable` (4). For
-/// a server that has its plan, also print the plan's id and queries, the
+/// a server that has installed its plan, also print the plan's id and queries, the
 /// watermark, and the samples accepted and dropped.
 #[derive(clap::Args, Debug)]
 pub struct StatusArgs {
@@ -50,7 +50,7 @@ pub async fn run(args: &StatusArgs) -> anyhow::Result<ExitCode> {
         ),
     };
     println!("{state}");
-    if state != "planning" {
+    if status.get("plan_id").is_some() {
         let metrics = connection.get_text(&client, "/metrics").await?;
         print!(
             "{}",

@@ -177,7 +177,8 @@ served.
 ### Status and measurements
 
 `GET /api/v1/status/asap` returns JSON with `state` (`running`, `planning`, or
-`not_ready` once the engine has stopped). A `planning` server returns nothing
+`not_ready` while the server loads its plan and the stored views, and once the
+engine has stopped). A server that has not installed its plan returns nothing
 else. The other fields are `plan_id` (the installed
 plan's id, its DAG's hash), `queries` (the plan's queries, in root order),
 `watermark_ms` (ingestion's watermark in milliseconds, the one

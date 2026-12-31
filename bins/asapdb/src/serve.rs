@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use asap_data_plane_server::settings::QueryFallback;
-use asap_data_plane_server::startup::{ServerBuild, ServerInputs, WorkloadToPlan};
-use asap_data_plane_server::{planning_router, router, PLANNING_MESSAGE};
+use asap_data_plane_server::settings::{QueryFallback, Settings};
+use asap_data_plane_server::startup::ServerBuild;
+use asap_data_plane_server::{router, starting_router, DataPlane, StartPhase};
+use asap_ingest_file::FileSource;
 use clap::ArgGroup;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, Signal, SignalKind};
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 use crate::server_args::ServerArgs;
@@ -36,73 +38,100 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| level.into()))
         .init();
     let inputs = args.server.check(settings)?;
-    let runtime = tokio::runtime::Runtime::new()?;
-    let served = runtime.block_on(serve(inputs));
-    // Planning cannot be interrupted: a shutdown leaves it behind.
-    runtime.shutdown_background();
-    served
-}
-
-async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
-    let mut shutdown = ShutdownSignals::new()?;
     let settings = &inputs.settings;
-    let file = settings.file();
-    let file_source = file.map(|file| file.source()).transpose()?;
+    let file_source = settings.file().map(|file| file.source()).transpose()?;
     // The file is read once serving starts; a file the read would stop on
     // at its start (missing, a column not in its header, a first row that
     // does not parse) stops the start instead.
     if let Some(source) = &file_source {
         asap_ingest_file::check_first_row(source)?;
     }
-    // The ports open before planning, which can take minutes, and before
-    // the stored views are read: an address in use fails the start at once.
-    let listener = listen(&settings.listen.http).await?;
-    tracing::info!(address = %listener.local_addr()?, "listening");
-    let mut grpc_listener = None;
-    if let Some(address) = settings.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
-        let bound = listen(address).await?;
-        tracing::info!(address = %bound.local_addr()?, "OTLP over gRPC listening");
-        grpc_listener = Some(bound);
-    }
+    let runtime = tokio::runtime::Runtime::new()?;
+    let context = runtime.enter();
+    // Planning and the install run on this thread and cannot be
+    // interrupted: a signal meanwhile ends the process.
+    let exit_on_signal = runtime.spawn(exit_on_signal(ShutdownSignals::new()?));
+    let listeners = runtime.block_on(Listeners::bind(settings))?;
+    let refusing = RefusingServer::start(&listeners)?;
     if let Some(fallback) = &settings.query_fallback {
-        tokio::spawn(warn_unless_it_answers(fallback.clone()));
+        runtime.spawn(warn_unless_it_answers(fallback.clone()));
     }
-    // A plan given or saved needs no planning.
-    let saved = match &inputs.workload {
-        Some(workload) => workload.saved_plan(server_build())?,
-        None => inputs.plan.clone(),
-    };
-    let plan = match (saved, &inputs.workload) {
-        (Some(plan), _) => plan,
-        (None, None) => anyhow::bail!("neither a workload nor a plan"),
-        (None, Some(workload)) => {
-            let while_planning = (
-                second_handle(&listener)?,
-                grpc_listener.as_ref().map(second_handle).transpose()?,
-            );
-            match make_plan(workload.clone(), while_planning, &mut shutdown).await? {
-                Some(plan) => plan,
-                None => return Ok(()),
+    let plan = match (&inputs.workload, &inputs.plan) {
+        (Some(workload), _) => match workload.saved_plan(server_build())? {
+            Some(plan) => plan,
+            None => {
+                tracing::info!("planning the workload");
+                refusing.phase.send_replace(StartPhase::Planning);
+                workload.make_plan(server_build())?
             }
-        }
+        },
+        (None, Some(plan)) => plan.clone(),
+        (None, None) => anyhow::bail!("neither a workload nor a plan"),
     };
+    refusing.phase.send_replace(StartPhase::Loading);
     let state = Arc::new(inputs.install(&plan)?);
     tracing::info!(
         plan_id = state.engine.plan_id(),
         queries = state.queries.len(),
         "installed plan"
     );
+    let shutdown = ShutdownSignals::new()?;
+    exit_on_signal.abort();
+    let served = runtime.block_on(async {
+        refusing.stop().await;
+        serve(settings, listeners, file_source, state, shutdown).await
+    });
+    drop(context);
+    // Does not wait for a request that outlived the shutdown.
+    runtime.shutdown_background();
+    served
+}
+
+/// The bound ports: HTTP, and OTLP over gRPC when it is configured.
+struct Listeners {
+    http: TcpListener,
+    grpc: Option<TcpListener>,
+}
+
+impl Listeners {
+    /// Before planning, which can take minutes, and before the stored views
+    /// are read: an address in use fails the start at once.
+    async fn bind(settings: &Settings) -> anyhow::Result<Self> {
+        let http = listen(&settings.listen.http).await?;
+        tracing::info!(address = %http.local_addr()?, "listening");
+        let grpc = match settings.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
+            Some(address) => {
+                let grpc = listen(address).await?;
+                tracing::info!(address = %grpc.local_addr()?, "OTLP over gRPC listening");
+                Some(grpc)
+            }
+            None => None,
+        };
+        Ok(Self { http, grpc })
+    }
+}
+
+/// Serves `state` on `listeners` until a shutdown signal, and reads
+/// `file_source` into it.
+async fn serve(
+    settings: &Settings,
+    listeners: Listeners,
+    file_source: Option<FileSource>,
+    state: Arc<DataPlane>,
+    mut shutdown: ShutdownSignals,
+) -> anyhow::Result<()> {
     let app = router(state.clone());
     // Set once the engine is drained: the servers then finish the requests
     // in flight and stop.
-    let (stop_serving, serving_stopped) = tokio::sync::watch::channel(false);
-    let stopped = |mut receiver: tokio::sync::watch::Receiver<bool>| async move {
+    let (stop_serving, serving_stopped) = watch::channel(false);
+    let stopped = |mut receiver: watch::Receiver<bool>| async move {
         let _ = receiver.wait_for(|&stop| stop).await;
     };
-    let http = axum::serve(listener, app).with_graceful_shutdown(stopped(serving_stopped.clone()));
+    let http =
+        axum::serve(listeners.http, app).with_graceful_shutdown(stopped(serving_stopped.clone()));
     let http = async move { anyhow::Ok(http.await?) };
     let grpc = async {
-        match grpc_listener {
+        match listeners.grpc {
             Some(listener) => asap_ingest_otlp::serve_grpc(
                 state.engine.ingest().clone(),
                 state.otlp_limits(),
@@ -115,8 +144,8 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
             None => Ok(()),
         }
     };
-    let advance_watermark = file.is_some_and(|file| file.advance_watermark);
-    let (stop_file, file_stopped) = tokio::sync::watch::channel(false);
+    let advance_watermark = settings.file().is_some_and(|file| file.advance_watermark);
+    let (stop_file, file_stopped) = watch::channel(false);
     let file = async {
         let Some(source) = file_source else {
             return anyhow::Ok(());
@@ -187,50 +216,54 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plans the workload while answering on the HTTP and the OTLP gRPC
-/// listener that the server is planning ([`planning_router`],
-/// [`asap_ingest_otlp::refuse_grpc`]); returns the plan, or `None` when a
-/// shutdown signal came first.
-async fn make_plan(
-    workload: WorkloadToPlan,
-    (http, grpc): (TcpListener, Option<TcpListener>),
-    shutdown: &mut ShutdownSignals,
-) -> anyhow::Result<Option<String>> {
-    tracing::info!("planning the workload");
-    // Dropped once the plan is made, which ends every receiver's wait.
-    let (stop, stopped) = tokio::sync::watch::channel(());
-    let until_planned = |mut stopped: tokio::sync::watch::Receiver<()>| async move {
-        let _ = stopped.changed().await;
-    };
-    let http =
-        axum::serve(http, planning_router()).with_graceful_shutdown(until_planned(stopped.clone()));
-    let mut server = tokio::spawn(async move {
-        let grpc = async {
-            if let Some(listener) = grpc {
-                let served = asap_ingest_otlp::refuse_grpc(
-                    PLANNING_MESSAGE,
-                    listener,
-                    until_planned(stopped),
-                );
-                let _ = served.await;
-            }
+/// The server that answers on the ports until the data plane is installed:
+/// `asapdb status` gets the phase, and every other request is refused so
+/// that its sender retries ([`starting_router`],
+/// [`asap_ingest_otlp::refuse_grpc`]).
+struct RefusingServer {
+    /// What the start is doing; dropping it stops the server.
+    phase: watch::Sender<StartPhase>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl RefusingServer {
+    /// Serves on a second handle of each socket: the ports stay open between
+    /// this server and the one after it.
+    fn start(listeners: &Listeners) -> anyhow::Result<Self> {
+        let (phase, receiver) = watch::channel(StartPhase::Loading);
+        let stopped = |mut phase: watch::Receiver<StartPhase>| async move {
+            while phase.changed().await.is_ok() {}
         };
-        let _ = tokio::join!(http.into_future(), grpc);
-    });
-    let planning = tokio::task::spawn_blocking(move || workload.make_plan(server_build()));
-    let plan = tokio::select! {
-        plan = planning => plan??,
-        () = shutdown.received() => return Ok(None),
-    };
-    // Lets the requests in flight finish; one that does not is dropped.
-    drop(stop);
-    if tokio::time::timeout(Duration::from_secs(1), &mut server)
-        .await
-        .is_err()
-    {
-        server.abort();
+        let http = axum::serve(
+            second_handle(&listeners.http)?,
+            starting_router(receiver.clone()),
+        )
+        .with_graceful_shutdown(stopped(receiver.clone()));
+        let grpc = listeners.grpc.as_ref().map(second_handle).transpose()?;
+        let server = tokio::spawn(async move {
+            let grpc = async {
+                if let Some(listener) = grpc {
+                    let phase = receiver.clone();
+                    let message = move || phase.borrow().refusal();
+                    let _ =
+                        asap_ingest_otlp::refuse_grpc(message, listener, stopped(receiver)).await;
+                }
+            };
+            let _ = tokio::join!(http.into_future(), grpc);
+        });
+        Ok(Self { phase, server })
     }
-    Ok(Some(plan))
+
+    /// Lets the requests in flight finish; one that does not is dropped.
+    async fn stop(mut self) {
+        drop(self.phase);
+        if tokio::time::timeout(Duration::from_secs(1), &mut self.server)
+            .await
+            .is_err()
+        {
+            self.server.abort();
+        }
+    }
 }
 
 /// This executable, as `build.rs` describes it.
@@ -241,8 +274,7 @@ fn server_build() -> ServerBuild {
     }
 }
 
-/// A second handle of `listener`'s socket: the port stays open between the
-/// server that answers while planning and the one after it.
+/// A second handle of `listener`'s socket.
 fn second_handle(listener: &TcpListener) -> anyhow::Result<TcpListener> {
     let socket = listener.as_fd().try_clone_to_owned()?;
     Ok(TcpListener::from_std(socket.into())?)
@@ -270,7 +302,14 @@ async fn warn_unless_it_answers(fallback: QueryFallback) {
     }
 }
 
-/// SIGTERM and SIGINT, from the server's start on.
+/// Ends the process on a shutdown signal: before the data plane is
+/// installed there is nothing to drain.
+async fn exit_on_signal(mut shutdown: ShutdownSignals) {
+    shutdown.received().await;
+    std::process::exit(0);
+}
+
+/// SIGTERM and SIGINT.
 struct ShutdownSignals {
     terminate: Signal,
     interrupt: Signal,

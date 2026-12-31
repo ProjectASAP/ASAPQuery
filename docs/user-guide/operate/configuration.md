@@ -67,7 +67,9 @@ To keep every raw sample in VictoriaMetrics, use the `--raw-store-url` flag
 
 A server given `--workload` opens its ports, then plans. Until the plan is
 ready, `asapdb status` prints `planning`, data and queries get 503, and OTLP
-over gRPC gets `UNAVAILABLE`; Prometheus and OTLP senders retry both. If
+over gRPC gets `UNAVAILABLE`; Prometheus and OTLP senders retry both. The same
+holds while the server then loads the plan and the stored views, with the
+state `not ready`. If
 planning fails, the server exits with the planner's error.
 
 The server saves the plan in the data directory (`plan.json`) and reuses it at

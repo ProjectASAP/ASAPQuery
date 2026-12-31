@@ -244,11 +244,11 @@ Reports a server's state on its first line, with an exit code per state:
 |---|---|---|
 | `running` | 0 | Accepts data and queries |
 | `planning` | 5 | Answers HTTP, plan not ready |
-| `not ready` | 3 | Answers HTTP, engine stopped |
+| `not ready` | 3 | Answers HTTP, still loading the plan and the stored views, or engine stopped |
 | `unreachable` | 4 | No HTTP answer |
 
 Any other failure, such as an answer from a server that is not AsapDB,
-exits with code 1. For a server that has its plan, it also prints the
+exits with code 1. For a server that has installed its plan, it also prints the
 plan's id and queries, the watermark, the windows closed and not yet
 refreshed, the samples by what ingestion did with them
 (`asap_samples_total`) and the raw data held.

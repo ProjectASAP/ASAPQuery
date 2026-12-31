@@ -45,8 +45,9 @@ use axum::extract::{RawQuery, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Json, Router};
 use engine::{EngineHandle, EngineOptions};
+use tokio::sync::watch;
 
 /// How long a forwarded query may take by default, matching Prometheus's
 /// default `--query.timeout` of two minutes.
@@ -331,28 +332,46 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
     }
 }
 
-/// What a server that is still planning its workload tells the requests it
-/// refuses, over HTTP and gRPC.
-pub const PLANNING_MESSAGE: &str =
-    "the server is planning its workload; try again once it is ready";
+/// What a server does between opening its ports and serving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartPhase {
+    /// Planning its workload.
+    Planning,
+    /// Installing the plan and reading the stored views.
+    Loading,
+}
 
-/// The routes of a server that is still planning its workload:
-/// `/api/v1/status/asap` answers `{"state": "planning"}`, and every other
+impl StartPhase {
+    /// What the server tells the requests it refuses, over HTTP and gRPC.
+    pub fn refusal(self) -> &'static str {
+        match self {
+            Self::Planning => "the server is planning its workload; try again once it is ready",
+            Self::Loading => {
+                "the server is loading the plan and the stored views; try again once it is ready"
+            }
+        }
+    }
+}
+
+/// The routes of a server that is still starting: `/api/v1/status/asap`
+/// answers `phase` as the `state` `planning` or `not_ready`, and every other
 /// path 503, which a Remote Write sender retries.
-pub fn planning_router() -> Router {
-    let status = || async {
-        let headers = [(header::CONTENT_TYPE, "application/json")];
-        (headers, r#"{"state":"planning"}"#)
+pub fn starting_router(phase: watch::Receiver<StartPhase>) -> Router {
+    let status = |State(phase): State<watch::Receiver<StartPhase>>| async move {
+        let state = match *phase.borrow() {
+            StartPhase::Planning => "planning",
+            StartPhase::Loading => "not_ready",
+        };
+        Json(serde_json::json!({ "state": state }))
     };
-    let refused = || async {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("{PLANNING_MESSAGE}\n"),
-        )
+    let refused = |State(phase): State<watch::Receiver<StartPhase>>| async move {
+        let message = phase.borrow().refusal();
+        (StatusCode::SERVICE_UNAVAILABLE, format!("{message}\n"))
     };
     Router::new()
         .route("/api/v1/status/asap", get(status))
         .fallback(refused)
+        .with_state(phase)
 }
 
 /// The data plane's state (`running`, or `not_ready` once its engine has

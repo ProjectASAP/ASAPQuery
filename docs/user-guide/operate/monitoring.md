@@ -6,13 +6,14 @@ The metrics AsapDB exposes about itself.
 
 - `asapdb status` prints the server's state on its first line and exits with
   a code per state: `running` (0), `planning` (5), `not ready` (3) or
-  `unreachable` (4). For a server with a plan it also prints the installed
+  `unreachable` (4). For a server that has installed its plan it also prints the installed
   plan, the watermark, the precompute backlog, samples by outcome and raw
   data held.
 - `GET /-/ready` answers 200 while the server runs, and 503 while it plans
-  its workload or once its engine's threads have exited.
+  its workload or loads the plan and the stored views, and once its engine's
+  threads have exited.
 - `GET /api/v1/status/asap` returns JSON: `state`
-  (`running`, `planning` or `not_ready`) and, once there is a plan, `plan_id` and `queries` (the
+  (`running`, `planning` or `not_ready`) and, once the plan is installed, `plan_id` and `queries` (the
   installed plan's id and queries), `watermark_ms` (ingestion's watermark,
   `null` before it has one), `samples_queued`,
   `precompute_backlog`, `ingestion` (samples accepted, duplicate, dropped

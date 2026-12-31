@@ -246,10 +246,51 @@ fn otlp_over_grpc_is_refused_while_planning_and_accepted_after() {
     assert_eq!(code, Some(0), "{log}");
 }
 
-/// SIGTERM ends a server that is still planning, with exit code 0 and no
-/// plan saved.
+/// While a server installs its plan, given or saved, and reads the stored
+/// views, `status` says `not ready` with exit code 3, and a write gets 503;
+/// then the server runs and accepts the same write.
 #[test]
-fn sigterm_ends_a_planning_server() {
+fn a_server_that_loads_its_plan_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let workload = workload_file(dir);
+    let from_workload = ["--workload", arg(&workload)];
+    let mut server = Server::start(dir, &from_workload);
+    server.wait_ready();
+    server.terminate();
+    let plan = dir.join("given.json");
+    std::fs::copy(dir.join("data/plan.json"), &plan).unwrap();
+
+    for args in [["--plan", arg(&plan)], from_workload] {
+        let slow = [("ASAP_TEST_INSTALL_DELAY_MS", "2000")];
+        let mut server = Server::start_with_env(dir, &args, &slow);
+        let url = server.url();
+        let started = Instant::now();
+        let status = || asapdb(&["status", "--server", &url]);
+        let mut state = status();
+        // A build with uncommitted changes plans again first.
+        while state.status.code() == Some(5) {
+            state = status();
+        }
+        assert_eq!(text(&state.stdout), "not ready\n", "{args:?}");
+        assert_eq!(state.status.code(), Some(3), "{args:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{args:?}");
+        let now_s = recent_s();
+        let refused = get(&format!("{url}/api/v1/query"));
+        assert_eq!(refused.0, 503);
+        assert!(refused.1.contains("loading the plan"), "{}", refused.1);
+        assert_eq!(write(&url, 1.0, now_s, now_s + 1), 503);
+        server.wait_ready();
+        running_plan(&url);
+        assert_eq!(write(&url, 1.0, now_s, now_s + 1), 204);
+        server.terminate();
+    }
+}
+
+/// SIGTERM ends a server that is still planning, with exit code 0 and no
+/// plan saved, and one that is still loading its plan.
+#[test]
+fn sigterm_ends_a_starting_server() {
     let dir = tempfile::tempdir().unwrap();
     let workload = workload_file(dir.path());
     let args = ["--workload", arg(&workload)];
@@ -261,6 +302,18 @@ fn sigterm_ends_a_planning_server() {
     assert_eq!(code, Some(0), "{log}");
     assert!(started.elapsed() < Duration::from_secs(10), "{log}");
     assert!(!dir.path().join("data/plan.json").exists());
+
+    let slow = [("ASAP_TEST_INSTALL_DELAY_MS", "30000")];
+    let mut server = Server::start_with_env(dir.path(), &args, &slow);
+    server.wait_for_log("planning the workload");
+    let plan = dir.path().join("data/plan-inputs.json");
+    while !plan.exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let started = Instant::now();
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{log}");
 }
 
 /// When planning fails, the server exits with the planner's error and does

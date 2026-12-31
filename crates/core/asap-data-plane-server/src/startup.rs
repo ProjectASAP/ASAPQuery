@@ -133,6 +133,10 @@ impl ServerInputs {
     /// Builds the storage, both engines and the adapters' state with
     /// `plan` (a plan file's text) installed.
     pub fn install(&self, plan: &str) -> anyhow::Result<DataPlane> {
+        #[cfg(feature = "test-support")]
+        std::thread::sleep(Duration::from_millis(test_delay_ms(
+            "ASAP_TEST_INSTALL_DELAY_MS",
+        )));
         let settings = &self.settings;
         let mut options = EngineOptions {
             persist_delay_ms: test_persist_delay_ms(),
