@@ -762,7 +762,7 @@ pub(crate) fn every_costed_plan_of(
 /// Every plan of the Stage 2 output of `run` over queries `entries`, which read
 /// the free variables `free_variables` declares, each with what `plan_cost` says of it under
 /// `cost_inputs`.
-fn every_costed_plan_in(
+pub(crate) fn every_costed_plan_in(
     run: PlanningRun,
     entries: &[QueryWorkloadEntry],
     free_variables: &[FreeVariable],
