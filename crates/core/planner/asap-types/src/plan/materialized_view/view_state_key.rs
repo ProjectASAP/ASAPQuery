@@ -26,7 +26,8 @@ use crate::plan::LogicalProperties;
 /// | 1 | states as first written (a counter's sixth word, JSON `total_increase`, is its whole increase) |
 /// | 2 | a counter's sixth word, JSON `reset_correction`, is the sum of the values before its resets |
 /// | 3 | a SUM keeps the exact integer sum of Int64 values (JSON `integer_sum`; its record's last word is a flags word) |
-pub const STATE_FORMAT_VERSION: u32 = 3;
+/// | 4 | an HLL of at most 2^p / 8 distinct items is the sorted set of their 64-bit hashes (ASAPv1 kind `0x01 0x05`), not 2^p registers |
+pub const STATE_FORMAT_VERSION: u32 = 4;
 
 /// What a view's stored state is, in any plan and process, from the view
 /// node alone: what it computes (`definition_id`), the format its state is

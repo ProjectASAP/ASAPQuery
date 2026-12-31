@@ -52,9 +52,8 @@ use asap_executor::summary_kernels::{
 use asap_executor::values::{SchemaRef, Value};
 use asap_executor::AggregateCore;
 use asap_executor::Batch;
-use asap_sketchlib::sketches::hll::HyperLogLogImpl;
 use asap_sketchlib::{
-    Classic, CountMinF64, CountMinSketch, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap,
+    CountMinF64, CountMinSketch, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap,
     DdSketch, Hydra, Kll, Kmv, UnivMon,
 };
 use serde::{Deserialize, Serialize};
@@ -843,48 +842,6 @@ pub(crate) fn decode_stored_state(
     })
 }
 
-/// Each HyperLogLog precision's sketch type, from the executor's
-/// `HllRegisters`.
-macro_rules! hll_precisions {
-    ($($variant:ident($storage:ident, $precision:literal)),* $(,)?) => {
-        /// The precision and ASAPv1 bytes of an HLL state.
-        fn encode_hll(registers: &HllRegisters) -> Option<(u8, Vec<u8>)> {
-            match registers {
-                $(HllRegisters::$variant(hll) => Some(($precision, hll.to_asapv1().ok()?)),)*
-            }
-        }
-
-        /// The HLL state of `precision` the bytes encode.
-        fn decode_hll(precision: u8, asapv1: &[u8]) -> Option<HllRegisters> {
-            use asap_executor::summary_kernels::hll_sketch::hll_registers::*;
-            match precision {
-                $($precision => Some(HllRegisters::$variant(
-                    HyperLogLogImpl::<Classic, $storage>::from_asapv1(asapv1).ok()?,
-                )),)*
-                _ => None,
-            }
-        }
-    };
-}
-
-hll_precisions!(
-    P4(HllRegistersP4, 4),
-    P5(HllRegistersP5, 5),
-    P6(HllRegistersP6, 6),
-    P7(HllRegistersP7, 7),
-    P8(HllRegistersP8, 8),
-    P9(HllRegistersP9, 9),
-    P10(HllRegistersP10, 10),
-    P11(HllRegistersP11, 11),
-    P12(HllRegistersP12, 12),
-    P13(HllRegistersP13, 13),
-    P14(HllRegistersP14, 14),
-    P15(HllRegistersP15, 15),
-    P16(HllRegistersP16, 16),
-    P17(HllRegistersP17, 17),
-    P18(HllRegistersP18, 18),
-);
-
 /// The Hydra-Count-Min grids of one record, each stored once.
 #[derive(Default)]
 pub(crate) struct Grids {
@@ -940,8 +897,10 @@ pub(crate) fn encode_state(state: &dyn AggregateCore, grids: &mut Grids) -> Opti
     } else if let Some(hydra) = any.downcast_ref::<HydraKllSketchAccumulator>() {
         sketch(SketchKernel::HydraKll, hydra.sketch().to_asapv1().ok())
     } else if let Some(hll) = any.downcast_ref::<HllSketchAccumulator>() {
-        let (precision, bytes) = encode_hll(hll.sketch())?;
-        sketch(SketchKernel::Hll(precision), Some(bytes))
+        sketch(
+            SketchKernel::Hll(hll.precision()),
+            hll.sketch().to_asapv1().ok(),
+        )
     } else if let Some(frequency) = any.downcast_ref::<WeightedFrequency>() {
         let (kind, bytes) = match frequency.sketch() {
             FrequencySketch::Cms(s) => (FrequencyKind::Cms, s.to_asapv1().ok()?),
@@ -1014,9 +973,12 @@ pub(crate) fn decode_sketch(kernel: SketchKernel, asapv1: &[u8]) -> Option<Arc<d
         SketchKernel::HydraKll => Arc::new(
             HydraKllSketchAccumulator::restore_from_disk(Hydra::from_asapv1(asapv1).ok()?).ok()?,
         ),
-        SketchKernel::Hll(precision) => {
-            Arc::new(HllSketchAccumulator::restore_from_disk(decode_hll(precision, asapv1)?).ok()?)
-        }
+        SketchKernel::Hll(precision) => Arc::new(
+            HllSketchAccumulator::restore_from_disk(
+                HllRegisters::from_asapv1(precision, asapv1).ok()?,
+            )
+            .ok()?,
+        ),
         SketchKernel::WeightedFrequency(kind) => {
             let sketch = match kind {
                 FrequencyKind::Cms => {
@@ -1090,6 +1052,12 @@ mod tests {
             HllSketchAccumulator::new(12).unwrap(),
             HllSketchAccumulator::new(12).unwrap(),
         );
+        // 250 items each: sparse at precision 12 (up to 512 hashes), dense
+        // at precision 8 (up to 32).
+        let (mut k8, mut l8) = (
+            HllSketchAccumulator::new(8).unwrap(),
+            HllSketchAccumulator::new(8).unwrap(),
+        );
         use asap_executor::summary_kernels::weighted_frequency::FrequencyAlgorithm;
         let frequency = |algorithm, capacity| {
             (
@@ -1127,6 +1095,7 @@ mod tests {
                 g.insert_sample(v);
                 i.update(&key, v);
                 k.update(&v.to_le_bytes());
+                k8.update(&v.to_le_bytes());
                 m.insert_sample(v % 50.0).unwrap();
             } else {
                 b.add(&v);
@@ -1135,6 +1104,7 @@ mod tests {
                 h.insert_sample(v);
                 j.update(&key, v);
                 l.update(&v.to_le_bytes());
+                l8.update(&v.to_le_bytes());
                 o.insert_sample(v % 50.0).unwrap();
             }
             for (_, (x, y)) in &mut frequencies {
@@ -1147,7 +1117,9 @@ mod tests {
         out.push((SketchKernel::CountMin, Box::new(e), Box::new(f)));
         out.push((SketchKernel::Kmv, Box::new(g), Box::new(h)));
         out.push((SketchKernel::HydraKll, Box::new(i), Box::new(j)));
+        assert!(k.sketch().is_sparse() && !k8.sketch().is_sparse());
         out.push((SketchKernel::Hll(12), Box::new(k), Box::new(l)));
+        out.push((SketchKernel::Hll(8), Box::new(k8), Box::new(l8)));
         for (kind, (x, y)) in frequencies {
             out.push((
                 SketchKernel::WeightedFrequency(kind),
@@ -1184,7 +1156,8 @@ mod tests {
             }
             SketchKernel::Hll(_) => {
                 let hll = any.downcast_ref::<HllSketchAccumulator>().unwrap();
-                hll.registers().iter().map(|&r| f64::from(r)).collect()
+                let bytes = hll.sketch().to_asapv1().unwrap();
+                bytes.iter().map(|&byte| f64::from(byte)).collect()
             }
             SketchKernel::WeightedFrequency(_) => {
                 let frequency = any.downcast_ref::<WeightedFrequency>().unwrap();

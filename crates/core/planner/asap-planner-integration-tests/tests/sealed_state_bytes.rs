@@ -446,3 +446,35 @@ fn an_open_states_price_is_what_the_executor_holds_before_sealing() {
     }
     assert!(broken.is_empty(), "{broken:#?}");
 }
+
+/// A sealed HLL's price bounds what the executor's column holds per state
+/// from above, within 1.25 times it: 50 series × 12 windows at precision 14
+/// (registers past 2,048 distinct values) with 1, 20, 2,048 and 20,480
+/// distinct values per window, and levels merged from 12 windows. As
+/// registers the price is the held bytes up to 8.
+#[test]
+fn a_sealed_hlls_price_bounds_what_the_executor_holds() {
+    const SPARSE_ITEMS: u32 = 2_048;
+    let family = FieldDataType::Sketch(SketchAlgorithm::HLL);
+    let params = SketchParams::Hll { precision: 14 };
+    let mut broken = Vec::new();
+    for samples in [1, 20, SPARSE_ITEMS, 10 * SPARSE_ITEMS] {
+        for (case, batch, input_rows) in [
+            ("window", window(&family, &params, 0, samples), samples),
+            ("level", level(&family, &params, samples), 12 * samples),
+        ] {
+            let held = held_per_state(batch.state_column(1).unwrap());
+            let price = sketch_state_bytes(&params, rows(input_rows)) as f64;
+            let most = match input_rows > SPARSE_ITEMS {
+                true => held + 8.0,
+                false => 1.25 * held,
+            };
+            if !(held <= price && price <= most) {
+                broken.push(format!(
+                    "{case} of {samples} rows: priced {price} B, held {held} B per state"
+                ));
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
+}

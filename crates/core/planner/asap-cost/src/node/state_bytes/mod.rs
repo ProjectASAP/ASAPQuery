@@ -2,6 +2,7 @@
 //! per input row, from its parameters and the rows it folds.
 
 use crate::node::analytical::AnalyticalCostError;
+use crate::node::operations_per_unit::expected_distinct_values;
 use crate::node::operator_statistics::EdgeStatistics;
 use crate::DataPlaneExecution;
 use asap_types::ir::operator::AggIntent;
@@ -285,6 +286,30 @@ pub fn open_sketch_state_bytes(params: &SketchParams, input_rows: StateInputRows
     }
 }
 
+/// Bytes of an HLL state of `precision` over `input_rows`: `asap_sketchlib`'s
+/// `theoretical_memory_bytes`, its header plus 8 bytes per distinct item up
+/// to the `2^precision` registers it turns into. The items are the rows one
+/// state folds, or the distinct values expected among them where the column
+/// declares how many it takes; unknown rows are priced as registers. Example:
+/// 20 rows at precision 13 are the header and 160 bytes, 1,024 rows or more
+/// the header and 8,192.
+fn hll_state_bytes(precision: u8, input_rows: StateInputRows) -> u64 {
+    use asap_sketchlib::{HllRegistersP14, HyperLogLogSparse};
+    let items =
+        input_rows
+            .rows_per_state()
+            .map_or(u64::MAX, |rows| match input_rows.distinct_values {
+                Some(values) => {
+                    expected_distinct_values(rows as f64, values.max(1) as f64).ceil() as u64
+                }
+                None => rows,
+            });
+    // The formula takes the registers from `precision`; the struct has the
+    // same size for every register type.
+    HyperLogLogSparse::<HllRegistersP14>::theoretical_memory_bytes(usize::from(precision), items)
+        as u64
+}
+
 /// Bytes of a sealed Count-Min of `width` × `depth` counters, as the
 /// executor keeps it: in its view layout (`CountMinSketch::to_view_bytes`),
 /// a 32-byte header (magic and version, rows, columns, admission rate) and
@@ -314,8 +339,8 @@ pub fn open_summary_state_bytes(
 /// (`crate::measured`).
 pub fn sketch_state_bytes(params: &SketchParams, input_rows: StateInputRows) -> u64 {
     use asap_sketchlib::{
-        Classic, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap, DataInput, DdSketch,
-        HyperLogLog, Kmv, RegularPath, UnivMon, Vector2D,
+        CountMinSketchWithHeap, CountSketch, CountSketchWithHeap, DataInput, DdSketch, Kmv,
+        RegularPath, UnivMon, Vector2D,
     };
     let heap_key = DataInput::Bytes(&[0; ASSUMED_HEAP_KEY_BYTES]);
     let rows = input_rows.rows_per_state().map_or(usize::MAX, |rows| {
@@ -362,9 +387,7 @@ pub fn sketch_state_bytes(params: &SketchParams, input_rows: StateInputRows) -> 
         // Over the declared magnitude range, or a wide spread within the
         // one assumed when none is declared (`assumed_magnitude_range`).
         SketchParams::DDSketch { alpha } => ddsketch_state_bytes(*alpha, input_rows),
-        SketchParams::Hll { precision, .. } => {
-            HyperLogLog::<Classic>::theoretical_memory_bytes(usize::from(*precision)) as u64
-        }
+        SketchParams::Hll { precision } => hll_state_bytes(*precision, input_rows),
         SketchParams::Kmv { k, .. } => Kmv::theoretical_memory_bytes(*k as usize, rows) as u64,
         SketchParams::UnivMon {
             heap_size,

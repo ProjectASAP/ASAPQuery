@@ -16,9 +16,9 @@ use asap_executor::summary_kernels::{
 use asap_executor::values::Value;
 use asap_executor::AggregateCore;
 use asap_sketchlib::input::HydraCounter;
-use asap_sketchlib::sketches::hll::HyperLogLogImpl;
+use asap_sketchlib::sketches::hll::HyperLogLogSparse;
 use asap_sketchlib::{
-    Classic, CountMinF64, CountMinSketch, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap,
+    CountMinF64, CountMinSketch, CountMinSketchWithHeap, CountSketch, CountSketchWithHeap,
     DataInput, DdSketch, FastPath, Hydra, Kll, Kmv, RegularPath, UnivMon, Vector2D,
 };
 use planner_types::ir::scalar::ColumnRef;
@@ -76,7 +76,7 @@ fn bare_count() -> SketchStatistic {
     }
 }
 
-// HLL registers round-trip through ASAPv1.
+// An HLL state round-trips through ASAPv1.
 #[test]
 fn hll_restores() {
     let filled = |offset: u32| {
@@ -95,7 +95,7 @@ fn hll_restores() {
                 unreachable!("built at precision 12")
             };
             let bytes = hll.to_asapv1().unwrap();
-            let decoded = HyperLogLogImpl::<Classic, HllRegistersP12>::from_asapv1(&bytes);
+            let decoded = HyperLogLogSparse::<HllRegistersP12>::from_asapv1(&bytes);
             HllSketchAccumulator::restore_from_disk(HllRegisters::P12(decoded.unwrap())).unwrap()
         },
         |state| statistics(state, &[SketchStatistic::Cardinality]),
@@ -386,7 +386,12 @@ fn univmon_refuses_inconsistent_parts() {
     assert!(UnivMonAccumulator::restore_from_disk(sketch(), 10, 5).is_err());
     assert!(UnivMonAccumulator::restore_from_disk(sketch(), 0, 5).is_err());
     assert!(UnivMonAccumulator::restore_from_disk(sketch(), 0, 0).is_ok());
-    let too_deep = UnivMon::new(16, asap_sketchlib::MATRIX_MAX_ROWS + 1, 2, 4);
+    let too_deep = UnivMon::new(
+        16,
+        asap_sketchlib::sketch_framework::univmon::UNIVMON_MAX_ROWS + 1,
+        2,
+        4,
+    );
     assert!(UnivMonAccumulator::restore_from_disk(too_deep, 0, 0).is_err());
 }
 
@@ -556,4 +561,48 @@ fn hydra_cms_refuses_grid_rows_with_different_totals() {
     };
     cell.as_storage_mut().as_mut_slice()[0] = i32::MAX;
     assert!(HydraCms::restore_from_disk(grid).is_err());
+}
+
+// An HLL state round-trips through ASAPv1 in either phase: 20 items (sparse)
+// and 100,000 (dense) at p 12 and p 17 decode to a state with the same phase, bytes and
+// answers, and the accumulator holds no more than the library prices the
+// state at (`theoretical_memory_bytes(p, items)`), so a sparse state holds
+// far less than the 2^p registers.
+#[test]
+fn hll_sparse_and_dense_states_restore() {
+    use asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegistersP17;
+    fn priced(precision: u8, items: u64) -> usize {
+        let library = match precision {
+            12 => HyperLogLogSparse::<HllRegistersP12>::theoretical_memory_bytes(12, items),
+            17 => HyperLogLogSparse::<HllRegistersP17>::theoretical_memory_bytes(17, items),
+            _ => unreachable!(),
+        };
+        std::mem::size_of::<HllSketchAccumulator>() + library
+    }
+    for precision in [12u8, 17] {
+        for (items, sparse) in [(20u32, true), (100_000, false)] {
+            let mut state = HllSketchAccumulator::new(precision).unwrap();
+            for v in 0..items {
+                state.update(&v.to_le_bytes());
+            }
+            let case = format!("p {precision}, {items} items");
+            assert_eq!(state.sketch().is_sparse(), sparse, "{case}");
+            let bytes = state.sketch().to_asapv1().unwrap();
+            let decoded = HllRegisters::from_asapv1(precision, &bytes).unwrap();
+            assert_eq!(decoded.is_sparse(), sparse, "{case}: phase after decode");
+            assert_eq!(decoded.to_asapv1().unwrap(), bytes, "{case}");
+            let restored = HllSketchAccumulator::restore_from_disk(decoded).unwrap();
+            assert_eq!(
+                answer(restored.estimate(&SketchStatistic::Cardinality)),
+                answer(state.estimate(&SketchStatistic::Cardinality)),
+                "{case}"
+            );
+            assert!(
+                state.approx_memory_bytes() <= priced(precision, u64::from(items)),
+                "{case}: holds {} B, priced {} B",
+                state.approx_memory_bytes(),
+                priced(precision, u64::from(items))
+            );
+        }
+    }
 }

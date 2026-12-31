@@ -22,6 +22,7 @@ use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::{router, DataPlane};
 use asap_executor::planner::ir::{ASAPOp, Operator};
+use asap_executor::planner::summary_type::SketchParams;
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
@@ -1337,5 +1338,92 @@ async fn a_latest_sample_view_merges_late_samples() {
         write_points(&app, &state, &[late]).await;
         common::barrier(&app, EVALUATION_MS).await;
         assert_eq!(answer(&app, query).await, job_a(answered));
+    }
+}
+
+/// `distinct_over_time(users[10m])` every 10 s over 1,000 `users` series
+/// sampled every 20 ms, holding at most `max_distinct` distinct values in 10
+/// minutes, each value within relative 0.05 at `failure_probability`.
+fn distinct_values_workload(max_distinct: u64, failure_probability: f64) -> PlanningWorkload {
+    serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": "distinct_over_time(users[10m])",
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": failure_probability,
+                "accuracy_scope": "per_value"}},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {
+            "arrival": {"ingesting": {"rows_per_second": 50000.0}},
+            "sources": {"users": {"series_count": 1000, "metric_type": "gauge",
+                "sample_interval": 20, "max_distinct_per_evaluation": max_distinct}},
+        },
+    }))
+    .unwrap()
+}
+
+/// `users` samples every 20 ms over the 11 minutes before `EVALUATION_MS`: the
+/// series `service="n"` repeats `n` distinct values, for each `n`.
+fn users_samples(distinct: &[i64]) -> Vec<Point> {
+    let mut points = Vec::new();
+    for n in distinct {
+        let series = labels(&[("__name__", "users"), ("service", &n.to_string())]);
+        points.extend((0..33_000).map(|step| Point {
+            labels: series.clone(),
+            timestamp_ms: EVALUATION_MS - 660_000 + 10 + step * 20,
+            value: (step % n) as f64,
+        }));
+    }
+    points
+}
+
+/// The selected plan's HLL precisions, each once.
+fn hll_precisions(plan: &InstallablePlan) -> Vec<u8> {
+    let mut precisions: Vec<u8> = plan
+        .dag
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.parameters {
+            Some(SketchParams::Hll { precision }) => Some(*precision),
+            _ => None,
+        })
+        .collect();
+    precisions.sort_unstable();
+    precisions.dedup();
+    precisions
+}
+
+/// `distinct_over_time(users[10m])` as `plan` answers it over
+/// [`users_samples`] of `distinct`: each exact count and its answer.
+async fn distinct_answers(plan: &InstallablePlan, distinct: &[i64]) -> Vec<(i64, f64)> {
+    let (app, _state) = run(plan, &users_samples(distinct)).await;
+    let mut answers: Vec<(i64, f64)> = answer(&app, "distinct_over_time(users[10m])")
+        .await
+        .into_iter()
+        .map(|(labels, value)| (labels["service"].parse().unwrap(), value))
+        .collect();
+    answers.sort_by_key(|(exact, _)| *exact);
+    println!("(exact, answered): {answers:?}");
+    answers
+}
+
+/// Distinct values per series over 10 minutes, at most 1,000 declared: the plan
+/// keeps HLL windows of precision 15, whose merged state still holds every
+/// distinct value (up to 4,096), so the answers are the exact counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn hll_answers_small_distinct_counts_exactly() {
+    let mut inputs = common::inputs(false);
+    inputs.deployment_capabilities.excluded_candidates =
+        serde_json::from_value(serde_json::json!([
+            {"summary_family": {"sketch": "KMV"}},
+            {"summary_family": {"sketch": "UnivMon"}},
+        ]))
+        .unwrap();
+    let plan = plan_workload(&distinct_values_workload(1_000, 0.01), &inputs)
+        .unwrap()
+        .0;
+    assert_eq!(hll_precisions(&plan), [15]);
+    for (exact, answered) in distinct_answers(&plan, &[7, 100, 999, 1_000]).await {
+        assert_eq!(answered, exact as f64);
     }
 }

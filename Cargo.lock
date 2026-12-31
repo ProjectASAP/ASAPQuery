@@ -923,7 +923,7 @@ dependencies = [
 [[package]]
 name = "asap_sketchlib"
 version = "0.4.0"
-source = "git+https://github.com/ProjectASAP/asap_sketchlib?rev=c5f786637766461532d5ee310436cae8bb61d152#c5f786637766461532d5ee310436cae8bb61d152"
+source = "git+https://github.com/ProjectASAP/asap_sketchlib?rev=dc11008c28a47b4e6398d0301942073bc69f7ada#dc11008c28a47b4e6398d0301942073bc69f7ada"
 dependencies = [
  "rand 0.9.5",
  "rmp-serde",

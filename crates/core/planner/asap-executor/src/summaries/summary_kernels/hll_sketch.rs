@@ -1,5 +1,10 @@
-//! HyperLogLog distinct-count summary over `asap_sketchlib`'s classic
-//! `HyperLogLogImpl`, at a precision chosen at run time.
+//! HyperLogLog distinct-count summary over `asap_sketchlib`'s
+//! `HyperLogLogSparse`, at a precision chosen at run time: the exact set of
+//! distinct item hashes while it holds at most `2^p / 8` of them (exact
+//! counts, 8 bytes per hash), then the classic `2^p` registers and estimate.
+//! Merging window states equals building one state from the union of their
+//! rows, so a chain of windows answers what a build over the whole range
+//! would.
 use crate::summaries::summary_kernels::traits::{aggregate_core_object_methods, downcast_peer};
 use crate::values::{AggregateCore, KernelError};
 use asap_sketchlib::DataInput;
@@ -10,12 +15,13 @@ use planner_types::summary_type::SketchStatistic;
 pub const HLL_PRECISIONS: std::ops::RangeInclusive<u8> = 4..=18;
 
 /// `asap_sketchlib` fixes an HLL's precision in its register type: one type
-/// per precision in [`HLL_PRECISIONS`], and [`HllRegisters`] holds any of them.
+/// per precision in [`HLL_PRECISIONS`], and [`HllRegisters`] holds a
+/// `HyperLogLogSparse` state at any of them.
 /// Public so a deployment can name each precision's sketch type, for
 /// example to decode one with `asap_sketchlib`'s codec.
 pub mod hll_registers {
-    use asap_sketchlib::sketches::hll::HyperLogLogImpl;
-    use asap_sketchlib::{Classic, DataInput};
+    use asap_sketchlib::sketches::hll::HyperLogLogSparse;
+    use asap_sketchlib::DataInput;
 
     macro_rules! precisions {
         ($($variant:ident($storage:ident, $precision:literal)),* $(,)?) => {
@@ -23,13 +29,13 @@ pub mod hll_registers {
 
             #[derive(Debug, Clone)]
             pub enum HllRegisters {
-                $($variant(HyperLogLogImpl<Classic, $storage>),)*
+                $($variant(HyperLogLogSparse<$storage>),)*
             }
 
             impl HllRegisters {
                 pub fn new(precision: u8) -> Option<Self> {
                     match precision {
-                        $($precision => Some(Self::$variant(HyperLogLogImpl::<Classic, $storage>::new())),)*
+                        $($precision => Some(Self::$variant(HyperLogLogSparse::<$storage>::new())),)*
                         _ => None,
                     }
                 }
@@ -57,15 +63,54 @@ pub mod hll_registers {
                     }
                 }
 
+                /// The distinct count, rounded down: exact while sparse,
+                /// the classic HLL estimate once dense.
                 pub fn estimate(&self) -> usize {
                     match self {
-                        $(Self::$variant(hll) => hll.estimate(),)*
+                        $(Self::$variant(hll) => hll.estimate() as usize,)*
                     }
                 }
 
-                pub fn registers(&self) -> &[u8] {
+                /// One rank per register once dense; `None` while sparse.
+                pub fn dense_registers(&self) -> Option<&[u8]> {
                     match self {
-                        $(Self::$variant(hll) => hll.registers_as_slice(),)*
+                        $(Self::$variant(hll) => hll.dense_registers(),)*
+                    }
+                }
+
+                /// Whether the state still holds the exact set of item
+                /// hashes (the sparse phase).
+                pub fn is_sparse(&self) -> bool {
+                    match self {
+                        $(Self::$variant(hll) => hll.is_sparse(),)*
+                    }
+                }
+
+                /// The library's `memory_bytes`: the state's struct plus 8
+                /// bytes per hash while sparse, or plus one per register once
+                /// dense.
+                pub fn memory_bytes(&self) -> usize {
+                    match self {
+                        $(Self::$variant(hll) => hll.memory_bytes(),)*
+                    }
+                }
+
+                /// The state in `asap_sketchlib`'s ASAPv1 encoding, either
+                /// phase.
+                pub fn to_asapv1(&self) -> Result<Vec<u8>, String> {
+                    match self {
+                        $(Self::$variant(hll) => hll.to_asapv1().map_err(|e| e.to_string()),)*
+                    }
+                }
+
+                /// The state at `precision` decoded from [`Self::to_asapv1`]'s
+                /// bytes.
+                pub fn from_asapv1(precision: u8, bytes: &[u8]) -> Result<Self, String> {
+                    match precision {
+                        $($precision => HyperLogLogSparse::<$storage>::from_asapv1(bytes)
+                            .map(Self::$variant)
+                            .map_err(|e| e.to_string()),)*
+                        _ => Err(format!("HLL precision {precision} is outside 4..=18")),
                     }
                 }
             }
@@ -104,13 +149,14 @@ impl HllSketchAccumulator {
             .ok_or_else(|| format!("HLL precision {precision} is outside 4..=18").into())
     }
 
-    /// The registers at their precision, each variant an `asap_sketchlib`
-    /// sketch, so a deployment can persist it with the library's codec.
+    /// The state at its precision, each variant an `asap_sketchlib`
+    /// `HyperLogLogSparse`, so a deployment can persist it with the
+    /// library's codec ([`HllRegisters::to_asapv1`]).
     pub fn sketch(&self) -> &HllRegisters {
         &self.inner
     }
 
-    /// The accumulator restored from registers that were read from an
+    /// The accumulator restored from a state that was read from an
     /// accumulator with [`Self::sketch`] and persisted (for example a
     /// materialized view written to disk).
     pub fn restore_from_disk(sketch: HllRegisters) -> Result<Self, KernelError> {
@@ -129,11 +175,6 @@ impl HllSketchAccumulator {
     /// Observe one typed item, hashed as `asap_sketchlib` hashes it.
     pub fn update_item(&mut self, item: &DataInput) {
         self.inner.update(item);
-    }
-
-    /// One rank per register.
-    pub fn registers(&self) -> &[u8] {
-        self.inner.registers()
     }
 
     /// Empty the state in place, keeping its precision.
@@ -159,7 +200,7 @@ impl AggregateCore for HllSketchAccumulator {
         Ok(Box::new(merged))
     }
 
-    /// Distinct count, rounded down to an integer.
+    /// Distinct count, rounded down to an integer (exact while sparse).
     fn estimate(&self, query: &SketchStatistic) -> Result<f64, KernelError> {
         match query {
             SketchStatistic::Cardinality => Ok(self.inner.estimate() as f64),
@@ -167,8 +208,9 @@ impl AggregateCore for HllSketchAccumulator {
         }
     }
 
+    /// The library state's bytes ([`HllRegisters::memory_bytes`]).
     fn approx_memory_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(self.registers().len())
+        self.inner.memory_bytes()
     }
 }
 
@@ -199,14 +241,20 @@ mod tests {
         assert!(hll.estimate(&SketchStatistic::Quantile { q: 0.5 }).is_err());
     }
 
-    // Every precision in 4..=18 builds 2^p registers, others fail, and
-    // states of different precisions do not merge.
+    // Every precision in 4..=18 builds a state that starts sparse and
+    // densifies into 2^p registers past 2^p / 8 distinct items, others
+    // fail, and states of different precisions do not merge.
     #[test]
     fn precision_range_and_mismatched_merge() {
         for precision in HLL_PRECISIONS {
-            let hll = HllSketchAccumulator::new(precision).unwrap();
+            let mut hll = HllSketchAccumulator::new(precision).unwrap();
             assert_eq!(hll.precision(), precision);
-            assert_eq!(hll.registers().len(), 1 << precision);
+            assert!(hll.sketch().is_sparse());
+            for v in 0..=(1u32 << precision) / 8 {
+                hll.update(&v.to_le_bytes());
+            }
+            let registers = hll.sketch().dense_registers().expect("dense past m/8");
+            assert_eq!(registers.len(), 1 << precision);
         }
         assert!(HllSketchAccumulator::new(3).is_err());
         assert!(HllSketchAccumulator::new(19).is_err());
