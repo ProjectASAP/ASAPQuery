@@ -23,6 +23,14 @@
    (it is `asapdb`), and docs/ and deployment/ never call the product
    "ASAPQuery-backend" except in a link or reference to that old
    repository (`ProjectASAP/ASAPQuery-backend`, its URL or `#N`).
+7. Coding-agent prompts (docs/prompts/*.md), which an agent runs as
+   written: every `asapdb-cli <subcommand>` they name has a section in
+   docs/cli-reference/index.md, every flag given to it (or to
+   `asapdb-cli` alone or `asapdb-server`) is in that section, every cargo
+   package they name is a workspace package, every repository path they
+   name exists, no cargo command but the documented build is given, and
+   no command that reaches the network (curl, wget, pip install, git
+   clone, ...) is named.
 
 Exits 1 and lists each problem when a check fails.
 """
@@ -44,6 +52,10 @@ PUBLISHED = (
 REQUIRED_INCLUDES = (
     "docs/library-user-guide/plan-a-workload.md",
     "docs/developer-guide/planner/lower-a-query.md",
+    # Their example files are planned by bins/asapdb-cli/tests/user_guide.rs.
+    "docs/user-guide/accuracy-and-cost.md",
+    "docs/user-guide/workload/supported-queries.md",
+    "docs/user-guide/workload/writing-a-workload.md",
 )
 HREF = re.compile(r"""<a\s[^>]*href=(?:"([^"]+)"|'([^']+)')""")
 
@@ -241,6 +253,7 @@ DOC_PATHS_ELSEWHERE = {
 # Source files whose docs/ paths are made-up test inputs, not references.
 DOC_PATHS_AS_TEST_INPUTS = (
     "scripts/ci/test_check_docker_context.py",  # paths it matches ignore rules against
+    "scripts/ci/test_check_docs.py",  # prompts the prompt check's tests feed it
 )
 
 DOC_PATH = re.compile(r"\bdocs/[A-Za-z0-9_./-]+\.md\b")
@@ -327,6 +340,99 @@ def check_old_names():
     return problems
 
 
+PROMPTS = "docs/prompts/"
+CLI_REFERENCE = "docs/cli-reference/index.md"
+# A command a prompt runs, with what follows it up to the end of its code
+# span or line: `asapdb-cli <subcommand>`, `asapdb-cli` alone (its own
+# flags) or `asapdb-server`.
+PROMPT_COMMAND = re.compile(r"\b(asapdb-cli(?: [a-z][a-z-]*)?|asapdb-server)\b([^`\n]*)")
+# A whole flag token, so `--report_json` is not read as `--report`.
+PROMPT_FLAG = re.compile(r"(?<![\w-])--[A-Za-z0-9][\w-]*")
+# A repository path: a top-level folder of the repository, then a file
+# with an extension.
+PROMPT_PATH = re.compile(r"(?<![\w./-])((?:docs|scripts|deployment|tools|bins|crates)/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]+)\b")
+PROMPT_CARGO = re.compile(r"\bcargo\s+[a-z][^`\n]*")
+PROMPT_CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
+# The cargo commands a prompt may give, each written exactly so: the
+# documented build of the command line (it downloads crates, which the
+# prompt says). Every other cargo command is refused.
+PROMPT_ALLOWED_CARGO = ("cargo build --release -p asapdb-cli",)
+# Commands that reach the network, which a prompt must not give.
+PROMPT_NETWORK = re.compile(
+    r"\b(curl|wget|pip3? install|pipx|npm (?:install|i)|npx|yarn|git (?:clone|fetch|pull|push)"
+    r"|gh|ssh|scp|rsync|docker (?:pull|push|run|login)|apt(?:-get)?|brew|go (?:get|install))\b"
+)
+
+
+def cli_sections(reference):
+    """Each `## `<command>`` section of the CLI reference: its flags."""
+    sections = {}
+    for name, body in re.findall(r"^## `([^`]+)`\n(.*?)(?=^## |\Z)", reference, re.S | re.M):
+        sections[name] = set(re.findall(r"`(--[a-z][a-z-]*)", body))
+    return sections
+
+
+def workspace_packages():
+    """The package names of the tracked Cargo.toml files."""
+    names = set()
+    for path in tracked("Cargo.toml", "*/Cargo.toml"):
+        with open(path, encoding="utf-8") as f:
+            package = re.search(r"^\[package\]\n(.*?)(?=^\[|\Z)", f.read(), re.S | re.M)
+        if package:
+            name = re.search(r'^name\s*=\s*"([^"]+)"', package.group(1), re.M)
+            if name:
+                names.add(name.group(1))
+    return names
+
+
+def prompt_problems(path, text, reference, packages, exists=os.path.exists):
+    """The commands, flags, packages and paths `text` (the prompt at `path`)
+    names that the CLI reference or the repository lacks, and the network
+    commands it gives, as problems."""
+    sections = cli_sections(reference)
+    problems = []
+    # Logical lines: a line ending in `\` continues on the next one.
+    logical = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if logical and logical[-1][1].endswith("\\"):
+            logical[-1] = (logical[-1][0], logical[-1][1][:-1] + " " + line.strip())
+        else:
+            logical.append((number, line))
+    for number, line in logical:
+        where = f"{path}:{number}"
+        for command, rest in PROMPT_COMMAND.findall(line):
+            if command not in sections:
+                problems.append(f"{where}: `{command}` has no section in {CLI_REFERENCE}")
+                continue
+            for flag in PROMPT_FLAG.findall(rest):
+                if flag not in sections[command]:
+                    problems.append(f"{where}: `{command}` has no flag {flag} in {CLI_REFERENCE}")
+        for cargo in PROMPT_CARGO.findall(line):
+            cargo = " ".join(cargo.split()).rstrip(".,;:")
+            for package in PROMPT_CARGO_PACKAGE.findall(cargo):
+                if package not in packages:
+                    problems.append(f"{where}: `{cargo}` names package {package}, which the workspace lacks")
+            if cargo not in PROMPT_ALLOWED_CARGO:
+                problems.append(f"{where}: `{cargo}` is not an allowed cargo command ({PROMPT_ALLOWED_CARGO})")
+        for network in PROMPT_NETWORK.findall(line):
+            problems.append(f"{where}: names `{network}`, a command that reaches the network")
+        for named in PROMPT_PATH.findall(line):
+            if not exists(named):
+                problems.append(f"{where}: names {named}, which does not exist")
+    return problems
+
+
+def check_prompts():
+    with open(CLI_REFERENCE, encoding="utf-8") as f:
+        reference = f.read()
+    packages = workspace_packages()
+    problems = []
+    for path in tracked(PROMPTS + "*"):
+        with open(path, encoding="utf-8") as f:
+            problems += prompt_problems(path, f.read(), reference, packages)
+    return problems
+
+
 def main():
     problems = (
         check_links()
@@ -335,6 +441,7 @@ def main():
         + check_doc_paths_in_sources()
         + check_wire_version()
         + check_old_names()
+        + check_prompts()
     )
     for problem in problems:
         print(problem)

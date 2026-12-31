@@ -171,8 +171,9 @@ fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<Installa
     if let Some(path) = &args.report {
         save_report(&report, path)?;
     }
+    // Each line reads "assumed data fact: <what was assumed and why>".
     for fact in &report.assumed_data_facts {
-        println!("assumed data fact: {fact:?}");
+        println!("{fact}");
     }
     println!(
         "wrote {} ({} queries, {} nodes)",

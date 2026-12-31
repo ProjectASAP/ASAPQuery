@@ -1,0 +1,41 @@
+{
+  "query_workload": {
+    "language": "promql",
+    "repeating_queries": [
+      {
+        "query": "sum by (job) (rate(http_requests_total[5m]))",
+        "demand": {"fixed_interval_at": {"interval": 30000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.0, "failure_probability": 0.0}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "quantile_over_time(0.99, request_latency_seconds[5m])",
+        "demand": {"fixed_interval_at": {"interval": 30000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.001,
+                                      "accuracy_metric": "relative"},
+                         "max_latency_ms": 500.0},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "sum(rate(http_requests_total{code=~\"5..\"}[5m]))",
+        "demand": {"fixed_interval_at": {"interval": 60000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.0, "failure_probability": 0.0}},
+        "predictability": {"predictable": {"known_at": null}},
+        "range_evaluation": {"step_ms": 60000, "span_ms": 3600000}
+      }
+    ]
+  },
+  "data_workload": {
+    "arrival": {"ingesting": {"rows_per_second": 11000.0}},
+    "sources": {
+      "http_requests_total": {"series_count": 15000, "sample_interval": 15000,
+                              "metric_type": "counter",
+                              "distinct_values_per_label": {"job": 20, "code": 10}},
+      "request_latency_seconds": {"series_count": 1000, "sample_interval": 100,
+                                  "metric_type": "gauge",
+                                  "column_signs": {"value": "non_negative"},
+                                  "column_magnitudes": {"value": {"min_abs": 0.001,
+                                                                  "max_abs": 10.0}}}
+    }
+  }
+}

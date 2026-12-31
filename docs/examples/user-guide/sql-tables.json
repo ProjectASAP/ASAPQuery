@@ -1,0 +1,1 @@
+[{"name": "http_requests", "time_column": "time", "label_columns": ["job", "instance", "path", "user"]}]

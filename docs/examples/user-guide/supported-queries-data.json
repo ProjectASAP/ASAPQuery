@@ -1,0 +1,21 @@
+{
+  "arrival": {"ingesting": {"rows_per_second": 10000000.0}},
+  "sources": {
+    "http_requests_total": {"series_count": 1000000, "sample_interval": 100,
+                            "metric_type": "counter",
+                            "distinct_values_per_label": {"job": 10, "instance": 1000}},
+    "request_latency_seconds": {"series_count": 1000000, "sample_interval": 100,
+                                "metric_type": "gauge",
+                                "column_signs": {"value": "non_negative"},
+                                "column_magnitudes": {"value": {"min_abs": 0.001,
+                                                                "max_abs": 10.0}},
+                                "distinct_values_per_label": {"job": 10, "instance": 1000}},
+    "http_request_duration_seconds_bucket": {"series_count": 1000000, "sample_interval": 100,
+                                             "metric_type": "histogram"},
+    "http_requests": {"series_count": 1000000, "sample_interval": 100,
+                      "metric_type": "gauge",
+                      "column_signs": {"value": "non_negative"},
+                      "distinct_values_per_label": {"job": 10, "instance": 1000,
+                                                    "user": 100000, "path": 100}}
+  }
+}
