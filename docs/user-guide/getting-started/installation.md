@@ -1,15 +1,14 @@
 # Installation
 
-Install the `asapdb` command, then follow a quickstart.
+Install AsapDB, then follow a quickstart.
 
 | Method | Best for | You need |
 |---|---|---|
-| [Docker](#docker) | Running AsapDB without a Rust toolchain | Docker |
-| [Cargo](#cargo) | Having `asapdb` on your `PATH` | Rust and a C/C++ toolchain |
-| [Build from source](#build-from-source) | Changing AsapDB | Rust and a C/C++ toolchain |
+| [Docker](#docker) | Trying AsapDB without installing Rust | Docker |
+| [Cargo](#cargo) | Running `asapdb` from any folder | Rust and a C++ compiler |
+| [Build from source](#build-from-source) | Changing AsapDB's code | Rust and a C++ compiler |
 
-There is no published Docker image or crate yet, so every method starts from a
-checkout:
+There is no ready-made download yet, so every method starts by getting the code:
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
@@ -18,20 +17,14 @@ cd AsapDB
 
 ## Docker
 
-Build the image:
+Build the image, then check that it works:
 
 ```sh
 docker build -f deployment/Dockerfile -t asapdb .
-```
-
-The image runs `asapdb`, so its arguments are `asapdb`'s arguments:
-
-```sh
 docker run --rm asapdb --help
 ```
 
-To follow the [standalone quickstart](quickstart.md) with Docker, start the
-server like this:
+To follow the [first quickstart](quickstart.md) with Docker, start AsapDB like this:
 
 ```sh
 docker run --rm --name asapdb -p 8088:8088 \
@@ -39,8 +32,7 @@ docker run --rm --name asapdb -p 8088:8088 \
   asapdb serve --workload /workload.json
 ```
 
-Then run the other commands inside that container. For example, `asapdb status`
-becomes:
+For every other command on that page, put `docker exec asapdb` in front. For example:
 
 ```sh
 docker exec asapdb asapdb status
@@ -48,7 +40,7 @@ docker exec asapdb asapdb status
 
 ## Cargo
 
-Install the [build requirements](#build-requirements), then:
+Install [what you need to build AsapDB](#what-you-need-to-build-asapdb), then run:
 
 ```sh
 cargo install --locked --path bins/asapdb
@@ -56,23 +48,20 @@ cargo install --locked --path bins/asapdb
 
 ## Build from source
 
-Install the [build requirements](#build-requirements), then:
+Install [what you need to build AsapDB](#what-you-need-to-build-asapdb), then run:
 
 ```sh
 cargo build --release --locked -p asapdb
 export PATH="$PWD/target/release:$PATH"
 ```
 
-The executable is `target/release/asapdb`. The second line lets this terminal run
-it as `asapdb`. [Build and test](../../developer-guide/build-and-test.md) has more
-detail.
+The second line lets you type `asapdb` in this terminal. To work on the code, see
+[Build and test](../../developer-guide/build-and-test.md).
 
-## Build requirements
+## What you need to build AsapDB
 
-Cargo and source builds need:
-
-- Rust stable
-- A C/C++ toolchain, `cmake` and `libclang`
+- [Rust](https://www.rust-lang.org/tools/install), the latest stable version
+- A C++ compiler, `cmake` and `libclang`
 
 On Debian or Ubuntu, this installs everything except Rust:
 
@@ -86,9 +75,10 @@ sudo apt-get install git make cmake g++ libclang-dev
 asapdb --help
 ```
 
-It lists the commands. `asapdb serve --help` lists the flags of one command.
+This lists the commands. To see the options of one command, add `--help` to it, as in
+`asapdb serve --help`.
 
 ## Next steps
 
-- [Standalone quickstart](quickstart.md): AsapDB is your only database.
-- [Drop-in quickstart](drop-in-quickstart.md): AsapDB sits in front of your Prometheus.
+- [Run AsapDB on its own](quickstart.md), with sample data.
+- [Add AsapDB to your Prometheus](drop-in-quickstart.md).

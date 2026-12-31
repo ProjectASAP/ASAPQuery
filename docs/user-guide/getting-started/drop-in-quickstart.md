@@ -1,37 +1,35 @@
-# Drop-in quickstart
+# Quickstart: add AsapDB to your Prometheus
 
-Put AsapDB in front of Prometheus: AsapDB answers the queries you choose, and
-Prometheus answers all the others.
+AsapDB answers the queries you choose, and Prometheus answers all the others.
 
 ```text
-targets ──samples──> Prometheus ──copy of the samples──> AsapDB <──queries── Grafana
-                         ^                                  │
-                         └───────── other queries ──────────┘
+your apps ──data──> Prometheus ──copy of the data──> AsapDB <──queries── Grafana
+                        ^                               │
+                        └──────── other queries ────────┘
 ```
 
-Prometheus keeps scraping its targets and keeps all its data. To run AsapDB
-without another database, follow the [standalone quickstart](quickstart.md)
-instead.
+Prometheus keeps working as it does today and keeps all its data. If you do not use
+Prometheus, you can [run AsapDB on its own](quickstart.md) instead.
 
-## Choose a setup
+## Choose how to try it
 
-| Setup | Best for | You need |
+| Option | Best for | You need |
 |---|---|---|
-| [Demo](#run-the-demo) | Seeing AsapDB next to Prometheus with sample data | Docker Compose |
-| [Your own Prometheus](#use-your-own-prometheus) | Trying AsapDB on your data | Prometheus and [`asapdb`](installation.md) |
+| [Run the demo](#run-the-demo) | Seeing AsapDB and Prometheus side by side with sample data | Docker Compose |
+| [Use your own Prometheus](#use-your-own-prometheus) | Trying AsapDB on your own data | Prometheus and [AsapDB](installation.md) |
 
 ## Run the demo
 
-The demo starts Prometheus, AsapDB, Grafana and a load generator. From the root of
-the AsapDB checkout:
+The demo starts Prometheus, AsapDB and Grafana, and sends them sample data. Run this
+from the `AsapDB` folder [you cloned](installation.md):
 
 ```sh
 docker compose -f deployment/demo/docker-compose.yml up -d --build
 ```
 
-Wait about 90 seconds for the first minute of data. Then open the dashboard at
-<http://localhost:3000>. Each query has two panels side by side, one answered
-through AsapDB and one by Prometheus.
+Wait about 90 seconds for enough data to arrive. Then open the dashboard at
+<http://localhost:3000>. It shows each query twice, side by side: once through AsapDB
+and once from Prometheus.
 
 To stop the demo and delete its data:
 
@@ -41,15 +39,16 @@ docker compose -f deployment/demo/docker-compose.yml down -v
 
 ## Use your own Prometheus
 
-These steps assume that Prometheus and AsapDB run on the same machine. If
-Prometheus runs in Docker, see
+These steps assume that Prometheus and AsapDB run on the same machine. If your
+Prometheus runs in Docker, first read
 [which addresses to use](#if-prometheus-runs-in-docker).
 
 ### Set up Prometheus
 
 Skip this step if you already run Prometheus. Otherwise,
-[install it](https://prometheus.io/docs/prometheus/latest/installation/) and
-create `prometheus.yml` with the address of an application that exposes metrics:
+[install it](https://prometheus.io/docs/prometheus/latest/installation/) and create a
+file called `prometheus.yml`. Replace `localhost:8080` with the address of an app that
+publishes Prometheus metrics:
 
 ```yaml
 global:
@@ -60,16 +59,16 @@ scrape_configs:
       - targets: ["localhost:8080"]
 ```
 
+Start Prometheus. You can then open it at <http://localhost:9090>:
+
 ```sh
 prometheus --config.file=prometheus.yml
 ```
 
-Prometheus is now at <http://localhost:9090>.
+### Choose a query
 
-### Write a workload
-
-Pick a PromQL query that a dashboard asks often. Save this as `workload.json`, and
-replace the query, the metric and the numbers with yours:
+Pick a query that one of your dashboards runs often. You list it in a file called a
+**workload**, which tells AsapDB what to answer. Save this as `workload.json`:
 
 ```json
 {
@@ -98,23 +97,25 @@ replace the query, the metric and the numbers with yours:
 }
 ```
 
-Times are in milliseconds.
+The example query asks how many requests per second each job got over the last minute.
+Replace it with yours, and replace `http_requests_total` under `sources` with the
+metric your query uses. Then change these values, and leave the rest as they are. All
+times are in milliseconds.
 
-| Field | Set it to |
+| Value | What to put there |
 |---|---|
-| `query` | The query text, exactly as the dashboard sends it. Replace Grafana variables such as `$job` with their values. |
-| `interval` | How often the dashboard refreshes |
-| `range_evaluation` | The panel's step and time range, here 15 seconds and 15 minutes |
-| `accuracy` | The allowed error, here 1%. Use 0 for both numbers to get exact answers. |
-| `series_count` | The result of `count(http_requests_total)` in Prometheus |
-| `metric_type` | The metric's type, such as `counter` or `gauge` |
-| `sample_interval` | Your `scrape_interval` |
-| `rows_per_second` | `series_count` divided by the scrape interval in seconds |
+| `query` | Your query, exactly as the dashboard sends it. If it contains Grafana variables such as `$job`, use their actual values. |
+| `interval` | How often the dashboard refreshes. `15000` is 15 seconds. |
+| `step_ms` | The time between two points on the graph. `15000` is 15 seconds. |
+| `span_ms` | How much time the graph shows. `900000` is 15 minutes. |
+| `max_error` | How far off an answer may be. `0.01` is 1%. |
+| `failure_probability` | How often an answer may miss that limit. `0.001` is once in 1,000 answers. For exact answers, set this and `max_error` to `0`. |
+| `series_count` | The number Prometheus returns for `count(http_requests_total)`, with your metric's name |
+| `metric_type` | The kind of metric, such as `counter` or `gauge` |
+| `sample_interval` | How often Prometheus collects the metric: the `scrape_interval` in `prometheus.yml` |
+| `rows_per_second` | `series_count` divided by the `scrape_interval` in seconds. Here, 1500 / 15 = 100. |
 
-The [workload file format](../../api-reference/formats/workload-file.md) lists
-every field.
-
-### Tell AsapDB about Prometheus
+### Tell AsapDB where Prometheus is
 
 Save this as `asapdb.yaml`:
 
@@ -125,111 +126,117 @@ existing_database:
   ingest_through: existing_database
 ```
 
-`url` is where AsapDB sends the queries it does not answer.
-`ingest_through: existing_database` says that samples reach Prometheus first, and
-that Prometheus sends AsapDB a copy.
+The last line means that your data goes to Prometheus first, and that Prometheus
+sends AsapDB a copy.
 
 ### Start AsapDB
 
-Check both files, then start the server:
+Check the two files for mistakes, then start AsapDB:
 
 ```sh
 asapdb check --workload workload.json --config asapdb.yaml
 asapdb serve --workload workload.json --config asapdb.yaml
 ```
 
-Leave it running. In a second terminal, check its state. The first line changes
-from `planning` to `running` when AsapDB is ready:
+Leave it running. AsapDB takes a moment to get ready. Open a second terminal and
+check on it:
 
 ```sh
 asapdb status
 ```
 
-### Send AsapDB a copy of the samples
+The first line says `planning` while AsapDB gets ready, and `running` once you can
+use it.
 
-Add AsapDB to `prometheus.yml`. If the file already has a `remote_write` section,
-add the `url` line to its list:
+### Send AsapDB a copy of your data
+
+Add this to `prometheus.yml`. If the file already has a `remote_write` section, add
+only the `url` line to it:
 
 ```yaml
 remote_write:
   - url: http://localhost:8088/api/v1/write
 ```
 
-Restart Prometheus, or make it reload the file:
+Restart Prometheus, or tell it to read the file again:
 
 ```sh
 kill -HUP "$(pgrep -x prometheus)"
 ```
 
-AsapDB receives only new samples, not the history in Prometheus.
+From now on, AsapDB gets all new data. It does not get the data that Prometheus
+collected earlier.
 
-### Check who answers
+### Check that it works
 
-Wait for the time range in your query plus about 30 seconds. For a `[1m]` query,
-that is about 90 seconds. Then run the query from your workload:
+Wait until AsapDB has enough data: the time in your query's square brackets, plus
+about 30 seconds. For `[1m]`, that is about 90 seconds. Then run your query:
 
 ```sh
 asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))'
 ```
 
+One line of the output says where the answer came from. This one
+means that AsapDB answered the query itself:
+
 ```text
 answered by: the plan
 ```
 
-Now run a query that is not in the workload:
+Now run a query that is not in your workload:
 
 ```sh
 asapdb query --query-string 'up'
 ```
 
+This time, the answer comes from Prometheus:
+
 ```text
 answered by: the existing database
 ```
 
-If Prometheus answers the first query too, either AsapDB does not have enough data
-yet, or the query text differs from the workload's.
+If your own query is also answered by Prometheus, wait a little longer. If that does
+not help, check that the query is written exactly as in `workload.json`.
 
-### Point Grafana at AsapDB
+### Use it in Grafana
 
-1. In Grafana, add a second Prometheus data source with the URL
-   `http://localhost:8088`. Keep the one you have.
-2. Open a panel whose query is in the workload, and compare its result on both data
-   sources.
-3. When you are satisfied, switch the dashboard to the AsapDB data source. Panels
-   whose query is not in the workload keep working, because Prometheus answers them.
+1. In Grafana, add a new Prometheus data source with the URL `http://localhost:8088`.
+   Keep the one you already have.
+2. Open the panel that uses your query. Switch between the two data sources and
+   compare the results.
+3. When you are happy with the results, switch the whole dashboard to AsapDB. The
+   other panels keep working, because Prometheus answers their queries.
 
-A panel that covers a time before AsapDB started is also answered by Prometheus.
+If a panel shows a time before AsapDB started, Prometheus answers it.
 
 ### If Prometheus runs in Docker
 
-Inside a container, `localhost` is the container itself. If Prometheus runs in
-Docker and `asapdb` runs on the host:
+Inside a container, `localhost` means the container, not your machine. If Prometheus
+runs in Docker and AsapDB does not, use these addresses:
 
-| Setting | Address |
+| File | Address |
 |---|---|
-| `url` in `asapdb.yaml` | `http://localhost:9090`, with port 9090 published by the container |
-| `url` under `remote_write` in `prometheus.yml` | `http://host.docker.internal:8088/api/v1/write` |
+| `asapdb.yaml` | `http://localhost:9090`. The Prometheus container must be started with `-p 9090:9090`. |
+| `prometheus.yml`, under `remote_write` | `http://host.docker.internal:8088/api/v1/write` |
 
 On Linux, also start the Prometheus container with
-`--add-host=host.docker.internal:host-gateway`. To reload its configuration, restart
-the container.
+`--add-host=host.docker.internal:host-gateway`. After you change `prometheus.yml`,
+restart the container.
 
-If Grafana runs in Docker, its data source URL is
-`http://host.docker.internal:8088`, and on Linux it needs the same option.
+If Grafana runs in Docker, use `http://host.docker.internal:8088` for its data source.
+On Linux, its container needs the same `--add-host` option.
 
 ### Undo
 
-1. Switch the dashboards back to the Prometheus data source.
-2. Remove AsapDB from `remote_write`, and reload Prometheus.
-3. Stop `asapdb serve`, and delete the `asapdb-data` directory it created.
+1. Switch your dashboards back to the Prometheus data source.
+2. Remove the AsapDB `url` from `prometheus.yml`, and restart Prometheus.
+3. Stop AsapDB with Ctrl+C, and delete the `asapdb-data` folder it created.
 
 Prometheus still has all its data.
 
 ## Next steps
 
 - Add more queries: [write a workload](../workload/writing-a-workload.md).
-- See what AsapDB decided to keep, and the predicted cost:
-  `asapdb plan --workload workload.json`.
-- Learn how the connection works: [Prometheus connector](../connectors/prometheus.md).
-- Change the address, the data directory and other settings:
+- Learn more about [using AsapDB with Prometheus](../connectors/prometheus.md).
+- Change the address, the data folder and other settings:
   [configuration](../operate/configuration.md).
