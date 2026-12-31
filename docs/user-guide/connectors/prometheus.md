@@ -21,7 +21,7 @@ With `type: victoriametrics`, samples can also go
 [through AsapDB](../two-ways-to-run.md#samples-go-through-asapdb)
 (`ingest_through: asapdb`).
 
-A forwarded query that takes longer than `timeout_seconds` (default 120)
+A forwarded query for which Prometheus takes longer than `timeout_seconds` (default 120)
 fails with 502.
 
 ## Add remote_write

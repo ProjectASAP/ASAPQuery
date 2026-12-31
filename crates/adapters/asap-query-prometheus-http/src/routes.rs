@@ -8,14 +8,15 @@ use asap_query_engine::{
     forward_reason_header_text, Fallback, NotAnswered, QueryEngine, QueryRunError,
     ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
-use axum::body::{Body, Bytes};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{DefaultBodyLimit, OriginalUri, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
-use crate::fallback::PrometheusHttpFallback;
+use crate::fallback::{ForwardError, PrometheusHttpFallback};
+use crate::passed_on_body::RequestBody;
 use crate::{InstantQuery, RangeQuery};
 
 /// What the Prometheus query routes need: the query engine, and the
@@ -58,6 +59,10 @@ async fn proxy(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    let body = match body.size_hint().exact() {
+        Some(0) => RequestBody::InMemory(Bytes::new()),
+        _ => RequestBody::Arriving(body),
+    };
     forward_path(&state, uri.path(), method, uri.query(), &headers, body).await
 }
 
@@ -219,32 +224,45 @@ async fn forward(
     body: Bytes,
 ) -> Response {
     let path = format!("/api/v1/{endpoint}");
-    forward_path(state, &path, method, query.as_deref(), headers, body.into()).await
+    let body = RequestBody::InMemory(body);
+    forward_path(state, &path, method, query.as_deref(), headers, body).await
 }
 
 /// Forwards the request, as received, to `path` of the existing database
 /// ([`PrometheusHttpFallback::forward`]) and answers with its
-/// status, `Content-Type` and body, sent on as it arrives; 502 with the
-/// reason when the server cannot be reached.
+/// status, `Content-Type`, `Location` and body, sent on as it arrives; 502
+/// with the reason when the server cannot be reached or does not answer in
+/// time, 400 when the client did not send its body correctly.
 async fn forward_path(
     state: &QueryState,
     path: &str,
     method: Method,
     query: Option<&str>,
     headers: &HeaderMap,
-    body: Body,
+    body: RequestBody,
 ) -> Response {
     let Some(fallback) = &state.fallback else {
         return not_answered("there is no existing database to forward the request to");
     };
     let upstream = match fallback.forward(method, path, query, headers, body).await {
         Ok(upstream) => upstream,
-        Err(error) => return (StatusCode::BAD_GATEWAY, error.message).into_response(),
+        Err(ForwardError::Server(error)) => {
+            return (StatusCode::BAD_GATEWAY, error.message).into_response();
+        }
+        Err(ForwardError::Client(error)) => {
+            let message = format!("reading the body of the request: {error}\n");
+            return (StatusCode::BAD_REQUEST, message).into_response();
+        }
     };
     let status = upstream.status();
-    let copied = [header::CONTENT_TYPE, header::CONTENT_LENGTH]
-        .map(|name| (upstream.headers().get(&name).cloned(), name));
-    let mut response = (status, Body::from_stream(upstream.bytes_stream())).into_response();
+    let copied = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        // Of a redirect that was not followed.
+        header::LOCATION,
+    ]
+    .map(|name| (upstream.headers().get(&name).cloned(), name));
+    let mut response = (status, Body::from_stream(fallback.body(upstream))).into_response();
     for (value, name) in copied {
         if let Some(value) = value {
             response.headers_mut().insert(name, value);

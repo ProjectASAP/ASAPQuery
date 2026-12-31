@@ -16,41 +16,61 @@ use asap_query_engine::{
     FallbackClient, FallbackError, FallbackResponse, QueryEval, QueryLanguage, QueryRequest,
 };
 use async_trait::async_trait;
-use axum::body::{Body, HttpBody};
+use axum::body::{Bytes, HttpBody};
+use futures::{Stream, TryStreamExt};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::Method;
+use tokio::sync::watch;
+
+use crate::passed_on_body::{database_exceeds, response_body, ArrivingBody, RequestBody, Upload};
 
 /// Sends requests to one Prometheus-compatible server.
 #[derive(Clone)]
 pub struct PrometheusHttpFallback {
     /// Without a trailing `/`.
     base_url: String,
+    /// How long the server may take until its response begins, and then for
+    /// each next part of it.
+    timeout: Duration,
     client: reqwest::Client,
 }
 
+/// Why a request passed on has no response.
+#[derive(Debug)]
+pub(crate) enum ForwardError {
+    /// The client did not send its body to the end, or not correctly.
+    Client(String),
+    /// The server cannot be reached or does not answer in time.
+    Server(FallbackError),
+}
+
 impl PrometheusHttpFallback {
-    /// A client of the server at `base_url`, each request bounded by
-    /// `timeout`, from sending it to reading the whole response.
+    /// A client of the server at `base_url`, which may take `timeout` until
+    /// its response begins, and then for each next part of it. The time that
+    /// a client takes to send its request or to read the response does not
+    /// count.
     pub fn new(base_url: &str, timeout: Duration) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
-            client: client(timeout),
+            timeout,
+            client: reqwest::Client::new(),
         }
     }
 
     /// Sends `method` `path` (with `query`, the URL query as received, and
-    /// `body`, sent as it arrives) to the server with the end-to-end request `headers`
-    /// (including `Authorization` and tenancy headers such as
-    /// `X-Scope-OrgID`), and returns the server's response, its body
-    /// still to be read. Errors: the server cannot be reached.
+    /// `body`) to the server with the end-to-end request `headers` (including
+    /// `Authorization` and tenancy headers such as `X-Scope-OrgID`), and
+    /// returns the server's response, its body still to be read
+    /// ([`Self::body`]). A redirect is followed, except one that asks for an
+    /// arriving body again.
     pub(crate) async fn forward(
         &self,
         method: Method,
         path: &str,
         query: Option<&str>,
         headers: &HeaderMap,
-        body: Body,
-    ) -> Result<reqwest::Response, FallbackError> {
+        body: RequestBody,
+    ) -> Result<reqwest::Response, ForwardError> {
         let mut url = format!("{}{path}", self.base_url);
         if let Some(query) = query {
             url = format!("{url}?{query}");
@@ -59,27 +79,42 @@ impl PrometheusHttpFallback {
             .client
             .request(method, url)
             .headers(forwarded_headers(headers));
-        // The client of a streamed body has to be told how it ends.
-        let request = match body.size_hint().exact() {
-            Some(0) => request.body(Vec::new()),
-            Some(bytes) => request
-                .header(header::CONTENT_LENGTH, bytes)
-                .body(reqwest::Body::wrap_stream(body.into_data_stream())),
-            None => request
-                .header(header::TRANSFER_ENCODING, "chunked")
-                .body(reqwest::Body::wrap_stream(body.into_data_stream())),
+        let (sender, upload) = watch::channel(Upload::waits_for_database_now());
+        let request = match body {
+            RequestBody::InMemory(body) => request.body(body),
+            RequestBody::Arriving(body) => {
+                // The server has to be told how a body that arrives ends.
+                let request = match body.size_hint().exact() {
+                    Some(bytes) => request.header(header::CONTENT_LENGTH, bytes),
+                    None => request.header(header::TRANSFER_ENCODING, "chunked"),
+                };
+                let body = ArrivingBody::new(body, sender);
+                request.body(reqwest::Body::wrap_stream(body))
+            }
         };
-        request.send().await.map_err(|error| {
-            FallbackError::new(format!("forwarding to the existing database: {error}"))
-        })
+        let failed = |error: String| {
+            let error = format!("forwarding to the existing database: {error}");
+            ForwardError::Server(FallbackError::new(error))
+        };
+        tokio::select! {
+            sent = request.send() => sent.map_err(|error| match &*upload.borrow() {
+                Upload::ClientFailed(error) => ForwardError::Client(error.clone()),
+                _ => failed(error.to_string()),
+            }),
+            () = database_exceeds(self.timeout, upload.clone()) => Err(failed(format!(
+                "it did not answer within {} s",
+                self.timeout.as_secs_f64()
+            ))),
+        }
     }
-}
 
-fn client(timeout: Duration) -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .expect("reqwest client with only a timeout set")
+    /// The body of a response of [`Self::forward`], as it arrives.
+    pub(crate) fn body(
+        &self,
+        response: reqwest::Response,
+    ) -> impl Stream<Item = Result<Bytes, std::io::Error>> {
+        response_body(response, self.timeout)
+    }
 }
 
 #[async_trait]
@@ -134,8 +169,18 @@ impl FallbackClient for PrometheusHttpFallback {
             })
             .collect();
         let response = self
-            .forward(Method::GET, path, Some(&query), &headers, Body::empty())
-            .await?;
+            .forward(
+                Method::GET,
+                path,
+                Some(&query),
+                &headers,
+                RequestBody::InMemory(Bytes::new()),
+            )
+            .await
+            .map_err(|error| match error {
+                ForwardError::Client(error) => FallbackError::new(error),
+                ForwardError::Server(error) => error,
+            })?;
         Ok(FallbackResponse {
             status_code: response.status().as_u16(),
             // A server that names no type sent bytes of unknown type (RFC
@@ -146,13 +191,16 @@ impl FallbackClient for PrometheusHttpFallback {
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_string(),
-            body: response
-                .bytes()
+            body: self
+                .body(response)
+                .try_fold(Vec::new(), |mut body, part| async move {
+                    body.extend_from_slice(&part);
+                    Ok(body)
+                })
                 .await
                 .map_err(|error| {
                     FallbackError::new(format!("reading the existing database's response: {error}"))
-                })?
-                .into(),
+                })?,
         })
     }
 }

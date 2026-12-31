@@ -19,7 +19,7 @@ route is served only when `data_sources` lists its source; otherwise it answers
 | Route | Method | What it does |
 |---|---|---|
 | `/api/v1/write` | POST | Prometheus Remote Write 1.0 (snappy protobuf) |
-| `/api/v1/import` | POST | VictoriaMetrics Remote Write (the same protobuf, zstd-compressed) |
+| `/api/v1/import` | POST | VictoriaMetrics Remote Write, from vmagent (the same protobuf, zstd-compressed) |
 | `/v1/metrics` | POST | OTLP/HTTP metrics (protobuf, optionally gzip) |
 | `MetricsService/Export` (gRPC) | | OTLP/gRPC, with the `otlp` data source's `grpc_listen` |
 | `/api/v1/query` | GET, POST | Prometheus instant query |
@@ -137,7 +137,8 @@ sample arrives, by wall-clock time after `ingest.allowed_lateness_ms` plus 1 s.
 
 The body of a request may have at most 10 MiB, as with Prometheus; a larger one
 gets 413. A request that is only passed on to the existing database, such as
-`/api/v1/series`, has no limit in AsapDB.
+`/api/v1/series`, has no limit in AsapDB. If its body breaks off or is not valid
+HTTP, it gets 400.
 
 Every response says who answered it in the `x-asap-execution` header:
 
@@ -157,9 +158,12 @@ Prometheus matrix; if any step cannot be answered, the whole request is
 forwarded. Plan a dashboard's range requests with the workload's
 `range_evaluation` (`{"step_ms": 60000, "span_ms": 3600000}`) so the plan
 keeps every step's window. Any other query is forwarded with its
-end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. A
-forwarded query that takes longer than `existing_database.timeout_seconds` gets
-502.
+end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. When
+the existing database does not start to answer within
+`existing_database.timeout_seconds`, the query gets 502. A redirect (307 or 308)
+of the existing database is followed for a query. Another request that is passed
+on is not kept in memory, so if it has a body, its client gets the redirect with
+its `Location`.
 
 Answers at a time the watermark has passed are cached and reused by later
 requests at that time (settings `query.result_cache` and `query.result_cache_max_bytes`).

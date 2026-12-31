@@ -12,6 +12,8 @@ asap-query-engine.workspace = true
 # `asap_query_engine::FallbackClient`'s async method.
 async-trait.workspace = true
 ahash = "0.8"
+# The bodies of a request passed on, as streams.
+futures = "0.3"
 form_urlencoded = "1"
 # `stream`: a request passed on, and its response, are sent as they arrive.
 reqwest = { workspace = true, features = ["stream"] }

@@ -171,7 +171,7 @@ impl core::default::Default for asap_data_plane_server::settings::PrecomputeSett
 pub fn asap_data_plane_server::settings::PrecomputeSettings::default() -> Self
 pub struct asap_data_plane_server::settings::QuerySettings
 pub asap_data_plane_server::settings::QuerySettings::result_cache: bool
-pub asap_data_plane_server::settings::QuerySettings::result_cache_max_bytes: usize
+pub asap_data_plane_server::settings::QuerySettings::result_cache_max_bytes: core::option::Option<usize>
 pub asap_data_plane_server::settings::QuerySettings::shared_results_max_bytes: usize
 impl core::default::Default for asap_data_plane_server::settings::QuerySettings
 pub fn asap_data_plane_server::settings::QuerySettings::default() -> Self
@@ -208,7 +208,7 @@ pub asap_data_plane_server::settings::StorageSettings::extra_retention_ms: u64
 pub asap_data_plane_server::settings::StorageSettings::persist_views: bool
 pub asap_data_plane_server::settings::StorageSettings::view_cache_max_bytes: core::option::Option<u64>
 pub asap_data_plane_server::settings::StorageSettings::view_cache_retention_period_ms: core::option::Option<u64>
-pub asap_data_plane_server::settings::StorageSettings::view_sync_interval_ms: u64
+pub asap_data_plane_server::settings::StorageSettings::view_sync_interval_ms: core::option::Option<u64>
 impl asap_data_plane_server::settings::StorageSettings
 pub fn asap_data_plane_server::settings::StorageSettings::data_dir(&self) -> &std::path::Path
 impl core::default::Default for asap_data_plane_server::settings::StorageSettings

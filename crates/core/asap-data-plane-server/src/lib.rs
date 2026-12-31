@@ -218,34 +218,47 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             query_engine.clone(),
             state.clickhouse_fallback.clone(),
         ));
+    // Every ingest path, with its route if the source is listed.
+    let ingest_routes = [
+        (
+            asap_ingest_prometheus_remote_write::WRITE_PATH,
+            routes.prometheus_remote_write.then(|| {
+                asap_ingest_prometheus_remote_write::router(
+                    ingest.clone(),
+                    state.limits.clone(),
+                    state.raw_forward.clone(),
+                )
+            }),
+        ),
+        (
+            asap_ingest_victoriametrics_remote_write::IMPORT_PATH,
+            routes.victoriametrics_remote_write.then(|| {
+                asap_ingest_victoriametrics_remote_write::router(
+                    ingest.clone(),
+                    state.limits.clone(),
+                )
+            }),
+        ),
+        (
+            asap_ingest_otlp::METRICS_PATH,
+            routes.otlp.then(|| {
+                asap_ingest_otlp::router(
+                    ingest.clone(),
+                    state.otlp_limits(),
+                    state.otlp_label_options.clone(),
+                )
+            }),
+        ),
+    ];
+    let ingest_paths = ingest_routes.each_ref().map(|(path, _)| *path);
     // The path of a source that is not listed answers 404 here: passed on to
     // the existing database, its samples would bypass the plan. So does any
     // other spelling of an ingest path.
-    if routes.prometheus_remote_write {
-        router = router.merge(asap_ingest_prometheus_remote_write::router(
-            ingest.clone(),
-            state.limits.clone(),
-            state.raw_forward.clone(),
-        ));
-    } else {
-        router = router.route("/api/v1/write", any(not_a_data_source));
-    }
-    if routes.victoriametrics_remote_write {
-        router = router.merge(asap_ingest_victoriametrics_remote_write::router(
-            ingest.clone(),
-            state.limits.clone(),
-        ));
-    } else {
-        router = router.route("/api/v1/import", any(not_a_data_source));
-    }
-    if routes.otlp {
-        router = router.merge(asap_ingest_otlp::router(
-            ingest.clone(),
-            state.otlp_limits(),
-            state.otlp_label_options.clone(),
-        ));
-    } else {
-        router = router.route("/v1/metrics", any(not_a_data_source));
+    for (path, route) in ingest_routes {
+        router = match route {
+            Some(route) => router.merge(route),
+            None => router.route(path, any(not_a_data_source)),
+        };
     }
     let outage = Arc::new(asap_self_instrumentation::OutageLog::default());
     router
@@ -253,18 +266,23 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             log_outage(&outage, &response);
             std::future::ready(response)
         }))
-        .layer(from_fn(refuse_misspelled_ingest_paths))
+        .layer(from_fn(move |request, next| {
+            refuse_misspelled_ingest_paths(ingest_paths, request, next)
+        }))
 }
 
-/// Answers 404 to a request whose path is an ingest path spelled another way
+/// Answers 404 to a request whose path is one of `ingest_paths` spelled another way
 /// ([`request_path::normalized`]): no route here has it, and the existing
 /// database could take it.
-async fn refuse_misspelled_ingest_paths(request: Request, next: Next) -> Response {
+async fn refuse_misspelled_ingest_paths(
+    ingest_paths: [&'static str; 3],
+    request: Request,
+    next: Next,
+) -> Response {
     let path = request.uri().path();
     let normalized = request_path::normalized(path);
-    let is_ingest_path = ["/api/v1/write", "/api/v1/import", "/v1/metrics"].contains(&&*normalized);
-    if is_ingest_path && normalized != path {
-        let message = format!("write the path as {normalized}\n");
+    if ingest_paths.contains(&&*normalized) && normalized != path {
+        let message = format!("unknown path; use exactly {normalized}\n");
         return (StatusCode::NOT_FOUND, message).into_response();
     }
     next.run(request).await

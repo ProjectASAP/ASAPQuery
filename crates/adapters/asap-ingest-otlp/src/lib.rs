@@ -87,7 +87,7 @@
 mod grpc;
 mod routes;
 
-pub use routes::{decode_samples, refuse_grpc, router, serve_grpc};
+pub use routes::{decode_samples, refuse_grpc, router, serve_grpc, METRICS_PATH};
 
 use std::borrow::Cow;
 use std::collections::HashMap;

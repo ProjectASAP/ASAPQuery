@@ -23,15 +23,15 @@ pub struct ClickHouseHttpFallback {
 
 impl ClickHouseHttpFallback {
     /// A client of the server at `base_url` that runs queries in
-    /// `database`, each request bounded by `timeout`, from sending it to
-    /// reading the whole response.
+    /// `database` and may take `timeout` until its response begins, and then
+    /// for each next part of it.
     pub fn new(base_url: &str, database: &str, timeout: Duration) -> Self {
         let database: String = form_urlencoded::byte_serialize(database.as_bytes()).collect();
         Self {
             query_url: format!("{}/?database={database}", base_url.trim_end_matches('/')),
             by_get: false,
             client: reqwest::Client::builder()
-                .timeout(timeout)
+                .read_timeout(timeout)
                 .build()
                 .expect("reqwest client with only a timeout set"),
         }

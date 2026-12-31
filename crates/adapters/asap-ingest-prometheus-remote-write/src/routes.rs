@@ -26,6 +26,9 @@ struct WriteState {
     raw_forward: Option<Arc<RawForwarder>>,
 }
 
+/// Where a sender posts Prometheus Remote Write requests.
+pub const WRITE_PATH: &str = "/api/v1/write";
+
 /// `POST /api/v1/write` over `ingest`, bodies over
 /// `limits.max_compressed_bytes` refused with 413. With `raw_forward`,
 /// each accepted body is also written to the existing database.
@@ -43,7 +46,7 @@ pub fn router(
         raw_forward,
     });
     Router::new()
-        .route("/api/v1/write", post(write).layer(body_limit))
+        .route(WRITE_PATH, post(write).layer(body_limit))
         .with_state(state)
 }
 

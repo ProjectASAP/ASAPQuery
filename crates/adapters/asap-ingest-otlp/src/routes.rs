@@ -25,12 +25,15 @@ struct OtlpState {
     label_options: LabelOptions,
 }
 
+/// Where an OTLP/HTTP exporter posts its metrics.
+pub const METRICS_PATH: &str = "/v1/metrics";
+
 /// `POST /v1/metrics` over `ingest`, within `limits`, OTLP resource
 /// attributes labelled by `label_options`.
 pub fn router(ingest: InstalledPrecompute, limits: Limits, label_options: LabelOptions) -> Router {
     let body_limit = DefaultBodyLimit::max(limits.max_compressed_bytes);
     Router::new()
-        .route("/v1/metrics", post(write_otlp).layer(body_limit))
+        .route(METRICS_PATH, post(write_otlp).layer(body_limit))
         .with_state(Arc::new(OtlpState {
             ingest,
             limits,

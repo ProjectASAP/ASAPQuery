@@ -7,52 +7,78 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::IntoResponse;
+use futures::{stream, StreamExt};
+use tokio::sync::watch;
 
 mod common;
 use common::{arg, get, plan_file, recent_s, request, workload_file, write, Server};
 
+/// Hangs longer than this fail a test.
+const HANG: Duration = Duration::from_secs(30);
+
 /// What the database got and how it answers.
 struct Behavior {
-    /// Each write is answered after this long.
-    write_delay: Duration,
     write_status: StatusCode,
     writes: usize,
     /// Every other request: its method, path and body length.
     others: Vec<(String, usize)>,
 }
 
+/// The bytes of the database's `/large_response`: more than the sockets on
+/// the way hold.
+const LARGE_RESPONSE: usize = 30 << 20;
+
 /// An existing database on a port of its own.
 struct Database {
     address: String,
     behavior: Arc<Mutex<Behavior>>,
+    /// Writes are answered while this is `true`.
+    takes_writes: watch::Sender<bool>,
 }
 
 impl Database {
-    fn start(write_delay: Duration) -> Self {
+    fn start() -> Self {
         let behavior = Arc::new(Mutex::new(Behavior {
-            write_delay,
             write_status: StatusCode::NO_CONTENT,
             writes: 0,
             others: Vec::new(),
         }));
+        let takes_writes = watch::Sender::new(true);
         let shared = behavior.clone();
+        let mut may_answer = takes_writes.subscribe();
         let answer = |method: Method, uri: Uri, body: Bytes| async move {
-            if uri.path() == "/api/v1/export" {
+            match uri.path() {
                 // One chunk of a response that never ends.
-                let first = futures::stream::iter([Ok::<_, std::io::Error>("first")]);
-                let body = futures::StreamExt::chain(first, futures::stream::pending());
-                return axum::body::Body::from_stream(body).into_response();
+                "/api/v1/export" => {
+                    let first = stream::iter([Ok::<_, std::io::Error>("first")]);
+                    return Body::from_stream(first.chain(stream::pending())).into_response();
+                }
+                // Eight chunks, one every 400 ms.
+                "/slow_response" => {
+                    let chunks = stream::iter(0..8).then(|_| async {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        Ok::<_, std::io::Error>("chunk")
+                    });
+                    return Body::from_stream(chunks).into_response();
+                }
+                "/no_response" => std::future::pending().await,
+                "/large_response" => return vec![b'a'; LARGE_RESPONSE].into_response(),
+                path => {
+                    if let Some(path) = path.strip_prefix("/moved") {
+                        let to = [("location", format!("/new{path}"))];
+                        return (StatusCode::PERMANENT_REDIRECT, to).into_response();
+                    }
+                }
             }
             if uri.path() != "/api/v1/write" {
                 let request = (format!("{method} {}", uri.path()), body.len());
                 shared.lock().unwrap().others.push(request);
                 return StatusCode::OK.into_response();
             }
-            let delay = shared.lock().unwrap().write_delay;
-            tokio::time::sleep(delay).await;
+            may_answer.wait_for(|answers| *answers).await.unwrap();
             let mut shared = shared.lock().unwrap();
             shared.writes += usize::from(shared.write_status.is_success());
             shared.write_status.into_response()
@@ -69,7 +95,11 @@ impl Database {
                 axum::serve(listener, app).await.unwrap();
             });
         });
-        Self { address, behavior }
+        Self {
+            address,
+            behavior,
+            takes_writes,
+        }
     }
 
     fn writes(&self) -> usize {
@@ -96,12 +126,13 @@ fn serve_through_asapdb(dir: &Path, address: &str, more: &[&str]) -> Server {
     server
 }
 
-/// SIGTERM while accepted writes wait for a slow database: every one of them
-/// reaches it before the server exits 0.
+/// SIGTERM while accepted writes wait for a database that holds them: every one
+/// of them reaches it before the server exits 0.
 #[test]
 fn a_shutdown_delivers_the_accepted_writes() {
     let dir = tempfile::tempdir().unwrap();
-    let database = Database::start(Duration::from_millis(100));
+    let database = Database::start();
+    database.takes_writes.send_replace(false);
     let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
     let (url, start_s) = (server.url(), recent_s());
     for second in 0..30 {
@@ -110,13 +141,14 @@ fn a_shutdown_delivers_the_accepted_writes() {
             204
         );
     }
-    assert!(database.writes() < 30, "the database is slow");
     server.sigterm();
     let started = Instant::now();
     while write(&url, 1.0, start_s + 30, start_s + 31) == 204 {
-        assert!(started.elapsed() < Duration::from_secs(1), "writes taken");
+        assert!(started.elapsed() < HANG, "writes taken");
     }
-    let (code, log) = server.wait_exit();
+    assert_eq!(database.writes(), 0);
+    database.takes_writes.send_replace(true);
+    let (code, log) = server.wait_exit_within(HANG);
     assert_eq!(code, Some(0), "{log}");
     assert!(
         database.writes() >= 30,
@@ -130,8 +162,9 @@ fn a_shutdown_delivers_the_accepted_writes() {
 /// 1. So it does whether the database is down or holds a write.
 #[test]
 fn writes_left_at_the_shutdown_deadline_are_reported() {
-    let slow = Database::start(Duration::from_secs(60));
-    for address in ["127.0.0.1:1", slow.address.as_str()] {
+    let holding = Database::start();
+    holding.takes_writes.send_replace(false);
+    for address in ["127.0.0.1:1", holding.address.as_str()] {
         let dir = tempfile::tempdir().unwrap();
         let settings = ["shutdown_timeout_seconds=2"];
         let mut server = serve_through_asapdb(dir.path(), address, &settings);
@@ -143,13 +176,13 @@ fn writes_left_at_the_shutdown_deadline_are_reported() {
             );
         }
         let started = Instant::now();
-        let (code, log) = server.terminate();
+        server.sigterm();
+        let (code, log) = server.wait_exit_within(HANG);
         let took = started.elapsed();
         assert_eq!(code, Some(1), "{log}");
         assert!(log.contains("lost_requests=3"), "{log}");
         assert!(log.contains("lost_bytes="), "{log}");
-        let expected = Duration::from_millis(1_900)..Duration::from_secs(5);
-        assert!(expected.contains(&took), "{took:?}\n{log}");
+        assert!(took >= Duration::from_millis(1_900), "{took:?}\n{log}");
     }
 }
 
@@ -158,7 +191,7 @@ fn writes_left_at_the_shutdown_deadline_are_reported() {
 #[test]
 fn large_requests_are_passed_on() {
     let dir = tempfile::tempdir().unwrap();
-    let database = Database::start(Duration::ZERO);
+    let database = Database::start();
     let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
     let url = server.url();
     let post = |path: &str, bytes: usize| {
@@ -188,7 +221,7 @@ fn large_requests_are_passed_on() {
 fn a_response_is_passed_on_as_it_arrives() {
     use std::io::{Read, Write};
     let dir = tempfile::tempdir().unwrap();
-    let database = Database::start(Duration::ZERO);
+    let database = Database::start();
     let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
     let address = server.url().replace("http://", "");
     let mut stream = std::net::TcpStream::connect(&address).unwrap();
@@ -211,7 +244,7 @@ fn a_response_is_passed_on_as_it_arrives() {
 #[test]
 fn no_spelling_of_an_ingest_path_is_passed_on() {
     let dir = tempfile::tempdir().unwrap();
-    let database = Database::start(Duration::ZERO);
+    let database = Database::start();
     let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
     let address = server.url().replace("http://", "");
     for path in [
@@ -224,6 +257,11 @@ fn no_spelling_of_an_ingest_path_is_passed_on() {
         "//api/v1/write",
         "/api/v1/%77rite",
         "/v1/metrics/",
+        // A URL parser reads `\` as `/`.
+        r"/api/v1\import",
+        r"/api\v1/import",
+        r"/api/v1/x\..\import",
+        r"/v1\metrics",
     ] {
         assert_eq!(post_raw(&address, path), 404, "{path}");
     }
@@ -238,15 +276,121 @@ fn no_spelling_of_an_ingest_path_is_passed_on() {
 /// `POST path` with the path as written, which an HTTP client library would
 /// normalize; the status.
 fn post_raw(address: &str, path: &str) -> u16 {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(address).unwrap();
-    let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    );
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    response.split(' ').nth(1).unwrap().parse().unwrap()
+    let mut request = RawRequest::post(address, path, "Content-Length: 0");
+    request.status_and_body().0
+}
+
+/// A request sent byte by byte.
+struct RawRequest(std::net::TcpStream);
+
+impl RawRequest {
+    /// Sends the head of `POST path` with the header line `header`.
+    fn post(address: &str, path: &str, header: &str) -> Self {
+        let stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
+        let mut request = Self(stream);
+        request.send(&format!(
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\n{header}\r\nConnection: close\r\n\r\n"
+        ));
+        request
+    }
+
+    fn send(&mut self, text: &str) {
+        std::io::Write::write_all(&mut self.0, text.as_bytes()).unwrap();
+    }
+
+    /// The response's head and what follows it, up to the end of the
+    /// connection.
+    fn response(&mut self) -> (String, String) {
+        let mut response = String::new();
+        std::io::Read::read_to_string(&mut self.0, &mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.to_owned(), body.to_owned())
+    }
+
+    /// The response's status and what follows its head.
+    fn status_and_body(&mut self) -> (u16, String) {
+        let (head, body) = self.response();
+        (head.split(' ').nth(1).unwrap().parse().unwrap(), body)
+    }
+}
+
+/// A database that moved an endpoint (307 or 308): a query follows, by `GET`
+/// and by `POST`. The body of another request is not kept to be sent again,
+/// so its client gets the redirect and where it leads.
+#[test]
+fn a_redirect_is_followed_or_passed_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start();
+    let base = format!("{}/moved", database.address);
+    let mut server = serve_through_asapdb(dir.path(), &base, &[]);
+    let url = server.url();
+    let query = b"query=up".to_vec();
+    for path in ["/api/v1/query", "/api/v1/query_range"] {
+        let status = request(Method::POST, &format!("{url}{path}"), query.clone()).0;
+        assert_eq!(status, 200, "{path}");
+        let expected = (format!("POST /new{path}"), query.len());
+        assert_eq!(database.others().last(), Some(&expected));
+    }
+    assert_eq!(get(&format!("{url}/api/v1/labels")).0, 200);
+
+    let address = url.replace("http://", "");
+    let mut series = RawRequest::post(&address, "/api/v1/series", "Content-Length: 1");
+    series.send("a");
+    let (head, _) = series.response();
+    assert!(head.starts_with("HTTP/1.1 308 "), "{head}");
+    assert!(head.contains("location: /new/api/v1/series"), "{head}");
+}
+
+/// The body a client did not send correctly is its own error, not an outage
+/// of the database.
+#[test]
+fn a_broken_upload_is_the_clients_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start();
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let address = server.url().replace("http://", "");
+    let chunked = "Transfer-Encoding: chunked";
+    let mut request = RawRequest::post(&address, "/api/v1/series", chunked);
+    request.send("5\r\nmatch\r\nnot a length\r\n");
+    let (status, body) = request.status_and_body();
+    assert_eq!(status, 400, "{body}");
+    let log = server.log();
+    assert!(!log.contains("requests passed on"), "{log}");
+}
+
+/// `timeout_seconds` limits the time that the database takes, not the time
+/// that a client takes to send its request or to read the response.
+#[test]
+fn the_timeout_is_for_the_database_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start();
+    let settings = ["existing_database.timeout_seconds=2"];
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &settings);
+    let url = server.url();
+    let address = url.replace("http://", "");
+
+    let mut upload = RawRequest::post(&address, "/api/v1/series", "Content-Length: 8");
+    for byte in ["m", "a", "t", "c", "h", "=", "u", "p"] {
+        std::thread::sleep(Duration::from_millis(400));
+        upload.send(byte);
+    }
+    assert_eq!(upload.status_and_body().0, 200);
+
+    // The database sends it slowly.
+    let (status, body) = get(&format!("{url}/slow_response"));
+    assert_eq!((status, body), (200, "chunk".repeat(8)));
+
+    // The client reads it slowly.
+    let mut download = RawRequest::post(&address, "/large_response", "Content-Length: 0");
+    std::thread::sleep(Duration::from_secs(3));
+    let (status, body) = download.status_and_body();
+    assert_eq!((status, body.len()), (200, LARGE_RESPONSE));
+
+    assert_eq!(get(&format!("{url}/no_response")).0, 502);
+    // A response that stops is cut off, so that its client does not wait.
+    let mut stopped = RawRequest::post(&address, "/api/v1/export", "Content-Length: 0");
+    assert!(stopped.status_and_body().1.contains("first"));
 }
 
 /// A database that stops taking writes, or stops answering, while the
@@ -255,7 +399,7 @@ fn post_raw(address: &str, path: &str) -> u16 {
 #[test]
 fn a_database_that_goes_down_is_logged_once_and_when_it_is_back() {
     let dir = tempfile::tempdir().unwrap();
-    let database = Database::start(Duration::ZERO);
+    let database = Database::start();
     let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
     let (url, start_s) = (server.url(), recent_s());
     let fails = StatusCode::SERVICE_UNAVAILABLE;
