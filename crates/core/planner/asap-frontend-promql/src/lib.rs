@@ -340,8 +340,8 @@ mod tests {
     // Combining a declared summary's quantile series across series (`avg`,
     // `sum`, `quantile`, `stddev`, `stdvar`) warns once per aggregation and
     // metric; selecting one (`max`), reading it alone, and aggregating its
-    // `_sum`/`_count` counters or a gauge do not; a `rate` of `_sum` reads a
-    // counter, so it does not warn either.
+    // `_sum`/`_count` series or a gauge do not; a `rate` of `_sum`, which is
+    // no gauge, does not warn either.
     #[test]
     fn aggregating_a_summarys_quantile_series_warns() {
         use asap_types::workload::PrometheusMetricType;

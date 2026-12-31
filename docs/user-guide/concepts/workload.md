@@ -58,11 +58,13 @@ metric types Remote Write metadata or OTLP points carry are never read:
 - Declare each metric's `metric_type` as one of `counter`, `gauge`,
   `histogram`, `native_histogram` or `summary`, matching its exporter's
   `# TYPE`. It is never inferred from the metric's name.
-- A counter's values are non-negative by definition. Any other metric's
-  sign is unknown unless declared in `column_signs`, for example
-  `{"value": "non_negative"}` for a latency. A summary's relative error
-  bound for a quantile holds only over values of one sign, so without raw
-  data a query that needs it over a metric of unknown sign is refused at
+- A counter's values are non-negative by definition, and so is a histogram
+  or summary's `_count`. Any other metric's sign is unknown unless declared
+  in `column_signs`, for example `{"value": "non_negative"}` for a latency.
+  That includes a histogram or summary's `_sum`, since observations may be
+  negative: declare the sign on the family's entry. A summary's relative
+  error bound for a quantile holds only over values of one sign, so without
+  raw data a query that needs it over a metric of unknown sign is refused at
   planning, with a message naming `column_signs`.
 - ASAPQuery's configs list each metric's labels only, so a workload moved
   from ASAPQuery declares each metric's type and sign here.

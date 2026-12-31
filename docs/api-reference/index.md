@@ -90,9 +90,10 @@ of one sign). A metric declares its sign in the workload's
 whose values are non-negative. Remote Write and `/api/v1/import` answer
 400 naming the first such sample; OTLP counts them in `partial_success`;
 file ingest skips and logs them. A counter reset, zero and NaN break no
-sign. A histogram or summary `_sum` or `_count` with no declared sign is
-ingested and counted as `outcome="sign_unverified"`. All refusals are
-counted in `asap_samples_total{outcome="rejected_sign"}`.
+sign. A histogram or summary's `_count` is a counter; its `_sum` is not
+checked unless the family declares `column_signs`, since observations may
+be negative. All refusals are counted in
+`asap_samples_total{outcome="rejected_sign"}`.
 
 #### OTLP labels
 

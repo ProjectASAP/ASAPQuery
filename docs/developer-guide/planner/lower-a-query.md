@@ -39,7 +39,10 @@ as the PromQL spec reads float samples, unless a metric it reads is declared
 (`DataWorkload.sources[family].metric_type`) a `native_histogram` or a
 `summary`, which is rejected. A declared `histogram` or `summary` family
 `foo` is keyed by its family name and supplies its series: `foo_bucket`
-(histogram), `foo` (summary), and the counters `foo_sum` and `foo_count`.
+(histogram), `foo` (summary), the sum of observations `foo_sum`, and the
+counter `foo_count`. Observations may be negative, so `foo_sum` has no
+default sign: a family of non-negative observations (a latency) declares
+`column_signs: {"value": "non_negative"}`.
 Each entry carries its
 own accuracy requirement, an `AccuracyTarget` with the fields `max_error` (ε),
 `failure_probability` (δ, optional), `accuracy_metric` (optional) and

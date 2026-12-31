@@ -205,13 +205,12 @@ pub async fn import(args: &ImportArgs) -> anyhow::Result<ImportCounts> {
                 (change > 0).then(|| (outcome.clone(), change))
             })
             .collect();
-        // `merged_late` counts a sample once per window it changed, and
-        // `sign_unverified` an ingested one again: neither is an outcome of
-        // its own.
+        // `merged_late` counts a sample once per window it changed: it is
+        // not an outcome of its own.
         let counted: u64 = counts
             .server_outcomes
             .iter()
-            .filter(|(outcome, _)| !matches!(outcome.as_str(), "merged_late" | "sign_unverified"))
+            .filter(|(outcome, _)| outcome.as_str() != "merged_late")
             .map(|(_, count)| count)
             .sum();
         // The samples of requests refused whole never reach a counter.
