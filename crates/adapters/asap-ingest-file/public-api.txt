@@ -1,5 +1,4 @@
 pub mod asap_ingest_file
-pub use asap_ingest_file::SampleBuilder
 pub enum asap_ingest_file::CsvTimestamps
 pub asap_ingest_file::CsvTimestamps::Column(alloc::string::String)
 pub asap_ingest_file::CsvTimestamps::Synthesized
@@ -33,4 +32,3 @@ pub asap_ingest_file::FileSource::path: std::path::PathBuf
 pub asap_ingest_file::FileSource::value_col: alloc::string::String
 pub fn asap_ingest_file::check_first_row(&asap_ingest_file::FileSource) -> core::result::Result<(), asap_ingest_file::FileIngestError>
 pub async fn asap_ingest_file::ingest_file(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_file::FileSource, bool) -> core::result::Result<asap_ingest_file::FileRead, asap_ingest_file::FileIngestError>
-pub fn asap_ingest_file::read_file<B: asap_ingest_engine::sample_builder::SampleBuilder>(&asap_ingest_file::FileSource, &mut B, impl core::ops::function::FnMut(alloc::vec::Vec<<B as asap_ingest_engine::sample_builder::SampleBuilder>::Sample>) -> core::result::Result<(), alloc::string::String>) -> core::result::Result<asap_ingest_file::FileRead, asap_ingest_file::FileIngestError>

@@ -21,7 +21,7 @@ pub fn asap_ingest_otlp::Decoded<Sample, Series>::rejection_message(&self) -> co
 pub struct asap_ingest_otlp::LabelOptions
 pub asap_ingest_otlp::LabelOptions::promote_resource_attributes: alloc::vec::Vec<alloc::string::String>
 impl asap_ingest_otlp::LabelOptions
-pub fn asap_ingest_otlp::LabelOptions::from_flag(&[alloc::string::String]) -> Self
+pub fn asap_ingest_otlp::LabelOptions::from_setting(&[alloc::string::String]) -> Self
 pub struct asap_ingest_otlp::Limits
 pub asap_ingest_otlp::Limits::max_compressed_bytes: usize
 pub asap_ingest_otlp::Limits::max_decompressed_bytes: usize
