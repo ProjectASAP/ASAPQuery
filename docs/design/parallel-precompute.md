@@ -385,7 +385,7 @@ guessed.
 - **Commit.**
   - The `precompute` thread commits each group's windows in window order
     through a reorder buffer.
-  - The buffer is bounded by `ingest.max_precompute_backlog`, so it doubles as
+  - The buffer is bounded by `ingest.max_precompute_backlog_windows`, so it doubles as
     backpressure.
   - The committer publishes the snapshot, queues persistence, and
     schedules post-commit groups.
@@ -419,7 +419,7 @@ In push mode:
   admitted whole or refused with 503, as today. A slow pipeline slows only
   its own shard's queue.
 - Windows that are closed but not yet committed are bounded by
-  `ingest.max_precompute_backlog`. When the backlog is full, the coordinator
+  `ingest.max_precompute_backlog_windows`. When the backlog is full, the coordinator
   stops issuing flushes, so the shard queues fill up and Remote Write gets
   503.
 - Memory reservations (D8) wait instead of failing while older windows
@@ -744,7 +744,7 @@ overturns it.
 ### D8. Memory
 
 - **Options for the per-instance limit:**
-  - (a) Each instance has its own `limits.run_memory_bytes`.
+  - (a) Each instance has its own `limits.max_memory_bytes_per_run`.
   - (b) That limit divided by K.
   - (c) Reserve before applying a morsel, in coarse quanta, per (group,
     shard, open window), against one engine-wide precompute budget. When a
@@ -1087,7 +1087,7 @@ path of the same build.
 | T11 | Idle shards seal empty and hold nothing back. | One series, K = 8. A selective plan whose series all hash to two shards. | Every window commits when the barrier passes it. Each shard sends one partial per window; idle shards send empty ones. | Fails: no push mode. |
 | T12 | Pushed pipelines do not buffer raw samples. | The dashboard plan, raw data not kept, 10k series at 1 sample/s, W = 15 s, K = 4. `/metrics` is sampled before each close. With a query-time `Scan`, raw data is kept. | `asap_raw_data_bytes` stays below one request's samples, not rate × W × 20 B (3 MB per metric here), and `asap_precompute_state_bytes` is reported. With a `Scan`, raw bytes follow its lookback only. | Fails: raw panes grow until the window closes. |
 | T13 | Late and out-of-order samples count in the same windows as the window path. | 5 s allowed lateness; samples 4 s late (window still open) and 20 s late (window sealed); counters included; K = 4; raw kept and not kept. | Stored windows equal the window path. The 20 s-late samples are merged into their sealed window, counted as `merged_late`, and are read by query-time `Scan`s when raw is kept. | Fails: no push mode; the counter is new. |
-| T14 | Backpressure goes from the commit backlog to the shard queues to 503, and loses nothing. | A gated combine, `ingest.max_precompute_backlog: 2`, a small `ingest.max_queued_samples`, K = 4. | 503 once full. After the gate opens, every window commits and the answers equal an ungated run. | Fails: no push mode. |
+| T14 | Backpressure goes from the commit backlog to the shard queues to 503, and loses nothing. | A gated combine, `ingest.max_precompute_backlog_windows: 2`, a small `ingest.max_queued_samples`, K = 4. | 503 once full. After the gate opens, every window commits and the answers equal an ungated run. | Fails: no push mode. |
 | T15 | A memory reservation waits while older windows are open, and fails the window only when nothing else is open. | A precompute budget that fits one open window; lateness so that two windows overlap; then a single window over budget. | The first case delays ingest (queue then 503) with no failed window. The second fails that window only, and later windows commit. | Fails: no reservation exists. |
 | T16 | Seal work is chunked, so ingest keeps running during a large seal. | 100k series, one 1 s DDSketch view, K = 2; requests sent continuously across window ends. | The longest gap between two ingested requests on a shard during a seal stays below the chunk bound times a small factor (the bound is set by E5). | Fails: no push mode. |
 | T17 | A restart loads the view files whatever the shard count or mode. | Push with K = 4, then restart with K = 2, and again with `precompute.mode: window`, writing no sample. | Answers are equal, and no window is appended twice. | Fails: no push mode. |

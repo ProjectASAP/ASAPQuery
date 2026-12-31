@@ -426,7 +426,7 @@ needs are the ones the previous steps just inserted.
 
 **Result cache.** Unchanged. A hit reads no view; a refreshed range
 computes only its new steps, which read the newest windows, which are hot.
-Final answers stay bounded by `query.result_cache_bytes`.
+Final answers stay bounded by `query.result_cache_max_bytes`.
 
 **Query-time results** (`OneEvaluation`) are outputs of runs, not view
 windows; unchanged and bounded by `query.query_time_results_max_bytes`.
@@ -546,7 +546,7 @@ The cgroup charges the data plane for:
 | Window cache (hot windows) | anonymous | `storage.view_cache_max_bytes` |
 | `Pending` and `Pinned` windows | anonymous | the persist backlog and pinned views |
 | Raw panes | anonymous | open windows and `Scan` lookbacks (unchanged) |
-| Query runs | anonymous | query workers × `limits.run_memory_bytes` |
+| Query runs | anonymous | query workers × `limits.max_memory_bytes_per_run` |
 | Query-time results, result cache | anonymous | their byte options (1 GiB and 256 MiB) |
 | Persist backlog | anonymous | written as fast as the disk allows; counted past 256 MiB |
 | Allocator dirty pages and metadata | anonymous | jemalloc decay settings |

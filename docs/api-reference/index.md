@@ -55,7 +55,7 @@ Remote Write and `/api/v1/import` answer:
 - **503** when admitting the request would leave more than
   `ingest.max_queued_samples` samples waiting for one ingest shard. Senders
   retry. A request into an empty queue is always admitted. When
-  `ingest.max_precompute_backlog` windows wait to be refreshed, the ingest
+  `ingest.max_precompute_backlog_windows` windows wait to be refreshed, the ingest
   coordinator waits, so the shard queues fill and the 503s follow. With
   `ingest_through: asapdb`, Remote Write also gets 503 when more than
   `existing_database.write_queue_max_bytes` wait to be written to the existing
@@ -158,7 +158,7 @@ forwarded query that takes longer than `existing_database.timeout_seconds` gets
 502.
 
 Answers at a time the watermark has passed are cached and reused by later
-requests at that time (settings `query.result_cache` and `query.result_cache_bytes`).
+requests at that time (settings `query.result_cache` and `query.result_cache_max_bytes`).
 
 #### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
 

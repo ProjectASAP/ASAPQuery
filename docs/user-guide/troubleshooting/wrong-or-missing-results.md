@@ -9,7 +9,7 @@ Answers are empty, partial or wrong, or data does not seem to arrive.
   reads the metric; `dropped_future` means the sender's clock is ahead.
 - Remote Write gets 503: an ingest shard's queue holds more than
   `ingest.max_queued_samples` samples; senders retry. When refreshes fall
-  `ingest.max_precompute_backlog` windows behind, ingestion waits, so the queues
+  `ingest.max_precompute_backlog_windows` windows behind, ingestion waits, so the queues
   fill and the 503s follow.
 - Remote Write gets 400 naming a sample: its value breaks the sign the
   workload declares for the metric ([Load data](../load-data.md#sign-checks)).

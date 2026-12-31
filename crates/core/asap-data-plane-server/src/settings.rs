@@ -226,16 +226,16 @@ pub struct FileSource {
     /// Every sample's metric name.
     pub metric: String,
     /// The column holding each row's value.
-    pub value_col: String,
+    pub value_column: String,
     /// The columns that are labels.
     #[serde(default)]
-    pub label_cols: Vec<String>,
+    pub label_columns: Vec<String>,
     /// The column holding each row's timestamp: integer milliseconds (CSV),
     /// or an integer or `YYYY-MM-DD HH:MM:SS` UTC time in `timestamp_unit`
     /// (JSON, which requires it). A CSV row without one is at
     /// `start_ts_ms + row * ts_step_ms`.
     #[serde(default)]
-    pub timestamp_col: Option<String>,
+    pub timestamp_column: Option<String>,
     /// JSON only: `seconds` (the default) or `millis`.
     #[serde(default)]
     pub timestamp_unit: Option<TimestampUnit>,
@@ -284,7 +284,7 @@ impl FileSource {
     /// together.
     pub fn source(&self) -> anyhow::Result<asap_ingest_file::FileSource> {
         use asap_ingest_file::{CsvTimestamps, FileFormat as Format, TimestampUnit as Unit};
-        let format = match (self.format, self.timestamp_col.clone()) {
+        let format = match (self.format, self.timestamp_column.clone()) {
             (FileFormat::Csv, _) if self.timestamp_unit.is_some() => anyhow::bail!(
                 "`timestamp_unit` is for `format: json`: a CSV timestamp column holds milliseconds"
             ),
@@ -296,7 +296,7 @@ impl FileSource {
                     start_ms: self.start_ts_ms,
                     step_ms: self
                         .ts_step_ms
-                        .context("`ts_step_ms` is required without `timestamp_col`")?,
+                        .context("`ts_step_ms` is required without `timestamp_column`")?,
                 },
             },
             (FileFormat::Json, Some(timestamp_col)) => Format::JsonLines {
@@ -307,15 +307,15 @@ impl FileSource {
                 },
             },
             (FileFormat::Json, None) => {
-                anyhow::bail!("`format: json` requires `timestamp_col`")
+                anyhow::bail!("`format: json` requires `timestamp_column`")
             }
         };
         Ok(asap_ingest_file::FileSource {
             path: self.path.clone(),
             format,
             metric_name: self.metric.clone(),
-            value_col: self.value_col.clone(),
-            label_cols: self.label_cols.clone(),
+            value_col: self.value_column.clone(),
+            label_cols: self.label_columns.clone(),
             batch_size: self.batch_size,
         })
     }
@@ -522,7 +522,7 @@ pub struct IngestSettings {
     pub max_queued_samples: u64,
     /// Windows closed and not yet refreshed beyond which ingestion waits
     /// (and writes then get 503).
-    pub max_precompute_backlog: usize,
+    pub max_precompute_backlog_windows: usize,
 }
 
 impl Default for IngestSettings {
@@ -533,7 +533,7 @@ impl Default for IngestSettings {
             max_future_ms: ingestion.max_future_ms,
             stream_start_ms: None,
             max_queued_samples: engine.max_queued_samples,
-            max_precompute_backlog: engine.max_precompute_backlog,
+            max_precompute_backlog_windows: engine.max_precompute_backlog,
         }
     }
 }
@@ -573,9 +573,6 @@ pub struct StorageSettings {
     /// How cold view windows are read: `mmap` (sealed segments mapped) or
     /// `pread`.
     pub view_read: ViewRead,
-    /// Bytes of refreshed windows queued for the persist threads beyond
-    /// which further windows are counted; refreshes never wait for the disk.
-    pub max_persist_backlog_bytes: u64,
     /// Read only the series a query's label predicates select from the raw
     /// samples; `false` reads every series in the time range (for
     /// comparison; the answers are the same).
@@ -606,7 +603,6 @@ impl Default for StorageSettings {
             view_cache_idle_ms: None,
             view_segment_ms: engine.view_segment_ms,
             view_read: ViewRead::Mmap,
-            max_persist_backlog_bytes: engine.max_persist_backlog_bytes,
             label_pushdown: engine.label_pushdown,
         }
     }
@@ -642,7 +638,7 @@ pub struct QuerySettings {
     /// steps not answered before.
     pub result_cache: bool,
     /// The most bytes of final query answers kept.
-    pub result_cache_bytes: usize,
+    pub result_cache_max_bytes: usize,
     /// Compute a result several queries read at one evaluation time once;
     /// `false` computes it in every query's run (for comparison).
     pub shared_results: bool,
@@ -657,7 +653,7 @@ impl Default for QuerySettings {
         let engine = EngineOptions::default();
         Self {
             result_cache: engine.result_cache,
-            result_cache_bytes: engine.result_cache_max_bytes,
+            result_cache_max_bytes: engine.result_cache_max_bytes,
             shared_results: engine.share_one_evaluation_results,
             query_time_results_retention_ms: engine.query_time_results_retention_ms,
             query_time_results_max_bytes: engine.query_time_results_max_bytes,
@@ -711,7 +707,7 @@ pub struct ThreadSettings {
     /// time. Default: a quarter of the cores, from 1 to 4.
     pub precompute: Option<u32>,
     /// Query threads, the most queries run at once. Queries may hold up to
-    /// this many times `limits.run_memory_bytes`. Default: one per core.
+    /// this many times `limits.max_memory_bytes_per_run`. Default: one per core.
     pub query: Option<u32>,
     /// Threads that write the view files. Default: a quarter of the cores,
     /// from 1 to 4.
@@ -724,13 +720,13 @@ pub struct ThreadSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct LimitSettings {
     /// The most bytes one ingestion or query run may hold.
-    pub run_memory_bytes: usize,
+    pub max_memory_bytes_per_run: usize,
 }
 
 impl Default for LimitSettings {
     fn default() -> Self {
         Self {
-            run_memory_bytes: EngineOptions::default().run_memory_limit_bytes,
+            max_memory_bytes_per_run: EngineOptions::default().run_memory_limit_bytes,
         }
     }
 }
@@ -864,19 +860,18 @@ impl Settings {
                 ..IngestionOptions::default()
             },
             max_queued_samples: self.ingest.max_queued_samples,
-            max_precompute_backlog: self.ingest.max_precompute_backlog,
+            max_precompute_backlog: self.ingest.max_precompute_backlog_windows,
             ingest_threads: threads(self.threads.ingest, defaults.ingest_threads),
             precompute_threads: threads(self.threads.precompute, defaults.precompute_threads),
             query_threads: threads(self.threads.query, defaults.query_threads),
             persist_threads: threads(self.threads.persist, defaults.persist_threads),
-            max_persist_backlog_bytes: self.storage.max_persist_backlog_bytes,
-            run_memory_limit_bytes: self.limits.run_memory_bytes,
+            run_memory_limit_bytes: self.limits.max_memory_bytes_per_run,
             share_one_evaluation_results: self.query.shared_results,
             label_pushdown: self.storage.label_pushdown,
             query_time_results_retention_ms: self.query.query_time_results_retention_ms,
             query_time_results_max_bytes: self.query.query_time_results_max_bytes,
             result_cache: self.query.result_cache,
-            result_cache_max_bytes: self.query.result_cache_bytes,
+            result_cache_max_bytes: self.query.result_cache_max_bytes,
             view_dir: self.storage.views_dir(),
             view_sync_interval_ms: self.storage.view_sync_interval_ms,
             view_cache_max_bytes: self.storage.view_cache_max_bytes,
@@ -963,7 +958,7 @@ mod tests {
              storage: {data_dir: data}\n\
              data_sources:\n\
              - {type: otlp, promote_resource_attributes: [host.name]}\n\
-             - {type: file, path: rows.csv, metric: m, value_col: v, ts_step_ms: 1}\n",
+             - {type: file, path: rows.csv, metric: m, value_column: v, ts_step_ms: 1}\n",
         )
         .unwrap();
         assert_eq!(settings.listen.http, "127.0.0.1:9000");
@@ -1057,12 +1052,12 @@ mod tests {
                 "a type is listed twice",
             ),
             (
-                "data_sources=[{type: file, path: a, metric: m, value_col: v}]",
+                "data_sources=[{type: file, path: a, metric: m, value_column: v}]",
                 "`ts_step_ms` is required",
             ),
             (
-                "data_sources=[{type: file, path: a, metric: m, value_col: v, format: json}]",
-                "requires `timestamp_col`",
+                "data_sources=[{type: file, path: a, metric: m, value_column: v, format: json}]",
+                "requires `timestamp_column`",
             ),
             ("listen.http=not-an-address", "listen.http"),
             (

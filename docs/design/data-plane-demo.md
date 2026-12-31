@@ -331,7 +331,7 @@ HTTP queries ─► query workers: one query run per worker thread over
   whose raw shards or views change while it runs. No public workload's
   plan has a group reading another group's views at ingestion today, so
   that order is covered by the scheduler's unit tests.
-- At most `ingest.max_precompute_backlog` (default 256) windows wait for their
+- At most `ingest.max_precompute_backlog_windows` (default 256) windows wait for their
   refresh, plus at most two per precompute thread taken by the committer
   (one with a single thread) and one held by the thread that hands them
   over (`precompute-queue`); when the backlog is full the coordinator
@@ -643,7 +643,7 @@ keeps a rollup result cache for this; the data plane keeps one too
   (the largest `retention_ms` of any view or `Scan`, which counts back from
   the newest evaluation time) plus `storage.view_retention_margin_ms` behind the
   watermark is dropped (no planned evaluation reaches it; none when a `Scan`
-  is unbounded); beyond `query.result_cache_bytes` (default 256 MiB, estimated
+  is unbounded); beyond `query.result_cache_max_bytes` (default 256 MiB, estimated
   from labels and samples) the least recently used go. `query.result_cache: false`
   turns it off.
 - Metrics: `asap_result_cache_{hits,misses,evictions}_total`,

@@ -68,13 +68,13 @@ data_sources:
   - type: file
     path: data.csv
     metric: cpu_usage
-    value_col: value
-    label_cols: [host, region]
-    timestamp_col: ts
+    value_column: value
+    label_columns: [host, region]
+    timestamp_column: ts
     advance_watermark: true
 ```
 
-Each row is one sample of `metric`. Timestamps come from `timestamp_col`
+Each row is one sample of `metric`. Timestamps come from `timestamp_column`
 (CSV: integer milliseconds; JSON: an integer or a `YYYY-MM-DD HH:MM:SS` UTC
 time, in `timestamp_unit`), or, for a CSV without one, from `start_ts_ms` plus
 `ts_step_ms` per row. A row that does not parse stops the server. When the

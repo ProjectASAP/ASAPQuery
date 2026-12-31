@@ -354,9 +354,9 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
          - type: file\n\
         \x20 path: rows.csv\n\
         \x20 metric: data\n\
-        \x20 value_col: v\n\
-        \x20 timestamp_col: ts\n\
-        \x20 label_cols: [job]\n\
+        \x20 value_column: v\n\
+        \x20 timestamp_column: ts\n\
+        \x20 label_columns: [job]\n\
         \x20 advance_watermark: true\n",
         start_s * 1000
     );

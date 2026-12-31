@@ -399,7 +399,7 @@ pub fn render_metrics(metrics: &Metrics, gauges: &Gauges) -> String {
         ),
         (
             "asap_view_persist_over_bound_total",
-            "Windows queued for the view files while the queue held more than storage.max_persist_backlog_bytes (the data plane does not wait for its disk).",
+            "Windows queued for the view files while the queue held more than 256 MiB (the data plane does not wait for its disk).",
             load(&metrics.view_persist_over_bound),
         ),
         (

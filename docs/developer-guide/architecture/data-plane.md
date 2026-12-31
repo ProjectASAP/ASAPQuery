@@ -381,7 +381,7 @@ description of every route is in the
 - **Back-pressure.** When more than `ingest.max_queued_samples` (default
   2,000,000) samples wait for one ingest shard, Remote Write and OTLP get
   503 (`IngestError::Busy`), which senders retry; a stopped engine gives
-  500. When `ingest.max_precompute_backlog` closed windows wait to be refreshed,
+  500. When `ingest.max_precompute_backlog_windows` closed windows wait to be refreshed,
   the coordinator waits, so the shard queues fill and back-pressure
   reaches the senders.
 - **Event-time barrier.** `POST /api/v1/precompute/watermark?time_ms=T`

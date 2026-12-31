@@ -61,7 +61,7 @@ fn valid_files_are_accepted() {
          existing_database: {type: prometheus, url: 'http://127.0.0.1:1',\
          \x20                   ingest_through: existing_database}\n\
          data_sources:\n\
-         - {type: file, path: rows.csv, metric: m, value_col: v, timestamp_col: ts}\n",
+         - {type: file, path: rows.csv, metric: m, value_column: v, timestamp_column: ts}\n",
     )
     .unwrap();
     let workload = repo(WORKLOAD);
