@@ -506,10 +506,12 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Four flags have no key:
+`true`. Five flags have no key:
 
 - `--workload`, `--plan` and `--collector-views`: they stay flags of `asapdb serve`.
 - `--no-forward`: leaving out `existing_database` has the same effect.
+- `--max-persist-backlog-bytes`: it limits nothing. View windows waiting to be
+  written beyond it are only counted in a metric, so it becomes a fixed value.
 
 **Top level**
 
@@ -599,7 +601,6 @@ the collector views file.
 | `--view-cache-idle-ms` | `view_cache_idle_ms` |
 | `--view-segment-ms` | `view_segment_ms` |
 | `--view-read` | `view_read` |
-| `--max-persist-backlog-bytes` | `persist_backlog_warning_bytes` |
 
 `data_dir` replaces `--view-dir` with the parent directory: views move to
 `data_dir/views/`.
