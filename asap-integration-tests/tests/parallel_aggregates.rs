@@ -57,20 +57,19 @@ fn total(state: &DataPlane, parts: &[&str]) -> f64 {
         .sum()
 }
 
-/// Whether phase `phase` used more CPU time than the threads named
-/// `workers` have used for anything: only other threads can have used it.
-fn helped(state: &DataPlane, phase: &str, workers: &str) -> bool {
+/// How many times the CPU time that the threads named `workers` have used
+/// for anything phase `phase` used: well over 1 only when other threads
+/// computed for it.
+fn cpu_ratio(state: &DataPlane, phase: &str, workers: &str) -> f64 {
     let phase = format!("phase=\"{phase}\"");
     let workers = format!("thread=\"{workers}-");
     let of_phase = total(state, &["asap_phase_cpu_seconds_total", &phase]);
-    let of_workers = total(state, &["asap_thread_cpu_seconds_total", &workers]);
-    assert!(of_phase > 0.0 && of_workers > 0.0);
-    of_phase > of_workers
+    of_phase / total(state, &["asap_thread_cpu_seconds_total", &workers])
 }
 
-/// The answers of `QUERIES` with `threads` threads per pool, and whether
-/// other threads helped the query runs and the closed windows' runs.
-async fn answers(plan: &str, threads: usize) -> (Vec<Vec<(String, f64)>>, bool, bool) {
+/// The answers of `QUERIES` with `threads` threads per pool, and the
+/// [`cpu_ratio`] of the query runs and of the closed windows' runs.
+async fn answers(plan: &str, threads: usize) -> (Vec<Vec<(String, f64)>>, f64, f64) {
     let options = EngineOptions {
         ingest_threads: 1,
         precompute_threads: threads,
@@ -112,10 +111,9 @@ async fn answers(plan: &str, threads: usize) -> (Vec<Vec<(String, f64)>>, bool, 
         assert_eq!(status, StatusCode::OK, "{query}: {body}");
         answers.push(common::per_job(&body));
     }
-    let queries_helped = helped(&state, "query", "query");
-    // With one thread, the committer computes the windows itself.
-    let windows_helped = threads > 1 && helped(&state, "precompute", "precompute");
-    (answers, queries_helped, windows_helped)
+    let query = cpu_ratio(&state, "query", "query");
+    let windows = cpu_ratio(&state, "precompute", "precompute");
+    (answers, query, windows)
 }
 
 /// The same plan and samples on servers with 1 and with 4 threads per pool:
@@ -128,10 +126,11 @@ async fn aggregates_on_several_threads_answer_as_on_one() {
     assert!(plan.contains("SummaryMergeWindows"), "no wider level");
     let (one, ..) = answers(&plan, 1).await;
     assert!(one.iter().all(|jobs| jobs.len() == 7), "{one:?}");
-    let (four, queries_helped, windows_helped) = answers(&plan, 4).await;
+    let (four, queries, windows) = answers(&plan, 4).await;
     assert_eq!(four, one);
-    assert!(
-        queries_helped && windows_helped,
-        "{queries_helped} {windows_helped}"
-    );
+    // Without split aggregates the ratios are 1.05 (thread times are
+    // rounded down to 10 ms) and 1.00; with them 1.8, and 1.09 because few
+    // of the closed windows' runs are large enough to split.
+    assert!(queries > 1.3, "queries: {queries}");
+    assert!(windows > 1.04, "closed windows: {windows}");
 }
