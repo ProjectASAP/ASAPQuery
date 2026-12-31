@@ -61,9 +61,11 @@ Remote Write and `/api/v1/import` answer:
 - **500** when the engine's threads have exited (`/-/ready` then fails too).
 
 From SIGTERM or SIGINT until exit, ingest routes and barriers answer 503,
-so senders retry against the restarted server. An ingest path written another
-way, such as `/api/v1/write/`, answers 404; it is not passed on to the existing
-database.
+so senders retry against the restarted server. Another
+spelling or name of an ingest path, such as `/api/v1/write/` or `/api/v1/push`,
+answers 404 and names the path to use; it is not passed on to the existing
+database. With `ingest_through: asapdb`, neither are samples in a format that
+AsapDB does not read, such as `/api/v1/import/csv` or InfluxDB's `/write`.
 
 `/v1/metrics` answers as OTLP/HTTP asks: 200 with a protobuf
 `ExportMetricsServiceResponse` whose `partial_success` counts rejected

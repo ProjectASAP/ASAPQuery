@@ -250,16 +250,15 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             }),
         ),
     ];
-    let ingest_paths = ingest_routes.each_ref().map(|(path, _)| *path);
     // The path of a source that is not listed answers 404 here: passed on to
-    // the existing database, its samples would bypass the plan. So does any
-    // other spelling of an ingest path.
+    // the existing database, its samples would bypass the plan.
     for (path, route) in ingest_routes {
         router = match route {
             Some(route) => router.merge(route),
             None => router.route(path, any(not_a_data_source)),
         };
     }
+    let samples_go_through_asapdb = state.raw_forward.is_some();
     let outage = Arc::new(asap_self_instrumentation::OutageLog::default());
     router
         .layer(map_response(move |response: Response| {
@@ -267,25 +266,34 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             std::future::ready(response)
         }))
         .layer(from_fn(move |request, next| {
-            refuse_misspelled_ingest_paths(ingest_paths, request, next)
+            refuse_samples_that_bypass_the_plan(samples_go_through_asapdb, request, next)
         }))
 }
 
-/// Answers 404 to a request whose path is one of `ingest_paths` spelled another way
-/// ([`request_path::normalized`]): no route here has it, and the existing
-/// database could take it.
-async fn refuse_misspelled_ingest_paths(
-    ingest_paths: [&'static str; 3],
+/// Answers 404 to a request on which the existing database could take samples
+/// that this server does not: another spelling or name of an ingest route
+/// ([`request_path::ingest_route`]) and, if the samples go through AsapDB
+/// (`samples_go_through_asapdb`), a format it does not read. Passed on, the
+/// samples would bypass the plan, whose answers would then lack them.
+async fn refuse_samples_that_bypass_the_plan(
+    samples_go_through_asapdb: bool,
     request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path();
     let normalized = request_path::normalized(path);
-    if ingest_paths.contains(&&*normalized) && normalized != path {
-        let message = format!("unknown path; use exactly {normalized}\n");
-        return (StatusCode::NOT_FOUND, message).into_response();
-    }
-    next.run(request).await
+    let refused = match request_path::ingest_route(&normalized) {
+        Some(route) if route != path => format!("unknown path; use exactly {route}\n"),
+        None if samples_go_through_asapdb
+            && request_path::takes_an_unsupported_format(&normalized) =>
+        {
+            "AsapDB does not read samples in this format, and does not pass them on: its \
+             answers would lack them\n"
+                .to_owned()
+        }
+        _ => return next.run(request).await,
+    };
+    (StatusCode::NOT_FOUND, refused).into_response()
 }
 
 /// Logs that the requests passed on fail, by the adapters' 502, and that

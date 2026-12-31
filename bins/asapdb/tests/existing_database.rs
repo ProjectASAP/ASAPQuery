@@ -239,8 +239,8 @@ fn a_response_is_passed_on_as_it_arrives() {
     }
 }
 
-/// No spelling of an ingest path that a database reads as one is passed on:
-/// its samples would go around AsapDB.
+/// No path on which a database takes samples is passed on, however it is
+/// spelled: the samples would go around AsapDB.
 #[test]
 fn no_spelling_of_an_ingest_path_is_passed_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -262,15 +262,55 @@ fn no_spelling_of_an_ingest_path_is_passed_on() {
         r"/api\v1/import",
         r"/api/v1/x\..\import",
         r"/v1\metrics",
+        // Other names of the same routes in VictoriaMetrics and Prometheus.
+        "/prometheus/api/v1/write",
+        "/prometheus/api/v1/write/",
+        "/api/v1/push",
+        "/prometheus/api/v1/push",
+        "/prometheus/api/v1/import",
+        "/opentelemetry/v1/metrics",
+        "/opentelemetry/api/v1/push",
+        "/api/v1/otlp/v1/metrics",
+        // Formats that AsapDB does not read.
+        "/api/v1/import/prometheus",
+        "/api/v1/import/prometheus/metrics/job/a",
+        "/prometheus/api/v1/import/csv",
+        "/api/v1/import/native",
+        "/write",
+        "/api/v2/write",
+        "/influx/write",
+        "/influx/api/v2/write",
+        "/datadog/api/v1/series",
+        "/datadog/api/v2/series/",
+        "/datadog/api/beta/sketches",
+        "/newrelic/infra/v2/metrics/events/bulk",
+        "/zabbixconnector/api/v1/history",
     ] {
         assert_eq!(post_raw(&address, path), 404, "{path}");
     }
-    assert_eq!(post_raw(&address, "/api/v1/import/prometheus"), 200);
+    assert_eq!(post_raw(&address, "/api/v1/series"), 200);
     let mut others = database.others();
     // The server's own test at startup that the database answers.
     others.retain(|(request, _)| request != "GET /");
     assert_eq!(others.len(), 1, "{others:?}");
     assert_eq!(database.writes(), 0);
+}
+
+/// A database that gets the samples itself may take formats that AsapDB does
+/// not read: it sends AsapDB a copy.
+#[test]
+fn other_formats_are_passed_on_to_a_database_that_gets_the_samples_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start();
+    let settings = [
+        "existing_database.ingest_through=existing_database",
+        // Only for writes that go through AsapDB.
+        "existing_database.max_concurrent_writes=",
+    ];
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &settings);
+    let address = server.url().replace("http://", "");
+    assert_eq!(post_raw(&address, "/api/v1/import/csv"), 200);
+    assert_eq!(post_raw(&address, "/api/v1/push"), 404);
 }
 
 /// `POST path` with the path as written, which an HTTP client library would

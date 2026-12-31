@@ -251,7 +251,7 @@ exits with code 1. When the server has its plan, `status` also prints:
 - `windows waiting`: how many ended windows wait until their views are computed;
 - `samples received`: how many samples the server received since it started, by
   what happened to them, for example how many arrived too late;
-- `raw samples kept`: how many samples the server holds because the plan reads
+- `stored raw samples`: how many samples the server holds because the plan reads
   them directly.
 
 ```sh

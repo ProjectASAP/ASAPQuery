@@ -801,6 +801,20 @@ impl Default for LimitSettings {
     }
 }
 
+/// The text of `error` without the user name and password of a URL it quotes:
+/// a URL in the wrong place, such as `existing_database: http://user:password@host`,
+/// is quoted whole.
+fn hide_password(error: &serde_yaml::Error) -> String {
+    let text = error.to_string();
+    let quote = text.find(['"', '`']);
+    match (quote, text.rfind('@')) {
+        (Some(quote), Some(at)) if quote < at => {
+            format!("{}…{}", &text[..=quote], &text[at..])
+        }
+        _ => text,
+    }
+}
+
 /// One `--set key=value`: the setting's name in the configuration file
 /// (`threads.ingest`) and its value, read as YAML.
 #[derive(Debug, Clone, PartialEq)]
@@ -819,8 +833,9 @@ impl FromStr for SettingOverride {
             .ok_or("expected key=value, such as threads.ingest=8")?;
         Ok(Self {
             key: key.to_owned(),
-            value: serde_yaml::from_str(value)
-                .map_err(|error| format!("{key}: the value is not YAML: {error}"))?,
+            value: serde_yaml::from_str(value).map_err(|error| {
+                format!("{key}: the value is not YAML: {}", hide_password(&error))
+            })?,
         })
     }
 }
@@ -833,6 +848,7 @@ impl Settings {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         // A file without a key (empty, or only comments) sets nothing.
         let mut settings = serde_yaml::from_str::<Option<Self>>(&text)
+            .map_err(|error| anyhow::Error::msg(hide_password(&error)))
             .with_context(|| format!("parsing {}", path.display()))?
             .unwrap_or_default();
         let directory = path.parent().unwrap_or(Path::new(""));
@@ -894,10 +910,12 @@ impl Settings {
         // A key without a value takes its default, as in a file.
         remove_nulls(&mut settings);
         // Read back from text, whose errors name the key they are in.
-        serde_yaml::from_str(&serde_yaml::to_string(&settings)?).with_context(|| {
-            let keys: Vec<&str> = overrides.iter().map(|set| set.key.as_str()).collect();
-            format!("--set {}", keys.join(", --set "))
-        })
+        serde_yaml::from_str(&serde_yaml::to_string(&settings)?)
+            .map_err(|error| anyhow::Error::msg(hide_password(&error)))
+            .with_context(|| {
+                let keys: Vec<&str> = overrides.iter().map(|set| set.key.as_str()).collect();
+                format!("--set {}", keys.join(", --set "))
+            })
     }
 
     /// The OTLP data source, if data is accepted from one.
@@ -1324,6 +1342,41 @@ mod tests {
             let error = format!("{:#}", settings.validate().unwrap_err());
             assert!(error.contains(expected), "{set}: {error}");
             assert!(!error.contains("secret"), "{error}");
+        }
+    }
+
+    /// A database URL in the wrong place is an error that does not show its
+    /// password, from `--set` and from a file.
+    #[test]
+    fn an_error_does_not_show_a_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asapdb.yaml");
+        for (set, file) in [
+            (
+                "existing_database=http://u:secret@h:9090",
+                "existing_database: http://u:secret@h:9090",
+            ),
+            (
+                "existing_database=u:secret@h:9090",
+                "existing_database: u:secret@h:9090",
+            ),
+            (
+                "existing_database.type=http://u:secret@h:9090",
+                "existing_database: {type: 'http://u:secret@h:9090'}",
+            ),
+        ] {
+            std::fs::write(&path, file).unwrap();
+            for error in [
+                Settings::default()
+                    .with_overrides(&overrides(&[set]))
+                    .unwrap_err(),
+                Settings::read(&path).unwrap_err(),
+            ] {
+                let error = format!("{error:#}");
+                assert!(error.contains("existing_database"), "{error}");
+                assert!(error.contains("@h:9090"), "{error}");
+                assert!(!error.contains("secret"), "{error}");
+            }
         }
     }
 

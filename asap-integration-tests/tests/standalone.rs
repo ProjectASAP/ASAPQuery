@@ -121,7 +121,10 @@ fn refuses_to_install_a_plan_with_a_query_it_cannot_run() {
         )
     };
     let error = install(None).err().expect("refused").to_string();
-    assert!(error.contains("without an existing database"), "{error}");
+    assert!(
+        error.contains("set `existing_database` to a database that answers them"),
+        "{error}"
+    );
     let database = ExistingDatabase::new(DatabaseType::Prometheus, "http://unused");
     assert!(install(Some(&database)).is_ok());
 }

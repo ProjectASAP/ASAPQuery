@@ -41,7 +41,7 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
         );
         names.join(", ")
     };
-    writeln!(out, "views kept: {}", views.len())?;
+    writeln!(out, "stored views: {}", views.len())?;
     for view in &views {
         let id = view.node_id;
         let usage = report
@@ -61,8 +61,8 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
             IngestionRefresh::NoWindow => "over all samples".to_owned(),
         };
         let kept = match view.retention() {
-            ViewRetention::BackFromNewestEvaluationMs(ms) => format!("kept {}", seconds(ms)),
-            ViewRetention::UntilPlanRemoved => "kept until the plan changes".to_owned(),
+            ViewRetention::BackFromNewestEvaluationMs(ms) => format!("stored for {}", seconds(ms)),
+            ViewRetention::UntilPlanRemoved => "stored until the plan changes".to_owned(),
         };
         writeln!(
             out,
@@ -122,7 +122,7 @@ mod tests {
         let (plan, report) = plan_workload(&workload, &DeploymentInputs::default()).unwrap();
         let summary = plan_summary(&plan, &report).unwrap();
         for expected in [
-            "views kept: 2\n  view 1: computed from raw samples of data every ",
+            "stored views: 2\n  view 1: computed from raw samples of data every ",
             "  view 2: computed from view 1 every ",
             "queries: 1\n  quantile_over_time(0.99, data[5m])\n    from view 1, view 2\n",
             "predicted cost: ",

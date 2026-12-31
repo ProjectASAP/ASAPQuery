@@ -36,12 +36,21 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     let settings = args.server.settings()?;
     let level = settings.log.level.as_str();
     // An empty `RUST_LOG` is as good as none.
-    let filter = std::env::var(EnvFilter::DEFAULT_ENV)
+    let from_environment = std::env::var(EnvFilter::DEFAULT_ENV)
         .ok()
         .filter(|filter| !filter.trim().is_empty())
-        .and_then(|filter| EnvFilter::try_new(filter).ok())
-        .unwrap_or_else(|| level.into());
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+        .map(EnvFilter::try_new)
+        .transpose();
+    let (filter, invalid) = match from_environment {
+        Ok(filter) => (filter, None),
+        Err(error) => (None, Some(error)),
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter.unwrap_or_else(|| level.into()))
+        .init();
+    if let Some(error) = invalid {
+        tracing::warn!(%error, "RUST_LOG is not valid; the setting log.level ({level}) is used");
+    }
     let inputs = args.server.check(settings)?;
     let settings = &inputs.settings;
     let file_source = settings

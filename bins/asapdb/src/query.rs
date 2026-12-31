@@ -63,12 +63,12 @@ pub enum AnswerFormat {
     Json,
 }
 
-/// Who answered the query, by the response's `x-asap-execution`.
-fn answered_by(execution: &str) -> &str {
+/// What happened to the query, by the response's `x-asap-execution`.
+fn what_happened(execution: &str) -> &str {
     match execution {
-        ANSWERED_BY_PLAN => "the plan",
-        FORWARDED => "the existing database",
-        REFUSED => "nobody: the server refused the query",
+        ANSWERED_BY_PLAN => "answered by AsapDB",
+        FORWARDED => "answered by the existing database",
+        REFUSED => "query not answered",
         other => other,
     }
 }
@@ -117,7 +117,7 @@ async fn query(args: &QueryArgs) -> anyhow::Result<String> {
     let status = response.status();
     let execution = response.headers().get(EXECUTION_HEADER);
     if let Some(execution) = execution.and_then(|value| value.to_str().ok()) {
-        eprintln!("answered by: {}", answered_by(execution));
+        eprintln!("{}", what_happened(execution));
     }
     let body = response
         .text()

@@ -95,7 +95,7 @@ fn details(status: &Value, metrics: &str) -> Option<String> {
     };
     writeln!(
         out,
-        "raw samples kept    {} ({} bytes)",
+        "stored raw samples  {} ({} bytes)",
         raw("asap_raw_data_samples"),
         raw("asap_raw_data_bytes")
     )
@@ -107,7 +107,7 @@ fn details(status: &Value, metrics: &str) -> Option<String> {
 fn what_happened(outcome: &str) -> &str {
     match outcome {
         "accepted" => "accepted",
-        "dropped_late" => "dropped: too late for every window still kept",
+        "dropped_late" => "dropped: arrived too late, after its windows were deleted",
         "merged_late" => "late, added to a window already computed",
         "dropped_duplicate" => "dropped: the series already has a sample at this time",
         "dropped_future" => "dropped: too far ahead of the server's clock",

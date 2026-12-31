@@ -55,7 +55,12 @@ request it does not serve itself to the existing database, whatever its method
 and path. That includes requests that write or delete data, so restrict who can
 reach AsapDB as you do for the database.
 
-One exception: the path of a data source that `data_sources` does not list, such
-as `/v1/metrics`, answers 404. Its samples would otherwise bypass AsapDB.
+One exception is samples that would otherwise bypass AsapDB, so that its answers
+would lack them. These paths answer 404:
+
+- the path of a data source that `data_sources` does not list, such as `/v1/metrics`;
+- another name of an ingest path, such as `/api/v1/push` for `/api/v1/write`;
+- with `ingest_through: asapdb`, a format that AsapDB does not read, such as
+  `/api/v1/import/csv`, `/api/v1/import/prometheus` or InfluxDB's `/write`.
 
 Standalone, AsapDB answers 404 to every request it does not serve.

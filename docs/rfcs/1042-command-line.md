@@ -393,8 +393,11 @@ database is enough because all queries in a workload share one language.
 
 For `prometheus` and `victoriametrics`, AsapDB also passes on every request it
 does not serve itself, such as `/api/v1/labels`, which Grafana needs. The one
-exception is the path of a data source that `data_sources` does not list: the
-server refuses it, because the samples would otherwise bypass AsapDB.
+exception is a path on which the database would take samples that bypass AsapDB.
+The server answers 404 on the path of a data source that `data_sources` does not
+list, and on the other names that Prometheus and VictoriaMetrics have for it. With
+`ingest_through: asapdb`, it also does so for the write formats of VictoriaMetrics
+that AsapDB does not read, such as CSV.
 
 Each type also takes `timeout_seconds`, and `clickhouse` takes `database`. With
 `ingest_through: asapdb`, two more settings limit the samples waiting to be

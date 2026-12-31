@@ -146,10 +146,7 @@ async fn query_and_status_read_a_running_server() {
     let time = END_S.to_string();
     let query = ["query", "--server", &url, "--query-string"];
     let (code, table, stderr) = outcome(&[&query[..], &[QUERY, "--time", &time]].concat()).await;
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(0), "answered by: the plan\n")
-    );
+    assert_eq!((code, stderr.as_str()), (Some(0), "answered by AsapDB\n"));
     let mut expected = String::from("job  time   value\n");
     for job in 0..SERIES {
         expected.push_str(&format!("{job}    {time}.0  {}\n", 60 * (job + 1)));
@@ -162,10 +159,7 @@ async fn query_and_status_read_a_running_server() {
     assert_eq!((code, stdout.as_str()), (Some(0), "(no series)\n"));
     let (code, _, stderr) = outcome(&[&query[..], &["up"]].concat()).await;
     assert_eq!(code, Some(1));
-    assert!(
-        stderr.starts_with("answered by: nobody: the server refused the query\n"),
-        "{stderr}"
-    );
+    assert!(stderr.starts_with("query not answered\n"), "{stderr}");
     // SQL names its own times.
     let sql = [
         &query[..],

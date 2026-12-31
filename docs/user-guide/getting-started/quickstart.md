@@ -71,7 +71,7 @@ target/release/asapdb query \
   --query-string 'sum by (job) (rate(http_requests_total[1m]))'
 ```
 
-`answered by: the plan` says the plan answered it. A query the plan does not
+`answered by AsapDB` says that AsapDB answered it from the plan. A query the plan does not
 cover is refused, since no existing database is set to answer it. AsapDB skips the first
 window of each view (it may have started before the
 server), and a window closes 15 s after a later

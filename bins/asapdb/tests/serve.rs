@@ -43,7 +43,7 @@ fn wait_for_answer_of(query: &str, url: &str, time_s: i64, value: &str) {
         let output = asapdb(&args);
         let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
         if output.status.success() && stdout.contains(value) {
-            assert!(stderr.contains("answered by: the plan"), "{stderr}");
+            assert!(stderr.contains("answered by AsapDB"), "{stderr}");
             return;
         }
         assert!(
@@ -387,7 +387,7 @@ fn an_existing_database_gets_what_the_plan_does_not_answer() {
     let output = unplanned(&server.url());
     assert_eq!(output.status.code(), Some(1));
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("answered by: nobody"), "{stderr}");
+    assert!(stderr.contains("query not answered"), "{stderr}");
     assert_eq!(labels(&server.url()), 404);
     server.terminate();
 
@@ -406,7 +406,7 @@ fn an_existing_database_gets_what_the_plan_does_not_answer() {
         assert!(output.status.success(), "{stderr}");
         assert!(stdout.contains("42"), "{stdout}");
         assert!(
-            stderr.contains("answered by: the existing database"),
+            stderr.contains("answered by the existing database"),
             "{stderr}"
         );
         assert_eq!(labels(&url), 200);
@@ -666,6 +666,21 @@ fn a_plan_can_come_from_a_pipe() {
     // Once: a second read would wait for ever.
     std::thread::spawn(move || std::fs::write(&to, text).unwrap());
     Server::start(dir.path(), &["--plan", arg(&pipe)]).wait_ready();
+}
+
+/// A `RUST_LOG` that cannot be read is named in the log, and `log.level` is
+/// used instead.
+#[test]
+fn an_invalid_rust_log_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let plan = plan_file(dir, &workload_file(dir));
+    let environment = [("RUST_LOG", "asap=notalevel")];
+    let mut server = Server::start_with_env(dir, &["--plan", arg(&plan)], &environment);
+    // Logged at `info`, the default `log.level`.
+    server.wait_for_log("listening address=");
+    let (_, log) = server.terminate();
+    assert!(log.contains("RUST_LOG is not valid"), "{log}");
 }
 
 /// A file whose every row breaks the metric's declared sign is reported a

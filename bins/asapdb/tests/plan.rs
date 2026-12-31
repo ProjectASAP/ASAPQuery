@@ -24,7 +24,7 @@ fn plan_prints_a_summary_for_the_configuration() {
     let workload = repo("docs/examples/planner-layering-example1.json");
     let (summary, _) = exits_with(0, &["plan", "--workload", arg(&workload)]);
     // Raw data is kept by default, and the plan reads it.
-    assert!(summary.starts_with("views kept: 0\n"), "{summary}");
+    assert!(summary.starts_with("stored views: 0\n"), "{summary}");
     assert!(summary.contains("\npredicted cost: "), "{summary}");
 
     let config = dir.path().join("asapdb.yaml");
@@ -44,7 +44,7 @@ fn plan_prints_a_summary_for_the_configuration() {
         arg(&config),
     ];
     let (configured, _) = exits_with(0, &args);
-    assert!(!configured.starts_with("views kept: 0\n"), "{configured}");
+    assert!(!configured.starts_with("stored views: 0\n"), "{configured}");
     let flag = ["--deployment-capabilities", arg(&retained)];
     assert_eq!(exits_with(0, &[&args[..], &flag].concat()).0, summary);
 }
