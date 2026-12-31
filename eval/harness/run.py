@@ -252,7 +252,7 @@ def data_plane_settings(directory, start_ms):
     and PRECOMPUTE_THREADS=N precompute threads (the default caps at 4)."""
     settings = ["--data-dir", directory, *setting("ingest.allowed_lateness_ms", BACKEND_ALLOWED_LATENESS_MS)]
     if BACKEND_STREAM_START:
-        settings += setting("ingest.stream_start_ms", start_ms)
+        settings += setting("ingest.data_start_time_ms", start_ms)
     if os.environ.get("NO_VIEW_PERSISTENCE") == "1":
         settings += setting("storage.persist_views", "false")
     if os.environ.get("PRECOMPUTE_THREADS"):
@@ -920,7 +920,7 @@ class Arm:
     def start(self, start_ms):
         """Start the arm's processes; return (query URL, sink URLs, forward-counting Prometheus).
         `start_ms` is where the feed starts, which the backend is told
-        (`ingest.stream_start_ms`), as a producer declares its stream's start."""
+        (`ingest.data_start_time_ms`), as a producer declares its stream's start."""
         p = self.port
         data_name = {"prometheus": "prometheus-data", "victoriametrics": "victoria-metrics-data",
                      "asap": "asapdb-data", "asap_forward": "store"}.get(self.name)

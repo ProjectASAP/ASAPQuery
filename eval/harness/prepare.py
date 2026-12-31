@@ -430,7 +430,7 @@ def plan(workload, plan_path, backend):
 
     cmd = [BIN["asapdb"], "plan", "--workload", workload, "--out", plan_path,
            "--deployment-capabilities", backend / "deployment_capabilities.json",
-           "--report", str(plan_path).replace(".json", ".report.json")]
+           "--cost-report", str(plan_path).replace(".json", ".report.json")]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
     # candidates on cost alone, as the earlier MVP runs did.
@@ -460,7 +460,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (asapdb plan --report)."""
+    """Stage 3's prediction for the selected plan (asapdb plan --cost-report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)

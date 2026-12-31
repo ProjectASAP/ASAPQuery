@@ -5,14 +5,16 @@ Every command and flag of `asapdb`.
 | Command | Purpose |
 |---|---|
 | [`asapdb serve`](#asapdb-serve) | Run a server |
-| [`asapdb check`](#asapdb-check) | Validate a configuration |
+| [`asapdb check`](#asapdb-check) | Check that files and settings are valid |
 | [`asapdb plan`](#asapdb-plan) | Plan a workload |
-| [`asapdb explain`](#asapdb-explain) | Show how a plan runs |
-| [`asapdb status`](#asapdb-status) | Report a server's state |
-| [`asapdb query`](#asapdb-query) | Send one query |
+| [`asapdb explain`](#asapdb-explain) | Show which threads run each part of a plan, and when |
+| [`asapdb status`](#asapdb-status) | Show the state of a server |
+| [`asapdb query`](#asapdb-query) | Send one query to a server |
 
 The settings of a server are in the
-[configuration file reference](configuration.md).
+[configuration file reference](configuration.md). The
+[glossary](../user-guide/concepts/glossary.md) explains terms such as view,
+window, series, watermark and collector.
 
 Every input has a named flag; no command takes a positional argument. A
 command exits with code 0 when it succeeds, 1 when it fails and 2 on a
@@ -34,9 +36,12 @@ them.
 asapdb serve (--workload <WORKLOAD> | --plan <PLAN>) [OPTIONS]
 ```
 
-Runs a server: it ingests samples, keeps the plan's views, and answers
-queries. Given a workload, the server
-[plans it at startup](../user-guide/operate/configuration.md#planning-at-startup).
+Runs a server. It takes in samples, computes the views of its plan, and answers
+queries from them. Given a workload, the server
+[plans it at startup](../user-guide/operate/configuration.md#planning-at-startup):
+until the plan is ready, writes and queries get 503. If planning fails, the
+server prints the reason and exits with code 1. The server prints nothing but
+its log; `asapdb status` shows how it is doing.
 The routes are listed in the [API reference](../api-reference/index.md), and
 the settings in the [configuration file reference](configuration.md).
 
@@ -50,18 +55,18 @@ asapdb serve --plan plan.json --config asapdb.yaml --set threads.ingest=8
 
 | Flag | Default | Description |
 |---|---|---|
-| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries to answer and what is known about the data |
-| `--plan <PLAN>` |  | The plan file (`asapdb plan --out`), used as it is |
-| `--collector-views <COLLECTOR_VIEWS>` |  | The collector-views file `asapdb plan --collector-views` wrote for the plan: its views are built by the collector, whose states arrive over OTLP; every other view is built here, from raw samples. Needs an `otlp` data source. The metrics the file marks as read raw here must be written here too, on any data source |
+| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
+| `--plan <PLAN>` |  | A plan file that `asapdb plan --out` wrote. `serve` uses it as it is and does not plan |
+| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself: send it the samples of the metrics that are `true` under `backend_reads_raw` in the file. The file fits one plan. With `--workload`, the server stops if it makes a different plan |
 
 ### Settings
 
 | Flag | Default | Description |
 |---|---|---|
-| `--config <CONFIG>` |  | The configuration file (YAML); a setting it leaves out takes its default |
-| `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
-| `--listen <ADDRESS>` |  | The address of every HTTP route (`listen.http`) |
-| `--data-dir <DIRECTORY>` |  | The directory the server keeps its files in (`storage.data_dir`) |
+| `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
+| `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
+| `--listen <ADDRESS>` |  | The address and port of the server (the setting `listen.http`) |
+| `--data-dir <DIRECTORY>` |  | The directory in which the server keeps its files (the setting `storage.data_dir`) |
 
 <!-- generated:end -->
 
@@ -71,12 +76,12 @@ asapdb serve --plan plan.json --config asapdb.yaml --set threads.ingest=8
 asapdb check [--workload <WORKLOAD> | --plan <PLAN>] [--config <CONFIG>] [OPTIONS]
 ```
 
-Checks that the files and settings `asapdb serve` would start from can be
-parsed and are valid. It needs at least one of the three files. It exits
+Checks that a configuration, a workload or a plan can be read and is valid,
+without starting a server. It needs at least one of the three files. It exits
 with code 0 when it finds no error; otherwise it prints the error and exits
 with code 1.
 
-`check` does not plan, open the data directory or a `file` source, or contact
+`check` does not plan, open the data directory, read a `file` data source, or contact
 another server, so `serve` can still fail, for example when planning fails.
 
 ```sh
@@ -88,18 +93,18 @@ asapdb check --workload workload.json --config asapdb.yaml
 
 | Flag | Default | Description |
 |---|---|---|
-| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries to answer and what is known about the data |
-| `--plan <PLAN>` |  | The plan file (`asapdb plan --out`), used as it is |
-| `--collector-views <COLLECTOR_VIEWS>` |  | The collector-views file `asapdb plan --collector-views` wrote for the plan: its views are built by the collector, whose states arrive over OTLP; every other view is built here, from raw samples. Needs an `otlp` data source. The metrics the file marks as read raw here must be written here too, on any data source |
+| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
+| `--plan <PLAN>` |  | A plan file that `asapdb plan --out` wrote. `serve` uses it as it is and does not plan |
+| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself: send it the samples of the metrics that are `true` under `backend_reads_raw` in the file. The file fits one plan. With `--workload`, the server stops if it makes a different plan |
 
 ### Settings
 
 | Flag | Default | Description |
 |---|---|---|
-| `--config <CONFIG>` |  | The configuration file (YAML); a setting it leaves out takes its default |
-| `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
-| `--listen <ADDRESS>` |  | The address of every HTTP route (`listen.http`) |
-| `--data-dir <DIRECTORY>` |  | The directory the server keeps its files in (`storage.data_dir`) |
+| `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
+| `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
+| `--listen <ADDRESS>` |  | The address and port of the server (the setting `listen.http`) |
+| `--data-dir <DIRECTORY>` |  | The directory in which the server keeps its files (the setting `storage.data_dir`) |
 
 <!-- generated:end -->
 
@@ -112,13 +117,16 @@ asapdb plan --from-plan <PLAN> --collector-capabilities <CAPS> --collector-views
 
 Plans a [workload](../api-reference/formats/workload-file.md) and prints a
 summary: the views the server would keep, how it would answer each query,
-the predicted cost, and the facts about the data the planner had to
-assume. `-o` also writes the [plan](../api-reference/formats/plan-file.md),
+the predicted cost, and the facts about the data that the workload does not
+give, such as the size of the values, with what the planner took instead. Add
+such a fact to the workload if you know it; the plan can then fit better. The
+cost is a number for comparing plans, not a bill or a measured time
+([Cost](../user-guide/concepts/cost.md)). `-o` also writes the [plan](../api-reference/formats/plan-file.md),
 which `asapdb serve --plan` runs. It fails when no plan meets the
 workload's requirements.
 
-With `--collector-capabilities`, it also writes the part of the plan that a
-collector runs, for `asapdb serve --collector-views` and for the collector.
+With `--collector-capabilities`, it also writes which views of the plan the
+collector computes, for `asapdb serve --collector-views` and for the collector.
 `--from-plan` does only that, for a plan saved earlier.
 
 ```sh
@@ -127,7 +135,7 @@ asapdb plan --workload docs/examples/planner-layering-example1.json
 
 # Also save the plan and the cost report.
 asapdb plan --workload docs/examples/planner-layering-example1.json \
-  -o plan.json --report report.json
+  -o plan.json --cost-report cost.json
 
 # Write the collector views of a plan saved earlier.
 asapdb plan --from-plan plan.json \
@@ -139,34 +147,34 @@ asapdb plan --from-plan plan.json \
 
 | Flag | Default | Description |
 |---|---|---|
-| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries to answer and what is known about the data |
-| `--from-plan <FROM_PLAN>` |  | A plan this command wrote before, in place of planning `--workload`: only its collector views are written |
+| `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
+| `--from-plan <FROM_PLAN>` |  | A plan file that `asapdb plan --out` wrote. `plan` then does not plan again. It only writes the part of this plan that the collector computes |
 
 ### Collector
 
 | Flag | Default | Description |
 |---|---|---|
-| `--collector-capabilities <COLLECTOR_CAPABILITIES>` |  | What the collector runs (`asap-collector --print-capabilities`): the views it can build in place of the data plane |
-| `--collector-views <COLLECTOR_VIEWS>` |  | Where to write the collector-views file the collector and the data plane (`--collector-views`) load |
-| `--otlp-promote-resource-attributes <OTLP_PROMOTE_RESOURCE_ATTRIBUTES>` |  | OTLP resource attributes, by their OTLP names, that are labels of every series of their resource (comma-separated), as Prometheus' `otlp.promote_resource_attributes`: written to the collector-views file, which the collector and the data plane's OTLP path both read. Without it, a resource gives only `job` (from `service.namespace` and `service.name`) and `instance` (from `service.instance.id`) |
+| `--collector-capabilities <COLLECTOR_CAPABILITIES>` |  | A file that says which views the collector can compute. `asap-collector --print-capabilities` writes it |
+| `--collector-views <COLLECTOR_VIEWS>` |  | Where to write the file that says which views the collector computes. Give this file to the collector and to `asapdb serve`, whose flag `--collector-views` reads it |
+| `--otlp-promote-resource-attributes <OTLP_PROMOTE_RESOURCE_ATTRIBUTES>` |  | An OpenTelemetry sender describes itself with resource attributes, such as `service.name` or `k8s.namespace.name`. The attributes that you list here, separated by commas, become labels of every series, as with the setting `promote_resource_attributes` of an `otlp` data source, which `plan` does not read. `plan` writes the list to the `--collector-views` file, so that the collector and the server use the same labels |
 
 ### Settings
 
 | Flag | Default | Description |
 |---|---|---|
-| `--config <CONFIG>` |  | The configuration file (YAML); a setting it leaves out takes its default |
-| `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
-| `--deployment-capabilities <FILE>` |  | The deployment capabilities (`planning.deployment_capabilities`) |
-| `--cost-inputs <FILE>` |  | The cost inputs (`planning.cost_inputs`) |
-| `--ignore-accuracy-guarantees` | off | Compare plans on cost alone (`planning.ignore_accuracy_guarantees`) |
-| `--sql-tables <FILE>` |  | The tables a SQL workload reads (`planning.sql_tables`) |
+| `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
+| `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
+| `--deployment-capabilities <FILE>` |  | A file that says what the planner may use, such as raw samples or some kinds of sketches (the setting `planning.deployment_capabilities`) |
+| `--cost-inputs <FILE>` |  | A file with the prices of CPU work, memory and disk, by which the planner compares plans (the setting `planning.cost_inputs`) |
+| `--ignore-accuracy-guarantees` | off | Take the cheapest plan, even if it is not proven to meet the accuracy targets (the setting `planning.ignore_accuracy_guarantees`) |
+| `--sql-tables <FILE>` |  | A file with the tables that the SQL queries read. A workload with SQL queries needs it (the setting `planning.sql_tables`) |
 
 ### Outputs
 
 | Flag | Default | Description |
 |---|---|---|
-| `--out <OUT>` |  | Where to write the plan, which `asapdb serve --plan` runs |
-| `--report <REPORT>` |  | Where to write Stage 3's report of the selected plan: its cost and predicted resource usage, per node and per query |
+| `-o, --out <OUT>` |  | Where to write the plan. `asapdb serve --plan` reads this file |
+| `--cost-report <COST_REPORT>` |  | Where to write the predicted cost of the plan (JSON): its CPU, memory and disk, for each step and each query |
 
 <!-- generated:end -->
 
@@ -176,14 +184,15 @@ asapdb plan --from-plan plan.json \
 asapdb explain --plan <PLAN> [OPTIONS]
 ```
 
-Shows which threads run each part of a saved plan, and when: each task
-(node parallelism), its data parallelism, merge points and build timing.
-The formats are text, a text timeline, JSON (`asapdb-parallelism/v1`) and
-one HTML page that opens offline. The page opens on a Timeline tab: the
-tasks on the threads that run them over a few windows of schematic time,
-with each copy's slice, the waits between threads and the views each query
-reads (`--format timeline-text` prints the same as text); its Tasks tab
-shows each task as a box of nodes.
+Shows which threads run each part of a saved plan, and when. AsapDB splits a
+plan into tasks. Several tasks can run at the same time, and one task can be
+split into copies that each work on a part of the data.
+
+The HTML page opens without a network. Its Timeline tab shows what each thread
+does while a few windows pass, where a thread waits for another, and which views
+each query reads. It shows the order of the work, not measured times. Its Tasks
+tab shows the steps of each task. The same is available as text
+(`--format timeline-text` and `--format text`) and as JSON.
 
 ```sh
 asapdb explain --plan plan.json
@@ -196,22 +205,22 @@ asapdb explain --plan plan.json --format html -o plan.html
 
 | Flag | Default | Description |
 |---|---|---|
-| `--plan <PLAN>` | required | The plan file (`asapdb plan --out`) |
+| `--plan <PLAN>` | required | The plan file that `asapdb plan --out` wrote |
 
 ### Settings
 
 | Flag | Default | Description |
 |---|---|---|
-| `--cores <CORES>` |  | The cores the server's default thread counts are taken from (default: this host's) |
-| `--config <CONFIG>` |  | The configuration file (YAML); a setting it leaves out takes its default |
-| `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
+| `--cores <CORES>` |  | How many CPU cores the server has. The default numbers of threads depend on it. Default: the cores of this machine |
+| `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
+| `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
 
 ### Output
 
 | Flag | Default | Description |
 |---|---|---|
-| `--format <text\|timeline-text\|json\|html>` | `text` | Output format. Values: `text`: Plain text; `timeline-text`: The timeline as text: the tasks on the threads that run them, over a few windows of schematic time; `json`: JSON (`asapdb-parallelism/v1`); `html`: One HTML page that opens offline. |
-| `--out <OUT>` |  | Where to write the output (default: standard output) |
+| `--format <text\|timeline-text\|json\|html>` | `text` | What to print. Values: `text`: The tasks and their steps, as text; `timeline-text`: A timeline as text: what each thread does while a few windows pass. It shows the order of the work, not measured times; `json`: All of it as JSON (`asapdb-parallelism/v1`); `html`: The tasks and the timeline as one HTML page, which opens without a network. |
+| `-o, --out <OUT>` |  | The file to write to. Default: standard output |
 
 <!-- generated:end -->
 
@@ -221,20 +230,25 @@ asapdb explain --plan plan.json --format html -o plan.html
 asapdb status [--server <URL>]
 ```
 
-Reports a server's state on its first line, with an exit code per state:
+The first line says the state of the server. Each state has its own exit code:
 
 | State | Exit code | Meaning |
 |---|---|---|
-| `running` | 0 | Accepts data and queries |
-| `planning` | 5 | Answers HTTP, plan not ready |
-| `not ready` | 3 | Answers HTTP, still loading the plan and the stored views, or engine stopped |
-| `unreachable` | 4 | No HTTP answer |
+| `running` | 0 | The server accepts samples and queries |
+| `planning` | 5 | The server is making its plan |
+| `not ready` | 3 | The server is loading its plan and the stored views. If it stays in this state, or enters it after `running`, a part of the server has failed: see its log |
+| `unreachable` | 4 | No server answers at this URL |
 
 Any other failure, such as an answer from a server that is not AsapDB,
-exits with code 1. For a server that has installed its plan, it also prints the
-plan's id and queries, the watermark, the windows closed and not yet
-refreshed, the samples by what ingestion did with them
-(`asap_samples_total`) and the raw data held.
+exits with code 1. When the server has its plan, `status` also prints:
+
+- the plan's id and its queries;
+- `watermark`: the time up to which AsapDB expects no more samples;
+- `windows waiting`: how many ended windows wait until their views are computed;
+- `samples received`: how many samples the server received since it started, by
+  what happened to them, for example how many arrived too late;
+- `raw samples kept`: how many samples the server holds because the plan reads
+  them directly.
 
 ```sh
 asapdb status
@@ -246,8 +260,8 @@ asapdb status --server http://10.0.0.5:8088 --timeout 5
 
 | Flag | Default | Description |
 |---|---|---|
-| `--server <SERVER>` | `http://localhost:8088` | The server's base URL (its `--listen` address) |
-| `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
+| `--server <SERVER>` | `http://localhost:8088` | The URL of the server |
+| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Of these, connecting may take 5 |
 
 <!-- generated:end -->
 
@@ -278,25 +292,25 @@ asapdb query --language sql --query-string "SELECT job, SUM(value) FROM data WHE
 
 | Flag | Default | Description |
 |---|---|---|
-| `--query-string <QUERY_STRING>` | required | The query text |
-| `--language <promql\|sql>` | `promql` | The query's language. Values: `promql`: PromQL, on `/api/v1/query` or `/api/v1/query_range`; `sql`: SQL, on `/clickhouse/query`. |
-| `--time <TIME>` |  | PromQL: the instant query's evaluation time (Unix seconds or RFC 3339; default: the server's now) |
-| `--start <START>` |  | PromQL: a range query's first evaluation time (Unix seconds or RFC 3339) |
-| `--end <END>` |  | PromQL: a range query's last evaluation time |
-| `--step <STEP>` |  | PromQL: a range query's step (seconds or a duration such as `15s`) |
+| `--query-string <QUERY_STRING>` | required | The text of the query |
+| `--language <promql\|sql>` | `promql` | The language of the query. Values: `promql`: PromQL; `sql`: ClickHouse SQL. |
+| `--time <TIME>` |  | PromQL: the time to answer the query for (Unix time in seconds, or RFC 3339). Default: now, by the server's clock |
+| `--start <START>` |  | PromQL: the first time of a range (Unix time in seconds, or RFC 3339) |
+| `--end <END>` |  | PromQL: the last time of a range (Unix time in seconds, or RFC 3339) |
+| `--step <STEP>` |  | PromQL: the time between two points of a range, in seconds or as a duration such as `15s` |
 
 ### Output
 
 | Flag | Default | Description |
 |---|---|---|
-| `--format <table\|json>` | `table` | `table` (the default), or `json`: the server's response body as it came (for SQL, ClickHouse's TabSeparated text). Values: `table`: A column per label, then `time` and `value`; `json`: The server's response body as it came. |
+| `--format <table\|json>` | `table` | How to print the answer. Values: `table`: A table with one column per label, then `time` and `value`. A SQL answer is printed as the server sent it; `json`: The body of the server's response, unchanged. For SQL, this is text with tabs between the columns. |
 
 ### Server
 
 | Flag | Default | Description |
 |---|---|---|
-| `--server <SERVER>` | `http://localhost:8088` | The server's base URL (its `--listen` address) |
-| `--timeout <TIMEOUT>` | `30` | Seconds one request may take, from sending it to reading the whole response (connecting may take 5 of them) |
+| `--server <SERVER>` | `http://localhost:8088` | The URL of the server |
+| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Of these, connecting may take 5 |
 
 <!-- generated:end -->
 

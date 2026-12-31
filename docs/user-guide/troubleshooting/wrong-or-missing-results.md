@@ -4,25 +4,24 @@ Answers are empty, partial or wrong, or data does not seem to arrive.
 
 ## Data is not arriving
 
-- Check `/api/v1/status/asap` and `asap_samples_total{outcome=...}`
-  ([Monitoring](../operate/monitoring.md)). `unrouted` means no query of the workload
-  reads the metric; `dropped_future` means the sender's clock is ahead.
-- Remote Write gets 503: an ingest shard's queue holds more than
-  `ingest.max_queued_samples` samples; senders retry. When refreshes fall
-  `ingest.max_precompute_backlog_windows` windows behind, ingestion waits, so the queues
-  fill and the 503s follow.
+- Run `asapdb status`. It says what happened to the samples: for example, no
+  planned query reads the metric, or the time of a sample is too far ahead of the
+  server's clock.
+- Remote Write gets 503: the queue of an ingest thread is full
+  (`ingest.max_queued_samples_per_thread`); senders retry. When
+  `ingest.max_queued_windows` ended windows wait for their computation, AsapDB
+  takes no more samples from the queues, so they fill and the 503s follow.
 - Remote Write gets 400 naming a sample: its value breaks the sign the
   workload declares for the metric ([Load data](../load-data.md#sign-checks)).
-- The first window after start is skipped unless `ingest.stream_start_ms` is
-  set, so the first answers come one window later.
+- The first window after start is not computed unless `ingest.data_start_time_ms`
+  is set ([The first window](../operate/configuration.md#the-first-window)), so the first answers come one window later.
 - Only the listed `data_sources` are accepted, by default Prometheus Remote
   Write; another source's route answers 404. OTLP over gRPC also needs the
   `otlp` source's `grpc_listen`.
 
 ## Change the configuration
 
-- Send the metric the workload reads, with the name it reads; `unrouted`
-  samples are not read by any planned query.
+- Send the metric the workload reads, with the name it reads.
 - Raise `ingest.allowed_lateness_ms` when late samples are dropped or windows
   are answered from part of their samples
   ([Configuration](../operate/configuration.md)).

@@ -7,7 +7,8 @@ Install AsapDB with Docker, Cargo, or from source.
 There is no published image yet. Build one from the repository root:
 
 ```sh
-docker build -f deployment/Dockerfile -t asapdb .
+docker build -f deployment/Dockerfile -t asapdb \
+  --build-arg ASAPDB_COMMIT=$(git rev-parse HEAD) .
 ```
 
 `deployment/docker-compose.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its

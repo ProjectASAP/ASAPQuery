@@ -324,7 +324,7 @@ ASAP, and everything else by VictoriaMetrics.
 - Two keys tune it:
   - `write_queue_max_bytes` (default 256 MiB): the byte bound described under
     Write path.
-  - `write_concurrency` (default 4): how many deliveries run at once.
+  - `max_concurrent_writes` (default 4): how many deliveries run at once.
 
 **Write path.** For each Remote Write request:
 

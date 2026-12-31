@@ -32,7 +32,7 @@ workload did not declare them, the `exceeded_latency_targets`, the
 `accuracy_notes` of queries whose lowering leaves rows outside the accuracy
 target, and, under cost model 3's lowest mean latency, the
 `optimality_gap`. Costs are model predictions, not measured times or a bill.
-`asapdb plan --report` writes it as JSON.
+`asapdb plan --cost-report` writes it as JSON.
 
 ## Versions and compatibility
 

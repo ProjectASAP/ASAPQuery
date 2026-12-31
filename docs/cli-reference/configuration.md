@@ -16,6 +16,17 @@ asapdb serve --plan plan.json --config asapdb.yaml \
 [Configuration](../user-guide/operate/configuration.md) explains which
 settings to change and when.
 
+These words are used below, and the
+[glossary](../user-guide/concepts/glossary.md) defines more:
+
+- A **series** is all samples of one metric with the same labels.
+- A **window** is a period of time, such as 10 seconds, whose samples are
+  computed together.
+- A **view** is a result that AsapDB computes ahead of time from the samples of
+  each window, such as the sum per job. Queries are answered from views.
+- A **collector** is a separate program near your applications that can compute
+  some of the views and send them to AsapDB.
+
 The tables are rendered from the settings' definition in the code. A test
 fails when they differ, and
 `UPDATE_CLI_REFERENCE=1 cargo test -p asap-data-plane-server --lib cli_reference`
@@ -29,145 +40,145 @@ rewrites them.
 
 | Key | Default | Description |
 |---|---|---|
-| `data_sources` | `[{"type":"prometheus_remote_write"}]` | Where data comes from, one entry per source, each with its `type`. The server accepts data from these sources only. |
-| `shutdown_timeout_seconds` | `20` | On SIGTERM or SIGINT, how long the shutdown may take in all: the refreshed windows still queued are written and synced, then the servers finish the requests in flight. Past it the server exits anyway, with status 1 if windows were left unwritten. |
+| `data_sources` | `[{"type":"prometheus_remote_write"}]` | The ways in which samples reach AsapDB, one entry per source, each with its `type`. AsapDB accepts samples from these sources only. |
+| `shutdown_timeout_seconds` | `20` | When you stop the server (SIGTERM or SIGINT), it first finishes its work: it writes its last windows to disk, it sends to the existing database the writes that it accepted but has not sent yet, and it answers the requests in progress. This setting is the longest time, in seconds, that this may take. Windows and writes that are left then are lost; the log says how many, and the server exits with status 1. Raise it when that happens; stopping the server can then take longer. |
 
 ### `data_sources`, `type: prometheus_remote_write`
 
-Prometheus Remote Write, on `POST /api/v1/write`.
+Prometheus sends its samples to `POST /api/v1/write` (Remote Write).
 
 ### `data_sources`, `type: victoriametrics_remote_write`
 
-VictoriaMetrics' Remote Write, on `POST /api/v1/import`.
+VictoriaMetrics sends its samples to `POST /api/v1/import` (its own Remote Write).
 
 ### `data_sources`, `type: otlp`
 
-OTLP metrics, on `POST /v1/metrics` and optionally over gRPC.
+OpenTelemetry senders send their metrics to `POST /v1/metrics` (OTLP over HTTP) and, if you set `grpc_listen`, over gRPC.
 
 | Key | Default | Description |
 |---|---|---|
-| `grpc_listen` |  | Also accept OTLP over gRPC on this address (`0.0.0.0:4317` by convention). |
-| `promote_resource_attributes` | `[]` | OTLP resource attributes, by their OTLP names, that are labels of every series of their resource, as Prometheus' `otlp.promote_resource_attributes`. With `--collector-views`, that file's list is used, and this one, if given, must name the same attributes. Without either, a resource gives only `job` (from `service.namespace` and `service.name`) and `instance` (from `service.instance.id`). |
+| `grpc_listen` |  | The address on which AsapDB also accepts OTLP over gRPC, usually `0.0.0.0:4317`. Default: no gRPC. |
+| `promote_resource_attributes` | `[]` | An OpenTelemetry sender describes itself with resource attributes, such as `service.name` or `k8s.namespace.name`. By default, AsapDB uses only three of them, as the labels `job` (from `service.namespace` and `service.name`) and `instance` (from `service.instance.id`). The attributes that you list here become labels of every series too. Set it when your queries filter or group by such an attribute; there can then be more series, which take more memory. With `--collector-views`, AsapDB takes the list from that file, and the server does not start if you give a different list here. |
 
 ### `data_sources`, `type: file`
 
-A CSV or JSON-lines file, read once at startup after the plan is ready. The server answers queries meanwhile; a row that does not parse stops it.
+AsapDB reads the samples from a CSV or JSON-lines file, once, when the server starts. The server already answers queries while it reads. A row that AsapDB cannot read stops the server.
 
 | Key | Default | Description |
 |---|---|---|
-| `advance_watermark` | `false` | Once the file is read, raise the event-time barrier to its newest sample, so every window ending by then is refreshed at once. Only when the file is the only source: the barrier makes any other sample at or before it late. |
-| `format` | `csv` | `csv` (a header row naming the columns) or `json` (one JSON object per line). |
-| `label_columns` | `[]` | The columns that are labels. |
-| `metric` | required | Every sample's metric name. |
-| `path` | required | The file. |
-| `start_ts_ms` |  | CSV without a timestamp column: the first row's timestamp (ms), by default 0. |
-| `timestamp_column` |  | The column holding each row's timestamp: integer milliseconds (CSV), or an integer or `YYYY-MM-DD HH:MM:SS` UTC time in `timestamp_unit` (JSON, which requires it). A CSV row without one is at `start_ts_ms + row * ts_step_ms`. |
-| `timestamp_unit` |  | JSON only: `seconds` (the default) or `millis`. |
-| `ts_step_ms` |  | CSV without a timestamp column: milliseconds between rows. |
-| `value_column` | required | The column holding each row's value. |
+| `close_windows_at_end` | `false` | After the last window's end, AsapDB normally waits for late samples before it computes the window. With `true`, AsapDB does not wait: once it has read the file, it computes every window up to the newest sample in it. Set it when the file holds all the data. It needs the file to be the only data source, because samples of other sources would then count as late. |
+| `first_row_time_ms` |  | CSV without `timestamp_column` only: the time of the first row, as Unix time in milliseconds. Default: 0. |
+| `format` | `csv` | `csv`: the first row names the columns. `json`: each line is one JSON object. |
+| `label_columns` | `[]` | The columns that become labels. |
+| `metric` | required | The name of the metric that all samples of the file belong to. |
+| `path` | required | The file to read. |
+| `time_between_rows_ms` |  | CSV without `timestamp_column` only, and required there: the time between one row and the next, in milliseconds. |
+| `timestamp_column` |  | The column with the time of each row. In a CSV file, a time is a whole number of milliseconds. In a JSON file, it is a whole number in `timestamp_unit` or a UTC time such as `2026-01-31 12:00:00`. A JSON file needs this setting. For a CSV file without such a column, set `time_between_rows_ms`. |
+| `timestamp_unit` |  | JSON only: the unit of times given as numbers, `seconds` (the default) or `milliseconds`. |
+| `value_column` | required | The column with the value of each sample. |
 
 ### `existing_database`
 
-The database AsapDB sits in front of. It answers the queries the plan does not answer and, unless it is ClickHouse, every other request AsapDB does not serve, such as `/api/v1/labels`. Without one, they are refused.
+The database that AsapDB runs in front of. AsapDB passes the queries that its plan does not answer on to this database. Unless the database is ClickHouse, AsapDB also passes on every other request that it does not serve itself, such as `/api/v1/labels`. Without this group, AsapDB refuses them.
 
 | Key | Default | Description |
 |---|---|---|
-| `database` |  | `clickhouse` only: the database the queries run in, by default `default`. |
-| `ingest_through` |  | Required. The database your data sources send samples to: `asapdb`, which writes them to the existing database, or `existing_database`, which sends AsapDB a copy. `asapdb` needs type `victoriametrics`, and `prometheus_remote_write` as the only data source. |
-| `timeout_seconds` | `120` | Seconds a request sent to it may take before it fails with 502. |
+| `database` |  | `clickhouse` only: the ClickHouse database in which the queries run. Default: `default`. |
+| `ingest_through` | required | Where your senders send their samples. `existing_database`: to the existing database, which sends AsapDB a copy. Choose this when that database already receives the samples. `asapdb`: to AsapDB, which also writes them to the existing database. Choose this when your senders can send to one address only. It needs the type `victoriametrics`, and `prometheus_remote_write` as the only data source. |
+| `max_concurrent_writes` |  | Only with `ingest_through: asapdb`: how many write requests AsapDB sends to the existing database at the same time. Default: 4. Raise it when the metric `asap_raw_forward_queued_bytes` keeps growing while the existing database is not busy; that database then has more work at once. |
+| `timeout_seconds` | `120` | How long, in seconds, a request that AsapDB passes on to the existing database may take. After that, the request fails, normally with 502. Raise it when slow queries fail with 502; a client then waits longer when the database hangs. |
 | `type` | required | `prometheus` or `victoriametrics` for PromQL queries, `clickhouse` for SQL queries. |
-| `url` | required | Its base URL; for ClickHouse, that of its HTTP interface. |
-| `write_concurrency` |  | `ingest_through: asapdb` only: write requests sent to it at once, by default 4. |
-| `write_queue_max_bytes` |  | `ingest_through: asapdb` only: bytes of write requests waiting to be written to it beyond which AsapDB answers writes with 503, by default 268435456. |
+| `url` | required | The base URL of the database, for example `http://prometheus:9090`. For ClickHouse, the URL of its HTTP interface. |
+| `write_queue_max_bytes` |  | Only with `ingest_through: asapdb`. AsapDB keeps samples in memory until the existing database takes them. This setting limits that memory. At the limit, AsapDB answers new writes with 503. Default: 268435456 (256 MiB). Raise it when writes get 503 while the existing database is slow or down for a short time; the waiting samples take more memory, and more of them are lost if AsapDB is killed. |
 
 ### `ingest`
 
-Lateness, the first window, and back-pressure.
+How AsapDB handles late samples, its first window, and more samples than it can process.
 
 | Key | Default | Description |
 |---|---|---|
-| `allowed_lateness_ms` | `15000` | How long after the newest sample passes a window's end it is refreshed. While no sample arrives, event time is taken to advance with the wall clock: a window closes once no sample has come for its end less the newest sample time, plus this, plus 1 s. |
-| `max_future_ms` | `300000` | Samples further ahead of the wall clock than this are dropped. |
-| `max_precompute_backlog_windows` | `256` | Windows closed and not yet refreshed beyond which ingestion waits (and writes then get 503). |
-| `max_queued_samples` | `2000000` | Samples queued for one ingest thread beyond which writes get 503. |
-| `stream_start_ms` |  | Where the producers' stream starts (ms since the epoch): every raw sample at or after it is written to the server, so a first window that starts at or after it is complete and is refreshed. By default the first window each refresh group sees is skipped. With view persistence, any start on a data directory that ever held view data is a restart, whatever the plan or stream start: its first window is skipped (the samples before the restart are gone), so start a new stream on an empty directory. With `storage.persist_views: false` a restart cannot be detected: remove this key when restarting a stream that has already begun. |
+| `allowed_lateness_ms` | `15000` | Samples can arrive late, so AsapDB does not compute a window at the moment it ends. This setting is the time, in milliseconds, that it waits first: it computes the window when it receives a sample that is this much newer than the window's end, or, when no more samples arrive, when its clock shows that time. A sample that arrives even later is added to the finished window, or dropped if AsapDB no longer keeps that window. Raise it when many samples arrive that late; the results of every window are then ready that much later. |
+| `data_start_time_ms` |  | A server usually starts in the middle of a window. It may have missed samples of that window, so it does not compute it, and the plan does not answer queries for it. If your senders send every sample from a known time on, set this to that time (Unix time in milliseconds), and AsapDB computes the window that contains it too. If samples after that time are missing, the first answers are wrong, and nothing tells you. A server that finds stored views when it starts ignores this setting. With `persist_views: false`, remove it before a restart ([example](../user-guide/operate/configuration.md#the-first-window)). |
+| `max_future_ms` | `300000` | AsapDB drops a sample whose time is more than this many milliseconds ahead of the server's clock, because one such sample could end windows too early. Raise it when the clock of a sender runs ahead and AsapDB drops its samples; a sample with a wrong time can then make the samples of other senders late. |
+| `max_queued_samples_per_thread` | `2000000` | Each ingest thread has a queue of samples that it has not processed yet. This setting limits the number of samples in one queue. AsapDB answers a write that does not fit with 503, and the sender can send it again. Raise it when short bursts of writes get 503; the waiting samples take more memory. |
+| `max_queued_windows` | `256` | When a time window ends, AsapDB computes its views. This setting limits how many ended windows may wait for that computation. At the limit, AsapDB takes no more samples from its queues until it catches up, and it answers new writes with 503 when a queue is full. Raise it when many windows end at the same time and writes get 503; the waiting windows take more memory. |
 
 ### `limits`
 
-Resource limits.
+Limits that protect the machine.
 
 | Key | Default | Description |
 |---|---|---|
-| `max_memory_bytes_per_run` | `4294967296` | The most bytes one ingestion or query run may hold. |
+| `max_memory_bytes_per_run` | `4294967296` | The most memory that one query, or the computation of one window, may use. One that needs more fails. Raise it when a query or a window fails because of this limit. Up to `threads.query` queries run at the same time, and each may use this much. |
 
 ### `listen`
 
-The addresses the server listens on.
+The address on which the server can be reached.
 
 | Key | Default | Description |
 |---|---|---|
-| `http` | `0.0.0.0:8088` | Address of every HTTP route: ingestion, the query APIs, status and `/metrics`. `--listen` sets it. |
+| `http` | `0.0.0.0:8088` | The address and port of the server, for writes, queries, its status and its metrics. `--listen` sets it. |
 
 ### `log`
 
-The server's log.
+What the server writes to its log.
 
 | Key | Default | Description |
 |---|---|---|
-| `level` | `info` | The least severe messages logged: `error`, `warn`, `info`, `debug` or `trace`. The `RUST_LOG` environment variable overrides it. |
+| `level` | `info` | How much the server logs: `error` (the least), `warn`, `info`, `debug` or `trace` (the most). Use `debug` to investigate a problem; the log then gets much larger. The environment variable `RUST_LOG` overrides this setting. |
 
 ### `planning`
 
-What the planner plans for, for `asapdb plan` and for a server given a workload.
+What the planner takes into account when it makes a plan. `asapdb plan` uses these settings, and so does a server that is given a workload.
 
 | Key | Default | Description |
 |---|---|---|
-| `cost_inputs` |  | The cost inputs (a JSON file): the cost model, the resource speed and the measured operation costs. A field left out takes the planner's default. |
-| `deployment_capabilities` |  | The deployment capabilities (a JSON file). A field the file leaves out keeps what this server executes and keeps, as does no file. |
-| `ignore_accuracy_guarantees` | `false` | Accept every query output regardless of its accuracy guarantee: plans are compared on cost alone. |
-| `sql_tables` |  | The tables a SQL workload reads (a JSON file): a list of `{"name", "time_column", "label_columns"}`, each a stored metric's samples. |
+| `cost_inputs` |  | A JSON file with the prices by which the planner compares plans: the price of CPU work, memory and disk, the speed of the machine, and the measured time of each operation. Without a file, or for a field that the file leaves out, the planner uses built-in values. Set it when you know the prices or have measured the times on your own machine; you must measure them again when the machine changes. The repository has files to start from, in `tools/planner/dag-viewer/cost-inputs/`. |
+| `deployment_capabilities` |  | A JSON file that says what the planner may use: whether AsapDB may keep raw samples, which kinds of sketches it may keep, and parts of a plan that you rule out. The [format](../api-reference/formats/deployment-capabilities.md) lists the fields. Without a file, or for a field that the file leaves out, the planner may use all that this server can do. Set it to rule something out; the plan can then cost more. |
+| `ignore_accuracy_guarantees` | `false` | The planner normally accepts only a plan that is proven to meet the accuracy target of every query. With `true`, the planner skips this check and takes the cheapest plan. Set it when no plan meets the targets and a rough answer is good enough; answers can then miss their targets. |
+| `sql_tables` |  | Needed when the workload has SQL queries: a JSON file with the tables that they read. It is a list such as `[{"name": "cpu_usage", "time_column": "time", "label_columns": ["host"]}]`. Each table holds the samples of the metric with the same name, and their values are in the column `value`. |
 
 ### `precompute`
 
-How the views of a window are built.
+How AsapDB computes the views of a window.
 
 | Key | Default | Description |
 |---|---|---|
-| `memory_budget_bytes` |  | `push` only: bytes of open-window state all ingest threads may hold together. Default: no limit. |
-| `mode` | `push` | `push`: each ingest thread folds its samples into the open windows as they arrive; views that cannot be built that way, such as wider levels of a window chain, are built when their window closes. `window`: every view is built when its window closes, from the buffered raw samples. |
+| `max_memory_bytes` |  | Only with `mode: push`. AsapDB builds the views of a window in memory until the window has ended and is computed. This setting limits that memory. If the limit is reached while an earlier window is about to be finished, AsapDB waits for that, because it frees memory. Otherwise it gives up the window whose views take the most memory: queries that need this window are not answered by the plan, and later windows are computed again. Default: no limit. Set it when these views could use up the machine's memory. |
+| `mode` | `push` | Keep the default: [#1303](https://github.com/ProjectASAP/AsapDB/issues/1303) will remove this setting. `push`: AsapDB adds each sample to the views when the sample arrives, where the plan allows it. `window`: AsapDB keeps the samples of a window and computes the views when the window ends. |
 
 ### `query`
 
-The results kept between queries.
+The results that AsapDB keeps in memory to answer later queries faster.
 
 | Key | Default | Description |
 |---|---|---|
-| `query_time_results_max_bytes` | `1073741824` | The most bytes of query-time results kept. |
-| `result_cache` | `true` | Keep final query answers, so a repeated request computes only the steps not answered before. |
-| `result_cache_max_bytes` | `268435456` | The most bytes of final query answers kept. |
+| `result_cache` | `true` | AsapDB keeps the answers of queries. When a query is repeated, AsapDB computes only the times that it has not answered before. Set it to `false` to save this memory when the same query is rarely repeated for the same times; AsapDB then computes every query in full. The planner takes this setting into account. So when you change it, a server that is given a workload makes a new plan at the next start, and if the new plan differs, the views stored for the old one are no longer used. |
+| `result_cache_max_bytes` | `268435456` | The most memory that the answers kept by `result_cache` may take. At the limit, AsapDB drops the answers that were not used for the longest time. Lower it when the machine runs out of memory; AsapDB then computes more repeated queries again. |
+| `shared_results_max_bytes` | `1073741824` | Several planned queries can need the same intermediate result. AsapDB then computes it once and keeps it in memory for the others. This setting limits the memory that these results take. At the limit, AsapDB drops the oldest ones. Lower it when the machine runs out of memory; AsapDB then computes some of these results more than once. |
 
 ### `storage`
 
-The data directory and the views in it.
+Where AsapDB stores the views, and how long it keeps them.
 
 | Key | Default | Description |
 |---|---|---|
-| `data_dir` |  | The directory the server keeps its files in: the views in `views/`, and the plan it made from a workload. `--data-dir` sets it. Default: `asapdb-data` in the working directory. |
-| `persist_views` | `true` | Write the views to `data_dir` and read them back at startup; `false` keeps them in memory only. |
-| `view_cache_idle_ms` |  | A decoded window not read for this long leaves memory (0: never). Default: 60 s, or for a view twice the newest interval between evaluations of the slowest query reading it, when that is longer and at most 30 min. |
-| `view_cache_max_bytes` |  | Bytes of decoded view windows kept in memory; the other windows are read from the view files. 0: every read is served from the files. Default: from the cgroup's `memory.max`, or no limit. Needs `persist_views`. |
-| `view_retention_margin_ms` | `60000` | How much longer than the plan's retention views and raw samples are kept, so a query this far behind the newest refreshed window is still answered. |
-| `view_sync_interval_ms` | `5000` | How often the view files are synced to disk: a refreshed window is durable within this long (0: after every window). |
+| `data_dir` |  | The directory in which the server keeps its files: the views, and the plan that it made from a workload. Only one server at a time can use a directory. `--data-dir` sets it. Default: `asapdb-data` in the working directory. |
+| `extra_retention_ms` | `60000` | AsapDB deletes views and samples when the planned queries no longer need them. This setting keeps them for this many milliseconds longer, so that the plan can also answer a query for a time slightly in the past. Raise it when the plan does not answer such queries; the views and samples then take more memory and disk. |
+| `persist_views` | `true` | AsapDB stores the views on disk and reads them back when it starts. With `false`, AsapDB keeps the views only in memory, and a restart loses them. Set it to `false` when nothing needs to survive a restart, for example in a test; all views must then fit in memory. |
+| `view_cache_max_bytes` |  | AsapDB stores the views on disk and keeps copies in memory, so that queries are faster. This setting limits the memory that the copies take. 0: every query reads from disk. Default: AsapDB works out a limit from the memory limit of its container (the cgroup's `memory.max`); without one, there is no limit. Lower it when the machine runs out of memory; queries then read from disk more often and are slower. Only with `persist_views: true`. |
+| `view_cache_retention_period_ms` |  | AsapDB stores the views on disk. When a query reads the view of a window, a copy stays in memory, so that the next read is faster. This setting says how long, in milliseconds, a copy that no query reads stays in memory. If you do not set it, that is 1 minute, or twice the interval of a query that repeats regularly, at most 30 minutes. If you set it, your value applies to every copy. 0: no time limit. Raise it when a query that is asked only now and then is slow each time; more memory is then used ([example](../user-guide/operate/configuration.md#how-long-views-stay-in-memory)). Only with `persist_views: true`. |
+| `view_sync_interval_ms` | `5000` | AsapDB writes new views to files. At this interval, in milliseconds, it makes sure that they have reached the disk. A power failure can lose the views written since the last time. 0: after every window. Raise it when this slows down a busy disk; a power failure can then lose more. |
 
 ### `threads`
 
-The thread pools; a pool left out is sized from the cores.
+How many threads AsapDB uses for each kind of work. The defaults depend on the number of CPU cores.
 
 | Key | Default | Description |
 |---|---|---|
-| `ingest` |  | Ingest threads: each routes and appends the samples of the series hashed to it. Default: a quarter of the cores, at least 1. |
-| `persist` |  | Threads that write the view files. Default: a quarter of the cores, from 1 to 4. |
-| `precompute` |  | Threads computing closed windows at once. 1 computes one window at a time. Default: a quarter of the cores, from 1 to 4. |
-| `query` |  | Query threads, the most queries run at once. Queries may hold up to this many times `limits.max_memory_bytes_per_run`. Default: one per core. |
+| `ingest` |  | The threads that take in samples. Each series belongs to one of them. Default: a quarter of the cores, at least 1. Raise it when writes get 503 while the CPU is not busy; less CPU is then left for queries. |
+| `persist` |  | The threads that write views to disk. Default: a quarter of the cores, at least 1 and at most 4. Raise it when the metric `asap_persist_backlog_windows` keeps growing while the disk is not busy; more CPU then goes to writing files. |
+| `precompute` |  | The threads that compute the views of ended windows. Default: a quarter of the cores, at least 1 and at most 4. Raise it when `windows waiting` in `asapdb status` keeps growing; less CPU is then left for writes and queries. |
+| `query` |  | The threads that run queries. This is also how many queries run at the same time; the others wait. Default: one per core. Lower it when queries take the CPU that writes need; more queries then wait. |
 
 <!-- generated:end -->

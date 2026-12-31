@@ -49,4 +49,4 @@ The response does not carry an error bound. An answer with
 `x-asap-execution: plan` is within the accuracy target the workload set
 for that query ([Accuracy targets](concepts/accuracy-targets.md)); a
 forwarded answer is whatever the other database returns. `asapdb plan
---report` writes the plan's predicted cost per query.
+--cost-report` writes the plan's predicted cost per query.

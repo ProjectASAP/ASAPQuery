@@ -170,7 +170,7 @@ The window cache decides which `Stored` windows stay decoded:
    the window's `Pending` state share one `Arc`; its bytes count once.
 2. **Recency.** Each read sets the entry's reference bit. A CLOCK hand
    (second chance) evicts entries whose bit is clear. An entry not read
-   for `storage.view_cache_idle_ms` is evicted even when the budget has room.
+   for `storage.view_cache_retention_period_ms` is evicted even when the budget has room.
    The default is 60 s, four 15 s dashboard refreshes, raised per view to
    twice the newest interval between evaluation times of the slowest query
    reading it, when that is at most 30 min (a slower query decodes its
@@ -429,7 +429,7 @@ computes only its new steps, which read the newest windows, which are hot.
 Final answers stay bounded by `query.result_cache_max_bytes`.
 
 **Query-time results** (`OneEvaluation`) are outputs of runs, not view
-windows; unchanged and bounded by `query.query_time_results_max_bytes`.
+windows; unchanged and bounded by `query.shared_results_max_bytes`.
 
 **Hierarchical rollup levels.** With levels, a step of `quantile_over_time
 (0.99, lat[1h])` reads about 12 coarse windows and its unaligned fine
@@ -642,7 +642,7 @@ gauges count bytes recorded at append, which the budget also uses.
   renamed `*.stale` and never read; nothing deletes them, so a directory
   reused for many streams grows until they are removed by hand. Without
   view persistence a restart cannot be detected: a restart of a stream
-  that has already begun drops `ingest.stream_start_ms`.
+  that has already begun drops `ingest.data_start_time_ms`.
 - Windows within each view's retention of its newest window become
   `Stored` entries with their locations. Nothing is decoded at startup;
   the first evaluations decode what they read and fill the cache.
@@ -784,7 +784,7 @@ Each test states what it verifies, its inputs, the expected result, and
 whether it fails today ("fails today" means it fails or cannot be built).
 The tests were written before the implementation. Unless a row says otherwise, tiering is compared with the
 same build with tiering off (`storage.view_cache_max_bytes` unbounded and
-`storage.view_cache_idle_ms: 0`, which keeps every window hot).
+`storage.view_cache_retention_period_ms: 0`, which keeps every window hot).
 
 | # | Behavior verified | Inputs | Expected | Before this design |
 | --- | --- | --- | --- | --- |
@@ -862,6 +862,6 @@ PR.
 - **Format change.** Old view files are not loaded after the upgrade.
 - **Rollout.** Tiering is on whenever persistence is on; the cache budget
   is unbounded outside a cgroup, so behavior there changes only by idle
-  eviction. `storage.view_cache_idle_ms: 0` turns that off.
+  eviction. `storage.view_cache_retention_period_ms: 0` turns that off.
 - **Exit.** If B1 shows no RSS drop for typical-dashboard at the default
   budget, or V15 still OOMs, the design is revisited before more work.

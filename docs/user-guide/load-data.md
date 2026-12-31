@@ -71,15 +71,16 @@ data_sources:
     value_column: value
     label_columns: [host, region]
     timestamp_column: ts
-    advance_watermark: true
+    close_windows_at_end: true
 ```
 
 Each row is one sample of `metric`. Timestamps come from `timestamp_column`
-(CSV: integer milliseconds; JSON: an integer or a `YYYY-MM-DD HH:MM:SS` UTC
-time, in `timestamp_unit`), or, for a CSV without one, from `start_ts_ms` plus
-`ts_step_ms` per row. A row that does not parse stops the server. With
-`advance_watermark`, every window up to the file's newest sample closes once it
-is read; this needs the file to be the only data source.
+(CSV: integer milliseconds; JSON: an integer in `timestamp_unit`, or a
+`YYYY-MM-DD HH:MM:SS` UTC time), or, for a CSV without one, from
+`first_row_time_ms` plus `time_between_rows_ms` per row. A row that does not
+parse stops the server. With `close_windows_at_end`, AsapDB does not wait for
+late samples: once it has read the file, it computes every window up to the
+file's newest sample. This needs the file to be the only data source.
 
 ## What happens to each sample
 
@@ -94,9 +95,9 @@ is read; this needs the file to be the only data source.
   time after that plus 1 s. A sample for a closed window is late: within
   its views' retention it is merged into the stored window, beyond it it
   is dropped.
-- The first window of each refresh group may have started before the
-  server did, so it is skipped, unless `ingest.stream_start_ms` says where the
-  stream starts.
+- The first window of each view may have started before the server did, so it is
+  not computed, unless `ingest.data_start_time_ms` says from when on the senders
+  send every sample ([The first window](operate/configuration.md#the-first-window)).
 - Stale markers are kept.
 
 ### Sign checks
@@ -127,13 +128,13 @@ curl -X POST "http://localhost:8088/api/v1/precompute/watermark?time_ms=$(($(dat
 
 ## Checking that data arrives
 
-`/api/v1/status/asap` shows the engine's `ingestion` counters (samples accepted, late,
-future, unrouted; windows refreshed), and `/metrics` has
-`asap_samples_total{outcome=...}`:
+`asapdb status` shows how many samples arrived, and what happened to them:
 
 ```sh
-curl -s http://localhost:8088/api/v1/status/asap
-curl -s http://localhost:8088/metrics | grep asap_samples_total
+asapdb status
 ```
 
-Many `unrouted` samples mean the metric is in no query of the workload.
+Many samples under `ignored: no planned query reads the metric` mean that the
+metric is in no query of the workload. `/api/v1/status/asap` has the same counts
+as JSON, and `/metrics` as `asap_samples_total{outcome=...}`
+([Monitoring](operate/monitoring.md)).

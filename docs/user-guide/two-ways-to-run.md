@@ -46,7 +46,7 @@ existing_database:
   ingest_through: existing_database
 ```
 
-AsapDB writes nothing to the existing database.
+AsapDB does not write the samples it receives to the existing database.
 
 ### Samples go through AsapDB
 
@@ -73,8 +73,13 @@ This works with `type: victoriametrics` and with `prometheus_remote_write` as
 the only data source. `asapdb check` refuses any other combination.
 
 Samples wait in memory until the database has taken them. When more than
-`write_queue_max_bytes` wait, AsapDB answers 503 and the sender retries. If
-AsapDB is killed, the existing database misses the samples that were waiting.
+`write_queue_max_bytes` wait, AsapDB answers 503 and the sender retries.
+
+When you stop AsapDB, it takes no new writes and sends the waiting ones to the
+database, for at most `shutdown_timeout_seconds`. If the database has not taken
+them all by then, the rest is lost: the log says how many writes and bytes, and
+the server exits with status 1. If AsapDB is killed, all samples that were
+waiting are lost.
 
 ## Which one to pick
 

@@ -54,62 +54,108 @@ Only you know these values.
 
 ## Advanced
 
-AsapDB chooses a default for each setting below. Each row says when to change it
-and what the change costs.
+AsapDB has a default for each setting below. Each row says what the setting
+does, when to change it, and what the change costs. Two settings need more words
+and have a section of their own.
 
-### Late data and back-pressure
+AsapDB computes a [view](../concepts/glossary.md) for one
+[window](../concepts/glossary.md) of time after another, such as every 10
+seconds. The settings use these two words.
 
-| Setting | Default | When to change it, and the cost |
-|---|---|---|
-| `ingest.allowed_lateness_ms` | `15000` | Raise it when samples arrive later than that and are counted as `dropped_late` or `merged_late`; every window is then answered that much later. |
-| `ingest.max_future_ms` | `300000` | Raise it when a sender's clock runs ahead and its samples are counted as `dropped_future`; one wrong timestamp can then close windows early, which makes the other senders' samples late. |
-| `ingest.stream_start_ms` | none | Set it when the senders start after the server and the first window must be answered; if samples from after that time are missing, the first answers are wrong. |
-| `ingest.max_queued_samples` | `2000000` | Raise it when short bursts get 503; the samples waiting take more memory. |
-| `ingest.max_precompute_backlog_windows` | `256` | Raise it when many windows close at once and writes get 503 until they are computed; the windows waiting take more memory. |
+### Late samples and too many samples
+
+| Setting | Default | What it does | When to change it, and the cost |
+|---|---|---|---|
+| `ingest.allowed_lateness_ms` | `15000` | Samples can arrive late. AsapDB waits this long for them before it computes a window. | Raise it when samples often arrive after their window was computed; every window is then computed that much later. |
+| `ingest.max_future_ms` | `300000` | AsapDB drops a sample whose time is further ahead of the server's clock than this. | Raise it when the clock of a sender runs ahead and AsapDB drops its samples; a sample with a wrong time can then make the samples of other senders late. |
+| `ingest.data_start_time_ms` | none | The time from which your senders send every sample. | See [The first window](#the-first-window). |
+| `ingest.max_queued_samples_per_thread` | `2000000` | Each ingest thread has a queue of samples that it has not processed yet. This is the largest number of samples in one queue. A write that does not fit gets 503. | Raise it when short bursts of writes get 503; the waiting samples take more memory. |
+| `ingest.max_queued_windows` | `256` | When a window ends, AsapDB computes its views. This many ended windows may wait for that. At the limit, AsapDB takes no more samples from its queues until it catches up, and a write gets 503 when a queue is full. | Raise it when many windows end at the same time and writes get 503; the waiting windows take more memory. |
+
+#### The first window
+
+A server usually starts in the middle of a window. It cannot know whether it
+missed samples of that window, so it does not compute it. `ingest.data_start_time_ms`
+tells the server that it receives every sample from a given time on (Unix time
+in milliseconds). The server then also computes the window that contains this
+time.
+
+For example, a test writes data that begins at 12:00:00, and asks for the sum of
+the first 10 seconds. Without the setting, the plan does not answer that query.
+With `ingest.data_start_time_ms` set to 12:00:00, it does. If you set 12:00:00
+but the samples start to arrive only at 12:00:04, the first answer is too small,
+and nothing tells you.
+
+After a restart, the samples that arrived while the server was down are missing.
+A server that finds stored views in its data directory therefore ignores the
+setting. With `storage.persist_views: false` there are no stored views, so remove
+the setting before you restart the server.
 
 ### Memory and CPU
 
-| Setting | Default | When to change it, and the cost |
-|---|---|---|
-| `threads.ingest` | a quarter of the cores | Raise it when writes get 503 while cores are idle; fewer cores are left for queries. |
-| `threads.precompute` | a quarter of the cores, at most 4 | Raise it when `precompute_backlog` in `asapdb status` keeps growing; fewer cores are left for ingestion and queries. |
-| `threads.query` | the cores | Lower it when queries take the CPU that ingestion needs; more queries then wait for a thread. |
-| `threads.persist` | a quarter of the cores, at most 4 | Raise it when `asap_persist_backlog_windows` keeps growing on a disk that is not busy; more CPU goes to writing files. |
-| `limits.max_memory_bytes_per_run` | 4 GiB | Raise it when a query or a window fails because it reached this limit; the queries may then use up to this many bytes times `threads.query`. |
-| `precompute.memory_budget_bytes` | no limit | Set it when open windows could use up the machine's memory; a window that does not fit is dropped, and the plan cannot answer the queries that read it. |
-| `query.result_cache` | `true` | Turn it off when the same query is never sent twice for the same times; a repeated range query then computes every step again, and the plan keeps the history of the whole range. |
-| `query.result_cache_max_bytes` | 256 MiB | Lower it when the machine runs out of memory; more repeated queries are then computed again. |
-| `query.query_time_results_max_bytes` | 1 GiB | Lower it when the machine runs out of memory; queries that share a result then compute it again. |
-| `storage.view_cache_max_bytes` | from the cgroup's `memory.max` | Lower it when the machine runs out of memory; queries then read more windows from disk and get slower. |
-| `storage.view_cache_idle_ms` | 1 minute, or longer for a view that slow queries read | Raise it when a query that is asked only now and then is slow each time; windows then stay in memory longer. |
+| Setting | Default | What it does | When to change it, and the cost |
+|---|---|---|---|
+| `threads.ingest` | a quarter of the cores | The threads that take in samples. | Raise it when writes get 503 while the CPU is not busy; less CPU is then left for queries. |
+| `threads.precompute` | a quarter of the cores, at most 4 | The threads that compute the views of ended windows. | Raise it when `windows waiting` in `asapdb status` keeps growing; less CPU is then left for writes and queries. |
+| `threads.query` | the cores | The threads that run queries. This many queries run at the same time; the others wait. | Lower it when queries take the CPU that writes need; more queries then wait. |
+| `threads.persist` | a quarter of the cores, at most 4 | The threads that write views to disk. | Raise it when the metric `asap_persist_backlog_windows` keeps growing while the disk is not busy; more CPU then goes to writing files. |
+| `limits.max_memory_bytes_per_run` | 4 GiB | The most memory that one query, or the computation of one window, may use. One that needs more fails. | Raise it when a query or a window fails because of this limit; up to `threads.query` queries may each use this much. |
+| `precompute.max_memory_bytes` | no limit | AsapDB builds the views of a window in memory until the window ends. This is the most memory they may take. At the limit, AsapDB gives up the window that takes the most, unless an earlier window is about to be finished and frees memory. | Set it when these views could use up the machine's memory; the plan then cannot answer the queries that read a window that was given up. |
+| `precompute.mode` | `push` | `push`: AsapDB adds each sample to the views when it arrives. `window`: AsapDB computes the views when the window ends. | Keep the default. [#1303](https://github.com/ProjectASAP/AsapDB/issues/1303) will remove this setting. |
+| `query.result_cache` | `true` | AsapDB keeps the answers of queries. When a query is repeated, it computes only the times that it has not answered before. | Turn it off when the same query is rarely repeated for the same times; AsapDB then computes every query in full. A change makes a server that is given a workload plan again, which can discard the stored views. |
+| `query.result_cache_max_bytes` | 256 MiB | The most memory that those answers may take. | Lower it when the machine runs out of memory; AsapDB then computes more repeated queries again. |
+| `query.shared_results_max_bytes` | 1 GiB | Several planned queries can need the same intermediate result. AsapDB computes it once and keeps it for the others. This is the most memory that these results may take. | Lower it when the machine runs out of memory; AsapDB then computes some of these results more than once. |
+| `storage.view_cache_max_bytes` | from the container's memory limit; without one, no limit | AsapDB stores the views on disk and keeps copies in memory. This is the most memory that the copies may take. | Lower it when the machine runs out of memory; queries then read from disk more often and are slower. |
+| `storage.view_cache_retention_period_ms` | about 1 minute | How long a copy that no query reads stays in memory. | See [How long views stay in memory](#how-long-views-stay-in-memory). |
+
+#### How long views stay in memory
+
+AsapDB stores the views on disk. When a query reads a view window, a copy stays
+in memory, so that the next read is faster.
+`storage.view_cache_retention_period_ms` says how long a copy that no query reads
+stays in memory. Raise it when a query that is asked only now and then is slow
+each time; more memory is then used.
+
+For example, take a dashboard that is opened every 10 minutes. With `60000` (1
+minute), it reads from disk each time. With `900000` (15 minutes), it reads from
+memory.
+
+If you do not set it, a copy stays for 1 minute, or longer when AsapDB sees that
+a query repeats regularly: after a query has repeated at an interval of at most
+15 minutes, its copies stay for twice that interval. So set it for queries that
+are asked at irregular times, or less often than every 15 minutes.
 
 ### Disk and shutdown
 
-| Setting | Default | When to change it, and the cost |
-|---|---|---|
-| `storage.persist_views` | `true` | Turn it off when nothing needs to survive a restart, as in a test; all views then stay in memory. The data directory must still be writable when the server is given a workload, because it saves the plan there. |
-| `storage.view_sync_interval_ms` | `5000` | Raise it when syncing slows down a busy disk; a power loss then loses more of the newest windows. |
-| `storage.view_retention_margin_ms` | `60000` | Raise it when queries for a time slightly in the past are not answered by the plan; views and raw samples are then kept longer, which takes memory and disk. |
-| `shutdown_timeout_seconds` | `20` | Raise it when the log says that windows were lost at shutdown; stopping the server can then take that long. |
+| Setting | Default | What it does | When to change it, and the cost |
+|---|---|---|---|
+| `storage.persist_views` | `true` | AsapDB stores the views on disk and reads them back when it starts. | Turn it off when nothing needs to survive a restart, for example in a test; all views must then fit in memory. A server that is given a workload still saves its plan in the data directory. |
+| `storage.view_sync_interval_ms` | `5000` | How often AsapDB makes sure that new views have reached the disk. | Raise it when this slows down a busy disk; a power failure can then lose more of the newest views. |
+| `storage.extra_retention_ms` | `60000` | AsapDB deletes views and samples when the planned queries no longer need them. This setting keeps them this much longer. | Raise it when the plan does not answer queries for a time slightly in the past; the views and samples then take more memory and disk. |
+| `shutdown_timeout_seconds` | `20` | When you stop the server, it first writes its last windows to disk, sends the writes that still wait to the existing database, and answers the requests in progress. This is the longest time that this may take. | Raise it when the log says that windows or writes were lost; stopping the server can then take longer. |
+
+What is left at the end of `shutdown_timeout_seconds` is lost. The log says how
+many windows, and how many writes and bytes, and the server exits with status 1.
 
 ### The existing database
 
-| Setting | Default | When to change it, and the cost |
-|---|---|---|
-| `existing_database.timeout_seconds` | `120` | Raise it when slow queries to the existing database fail with 502; a client then waits longer when that database hangs. |
-| `existing_database.write_queue_max_bytes` | 256 MiB | Raise it when writes get 503 while the existing database is briefly slow or down; the waiting samples take memory and are lost if AsapDB is killed. |
-| `existing_database.write_concurrency` | `4` | Raise it when `asap_raw_forward_queued_bytes` keeps growing while the existing database is not busy; that database gets more requests at once. |
+| Setting | Default | What it does | When to change it, and the cost |
+|---|---|---|---|
+| `existing_database.timeout_seconds` | `120` | How long a request that AsapDB passes on to the existing database may take. | Raise it when slow queries fail with 502; a client then waits longer when the database hangs. |
+| `existing_database.write_queue_max_bytes` | 256 MiB | Only with `ingest_through: asapdb`. AsapDB keeps samples in memory until the existing database takes them. This is the most memory that they may take. At the limit, writes get 503. | Raise it when writes get 503 while the database is slow or down for a short time; the waiting samples take more memory, and more of them are lost if AsapDB is killed. |
+| `existing_database.max_concurrent_writes` | `4` | Only with `ingest_through: asapdb`. How many write requests AsapDB sends to the existing database at the same time. | Raise it when the metric `asap_raw_forward_queued_bytes` keeps growing while the database is not busy; that database then has more work at once. |
 
 ### Planning and logs
 
-`asapdb plan`, and a server given a workload, plan with the `planning` settings.
+`asapdb plan`, and a server that is given a workload, plan with the `planning`
+settings.
 
-| Setting | Default | When to change it, and the cost |
-|---|---|---|
-| `planning.deployment_capabilities` | what the server can run | Set it to rule something out, such as keeping raw samples; the plan can then cost more. |
-| `planning.cost_inputs` | the planner's built-in costs | Set it when you have measured costs on your machine; you must measure again when the machine changes. |
-| `planning.ignore_accuracy_guarantees` | `false` | Turn it on when no plan meets the accuracy targets and an estimate is good enough; answers can then miss their targets. |
-| `log.level` | `info` | Use `debug` to investigate a problem; the log gets much larger. The `RUST_LOG` environment variable overrides it. |
+| Setting | Default | What it does | When to change it, and the cost |
+|---|---|---|---|
+| `planning.deployment_capabilities` | all that the server can do | A file that says what the planner may use, such as raw samples or some kinds of sketches ([format](../../api-reference/formats/deployment-capabilities.md)). | Set it to rule something out, such as keeping raw samples; the plan can then cost more. |
+| `planning.cost_inputs` | built-in values | A file with the prices of CPU work, memory and disk, and the measured time of each operation, by which the planner compares plans. | Set it when you know the prices or have measured the times on your own machine; you must measure them again when the machine changes. |
+| `planning.ignore_accuracy_guarantees` | `false` | The planner normally accepts only a plan that is proven to meet the accuracy targets. With `true`, it takes the cheapest plan. | Turn it on when no plan meets the targets and a rough answer is good enough; answers can then miss their targets. |
+| `log.level` | `info` | How much the server logs. | Use `debug` to investigate a problem; the log then gets much larger. The environment variable `RUST_LOG` overrides it. |
 
 ## Planning at startup
 
@@ -121,8 +167,8 @@ state `not ready`. If
 planning fails, the server exits with the planner's error.
 
 The server saves the plan in the data directory (`plan.json`) and reuses it at
-the next start, unless the workload, the `planning` settings or the AsapDB
-version changed. A changed plan discards the stored views. A running server locks
+the next start, unless the workload, the `planning` settings (or the files they
+name), `query.result_cache` or the AsapDB version changed. A changed plan discards the stored views. A running server locks
 its data directory, so a second server given the same directory fails.
 
 `asapdb --version` prints the version, which includes the git commit the

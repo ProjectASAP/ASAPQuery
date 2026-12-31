@@ -18,7 +18,7 @@ When the symptom pages above do not fix the problem, file an issue with what a c
 Open an issue at <https://github.com/ProjectASAP/AsapDB/issues> with:
 
 - the workload file and the plan file (`plan.json`), and
-  `asapdb plan --report report.json` for the same workload;
+  `asapdb plan --cost-report report.json` for the same workload;
 - the server's full command line and its configuration file
   (`asapdb check` with the same flags checks them);
 - the output of `asapdb status` and a copy of `/metrics`;

@@ -14,7 +14,7 @@ A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
 | `dag` | The selected `PhysicalASAPDAG`: `nodes` (each with its operator, output state, timing, lifetime and schema), `edges`, `roots` (one per query) and `scalar_roots`. Each materialized view and query-time `Scan` carries its `retention_ms`. |
 | `query_texts` | One per workload query, in workload order: query `i` is answered by `dag.roots[i]` |
 | `free_variables` | The free variables the queries read; left out when there are none |
-| `metric_signs` | The metrics the plan scans whose values the workload says have one sign, each with its `sign` and whether the workload `declared` it; the server [checks its samples against it](../index.md#sign-checks) |
+| `metric_signs` | The metrics the plan scans whose values have one sign, each with its `sign` and `declared_by_workload` (`false` for the `_sum` and `_count` of a histogram or summary, whose sign the planner assumes); the server [checks its samples against it](../index.md#sign-checks) |
 
 From the plan the server reads its materialized views
 (`materialized_views()`), the views refreshed at ingestion grouped by
@@ -55,7 +55,7 @@ of 8 nodes, trimmed here:
 ```
 
 `asapdb explain --plan plan.json` prints the same plan as the
-engines run it, and `asapdb plan --report report.json` writes its predicted
+engines run it, and `asapdb plan --cost-report report.json` writes its predicted
 cost per node and per query.
 
 ## How the interface is versioned

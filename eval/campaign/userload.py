@@ -75,7 +75,7 @@ def main():
         port = 19601
         cmd = [str(BIN / "asapdb"), "serve", "--plan", str(PREP / "backend/plan.json"),
                "--listen", f"127.0.0.1:{port}", "--data-dir", str(OUT / "views"),
-               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.stream_start_ms={start_ms}",
+               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.data_start_time_ms={start_ms}",
                *(["--set", f"threads.precompute={os.environ['PRECOMPUTE_THREADS']}"]
                  if os.environ.get("PRECOMPUTE_THREADS") else [])]
         base, ready = f"http://127.0.0.1:{port}", "/-/ready"

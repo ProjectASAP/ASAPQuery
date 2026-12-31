@@ -152,7 +152,7 @@ HTTP queries ─► query workers: one query run per worker thread over
   shards (`ingest-N`, by series id; default a quarter of the cores, at
   least 1), as VictoriaMetrics spreads ingestion over its cores. Each shard
   owns its raw data: it routes and appends its samples with no lock shared
-  on the hot path. Each shard's queue is bounded (`ingest.max_queued_samples`);
+  on the hot path. Each shard's queue is bounded (`ingest.max_queued_samples_per_thread`);
   a request is admitted whole or, if any shard it reaches is full, refused
   with 503. A series' identity and label text
   are computed once, when the series is interned; rows hold an index into
@@ -331,11 +331,11 @@ HTTP queries ─► query workers: one query run per worker thread over
   whose raw shards or views change while it runs. No public workload's
   plan has a group reading another group's views at ingestion today, so
   that order is covered by the scheduler's unit tests.
-- At most `ingest.max_precompute_backlog_windows` (default 256) windows wait for their
+- At most `ingest.max_queued_windows` (default 256) windows wait for their
   refresh, plus at most two per precompute thread taken by the committer
   (one with a single thread) and one held by the thread that hands them
   over (`precompute-queue`); when the backlog is full the coordinator
-  waits, the shards' queues fill up to `ingest.max_queued_samples`, and Remote
+  waits, the shards' queues fill up to `ingest.max_queued_samples_per_thread`, and Remote
   Write gets 503 so senders retry. A shard's samples count as queued until
   the coordinator applies the shard's report, not only until the shard has
   run them, so the queues fill while the coordinator waits even though the
@@ -354,7 +354,7 @@ HTTP queries ─► query workers: one query run per worker thread over
 - Concurrency is bounded by the worker count; further requests queue. Each
   run has its own memory limit, so runs in progress hold at most workers ×
   run limit. On top of that come the queued requests (unbounded), the
-  query-time results (up to `query.query_time_results_max_bytes`), and a range
+  query-time results (up to `query.shared_results_max_bytes`), and a range
   query's step answers until its matrix is sent; peak query memory is the
   sum, not the run limit alone.
 - A panic in a run answers that query with an error and the worker keeps
@@ -387,7 +387,7 @@ whose inputs are complete; at a later T (for example a client's
 far-future `time=`) each run computes the node itself. Results are dropped
 once T is more than 60 s (`QUERY_TIME_RESULTS_RETENTION_MS`)
 behind the watermark, or, oldest first, while more than
-`query.query_time_results_max_bytes` (default 1 GiB) are held; an entry being
+`query.shared_results_max_bytes` (default 1 GiB) are held; an entry being
 computed is never dropped. Install fails if
 the plan and the runtime disagree: any other node (for example a computed
 `None` node) that several queries' runs would compute. `EngineOptions::share_one_evaluation_results: false`
@@ -641,7 +641,7 @@ keeps a rollup result cache for this; the data plane keeps one too
   through the bounded worker fan-out (and `OneEvaluation` single flight).
 - Eviction: an answer whose T is more than the plan's longest retention
   (the largest `retention_ms` of any view or `Scan`, which counts back from
-  the newest evaluation time) plus `storage.view_retention_margin_ms` behind the
+  the newest evaluation time) plus `storage.extra_retention_ms` behind the
   watermark is dropped (no planned evaluation reaches it; none when a `Scan`
   is unbounded); beyond `query.result_cache_max_bytes` (default 256 MiB, estimated
   from labels and samples) the least recently used go. `query.result_cache: false`

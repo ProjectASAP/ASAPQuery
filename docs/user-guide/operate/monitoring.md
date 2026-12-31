@@ -6,9 +6,9 @@ The metrics AsapDB exposes about itself.
 
 - `asapdb status` prints the server's state on its first line and exits with
   a code per state: `running` (0), `planning` (5), `not ready` (3) or
-  `unreachable` (4). For a server that has installed its plan it also prints the installed
-  plan, the watermark, the precompute backlog, samples by outcome and raw
-  data held.
+  `unreachable` (4). When the server has its plan, `status` also prints the plan,
+  how far AsapDB has computed the views, how many windows wait, and what happened
+  to the samples ([`asapdb status`](../../cli-reference/index.md#asapdb-status)).
 - `GET /-/ready` answers 200 while the server runs, and 503 while it plans
   its workload or loads the plan and the stored views, and once its engine's
   threads have exited.
@@ -16,7 +16,7 @@ The metrics AsapDB exposes about itself.
   (`running`, `planning` or `not ready`) and, once the plan is installed, `plan_id` and `queries` (the
   installed plan's id and queries), `watermark_ms` (ingestion's watermark,
   `null` before it has one), `samples_queued`,
-  `precompute_backlog`, `ingestion` (samples accepted, duplicate, dropped
+  `precompute_backlog` (`windows waiting` in `asapdb status`), `ingestion` (samples accepted, duplicate, dropped
   late, dropped future, unrouted, merged late; windows refreshed, failed,
   skipped) and `raw_forward` (the writes to the
   existing database with `ingest_through: asapdb`, else `null`).
@@ -35,7 +35,7 @@ scrape_configs:
 
 | Metric | What it shows |
 |---|---|
-| `asap_samples_total{outcome=...}` | Samples by outcome: `accepted`, `dropped_late`, `merged_late`, `dropped_duplicate`, `dropped_future`, `unrouted`, `rejected_sign`, `sign_unverified` |
+| `asap_samples_total{outcome=...}` | Samples by outcome: `accepted`, `dropped_late`, `merged_late`, `dropped_duplicate`, `dropped_future`, `unrouted`, `rejected_sign`, `sign_unverified`. `asapdb status` shows the same counts in words |
 | `asap_phase_cpu_seconds_total{phase=...}` | Thread CPU time per phase: `remote_write_decode`, `otlp_decode`, `append`, `precompute` per refresh group, `query` per query text |
 | `asap_phase_wall_seconds_total`, `asap_phase_runs_total` | Wall time and runs per phase |
 | `asap_windows_closed_by_wall_clock_total` | Windows closed because no sample arrived |

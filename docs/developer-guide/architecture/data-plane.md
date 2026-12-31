@@ -376,11 +376,11 @@ description of every route is in the
   close and no query-time `Scan` reads is dropped.
 - **First window.** The first window each refresh group sees may have
   started before the server did, so it is skipped, unless
-  `ingest.stream_start_ms` says where the producers' stream starts.
-- **Back-pressure.** When more than `ingest.max_queued_samples` (default
+  `ingest.data_start_time_ms` says where the producers' stream starts.
+- **Back-pressure.** When more than `ingest.max_queued_samples_per_thread` (default
   2,000,000) samples wait for one ingest shard, Remote Write and OTLP get
   503 (`IngestError::Busy`), which senders retry; a stopped engine gives
-  500. When `ingest.max_precompute_backlog_windows` closed windows wait to be refreshed,
+  500. When `ingest.max_queued_windows` closed windows wait to be refreshed,
   the coordinator waits, so the shard queues fill and back-pressure
   reaches the senders.
 - **Event-time barrier.** `POST /api/v1/precompute/watermark?time_ms=T`

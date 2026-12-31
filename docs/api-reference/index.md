@@ -29,10 +29,10 @@ route is served only when `data_sources` lists its source; otherwise it answers
 | `/api/v1/precompute/watermark` | POST | Event-time barrier: close windows up to a time |
 | `/api/v1/status/asap` | GET | The installed plan, the watermark, engine state and ingestion counters (JSON) |
 | `/metrics` | GET | The server's own measurements (Prometheus text format) |
-| `/-/ready` | GET | Readiness: 503 while the server plans its workload, and once the engine's threads have exited |
+| `/-/ready` | GET | Readiness: 503 while the server plans its workload or loads its plan and stored views, and once the engine's threads have exited |
 
-While the server plans its workload, only `/api/v1/status/asap` answers; every
-other path answers 503.
+While the server plans its workload or loads its plan, only
+`/api/v1/status/asap` answers; every other path answers 503.
 
 A data source's route answers 404 unless `data_sources` lists it. With a
 `prometheus` or `victoriametrics` `existing_database`, every request to a path that
@@ -51,17 +51,19 @@ Remote Write and `/api/v1/import` answer:
   retry a 400.
 - **413** for a body over the compressed size limit.
 - **503** when admitting the request would leave more than
-  `ingest.max_queued_samples` samples waiting for one ingest shard. Senders
-  retry. A request into an empty queue is always admitted. When
-  `ingest.max_precompute_backlog_windows` windows wait to be refreshed, the ingest
-  coordinator waits, so the shard queues fill and the 503s follow. With
+  `ingest.max_queued_samples_per_thread` samples waiting for one ingest thread.
+  Senders retry. A request into an empty queue is always admitted. When
+  `ingest.max_queued_windows` ended windows wait for their computation, AsapDB
+  takes no more samples from the queues, so they fill and the 503s follow. With
   `ingest_through: asapdb`, Remote Write also gets 503 when more than
   `existing_database.write_queue_max_bytes` wait to be written to the existing
   database.
 - **500** when the engine's threads have exited (`/-/ready` then fails too).
 
 From SIGTERM or SIGINT until exit, ingest routes and barriers answer 503,
-so senders retry against the restarted server.
+so senders retry against the restarted server. An ingest path written another
+way, such as `/api/v1/write/`, answers 404; it is not passed on to the existing
+database.
 
 `/v1/metrics` answers as OTLP/HTTP asks: 200 with a protobuf
 `ExportMetricsServiceResponse` whose `partial_success` counts rejected
@@ -81,9 +83,9 @@ size limit is `ResourceExhausted`.
 - A sample later than `ingest.allowed_lateness_ms` behind the newest sample is
   late. Within its views' retention it is merged into the stored window;
   beyond it, it is dropped.
-- The first window of each refresh group may have started before the
-  server did, so it is skipped, unless `ingest.stream_start_ms` says where the
-  stream starts.
+- The first window of each view may have started before the server did, so it is
+  not computed, unless `ingest.data_start_time_ms` says from when on the senders
+  send every sample.
 - A stale marker (Remote Write) is kept, and an OTLP point flagged "no
   recorded value" becomes one.
 
@@ -92,9 +94,9 @@ size limit is `ResourceExhausted`.
 A sample whose value breaks the sign its metric declares is refused, since
 the plan's accuracy guarantees rely on it (a DDSketch's relative error
 holds only over values of one sign). A metric declares its sign in the
-workload's `data_workload.sources`, and the plan file carries it:
-`column_signs` (for example `{"value": "non_negative"}` for a latency), or
-`metric_type: "counter"`, whose values are non-negative. Remote Write and `/api/v1/import` answer
+workload's `data_workload.sources`, with `column_signs` (for example
+`{"value": "non_negative"}` for a latency) or `metric_type: "counter"`,
+whose values are non-negative. The plan file carries the sign. Remote Write and `/api/v1/import` answer
 400 naming the first such sample; OTLP counts them in `partial_success`;
 file ingest skips and logs them. A counter reset, zero and NaN break no
 sign. A histogram or summary `_sum` or `_count` with no declared sign is
@@ -132,6 +134,10 @@ Without a barrier, windows close as later samples arrive, or, when no
 sample arrives, by wall-clock time after `ingest.allowed_lateness_ms` plus 1 s.
 
 ### Query
+
+The body of a request may have at most 10 MiB, as with Prometheus; a larger one
+gets 413. A request that is only passed on to the existing database, such as
+`/api/v1/series`, has no limit in AsapDB.
 
 Every response says who answered it in the `x-asap-execution` header:
 
