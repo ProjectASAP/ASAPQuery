@@ -2046,6 +2046,7 @@ pub asap_types::plan::parallelism_plan::IngestParallelism::close_time_workers: u
 pub asap_types::plan::parallelism_plan::IngestParallelism::shards: u32
 pub asap_types::plan::parallelism_plan::IngestParallelism::tasks: alloc::vec::Vec<asap_types::plan::parallelism_plan::IngestTask>
 pub struct asap_types::plan::parallelism_plan::IngestTask
+pub asap_types::plan::parallelism_plan::IngestTask::aggregate_threads: u32
 pub asap_types::plan::parallelism_plan::IngestTask::built: asap_types::plan::parallelism_plan::BuildTiming
 pub asap_types::plan::parallelism_plan::IngestTask::data_parallelism: asap_types::plan::parallelism_plan::DataParallelism
 pub asap_types::plan::parallelism_plan::IngestTask::nodes: alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>
@@ -2057,6 +2058,7 @@ pub struct asap_types::plan::parallelism_plan::ParallelismPlan
 pub asap_types::plan::parallelism_plan::ParallelismPlan::ingest: asap_types::plan::parallelism_plan::IngestParallelism
 pub asap_types::plan::parallelism_plan::ParallelismPlan::query: asap_types::plan::parallelism_plan::QueryParallelism
 pub struct asap_types::plan::parallelism_plan::QueryParallelism
+pub asap_types::plan::parallelism_plan::QueryParallelism::aggregate_threads: u32
 pub asap_types::plan::parallelism_plan::QueryParallelism::range_steps_in_flight: u32
 pub asap_types::plan::parallelism_plan::QueryParallelism::tasks: alloc::vec::Vec<asap_types::plan::parallelism_plan::QueryTask>
 pub asap_types::plan::parallelism_plan::QueryParallelism::workers: u32

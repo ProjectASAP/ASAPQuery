@@ -495,6 +495,7 @@ pub fn asap_executor::runtime::RunContext::is_cancelled(&self) -> bool
 pub fn asap_executor::runtime::RunContext::new(asap_executor::runtime::Scope, asap_executor::runtime::Limits) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::runtime::RunContext::peak_bytes(&self) -> usize
 pub fn asap_executor::runtime::RunContext::reserve(&self, usize) -> core::result::Result<asap_executor::runtime::Reservation, asap_executor::Error>
+pub fn asap_executor::runtime::RunContext::with_aggregate_threads(self, usize, alloc::rcs::arc::Arc<asap_executor::runtime::ThreadSlot>) -> Self
 pub fn asap_executor::runtime::RunContext::with_max_out_of_order_ms(self, u64) -> Self
 pub fn asap_executor::runtime::RunContext::with_query_range(self, i64, i64) -> core::result::Result<Self, asap_executor::Error>
 pub struct asap_executor::runtime::SharedValue<V>
@@ -505,6 +506,15 @@ pub fn asap_executor::runtime::SharedValue<V>::clone(&self) -> Self
 impl<V> core::ops::deref::Deref for asap_executor::runtime::SharedValue<V>
 pub type asap_executor::runtime::SharedValue<V>::Target = V
 pub fn asap_executor::runtime::SharedValue<V>::deref(&self) -> &V
+pub struct asap_executor::runtime::ThreadLimit
+impl asap_executor::runtime::ThreadLimit
+pub fn asap_executor::runtime::ThreadLimit::enter(&alloc::rcs::arc::Arc<Self>) -> asap_executor::runtime::ThreadSlot
+pub fn asap_executor::runtime::ThreadLimit::new(usize, fn() -> u64) -> alloc::rcs::arc::Arc<Self>
+pub struct asap_executor::runtime::ThreadSlot
+impl asap_executor::runtime::ThreadSlot
+pub fn asap_executor::runtime::ThreadSlot::helper_cpu_ns(&self) -> u64
+impl core::ops::drop::Drop for asap_executor::runtime::ThreadSlot
+pub fn asap_executor::runtime::ThreadSlot::drop(&mut self)
 pub type asap_executor::runtime::IngestionOutputs<V> = alloc::vec::Vec<alloc::vec::Vec<asap_executor::runtime::SharedValue<V>>>
 pub type asap_executor::runtime::OutputStream<'a, V> = futures_core::stream::LocalBoxStream<'a, core::result::Result<V, asap_executor::Error>>
 pub mod asap_executor::sources

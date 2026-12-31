@@ -529,6 +529,8 @@ fn compensated_add(sum: &mut f64, compensation: &mut f64, value: f64) {
     *sum = next;
 }
 
+// Runs once per merged row.
+#[inline]
 fn merge_scalar(left: &ScalarState, right: &ScalarState) -> Result<ScalarState, Error> {
     Ok(match (left, right) {
         (

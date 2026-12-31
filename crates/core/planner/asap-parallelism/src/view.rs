@@ -99,6 +99,8 @@ pub struct IngestLane {
 pub struct QueryLane {
     pub workers: u32,
     pub range_steps_in_flight: u32,
+    /// The most threads one aggregate of a run uses.
+    pub aggregate_threads: u32,
     pub kind: LaneParallelism,
     /// `Q0`, `Q1`, … in the plan's task order.
     pub tasks: Vec<TaskView>,
@@ -137,6 +139,8 @@ pub struct TaskView {
     /// The nodes it outputs: an ingest task's views, a query task's output.
     pub outputs: Vec<PhysicalASAPNodeId>,
     pub one_window_at_a_time: bool,
+    /// The most threads one aggregate of a run of the task uses.
+    pub aggregate_threads: u32,
     /// A query task computed once per evaluation time for several queries'
     /// runs (single flight).
     pub shared: bool,
@@ -433,6 +437,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
             refresh_ms,
             outputs: task.views.clone(),
             one_window_at_a_time: task.one_window_at_a_time,
+            aggregate_threads: task.aggregate_threads,
             shared: false,
             waits_for: task.waits_for.iter().map(|t| format!("T{t}")).collect(),
             why: task.reason.clone(),
@@ -495,6 +500,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
             refresh_ms: None,
             outputs: vec![task.output],
             one_window_at_a_time: false,
+            aggregate_threads: query.aggregate_threads,
             shared: task.shared,
             waits_for: task.waits_for.iter().map(|t| format!("Q{t}")).collect(),
             why,
@@ -548,6 +554,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
     let query = QueryLane {
         workers: query.workers,
         range_steps_in_flight: query.range_steps_in_flight,
+        aggregate_threads: query.aggregate_threads,
         kind: lane_kind(&query_tasks),
         tasks: query_tasks,
     };
@@ -814,7 +821,7 @@ impl ParallelismView {
             let views: Vec<String> = task.outputs.iter().map(ToString::to_string).collect();
             writeln!(
                 w,
-                "  {} [{} views: {}]: {data}; built: {}; one window at a time: {}; waits for: {}",
+                "  {} [{} views: {}]: {data}; built: {}; one window at a time: {}; threads per aggregate: up to {}; waits for: {}",
                 task.id,
                 task.refresh.as_deref().unwrap_or("-"),
                 views.join(","),
@@ -824,6 +831,7 @@ impl ParallelismView {
                 } else {
                     "no"
                 },
+                task.aggregate_threads,
                 list_or_dash(&task.waits_for),
             )
             .unwrap();
@@ -832,8 +840,8 @@ impl ParallelismView {
         let query = &self.query;
         writeln!(
             w,
-            "\nquery: workers {}, data parallelism by time: up to {} range steps in flight (range queries only)",
-            query.workers, query.range_steps_in_flight
+            "\nquery: workers {}, data parallelism by time: up to {} range steps in flight (range queries only), threads per aggregate: up to {}",
+            query.workers, query.range_steps_in_flight, query.aggregate_threads
         )
         .unwrap();
         writeln!(w, "  {}", lane_kind_line(query.kind, &query.tasks)).unwrap();

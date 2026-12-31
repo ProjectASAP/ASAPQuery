@@ -13,6 +13,7 @@
 //! operators labelled it.
 use crate::arrow_columns::text_dictionary_array;
 use crate::arrow_columns::{self, ColumnDepth};
+use crate::runtime::{Reservation, RunContext};
 use crate::values::Value;
 use crate::Batch;
 use crate::Error;
@@ -21,7 +22,8 @@ use arrow::array::{
     Array, ArrayRef, BooleanArray, Float64Array, Int64Array, StringArray, TimestampMillisecondArray,
 };
 use planner_types::ir::schema::{DataType, FieldDataType};
-use std::sync::{Arc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// Approximate bytes of one hash-map entry beyond its key, for accounting.
 const MAP_ENTRY_BYTES: usize = 32;
@@ -146,6 +148,121 @@ fn float_key(value: f64, out: &mut Vec<u8>) {
     };
     out.push(3);
     out.extend_from_slice(&bits.to_le_bytes());
+}
+
+/// Hashes rows by their group in some group columns: rows of one group, in
+/// any batch, hash alike. Shared by the threads hashing one operator's
+/// batches.
+pub(crate) struct GroupHasher<'a> {
+    group_columns: &'a [usize],
+    context: &'a RunContext,
+    /// The hashes of the dictionaries the batches are keyed into, by the
+    /// address of their values: batches often share a few dictionaries, so
+    /// a text is hashed once per run rather than once per batch.
+    dictionaries: Mutex<HashMap<usize, DictionaryHashes>>,
+}
+
+/// The hash of each entry of one dictionary; 0 until an entry is first met.
+struct DictionaryHashes {
+    /// Held weakly, as [`DictionaryParts::values`] is.
+    values: Weak<dyn Array>,
+    hash_of_entry: Arc<Vec<AtomicU64>>,
+    _memory: Reservation,
+}
+
+impl<'a> GroupHasher<'a> {
+    pub(crate) fn new(group_columns: &'a [usize], context: &'a RunContext) -> Self {
+        Self {
+            group_columns,
+            context,
+            dictionaries: Mutex::default(),
+        }
+    }
+
+    /// Frees the hashes of the dictionaries no batch holds any more.
+    pub(crate) fn drop_unused_dictionaries(&mut self) {
+        self.dictionaries
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, dictionary| dictionary.values.strong_count() > 0);
+    }
+
+    fn dictionary(&self, values: &ArrayRef) -> Result<Arc<Vec<AtomicU64>>, Error> {
+        let mut dictionaries = self
+            .dictionaries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let address = Arc::as_ptr(values).cast::<()>() as usize;
+        if let Some(known) = dictionaries.get(&address) {
+            return Ok(known.hash_of_entry.clone());
+        }
+        let bytes = values.len() * std::mem::size_of::<AtomicU64>();
+        let memory = self.context.reserve(bytes)?;
+        let hash_of_entry = Arc::new((0..values.len()).map(|_| AtomicU64::new(0)).collect());
+        let hashes = DictionaryHashes {
+            values: Arc::downgrade(values),
+            hash_of_entry: Arc::clone(&hash_of_entry),
+            _memory: memory,
+        };
+        dictionaries.insert(address, hashes);
+        Ok(hash_of_entry)
+    }
+
+    /// The hash of each row's group in `batch`.
+    pub(crate) fn hashes(&self, batch: &Batch) -> Result<Vec<u64>, Error> {
+        const NULL: u64 = 1;
+        let hasher = ahash::RandomState::with_seeds(1, 2, 3, 4);
+        let mut hashes = vec![0u64; batch.num_rows()];
+        for &column in self.group_columns {
+            let array = batch.column(column);
+            let values: Vec<u64> = if let Some(dictionary) = text_dictionary_array(array) {
+                let texts = dictionary
+                    .values()
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .expect("batch text columns are dictionaries over strings");
+                let hash_of_entry = self.dictionary(dictionary.values())?;
+                let text_hash = |entry: u32| {
+                    let known = &hash_of_entry[entry as usize];
+                    match known.load(Ordering::Relaxed) {
+                        0 => {
+                            let hash = hasher.hash_one(texts.value(entry as usize)).max(1);
+                            known.store(hash, Ordering::Relaxed);
+                            hash
+                        }
+                        hash => hash,
+                    }
+                };
+                dictionary
+                    .keys()
+                    .iter()
+                    .map(|entry| entry.map_or(NULL, text_hash))
+                    .collect()
+            } else {
+                let FieldDataType::Plain(dtype) = &batch.schema().fields[column].dtype else {
+                    return Err(Error::Invalid(
+                        "summary states cannot be grouping keys".into(),
+                    ));
+                };
+                let whole_number = |value: Option<i64>| value.map_or(NULL, |v| hasher.hash_one(v));
+                let any = array.as_any();
+                if let Some(values) = any.downcast_ref::<Int64Array>() {
+                    values.iter().map(whole_number).collect()
+                } else if let Some(times) = any.downcast_ref::<TimestampMillisecondArray>() {
+                    times.iter().map(whole_number).collect()
+                } else {
+                    arrow_columns::decode(array.as_ref(), dtype, ColumnDepth::BatchColumn)
+                        .into_iter()
+                        .map(|value| Ok(hasher.hash_one(value.key()?)))
+                        .collect::<Result<_, Error>>()?
+                }
+            };
+            for (hash, value) in hashes.iter_mut().zip(values) {
+                *hash = (hash.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            }
+        }
+        Ok(hashes)
+    }
 }
 
 /// The value of `batch`'s plain column `column` at `row`. A dictionary
@@ -494,6 +611,40 @@ impl GroupTable {
         }
     }
 
+    /// Adds the groups of `other`, a table over the same group columns
+    /// that has none of this table's groups, after this table's own and in
+    /// their order. For a table that gets no more rows: [`Self::group_ids`]
+    /// would not find the added groups.
+    pub(crate) fn append(&mut self, other: Self) -> Result<(), Error> {
+        // Per group column, this table's part id of each of `other`'s.
+        let part_ids = self
+            .parts
+            .iter_mut()
+            .zip(other.parts)
+            .map(|(column, theirs)| {
+                let mut values: Vec<Option<Value>> =
+                    theirs.first_values.into_iter().map(Some).collect();
+                let mut ids = vec![0; values.len()];
+                for (key, part) in theirs.part_of_key {
+                    let value = &mut values[part as usize];
+                    ids[part as usize] =
+                        column.part(&key, || value.take().expect("one key per part"))?;
+                }
+                Ok(ids)
+            })
+            .collect::<Result<Vec<Vec<u32>>, Error>>()?;
+        u32::try_from(self.len() + other.parts_of_group.len()).map_err(|_| too_many("groups"))?;
+        for mut parts in other.parts_of_group {
+            for (part, ids) in parts.iter_mut().zip(&part_ids) {
+                *part = ids[*part as usize];
+            }
+            self.parts_of_group.push(parts);
+        }
+        self.labels_of_group.extend(other.labels_of_group);
+        self.group_memory_bytes += other.group_memory_bytes;
+        Ok(())
+    }
+
     /// Group `group`'s label in group column `index`: its first row's value.
     pub(crate) fn label(&self, group: u32, index: usize) -> &Value {
         if let Some(Some(label)) = self
@@ -509,26 +660,33 @@ impl GroupTable {
 
     /// The groups in the order of their group values' keys: the order the
     /// row-at-a-time operators emitted groups in (a `BTreeMap` by key).
-    /// Each column's parts are ranked once by key; groups sort by rank.
+    /// Each column's parts are ranked once by key; groups are sorted by
+    /// their rank in the last column, then stably by the column before it,
+    /// and so on, each time by counting the groups of each rank.
     pub(crate) fn groups_in_key_order(&self) -> Vec<u32> {
-        let ranks = self
-            .parts
-            .iter()
-            .map(ColumnParts::ranks)
-            .collect::<Vec<_>>();
         let mut groups = (0..self.len() as u32).collect::<Vec<_>>();
-        groups.sort_unstable_by(|&a, &b| {
-            let (a, b) = (
-                &self.parts_of_group[a as usize],
-                &self.parts_of_group[b as usize],
-            );
-            a.iter()
-                .zip(b.iter())
-                .zip(&ranks)
-                .map(|((&a, &b), rank)| rank[a as usize].cmp(&rank[b as usize]))
-                .find(|order| order.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        for (column, parts) in self.parts.iter().enumerate().rev() {
+            let ranks = parts.ranks();
+            let rank = |group: u32| {
+                let part = self.parts_of_group[group as usize][column];
+                ranks[part as usize] as usize
+            };
+            // Where the next group of each rank goes.
+            let mut next = vec![0u32; ranks.len() + 1];
+            for &group in &groups {
+                next[rank(group) + 1] += 1;
+            }
+            for rank in 1..next.len() {
+                next[rank] += next[rank - 1];
+            }
+            let mut sorted = vec![0; groups.len()];
+            for group in groups {
+                let next = &mut next[rank(group)];
+                sorted[*next as usize] = group;
+                *next += 1;
+            }
+            groups = sorted;
+        }
         groups
     }
 

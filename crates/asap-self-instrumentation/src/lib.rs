@@ -49,7 +49,7 @@ impl Timer {
     }
 }
 
-/// How often a phase ran and the thread CPU and wall time it took.
+/// How often a phase ran and the CPU and wall time it took.
 #[derive(Default)]
 pub struct PhaseStats {
     runs: AtomicU64,
@@ -61,10 +61,16 @@ impl PhaseStats {
     /// Records one run started at `timer`, ending now on the same thread;
     /// returns its wall time in seconds.
     pub fn record(&self, timer: Timer) -> f64 {
+        self.record_with_helpers(timer, 0)
+    }
+
+    /// [`Self::record`] of a run for which other threads used
+    /// `helper_cpu_ns` of CPU time.
+    pub fn record_with_helpers(&self, timer: Timer, helper_cpu_ns: u64) -> f64 {
         let wall = timer.wall.elapsed();
         self.runs.fetch_add(1, Ordering::Relaxed);
         self.cpu_ns.fetch_add(
-            thread_cpu_ns().saturating_sub(timer.cpu_ns),
+            thread_cpu_ns().saturating_sub(timer.cpu_ns) + helper_cpu_ns,
             Ordering::Relaxed,
         );
         self.wall_ns

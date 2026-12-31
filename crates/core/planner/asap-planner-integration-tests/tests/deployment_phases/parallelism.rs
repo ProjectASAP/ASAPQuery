@@ -123,6 +123,36 @@ fn a_node_two_queries_read_is_a_shared_task_they_wait_for() {
     }
 }
 
+/// The threads one aggregate may use: the query workers for every query;
+/// the close-time workers for an ingest task that runs as one copy when its
+/// window closes (here a wider level reading a narrower one's view), and
+/// one thread for a task whose copies or shards already run at once.
+#[test]
+fn an_aggregate_may_use_its_pools_threads_unless_the_task_is_split() {
+    let plan = plan(&["quantile_over_time(0.99, lat[1h])"], &["lat"]);
+    let inputs = ParallelismInputs {
+        close_time_workers: 3,
+        query_workers: 8,
+        ..four_threads()
+    };
+    let parallelism = plan_parallelism(&plan, &inputs).unwrap();
+    assert_eq!(parallelism.query.aggregate_threads, 8);
+    let threads: Vec<_> = parallelism
+        .ingest
+        .tasks
+        .iter()
+        .map(|task| (task.waits_for.is_empty(), task.aggregate_threads))
+        .collect();
+    assert!(
+        threads.contains(&(true, 1)) && threads.contains(&(false, 3)),
+        "{threads:?}"
+    );
+    assert!(
+        !threads.contains(&(true, 3)) && !threads.contains(&(false, 1)),
+        "{threads:?}"
+    );
+}
+
 /// Sharing off: no shared task, each root's run computes the node both
 /// read, and no task waits.
 #[test]

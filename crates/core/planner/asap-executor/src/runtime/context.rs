@@ -1,7 +1,10 @@
+use super::threads::ThreadSlot;
 use crate::Error;
 use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, PoisonError,
+    },
     task::Waker,
 };
 /// Scope is part of an execution instance, never mutable state in a reusable plan.
@@ -26,12 +29,38 @@ impl Default for Limits {
         }
     }
 }
-pub(super) struct Control {
-    cancelled: Cell<bool>,
-    bytes: Cell<usize>,
-    peak: Cell<usize>,
-    pub(super) limits: Limits,
-    waiters: RefCell<Vec<Waker>>,
+/// One run's cancellation and memory, shared by the threads computing it.
+struct Control {
+    cancelled: AtomicBool,
+    bytes: AtomicUsize,
+    peak: AtomicUsize,
+    limits: Limits,
+    waiters: Mutex<Vec<Waker>>,
+}
+impl Control {
+    /// Replaces a reservation of `old` bytes by one of `new`.
+    fn recharge(&self, old: usize, new: usize) -> Result<(), Error> {
+        let mut before = self.bytes.load(Ordering::Relaxed);
+        loop {
+            let total = before
+                .checked_sub(old)
+                .and_then(|kept| kept.checked_add(new))
+                .filter(|&total| total <= self.limits.max_bytes)
+                .ok_or(Error::MemoryLimit)?;
+            match self.bytes.compare_exchange_weak(
+                before,
+                total,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    self.peak.fetch_max(total, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(now) => before = now,
+            }
+        }
+    }
 }
 #[derive(Clone)]
 pub struct RunContext {
@@ -41,7 +70,10 @@ pub struct RunContext {
     /// later row of its series, in ms (`DataArrival`'s
     /// `max_out_of_order_ms`); `None` when undeclared.
     max_out_of_order_ms: Option<u64>,
-    pub(super) control: Rc<Control>,
+    /// The most threads one aggregate of this run may use, and the slot of
+    /// the thread the run is on; `None`: that thread alone.
+    aggregate_threads: Option<(usize, Arc<ThreadSlot>)>,
+    control: Arc<Control>,
 }
 impl RunContext {
     pub fn new(scope: Scope, limits: Limits) -> Result<Self, Error> {
@@ -56,12 +88,13 @@ impl RunContext {
             scope,
             query_range: None,
             max_out_of_order_ms: None,
-            control: Rc::new(Control {
-                cancelled: Cell::new(false),
-                bytes: Cell::new(0),
-                peak: Cell::new(0),
+            aggregate_threads: None,
+            control: Arc::new(Control {
+                cancelled: AtomicBool::new(false),
+                bytes: AtomicUsize::new(0),
+                peak: AtomicUsize::new(0),
                 limits,
-                waiters: RefCell::new(Vec::new()),
+                waiters: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -98,6 +131,26 @@ impl RunContext {
     pub(crate) fn max_out_of_order_ms(&self) -> Option<u64> {
         self.max_out_of_order_ms
     }
+    /// Let each grouped `SummaryAgg` and `SummaryMerge` of this run use up
+    /// to `threads` threads: the run's own, which holds `slot`, and idle
+    /// ones of `slot`'s pool ([`ThreadLimit`](super::ThreadLimit)). The
+    /// output is the one a single thread computes, states included (but a
+    /// KLL build's and a UnivMon merge's differ between runs on one thread
+    /// too). Aggregates over few rows, with no group column, whose groups
+    /// share state, or that need their input in time order stay on the
+    /// run's thread, as all do without this.
+    pub fn with_aggregate_threads(mut self, threads: usize, slot: Arc<ThreadSlot>) -> Self {
+        self.aggregate_threads = (threads > 1).then_some((threads, slot));
+        self
+    }
+    pub(crate) fn aggregate_threads(&self) -> Option<(usize, &ThreadSlot)> {
+        self.aggregate_threads
+            .as_ref()
+            .map(|(threads, slot)| (*threads, &**slot))
+    }
+    pub(crate) fn max_bytes(&self) -> usize {
+        self.control.limits.max_bytes
+    }
     /// This run's context, evaluated at `evaluation_time_ms` instead: the
     /// same limits, cancellation, query range and `max_out_of_order_ms`.
     pub(crate) fn at_evaluation_time(&self, evaluation_time_ms: i64) -> Self {
@@ -108,8 +161,8 @@ impl RunContext {
     }
 
     pub fn cancel(&self) {
-        self.control.cancelled.set(true);
-        for waiter in self.control.waiters.borrow_mut().drain(..) {
+        self.control.cancelled.store(true, Ordering::Relaxed);
+        for waiter in std::mem::take(&mut *self.waiters()) {
             waiter.wake();
         }
     }
@@ -123,36 +176,32 @@ impl RunContext {
         }
     }
     pub fn is_cancelled(&self) -> bool {
-        self.control.cancelled.get()
+        self.control.cancelled.load(Ordering::Relaxed)
     }
     /// Bytes reserved and not yet released: the Planner's own tests check
     /// that a finished run releases everything (`test-support`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn retained_bytes(&self) -> usize {
-        self.control.bytes.get()
+        self.control.bytes.load(Ordering::Relaxed)
     }
     pub fn peak_bytes(&self) -> usize {
-        self.control.peak.get()
+        self.control.peak.load(Ordering::Relaxed)
     }
     pub fn reserve(&self, bytes: usize) -> Result<Reservation, Error> {
-        let total = self
-            .control
-            .bytes
-            .get()
-            .checked_add(bytes)
-            .ok_or(Error::MemoryLimit)?;
-        if total > self.control.limits.max_bytes {
-            return Err(Error::MemoryLimit);
-        }
-        self.control.bytes.set(total);
-        self.control.peak.set(self.control.peak.get().max(total));
+        self.control.recharge(0, bytes)?;
         Ok(Reservation {
             bytes,
-            control: Rc::clone(&self.control),
+            control: self.control.clone(),
         })
     }
+    fn waiters(&self) -> std::sync::MutexGuard<'_, Vec<Waker>> {
+        self.control
+            .waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
     pub(super) fn register(&self, waker: &Waker) {
-        let mut waiters = self.control.waiters.borrow_mut();
+        let mut waiters = self.waiters();
         if !waiters.iter().any(|old| old.will_wake(waker)) {
             waiters.push(waker.clone());
         }
@@ -160,31 +209,24 @@ impl RunContext {
 }
 pub struct Reservation {
     bytes: usize,
-    pub(super) control: Rc<Control>,
+    control: Arc<Control>,
 }
 impl Reservation {
     /// Adjust an operator-owned allocation without accumulating bookkeeping entries.
     pub fn resize(&mut self, bytes: usize) -> Result<(), Error> {
-        let total = self
-            .control
-            .bytes
-            .get()
-            .checked_sub(self.bytes)
-            .and_then(|total| total.checked_add(bytes))
-            .ok_or(Error::MemoryLimit)?;
-        if total > self.control.limits.max_bytes {
-            return Err(Error::MemoryLimit);
+        // Often called with no change, once per merged state: the count the
+        // run's threads share is then left alone.
+        if bytes == self.bytes {
+            return Ok(());
         }
-        self.control.bytes.set(total);
-        self.control.peak.set(self.control.peak.get().max(total));
+        self.control.recharge(self.bytes, bytes)?;
         self.bytes = bytes;
         Ok(())
     }
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.control
-            .bytes
-            .set(self.control.bytes.get().saturating_sub(self.bytes));
+        // Never fails: the run holds at least these bytes.
+        self.control.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }

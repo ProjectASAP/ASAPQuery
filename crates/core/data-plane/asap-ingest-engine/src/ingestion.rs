@@ -60,7 +60,7 @@ use asap_executor::planner::plan::materialized_view::{
 };
 use asap_executor::planner::plan::parallelism_plan::{BuildTiming, DataParallelism, IngestTask};
 use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_executor::runtime::{Limits, RunContext, Scope};
+use asap_executor::runtime::{Limits, RunContext, Scope, ThreadSlot};
 use asap_executor::values::SchemaRef;
 use asap_executor::Batch;
 use asap_self_instrumentation::RawReadCounts;
@@ -228,6 +228,8 @@ struct RefreshGroupRun {
     recomputes: bool,
     /// Its runs scan raw samples, not only other groups' views.
     scans_raw: bool,
+    /// The most threads one aggregate of a run uses.
+    aggregate_threads: usize,
 }
 
 /// One refresh group's windows.
@@ -527,6 +529,7 @@ impl Ingestion {
                 readers: Vec::new(),
                 recomputes,
                 scans_raw: !metrics.is_empty(),
+                aggregate_threads: task.aggregate_threads as usize,
             });
             clocks.push(RefreshGroup {
                 width_ms: millis(window.width_ms),
@@ -1575,13 +1578,15 @@ impl Precompute {
     /// computed over views that store the windows it reads.
     /// With `partition`, the run reads the raw samples of that part of the
     /// series only (for a group split by series); [`Self::merge`] joins the
-    /// parts.
+    /// parts. `slot` is the calling worker's; the run's aggregates may
+    /// borrow idle threads through it.
     pub(crate) fn compute(
         &self,
         window: ClosedWindow,
         raw_data: RawShards,
         views: Arc<ViewStore>,
         partition: Option<SeriesPartition>,
+        slot: Arc<ThreadSlot>,
     ) -> Result<Computed, asap_executor::Error> {
         let group = &self.runs[window.group];
         let end = window.end_ms;
@@ -1596,12 +1601,13 @@ impl Precompute {
         if missing.is_empty() {
             return Ok(Computed::AlreadyStored);
         }
-        let outputs = self.run(window.group, end, raw_data, views, partition)?;
+        let outputs = self.run(window.group, end, raw_data, views, partition, Some(slot))?;
         Ok(self.computed(window.group, missing, outputs))
     }
 
     /// Group `group`'s ingestion run over its window ending `end`, reading
-    /// `raw_data` and `views`: one output per root.
+    /// `raw_data` and `views`: one output per root. With `slot`, its
+    /// aggregates may use several threads.
     fn run(
         &self,
         group: usize,
@@ -1609,6 +1615,7 @@ impl Precompute {
         raw_data: RawShards,
         views: Arc<ViewStore>,
         partition: Option<SeriesPartition>,
+        slot: Option<Arc<ThreadSlot>>,
     ) -> Result<asap_executor::runtime::IngestionOutputs<Batch>, asap_executor::Error> {
         let group = &self.runs[group];
         let mut store = Snapshot::for_partition(raw_data, views, partition);
@@ -1627,6 +1634,10 @@ impl Precompute {
             },
             self.limits.clone(),
         )?;
+        let context = match slot {
+            Some(slot) => context.with_aggregate_threads(group.aggregate_threads, slot),
+            None => context,
+        };
         let outputs = block_on(instance.execute_ingestion(group.compiled.roots(), context)?)?;
         Ok(outputs)
     }
@@ -1927,13 +1938,13 @@ impl Precompute {
                 }
                 let recompute = fill || run.recomputes || reads.iter().any(|c| c.recomputed);
                 let late: Vec<(PhysicalASAPNodeId, Vec<Batch>)> = if recompute {
-                    let outputs = match self.run(group, end, raw_data.clone(), views.clone(), None)
-                    {
-                        Ok(outputs) => outputs,
-                        // A window it reads is still marked or missing.
-                        Err(_) if fill => break 'group None,
-                        Err(error) => return Err(error),
-                    };
+                    let outputs =
+                        match self.run(group, end, raw_data.clone(), views.clone(), None, None) {
+                            Ok(outputs) => outputs,
+                            // A window it reads is still marked or missing.
+                            Err(_) if fill => break 'group None,
+                            Err(error) => return Err(error),
+                        };
                     let Computed::Ran(rows) =
                         self.computed(group, (0..run.views.len()).collect(), outputs)
                     else {
@@ -1973,7 +1984,7 @@ impl Precompute {
                         } else {
                             empty_raw.clone()
                         };
-                        let outputs = self.run(group, end, raw, Arc::new(read), None)?;
+                        let outputs = self.run(group, end, raw, Arc::new(read), None, None)?;
                         let Computed::Ran(rows) =
                             self.computed(group, (0..run.views.len()).collect(), outputs)
                         else {

@@ -20,6 +20,7 @@ mod layering;
 mod mergeability_consistency;
 mod multi_level_window_chains;
 mod node_ids;
+mod parallel_aggregates;
 mod physical_dag;
 mod physical_semantics;
 mod plan_properties;

@@ -8,7 +8,9 @@ use arrow::array::{Array, BooleanArray, UInt32Array};
 use planner_types::summary_type::{MergeInputRule, SummaryTypeCapability};
 use std::num::NonZeroU32;
 
+mod by_group;
 mod join;
+use by_group::{fold_by_group, OpenGroups};
 pub(super) use join::execute as execute_join;
 
 /// What each input row adds to its item's count in a keyed summary build
@@ -694,10 +696,91 @@ struct PerGroupBuild<'a> {
     nan_ranked_last: bool,
 }
 
-/// One state per group, updated row by row through the family's
-/// [`StateColumnUpdater`]; a run-local [`GroupTable`] numbers the groups.
+/// The groups of a per-group build and their states, updated row by row
+/// through the family's [`StateColumnUpdater`]; a run-local [`GroupTable`]
+/// numbers the groups.
+struct BuiltGroups<'a> {
+    build: &'a PerGroupBuild<'a>,
+    /// The build's filter at the run's evaluation time.
+    filter: Option<&'a Expression>,
+    input_schema: &'a SchemaRef,
+    table: GroupTable,
+    updater: StateColumnUpdater,
+    workspace: Workspace,
+}
+
+impl BuiltGroups<'_> {
+    fn charge(&mut self) -> Result<(), Error> {
+        self.workspace
+            .set_bytes(self.updater.memory_bytes() + self.table.memory_bytes())
+    }
+}
+
+impl OpenGroups for BuiltGroups<'_> {
+    // Memory is checked after each chunk's new groups, so one large batch
+    // cannot overshoot the limit by more than a chunk's states.
+    const ROWS_AT_ONCE: usize = ROWS_PER_CHUNK;
+
+    fn fold(&mut self, batch: &Batch) -> Result<(), Error> {
+        let build = self.build;
+        let groups = self.table.group_ids(batch)?;
+        self.updater.ensure_groups(self.table.len())?;
+        self.charge()?;
+        let updater = &mut self.updater;
+        let mask = filter_mask(self.filter, batch)?;
+        let times = build.time.map(|time| {
+            timestamp_array(batch.column(time))
+                .expect("summary time columns are timestamps")
+                .clone()
+        });
+        let time_at = |row: usize| times.as_ref().map_or(0, |times| times.value(row));
+        let values = batch.column(build.value);
+        if let Some(values) = float64_array(values) {
+            for (row, &group) in groups.iter().enumerate() {
+                // SQL aggregates ignore NULL samples while retaining the group.
+                if !kept(&mask, row) || values.is_null(row) {
+                    continue;
+                }
+                updater.update(group, values.value(row), time_at(row))?;
+            }
+        } else if let Some(values) = values.as_any().downcast_ref::<arrow::array::Int64Array>() {
+            // Int64 ids or numbers, without decoding the column.
+            for (row, &group) in groups.iter().enumerate() {
+                if !kept(&mask, row) || values.is_null(row) {
+                    continue;
+                }
+                updater.update_value(group, &Value::Int64(values.value(row)), time_at(row))?;
+            }
+        } else {
+            // Typed values: Utf8 items of a distinct count (KMV, HLL)
+            // or of UnivMon, and Bool items of UnivMon.
+            let SummaryFamilyType::Plain(dtype) = &self.input_schema.fields[build.value].dtype
+            else {
+                return Err(invalid("summary values are plain"));
+            };
+            let values =
+                crate::arrow_columns::decode(values.as_ref(), dtype, ColumnDepth::BatchColumn);
+            for (row, &group) in groups.iter().enumerate() {
+                if !kept(&mask, row) || matches!(values[row], Value::Null) {
+                    continue;
+                }
+                updater.update_value(group, &values[row], time_at(row))?;
+            }
+        }
+        self.charge()
+    }
+
+    fn append(&mut self, other: Self) -> Result<(), Error> {
+        self.table.append(other.table)?;
+        self.updater.append(other.updater);
+        drop(other.workspace);
+        self.charge()
+    }
+}
+
+/// One state per group ([`BuiltGroups`]).
 async fn build_per_group_summary(
-    mut input: Input<'_, Batch>,
+    input: Input<'_, Batch>,
     build: PerGroupBuild<'_>,
     input_schema: &SchemaRef,
     output: &SchemaRef,
@@ -707,76 +790,35 @@ async fn build_per_group_summary(
     let filter = build
         .filter
         .map(|filter| filter.at_evaluation_time(context));
-    let mut table = GroupTable::new(build.groups.to_vec());
-    let mut updater = StateColumnUpdater::new(build.family, build.parameters)?
-        .with_nan_ranked_last(build.nan_ranked_last);
-    if let Some(max_out_of_order_ms) = context.max_out_of_order_ms() {
-        updater = updater.with_max_out_of_order_ms(max_out_of_order_ms);
-    }
-    let mut work = Cooperative::new(context);
-    let mut workspace = Workspace::new(context)?;
-    // A global SQL aggregate has one row over no input rows; a PromQL
-    // aggregation of an empty vector produces no sample.
-    if build.groups.is_empty() && build.emit_empty_global {
-        table.add_empty_group()?;
-        updater.add_group()?;
-        workspace.set_bytes(updater.memory_bytes() + table.memory_bytes())?;
-    }
-    while let Some(whole) = input.next().await {
-        let whole = whole?;
-        // A bounded number of rows at a time: memory is checked after each
-        // chunk's new groups, so one large batch cannot overshoot the limit
-        // by more than a chunk's states.
-        for batch in row_chunks(&whole) {
-            let groups = table.group_ids(&batch)?;
-            updater.ensure_groups(table.len())?;
-            workspace.set_bytes(updater.memory_bytes() + table.memory_bytes())?;
-            let mask = filter_mask(filter.as_deref(), &batch)?;
-            let times = build.time.map(|time| {
-                timestamp_array(batch.column(time))
-                    .expect("summary time columns are timestamps")
-                    .clone()
-            });
-            let time_at = |row: usize| times.as_ref().map_or(0, |times| times.value(row));
-            let values = batch.column(build.value);
-            if let Some(values) = float64_array(values) {
-                for (row, &group) in groups.iter().enumerate() {
-                    // SQL aggregates ignore NULL samples while retaining the group.
-                    if !kept(&mask, row) || values.is_null(row) {
-                        continue;
-                    }
-                    updater.update(group, values.value(row), time_at(row))?;
-                }
-            } else if let Some(values) = values.as_any().downcast_ref::<arrow::array::Int64Array>()
-            {
-                // Int64 ids or numbers, without decoding the column.
-                for (row, &group) in groups.iter().enumerate() {
-                    if !kept(&mask, row) || values.is_null(row) {
-                        continue;
-                    }
-                    updater.update_value(group, &Value::Int64(values.value(row)), time_at(row))?;
-                }
-            } else {
-                // Typed values: Utf8 items of a distinct count (KMV, HLL)
-                // or of UnivMon, and Bool items of UnivMon.
-                let SummaryFamilyType::Plain(dtype) = &input_schema.fields[build.value].dtype
-                else {
-                    return Err(invalid("summary values are plain"));
-                };
-                let values =
-                    crate::arrow_columns::decode(values.as_ref(), dtype, ColumnDepth::BatchColumn);
-                for (row, &group) in groups.iter().enumerate() {
-                    if !kept(&mask, row) || matches!(values[row], Value::Null) {
-                        continue;
-                    }
-                    updater.update_value(group, &values[row], time_at(row))?;
-                }
-            }
-            work.checkpoint_rows(batch.num_rows()).await?;
-            workspace.set_bytes(updater.memory_bytes() + table.memory_bytes())?;
+    let new_updater = || {
+        let updater = StateColumnUpdater::new(build.family, build.parameters)?
+            .with_nan_ranked_last(build.nan_ranked_last);
+        Ok(match context.max_out_of_order_ms() {
+            Some(max_out_of_order_ms) => updater.with_max_out_of_order_ms(max_out_of_order_ms),
+            None => updater,
+        })
+    };
+    let new = || {
+        let mut groups = BuiltGroups {
+            build: &build,
+            filter: filter.as_deref(),
+            input_schema,
+            table: GroupTable::new(build.groups.to_vec()),
+            updater: new_updater()?,
+            workspace: Workspace::new(context)?,
+        };
+        // A global SQL aggregate has one row over no input rows; a PromQL
+        // aggregation of an empty vector produces no sample.
+        if build.groups.is_empty() && build.emit_empty_global {
+            groups.table.add_empty_group()?;
+            groups.updater.add_group()?;
+            groups.charge()?;
         }
-    }
-    grouped_states(&table, updater.seal(), input_schema, output)
+        Ok(groups)
+    };
+    let splittable = new_updater()?.groups_are_independent();
+    let groups = fold_by_group(input, build.groups, splittable, context, new).await?;
+    grouped_states(&groups.table, groups.updater.seal(), input_schema, output)
 }
 
 /// A `PerGroupKeyedSummaryBuild`'s parameters.
@@ -1161,11 +1203,31 @@ type GridPair = (
     Arc<crate::summary_kernels::HydraCms>,
 );
 
+/// The memory of an [`ObjectMerger`].
+struct MergerMemory {
+    reservation: crate::runtime::Reservation,
+    /// Bytes the merger holds between merges.
+    retained: usize,
+    /// The most bytes one merge needed while it ran.
+    room: usize,
+}
+
+impl MergerMemory {
+    /// Reserves the bytes retained and room for a merge that needs `room`
+    /// more. The most room a merge needed stays reserved: merges into
+    /// states that no longer grow then leave the run's count alone, which
+    /// the threads of a split merge would otherwise contend for.
+    fn charge(&mut self, room: usize) -> Result<(), Error> {
+        self.room = self.room.max(room);
+        let bytes = self.retained.checked_add(self.room);
+        self.reservation.resize(bytes.ok_or(Error::MemoryLimit)?)
+    }
+}
+
 /// Kernel-object states merged per group, one input state at a time.
 struct ObjectMerger {
     merged: Vec<Option<(Arc<dyn crate::AggregateCore>, bool)>>,
-    memory: crate::runtime::Reservation,
-    retained: usize,
+    memory: MergerMemory,
     /// States shared by several groups (Hydra grids) are reserved once each.
     shared: BTreeMap<usize, usize>,
     grids: BTreeMap<(usize, usize), GridPair>,
@@ -1176,8 +1238,11 @@ impl ObjectMerger {
     fn new(table_memory_bytes: usize, context: &RunContext) -> Result<Self, Error> {
         Ok(Self {
             merged: Vec::new(),
-            memory: context.reserve(table_memory_bytes)?,
-            retained: table_memory_bytes,
+            memory: MergerMemory {
+                reservation: context.reserve(table_memory_bytes)?,
+                retained: table_memory_bytes,
+                room: 0,
+            },
             shared: BTreeMap::new(),
             grids: BTreeMap::new(),
         })
@@ -1185,12 +1250,30 @@ impl ObjectMerger {
 
     /// The group table grew to `table_memory_bytes`.
     fn table_grew(&mut self, old_bytes: usize, table_memory_bytes: usize) -> Result<(), Error> {
-        self.retained = self
+        self.memory.retained = self
+            .memory
             .retained
             .saturating_sub(old_bytes)
             .checked_add(table_memory_bytes)
             .ok_or(Error::MemoryLimit)?;
-        self.memory.resize(self.retained)
+        self.memory.charge(0)
+    }
+
+    /// Adds the merged states of `other`, whose group `g` is this merger's
+    /// group `ours + g`; the two have `ours` and `theirs` groups.
+    fn append(&mut self, other: Self, ours: usize, theirs: usize) -> Result<(), Error> {
+        let mut merged = other.merged;
+        // Shorter when the last groups hold exact records only.
+        self.merged.resize(ours, None);
+        merged.resize(theirs, None);
+        self.merged.extend(merged);
+        self.memory.retained = self
+            .memory
+            .retained
+            .checked_add(other.memory.retained)
+            .ok_or(Error::MemoryLimit)?;
+        drop(other.memory);
+        self.memory.charge(0)
     }
 
     /// Merges state `index` of `states` into group `group` (of `group_count`
@@ -1215,11 +1298,12 @@ impl ObjectMerger {
             let slot = &mut self.merged[group];
             let Some((existing, existing_held_outside_run)) = slot else {
                 let accumulator = mapped.accumulator(index, seed()?);
-                self.retained = self
+                self.memory.retained = self
+                    .memory
                     .retained
                     .checked_add(accumulator.approx_memory_bytes() + 64)
                     .ok_or(Error::MemoryLimit)?;
-                self.memory.resize(self.retained)?;
+                self.memory.charge(0)?;
                 *slot = Some((accumulator, false));
                 return Ok(());
             };
@@ -1228,11 +1312,15 @@ impl ObjectMerger {
             if *existing_held_outside_run || Arc::strong_count(existing) != 1 {
                 let owned: Arc<dyn crate::AggregateCore> = Arc::from(existing.clone_boxed_core());
                 if !*existing_held_outside_run {
-                    self.retained = self.retained.saturating_sub(existing.approx_memory_bytes());
+                    self.memory.retained = self
+                        .memory
+                        .retained
+                        .saturating_sub(existing.approx_memory_bytes());
                 }
                 *existing = owned;
                 *existing_held_outside_run = false;
-                self.retained = self
+                self.memory.retained = self
+                    .memory
                     .retained
                     .checked_add(existing.approx_memory_bytes())
                     .ok_or(Error::MemoryLimit)?;
@@ -1240,27 +1328,28 @@ impl ObjectMerger {
             let old_bytes = existing.approx_memory_bytes();
             // Reserved before merging: a merge grows the accumulator by at
             // most the merged state's size.
-            self.memory.resize(
-                self.retained
-                    .checked_add(mapped.state_len(index))
-                    .ok_or(Error::MemoryLimit)?,
-            )?;
+            self.memory.charge(mapped.state_len(index))?;
             let accumulator = Arc::get_mut(existing).expect("the accumulator is the merger's own");
             mapped.merge_into(index, accumulator)?;
-            self.retained = self
+            self.memory.retained = self
+                .memory
                 .retained
                 .saturating_sub(old_bytes)
                 .checked_add(existing.approx_memory_bytes())
                 .ok_or(Error::MemoryLimit)?;
-            return self.memory.resize(self.retained);
+            return self.memory.charge(0);
         }
         let state = states.state(index);
         let held_outside_run = states.state_held_outside_run(index);
         // A stored state, and the grid it shares, are held outside the run.
         if let Some((id, bytes)) = state.shared_state().filter(|_| !held_outside_run) {
             if self.shared.insert(id, bytes).is_none() {
-                self.retained = self.retained.checked_add(bytes).ok_or(Error::MemoryLimit)?;
-                self.memory.resize(self.retained)?;
+                self.memory.retained = self
+                    .memory
+                    .retained
+                    .checked_add(bytes)
+                    .ok_or(Error::MemoryLimit)?;
+                self.memory.charge(0)?;
             }
         }
         let slot = &mut self.merged[group];
@@ -1271,11 +1360,12 @@ impl ObjectMerger {
             } else {
                 state.approx_memory_bytes()
             };
-            self.retained = self
+            self.memory.retained = self
+                .memory
                 .retained
                 .checked_add(own_bytes + 64)
                 .ok_or(Error::MemoryLimit)?;
-            self.memory.resize(self.retained)?;
+            self.memory.charge(0)?;
             *slot = Some((state, held_outside_run));
             return Ok(());
         };
@@ -1302,8 +1392,12 @@ impl ObjectMerger {
                     );
                     let bytes = grid.approx_memory_bytes();
                     self.shared.insert(Arc::as_ptr(&grid) as usize, bytes);
-                    self.retained = self.retained.checked_add(bytes).ok_or(Error::MemoryLimit)?;
-                    self.memory.resize(self.retained)?;
+                    self.memory.retained = self
+                        .memory
+                        .retained
+                        .checked_add(bytes)
+                        .ok_or(Error::MemoryLimit)?;
+                    self.memory.charge(0)?;
                     entry
                         .insert((left.grid.clone(), right.grid.clone(), grid))
                         .2
@@ -1323,23 +1417,20 @@ impl ObjectMerger {
             existing.approx_memory_bytes()
         };
         // Reserve an estimate for the replacement while both input states remain live.
-        self.memory.resize(
-            self.retained
-                .checked_add(old_bytes)
-                .and_then(|n| n.checked_add(state.approx_memory_bytes()))
-                .ok_or(Error::MemoryLimit)?,
-        )?;
+        self.memory
+            .charge(old_bytes.saturating_add(state.approx_memory_bytes()))?;
         *existing = Arc::from(
             existing
                 .merge_with(state.as_ref())
                 .map_err(|e| Error::Operator(e.to_string()))?,
         );
-        self.retained = self
+        self.memory.retained = self
+            .memory
             .retained
             .checked_sub(old_bytes)
             .and_then(|n| n.checked_add(existing.approx_memory_bytes()))
             .ok_or(Error::MemoryLimit)?;
-        self.memory.resize(self.retained)
+        self.memory.charge(0)
     }
 
     /// Each group's merged state so far, `None` for a group it merged none.
@@ -1365,46 +1456,68 @@ impl ObjectMerger {
     }
 }
 
-/// [`merge_summary`] for a family that merges in any order: each input
-/// batch is folded into the groups' states as it arrives and then dropped,
-/// so the merge holds one input batch at a time plus its accumulators.
-async fn merge_summary_streaming(
-    mut input: Input<'_, Batch>,
+/// The groups of a merge whose states merge in any order: each input batch
+/// is folded into the groups' states as it arrives and then dropped, so the
+/// merge holds one input batch at a time plus its accumulators.
+struct MergedGroups {
     state_column: usize,
-    groups: &[usize],
-    shape: MergeOutput<'_>,
-    input_schema: &SchemaRef,
-    output: &SchemaRef,
-    context: &RunContext,
-) -> Result<Batch, Error> {
-    use crate::summaries::state_column::StateStorage;
-    use crate::summary_kernels::exact::{ExactAccumulator, ScalarState};
-    let family = &input_schema.fields[state_column].dtype;
-    let exact_family = matches!(family, SummaryFamilyType::ExactAggregate(..));
-    let mut table = GroupTable::new(groups.to_vec());
-    let mut work = Cooperative::new(context);
-    // Exact records merge in place, one record per group; a group with a
-    // keyed exact state (an object, not a record) merges as objects.
-    let mut exact: Vec<Option<ScalarState>> = Vec::new();
-    let mut as_objects: Vec<bool> = Vec::new();
-    let mut workspace = Workspace::new(context)?;
-    let mut objects = ObjectMerger::new(0, context)?;
-    let mut table_bytes = 0;
-    while let Some(batch) = input.next().await {
-        let batch = batch?;
-        let _held = context.reserve(batch.memory_bytes())?;
-        let ids = table.group_ids(&batch)?;
-        let (states, indices) = state_indices(&batch, state_column)?;
-        objects.table_grew(table_bytes, table.memory_bytes())?;
-        table_bytes = table.memory_bytes();
-        exact.resize(table.len(), None);
-        as_objects.resize(table.len(), false);
-        if exact_family {
-            workspace.set_bytes(exact.len() * std::mem::size_of::<Option<ScalarState>>())?;
+    /// How many group columns the input has.
+    key_columns: usize,
+    family: SummaryFamilyType,
+    table: GroupTable,
+    /// Memory of `table` charged to `objects`.
+    table_bytes: usize,
+    /// Exact records merge in place, one record per group; a group with a
+    /// keyed exact state (an object, not a record) merges as objects.
+    exact: Vec<Option<crate::summary_kernels::exact::ScalarState>>,
+    as_objects: Vec<bool>,
+    /// The memory of `exact`.
+    workspace: Workspace,
+    objects: ObjectMerger,
+}
+
+impl MergedGroups {
+    fn exact_family(&self) -> bool {
+        matches!(self.family, SummaryFamilyType::ExactAggregate(..))
+    }
+
+    /// Charges the group table and the exact records.
+    fn charge(&mut self) -> Result<(), Error> {
+        let table_bytes = self.table.memory_bytes();
+        self.objects.table_grew(self.table_bytes, table_bytes)?;
+        self.table_bytes = table_bytes;
+        if self.exact_family() {
+            self.workspace.set_bytes(
+                self.exact.len()
+                    * std::mem::size_of::<Option<crate::summary_kernels::exact::ScalarState>>(),
+            )?;
         }
+        Ok(())
+    }
+}
+
+impl OpenGroups for MergedGroups {
+    const ROWS_AT_ONCE: usize = usize::MAX;
+
+    fn fold(&mut self, batch: &Batch) -> Result<(), Error> {
+        use crate::summaries::state_column::StateStorage;
+        use crate::summary_kernels::exact::ExactAccumulator;
+        let ids = self.table.group_ids(batch)?;
+        let (states, indices) = state_indices(batch, self.state_column)?;
+        self.exact.resize(self.table.len(), None);
+        self.as_objects.resize(self.table.len(), false);
+        self.charge()?;
+        let exact_family = self.exact_family();
+        let Self {
+            table,
+            exact,
+            as_objects,
+            objects,
+            ..
+        } = self;
         for (row, &group) in ids.iter().enumerate() {
             let (index, group) = (indices.value(row) as usize, group as usize);
-            let seed = || group_seed(&table, group as u32, groups.len());
+            let seed = || group_seed(table, group as u32, self.key_columns);
             if !exact_family {
                 objects.add(states, index, group, table.len(), &seed)?;
                 continue;
@@ -1426,7 +1539,7 @@ async fn merge_summary_streaming(
                     if !as_objects[group] {
                         as_objects[group] = true;
                         if let Some(record) = exact[group].take() {
-                            let column = StateColumn::from_exact(family.clone(), vec![record]);
+                            let column = StateColumn::from_exact(self.family.clone(), vec![record]);
                             objects.add(&column, 0, group, table.len(), &seed)?;
                         }
                     }
@@ -1434,8 +1547,58 @@ async fn merge_summary_streaming(
                 }
             }
         }
-        work.checkpoint_rows(batch.num_rows()).await?;
+        Ok(())
     }
+
+    fn append(&mut self, other: Self) -> Result<(), Error> {
+        let (ours, theirs) = (self.table.len(), other.table.len());
+        self.objects.append(other.objects, ours, theirs)?;
+        // `objects` now holds both tables' charges.
+        self.table_bytes += other.table_bytes;
+        self.table.append(other.table)?;
+        self.exact.extend(other.exact);
+        self.as_objects.extend(other.as_objects);
+        drop(other.workspace);
+        self.charge()
+    }
+}
+
+/// [`merge_summary`] for a family that merges in any order
+/// ([`MergedGroups`]).
+async fn merge_summary_streaming(
+    input: Input<'_, Batch>,
+    state_column: usize,
+    groups: &[usize],
+    shape: MergeOutput<'_>,
+    input_schema: &SchemaRef,
+    output: &SchemaRef,
+    context: &RunContext,
+) -> Result<Batch, Error> {
+    use crate::summary_kernels::exact::ExactAccumulator;
+    let family = &input_schema.fields[state_column].dtype;
+    let new = || {
+        Ok(MergedGroups {
+            state_column,
+            key_columns: groups.len(),
+            family: family.clone(),
+            table: GroupTable::new(groups.to_vec()),
+            table_bytes: 0,
+            exact: Vec::new(),
+            as_objects: Vec::new(),
+            workspace: Workspace::new(context)?,
+            objects: ObjectMerger::new(0, context)?,
+        })
+    };
+    let splittable = !SummaryTypeCapability::shares_one_state_across_groups(family);
+    let merged = fold_by_group(input, groups, splittable, context, new).await?;
+    let exact_family = merged.exact_family();
+    let MergedGroups {
+        mut table,
+        exact,
+        as_objects,
+        objects,
+        ..
+    } = merged;
     if table.len() == 0 {
         if let Some(parameters) = shape.empty_global {
             return empty_global_state(&mut table, family, parameters, input_schema, output);

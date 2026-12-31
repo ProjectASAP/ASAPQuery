@@ -32,6 +32,7 @@
           7
         ],
         "one_window_at_a_time": false,
+        "aggregate_threads": 1,
         "shared": false,
         "waits_for": [],
         "why": "every node computes each series alone and every Scan reads exactly the window",
@@ -96,6 +97,7 @@
           14
         ],
         "one_window_at_a_time": false,
+        "aggregate_threads": 1,
         "shared": false,
         "waits_for": [],
         "why": "not a candidate to build as samples arrive: order-sensitive, computed again on late data",
@@ -129,6 +131,7 @@
   "query": {
     "workers": 16,
     "range_steps_in_flight": 16,
+    "aggregate_threads": 16,
     "kind": "mix",
     "tasks": [
       {
@@ -145,6 +148,7 @@
           5
         ],
         "one_window_at_a_time": false,
+        "aggregate_threads": 16,
         "shared": false,
         "waits_for": [],
         "why": "the run of q1",
@@ -209,6 +213,7 @@
           20
         ],
         "one_window_at_a_time": false,
+        "aggregate_threads": 16,
         "shared": false,
         "waits_for": [],
         "why": "the run of q2",

@@ -20,6 +20,8 @@ fn the_compiled_plan_and_its_data_stores_are_send_and_sync() {
     shareable::<InMemoryDataStore>();
     shareable::<Batch>();
     shareable::<StateColumn>();
+    // Threads computing one aggregate share its run's memory and cancellation.
+    shareable::<asap_executor::runtime::RunContext>();
     // An open tumbling window's updater moves to the worker that ingests its shard.
     movable::<StateColumnUpdater>();
 }

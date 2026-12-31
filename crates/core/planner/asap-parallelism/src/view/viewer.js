@@ -408,7 +408,8 @@ function render(view, legend) {
   const laneMeta = {
     ingest: lane => [el('b', {}, 'ingest'), el('code', {}, `shards ${lane.shards}, close-time workers ${lane.close_time_workers}`)],
     query: lane => [el('b', {}, 'query'), el('code', {}, `workers ${lane.workers}`),
-      el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps in flight (range queries only)`)],
+      el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps in flight (range queries only)`),
+      el('div', {}, `threads per aggregate: up to ${lane.aggregate_threads}`)],
   };
   for (const name of ['ingest', 'query']) {
     const lane = view[name];
@@ -418,6 +419,7 @@ function render(view, legend) {
       const border = key ? `border-left-color: var(--c-${key})` : 'border-left-color: var(--accent)';
       const badges = [task.refresh ? `refresh ${task.refresh}` : null,
         task.one_window_at_a_time ? '1 window at a time' : null,
+        name === 'ingest' && task.aggregate_threads > 1 ? `up to ${task.aggregate_threads} threads per aggregate` : null,
         task.waits_for.length ? `waits for ${task.waits_for.join(', ')}` : null].filter(Boolean).join(' · ');
       const body = el('div', {class: 'task-body'});
       // Leaves first: data flows down.

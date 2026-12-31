@@ -39,7 +39,7 @@ use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
 use asap_executor::planner::plan::physical_asap_dag::{
     shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPNodeId, QueryRun,
 };
-use asap_executor::runtime::{Limits, RunContext, Scope};
+use asap_executor::runtime::{Limits, RunContext, Scope, ThreadSlot};
 use asap_executor::values::Value;
 use asap_executor::Batch;
 use asap_self_instrumentation::{QueryMetrics, RawReadCounts};
@@ -154,6 +154,8 @@ pub struct CompiledQueries {
     shared: BTreeSet<PhysicalASAPNodeId>,
     results: QueryTimeResults<QueryRunError>,
     limits: Limits,
+    /// The most threads one aggregate of a run uses.
+    aggregate_threads: usize,
     /// The query roots and shared nodes whose runs read raw data through a
     /// `Scan` (rather than only materialized views): their outputs at a
     /// time past the watermark are not final.
@@ -266,6 +268,7 @@ impl CompiledQueries {
             shared,
             results,
             limits,
+            aggregate_threads: parallelism.aggregate_threads as usize,
             reads_raw_data,
             result_cache,
             reader_intervals,
@@ -385,16 +388,18 @@ impl CompiledQueries {
     /// it is expected any more). A late merge that later revises a window
     /// it read makes the kept answer stale ([`ResultCache::get`]). The
     /// result cache is not read here: callers read it first
-    /// ([`Self::cached`]).
+    /// ([`Self::cached`]). `slot` is the calling worker's; the runs'
+    /// aggregates may borrow idle threads through it.
     pub(crate) fn evaluate(
         &self,
         root: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
+        slot: &Arc<ThreadSlot>,
     ) -> Result<Answer, QueryRunError> {
         let root = self.root(root)?;
         let watermark_ms = snapshot.storage_snapshot.watermark_ms();
-        let batches = self.output(root, time_ms, snapshot)?;
+        let batches = self.output(root, time_ms, snapshot, slot)?;
         let compiled = &self.runs[&root].compiled;
         let schema = compiled
             .output_schema(root as u64)
@@ -424,6 +429,7 @@ impl CompiledQueries {
         node: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
+        slot: &Arc<ThreadSlot>,
     ) -> Result<Arc<Vec<Batch>>, QueryRunError> {
         if self.shared.contains(&node) {
             self.results.get_or_compute(
@@ -432,10 +438,10 @@ impl CompiledQueries {
                 snapshot.storage_snapshot.watermark_ms(),
                 self.reads_raw_data.contains(&node),
                 snapshot.storage_snapshot.views(),
-                || self.run(node, time_ms, snapshot),
+                || self.run(node, time_ms, snapshot, slot),
             )
         } else {
-            self.run(node, time_ms, snapshot).map(Arc::new)
+            self.run(node, time_ms, snapshot, slot).map(Arc::new)
         }
     }
 
@@ -446,11 +452,12 @@ impl CompiledQueries {
         node: PhysicalASAPNodeId,
         time_ms: i64,
         snapshot: &Snapshot,
+        slot: &Arc<ThreadSlot>,
     ) -> Result<Vec<Batch>, QueryRunError> {
         let run = &self.runs[&node];
         let mut shared = HashMap::new();
         for &read in &run.reads {
-            shared.insert(read, self.output(read, time_ms, snapshot)?);
+            shared.insert(read, self.output(read, time_ms, snapshot, slot)?);
         }
         let mut run_store = snapshot
             .storage_snapshot
@@ -460,11 +467,19 @@ impl CompiledQueries {
             run_store = run_store.without_label_pushdown();
         }
         let run_store = Arc::new(run_store);
-        run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
-            match run_store.missing_rows() {
-                Some(missing) => QueryRunError::MissingRows(missing),
-                None => QueryRunError::Execution(error.to_string()),
-            }
+        RunContext::new(
+            Scope::Query {
+                evaluation_time_ms: time_ms,
+            },
+            self.limits.clone(),
+        )
+        .and_then(|context| {
+            let context = context.with_aggregate_threads(self.aggregate_threads, slot.clone());
+            run_compiled(&run.compiled, run_store.clone(), context)
+        })
+        .map_err(|error| match run_store.missing_rows() {
+            Some(missing) => QueryRunError::MissingRows(missing),
+            None => QueryRunError::Execution(error.to_string()),
         })
     }
 }
@@ -648,20 +663,13 @@ fn query_time_slot(plan_id: &str, node: PhysicalASAPNodeId) -> anyhow::Result<Ma
     }))?)
 }
 
-/// The batches of `compiled`'s one root in a query run at `time_ms`.
+/// The batches of `compiled`'s one root in the query run `context`.
 fn run_compiled(
     compiled: &CompiledPhysicalDAG,
     store: std::sync::Arc<asap_storage_engine::Snapshot>,
-    time_ms: i64,
-    limits: &Limits,
+    context: RunContext,
 ) -> Result<Vec<Batch>, asap_executor::Error> {
     let instance = compiled.instantiate(store)?;
-    let context = RunContext::new(
-        Scope::Query {
-            evaluation_time_ms: time_ms,
-        },
-        limits.clone(),
-    )?;
     block_on(async {
         let mut output = instance.execute(compiled.roots(), context)?.remove(0);
         let mut batches = Vec::new();
