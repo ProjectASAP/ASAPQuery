@@ -65,7 +65,7 @@ pub enum AnswerFormat {
 fn answered_by(execution: &str) -> &str {
     match execution {
         "plan" => "the plan",
-        "forwarded" => "the query_fallback database",
+        "forwarded" => "the existing database",
         "refused" => "nobody: the server refused the query",
         other => other,
     }

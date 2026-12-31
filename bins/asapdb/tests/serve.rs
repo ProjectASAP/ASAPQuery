@@ -1,8 +1,9 @@
 //! `asapdb serve`, run as a process: from a workload and from a plan, the
-//! states `asapdb status` reports, the data sources and the fallback
+//! states `asapdb status` reports, the data sources and the existing
 //! database its configuration names, and what stops its start.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
@@ -376,15 +377,55 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
     assert!(log.contains("rows.csv"), "{log}");
 }
 
-/// A query the plan does not answer is refused without a `query_fallback`
-/// and answered by the database with one; a database that is down is a
-/// warning, not a failed start.
+/// An existing database: it records the method and path of every request
+/// and answers each with one series of value 42.
+struct Database {
+    url: String,
+    received: Arc<Mutex<Vec<String>>>,
+}
+
+impl Database {
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let received = Arc::<Mutex<Vec<String>>>::default();
+        let requests = received.clone();
+        let answer = |method: Method, uri: axum::http::Uri| async move {
+            requests
+                .lock()
+                .unwrap()
+                .push(format!("{method} {}", uri.path()));
+            r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[0,"42"]}]}}"#
+        };
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let app = axum::Router::new().fallback(answer);
+                axum::serve(listener, app).await.unwrap();
+            });
+        });
+        Self { url, received }
+    }
+
+    fn received(&self, request: &str) -> bool {
+        let received = self.received.lock().unwrap();
+        received.iter().any(|r| r == request)
+    }
+}
+
+/// Without an existing database, unplanned queries and the other requests of
+/// the Prometheus API are refused. With one, on either path of the samples,
+/// it answers them; a request that writes or deletes data never reaches it,
+/// except that with `ingest_through: asapdb` it gets the accepted Remote
+/// Write requests.
 #[test]
-fn unplanned_queries_go_to_the_fallback_only_when_it_is_set() {
+fn an_existing_database_gets_what_the_plan_does_not_answer() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     let plan = plan_file(dir, &workload_file(dir));
     let unplanned = |url: &str| asapdb(&["query", "--server", url, "--query-string", "up"]);
+    let labels = |url: &str| get(&format!("{url}/api/v1/labels")).0;
 
     let mut server = Server::start(dir, &["--plan", arg(&plan)]);
     server.wait_ready();
@@ -392,46 +433,67 @@ fn unplanned_queries_go_to_the_fallback_only_when_it_is_set() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = text(&output.stderr);
     assert!(stderr.contains("answered by: nobody"), "{stderr}");
+    assert_eq!(labels(&server.url()), 404);
     server.terminate();
 
-    let database = answers_every_query();
-    let fallback = format!("query_fallback={{type: prometheus, url: '{database}'}}");
-    let mut server = Server::start(dir, &["--plan", arg(&plan), "--set", &fallback]);
-    server.wait_ready();
-    let output = unplanned(&server.url());
-    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
-    assert!(output.status.success(), "{stderr}");
-    assert!(stdout.contains("42"), "{stdout}");
-    assert!(
-        stderr.contains("answered by: the query_fallback database"),
-        "{stderr}"
-    );
-    server.terminate();
+    for ingest_through in ["existing_database", "asapdb"] {
+        let database = Database::start();
+        let existing_database = format!(
+            "existing_database={{type: victoriametrics, url: '{}', ingest_through: {ingest_through}}}",
+            database.url
+        );
+        let args = ["--plan", arg(&plan), "--set", &existing_database];
+        let mut server = Server::start(dir, &args);
+        server.wait_ready();
+        let url = server.url();
+        let output = unplanned(&url);
+        let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+        assert!(output.status.success(), "{stderr}");
+        assert!(stdout.contains("42"), "{stdout}");
+        assert!(
+            stderr.contains("answered by: the existing database"),
+            "{stderr}"
+        );
+        assert_eq!(labels(&url), 200);
+        assert!(database.received("GET /api/v1/labels"));
 
-    let down = "query_fallback={type: prometheus, url: 'http://127.0.0.1:1'}";
-    let mut server = Server::start(dir, &["--plan", arg(&plan), "--set", down]);
-    server.wait_ready();
-    server.wait_for_log("the query_fallback database does not answer");
-    assert_eq!(unplanned(&server.url()).status.code(), Some(1));
+        for (method, path) in [
+            (Method::POST, "/api/v1/admin/tsdb/delete_series"),
+            (Method::DELETE, "/api/v1/series"),
+            (Method::POST, "/api/v1/import"),
+        ] {
+            let (status, _) = request(method.clone(), &format!("{url}{path}"), Vec::new());
+            assert!([404, 405].contains(&status), "{method} {path}: {status}");
+            assert!(!database.received(&format!("{method} {path}")));
+        }
+
+        let now_s = recent_s();
+        assert_eq!(write(&url, 1.0, now_s, now_s + 1), 204);
+        let written = || database.received("POST /api/v1/write");
+        if ingest_through == "asapdb" {
+            let started = Instant::now();
+            while !written() {
+                assert!(started.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        server.terminate();
+        assert_eq!(written(), ingest_through == "asapdb");
+    }
 }
 
-/// The URL of a Prometheus stand-in that answers every request with one
-/// series of value 42.
-fn answers_every_query() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let answer = || async {
-        r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[0,"42"]}]}}"#
-    };
-    std::thread::spawn(move || {
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let app = axum::Router::new().fallback(answer);
-            axum::serve(listener, app).await.unwrap();
-        });
-    });
-    url
+/// An existing database that is down is a warning, not a failed start.
+#[test]
+fn an_existing_database_may_be_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan_file(dir.path(), &workload_file(dir.path()));
+    let down = "existing_database={type: prometheus, url: 'http://127.0.0.1:1', \
+                ingest_through: existing_database}";
+    let mut server = Server::start(dir.path(), &["--plan", arg(&plan), "--set", down]);
+    server.wait_ready();
+    server.wait_for_log("the existing database does not answer");
+    let query = ["query", "--server", &server.url(), "--query-string", "up"];
+    exits_with(1, &query);
 }
 
 /// Wrong command lines exit 2; a wrong setting and an address in use exit 1
@@ -450,6 +512,11 @@ fn a_wrong_start_is_refused() {
     let args = ["serve", "--workload", arg(&workload), "--listen"];
     for (listen, set, expected) in [
         ("127.0.0.1:0", "threads.ingests=1", "threads.ingests"),
+        (
+            "127.0.0.1:0",
+            "existing_database={type: prometheus, url: 'http://a'}",
+            "existing_database.ingest_through is missing",
+        ),
         (&taken, "log.level=info", "listening on 127.0.0.1:"),
         ("127.0.0.1:0", &taken_grpc, "listening on 127.0.0.1:"),
     ] {

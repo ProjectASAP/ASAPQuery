@@ -97,18 +97,11 @@ async fn main() {
             stream_start_ms: Some(start_ms),
             ..IngestionOptions::default()
         },
-        no_forward: true,
         result_cache,
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let labels: Vec<Vec<Label>> = metrics
         .iter()

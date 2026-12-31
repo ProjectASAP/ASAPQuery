@@ -23,7 +23,7 @@ ClickHouse server.
 - Answers are TabSeparated: label columns by name, then the value. A
   request for another format is forwarded.
 - The [setting](../operate/configuration.md)
-  `query_fallback: {type: clickhouse, url: ..., database: default}`
+  `existing_database: {type: clickhouse, url: ..., database: default, ingest_through: existing_database}`
   forwards every query the plan does not answer, with the client's
   credentials: `Authorization`, `X-ClickHouse-User` and `X-ClickHouse-Key`
   as sent, and the URL's `user` and `password` parameters sent as

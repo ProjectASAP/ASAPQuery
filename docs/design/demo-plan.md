@@ -222,7 +222,7 @@ windows, high-cardinality series with broad regex matchers, histogram
 quantiles with `label_replace` and `offset`) with their windows capped at
 6 h. Queries that read each series' latest sample (instant selectors joined
 with `and on`, `unless on`, several `group_left` levels) cannot be planned
-without raw data; they are shown only in forward mode (section 10), answered
+without raw data; they are shown only with VictoriaMetrics as the existing database (section 10.1), answered
 by VictoriaMetrics and labelled as such.
 
 Users: 1 → 4 → 8; every user sends every query, spread over its interval.
@@ -301,7 +301,7 @@ Results at 10k series and 10 Hz, 12 cores, each engine alone:
 
 Next, after the 48-core demo:
 
-1. Forward mode: designed and implemented, see §10.1.
+1. VictoriaMetrics behind AsapDB: designed and implemented, see §10.1.
 2. A compressed raw store, so the data plane answers any query itself:
    compressed blocks written by the ingest shards, a label inverted index
    and time-range reads. Existing options (Parquet/Arrow with DataFusion,
@@ -310,22 +310,21 @@ Next, after the 48-core demo:
 3. Multi-level windows under cost model 3: start from the plan solved
    without levels and cap the search by a node limit, reporting the gap.
 
-### 10.1 Forward mode
+### 10.1 Samples go through AsapDB to VictoriaMetrics
 
-Forward mode is an optional switch, off by default. With it on, the data plane
-also sends every raw sample to a VictoriaMetrics single-node used as the raw
-store. That lets the demo answer any query: planned queries are answered by
+AsapDB can run in front of an existing database, here a VictoriaMetrics
+single-node, and also write every raw sample it accepts to it. That lets the demo answer any query: planned queries are answered by
 ASAP, and everything else by VictoriaMetrics.
 
-**Switch.** `--raw-store-url URL`, the base URL of the VictoriaMetrics instance.
+**Setting.** `existing_database` with `type: victoriametrics`, its base `url`, and
+`ingest_through: asapdb`.
 
-- Off (no flag), the data plane behaves exactly as before. The forwarder does
-  not exist, no extra route is served, and no metric is added.
-- It takes the place of `query_fallback`.
-- Two settings tune it:
-  - `--raw-forward-queue-bytes` (default 256 MiB): the byte bound described under
+- Without it, the forwarder does not exist, no extra route is served, and no
+  metric is added.
+- Two keys tune it:
+  - `write_queue_max_bytes` (default 256 MiB): the byte bound described under
     Write path.
-  - `--raw-forward-concurrency` (default 4): how many deliveries run at once.
+  - `write_concurrency` (default 4): how many deliveries run at once.
 
 **Write path.** For each Remote Write request:
 
@@ -339,7 +338,7 @@ ASAP, and everything else by VictoriaMetrics.
 4. It puts the body, unchanged, in the forward queue and answers 204.
 
 So a 204 means both stores have the request: the engine has admitted the
-samples, and the raw store's copy is queued. A 503 means neither has it, so a
+samples, and the existing database's copy is queued. A 503 means neither has it, so a
 sender's retry never duplicates samples in either store.
 
 All samples go to VictoriaMetrics, including metrics no plan reads, because it
@@ -356,24 +355,23 @@ is the store for every query the plan does not cover.
 - The order between concurrent deliveries is not kept. VictoriaMetrics accepts
   samples out of order.
 - The queue is in memory, and there is no disk spool, by decision. This is a
-  known limit: a crash of the data plane loses up to `--raw-forward-queue-bytes`
-  of samples it has already acknowledged, on the raw-store side only. ASAP
+  known limit: a crash of the data plane loses up to `write_queue_max_bytes`
+  of samples it has already acknowledged, on the VictoriaMetrics side only. ASAP
   still holds those samples; VictoriaMetrics, which answers the unplanned
   queries, does not. A smaller bound limits the loss, at the cost of more 503s
-  when the raw store slows down.
+  when VictoriaMetrics slows down.
 
 **Queries.** Each query is answered by whichever store can answer it:
 
 - A planned query the plan answers gets `x-asap-execution: plan`.
 - Every other query (unplanned, or a planned query the plan cannot answer) goes
-  to VictoriaMetrics, and so does every other path: `labels`, `series`, label
-  values, metadata and the VictoriaMetrics UI.
+  to VictoriaMetrics, and so do the other read requests of the Prometheus API:
+  `labels`, `series`, label values and metadata. The VictoriaMetrics UI is opened
+  on VictoriaMetrics itself.
 - These forwarded answers get `x-asap-execution: forwarded`. A planned query that
   falls back also carries `x-asap-forward-reason`.
-- This reuses the existing query forwarding: forward mode points it at the raw
-  store instead of `query_fallback`.
 
-**Resources.** The forward-mode arm runs the data plane and VictoriaMetrics in
+**Resources.** The `asap_forward` arm runs the data plane and VictoriaMetrics in
 one cgroup, under the same limits as the VictoriaMetrics-alone arm. The
 cgroup's memory, disk and network are therefore their sum, ASAP +
 VictoriaMetrics. CPU and RSS are also reported per process. All of this is
@@ -389,20 +387,21 @@ The data plane also exports these metrics:
 
 The same numbers appear under `raw_forward` in `/api/v1/status/asap`.
 
-**Test plan** (`data_plane/tests/forward_mode.rs`). The raw store is a
+**Test plan** (`asap-integration-tests/tests/existing_database_writes.rs`).
+VictoriaMetrics is a
 recording mock that can accept, fail N times or hold requests.
 
 | # | Behaviour | Expected |
 | --- | --- | --- |
-| F1 | Forward mode off | Unknown paths answer 404. Writes and planned queries behave as before. No `asap_raw_forward` metric exists. |
-| F2 | Accepted writes | They reach the raw store byte for byte, snappy-encoded. ASAP's answers equal those with forwarding off. |
+| F1 | No existing database | Unknown paths answer 404. Writes and planned queries behave as before. No `asap_raw_forward` metric exists. |
+| F2 | Accepted writes | They reach VictoriaMetrics byte for byte, snappy-encoded. ASAP's answers equal those with forwarding off. |
 | F3 | Planned query | Answered by ASAP, marked `plan`. |
 | F3 | Unplanned `query` and `query_range`, `labels`, `series`, label values | Proxied with their query string, marked `forwarded`. |
-| F4 | Raw store answers 503 or 429 twice | The body is retried and delivered once, with 2 retries counted. |
-| F5 | Raw store down, then up | Queued bodies wait, and are delivered once it is up. |
-| F6 | Queue full (raw store holds requests) | The write gets 503 and the engine never sees it. After the store recovers, the retried write is accepted, and each store has every sample exactly once. |
-| F7 | Raw store answers 400 | The body is dropped and counted. Later bodies are still delivered. |
-| F8 | Forward mode with a data source other than Remote Write | Refused at start. |
+| F4 | VictoriaMetrics answers 503 or 429 twice | The body is retried and delivered once, with 2 retries counted. |
+| F5 | VictoriaMetrics down, then up | Queued bodies wait, and are delivered once it is up. |
+| F6 | Queue full (VictoriaMetrics holds requests) | The write gets 503 and the engine never sees it. After the store recovers, the retried write is accepted, and each store has every sample exactly once. |
+| F7 | VictoriaMetrics answers 400 | The body is dropped and counted. Later bodies are still delivered. |
+| F8 | `ingest_through: asapdb` with a data source other than Remote Write | Refused at start. |
 
-All existing data plane tests run with forward mode off and must pass
+All existing data plane tests run without an existing database and must pass
 unchanged.

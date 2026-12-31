@@ -18,10 +18,11 @@
 //! without one. The plan is installed in one step, the ingest engine
 //! first, then the query engine ([`engine::EngineHandle::spawn`]).
 //!
-//! Forward mode (`--raw-store-url`, [`asap_ingest_engine::RawForwarder`]): every accepted Remote
-//! Write request is also delivered to a raw store (VictoriaMetrics), which
-//! then answers every query the plan does not and every other API path
-//! (labels, series, metadata), proxied with `x-asap-execution: forwarded`.
+//! With an existing database ([`settings::ExistingDatabase`]), that server
+//! is this database, which also answers the other read requests of the
+//! Prometheus API (labels, series, metadata). With `ingest_through: asapdb`,
+//! every accepted Remote Write request is written to it too
+//! ([`asap_ingest_engine::RawForwarder`]).
 
 #![warn(unreachable_pub)]
 
@@ -36,7 +37,6 @@ pub mod startup;
 mod test_support;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use asap_ingest_engine::IngestError;
 use asap_query_clickhouse_http::ClickHouseHttpFallback;
@@ -47,11 +47,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use engine::{EngineHandle, EngineOptions};
+use settings::{DatabaseType, ExistingDatabase};
 use tokio::sync::watch;
-
-/// How long a forwarded query may take by default, matching Prometheus's
-/// default `--query.timeout` of two minutes.
-pub const DEFAULT_FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Which HTTP ingest routes [`router`] serves; any other answers 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,48 +73,30 @@ pub struct DataPlane {
     pub otlp_label_options: asap_ingest_otlp::LabelOptions,
     /// The ingest routes served.
     ingest_routes: IngestRoutes,
-    /// The Prometheus that answers the PromQL queries the plan does not (the
-    /// raw store in forward mode); `None`: they are refused.
+    /// The existing database, if it answers PromQL queries.
     prometheus_fallback: Option<PrometheusHttpFallback>,
-    /// Forward mode: delivers accepted Remote Write bodies to the raw store,
-    /// which also answers what the plan does not. `None`: off.
+    /// Writes accepted Remote Write bodies to the existing database; `None`
+    /// when AsapDB writes nothing to it.
     pub raw_forward: Option<Arc<asap_ingest_engine::RawForwarder>>,
-    /// The ClickHouse server that answers the `/clickhouse/query` queries
-    /// the plan does not; `None`: they are refused.
+    /// The existing database, if it answers ClickHouse queries.
     clickhouse_fallback: Option<ClickHouseHttpFallback>,
 }
 
 impl DataPlane {
-    /// Installs the plan file `plan_json` (an `asap_planner::InstallablePlan`)
-    /// with [`EngineOptions::default`], except that windows close
-    /// `allowed_lateness_ms` after the newest sample passes them.
-    pub fn new(
+    /// Installs the plan file `plan_json` (an
+    /// `asap_planner::InstallablePlan`) with `options`, every ingest route
+    /// served. `existing_database` answers the queries the plan does not;
+    /// without one they are refused, and so is a plan with a query the
+    /// engine cannot run. Its settings are taken as checked
+    /// ([`startup::check`]).
+    pub fn install(
         plan_json: String,
-        prometheus_url: String,
-        allowed_lateness_ms: u64,
-    ) -> anyhow::Result<Self> {
-        let mut options = EngineOptions::default();
-        options.ingestion.allowed_lateness_ms = allowed_lateness_ms;
-        Self::with_options(plan_json, prometheus_url, options)
-    }
-
-    /// Installs the plan serialized in `plan_json` with `options`,
-    /// forwarding what it does not answer to the Prometheus at
-    /// `prometheus_url`.
-    pub fn with_options(
-        plan_json: String,
-        prometheus_url: String,
         options: EngineOptions,
+        existing_database: Option<&ExistingDatabase>,
     ) -> anyhow::Result<Self> {
-        let fallback = PrometheusHttpFallback::new(&prometheus_url, DEFAULT_FORWARD_TIMEOUT);
-        Ok(Self::install(plan_json, options)?.with_prometheus_fallback(fallback))
-    }
-
-    /// Installs the plan serialized in `plan_json` with `options`: every
-    /// ingest route served, and no database to forward a query to.
-    pub(crate) fn install(plan_json: String, options: EngineOptions) -> anyhow::Result<Self> {
-        let (engine, queries) = EngineHandle::spawn(plan_json, options)?;
-        Ok(Self {
+        let (engine, queries) =
+            EngineHandle::spawn(plan_json, options, existing_database.is_some())?;
+        let mut state = Self {
             queries,
             engine,
             limits: asap_ingest_prometheus_remote_write::Limits::default(),
@@ -130,60 +109,31 @@ impl DataPlane {
             prometheus_fallback: None,
             raw_forward: None,
             clickhouse_fallback: None,
-        })
+        };
+        let Some(database) = existing_database else {
+            return Ok(state);
+        };
+        match database.database_type {
+            DatabaseType::Prometheus | DatabaseType::VictoriaMetrics => {
+                let fallback = PrometheusHttpFallback::new(&database.url, database.timeout());
+                state.prometheus_fallback = Some(fallback);
+            }
+            DatabaseType::ClickHouse => {
+                let name = database.database.as_deref().unwrap_or("default");
+                let fallback = ClickHouseHttpFallback::new(&database.url, name, database.timeout());
+                state.clickhouse_fallback = Some(fallback);
+            }
+        }
+        if let Some(options) = database.writes() {
+            state.raw_forward = Some(Arc::new(asap_ingest_engine::RawForwarder::start(options)?));
+        }
+        Ok(state)
     }
 
     /// Serves only `routes` of the ingest routes.
     pub(crate) fn with_ingest_routes(mut self, routes: IngestRoutes) -> Self {
         self.ingest_routes = routes;
         self
-    }
-
-    /// Forwards every PromQL query the plan does not answer to `fallback`.
-    pub fn with_prometheus_fallback(mut self, fallback: PrometheusHttpFallback) -> Self {
-        self.prometheus_fallback = Some(fallback);
-        self
-    }
-
-    /// Forwards every `/clickhouse/query` query the plan does not answer
-    /// to `fallback`, a query received by `GET` sent by `GET`. Refused with
-    /// [`EngineOptions::no_forward`], which forbids forwarding.
-    pub fn with_clickhouse_fallback(
-        mut self,
-        fallback: ClickHouseHttpFallback,
-    ) -> anyhow::Result<Self> {
-        if self.engine.query_engine().no_forward() {
-            anyhow::bail!(
-                "a ClickHouse server answers unplanned queries, which no_forward refuses"
-            );
-        }
-        self.clickhouse_fallback = Some(fallback);
-        Ok(self)
-    }
-
-    /// Turns forward mode on: accepted Remote Write bodies are delivered to
-    /// the raw store at `options.url`, and queries the plan does not answer,
-    /// as well as any other path, are proxied to it (in place of the
-    /// Prometheus server), each within `query_timeout`. Only the Remote
-    /// Write route ingests then: the raw store would miss the samples of any
-    /// other. Refused with [`EngineOptions::no_forward`], which forbids
-    /// proxying.
-    pub fn with_raw_forward(
-        mut self,
-        options: asap_ingest_engine::RawForwardOptions,
-        query_timeout: Duration,
-    ) -> anyhow::Result<Self> {
-        if self.engine.query_engine().no_forward() {
-            anyhow::bail!("the raw store answers unplanned queries, which no_forward refuses");
-        }
-        self.prometheus_fallback = Some(PrometheusHttpFallback::new(&options.url, query_timeout));
-        self.ingest_routes = IngestRoutes {
-            prometheus_remote_write: true,
-            victoriametrics_remote_write: false,
-            otlp: false,
-        };
-        self.raw_forward = Some(Arc::new(asap_ingest_engine::RawForwarder::start(options)?));
-        Ok(self)
     }
 
     /// Labels OTLP series with the resource attributes `options` promotes
@@ -233,12 +183,9 @@ pub fn router(state: Arc<DataPlane>) -> Router {
         .route("/api/v1/precompute/watermark", post(watermark))
         .route("/-/ready", get(ready))
         .with_state(state.clone())
-        // Forward mode: any other path (labels, series, metadata, the raw
-        // store's UI) is proxied to the raw store.
         .merge(asap_query_prometheus_http::router(
             query_engine.clone(),
             state.prometheus_fallback.clone(),
-            state.raw_forward.is_some(),
         ))
         // ClickHouse's routes, as ASAPQuery serves them: a planned SQL query
         // is answered from the plan, with or without a ClickHouse server.

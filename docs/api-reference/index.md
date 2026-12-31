@@ -34,8 +34,11 @@ route is served only when `data_sources` lists its source; otherwise it answers
 While the server plans its workload, only `/api/v1/status/asap` answers; every
 other path answers 503.
 
-With `--raw-store-url` (forward mode), Remote Write is the only data source,
-and every other path is proxied to the raw store.
+A data source's route is served only when `data_sources` lists it. With a
+`prometheus` or `victoriametrics` `existing_database`, the other read requests of
+the Prometheus API are sent to it
+([which ones](../user-guide/connectors/prometheus.md#other-requests)). Any other
+path answers 404.
 
 ### Ingest
 
@@ -53,9 +56,10 @@ Remote Write and `/api/v1/import` answer:
   `ingest.max_queued_samples` samples waiting for one ingest shard. Senders
   retry. A request into an empty queue is always admitted. When
   `ingest.max_precompute_backlog` windows wait to be refreshed, the ingest
-  coordinator waits, so the shard queues fill and the 503s follow. In
-  forward mode, Remote Write also gets 503 when the raw-store queue
-  (`--raw-forward-queue-bytes`) is full.
+  coordinator waits, so the shard queues fill and the 503s follow. With
+  `ingest_through: asapdb`, Remote Write also gets 503 when more than
+  `existing_database.write_queue_max_bytes` wait to be written to the existing
+  database.
 - **500** when the engine's threads have exited (`/-/ready` then fails too).
 
 From SIGTERM or SIGINT until exit, ingest routes and barriers answer 503,
@@ -109,8 +113,8 @@ Prometheus' OTLP receiver labels it by default:
   `http_method`);
 - `job` from the resource's `service.namespace` and `service.name`, and
   `instance` from `service.instance.id`;
-- other resource attributes only when named by
-  `--otlp-promote-resource-attributes`.
+- other resource attributes only when the `otlp` data source's
+  `promote_resource_attributes` names them.
 
 Scope attributes are not labels. Sums with DELTA temporality are rejected
 and counted in `asap_otlp_rejected_points_total`. With `--collector-views`,
@@ -136,21 +140,21 @@ Every response says who answered it in the `x-asap-execution` header:
 | `x-asap-execution` | Meaning |
 |---|---|
 | `plan` | Answered from the installed plan: its views, raw data and shared query-time results |
-| `forwarded` | Sent to the `query_fallback` database or the raw store, and its answer returned as is. A planned query that could not be answered also carries `x-asap-forward-reason`. |
-| `refused` | No database is set to answer it (the default): a Prometheus `execution` error (422) whose `error` gives the reason. A ClickHouse query is refused with 501 and the reason as plain text. |
+| `forwarded` | Answered by the existing database, and its answer returned as is. A planned query that could not be answered also carries `x-asap-forward-reason`. |
+| `refused` | No existing database can answer it (the default): a Prometheus `execution` error (422) whose `error` gives the reason. A ClickHouse query is refused with 501 and the reason as plain text. |
 
 #### Prometheus: `/api/v1/query`, `/api/v1/query_range`
 
 An instant query whose text is one of the plan's queries is answered from
 the plan at its evaluation time; a window not stored yet makes it
-forwarded, or refused without a `query_fallback`. A range query whose text is
+forwarded, or refused without an `existing_database`. A range query whose text is
 one of the plan's queries is answered with one evaluation per step, as a
 Prometheus matrix; if any step cannot be answered, the whole request is
 forwarded. Plan a dashboard's range requests with the workload's
 `range_evaluation` (`{"step_ms": 60000, "span_ms": 3600000}`) so the plan
 keeps every step's window. Any other query is forwarded with its
 end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. A
-forwarded query that takes longer than `query_fallback`'s `timeout_seconds` gets
+forwarded query that takes longer than `existing_database.timeout_seconds` gets
 502.
 
 Answers at a time the watermark has passed are cached and reused by later
@@ -169,7 +173,7 @@ another format is forwarded. A planned window is `(T - w, T]` whether the
 query writes `BETWEEN` or `time >= … AND time < …`, so a sample stamped
 exactly at a window's edge may be counted differently from ClickHouse.
 
-Queries the plan does not answer go to a `clickhouse` `query_fallback` (a `GET` is sent
+Queries the plan does not answer go to a `clickhouse` `existing_database` (a `GET` is sent
 by `GET`, which ClickHouse runs read-only), with the client's credentials;
 without it they are refused with 501. Elasticsearch's query routes are not
 served.
@@ -188,8 +192,8 @@ engine's counters: `samples_accepted`, `samples_duplicate`,
 `samples_dropped_late`, `samples_dropped_future`, `samples_unrouted`,
 `samples_merged_late`, `windows_refreshed`, `windows_failed`,
 `windows_skipped_first`, `windows_skipped_expired`,
-`windows_closed_by_wall_clock`, `windows_already_stored`) and `raw_forward` (the raw-store forwarding
-state in forward mode, else `null`). `asapdb status` prints it with the
+`windows_closed_by_wall_clock`, `windows_already_stored`) and `raw_forward` (the
+writes to the existing database with `ingest_through: asapdb`, else `null`). `asapdb status` prints it with the
 sample counts and raw data from `/metrics`.
 
 `GET /metrics` returns, in the Prometheus text format:

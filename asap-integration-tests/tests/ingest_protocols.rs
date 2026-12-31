@@ -107,10 +107,10 @@ fn otlp_request() -> ExportMetricsServiceRequest {
 
 fn data_plane() -> (Arc<DataPlane>, Router) {
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             common::one_query_plan_json(QUERY, SERIES, json!({})),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap(),
     );
@@ -528,10 +528,10 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
     let options =
         asap_ingest_otlp::LabelOptions::from_setting(&[" deployment.environment ".to_string()]);
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             common::one_query_plan_json(query, SERIES, json!({})),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap()
         .with_otlp_label_options(options),
@@ -665,10 +665,10 @@ async fn otlp_over_grpc_ingests_what_otlp_over_http_ingests() {
 /// gzip bomb) is refused while it is gunzipped, and ingests nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn otlp_over_grpc_limits_message_sizes() {
-    let mut state = DataPlane::with_options(
+    let mut state = DataPlane::install(
         common::one_query_plan_json(QUERY, SERIES, json!({})),
-        "http://127.0.0.1:1".into(),
-        common::no_forward_options(),
+        common::test_options(),
+        None,
     )
     .unwrap();
     state.limits.max_compressed_bytes = 64 * 1024;

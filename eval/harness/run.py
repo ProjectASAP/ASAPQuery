@@ -8,7 +8,7 @@ Arms:
                    the Prometheus it forwards unsupported queries to.
   backend          AsapDB's data plane installing ASAPPlanner's
                    plan, and the Prometheus it forwards to and reads raw data from.
-  asap             the data plane alone (no `query_fallback`, no Prometheus beside
+  asap             the data plane alone (no `existing_database`, no Prometheus beside
                    it): every answer comes from ASAPPlanner's plan.
   victoriametrics  VictoriaMetrics single-node, no stream aggregation, fed by
                    Remote Write and queried with /api/v1/query.
@@ -237,6 +237,12 @@ def fmt_cpus(cpus):
 def setting(key, value):
     """The arguments that set one AsapDB setting."""
     return ["--set", f"{key}={value}"]
+
+
+def existing_database(database_type, url, ingest_through):
+    """The setting that puts AsapDB in front of the database at `url`."""
+    return setting("existing_database", json.dumps(
+        {"type": database_type, "url": url, "ingest_through": ingest_through}))
 
 
 def data_plane_settings(directory, start_ms):
@@ -950,9 +956,9 @@ class Arm:
             wait_ready(f"http://{ENGINE_ADDR}:{p + 1}/-/ready")
             return f"http://{ENGINE_ADDR}:{p + 1}", [f"http://{ENGINE_ADDR}:{p + 1}/api/v1/write"], None
         if self.name == "asap_forward":
-            # Forward mode (2026-11-22, docs/design/demo-plan.md §10.1): the data plane
-            # delivers every accepted Remote Write request to its own VictoriaMetrics
-            # single-node (the raw store), which answers what the plan does not. Both
+            # In front of its own VictoriaMetrics single-node (ingest_through: asapdb): the
+            # data plane writes every accepted Remote Write request to it, and it
+            # answers what the plan does not. Both
             # run in this arm's one cgroup under the arm's limits, so the arm's
             # resources are ASAP + VictoriaMetrics; each is also reported per component.
             store = self.dir / "store"
@@ -965,7 +971,8 @@ class Arm:
             wait_ready(f"{vm}/health")
             self.spawn("asapdb", [
                 BIN["asapdb"], "serve", "--plan", self.prep / "backend" / BACKEND_PLANS_ASAP,
-                "--raw-store-url", vm, "--listen", f"{ENGINE_ADDR}:{p + 1}",
+                "--listen", f"{ENGINE_ADDR}:{p + 1}",
+                *existing_database("victoriametrics", vm, "asapdb"),
                 *data_plane_settings(store / "asapdb-data", start_ms),
                 *os.environ.get("DATA_PLANE_EXTRA_ARGS", "").split(),
             ], env={"RUST_LOG": "warn"})
@@ -1016,7 +1023,8 @@ class Arm:
             return f"http://127.0.0.1:{p + 1}", [f"http://127.0.0.1:{p + 2}/api/v1/write",
                                                 f"{prom}/api/v1/write"], prom
         prom = self.prometheus("prometheus", p)
-        fallback = setting("query_fallback", json.dumps({"type": "prometheus", "url": prom}))
+        # Both sinks get the feeder's samples.
+        fallback = existing_database("prometheus", prom, "existing_database")
         self.spawn("asapdb", [
             BIN["asapdb"], "serve", "--plan", self.prep / "backend" / BACKEND_PLANS[self.name],
             "--listen", f"127.0.0.1:{p + 1}",

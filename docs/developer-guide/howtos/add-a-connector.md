@@ -17,8 +17,9 @@ and `ClickHouseHttpFallback`, which forwards what the plan does not answer.
   `QueryEngine::answer`, write the response with `x-asap-execution`.
 - Its fallback client: implement `asap_query_engine::FallbackClient` (status,
   content type and body, no HTTP types across the boundary), and on
-  `NotAnswered` follow `QueryEngine::fallback`.
-- `crates/core/asap-data-plane-server`: a variant of `QueryFallback` (`settings.rs`), building the client
+  `NotAnswered` build a `Fallback` (`Fallback::because`), which says whether to
+  forward the query or refuse it.
+- `crates/core/asap-data-plane-server`: a variant of `DatabaseType` (`settings.rs`), building the client
   and merging the router.
 - `asap-integration-tests/tests/crate_graph.rs`: the new crate's role in
   `role_of`; `scripts/public-api.sh`: the crate in `CRATES`, and its

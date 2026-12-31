@@ -61,10 +61,10 @@ fn data_plane(
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap(),
     );

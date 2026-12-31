@@ -1,6 +1,6 @@
 //! `GET`/`POST /api/v1/query` and `/api/v1/query_range`: a planned query
-//! answered by the query engine, anything else forwarded to the Prometheus
-//! server ([`PrometheusHttpFallback`]), or refused without one.
+//! answered by the query engine, anything else forwarded to the existing
+//! database ([`PrometheusHttpFallback`]), or refused without one.
 
 use std::sync::Arc;
 
@@ -19,46 +19,62 @@ use crate::fallback::PrometheusHttpFallback;
 use crate::{InstantQuery, RangeQuery};
 
 /// What the Prometheus query routes need: the query engine, and the
-/// server that answers what it does not.
+/// existing database that answers what it does not.
 struct QueryState {
     query_engine: Arc<QueryEngine>,
     /// `None`: a query the plan does not answer is refused.
     fallback: Option<PrometheusHttpFallback>,
 }
 
-impl QueryState {
-    /// Whether every query the plan does not answer is refused.
-    fn refuses(&self) -> bool {
-        self.fallback.is_none() || self.query_engine.no_forward()
-    }
-}
+/// What `GET` reads from the existing database, beside queries: what
+/// Grafana and other clients of the Prometheus API ask for.
+const PROXIED_BY_GET: [&str; 9] = [
+    "/api/v1/label/:name/values",
+    "/api/v1/metadata",
+    "/api/v1/rules",
+    "/api/v1/alerts",
+    "/api/v1/targets",
+    "/api/v1/targets/metadata",
+    "/api/v1/status/buildinfo",
+    "/api/v1/status/runtimeinfo",
+    "/api/v1/status/tsdb",
+];
+
+/// What the Prometheus API also lets a client read by `POST`, with the
+/// parameters in the body.
+const PROXIED_BY_GET_OR_POST: [&str; 5] = [
+    "/api/v1/series",
+    "/api/v1/labels",
+    "/api/v1/query_exemplars",
+    "/api/v1/format_query",
+    "/api/v1/parse_query",
+];
 
 /// The Prometheus query routes over `query_engine`, forwarding what the plan
-/// does not answer to `fallback`, or refusing it without one. With
-/// `proxy_other_paths` (forward mode), any path no route of the merged
-/// router serves (labels, series, metadata, the raw store's UI) is proxied
-/// to `fallback` too.
-pub fn router(
-    query_engine: Arc<QueryEngine>,
-    fallback: Option<PrometheusHttpFallback>,
-    proxy_other_paths: bool,
-) -> Router {
-    let router = Router::new()
+/// does not answer to `fallback`, or refusing it without one. With one, the
+/// other read requests of the Prometheus API ([`PROXIED_BY_GET`],
+/// [`PROXIED_BY_GET_OR_POST`]) are proxied to it too. The lists name what is
+/// proxied, so a request that writes or deletes data never is.
+pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFallback>) -> Router {
+    let mut router = Router::new()
         .route("/api/v1/query", get(query).post(query))
         .route("/api/v1/query_range", get(query_range).post(query_range));
-    let router = if proxy_other_paths {
-        router.fallback(proxy)
-    } else {
-        router
-    };
+    if fallback.is_some() {
+        for path in PROXIED_BY_GET {
+            router = router.route(path, get(proxy));
+        }
+        for path in PROXIED_BY_GET_OR_POST {
+            router = router.route(path, get(proxy).post(proxy));
+        }
+    }
     router.with_state(Arc::new(QueryState {
         query_engine,
         fallback,
     }))
 }
 
-/// Forward mode: proxies a request the data plane does not serve to the raw
-/// store, with `x-asap-execution: forwarded`.
+/// Proxies a read request to the existing database, with
+/// `x-asap-execution: forwarded`.
 async fn proxy(
     State(state): State<Arc<QueryState>>,
     method: Method,
@@ -79,7 +95,7 @@ async fn query(
 ) -> Response {
     let instant = match InstantQuery::parse(query.as_deref(), &body) {
         Ok(Some(instant)) => instant,
-        Ok(None) if state.refuses() => {
+        Ok(None) if state.fallback.is_none() => {
             return not_answered(
                 "the request has no query parameter, or names Prometheus' min or max time",
             );
@@ -106,10 +122,7 @@ async fn query(
         Err(reason) => reason,
     };
     let can_forward = state.fallback.is_some();
-    match state
-        .query_engine
-        .fallback(reason, &instant.query, can_forward)
-    {
+    match Fallback::new(reason, &instant.query, can_forward) {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -132,7 +145,7 @@ async fn query_range(
 ) -> Response {
     let range = match RangeQuery::parse(query.as_deref(), &body) {
         Ok(Some(range)) => range,
-        Ok(None) if state.refuses() => {
+        Ok(None) if state.fallback.is_none() => {
             return not_answered(
                 "the request lacks query, start, end or step, or names Prometheus' min or max time",
             );
@@ -161,10 +174,7 @@ async fn query_range(
         Err(reason) => reason,
     };
     let can_forward = state.fallback.is_some();
-    match state
-        .query_engine
-        .fallback(reason, &range.query, can_forward)
-    {
+    match Fallback::new(reason, &range.query, can_forward) {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -210,10 +220,10 @@ async fn answer_range(
     .map_err(|error| failed(format!("building the range response: {error}")))?
 }
 
-/// Without a server to forward to, the answer to a query the plan does not answer: a
+/// Without an existing database, the answer to a query the plan does not answer: a
 /// Prometheus `execution` error (422) with `reason`, the reason a
 /// forwarded query's `x-asap-forward-reason` would carry, and
-/// `x-asap-execution: refused`. Prometheus receives no query.
+/// `x-asap-execution: refused`.
 fn not_answered(reason: &str) -> Response {
     let body = serde_json::json!({"status": "error", "errorType": "execution", "error": reason});
     let mut response = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
@@ -223,7 +233,7 @@ fn not_answered(reason: &str) -> Response {
     response
 }
 
-/// Forwards the request to Prometheus' `/api/v1/{endpoint}` ([`forward_path`]).
+/// Forwards the request to `/api/v1/{endpoint}` ([`forward_path`]).
 async fn forward(
     state: &QueryState,
     endpoint: &str,
@@ -236,8 +246,8 @@ async fn forward(
     forward_path(state, &path, method, query.as_deref(), headers, body).await
 }
 
-/// Forwards the request, as received, to `path` of the Prometheus (or raw
-/// store) server ([`PrometheusHttpFallback::forward`]) and answers with its
+/// Forwards the request, as received, to `path` of the existing database
+/// ([`PrometheusHttpFallback::forward`]) and answers with its
 /// status, body and `Content-Type`; 502 with the reason when the server
 /// cannot be reached or its response cannot be read.
 async fn forward_path(
@@ -249,7 +259,7 @@ async fn forward_path(
     body: Bytes,
 ) -> Response {
     let Some(fallback) = &state.fallback else {
-        return not_answered("there is no server to forward the request to");
+        return not_answered("there is no existing database to forward the request to");
     };
     let upstream = match fallback.forward(method, path, query, headers, body).await {
         Ok(upstream) => upstream,

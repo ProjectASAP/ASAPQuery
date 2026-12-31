@@ -544,11 +544,11 @@ The cgroup charges the data plane for:
 | Memory | Kind | Bounded by |
 | --- | --- | --- |
 | Window cache (hot windows) | anonymous | `storage.view_cache_max_bytes` |
-| `Pending` and `Pinned` windows | anonymous | the persist backlog (`storage.max_persist_backlog_bytes`) and pinned views |
+| `Pending` and `Pinned` windows | anonymous | the persist backlog and pinned views |
 | Raw panes | anonymous | open windows and `Scan` lookbacks (unchanged) |
 | Query runs | anonymous | query workers × `limits.run_memory_bytes` |
 | Query-time results, result cache | anonymous | their byte options (1 GiB and 256 MiB) |
-| Persist backlog | anonymous | `storage.max_persist_backlog_bytes` (256 MiB) |
+| Persist backlog | anonymous | written as fast as the disk allows; counted past 256 MiB |
 | Allocator dirty pages and metadata | anonymous | jemalloc decay settings |
 | Cold segments read | file (clean) | reclaimable by the kernel |
 | Segments being written | file (dirty, then clean after sync) | the sync interval (5 s) |
@@ -610,7 +610,7 @@ gauges count bytes recorded at append, which the budget also uses.
   VictoriaMetrics has under the same limit.
 - Ingest and precompute never wait for the disk: when it cannot keep up,
   more windows stay `Pending` (in memory, as without tiering) until they
-  are written, and the windows queued past `storage.max_persist_backlog_bytes`
+  are written, and the windows queued past 256 MiB
   are counted (`asap_view_persist_over_bound_total`). Waiting instead let
   a slow disk under reclaim hold refreshes and the watermark (a harness run
   at 10 Hz under a 3 GiB limit lagged 43–89 s).

@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
-use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::body::{Body, Bytes};
 use axum::extract::RawQuery;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
@@ -44,7 +44,19 @@ async fn serve(app: Router) -> String {
 
 /// A data plane for ProjectASAP/ASAPPlanner#509 Example 1 that forwards to `prometheus_url`.
 fn data_plane(prometheus_url: String) -> Arc<DataPlane> {
-    Arc::new(DataPlane::new(common::plan_json("example1", true), prometheus_url, 0).unwrap())
+    let mut options = EngineOptions::default();
+    options.ingestion.allowed_lateness_ms = 0;
+    Arc::new(
+        DataPlane::install(
+            common::plan_json("example1", true),
+            options,
+            Some(&ExistingDatabase::new(
+                DatabaseType::Prometheus,
+                prometheus_url,
+            )),
+        )
+        .unwrap(),
+    )
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Option<String>, String) {
@@ -240,14 +252,13 @@ async fn forwarded_query_times_out() {
         "late"
     }
     let url = serve(Router::new().route("/api/v1/query", get(slow))).await;
-    let app = router(Arc::new(
-        DataPlane::new(common::plan_json("example1", true), url.clone(), 0)
-            .unwrap()
-            .with_prometheus_fallback(PrometheusHttpFallback::new(
-                &url,
-                Duration::from_millis(100),
-            )),
-    ));
+    let prometheus = ExistingDatabase {
+        timeout_seconds: 1,
+        ..ExistingDatabase::new(DatabaseType::Prometheus, url)
+    };
+    let plan = common::plan_json("example1", true);
+    let state = DataPlane::install(plan, EngineOptions::default(), Some(&prometheus)).unwrap();
+    let app = router(Arc::new(state));
     let (status, _, body) = send(
         &app,
         Request::get("/api/v1/query?query=up")
@@ -297,14 +308,8 @@ async fn admits_a_large_request_into_an_empty_queue() {
         max_queued_samples: 2,
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            common::plan_json("example1", true),
-            "http://unused".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(common::plan_json("example1", true), options, None).unwrap());
     let app = router(state.clone());
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);

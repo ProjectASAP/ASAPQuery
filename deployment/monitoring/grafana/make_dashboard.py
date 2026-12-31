@@ -71,7 +71,7 @@ TEXT = """### ASAP data plane vs VictoriaMetrics
 
 | arm | what runs | answers |
 |---|---|---|
-| **asap** | `asapdb serve` without a `query_fallback`, installing the ASAPPlanner plan (planned offline, once) | every answer from the plan's ingest-time views; nothing forwarded |
+| **asap** | `asapdb serve` without an `existing_database`, installing the ASAPPlanner plan (planned offline, once) | every answer from the plan's ingest-time views; nothing forwarded |
 | **victoriametrics** | VictoriaMetrics single-node, **no stream aggregation**, default caches on | MetricsQL over raw samples; difference from Prometheus shown, not an error (rate/increase do not extrapolate) |
 | **prometheus** | Prometheus 3.5.0 alone | the exact reference for accuracy |
 

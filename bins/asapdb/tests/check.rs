@@ -58,7 +58,8 @@ fn valid_files_are_accepted() {
     std::fs::write(
         &config,
         "storage: {data_dir: data}\n\
-         query_fallback: {type: prometheus, url: 'http://127.0.0.1:1'}\n\
+         existing_database: {type: prometheus, url: 'http://127.0.0.1:1',\
+         \x20                   ingest_through: existing_database}\n\
          data_sources:\n\
          - {type: file, path: rows.csv, metric: m, value_col: v, timestamp_col: ts}\n",
     )
@@ -89,7 +90,10 @@ fn wrong_settings_are_refused() {
         ("threads: {ingest: many}", "threads.ingest: invalid type"),
         ("log: {level: loud}", "log.level: unknown variant `loud`"),
         ("data_sources: []", "data_sources: list at least one source"),
-        ("query_fallback: {type: prometheus}", "missing field `url`"),
+        (
+            "existing_database: {type: prometheus}",
+            "missing field `url`",
+        ),
         ("listen: {http: nowhere}", "listen.http: \"nowhere\""),
         ("planning: {cost_inputs: missing.json}", "missing.json"),
         ("threads: [", "asapdb.yaml"),
@@ -109,12 +113,99 @@ fn wrong_settings_are_refused() {
         &[&config[..], &["--listen", "nowhere"]].concat(),
         "listen.http",
     );
-    // The raw store gets Remote Write requests only.
-    let raw_store = ["--raw-store-url", "http://127.0.0.1:1"];
-    exits_with(0, &[&["check"], &config[..], &raw_store].concat());
+}
+
+/// Each way `existing_database` can contradict itself, the data sources, or
+/// the language of the workload or the plan is refused.
+#[test]
+fn an_existing_database_that_does_not_fit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = repo(WORKLOAD);
+    let plan = plan_file(dir.path(), &workload);
+    let from_workload = ["--workload", arg(&workload)];
+    let database = |keys: &str| format!("existing_database={{url: 'http://127.0.0.1:1', {keys}}}");
+    let through_asapdb = database("type: victoriametrics, ingest_through: asapdb");
+    for keys in [
+        "type: victoriametrics, ingest_through: asapdb, write_queue_max_bytes: 1, \
+         write_concurrency: 1",
+        "type: prometheus, ingest_through: existing_database",
+    ] {
+        let set = database(keys);
+        exits_with(0, &["check", "--workload", arg(&workload), "--set", &set]);
+        exits_with(0, &["check", "--plan", arg(&plan), "--set", &set]);
+    }
+    for (keys, expected) in [
+        (
+            "type: prometheus",
+            "existing_database.ingest_through is missing. Set it to\n  \
+             asapdb             if your data sources send samples to AsapDB, which writes them to \
+             the existing database\n  \
+             existing_database  if the existing database already gets the samples and sends \
+             AsapDB a copy",
+        ),
+        (
+            "type: prometheus, ingest_through: asapdb",
+            "supported only with type `victoriametrics`",
+        ),
+        (
+            "type: clickhouse, ingest_through: asapdb",
+            "supported only with type `victoriametrics`",
+        ),
+        (
+            "type: victoriametrics, ingest_through: existing_database, write_concurrency: 1",
+            "existing_database.write_concurrency: needs `ingest_through: asapdb`",
+        ),
+        (
+            "type: victoriametrics, ingest_through: existing_database, write_queue_max_bytes: 1",
+            "existing_database.write_queue_max_bytes: needs `ingest_through: asapdb`",
+        ),
+        (
+            "type: prometheus, ingest_through: existing_database, database: d",
+            "only type `clickhouse`",
+        ),
+        (
+            "type: prometheus, ingest_through: nowhere",
+            "unknown variant `nowhere`",
+        ),
+        (
+            "type: clickhouse, ingest_through: existing_database",
+            "answers SQL, and the queries of the workload are in another language",
+        ),
+    ] {
+        let set = database(keys);
+        refused(&[&from_workload[..], &["--set", &set]].concat(), expected);
+    }
+    let clickhouse = database("type: clickhouse, ingest_through: existing_database");
     refused(
-        &[&config[..], &raw_store, &WITH_OTLP].concat(),
-        "the only data source",
+        &["--plan", arg(&plan), "--set", &clickhouse],
+        "the queries of the plan are in another language",
+    );
+    for sources in [
+        "data_sources=[{type: otlp}]",
+        "data_sources=[{type: prometheus_remote_write}, {type: otlp}]",
+    ] {
+        refused(
+            &[
+                &from_workload[..],
+                &["--set", &through_asapdb, "--set", sources],
+            ]
+            .concat(),
+            "the only data source",
+        );
+    }
+
+    // A SQL plan, whose file does not name its language.
+    let sql = |file: &str| repo(&format!("asap-integration-tests/tests/sql/{file}"));
+    let plan = dir.path().join("sql-plan.json");
+    let tables = format!("planning.sql_tables={}", arg(&sql("tables.json")));
+    let workload = sql("absolute-bound.json");
+    let plan_args = ["--workload", arg(&workload), "--set", &tables];
+    exits_with(0, &[&["plan", "-o", arg(&plan)], &plan_args[..]].concat());
+    exits_with(0, &["check", "--plan", arg(&plan), "--set", &clickhouse]);
+    let prometheus = database("type: prometheus, ingest_through: existing_database");
+    refused(
+        &["--plan", arg(&plan), "--set", &prometheus],
+        "answers PromQL, and the queries of the plan",
     );
 }
 

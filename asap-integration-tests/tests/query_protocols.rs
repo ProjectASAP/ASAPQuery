@@ -8,13 +8,12 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_query_clickhouse_http::ClickHouseHttpFallback;
 use asap_query_engine::EXECUTION_HEADER;
 use axum::body::Body;
 use axum::extract::{OriginalUri, State};
@@ -82,22 +81,25 @@ fn options() -> EngineOptions {
     }
 }
 
-fn data_plane() -> DataPlane {
-    DataPlane::with_options(
-        common::one_query_plan_json(QUERY, 2, json!({})),
-        "http://127.0.0.1:1".into(),
-        options(),
-    )
-    .unwrap()
+fn data_plane(existing_database: Option<&ExistingDatabase>) -> Router {
+    let plan = common::one_query_plan_json(QUERY, 2, json!({}));
+    router(Arc::new(
+        DataPlane::install(plan, options(), existing_database).unwrap(),
+    ))
 }
 
-/// A data plane serving the ClickHouse routes, forwarding to `url`.
+/// The ClickHouse server at `url`, its database `metrics`.
+fn clickhouse(url: &str) -> ExistingDatabase {
+    ExistingDatabase {
+        database: Some("metrics".into()),
+        timeout_seconds: 5,
+        ..ExistingDatabase::new(DatabaseType::ClickHouse, url)
+    }
+}
+
+/// A data plane in front of the ClickHouse server at `url`.
 fn app(url: &str) -> Router {
-    let timeout = Duration::from_secs(5);
-    let state = data_plane()
-        .with_clickhouse_fallback(ClickHouseHttpFallback::new(url, "metrics", timeout))
-        .unwrap();
-    router(Arc::new(state))
+    data_plane(Some(&clickhouse(url)))
 }
 
 /// The response's status, `Content-Type`, `x-asap-execution` and body.
@@ -297,14 +299,11 @@ async fn an_unplanned_sql_query_is_forwarded() {
     let (plan, _) = asap_data_plane_server::planning::plan_workload(&workload, &inputs).unwrap();
     let received = Received::default();
     let url = upstream(received.clone()).await;
-    let timeout = Duration::from_secs(5);
-    let state = DataPlane::with_options(
+    let state = DataPlane::install(
         serde_json::to_string(&plan).unwrap(),
-        url.clone(),
         options(),
+        Some(&clickhouse(&url)),
     )
-    .unwrap()
-    .with_clickhouse_fallback(ClickHouseHttpFallback::new(&url, "metrics", timeout))
     .unwrap();
     let app = router(Arc::new(state));
     let unplanned = plan.query_texts[0].replace("-10", "-20");
@@ -329,7 +328,7 @@ async fn an_unplanned_sql_query_is_forwarded() {
 /// with or without a ClickHouse server.
 #[tokio::test]
 async fn clickhouse_ping_answers() {
-    let without = router(Arc::new(data_plane()));
+    let without = data_plane(None);
     let ping = Request::get("/clickhouse/ping")
         .body(Body::empty())
         .unwrap();
@@ -384,12 +383,11 @@ async fn a_clickhouse_query_in_the_url_keeps_the_body() {
 }
 
 /// Without a ClickHouse server, a query the plan does not answer is
-/// refused (501, as ASAPQuery answers a query it does not support);
-/// `no_forward` refuses a ClickHouse server; an unreachable server is
-/// 502.
+/// refused (501, as ASAPQuery answers a query it does not support); an
+/// unreachable server is 502.
 #[tokio::test]
 async fn protocol_routes_need_their_server() {
-    let without = router(Arc::new(data_plane()));
+    let without = data_plane(None);
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
         .unwrap();
@@ -398,66 +396,11 @@ async fn protocol_routes_need_their_server() {
         (status, execution.as_deref()),
         (StatusCode::NOT_IMPLEMENTED, Some("refused"))
     );
-    let refusing = || {
-        DataPlane::with_options(
-            common::one_query_plan_json(QUERY, 2, json!({})),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
-        )
-        .unwrap()
-    };
-    let timeout = Duration::from_secs(5);
-    let clickhouse = ClickHouseHttpFallback::new("http://127.0.0.1:1", "default", timeout);
-    assert!(refusing().with_clickhouse_fallback(clickhouse).is_err());
     let app = app("http://127.0.0.1:1");
     let request = Request::post("/clickhouse/query?query=SELECT%201")
         .body(Body::empty())
         .unwrap();
     let (status, _, execution, body) = send(&app, request).await;
     assert_eq!((status, execution), (StatusCode::BAD_GATEWAY, None));
-    assert!(body.starts_with(b"forwarding to ClickHouse: "));
-}
-
-/// In forward mode the ClickHouse route still goes to ClickHouse, and
-/// every other path is still proxied to the raw store.
-#[tokio::test]
-async fn forward_mode_keeps_protocol_routes_and_proxies_the_rest() {
-    let received = Received::default();
-    let url = upstream(received.clone()).await;
-    let state = data_plane()
-        .with_raw_forward(
-            asap_ingest_engine::RawForwardOptions::new(url.clone()),
-            Duration::from_secs(5),
-        )
-        .unwrap()
-        .with_clickhouse_fallback(ClickHouseHttpFallback::new(
-            &url,
-            "metrics",
-            Duration::from_secs(5),
-        ))
-        .unwrap();
-    let app = router(Arc::new(state));
-    let request = Request::post("/clickhouse/query?query=SELECT%201")
-        .body(Body::empty())
-        .unwrap();
-    let (status, _, execution, body) = send(&app, request).await;
-    assert_eq!(
-        (status, execution.as_deref(), body),
-        (StatusCode::OK, Some("forwarded"), b"1\n".to_vec())
-    );
-    // ClickHouse's route reached the ClickHouse server (`POST /`, the query
-    // in the body), not the raw store's proxy.
-    {
-        let received = received.lock().unwrap();
-        assert_eq!(received.len(), 1);
-        assert!(received[0].0.starts_with("/?"), "{}", received[0].0);
-        assert_eq!(received[0].2, "SELECT 1");
-    }
-    // The mock has no such route: its 404, proxied.
-    let labels = Request::get("/api/v1/labels").body(Body::empty()).unwrap();
-    let (status, _, execution, _) = send(&app, labels).await;
-    assert_eq!(
-        (status, execution.as_deref()),
-        (StatusCode::NOT_FOUND, Some("forwarded"))
-    );
+    assert!(body.starts_with(b"forwarding to the existing database: "));
 }

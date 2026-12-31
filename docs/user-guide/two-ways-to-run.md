@@ -1,34 +1,83 @@
 # Two ways to run AsapDB
 
-Standalone: AsapDB is your database. Drop-in: AsapDB sits in front of the one you have.
+Standalone: AsapDB is your only database. Drop-in: AsapDB sits in front of the one you have.
+
+One setting, `existing_database`, chooses between them.
+
+| | Standalone | Drop-in |
+|---|---|---|
+| `existing_database` | left out (the default) | names your database |
+| The workload's queries | Answered by AsapDB | Answered by AsapDB |
+| Other queries | Refused with the reason | Answered by the existing database |
+| Raw samples | AsapDB keeps only those its plan needs | The existing database keeps all of them |
 
 ## Standalone
 
-Data goes only into AsapDB. It plans, keeps summaries, and answers. A query
-the plan does not cover has nowhere to go: it gets an error that says why.
-This is the default. To keep every raw
-sample anyway, run in forward mode instead: `--raw-store-url` sends every
-accepted Remote Write request to a VictoriaMetrics server, which also
-answers the queries the plan does not cover.
+```text
+data sources ──samples──> AsapDB <──queries── Grafana
+```
+
+AsapDB plans the workload, keeps summaries, and answers. A query the plan does
+not cover gets an error that says why. No configuration is needed.
 
 ## Drop-in
 
-Your database keeps the data. Prometheus sends AsapDB a copy of the stream
-with a second `remote_write` target, and AsapDB answers your workload and
-forwards every other query to the database the `query_fallback` setting
-names (`prometheus`, `victoriametrics` or `clickhouse`).
+AsapDB answers your workload and sends every other query to the existing
+database (Prometheus, VictoriaMetrics or ClickHouse). `ingest_through` says
+which of the two your data sources send samples to. AsapDB cannot detect that,
+so the setting has no default.
 
-| | Standalone | Standalone, forward mode | Drop-in |
-|---|---|---|---|
-| Where data goes | AsapDB | AsapDB, which forwards every Remote Write body to VictoriaMetrics | Your database, and a copy to AsapDB |
-| Which queries AsapDB answers | The workload's | The workload's | The workload's |
-| Other queries | Refused with the reason | Forwarded to VictoriaMetrics | Forwarded to your database |
-| Setting | none | `--raw-store-url` | `query_fallback` |
+### Samples go through the existing database
+
+Pick this when your database already gets the samples and can pass on a copy.
+For example, Prometheus scrapes its targets and sends AsapDB a copy with
+`remote_write`:
+
+```text
+targets ──samples──> Prometheus ──copy of the samples──> AsapDB <──queries── Grafana
+                         ^                                  │
+                         └───────── other queries ──────────┘
+```
+
+```yaml
+existing_database:
+  type: prometheus
+  url: http://prometheus:9090
+  ingest_through: existing_database
+```
+
+AsapDB writes nothing to the existing database.
+
+### Samples go through AsapDB
+
+Pick this when your senders can write to one address only, such as an agent with
+one `remote_write` target. AsapDB writes every Remote Write request it accepts to
+the existing database too:
+
+```text
+agent ──samples──> AsapDB ──every sample──────> VictoriaMetrics
+                     ^    ──other queries─────>
+                     │
+                  queries
+                  Grafana
+```
+
+```yaml
+existing_database:
+  type: victoriametrics
+  url: http://victoriametrics:8428
+  ingest_through: asapdb
+```
+
+This works with `type: victoriametrics` and with `prometheus_remote_write` as
+the only data source. `asapdb check` refuses any other combination.
+
+Samples wait in memory until the database has taken them. When more than
+`write_queue_max_bytes` wait, AsapDB answers 503 and the sender retries. If
+AsapDB is killed, the existing database misses the samples that were waiting.
 
 ## Which one to pick
 
-Pick drop-in when you already run Prometheus or ClickHouse and want faster
-dashboards without moving data: nothing changes for queries AsapDB does
-not know. Pick standalone when AsapDB is the only store and every query
-you ask is in the workload. Forward mode serves no OTLP or VictoriaMetrics
-import route, since it forwards only Remote Write bodies.
+Pick drop-in when you already run Prometheus, VictoriaMetrics or ClickHouse and
+want faster dashboards: queries AsapDB does not know keep working. Pick
+standalone when every query you ask is in the workload.

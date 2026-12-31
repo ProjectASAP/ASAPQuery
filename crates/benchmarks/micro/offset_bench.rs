@@ -66,7 +66,6 @@ async fn main() {
     // Each run computes its query alone: no result cache, no shared
     // query-time results.
     let options = EngineOptions {
-        no_forward: true,
         result_cache: false,
         share_one_evaluation_results: false,
         ingestion: IngestionOptions {
@@ -76,14 +75,8 @@ async fn main() {
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     for minute in 0..END_S / 60 {
         let timeseries = (0..series)

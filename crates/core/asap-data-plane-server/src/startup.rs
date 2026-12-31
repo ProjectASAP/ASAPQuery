@@ -6,33 +6,28 @@
 //! first step; `asapdb serve` binds its ports before the second.
 
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
 use std::time::Duration;
 
 use anyhow::Context;
 use asap_collector_contract::views_file::CollectorViewsFile;
-use asap_executor::planner::workload::PlanningWorkload;
-use asap_ingest_engine::{CollectorViewOptions, RawForwardOptions, RawMetrics};
+use asap_executor::planner::workload::{PlanningWorkload, QueryLanguage, SqlDialect};
+use asap_ingest_engine::{CollectorViewOptions, RawMetrics};
 use asap_ingest_otlp::LabelOptions;
-use asap_query_clickhouse_http::ClickHouseHttpFallback;
-use asap_query_prometheus_http::PrometheusHttpFallback;
 
 use crate::collector_views_file;
 use crate::engine::EngineOptions;
 use crate::planning::{load_plan, read_json};
 pub use crate::saved_plan::{ServerBuild, WorkloadToPlan};
-use crate::settings::{DataSource, QueryFallback, Settings};
-use crate::{DataPlane, IngestRoutes, DEFAULT_FORWARD_TIMEOUT};
+use crate::settings::{DataSource, Settings};
+use crate::{DataPlane, IngestRoutes};
 
-/// The files a server's command line names, beside its settings, and its
-/// raw store.
+/// The files a server's command line names, beside its settings.
 #[derive(Debug, Clone, Default)]
 pub struct InputFiles {
     pub workload: Option<PathBuf>,
     pub plan: Option<PathBuf>,
     pub collector_views: Option<PathBuf>,
-    /// Forward mode: every accepted Remote Write request is also delivered
-    /// to this store, which answers what the plan does not.
-    pub raw_store: Option<RawForwardOptions>,
 }
 
 /// A server's settings and files, read and checked ([`check`]).
@@ -43,7 +38,6 @@ pub struct ServerInputs {
     pub plan: Option<String>,
     collector_views: Option<CollectorViewsFile>,
     otlp_label_options: LabelOptions,
-    raw_store: Option<RawForwardOptions>,
 }
 
 /// Reads and checks `settings` and `files`: each file parses, is valid, and
@@ -52,16 +46,6 @@ pub struct ServerInputs {
 /// start.
 pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInputs> {
     settings.validate()?;
-    if files.raw_store.is_some() {
-        anyhow::ensure!(
-            matches!(
-                settings.data_sources[..],
-                [DataSource::PrometheusRemoteWrite {}]
-            ),
-            "--raw-store-url needs `prometheus_remote_write` to be the only data source: only \
-             Remote Write requests are delivered to the raw store"
-        );
-    }
     let planning = settings.planning.deployment_inputs()?;
     let workload = match &files.workload {
         Some(path) => {
@@ -69,6 +53,9 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
             workload
                 .validate()
                 .with_context(|| format!("the workload {}", path.display()))?;
+            if let Some(database) = &settings.existing_database {
+                database.ensure_answers(&workload.query_workload.language, "the workload")?;
+            }
             Some(WorkloadToPlan {
                 workload,
                 planning,
@@ -78,7 +65,13 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
         None => None,
     };
     let plan = match &files.plan {
-        Some(path) => Some(checked_plan(path)?),
+        Some(path) => {
+            let plan = checked_plan(path)?;
+            if let Some(database) = &settings.existing_database {
+                database.ensure_answers(&plan.language, "the plan")?;
+            }
+            Some(plan)
+        }
         None => None,
     };
     let collector_views = match &files.collector_views {
@@ -88,12 +81,13 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
                 .views_by_match_key()
                 .map_err(anyhow::Error::msg)
                 .with_context(|| format!("the views of {}", path.display()))?;
-            if let Some((_, plan_id)) = &plan {
+            if let Some(plan) = &plan {
                 anyhow::ensure!(
-                    views.plan_id == *plan_id,
-                    "{} is of another plan: it names plan {}, and the plan is {plan_id}",
+                    views.plan_id == plan.id,
+                    "{} is of another plan: it names plan {}, and the plan is {}",
                     path.display(),
-                    views.plan_id
+                    views.plan_id,
+                    plan.id
                 );
             }
             Some(views)
@@ -114,19 +108,31 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
     Ok(ServerInputs {
         settings,
         workload,
-        plan: plan.map(|(text, _)| text),
+        plan: plan.map(|plan| plan.text),
         collector_views,
         otlp_label_options,
-        raw_store: files.raw_store,
     })
 }
 
-/// The text of the plan file at `path`, a valid plan the executor compiles,
-/// and the plan's id.
-fn checked_plan(path: &Path) -> anyhow::Result<(String, String)> {
+/// A plan file's text, the plan's id and its queries' language.
+struct PlanFile {
+    text: String,
+    id: String,
+    language: QueryLanguage,
+}
+
+/// The plan file at `path`, a valid plan the executor compiles.
+fn checked_plan(path: &Path) -> anyhow::Result<PlanFile> {
     let plan = load_plan(path).with_context(|| format!("the plan {}", path.display()))?;
-    let text = std::fs::read_to_string(path)?;
-    Ok((text, plan.dag.plan_id().to_string()))
+    let is_sql = |query: &String| asap_query_engine::is_sql(query);
+    Ok(PlanFile {
+        text: std::fs::read_to_string(path)?,
+        id: plan.dag.plan_id().to_string(),
+        language: match plan.query_texts.iter().any(is_sql) {
+            true => QueryLanguage::SQL(SqlDialect::ClickhouseSQL),
+            false => QueryLanguage::PromQL,
+        },
+    })
 }
 
 impl ServerInputs {
@@ -138,9 +144,9 @@ impl ServerInputs {
             "ASAP_TEST_INSTALL_DELAY_MS",
         )));
         let settings = &self.settings;
+        let existing_database = settings.existing_database.as_ref();
         let mut options = EngineOptions {
             persist_delay_ms: test_persist_delay_ms(),
-            no_forward: settings.query_fallback.is_none() && self.raw_store.is_none(),
             ..settings.engine_options()
         };
         let state = match &self.collector_views {
@@ -151,7 +157,7 @@ impl ServerInputs {
                         previous_plan_match_keys,
                         ..CollectorViewOptions::from(views)
                     };
-                    DataPlane::install(plan.to_owned(), options)
+                    DataPlane::install(plan.to_owned(), options, existing_database)
                 };
                 match settings.storage.views_dir() {
                     // The saved views file changes only after the plan is
@@ -160,49 +166,16 @@ impl ServerInputs {
                     None => start(Vec::new())?,
                 }
             }
-            None => DataPlane::install(plan.to_owned(), options)?,
+            None => DataPlane::install(plan.to_owned(), options, existing_database)?,
         };
         let has = |source: &DataSource| settings.data_sources.contains(source);
-        let mut state = state
+        Ok(state
             .with_ingest_routes(IngestRoutes {
                 prometheus_remote_write: has(&DataSource::PrometheusRemoteWrite {}),
                 victoriametrics_remote_write: has(&DataSource::VictoriaMetricsRemoteWrite {}),
                 otlp: settings.otlp().is_some(),
             })
-            .with_otlp_label_options(self.otlp_label_options.clone());
-        let mut raw_store_timeout = DEFAULT_FORWARD_TIMEOUT;
-        match &settings.query_fallback {
-            Some(
-                QueryFallback::Prometheus {
-                    url,
-                    timeout_seconds,
-                }
-                | QueryFallback::VictoriaMetrics {
-                    url,
-                    timeout_seconds,
-                },
-            ) => {
-                raw_store_timeout = Duration::from_secs(*timeout_seconds);
-                state = state
-                    .with_prometheus_fallback(PrometheusHttpFallback::new(url, raw_store_timeout));
-            }
-            Some(QueryFallback::ClickHouse {
-                url,
-                timeout_seconds,
-                database,
-            }) => {
-                let timeout = Duration::from_secs(*timeout_seconds);
-                state = state.with_clickhouse_fallback(ClickHouseHttpFallback::new(
-                    url, database, timeout,
-                ))?;
-            }
-            None => {}
-        }
-        if let Some(options) = &self.raw_store {
-            tracing::info!(raw_store = %options.url, "forward mode: raw samples and unplanned queries go to the raw store");
-            state = state.with_raw_forward(options.clone(), raw_store_timeout)?;
-        }
-        Ok(state)
+            .with_otlp_label_options(self.otlp_label_options.clone()))
     }
 }
 

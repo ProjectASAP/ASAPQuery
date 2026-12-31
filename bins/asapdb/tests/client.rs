@@ -88,7 +88,6 @@ fn plan_json(dir: &Path) -> String {
 async fn server(plan_json: String) -> (Arc<DataPlane>, String) {
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -96,8 +95,7 @@ async fn server(plan_json: String) -> (Arc<DataPlane>, String) {
         },
         ..EngineOptions::default()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan_json, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan_json, options, None).unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = router(state.clone());

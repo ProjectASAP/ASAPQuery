@@ -81,12 +81,13 @@ fn render(root: &RootSchema, title: &str, group: &SchemaObject, out: &mut String
     let mut nested = String::new();
     let object = group.object.as_ref().expect("a group of settings");
     for (key, schema) in &object.properties {
-        if key == "type" {
-            continue;
-        }
         let Schema::Object(field) = schema else {
             unreachable!("a setting without a type");
         };
+        // The tag of a variant, which the table's title names.
+        if key == "type" && field.enum_values.is_some() {
+            continue;
+        }
         let mut target = resolve(root, schema);
         if let Some(SingleOrVec::Single(item)) =
             target.array.as_ref().and_then(|a| a.items.as_ref())

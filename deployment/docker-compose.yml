@@ -4,13 +4,16 @@
 # change. Run from this directory:
 #
 #   ASAPDB_COMMIT=$(git rev-parse HEAD) docker compose up --build
-#   WORKLOAD=/path/to/workload.json PROMETHEUS_URL=http://prometheus:9090 docker compose up
+#   WORKLOAD=/path/to/workload.json docker compose up
 #   docker compose exec asapdb asapdb status
 #   docker compose down -v
 #
 # WORKLOAD defaults to the planner-layering Example 1 in docs/examples.
-# PROMETHEUS_URL answers the queries the plan does not; the default is a
-# Prometheus on the Docker host.
+# The queries the plan does not answer are refused, unless
+# EXISTING_DATABASE puts AsapDB in front of a database, here a Prometheus on the
+# Docker host that already gets the samples:
+#
+#   EXISTING_DATABASE='{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}' docker compose up
 services:
   asapdb:
     build:
@@ -24,7 +27,7 @@ services:
       - serve
       - --workload=/workload.json
       - --data-dir=/data
-      - "--set=query_fallback={type: prometheus, url: '${PROMETHEUS_URL:-http://host.docker.internal:9090}'}"
+      - "--set=existing_database=${EXISTING_DATABASE:-}"
     ports:
       - "${DATA_PLANE_PORT:-8088}:8088"
     extra_hosts:

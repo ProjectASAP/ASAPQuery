@@ -64,7 +64,7 @@ def main():
     text = f"""### ASAP vs VictoriaMetrics, live
 
 One paced feeder (real time) sends the same samples by Remote Write to three engines, each on its own cpuset:
-**ASAP** (`asapdb serve` without a `query_fallback`, executing ASAPPlanner's plan, planned with `range_evaluation` step {step_s} s, span {span_s // 60} min),
+**ASAP** (`asapdb serve` without an `existing_database`, executing ASAPPlanner's plan, planned with `range_evaluation` step {step_s} s, span {span_s // 60} min),
 **VictoriaMetrics** single-node (no stream aggregation) and **Prometheus 3.5** (exact reference).
 
 Each row is one planned query; the three panels send the same PromQL as `query_range` over the last {span_s // 60} min

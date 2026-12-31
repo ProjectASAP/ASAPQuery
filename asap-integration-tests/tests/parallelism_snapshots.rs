@@ -234,12 +234,12 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
             views: collector_views.clone(),
             ..CollectorViewOptions::default()
         },
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     let log = InstallLog::default();
     let subscriber = tracing_subscriber::registry().with(log.clone());
     let spawned = tracing::subscriber::with_default(subscriber, || {
-        EngineHandle::spawn(serde_json::to_string(plan).unwrap(), options)
+        EngineHandle::spawn(serde_json::to_string(plan).unwrap(), options, false)
     });
     let mut out = String::new();
     let handle = match spawned {

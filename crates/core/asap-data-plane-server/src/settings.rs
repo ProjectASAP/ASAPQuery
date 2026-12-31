@@ -5,15 +5,16 @@
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 use anyhow::Context;
-use asap_ingest_engine::{IngestionOptions, MorselBatching};
+use asap_executor::planner::workload::QueryLanguage;
+use asap_ingest_engine::{IngestionOptions, MorselBatching, RawForwardOptions};
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 
 use crate::engine::{EngineOptions, PrecomputeMode};
 use crate::planning::{read_json, DeploymentInputs};
-use crate::DEFAULT_FORWARD_TIMEOUT;
 
 #[cfg(test)]
 mod reference;
@@ -35,9 +36,7 @@ pub struct Settings {
     /// Where data comes from, one entry per source, each with its `type`.
     /// The server accepts data from these sources only.
     pub data_sources: Vec<DataSource>,
-    /// The database that answers the queries the plan does not answer.
-    /// Without it, they are refused.
-    pub query_fallback: Option<QueryFallback>,
+    pub existing_database: Option<ExistingDatabase>,
     pub ingest: IngestSettings,
     pub storage: StorageSettings,
     pub query: QuerySettings,
@@ -54,7 +53,7 @@ impl Default for Settings {
             planning: PlanningSettings::default(),
             listen: ListenSettings::default(),
             data_sources: vec![DataSource::PrometheusRemoteWrite {}],
-            query_fallback: None,
+            existing_database: None,
             ingest: IngestSettings::default(),
             storage: StorageSettings::default(),
             query: QuerySettings::default(),
@@ -322,56 +321,177 @@ impl FileSource {
     }
 }
 
-/// `query_fallback`: one database, by its `type`.
+/// The database AsapDB sits in front of. It answers the queries the plan
+/// does not answer and, unless it is ClickHouse, the other read requests of
+/// the Prometheus API, such as `/api/v1/labels`. Without one, they are
+/// refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-pub enum QueryFallback {
-    /// A Prometheus server, for PromQL queries.
-    Prometheus {
-        /// The server's base URL.
-        url: String,
-        /// Seconds a forwarded query may take before it fails with 502.
-        #[serde(default = "default_fallback_timeout_seconds")]
-        timeout_seconds: u64,
-    },
-    /// A VictoriaMetrics server, for PromQL queries.
-    VictoriaMetrics {
-        /// The server's base URL.
-        url: String,
-        /// Seconds a forwarded query may take before it fails with 502.
-        #[serde(default = "default_fallback_timeout_seconds")]
-        timeout_seconds: u64,
-    },
-    /// A ClickHouse server, for SQL queries.
-    ClickHouse {
-        /// The base URL of the server's HTTP interface.
-        url: String,
-        /// Seconds a forwarded query may take before it fails with 502.
-        #[serde(default = "default_fallback_timeout_seconds")]
-        timeout_seconds: u64,
-        /// The database forwarded queries run in.
-        #[serde(default = "default_clickhouse_database")]
-        database: String,
-    },
+#[serde(deny_unknown_fields)]
+pub struct ExistingDatabase {
+    /// `prometheus` or `victoriametrics` for PromQL queries, `clickhouse`
+    /// for SQL queries.
+    #[serde(rename = "type")]
+    pub database_type: DatabaseType,
+    /// Its base URL; for ClickHouse, that of its HTTP interface.
+    pub url: String,
+    /// Required. The database your data sources send samples to: `asapdb`,
+    /// which writes them to the existing database, or `existing_database`,
+    /// which sends AsapDB a copy. `asapdb` needs type `victoriametrics`,
+    /// and `prometheus_remote_write` as the only data source.
+    #[serde(default)]
+    pub ingest_through: Option<IngestThrough>,
+    /// Seconds a request sent to it may take before it fails with 502.
+    #[serde(default = "default_existing_database_timeout_seconds")]
+    pub timeout_seconds: u64,
+    /// `clickhouse` only: the database the queries run in, by default
+    /// `default`.
+    #[serde(default)]
+    pub database: Option<String>,
+    /// `ingest_through: asapdb` only: bytes of write requests waiting to be
+    /// written to it beyond which AsapDB answers writes with 503, by default
+    /// 268435456.
+    #[serde(default)]
+    pub write_queue_max_bytes: Option<u64>,
+    /// `ingest_through: asapdb` only: write requests sent to it at once, by
+    /// default 4.
+    #[serde(default)]
+    pub write_concurrency: Option<usize>,
 }
 
-fn default_fallback_timeout_seconds() -> u64 {
-    DEFAULT_FORWARD_TIMEOUT.as_secs()
+/// `existing_database.type`'s values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum DatabaseType {
+    Prometheus,
+    VictoriaMetrics,
+    ClickHouse,
 }
 
-fn default_clickhouse_database() -> String {
-    "default".into()
+/// `existing_database.ingest_through`'s values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IngestThrough {
+    #[serde(rename = "asapdb")]
+    AsapDB,
+    ExistingDatabase,
 }
 
-impl QueryFallback {
-    /// The database's base URL.
-    pub fn url(&self) -> &str {
-        match self {
-            QueryFallback::Prometheus { url, .. }
-            | QueryFallback::VictoriaMetrics { url, .. }
-            | QueryFallback::ClickHouse { url, .. } => url,
+fn default_existing_database_timeout_seconds() -> u64 {
+    // Prometheus's default `--query.timeout`.
+    120
+}
+
+impl ExistingDatabase {
+    /// A database that already gets the samples, with every other setting at
+    /// its default.
+    pub fn new(database_type: DatabaseType, url: impl Into<String>) -> Self {
+        Self {
+            database_type,
+            url: url.into(),
+            ingest_through: Some(IngestThrough::ExistingDatabase),
+            timeout_seconds: default_existing_database_timeout_seconds(),
+            database: None,
+            write_queue_max_bytes: None,
+            write_concurrency: None,
         }
+    }
+
+    pub(crate) fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_seconds)
+    }
+
+    /// How accepted writes reach it; `None` when AsapDB writes nothing to
+    /// it.
+    pub(crate) fn writes(&self) -> Option<RawForwardOptions> {
+        if self.ingest_through != Some(IngestThrough::AsapDB) {
+            return None;
+        }
+        let defaults = RawForwardOptions::new(&self.url);
+        Some(RawForwardOptions {
+            max_queued_bytes: self
+                .write_queue_max_bytes
+                .unwrap_or(defaults.max_queued_bytes),
+            concurrency: self.write_concurrency.unwrap_or(defaults.concurrency),
+            ..defaults
+        })
+    }
+
+    /// Checks that it can answer queries in `language`, those of `queries`
+    /// ("the workload").
+    pub(crate) fn ensure_answers(
+        &self,
+        language: &QueryLanguage,
+        queries: &str,
+    ) -> anyhow::Result<()> {
+        let (answers, answered) = match self.database_type {
+            DatabaseType::Prometheus | DatabaseType::VictoriaMetrics => {
+                ("PromQL", language.reads_time_series())
+            }
+            DatabaseType::ClickHouse => ("SQL", !language.reads_time_series()),
+        };
+        anyhow::ensure!(
+            answered,
+            "existing_database.type: this database answers {answers}, and the queries of \
+             {queries} are in another language"
+        );
+        Ok(())
+    }
+
+    /// Checks its keys against each other and against `data_sources`.
+    fn validate(&self, data_sources: &[DataSource]) -> anyhow::Result<()> {
+        let is_http = self.url.parse::<axum::http::Uri>().is_ok_and(|uri| {
+            matches!(uri.scheme_str(), Some("http" | "https")) && uri.host().is_some()
+        });
+        anyhow::ensure!(
+            is_http,
+            "existing_database.url: {:?} is not an HTTP URL",
+            self.url
+        );
+        anyhow::ensure!(
+            self.database.is_none() || self.database_type == DatabaseType::ClickHouse,
+            "existing_database.database: only type `clickhouse` has it"
+        );
+        match self.ingest_through {
+            None => anyhow::bail!(
+                "existing_database.ingest_through is missing. Set it to\n  \
+                 asapdb             if your data sources send samples to AsapDB, which writes \
+                 them to the existing database\n  \
+                 existing_database  if the existing database already gets the samples and sends \
+                 AsapDB a copy"
+            ),
+            Some(IngestThrough::AsapDB) => {
+                anyhow::ensure!(
+                    self.database_type == DatabaseType::VictoriaMetrics,
+                    "existing_database.ingest_through: `asapdb` is supported only with type \
+                     `victoriametrics`"
+                );
+                anyhow::ensure!(
+                    matches!(data_sources, [DataSource::PrometheusRemoteWrite {}]),
+                    "existing_database.ingest_through: `asapdb` needs `prometheus_remote_write` to \
+                     be the only data source: only its requests are written to the existing \
+                     database"
+                );
+            }
+            Some(IngestThrough::ExistingDatabase) => {
+                for (key, is_set) in [
+                    (
+                        "write_queue_max_bytes",
+                        self.write_queue_max_bytes.is_some(),
+                    ),
+                    ("write_concurrency", self.write_concurrency.is_some()),
+                ] {
+                    anyhow::ensure!(
+                        !is_set,
+                        "existing_database.{key}: needs `ingest_through: asapdb`; AsapDB writes \
+                         nothing to this database"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -774,8 +894,8 @@ impl Settings {
     }
 
     /// Checks what no single key says: that at least one data source is
-    /// listed and none twice, that a file source's keys fit together, and
-    /// that the addresses and URLs are ones.
+    /// listed and none twice, that a file source's keys and the existing
+    /// database's fit together, and that the addresses are ones.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.data_sources.is_empty(),
@@ -796,12 +916,8 @@ impl Settings {
         if let Some(address) = self.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
             listen_address("data_sources, otlp: grpc_listen", address)?;
         }
-        if let Some(fallback) = &self.query_fallback {
-            let url = fallback.url();
-            let is_http = url.parse::<axum::http::Uri>().is_ok_and(|uri| {
-                matches!(uri.scheme_str(), Some("http" | "https")) && uri.host().is_some()
-            });
-            anyhow::ensure!(is_http, "query_fallback.url: {url:?} is not an HTTP URL");
+        if let Some(database) = &self.existing_database {
+            database.validate(&self.data_sources)?;
         }
         Ok(())
     }
@@ -881,7 +997,7 @@ mod tests {
             "data_sources: [{type: prometheus_remote_write, port: 1}]",
             "data_sources: [{type: otlp, port: 1}]",
             "data_sources: [{type: kafka}]",
-            "query_fallback: {type: prometheus, url: 'http://a', database: d}",
+            "existing_database: {type: prometheus, url: 'http://a', databases: d}",
         ] {
             let error = format!("{:#}", read(dir.path(), text).unwrap_err());
             assert!(error.contains("unknown"), "{text}: {error}");
@@ -898,8 +1014,9 @@ mod tests {
             .unwrap()
             .with_overrides(&overrides(&[
                 "threads.ingest=8",
-                "query_fallback={type: clickhouse, url: http://ch:8123}",
-                "query_fallback.database=metrics",
+                "existing_database={type: clickhouse, url: http://ch:8123}",
+                "existing_database.ingest_through=existing_database",
+                "existing_database.database=metrics",
                 "storage.persist_views=false",
                 "planning.cost_inputs=costs.json",
             ]))
@@ -909,11 +1026,10 @@ mod tests {
         assert!(!settings.storage.persist_views);
         assert_eq!(settings.planning.cost_inputs, Some("costs.json".into()));
         assert_eq!(
-            settings.query_fallback,
-            Some(QueryFallback::ClickHouse {
-                url: "http://ch:8123".into(),
-                timeout_seconds: 120,
-                database: "metrics".into(),
+            settings.existing_database,
+            Some(ExistingDatabase {
+                database: Some("metrics".into()),
+                ..ExistingDatabase::new(DatabaseType::ClickHouse, "http://ch:8123")
             })
         );
         for (set, expected) in [
@@ -950,8 +1066,8 @@ mod tests {
             ),
             ("listen.http=not-an-address", "listen.http"),
             (
-                "query_fallback={type: prometheus, url: prometheus}",
-                "query_fallback.url",
+                "existing_database={type: prometheus, url: prometheus}",
+                "existing_database.url",
             ),
         ] {
             let settings = Settings::default()

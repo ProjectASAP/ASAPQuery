@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use asap_data_plane_server::settings::{QueryFallback, Settings};
+use asap_data_plane_server::settings::{ExistingDatabase, Settings};
 use asap_data_plane_server::startup::ServerBuild;
 use asap_data_plane_server::{router, starting_router, DataPlane, StartPhase};
 use asap_ingest_file::FileSource;
@@ -53,8 +53,8 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     let exit_on_signal = runtime.spawn(exit_on_signal(ShutdownSignals::new()?));
     let listeners = runtime.block_on(Listeners::bind(settings))?;
     let refusing = RefusingServer::start(&listeners)?;
-    if let Some(fallback) = &settings.query_fallback {
-        runtime.spawn(warn_unless_it_answers(fallback.clone()));
+    if let Some(database) = &settings.existing_database {
+        runtime.spawn(warn_unless_it_answers(database.clone()));
     }
     let plan = match (&inputs.workload, &inputs.plan) {
         (Some(workload), _) => match workload.saved_plan(server_build())? {
@@ -287,17 +287,17 @@ async fn listen(address: &str) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("listening on {address}"))
 }
 
-/// Warns when `fallback` gives no HTTP answer. The server runs anyway: it
+/// Warns when `database` gives no HTTP answer. The server runs anyway: it
 /// answers the planned queries, and the database may come back.
-async fn warn_unless_it_answers(fallback: QueryFallback) {
+async fn warn_unless_it_answers(database: ExistingDatabase) {
     let request = reqwest::Client::new()
-        .get(fallback.url())
+        .get(&database.url)
         .timeout(Duration::from_secs(5));
     if let Err(error) = request.send().await {
         tracing::warn!(
-            url = fallback.url(),
+            url = database.url,
             %error,
-            "the query_fallback database does not answer; queries the plan does not answer fail until it does"
+            "the existing database does not answer; the requests sent to it fail until it does"
         );
     }
 }

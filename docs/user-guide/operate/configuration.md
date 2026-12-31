@@ -13,9 +13,10 @@ data_sources:
   - type: otlp
     grpc_listen: 0.0.0.0:4317
 
-query_fallback:
+existing_database:
   type: prometheus
   url: http://prometheus:9090
+  ingest_through: existing_database
 
 storage:
   data_dir: /var/lib/asapdb
@@ -46,7 +47,7 @@ changed.
 |---|---|---|
 | `listen.http` | `0.0.0.0:8088` | Another address or port |
 | `data_sources` | `prometheus_remote_write` | Data arrives another way. Only the listed sources are accepted ([Load data](../load-data.md)) |
-| `query_fallback` | none | Drop-in in front of Prometheus, VictoriaMetrics or ClickHouse. Without it, queries the plan does not cover are refused |
+| `existing_database` | none | AsapDB runs in front of Prometheus, VictoriaMetrics or ClickHouse ([Two ways to run](../two-ways-to-run.md)). Without it, queries the plan does not answer are refused |
 | `ingest.allowed_lateness_ms` | `15000` | Senders that deliver samples later than 15 s behind the newest |
 | `ingest.stream_start_ms` | none | The stream starts with the server and its first window must not be skipped |
 | `storage.data_dir` | `asapdb-data` | Keep the server's files on another disk |
@@ -59,9 +60,6 @@ changed.
 
 `asapdb plan` and a server given a workload plan with the `planning`
 settings: the deployment's capabilities, the cost inputs and the SQL tables.
-
-To keep every raw sample in VictoriaMetrics, use the `--raw-store-url` flag
-([Two ways to run](../two-ways-to-run.md)). It has no key in the file.
 
 ## Planning at startup
 
@@ -94,10 +92,12 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `WORKLOAD` | `docs/examples/planner-layering-example1.json` | The workload file the server plans at its first start |
-| `PROMETHEUS_URL` | `http://host.docker.internal:9090` (a Prometheus on the Docker host) | Answers the queries the plan does not |
+| `EXISTING_DATABASE` | none: queries the plan does not answer are refused | The `existing_database` setting on one line |
+| `ASAPDB_COMMIT` | none | The git commit of the build, shown by `asapdb --version` |
 | `DATA_PLANE_PORT` | `8088` | The host port of the server |
 
 ```sh
-WORKLOAD=/path/to/workload.json PROMETHEUS_URL=http://prometheus:9090 \
+ASAPDB_COMMIT=$(git rev-parse HEAD) WORKLOAD=/path/to/workload.json \
+EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
   docker compose -f deployment/docker-compose.yml up --build
 ```

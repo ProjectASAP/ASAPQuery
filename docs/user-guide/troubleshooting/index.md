@@ -29,7 +29,7 @@ Open an issue at <https://github.com/ProjectASAP/AsapDB/issues> with:
 ## FAQ
 
 **The server refuses to start with my plan.** The plan file is damaged
-or of another AsapDB version, or, without a `query_fallback`, it has a query
+or of another AsapDB version, or, without an `existing_database`, it has a query
 the server cannot run. The error says which.
 
 **After a restart, old windows are missing.** Raw samples and open windows

@@ -117,10 +117,6 @@ pub struct EngineOptions {
     /// window, as a slow disk would.
     #[doc(hidden)]
     pub persist_delay_ms: u64,
-    /// Every answer must be computed from the plan: a plan with a query the
-    /// query engine cannot run is refused at install, and the data plane
-    /// never forwards a query to another database (no `query_fallback`).
-    pub no_forward: bool,
     /// The most bytes one ingestion or query run may hold
     /// (`asap_executor::runtime::Limits::max_bytes`).
     pub run_memory_limit_bytes: usize,
@@ -251,7 +247,6 @@ impl Default for EngineOptions {
                 .map_or(1, |cores| (usize::from(cores) / 4).clamp(1, 4)),
             max_persist_backlog_bytes: 256 << 20,
             persist_delay_ms: 0,
-            no_forward: false,
             run_memory_limit_bytes: 4 << 30,
             query_threads: pools.query as usize,
             share_one_evaluation_results: true,
@@ -302,8 +297,13 @@ impl EngineHandle {
 
     /// Starts the engine for the plan file `plan_json`, read, checked and
     /// compiled once, and returns the plan's queries. Fails if the plan is
-    /// invalid or the data plane cannot execute it.
-    pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
+    /// invalid, or the engine cannot run one of its queries and no existing
+    /// database would answer it.
+    pub fn spawn(
+        plan_json: String,
+        options: EngineOptions,
+        has_existing_database: bool,
+    ) -> anyhow::Result<(Self, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();
@@ -336,7 +336,10 @@ impl EngineHandle {
             persisted_views: persisted,
         });
         let precompute = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
-        let query_engine = Arc::new(QueryEngine::new(options.query(), snapshots));
+        let query_engine = Arc::new(QueryEngine::new(
+            options.query(has_existing_database),
+            snapshots,
+        ));
         PlanInstaller::new(
             precompute.clone(),
             query_engine.clone(),
@@ -583,8 +586,9 @@ impl EngineOptions {
         }
     }
 
-    /// The options of the query engine.
-    pub(crate) fn query(&self) -> QueryOptions {
+    /// The options of the query engine, with an existing database beside it
+    /// or not.
+    pub(crate) fn query(&self, has_existing_database: bool) -> QueryOptions {
         QueryOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
             query_time_results_retention_ms: self.query_time_results_retention_ms,
@@ -592,7 +596,7 @@ impl EngineOptions {
             result_cache: self.result_cache,
             result_cache_max_bytes: self.result_cache_max_bytes,
             view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
-            no_forward: self.no_forward,
+            has_existing_database,
             label_pushdown: self.label_pushdown,
         }
     }
@@ -673,7 +677,7 @@ mod query_engine_tests {
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
     ) -> EngineHandle {
         let plan_json = serde_json::to_string(plan).unwrap();
-        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
+        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options(), true).unwrap();
         engine
             .ingest()
             .try_ingest(test_support::samples(30_000, 1.0))
@@ -696,7 +700,7 @@ mod query_engine_tests {
         let unmatched = query_engine.instant("up", 30_000).await;
         assert_eq!(unmatched, Err(NotAnswered::Unmatched));
         assert_eq!(
-            query_engine.fallback(NotAnswered::Unmatched, "up", true),
+            Fallback::new(NotAnswered::Unmatched, "up", true),
             Fallback::Forward { reason: None }
         );
     }
@@ -715,7 +719,7 @@ mod query_engine_tests {
             unreachable!();
         };
         assert_eq!(
-            query_engine.fallback(reason, QUERY, true),
+            Fallback::new(reason, QUERY, true),
             Fallback::Forward { reason: Some(why) }
         );
         let range = query_engine
@@ -753,8 +757,7 @@ mod query_engine_tests {
         let Err(reason @ NotAnswered::EngineError(_)) = outcome else {
             panic!("expected an engine error, got {outcome:?}");
         };
-        let Fallback::Refuse { reason: message } = query_engine.fallback(reason, QUERY, false)
-        else {
+        let Fallback::Refuse { reason: message } = Fallback::new(reason, QUERY, false) else {
             panic!("not refused");
         };
         assert!(
@@ -763,7 +766,7 @@ mod query_engine_tests {
         );
     }
 
-    /// Under `no_forward`, a plan with a query the engine cannot run is
+    /// Without an existing database, a plan with a query the engine cannot run is
     /// refused before the ingest engine starts: its view directory gets no
     /// start marker and no other plan's segment is set aside.
     #[test]
@@ -777,12 +780,11 @@ mod query_engine_tests {
         std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
         std::fs::write(&segment, b"another plan").unwrap();
         let options = super::EngineOptions {
-            no_forward: true,
             view_dir: Some(dir.clone()),
             ..test_support::options()
         };
         let plan_json = serde_json::to_string(&unexecutable_plan()).unwrap();
-        let refused = EngineHandle::spawn(plan_json, options);
+        let refused = EngineHandle::spawn(plan_json, options, false);
         assert!(refused.is_err());
         assert!(!dir.join("started").exists());
         assert_eq!(std::fs::read(&segment).unwrap(), b"another plan");

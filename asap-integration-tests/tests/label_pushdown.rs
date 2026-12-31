@@ -96,10 +96,9 @@ fn data_plane(plan: String, label_pushdown: bool) -> (Router, Arc<DataPlane>) {
         view_dir: None,
         label_pushdown,
         ingest_threads: 4,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
     (router(state.clone()), state)
 }
 

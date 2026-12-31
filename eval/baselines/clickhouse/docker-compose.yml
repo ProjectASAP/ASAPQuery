@@ -1,5 +1,6 @@
 # ClickHouse single server, the system the backend's ClickHouse route
-# (`query_fallback: {type: clickhouse, url: http://localhost:8123}`) forwards to and is
+# (`existing_database: {type: clickhouse, url: http://localhost:8123,
+# ingest_through: existing_database}`) forwards to and is
 # compared with. Ported from ASAPQuery's experiment service template, with the
 # image pinned. It listens on localhost only and keeps its data in a named
 # volume (`down -v` removes it).

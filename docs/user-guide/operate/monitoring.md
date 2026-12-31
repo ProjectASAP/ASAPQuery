@@ -18,8 +18,8 @@ The metrics AsapDB exposes about itself.
   `null` before it has one), `samples_queued`,
   `precompute_backlog`, `ingestion` (samples accepted, duplicate, dropped
   late, dropped future, unrouted, merged late; windows refreshed, failed,
-  skipped) and `raw_forward` (forward
-  mode's state, else `null`).
+  skipped) and `raw_forward` (the writes to the
+  existing database with `ingest_through: asapdb`, else `null`).
 
 ## Ingest, memory and query metrics
 

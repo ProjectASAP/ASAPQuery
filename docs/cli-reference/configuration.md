@@ -10,7 +10,7 @@ and reads the value as YAML:
 ```sh
 asapdb serve --plan plan.json --config asapdb.yaml \
   --set threads.ingest=8 \
-  --set 'query_fallback={type: prometheus, url: http://prometheus:9090}'
+  --set 'existing_database={type: prometheus, url: http://prometheus:9090, ingest_through: existing_database}'
 ```
 
 [Configuration](../user-guide/operate/configuration.md) explains which

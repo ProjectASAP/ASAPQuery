@@ -14,6 +14,7 @@ export VICTORIAMETRICS_VERSION=v1.156.0
 export PRECOMPUTE_THREADS=${PRECOMPUTE_THREADS:-12}
 export FEEDER_VALUES=${FEEDER_VALUES:-zipf} ZIPF_S=${ZIPF_S:-1.1} ZIPF_N=${ZIPF_N:-1000000}
 export FEEDER_BIN=$BIN_DIR/paced_feeder_realistic
+[ -x "$FEEDER_BIN" ] || { echo "missing $FEEDER_BIN (scripts/build.sh installs it)"; exit 2; }
 export ARMS=${ARMS:-victoriametrics,asap} CONCURRENT=0 QUERY_DELAY_S=6 KEEP_VM_DATA=1 ARM_CORES=12 \
        QUERY_PHASE_S=${QUERY_PHASE_S:-600} MONITORING=none PROFILE=0
 export RUN_TAG=$tag SERIES=$series MODES=$modes WORKLOADS=$workloads

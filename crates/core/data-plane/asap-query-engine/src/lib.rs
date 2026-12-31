@@ -69,6 +69,8 @@ pub(crate) use engine::ExecutorQueryEngine;
 // (the query adapters' routes and asap-data-plane-server).
 pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
 pub use engine::QueryOptions;
+// The language of a plan file's query texts, which the file does not name.
+pub use sql_window::is_sql;
 // Why the engine did not answer: in `NotAnswered`, which the Prometheus
 // routes build from a `QueryRunError`.
 pub use answer::QueryEngineError;

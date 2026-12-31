@@ -111,7 +111,8 @@ case $MONITORING in
 esac
 log "monitoring: $MONITORING (Grafana http://127.0.0.1:${GRAFANA_PORT:-13000}/d/asap-vs-vm)"
 
-# 3. Each workload: prepare, run, report.
+# 3. Each workload: prepare, run, report. A failed one does not stop the others.
+FAILED=0
 cd "$BASE/harness"
 for SERIES_N in $SERIES; do
 LABEL0=$(( SERIES_N / 200 ))
@@ -126,7 +127,7 @@ for w in $WORKLOADS; do
   log "prepare $w ($SERIES_N series)"
   skip_plan=(); [[ ",$ARMS," == *",asap,"* ]] || skip_plan=(--skip-plan)
   python3 prepare.py --set "$set_name" --workload "$workload" --label0 "$LABEL0" --out "$P" "${skip_plan[@]}" "${range_arg[@]}" \
-    > "$R.prepare.log" 2>&1 || { log "prepare failed for $w: see $R.prepare.log"; continue; }
+    > "$R.prepare.log" 2>&1 || { log "prepare failed for $w: see $R.prepare.log"; FAILED=1; continue; }
   if [[ ",$ARMS," == *",asap,"* ]] && [ ! -f "$P/backend/plan.json" ]; then
     log "no joint plan for $w (see $P/backend/plan_joint_summary.json); skipping"; continue
   fi
@@ -139,7 +140,7 @@ for w in $WORKLOADS; do
   run_from_ms=$(( $(date +%s) * 1000 ))
   python3 run.py --prep "$P" --out "$R" --arms "$ARMS" --query-phase-s "$QUERY_PHASE_S" "${conc[@]}" \
     --arm-cores "$ARM_CORES" ${ARM_CPUS:+--arm-cpus "$ARM_CPUS"} \
-    --metrics-port "$HARNESS_METRICS_PORT" --metrics-linger-s 15 > "$R.log" 2>&1 || log "run.py failed: see $R.log"
+    --metrics-port "$HARNESS_METRICS_PORT" --metrics-linger-s 15 > "$R.log" 2>&1 || { log "run.py failed: see $R.log"; FAILED=1; }
   [ "$PROFILE" = 1 ] && { kill "$PROFILER" 2>/dev/null || true; }
   if [[ ",$ARMS," == *",asap,"* && ",$ARMS," == *",victoriametrics,"* ]]; then
     # Ground truth from VictoriaMetrics: its answers, and for rate/increase its
@@ -167,4 +168,5 @@ for w in $WORKLOADS; do
 done
 done
 done
+[ "$FAILED" = 0 ] || { log "VM_DEMO_FAILED: at least one workload did not run"; exit 1; }
 log VM_DEMO_DONE

@@ -605,7 +605,7 @@ query worker in flight, so a long range neither floods the queue nor
 starves instant queries, and answered as a Prometheus matrix. The first
 step that is not answered, or the client going away, drops the remaining
 steps unrun; the query is then not answered (forwarded with the reason, or
-refused without a `query_fallback`). Steps are measured as
+refused without an `existing_database`). Steps are measured as
 `phase="query_range_step"` and the request as
 `asap_range_query_latency_seconds`, apart from instant queries. Each step is an ordinary
 evaluation at its time, so `OneEvaluation` sharing applies per step. The
@@ -706,7 +706,7 @@ and then queues its rows for a pool of `threads.persist` threads
 and sync. Refresh group `g` goes to thread `g % n`, so each file has
 exactly one writer and its records stay in window order. The committer
 never waits for the disk (see [tiered view storage](tiered-view-storage.md));
-windows queued past `storage.max_persist_backlog_bytes` (default 256 MiB) are
+windows queued past 256 MiB are
 counted (`asap_view_persist_over_bound_total`; the queue is
 `asap_persist_backlog_bytes`, `asap_persist_backlog_windows`). An event-time barrier answers
 once the windows before it are written, without the committer
@@ -830,7 +830,7 @@ senders.
 
 | Arm | What runs | Notes |
 | --- | --- | --- |
-| ASAP | `asapdb serve` without a `query_fallback`, executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
+| ASAP | `asapdb serve` without an `existing_database`, executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
 | VictoriaMetrics | single-node, pinned release, no `-streamAggr.config`, default caches on | Flags recorded in the report |
 | Prometheus 3.5 | exact reference | Accuracy only. MetricsQL `rate`/`increase` do not extrapolate, so VictoriaMetrics' difference from Prometheus is recorded but not counted as error |
 

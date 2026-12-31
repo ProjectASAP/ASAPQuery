@@ -29,10 +29,8 @@ fn plan_json() -> String {
 /// A data plane with two series of `data` sampled every second for 60 s,
 /// every window closed.
 async fn data_plane() -> Router {
-    let options = common::no_forward_options();
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let options = common::test_options();
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     let app = router(state);
     let timeseries = ["a", "b"]
         .iter()
@@ -108,7 +106,7 @@ async fn a_planned_range_query_answers_as_its_steps_do() {
     }
 }
 
-/// With `no_forward`, an unplanned range query is refused with the
+/// Without an existing database, an unplanned range query is refused with the
 /// reason, as an instant one is.
 #[tokio::test]
 async fn refuses_an_unplanned_range_query() {
@@ -127,10 +125,8 @@ async fn refuses_an_unplanned_range_query() {
 /// query's, not as instant queries.
 #[tokio::test(flavor = "multi_thread")]
 async fn range_steps_are_measured_apart_from_instant_queries() {
-    let options = common::no_forward_options();
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let options = common::test_options();
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     let app = router(state.clone());
     let (status, _, body) = common::get(
         &app,
@@ -190,7 +186,6 @@ async fn a_refreshed_range_reads_its_older_steps_from_the_result_cache() {
     let start = || {
         let options = EngineOptions {
             clock: WallClock::stopped(),
-            no_forward: true,
             ingestion: IngestionOptions {
                 allowed_lateness_ms: 0,
                 stream_start_ms: Some(0),
@@ -201,7 +196,7 @@ async fn a_refreshed_range_reads_its_older_steps_from_the_result_cache() {
             ..EngineOptions::default()
         };
         router(Arc::new(
-            DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
+            DataPlane::install(plan.clone(), options, None).unwrap(),
         ))
     };
     // Each second's samples of jobs a (value s) and b (value 2 s), then a

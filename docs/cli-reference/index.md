@@ -279,7 +279,7 @@ Sends one query to a running server and prints its answer. PromQL goes to
 (a range query); SQL goes to `/clickhouse/query`. The answer prints as a
 table, a column per label then `time` and `value` (`(no series)` when
 there is none), or with `--format json` as the server's response body.
-Who answered goes to standard error: the plan, the `query_fallback`
+Who answered goes to standard error: the plan, the existing
 database, or nobody when the server refused the query. It exits with code 1,
 and the server's reason, when the query fails.
 

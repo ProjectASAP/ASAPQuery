@@ -22,7 +22,7 @@ from pathlib import Path
 
 DEMO_ARMS = ("asap", "asapquery", "victoriametrics", "vmcluster", "prometheus")
 ARM_TITLES = {
-    "asap": "ASAP data plane (ASAPPlanner plan, no query_fallback)",
+    "asap": "ASAP data plane (ASAPPlanner plan, no existing_database)",
     "asapquery": "ASAPQuery query_engine_rust (its own planner's plan, forwards to its own VictoriaMetrics)",
     "victoriametrics": "VictoriaMetrics single-node (no stream aggregation)",
     "vmcluster": "VictoriaMetrics cluster (vmstorage, vmselect, vminsert; same total budget)",

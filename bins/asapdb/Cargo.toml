@@ -17,8 +17,6 @@ asap-data-plane-server.workspace = true
 # `serve`: the file and OTLP over gRPC data sources.
 asap-ingest-file.workspace = true
 asap-ingest-otlp.workspace = true
-# `--raw-store-url` (`RawForwardOptions`).
-asap-ingest-engine.workspace = true
 axum.workspace = true
 # `plan` writes the collector-views file the server reads
 # (`CollectorViewsFile::new`).
@@ -35,6 +33,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+asap-ingest-engine.workspace = true
 # `test-support`: the startup reads `ASAP_TEST_PERSIST_DELAY_MS`, which
 # `tests/graceful_shutdown.rs` sets for the server it runs.
 asap-data-plane-server = { workspace = true, features = ["test-support"] }

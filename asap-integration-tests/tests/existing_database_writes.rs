@@ -1,11 +1,10 @@
-//! Forward mode (`--raw-store-url`, docs/design/demo-plan.md §10.1, tests
-//! F1–F8): accepted Remote Write bodies are delivered unchanged to a raw
-//! store (VictoriaMetrics in the demo, a recording mock here); queries the
-//! plan does not answer, and any other path, are proxied to it with
-//! `x-asap-execution: forwarded`; a full forward queue refuses writes with
-//! 503 before the engine sees them, so retries duplicate nothing; failed
-//! deliveries are retried until the raw store takes them. Off, the data
-//! plane behaves as before.
+//! `existing_database.ingest_through: asapdb`: accepted Remote Write bodies
+//! are delivered unchanged to the existing database (a recording mock here);
+//! queries the plan does not answer, and the other read requests of the
+//! Prometheus API, are proxied to it with `x-asap-execution: forwarded`; a
+//! full queue refuses writes with 503 before the engine sees them, so
+//! retries duplicate nothing; failed deliveries are retried until the
+//! database takes them. Without an existing database, nothing is.
 
 mod common;
 
@@ -14,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
-use asap_data_plane_server::{router, DataPlane, DEFAULT_FORWARD_TIMEOUT};
-use asap_ingest_engine::RawForwardOptions;
+use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase, IngestThrough};
+use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
@@ -68,21 +67,14 @@ fn options() -> EngineOptions {
     }
 }
 
-/// A data plane; with `raw_store`, in forward mode to it.
-fn data_plane(raw_store: Option<RawForwardOptions>) -> (Router, Arc<DataPlane>) {
-    let state =
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options()).unwrap();
-    let state = match raw_store {
-        Some(options) => state
-            .with_raw_forward(options, DEFAULT_FORWARD_TIMEOUT)
-            .unwrap(),
-        None => state,
-    };
+/// A data plane, in front of `existing_database` if there is one.
+fn data_plane(existing_database: Option<ExistingDatabase>) -> (Router, Arc<DataPlane>) {
+    let state = DataPlane::install(plan_json(), options(), existing_database.as_ref()).unwrap();
     let state = Arc::new(state);
     (router(state.clone()), state)
 }
 
-/// What the mock raw store does with a Remote Write body.
+/// What the mock existing database does with a Remote Write body.
 #[derive(Clone, Copy, Debug)]
 enum Answer {
     Accept,
@@ -92,7 +84,7 @@ enum Answer {
     Hang,
 }
 
-/// A raw store that records what it gets.
+/// A existing database that records what it gets.
 struct Mock {
     answer: Mutex<Answer>,
     release: Notify,
@@ -142,11 +134,11 @@ async fn mock_read(
 ) -> impl IntoResponse {
     mock.reads.lock().unwrap().push(uri.to_string());
     axum::Json(
-        json!({"status": "success", "data": {"answered_by": "raw store", "path": uri.path()}}),
+        json!({"status": "success", "data": {"answered_by": "existing database", "path": uri.path()}}),
     )
 }
 
-/// Serves a mock raw store on `listener`.
+/// Serves a mock existing database on `listener`.
 fn serve_mock(listener: tokio::net::TcpListener, answer: Answer) -> Arc<Mock> {
     let mock = Arc::new(Mock {
         answer: Mutex::new(answer),
@@ -169,11 +161,12 @@ async fn mock(answer: Answer) -> (Arc<Mock>, String) {
     (serve_mock(listener, answer), url)
 }
 
-/// Forward options for `url` with a short retry path for tests.
-fn forward_to(url: &str) -> RawForwardOptions {
-    let mut options = RawForwardOptions::new(url);
-    options.timeout = Duration::from_secs(5);
-    options
+/// The existing database at `url`, which AsapDB writes to.
+fn forward_to(url: &str) -> ExistingDatabase {
+    ExistingDatabase {
+        ingest_through: Some(IngestThrough::AsapDB),
+        ..ExistingDatabase::new(DatabaseType::VictoriaMetrics, url)
+    }
 }
 
 /// The Remote Write body of series `0..8` at `seconds`.
@@ -253,7 +246,7 @@ async fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 /// Waits until the forwarder has finished with every body it took. The raw
 /// store has a body before the forwarder has read the answer, so a test that
-/// reads the forwarder's counters waits for this, not for the raw store.
+/// reads the forwarder's counters waits for this, not for the existing database.
 /// `queued_requests` is the last counter a delivery changes.
 async fn wait_for_empty_queue(state: &DataPlane) {
     let forwarder = state.raw_forward.as_ref().unwrap();
@@ -270,10 +263,10 @@ fn planned_query_uri(time_s: i64) -> String {
     )
 }
 
-/// F1. Off: no other path is served (404), writes and planned queries are
-/// as before, and no forward counter exists.
+/// Without an existing database, no other path is served (404) and no
+/// forward counter exists.
 #[tokio::test(flavor = "multi_thread")]
-async fn off_behaves_as_before() {
+async fn without_an_existing_database_nothing_is_forwarded() {
     let (app, state) = data_plane(None);
     assert_eq!(write(&app, body(1..=40)).await, StatusCode::NO_CONTENT);
     barrier(&app, 40_000).await;
@@ -287,11 +280,11 @@ async fn off_behaves_as_before() {
     assert!(!String::from_utf8_lossy(&metrics).contains("asap_raw_forward"));
 }
 
-/// F2. Every accepted Remote Write body reaches the raw store byte for byte
+/// Every accepted Remote Write body reaches the existing database byte for byte
 /// (snappy-encoded), and the data plane answers as it does with forwarding
 /// off.
 #[tokio::test(flavor = "multi_thread")]
-async fn accepted_writes_reach_the_raw_store_unchanged() {
+async fn accepted_writes_reach_the_existing_database_unchanged() {
     let (raw, url) = mock(Answer::Accept).await;
     let (app, state) = data_plane(Some(forward_to(&url)));
     let (off, _) = data_plane(None);
@@ -329,11 +322,11 @@ async fn accepted_writes_reach_the_raw_store_unchanged() {
     assert_eq!(status["queued_bytes"], 0);
 }
 
-/// F3. Planned queries are answered by the plan (`plan`); unplanned queries
-/// and every other path are proxied to the raw store (`forwarded`), with
+/// Planned queries are answered by the plan (`plan`); unplanned queries
+/// and the other read requests are proxied to the existing database (`forwarded`), with
 /// their query string.
 #[tokio::test(flavor = "multi_thread")]
-async fn unplanned_queries_and_other_paths_are_proxied() {
+async fn unplanned_queries_and_other_reads_are_proxied() {
     let (raw, url) = mock(Answer::Accept).await;
     let (app, _) = data_plane(Some(forward_to(&url)));
     assert_eq!(write(&app, body(1..=40)).await, StatusCode::NO_CONTENT);
@@ -353,7 +346,7 @@ async fn unplanned_queries_and_other_paths_are_proxied() {
         let (status, headers, answer) = get(&app, uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(headers[EXECUTION_HEADER], "forwarded", "{uri}");
-        assert_eq!(answer["data"]["answered_by"], "raw store", "{uri}");
+        assert_eq!(answer["data"]["answered_by"], "existing database", "{uri}");
     }
     let reads = raw.reads.lock().unwrap().clone();
     assert!(
@@ -366,7 +359,7 @@ async fn unplanned_queries_and_other_paths_are_proxied() {
     );
 }
 
-/// F4. A delivery the raw store refuses with 503 or 429 is retried until it
+/// A delivery the existing database refuses with 503 or 429 is retried until it
 /// is accepted, once.
 #[tokio::test(flavor = "multi_thread")]
 async fn refused_deliveries_are_retried_until_accepted() {
@@ -386,12 +379,12 @@ async fn refused_deliveries_are_retried_until_accepted() {
     }
 }
 
-/// F5. While the raw store is down, accepted bodies wait in the queue and
+/// While the existing database is down, accepted bodies wait in the queue and
 /// are delivered once it is up.
 #[tokio::test(flavor = "multi_thread")]
-async fn bodies_wait_for_a_raw_store_that_is_down() {
+async fn bodies_wait_for_a_existing_database_that_is_down() {
     // Bound but not listening: connections are refused, and no other process
-    // can take the port before the raw store is up.
+    // can take the port before the existing database is up.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let address = socket.local_addr().unwrap();
@@ -410,17 +403,17 @@ async fn bodies_wait_for_a_raw_store_that_is_down() {
     assert_eq!(forwarder.status()["queued_bytes"], 0);
 }
 
-/// F6. Backpressure: with the queue full (the raw store holds every request),
+/// Backpressure: with the queue full (the existing database holds every request),
 /// a write is refused with 503 before the engine sees it; after the raw
 /// store answers again, the retried write is accepted, and each store has
 /// every sample exactly once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_queue_refuses_writes_without_duplicates() {
     let (raw, url) = mock(Answer::Hang).await;
-    let mut options = forward_to(&url);
-    options.max_queued_bytes = 1;
-    options.concurrency = 1;
-    let (app, state) = data_plane(Some(options));
+    let mut database = forward_to(&url);
+    database.write_queue_max_bytes = Some(1);
+    database.write_concurrency = Some(1);
+    let (app, state) = data_plane(Some(database));
     let (first, second) = (body(1..=10), body(11..=20));
     assert_eq!(write(&app, first.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(
@@ -461,14 +454,14 @@ async fn a_full_queue_refuses_writes_without_duplicates() {
     );
 }
 
-/// F7. A body the raw store rejects for good (400) is dropped and counted,
+/// A body the existing database rejects for good (400) is dropped and counted,
 /// and later bodies are still delivered.
 #[tokio::test(flavor = "multi_thread")]
 async fn rejected_bodies_are_dropped_and_counted() {
     let (raw, url) = mock(Answer::Fail(StatusCode::BAD_REQUEST, 1)).await;
-    let mut options = forward_to(&url);
-    options.concurrency = 1;
-    let (app, state) = data_plane(Some(options));
+    let mut database = forward_to(&url);
+    database.write_concurrency = Some(1);
+    let (app, state) = data_plane(Some(database));
     assert_eq!(write(&app, body(1..=10)).await, StatusCode::NO_CONTENT);
     let forwarder = state.raw_forward.as_ref().unwrap();
     wait_for("the first body dropped", || {
@@ -498,39 +491,14 @@ async fn rejected_bodies_are_dropped_and_counted() {
     );
 }
 
-/// F8. Forward mode proxies unplanned queries, which `no_forward` refuses:
-/// the two cannot be combined.
-#[tokio::test(flavor = "multi_thread")]
-async fn forward_mode_refuses_no_forward() {
-    let state = DataPlane::with_options(
-        plan_json(),
-        "http://127.0.0.1:1".into(),
-        EngineOptions {
-            no_forward: true,
-            ..options()
-        },
-    )
-    .unwrap();
-    let error =
-        match state.with_raw_forward(forward_to("http://127.0.0.1:1"), DEFAULT_FORWARD_TIMEOUT) {
-            Ok(_) => panic!("forward mode accepted no_forward"),
-            Err(error) => error.to_string(),
-        };
-    assert!(error.contains("no_forward"), "{error}");
-}
-
 /// A body holding a sample that breaks its metric's declared sign is
-/// answered 400, and the raw store still gets the whole body, the refused
+/// answered 400, and the existing database still gets the whole body, the refused
 /// sample too: it assumes no sign, and the sender does not retry a 400, so
 /// dropping the body would lose its other samples.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_body_with_a_refused_sample_reaches_the_raw_store_whole() {
+async fn a_body_with_a_refused_sample_reaches_the_existing_database_whole() {
     let (raw, url) = mock(Answer::Accept).await;
-    let state = DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options())
-        .unwrap()
-        .with_raw_forward(forward_to(&url), DEFAULT_FORWARD_TIMEOUT)
-        .unwrap();
-    let app = router(Arc::new(state));
+    let (app, _state) = data_plane(Some(forward_to(&url)));
     let sent = encode(&WriteRequest {
         timeseries: vec![TimeSeries {
             labels: vec![Label {

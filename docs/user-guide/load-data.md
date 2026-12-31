@@ -38,8 +38,8 @@ data_sources:
     grpc_listen: 0.0.0.0:4317
 ```
 
-With `--raw-store-url` (forward mode), `prometheus_remote_write` must be the
-only source.
+With `existing_database` and `ingest_through: asapdb`, `prometheus_remote_write`
+must be the only source ([Two ways to run](two-ways-to-run.md#samples-go-through-asapdb)).
 
 ### OTLP labels
 

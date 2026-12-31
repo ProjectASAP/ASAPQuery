@@ -38,10 +38,9 @@ pub struct QueryOptions {
     /// How much longer than the plan's retention views are kept, which
     /// bounds how far back the result cache keeps answers.
     pub view_retention_margin_ms: u64,
-    /// Every answer must come from the plan (no `query_fallback`): a plan with a
-    /// query the engine cannot run is refused at install, and a query the
-    /// plan does not answer is refused, not forwarded.
-    pub no_forward: bool,
+    /// Another database answers what this engine does not. Without one, a
+    /// plan with a query the engine cannot run is refused at install.
+    pub has_existing_database: bool,
     /// Raw reads return only the series a `Scan`'s label predicates
     /// select; `false` reads every series in the time range (for
     /// comparison).
@@ -76,8 +75,9 @@ impl ExecutorQueryEngine {
     }
 
     /// `plan`'s queries compiled, one run per task of its parallelism
-    /// plan; refused when the tasks disagree with the DAG, and under
-    /// `no_forward` when the engine cannot run one; nothing started.
+    /// plan; refused when the tasks disagree with the DAG, and when
+    /// the engine cannot run one and no other database would answer it;
+    /// nothing started.
     fn compile(&self, plan: &InstalledPlan) -> anyhow::Result<CompiledQueries> {
         let options = &self.options;
         let views = plan.plan.materialized_views()?;
@@ -107,13 +107,13 @@ impl ExecutorQueryEngine {
             "query-time OneEvaluation nodes shared across queries"
         );
         let unexecutable = compiled.unexecutable();
-        if options.no_forward && !unexecutable.is_empty() {
+        if !options.has_existing_database && !unexecutable.is_empty() {
             let reasons: Vec<String> = unexecutable
                 .iter()
                 .map(|(query, reason)| format!("{query:?}: {reason}"))
                 .collect();
             anyhow::bail!(
-                "without a query_fallback, a plan with queries the data plane cannot run is refused: {}",
+                "without an existing database, a plan with queries the data plane cannot run is refused: {}",
                 reasons.join("; ")
             );
         }
@@ -187,8 +187,8 @@ impl ExecutorQueryEngine {
     }
 
     /// Whether [`Self::install`] would take `plan`, without starting
-    /// anything: no plan installed yet, and its queries compile (and, under
-    /// `no_forward`, the engine can run every one).
+    /// anything: no plan installed yet, and its queries compile
+    /// (and, without an existing database, the engine can run every one).
     pub(crate) fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
         self.refuse_a_second_plan()?;
         self.compile(plan)
@@ -281,7 +281,7 @@ mod tests {
             result_cache: true,
             result_cache_max_bytes: 1 << 20,
             view_retention_margin_ms: 60_000,
-            no_forward: false,
+            has_existing_database: true,
             label_pushdown: true,
         };
         let engine = ExecutorQueryEngine::new(
@@ -366,7 +366,7 @@ mod tests {
             result_cache: false,
             result_cache_max_bytes: 0,
             view_retention_margin_ms: 0,
-            no_forward: false,
+            has_existing_database: true,
             label_pushdown: true,
         };
         ExecutorQueryEngine::new(

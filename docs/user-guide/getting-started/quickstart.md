@@ -24,8 +24,12 @@ It lands in `target/release/`. Or run it with Docker, which serves Example 1
 on port 8088, and skip to [Send sample data](#send-sample-data):
 
 ```sh
-docker compose -f deployment/docker-compose.yml up --build
+ASAPDB_COMMIT=$(git rev-parse HEAD) docker compose -f deployment/docker-compose.yml up --build
 ```
+
+The container runs standalone, like the server below: it refuses queries that
+are not in the workload. To have your own database answer them, see
+[Drop-in quickstart](drop-in-quickstart.md#with-docker).
 
 ## Apply the example workload
 
@@ -68,7 +72,7 @@ target/release/asapdb query \
 ```
 
 `answered by: the plan` says the plan answered it. A query the plan does not
-cover is refused, since no database is set to answer it. The first
+cover is refused, since no existing database is set to answer it. The first
 window each refresh group sees is skipped (it may have started before the
 server), and a window closes `ingest.allowed_lateness_ms` (15 s) after a later
 sample passes its end, so the first answers arrive at least one window

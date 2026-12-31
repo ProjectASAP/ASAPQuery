@@ -1,16 +1,16 @@
-//! Forward mode (`--raw-store-url`, docs/design/demo-plan.md §10.1): every
-//! Remote Write request the data plane accepts is also delivered, unchanged,
-//! to a raw store (a VictoriaMetrics single-node), so queries the plan does
-//! not answer can be proxied to it.
+//! `existing_database.ingest_through: asapdb`: every Remote Write request the
+//! data plane accepts is also delivered, unchanged, to the existing database
+//! (a VictoriaMetrics single-node), which answers the queries the plan does
+//! not.
 //!
 //! A request is acknowledged (204) only once the engine has admitted its
-//! samples and its body is queued for the raw store. The queue is bounded in
+//! samples and its body is queued for the existing database. The queue is bounded in
 //! bytes (bodies in flight included); when it is full the request is refused
 //! with 503 before the engine sees it, so a sender's retry never duplicates
-//! samples in either store. Queued bodies are delivered by a few workers on
-//! their own thread and retried until the raw store accepts them (2xx), with
+//! samples in either database. Queued bodies are delivered by a few workers on
+//! their own thread and retried until the existing database accepts them (2xx), with
 //! an exponential backoff on 429, 5xx, timeouts and connection errors. Any
-//! other answer (a 4xx: the raw store will never accept that body) drops the
+//! other answer (a 4xx: the existing database will never accept that body) drops the
 //! body and counts it. The queue is in memory: a crash loses at most the
 //! bytes queued.
 
@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 /// How raw samples are forwarded.
 #[derive(Debug, Clone)]
 pub struct RawForwardOptions {
-    /// Base URL of the raw store; bodies go to `{url}/api/v1/write`.
+    /// Base URL of the existing database; bodies go to `{url}/api/v1/write`.
     pub url: String,
     /// Bytes of request bodies queued or in flight beyond which writes are
     /// refused with 503.
@@ -69,7 +69,7 @@ struct Shared {
     closed: AtomicBool,
 }
 
-/// Delivers accepted Remote Write bodies to the raw store.
+/// Delivers accepted Remote Write bodies to the existing database.
 pub struct RawForwarder {
     shared: Arc<Shared>,
 }
@@ -176,7 +176,7 @@ impl RawForwarder {
         }
     }
 
-    /// The raw store's base URL.
+    /// The existing database's base URL.
     pub fn url(&self) -> &str {
         &self.shared.options.url
     }
@@ -202,17 +202,17 @@ impl RawForwarder {
         let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_queued_bytes Remote Write bytes queued or in flight to the raw store.\n# TYPE asap_raw_forward_queued_bytes gauge\nasap_raw_forward_queued_bytes {}",
+            "# HELP asap_raw_forward_queued_bytes Remote Write bytes queued or in flight to the existing database.\n# TYPE asap_raw_forward_queued_bytes gauge\nasap_raw_forward_queued_bytes {}",
             load(&c.queued_bytes)
         );
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_queued_requests Remote Write requests queued or in flight to the raw store.\n# TYPE asap_raw_forward_queued_requests gauge\nasap_raw_forward_queued_requests {}",
+            "# HELP asap_raw_forward_queued_requests Remote Write requests queued or in flight to the existing database.\n# TYPE asap_raw_forward_queued_requests gauge\nasap_raw_forward_queued_requests {}",
             load(&c.queued_requests)
         );
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_requests_total Remote Write requests forwarded to the raw store, by outcome.\n# TYPE asap_raw_forward_requests_total counter"
+            "# HELP asap_raw_forward_requests_total Remote Write requests forwarded to the existing database, by outcome.\n# TYPE asap_raw_forward_requests_total counter"
         );
         for (outcome, value) in [
             ("delivered", load(&c.delivered)),
@@ -226,12 +226,12 @@ impl RawForwarder {
         for (name, help, value) in [
             (
                 "asap_raw_forward_retries_total",
-                "Delivery attempts to the raw store that failed and were retried.",
+                "Delivery attempts to the existing database that failed and were retried.",
                 load(&c.retried),
             ),
             (
                 "asap_raw_forward_delivered_bytes_total",
-                "Remote Write bytes the raw store accepted.",
+                "Remote Write bytes the existing database accepted.",
                 load(&c.delivered_bytes),
             ),
             (
@@ -257,7 +257,7 @@ impl Drop for RawForwarder {
 }
 
 /// One delivery worker: takes the oldest queued body and delivers it,
-/// retrying until the raw store accepts or rejects it.
+/// retrying until the existing database accepts or rejects it.
 async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
     let url = format!("{}/api/v1/write", shared.options.url);
     loop {
@@ -305,12 +305,12 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                     true
                 }
                 Ok(response) => {
-                    tracing::warn!(status = %response.status(), "raw store rejected a Remote Write body; dropped");
+                    tracing::warn!(status = %response.status(), "the existing database rejected a Remote Write body; dropped");
                     shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                     false
                 }
                 Err(error) => {
-                    tracing::debug!(%error, "raw store unreachable; retrying");
+                    tracing::debug!(%error, "existing database unreachable; retrying");
                     true
                 }
             };

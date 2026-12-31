@@ -145,16 +145,10 @@ async fn wider_levels_and_covers_answer_after_one_pass_closes_every_window() {
     );
     let options = EngineOptions {
         precompute_threads: 4,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let timeseries = (0..SERIES)
         .map(|i| TimeSeries {
@@ -216,16 +210,10 @@ async fn a_late_sample_reaches_the_wider_levels_built_from_its_window() {
     let plan = plan();
     let options = EngineOptions {
         precompute_threads: 4,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let write = |late: bool| {
         let timeseries: Vec<TimeSeries> = (0..SERIES)
@@ -296,16 +284,10 @@ async fn queries_answer_from_the_samples_there_are_before_their_window_fills() {
     let plan = plan();
     let options = EngineOptions {
         precompute_threads: 4,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let timeseries = (0..SERIES)
         .map(|i| TimeSeries {
@@ -423,13 +405,13 @@ async fn a_late_counter_sample_reaches_the_wide_level_past_the_narrow_retention(
     };
     let data_plane = || {
         let state = Arc::new(
-            DataPlane::with_options(
+            DataPlane::install(
                 serde_json::to_string(&plan).unwrap(),
-                "http://127.0.0.1:1".into(),
                 EngineOptions {
                     precompute_threads: 4,
-                    ..common::no_forward_options()
+                    ..common::test_options()
                 },
+                None,
             )
             .unwrap(),
         );

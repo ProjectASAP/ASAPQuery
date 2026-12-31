@@ -133,7 +133,6 @@ async fn main() {
                 .unwrap_or(IngestionOptions::default().allowed_lateness_ms),
             ..IngestionOptions::default()
         },
-        no_forward: true,
         precompute_threads: std::env::var("PRECOMPUTE_THREADS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -151,14 +150,8 @@ async fn main() {
     println!(
         "{series} series per metric, {minutes} min, cache budget {budget:?}, cold page cache {cold}"
     );
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let labels: Vec<Vec<Label>> = metrics
         .iter()

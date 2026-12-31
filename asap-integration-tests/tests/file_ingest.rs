@@ -66,17 +66,17 @@ fn timeseries() -> Vec<TimeSeries> {
 }
 
 fn data_plane() -> (Arc<DataPlane>, Router) {
-    data_plane_with(common::no_forward_options())
+    data_plane_with(common::test_options())
 }
 
 fn data_plane_with(
     options: asap_data_plane_server::engine::EngineOptions,
 ) -> (Arc<DataPlane>, Router) {
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             common::one_query_plan_json(QUERY, SERIES, json!({})),
-            "http://127.0.0.1:1".into(),
             options,
+            None,
         )
         .unwrap(),
     );
@@ -320,7 +320,7 @@ async fn busy_batches_are_retried() {
     let file = csv_file("busy.csv");
     let mut source = csv_source(&file);
     source.batch_size = 4;
-    let mut options = common::no_forward_options();
+    let mut options = common::test_options();
     options.max_queued_samples = 1;
     let (state, app) = data_plane_with(options);
     ingest_file(state.engine.ingest().clone(), source, true)

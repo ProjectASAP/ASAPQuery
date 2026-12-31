@@ -1,5 +1,5 @@
-//! The client of a Prometheus-compatible server (Prometheus, or the raw
-//! store in forward mode) that answers what the data plane does not.
+//! The client of a Prometheus-compatible server (Prometheus or
+//! VictoriaMetrics) that answers what the data plane does not.
 //!
 //! [`PrometheusHttpFallback::forward`] proxies a client's request as it
 //! arrived: method, path, URL query, body and end-to-end headers. The data
@@ -70,16 +70,14 @@ impl PrometheusHttpFallback {
             .request(method, url)
             .headers(forwarded_headers(headers))
             .body(body);
-        let upstream = request
-            .send()
-            .await
-            .map_err(|error| FallbackError::new(format!("forwarding to Prometheus: {error}")))?;
+        let upstream = request.send().await.map_err(|error| {
+            FallbackError::new(format!("forwarding to the existing database: {error}"))
+        })?;
         let status = upstream.status();
         let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
-        let body = upstream
-            .bytes()
-            .await
-            .map_err(|error| FallbackError::new(format!("reading Prometheus response: {error}")))?;
+        let body = upstream.bytes().await.map_err(|error| {
+            FallbackError::new(format!("reading the existing database's response: {error}"))
+        })?;
         Ok(ForwardedResponse {
             status,
             content_type,
@@ -313,7 +311,9 @@ mod tests {
         request.language = QueryLanguage::PromQL;
         let error = fallback.execute(&request, &[]).await.unwrap_err();
         assert!(
-            error.message.starts_with("forwarding to Prometheus: "),
+            error
+                .message
+                .starts_with("forwarding to the existing database: "),
             "{error}"
         );
     }

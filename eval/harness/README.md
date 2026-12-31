@@ -60,7 +60,7 @@ pinned Planner has it.
 
 Two arms under test, one reference, on the same feed and query schedule:
 
-- `asap`: `asapdb serve` alone, without a `query_fallback` (no Prometheus
+- `asap`: `asapdb serve` alone, without an `existing_database` (no Prometheus
   beside it), installing ASAPPlanner's joint plan (`prep/.../backend/plan.json`).
   A query the plan cannot answer is refused, never forwarded.
 - `victoriametrics`: VictoriaMetrics single-node `v1.156.0` (the latest release, pinned with its
@@ -162,7 +162,7 @@ directory's size at the end.
 
 A long-running setup for showing the comparison in Grafana:
 one paced feeder per engine (same seed and start, real time, continuous)
-sends the same samples to the ASAP data plane (no `query_fallback`, the plan of
+sends the same samples to the ASAP data plane (no `existing_database`, the plan of
 `workloads/dashboard-live.json` planned with `range_evaluation` step 15 s,
 span 1 h; views persisted in `demo/live/data/asapdb`), VictoriaMetrics (no
 stream aggregation) and Prometheus 3.5 (exact). Each engine runs on its own

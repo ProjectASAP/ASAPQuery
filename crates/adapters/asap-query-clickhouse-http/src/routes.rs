@@ -139,8 +139,7 @@ async fn clickhouse_query(
 /// body (`x-asap-execution: forwarded`, and `x-asap-forward-reason` for a
 /// planned query the plan did not answer); 502 with the reason when the
 /// server cannot be reached or its response cannot be read. Without a
-/// fallback, or under `no_forward`, the query is refused with the
-/// reason, written by `refuse` (`x-asap-execution: refused`).
+/// fallback, the query is refused with the reason, written by `refuse` (`x-asap-execution: refused`).
 async fn answer_or_forward(
     query_engine: &QueryEngine,
     fallback: Option<Arc<dyn FallbackClient>>,
@@ -155,7 +154,7 @@ async fn answer_or_forward(
         Err(format) => {
             let reason = format!("the plan's answers are written as TabSeparated, not {format}");
             return forward_or_refuse(
-                query_engine.fallback_because(reason, can_forward),
+                Fallback::because(reason, can_forward),
                 fallback,
                 request,
                 forwarded_headers,
@@ -182,7 +181,7 @@ async fn answer_or_forward(
         }
         Err(reason) => reason,
     };
-    let decision = query_engine.fallback(reason, &request.query, can_forward);
+    let decision = Fallback::new(reason, &request.query, can_forward);
     forward_or_refuse(decision, fallback, request, forwarded_headers, refuse).await
 }
 

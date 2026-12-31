@@ -148,7 +148,6 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
 fn options(threads: usize, view_dir: Option<PathBuf>) -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         precompute_threads: threads,
         view_dir,
         // Written, not synced: a barrier waits for the writes only, and the
@@ -165,14 +164,8 @@ fn options(threads: usize, view_dir: Option<PathBuf>) -> EngineOptions {
 }
 
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     (router(state.clone()), state)
 }
 

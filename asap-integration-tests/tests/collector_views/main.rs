@@ -121,9 +121,8 @@ fn query_time_ms() -> i64 {
     now - now.rem_euclid(10_000) - 20_000
 }
 
-fn no_forward(stream_start_ms: i64) -> EngineOptions {
+fn stream_from(stream_start_ms: i64) -> EngineOptions {
     EngineOptions {
-        no_forward: true,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(stream_start_ms),
@@ -133,19 +132,18 @@ fn no_forward(stream_start_ms: i64) -> EngineOptions {
     }
 }
 
-/// [`no_forward`]'s ingestion, storing no metric's raw samples: the
+/// [`stream_from`]'s ingestion, storing no metric's raw samples: the
 /// collector views' metric is read only by them.
 fn reading_no_raw_metric() -> IngestionOptions {
     IngestionOptions {
         raw_metrics: RawMetrics::Listed(BTreeSet::new()),
-        ..no_forward(0).ingestion
+        ..stream_from(0).ingestion
     }
 }
 
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
     let plan = serde_json::to_string(plan).unwrap();
-    let state =
-        Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -161,7 +159,7 @@ fn collector_options(plan: &InstallablePlan, node: usize) -> EngineOptions {
             ..CollectorViewOptions::default()
         },
         ingestion: reading_no_raw_metric(),
-        ..no_forward(0)
+        ..stream_from(0)
     }
 }
 
@@ -229,7 +227,7 @@ async fn built_here(plan: &InstallablePlan, time_ms: i64) -> Value {
 
 /// [`built_here`] with no sample in `(gap.0, gap.1]`: the feed stopped.
 async fn built_here_without(plan: &InstallablePlan, time_ms: i64, gap: (i64, i64)) -> Value {
-    let (app, _state) = data_plane(plan, no_forward(time_ms - RANGE_MS));
+    let (app, _state) = data_plane(plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -357,7 +355,7 @@ async fn queries_sharing_a_merge_of_collector_windows_compute_it_once() {
         format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
 
-    let (reference_app, _reference) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let (reference_app, _reference) = data_plane(&plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -706,7 +704,7 @@ async fn windows_of_a_stopped_collector_close_by_the_clock() {
         },
         ingestion: reading_no_raw_metric(),
         clock: clock.clone(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, _state) = data_plane(&plan, options);
     let states: Vec<State> = states(alpha, width_ms, at)
@@ -928,10 +926,10 @@ fn data_plane_with_views_file(
         clock: WallClock::manual(time_ms + 1_000),
         ..options
     };
-    let state = Arc::new(DataPlane::with_options(
+    let state = Arc::new(DataPlane::install(
         serde_json::to_string(plan).unwrap(),
-        "http://127.0.0.1:1".into(),
         options,
+        None,
     )?);
     Ok((router(state.clone()), state))
 }
@@ -1223,9 +1221,9 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
             collector,
             ingestion: IngestionOptions {
                 raw_metrics: RawMetrics::of_views_file(&file),
-                ..no_forward(0).ingestion
+                ..stream_from(0).ingestion
             },
-            ..no_forward(0)
+            ..stream_from(0)
         },
     );
     let states = states(alpha, width_ms, time_ms);
@@ -1340,10 +1338,10 @@ fn a_collector_views_file_of_another_plan_is_refused() {
             ..CollectorViewOptions::default()
         },
         ingestion: reading_no_raw_metric(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let plan = serde_json::to_string(&plan).unwrap();
-    let refused = DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options)
+    let refused = DataPlane::install(plan, options, None)
         .err()
         .expect("refused");
     assert!(
@@ -1587,7 +1585,7 @@ async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
         precompute_mode: PrecomputeMode::Push,
         collector: CollectorViewOptions::from(&file),
         clock: clock.clone(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, _state) = data_plane(&plan, options);
     let states: Vec<State> = states(alpha, width_ms, at)
@@ -1838,7 +1836,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
     let (plan, views, width_ms, alpha) = plan_of_two_matchers();
     let time_ms = query_time_ms();
 
-    let (built, _built_state) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let (built, _built_state) = data_plane(&plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -1868,7 +1866,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
             views: views.iter().map(|(_, _, node)| *node).collect(),
             ..CollectorViewOptions::default()
         },
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, state) = data_plane(&plan, options);
     let all = states(alpha, width_ms, time_ms);

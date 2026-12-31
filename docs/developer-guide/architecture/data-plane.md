@@ -25,7 +25,7 @@ them. The folder tree and package names are in
  │ query adapters  <──────────────────────────── query engine                │
  │ (Prometheus, ClickHouse) ── not answered by the plan ──> forwarded         │
  └────────────────────────────────────────────────────────────────────────────┘
-                                   drop-in: Prometheus, ClickHouse or a raw store
+                                   drop-in: the existing database
 ```
 
 ## Planner and backend responsibilities
@@ -62,7 +62,7 @@ Rules:
 |---|---|
 | `asap-data-plane-server` (`crates/core/`) | The server short of binding its ports: deployment settings (`Settings`), planning or reading the plan, building the storage engine, engines and adapters, `PlanInstaller`, status, readiness, barrier and `/metrics` routes |
 | `asapdb` (`bins/`) | The one executable: `serve` (binds the ports, plans or reads the plan, serves), `plan` (over `asap_data_plane_server::planning`: plan file; the planner's source phase `assign_to_source` and the contract's `CollectorViewsFile::new`: collector views file), `explain` (the planner's `parallelism_view`), `check` (the server's settings and files); `query`, `status` (HTTP to a running server) |
-| `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, raw-store forwarding (`RawForwarder`) |
+| `asap-ingest-engine` | Ingest shards (`ingest-N`), the ingest coordinator (watermark, window close), the precompute pool (`precompute-N`) and committer, declared-sign checks, back-pressure, collector view states, writes to the existing database (`RawForwarder`) |
 | `asap-storage-engine` | Raw samples in panes, view windows in a memory tier with a window cache, view segments written by persist threads (`persist-N`), copy-on-write `Snapshot`s |
 | `asap-query-engine` | Matching a request to the plan's query texts, query workers (`query-N`), shared query-time results, the result cache, why a query was not answered |
 | `asap-ingest-*` adapters | Decoding one protocol into the ingest engine's samples, its route |
@@ -91,7 +91,7 @@ with `--plan` at startup. `PlanInstaller::install`:
 The first refusal stops the install, and a failed install at startup ends
 the server. Queries reach a plan only through the query engine, which gets
 it last. A query root the query engine cannot compile is refused only
-without a `query_fallback`; otherwise that query is forwarded. The engines take one
+without an `existing_database`; otherwise that query is forwarded. The engines take one
 plan: a second is refused.
 
 ## Parallelism
@@ -320,14 +320,16 @@ implementations.
 
 `asap-data-plane-server`'s `router` serves the server's own routes and merges each adapter's router:
 
-- always: `POST /api/v1/write` (Remote Write), `/api/v1/query` and
+- always: `/api/v1/query` and
   `/api/v1/query_range`, `/api/v1/status/asap`, `/metrics`,
   `POST /api/v1/precompute/watermark` (an event-time barrier) and
   `/-/ready`;
-- with forward mode off: `POST /api/v1/import` (VictoriaMetrics Remote
-  Write) and `POST /v1/metrics` (OTLP over HTTP). Forward mode delivers
-  only Remote Write bodies to the raw store;
-- with forward mode on: every other path, proxied to the raw store;
+- `POST /api/v1/write` (Remote Write), `POST /api/v1/import` (VictoriaMetrics
+  Remote Write) and `POST /v1/metrics` (OTLP over HTTP), when `data_sources` lists them;
+- with a `prometheus` or `victoriametrics` existing database: the other read
+  requests of the Prometheus API, proxied to it by an allow-list (`PROXIED_BY_GET`
+  and `PROXIED_BY_GET_OR_POST` in `asap-query-prometheus-http`), so no write or
+  delete request passes;
 - always: `GET`/`POST /clickhouse/query` and `GET /clickhouse/ping`.
 
 `/metrics` is rendered by `asap_self_instrumentation::render_metrics` from the
@@ -393,12 +395,11 @@ description of every route is in the
 
 The query engine decides; the query adapter's route carries it out.
 
-- **Forwarded**: to the `query_fallback` database, which answers its own
-  protocol's routes, or to the raw store in forward mode
-  (`--raw-store-url`). The response carries `x-asap-execution: forwarded`;
+- **Forwarded**: to the existing database (the `existing_database` setting), which
+  answers its own protocol's routes. The response carries `x-asap-execution: forwarded`;
   a planned query that was `NotReady` or hit an engine error also carries
   the reason in `x-asap-forward-reason`.
-- **Refused** (the default, without either): every answer comes from the plan. A plan
+- **Refused** (the default, without one): every answer comes from the plan. A plan
   with a query the query engine cannot run is refused at install, and an
   unanswered query returns 422 (`errorType: execution`) with the reason
   and `x-asap-execution: refused`. A ClickHouse query without a
@@ -432,7 +433,7 @@ here against the same types. Where they differ: the query engine runs
 `asap-executor`; the ingest engine is this repository's shards and
 precompute pool; view state lives in the storage engine's memory tier and
 segments rather than behind a `ViewStore` trait; raw samples are kept in
-the storage engine, with an optional forward to a raw store, rather than
+the storage engine, with an optional copy to the existing database, rather than
 behind a `RawDataStore` trait; each adapter depends on the one engine whose
 boundary it speaks; ClickHouse SQL is answered from the plan, and
 Elasticsearch's Query DSL is outside v1.

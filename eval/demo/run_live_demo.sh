@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live Grafana demo: a paced feeder (real time, continuous) sends the same
-# samples by Remote Write to the ASAP data plane (`asapdb serve` without a query_fallback,
+# samples by Remote Write to the ASAP data plane (`asapdb serve` without an existing_database,
 # installing ASAPPlanner's plan of the live dashboard workload, planned with
 # range_evaluation), VictoriaMetrics single-node (no stream aggregation), a
 # reference VictoriaMetrics with its own feeder and no query load (the accuracy

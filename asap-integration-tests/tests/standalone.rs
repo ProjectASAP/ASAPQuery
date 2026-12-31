@@ -1,6 +1,6 @@
-//! `no_forward`: every answer is computed from the plan. A query the plan
-//! cannot answer gets an error with the reason, and Prometheus receives no
-//! query for it.
+//! Without an existing database, every answer is computed from the plan: a
+//! query the plan cannot answer gets an error with the reason. With one, it
+//! is forwarded.
 
 mod common;
 
@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
 use asap_executor::planner::ir::{NonASAPOp, Operator, Predicate, ScalarExpr};
 use axum::http::StatusCode;
@@ -32,13 +33,6 @@ async fn counting_prometheus() -> (String, Arc<AtomicUsize>) {
     (url, requests)
 }
 
-fn options(no_forward: bool) -> EngineOptions {
-    EngineOptions {
-        no_forward,
-        ..EngineOptions::default()
-    }
-}
-
 fn instant(query: &str, time_ms: i64) -> String {
     format!(
         "/api/v1/query?{}",
@@ -49,14 +43,12 @@ fn instant(query: &str, time_ms: i64) -> String {
     )
 }
 
-/// With the flag, an unplanned query, an evaluation whose windows are missing
-/// and a range query each get a Prometheus `execution` error with the
-/// reason, and the stand-in Prometheus receives no request.
+/// An unplanned query, an evaluation whose windows are missing and a range
+/// query each get a Prometheus `execution` error with the reason.
 #[tokio::test]
-async fn refuses_what_the_plan_cannot_answer_without_asking_prometheus() {
-    let (url, requests) = counting_prometheus().await;
-    let state =
-        DataPlane::with_options(common::plan_json("example4b", false), url, options(true)).unwrap();
+async fn refuses_what_the_plan_cannot_answer() {
+    let plan = common::plan_json("example4b", false);
+    let state = DataPlane::install(plan, EngineOptions::default(), None).unwrap();
     let app = router(Arc::new(state));
 
     let (status, execution, body) = common::get(&app, &instant("up", 70 * MINUTE)).await;
@@ -86,16 +78,15 @@ async fn refuses_what_the_plan_cannot_answer_without_asking_prometheus() {
     let (status, execution, _) = common::get(&app, &range).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(execution.as_deref(), Some("refused"));
-
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "Prometheus got a query");
 }
 
-/// Without the flag the same unplanned query is forwarded, as before.
+/// In front of an existing database, the same unplanned query is forwarded.
 #[tokio::test]
-async fn forwards_without_the_flag() {
+async fn forwards_to_an_existing_database() {
     let (url, requests) = counting_prometheus().await;
-    let state = DataPlane::with_options(common::plan_json("example4b", false), url, options(false))
-        .unwrap();
+    let database = ExistingDatabase::new(DatabaseType::Prometheus, url);
+    let plan = common::plan_json("example4b", false);
+    let state = DataPlane::install(plan, EngineOptions::default(), Some(&database)).unwrap();
     let app = router(Arc::new(state));
     let (status, execution, _) = common::get(&app, &instant("up", 70 * MINUTE)).await;
     assert_eq!(status, StatusCode::OK);
@@ -103,8 +94,8 @@ async fn forwards_without_the_flag() {
     assert_eq!(requests.load(Ordering::SeqCst), 1);
 }
 
-/// With the flag, a plan with a query the data plane cannot run is refused
-/// at install; without it, the plan installs and that query is forwarded.
+/// A plan with a query the data plane cannot run is refused at install; in
+/// front of an existing database it installs, and that query is forwarded.
 #[test]
 fn refuses_to_install_a_plan_with_a_query_it_cannot_run() {
     let mut plan = common::plan("example1", true);
@@ -122,12 +113,15 @@ fn refuses_to_install_a_plan_with_a_query_it_cannot_run() {
     predicates.push(Predicate(ScalarExpr::Column(99)));
     plan.validate().unwrap();
     let plan_json = serde_json::to_string(&plan).unwrap();
-    let error = DataPlane::with_options(plan_json.clone(), "http://unused".into(), options(true))
-        .err()
-        .expect("refused");
-    assert!(
-        error.to_string().contains("without a query_fallback"),
-        "{error}"
-    );
-    assert!(DataPlane::with_options(plan_json, "http://unused".into(), options(false)).is_ok());
+    let install = |existing_database| {
+        DataPlane::install(
+            plan_json.clone(),
+            EngineOptions::default(),
+            existing_database,
+        )
+    };
+    let error = install(None).err().expect("refused").to_string();
+    assert!(error.contains("without an existing database"), "{error}");
+    let database = ExistingDatabase::new(DatabaseType::Prometheus, "http://unused");
+    assert!(install(Some(&database)).is_ok());
 }

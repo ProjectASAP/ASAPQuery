@@ -3,8 +3,8 @@
 //! collector builds, and the threads that run them ([`IngestEngine`],
 //! [`InstalledPrecompute`]). Samples are checked against the signs the
 //! data workload declares (`InstallablePlan::metric_signs`) before they are
-//! queued, and in forward mode accepted Remote Write bodies are delivered
-//! to a raw store too ([`RawForwarder`]).
+//! queued, and accepted Remote Write bodies can be delivered to the
+//! existing database too ([`RawForwarder`]).
 //!
 //! This file is the crate's public API; every module is private.
 
@@ -34,7 +34,7 @@ pub use collector::{
 pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The signs the data workload declares, checked at ingest.
 pub use declared_signs::SignViolations;
-// Forward mode: delivering accepted Remote Write bodies to a raw store.
+// Delivering accepted Remote Write bodies to the existing database.
 pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation};
 // The time bound a sample's time stays within, re-exported so an ingestion
 // adapter needs only this crate.

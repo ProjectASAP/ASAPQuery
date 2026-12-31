@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use asap_data_plane_server::settings::{SettingOverride, Settings};
 use asap_data_plane_server::startup::{check, InputFiles, ServerInputs};
-use asap_ingest_engine::RawForwardOptions;
 
 /// The deployment settings of a command.
 #[derive(clap::Args, Debug)]
@@ -58,21 +57,6 @@ pub struct ServerArgs {
     /// The directory the server keeps its files in (`storage.data_dir`).
     #[arg(long, value_name = "DIRECTORY", help_heading = "Settings")]
     pub data_dir: Option<PathBuf>,
-    /// Forward mode: also deliver every accepted Remote Write request to
-    /// this raw store (a VictoriaMetrics single-node base URL), which
-    /// answers every query the plan does not, in place of `query_fallback`,
-    /// and every other API path. Needs `prometheus_remote_write` to be the
-    /// only data source.
-    #[arg(long, help_heading = "Raw store")]
-    pub raw_store_url: Option<String>,
-    /// Forward mode: bytes of Remote Write bodies queued or in flight to the
-    /// raw store beyond which writes are refused with 503.
-    #[arg(long, default_value_t = RawForwardOptions::new("").max_queued_bytes, help_heading = "Raw store")]
-    pub raw_forward_queue_bytes: u64,
-    /// Forward mode: Remote Write requests delivered to the raw store at
-    /// once.
-    #[arg(long, default_value_t = RawForwardOptions::new("").concurrency, help_heading = "Raw store")]
-    pub raw_forward_concurrency: usize,
 }
 
 impl ServerArgs {
@@ -91,16 +75,10 @@ impl ServerArgs {
 
     /// `settings` and the files named, read and checked.
     pub fn check(&self, settings: Settings) -> anyhow::Result<ServerInputs> {
-        let raw_store = self.raw_store_url.as_ref().map(|url| RawForwardOptions {
-            max_queued_bytes: self.raw_forward_queue_bytes,
-            concurrency: self.raw_forward_concurrency,
-            ..RawForwardOptions::new(url)
-        });
         let files = InputFiles {
             workload: self.workload.clone(),
             plan: self.plan.clone(),
             collector_views: self.collector_views.clone(),
-            raw_store,
         };
         check(settings, files)
     }
